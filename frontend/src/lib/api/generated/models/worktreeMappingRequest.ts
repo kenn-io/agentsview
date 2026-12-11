@@ -8,5 +8,6 @@ export interface WorktreeMappingRequest {
   machine?: string;
   original_project?: string;
   path_prefix?: string;
+  pattern?: string;
   project?: string;
 }

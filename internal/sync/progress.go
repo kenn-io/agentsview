@@ -1,9 +1,15 @@
 package sync
 
 import (
+	"fmt"
+	"log"
 	"slices"
+	"strings"
 	gosync "sync"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // Phase describes the current sync phase.
@@ -70,11 +76,15 @@ type SyncStats struct {
 	Failed        int `json:"failed"`
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
-	Deferred       int                 `json:"-"`
-	OrphanedCopied int                 `json:"orphaned_copied,omitempty"`
-	Warnings       []string            `json:"warnings,omitempty"`
-	Aborted        bool                `json:"aborted,omitempty"`
-	RebuildPhases  []RebuildPhaseStats `json:"rebuild_phases,omitempty"`
+	Deferred       int      `json:"-"`
+	OrphanedCopied int      `json:"orphaned_copied,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+	Aborted        bool     `json:"aborted,omitempty"`
+	// ChangesOnly marks a sync that applied only the changes the daemon's
+	// file watchers collected. It runs no discovery pass, so it leaves the
+	// session counts unset.
+	ChangesOnly   bool                `json:"changes_only,omitempty"`
+	RebuildPhases []RebuildPhaseStats `json:"rebuild_phases,omitempty"`
 	// Tombstoned is the legacy protocol name for committed source-missing state
 	// changes that are not ordinary sync writes. It remains meaningful on a
 	// partially failed or aborted pass: a later retry will skip an already-marked
@@ -88,7 +98,7 @@ type SyncStats struct {
 	// TitlesUpdated counts native title changes copied onto stored sessions
 	// without a reparse; workers carry it back so the daemon notifies clients.
 	TitlesUpdated int `json:"titles_updated,omitempty"`
-	// LinksUpdated counts global, scoped, and queued parent-link repairs.
+	// LinksUpdated counts parent-link repairs and stored or changed trailer links.
 	// A pending retry can update parent_session_id while the poll's
 	// sync stats and tombstone count stay zero. Workers carry the count back
 	// to the daemon so it can notify clients about link-only repairs.
@@ -103,7 +113,11 @@ type SyncStats struct {
 	// run and is omitted from the summary.
 	Anomalies AnomalyStats `json:"anomalies,omitzero"`
 
-	filesOK int // unexported: file-level success counter
+	vanishedSources []db.SessionSourcePath
+	filesOK         int // unexported: file-level success counter
+	// Rebuild retries must count a source once even when both passes parse it.
+	rebuildSuccessfulSources map[machineSessionSource]struct{}
+	rebuildExcludedSources   map[machineSessionSource]struct{}
 	// sourceMissingArchiveMembers carries members discovered in the original
 	// archive while a full resync writes into its replacement. Orphan copy must
 	// materialize them before the rebuild can apply the same guarded source-state
@@ -115,13 +129,31 @@ type SyncStats struct {
 	// SQLite virtual paths). The resync empty-discovery guard uses it so a
 	// container store's discovery does not mask the disappearance of plain
 	// file-backed sessions whose directories went empty.
-	nonContainerDiscovered int
-	messagesIndexed        int // unexported: progress message counter
-	parserExcludedFiles    int // file-level intentional parser exclusions
-	parserExcludedIDs      []string
-	providerFailures       int // authoritative discoveries that did not complete
-	deferredRetryPaths     []string
-	deferredRetryOverflow  bool
+	nonContainerDiscovered     int
+	messagesIndexed            int // unexported: progress message counter
+	parserExcludedFiles        int // file-level intentional parser exclusions
+	sessionPushReservedFiles   int // source files fenced by immutable pushed snapshots
+	parserExcludedIDs          []string
+	providerFailures           int // provider discovery or source processing failures
+	providerProcessingFailures int // failures after a source was discovered
+	providerFailureDetails     []string
+	providerFailureAgents      []string
+	deferredRetryPaths         []string
+	deferredRetryOverflow      bool
+	deferredPathCounts         map[string]int
+	deferredPreservedIDs       []string
+	deferredPreservedFiles     int
+	// preservedRetryFailures counts the Failed entries that are preserved
+	// Antigravity CLI fallbacks, whose saved rows a rebuild restores.
+	preservedRetryFailures int
+	deferredRetryScheduled bool
+	// retryCauses keeps the first retryCauseLimit provider results held for
+	// retry this pass; retryCauseCount counts all of them.
+	retryCauses     []retryCause
+	retryCauseCount int
+	// abortCause names the condition that set Aborted when no error or
+	// cancellation reports it.
+	abortCause string
 	// ArchiveRebuilt records a completed full-resync database swap. A rebuild
 	// can preserve/copy durable corpus rows while syncing zero session files,
 	// so downstream refresh consumers cannot infer it from Synced. It is not
@@ -138,15 +170,35 @@ type SyncStats struct {
 	// must account for all of filesOK before the resync abort guard
 	// treats a zero-write run as intentional.
 	cwdFilteredFiles int
+	// placeholdersDeleted counts committed empty-placeholder row deletions
+	// during in-place sync so cleanup-only passes still notify UI listeners.
+	placeholdersDeleted int
+}
+
+// PlaceholdersDeleted reports how many verified empty placeholder rows were
+// deleted during this sync pass.
+func (s *SyncStats) PlaceholdersDeleted() int {
+	return s.placeholdersDeleted
+}
+
+// SetPlaceholdersDeleted restores the worker-reported placeholder deletion count.
+func (s *SyncStats) SetPlaceholdersDeleted(n int) {
+	s.placeholdersDeleted = n
 }
 
 func (s *SyncStats) shouldEmitSync() bool {
-	return s.Tombstoned > 0 || s.LinksUpdated > 0 ||
+	return s.Tombstoned > 0 || s.LinksUpdated > 0 || s.placeholdersDeleted > 0 ||
 		(!s.Aborted && (s.hasSessionChanges() || s.ArchiveRebuilt))
 }
 
+// ChangedArchive reports whether the pass wrote session state to the archive,
+// including a pass that stopped early after some writes.
+func (s *SyncStats) ChangedArchive() bool {
+	return s.hasSessionChanges() || s.ArchiveRebuilt
+}
+
 func (s *SyncStats) hasSessionChanges() bool {
-	return s.Synced > 0 || s.CwdUpdated > 0 || s.TitlesUpdated > 0 || s.Tombstoned > 0 || s.LinksUpdated > 0
+	return s.Synced > 0 || s.CwdUpdated > 0 || s.TitlesUpdated > 0 || s.Tombstoned > 0 || s.LinksUpdated > 0 || s.placeholdersDeleted > 0
 }
 
 // AnomalyStats aggregates parser-output anomaly signals observed during a
@@ -333,6 +385,23 @@ func (a *anomalyAccumulator) reset() {
 	a.mu.Unlock()
 }
 
+// anomalySnapshot is a pass's accumulated anomalies, set aside while a nested
+// pass runs.
+type anomalySnapshot struct {
+	stats              AnomalyStats
+	malformedFiles     map[string]bool
+	unsupportedSources map[string]bool
+}
+
+// swap installs next as the accumulated anomalies and returns the previous ones.
+func (a *anomalyAccumulator) swap(next anomalySnapshot) anomalySnapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prev := anomalySnapshot{a.stats, a.malformedFiles, a.unsupportedSources}
+	a.stats, a.malformedFiles, a.unsupportedSources = next.stats, next.malformedFiles, next.unsupportedSources
+	return prev
+}
+
 func (a *anomalyAccumulator) recordUnsupportedSourceLayout(agent, source string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -424,7 +493,7 @@ func (s *SyncStats) RecordCwdUpdated(n int) {
 	s.CwdUpdated += n
 }
 
-// RecordLinksUpdated records parent-link rows repaired without an ordinary
+// RecordLinksUpdated records link rows changed without an ordinary
 // session write. Zero and negative counts are ignored.
 func (s *SyncStats) RecordLinksUpdated(n int) {
 	if n > 0 {
@@ -437,9 +506,229 @@ func (s *SyncStats) RecordFailed() {
 	s.Failed++
 }
 
+func (s *SyncStats) recordProviderProcessingFailure() {
+	s.providerFailures++
+	s.providerProcessingFailures++
+	s.RecordFailed()
+}
+
 func (s *SyncStats) recordDeferred(path string) {
 	s.Deferred++
 	s.retainDeferredRetryPath(path)
+	if path == "" || s.deferredRetryOverflow {
+		s.deferredPathCounts = nil
+		return
+	}
+	if s.deferredPathCounts == nil {
+		s.deferredPathCounts = make(map[string]int)
+	}
+	s.deferredPathCounts[path]++
+}
+
+// retryCauseLimit bounds the retry causes a pass logs one by one and keeps
+// for its summary. The summary reports the rest as a count.
+const retryCauseLimit = 20
+
+// retryCauseSampleSize bounds the causes quoted in a summary, warning, or
+// error message.
+const retryCauseSampleSize = 5
+
+// retryCause records one provider result held for retry and why.
+type retryCause struct {
+	sessionID string
+	path      string
+	reason    string
+}
+
+func (c retryCause) String() string {
+	reason := c.reason
+	if reason == "" {
+		reason = "no reason given"
+	}
+	if c.sessionID == "" {
+		return fmt.Sprintf("%s: %s", c.path, reason)
+	}
+	return fmt.Sprintf("%s (%s): %s", c.sessionID, c.path, reason)
+}
+
+// recordRetryCause counts a result held for retry and logs it while the pass
+// is under retryCauseLimit.
+func (s *SyncStats) recordRetryCause(c retryCause) {
+	s.retryCauseCount++
+	if len(s.retryCauses) >= retryCauseLimit {
+		return
+	}
+	s.retryCauses = append(s.retryCauses, c)
+	log.Printf("sync: session needs retry: %s", c)
+}
+
+// mergeCauses keeps the first abort cause and the bounded retry causes of a
+// merged pass.
+func (s *SyncStats) mergeCauses(src SyncStats) {
+	if s.abortCause == "" {
+		s.abortCause = src.abortCause
+	}
+	s.retryCauseCount += src.retryCauseCount
+	room := max(retryCauseLimit-len(s.retryCauses), 0)
+	s.retryCauses = append(s.retryCauses, src.retryCauses[:min(room, len(src.retryCauses))]...)
+	for _, detail := range src.providerFailureDetails {
+		if !slices.Contains(s.providerFailureDetails, detail) {
+			s.providerFailureDetails = append(s.providerFailureDetails, detail)
+		}
+	}
+	for _, agent := range src.providerFailureAgents {
+		if !slices.Contains(s.providerFailureAgents, agent) {
+			s.providerFailureAgents = append(s.providerFailureAgents, agent)
+		}
+	}
+}
+
+func (s *SyncStats) addUniqueWarning(warning string) {
+	if warning == "" || slices.Contains(s.Warnings, warning) {
+		return
+	}
+	s.Warnings = append(s.Warnings, warning)
+}
+
+func formatProviderPermissionWarning(agent parser.AgentType, scopes []parser.DiscoveryScope, err error) string {
+	location := ""
+	if len(scopes) > 0 && scopes[0].Path != "" {
+		location = " (" + scopes[0].Path + ")"
+	}
+	return fmt.Sprintf(
+		"skipping %s%s: %v (grant permission or add %q to disabled_agents in config.toml)",
+		agent, location, err, string(agent),
+	)
+}
+
+func (s *SyncStats) recordPermissionDeniedProvider(agent parser.AgentType, scopes []parser.DiscoveryScope, err error) {
+	if err == nil {
+		return
+	}
+	s.addUniqueWarning(formatProviderPermissionWarning(agent, scopes, err))
+}
+
+func (s *SyncStats) recordProviderDiscoveryFailure(agent parser.AgentType, err error) {
+	s.providerFailures++
+	s.RecordFailed()
+	if err == nil {
+		return
+	}
+	detail := fmt.Sprintf("%s: %v", agent, err)
+	if !slices.Contains(s.providerFailureDetails, detail) {
+		s.providerFailureDetails = append(s.providerFailureDetails, detail)
+	}
+	if name := string(agent); name != "" && !slices.Contains(s.providerFailureAgents, name) {
+		s.providerFailureAgents = append(s.providerFailureAgents, name)
+	}
+	s.addUniqueWarning(fmt.Sprintf(
+		"%s could not list session files: %v (add %q to disabled_agents in config.toml to skip)",
+		agent, err, string(agent),
+	))
+}
+
+func formatDisabledAgentsHint(agents []string) string {
+	if len(agents) == 0 {
+		return ""
+	}
+	quoted := make([]string, len(agents))
+	for i, agent := range agents {
+		quoted[i] = fmt.Sprintf("%q", agent)
+	}
+	return fmt.Sprintf(" (add %s to disabled_agents in config.toml to skip)", strings.Join(quoted, ", "))
+}
+
+// retryCauseSample lists up to retryCauseSampleSize retry causes and how many
+// more the pass held. It is empty when the pass recorded none.
+func (s *SyncStats) retryCauseSample() string {
+	if s.retryCauseCount == 0 {
+		return ""
+	}
+	shown := s.retryCauses[:min(retryCauseSampleSize, len(s.retryCauses))]
+	parts := make([]string, 0, len(shown)+1)
+	for _, c := range shown {
+		parts = append(parts, c.String())
+	}
+	if more := s.retryCauseCount - len(shown); more > 0 {
+		parts = append(parts, fmt.Sprintf("%d more", more))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// logRetrySummary writes one line per pass that held results for retry.
+func (s *SyncStats) logRetrySummary(prefix string) {
+	if s.retryCauseCount == 0 {
+		return
+	}
+	log.Printf("%s: %s retry: %s", prefix, countNoun(s.retryCauseCount, "session needs", "sessions need"), s.retryCauseSample())
+}
+
+// abort marks the pass aborted and keeps the first cause reported for it.
+func (s *SyncStats) abort(cause string) {
+	s.Aborted = true
+	if s.abortCause == "" {
+		s.abortCause = cause
+	}
+}
+
+// AbortCause names why an aborted pass stopped when neither an error nor
+// cancellation reports it. It is empty when the pass did not record a cause.
+func (s *SyncStats) AbortCause() string {
+	return s.abortCause
+}
+
+// IncompleteCause describes the unfinished work of a pass that completed
+// without an error but did not process every source.
+func (s *SyncStats) IncompleteCause() string {
+	var parts []string
+	if s.Failed > 0 {
+		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
+	}
+	if s.Deferred > 0 {
+		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")
+	}
+	if listingFailures := s.providerFailures - s.providerProcessingFailures; listingFailures > 0 {
+		part := countNoun(listingFailures, "agent", "agents") + " could not list their session files"
+		if len(s.providerFailureDetails) > 0 {
+			part += ": " + strings.Join(s.providerFailureDetails, "; ") + formatDisabledAgentsHint(s.providerFailureAgents)
+		}
+		parts = append(parts, part)
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "not every session file was read")
+	}
+	cause := strings.Join(parts, ", ")
+	if sample := s.retryCauseSample(); sample != "" {
+		cause += "; why: " + sample
+	}
+	return cause
+}
+
+// countNoun formats a count with the singular or plural form of its noun.
+func countNoun(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// DeferredRetryBatch retains exact paths when possible and falls back to a
+// full reconciliation when the bounded path list overflowed.
+func (s *SyncStats) DeferredRetryBatch() WatchBatch {
+	if s.Deferred == 0 {
+		return WatchBatch{}
+	}
+	if s.deferredRetryOverflow || len(s.deferredRetryPaths) == 0 {
+		return WatchBatch{FullSync: true}
+	}
+	return WatchBatch{Paths: append([]string(nil), s.deferredRetryPaths...)}
+}
+
+// SetDeferredRetryBatch restores retry state received from a rebuild worker.
+func (s *SyncStats) SetDeferredRetryBatch(count int, batch WatchBatch) {
+	s.Deferred = count
+	s.deferredRetryPaths = append([]string(nil), batch.Paths...)
+	s.deferredRetryOverflow = batch.FullSync
 }
 
 func (s *SyncStats) retainDeferredRetryPath(path string) {

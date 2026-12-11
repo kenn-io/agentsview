@@ -2,189 +2,246 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"log"
-	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-type appliedAntigravityTitles struct {
-	state  parser.SQLiteContainerState
-	readAt time.Time
+func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
+	return (agent == parser.AgentAntigravity || agent == parser.AgentAntigravityCLI) &&
+		strings.TrimSuffix(filepath.Base(path), "-wal") == parser.AntigravitySummariesDBName
 }
 
-type antigravityTitleRetryContextKey struct{}
-
-func (e *Engine) invalidateAntigravityTitleCache(paths []string) {
-	if paths == nil {
-		clear(e.appliedAntigravityTitles)
-		for _, root := range e.sources().agentDirs[parser.AgentAntigravity] {
-			parser.InvalidateAntigravityTitles(filepath.Join(root, parser.AntigravitySummariesDBName))
+// isAntigravityTitleOnlyAnnotationEventPath reports whether path is an
+// annotation file whose change can affect only a title, which
+// reconcileNativeTitlesLocked applies after the changed-path plan runs.
+func isAntigravityTitleOnlyAnnotationEventPath(agent parser.AgentType, roots []string, path string) bool {
+	for _, root := range roots {
+		if store, id, ok := parser.AntigravityAnnotationTitleStore(agent, root, path); ok {
+			return parser.AntigravityAnnotationIsTitleOnly(agent, store, id)
 		}
 	}
-	for _, path := range paths {
-		store := strings.TrimSuffix(filepath.Clean(path), "-wal")
-		if filepath.Base(store) == parser.AntigravitySummariesDBName {
-			if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
-				continue
+	return false
+}
+
+// classifyAntigravitySummariesPath maps a conversation_summaries.db (or -wal)
+// change to only the stored sessions under that store whose non-title summary
+// fingerprint digest (workspace or parent) no longer matches. Title-only edits
+// keep every stored digest unchanged and return no files.
+//
+// A non-context summary store read failure is returned separately in
+// summaryReadErr so callers can retry or retain the store without blocking
+// unrelated agents in the same batch.
+func (e *Engine) classifyAntigravitySummariesPath(
+	ctx context.Context,
+	agent parser.AgentType,
+	provider parser.Provider,
+	roots []string,
+	path string,
+) (files []parser.DiscoveredFile, summaryReadErr, fallbackErr, err error) {
+	store := strings.TrimSuffix(filepath.Clean(path), "-wal")
+	storeRoot := filepath.Dir(store)
+	if _, ok := parser.SQLiteContainerPathForEvent(
+		storeRoot, path, parser.AntigravitySummariesDBName, true,
+	); !ok {
+		return nil, nil, nil, nil
+	}
+	owned := false
+	for _, root := range roots {
+		if agent == parser.AgentAntigravityCLI {
+			if parser.AntigravityCLITitleStoreOwner(root, store) {
+				owned = true
+				break
 			}
+		} else if sameReconciliationSourcePath(root, storeRoot) {
+			owned = true
+			break
 		}
-		delete(e.appliedAntigravityTitles, store)
-		parser.InvalidateAntigravityTitles(store)
 	}
+	if !owned {
+		return nil, nil, nil, nil
+	}
+	parser.InvalidateAntigravitySummaries(storeRoot)
+	readDigests := e.antigravitySummaryDigests
+	if readDigests == nil {
+		readDigests = parser.AntigravitySummaryDigests
+	}
+	digests, digestErr := readDigests(ctx, storeRoot)
+	if digestErr != nil {
+		if errors.Is(digestErr, context.Canceled) ||
+			errors.Is(digestErr, context.DeadlineExceeded) {
+			return nil, nil, nil, digestErr
+		}
+		log.Printf("%s summaries %s: %v", agent, store, digestErr)
+		return nil, digestErr, nil, nil
+	}
+	if e.pathRewriter != nil && e.storedPathResolver == nil {
+		return nil, nil, nil, nil
+	}
+	queryRoot := storeRoot
+	if e.pathRewriter != nil {
+		queryRoot = e.pathRewriter(storeRoot)
+	}
+	identities, listErr := e.db.ListSessionSummaryIdentitiesUnderPathContext(
+		ctx, string(agent), queryRoot,
+	)
+	if listErr != nil {
+		if errors.Is(listErr, context.Canceled) ||
+			errors.Is(listErr, context.DeadlineExceeded) {
+			return nil, nil, nil, listErr
+		}
+		return nil, nil, listErr, nil
+	}
+	if len(identities) == 0 {
+		return nil, nil, nil, nil
+	}
+	sessionRoot := parser.AntigravitySessionRoot
+	if agent == parser.AgentAntigravityCLI {
+		sessionRoot = parser.AntigravityCLISessionRoot
+	}
+	prefix := e.idPrefix + string(agent) + ":"
+	for _, stored := range identities {
+		if !strings.HasPrefix(stored.ID, prefix) {
+			continue
+		}
+		resolved, ok := e.resolveStoredNativePath(stored.FilePath)
+		if !ok {
+			continue
+		}
+		owner, ok := sessionRoot(resolved)
+		if !ok || !sameReconciliationSourcePath(owner, storeRoot) {
+			continue
+		}
+		rawID := strings.TrimPrefix(stored.ID, prefix)
+		summaryID := rawID
+		if agent == parser.AgentAntigravityCLI {
+			summaryID = parser.AntigravityCLISummaryID(rawID)
+		}
+		if parser.AntigravityHashCoversSummary(stored.FileHash, digests[summaryID]) {
+			continue
+		}
+		source, found, findErr := provider.FindSource(ctx, parser.FindSourceRequest{
+			RawSessionID:       rawID,
+			StoredFilePath:     resolved,
+			RequireFreshSource: true,
+		})
+		if findErr != nil {
+			if errors.Is(findErr, context.Canceled) ||
+				errors.Is(findErr, context.DeadlineExceeded) {
+				return nil, nil, nil, findErr
+			}
+			fallbackErr = errors.Join(fallbackErr, findErr)
+			continue
+		}
+		if !found {
+			continue
+		}
+		if file, ok := e.changedPathDiscoveredFile(provider, source); ok {
+			files = append(files, file)
+		}
+	}
+	return files, nil, fallbackErr, nil
 }
 
-// Reconcile after parsing so an older parsed title cannot win.
-func (e *Engine) reconcileAntigravityTitlesLocked(ctx context.Context, stats *SyncStats) {
-	sources := e.sources()
-	if _, enabled := sources.providerFactories[parser.AgentAntigravity]; !enabled || e.db.ArchiveContent().UsageOnly() {
+// recordFailedAntigravitySummaryStoresLocked ensures a metadata-read failure
+// during changed-path classification is never masked by a subsequent title-read
+// success: the store's applied title state is cleared, watcher retries keep the
+// store path, and stats records a failure so remote imports retain pending work.
+func (e *Engine) recordFailedAntigravitySummaryStoresLocked(
+	ctx context.Context,
+	failedStores []string,
+	failedTitleStores map[string]bool,
+	stats *SyncStats,
+) {
+	if len(failedStores) == 0 {
 		return
 	}
-	if e.appliedAntigravityTitles == nil {
-		e.appliedAntigravityTitles = make(map[string]appliedAntigravityTitles)
-	}
-	for _, root := range sources.agentDirs[parser.AgentAntigravity] {
-		if ctx.Err() != nil {
-			return
-		}
-		store := filepath.Join(root, parser.AntigravitySummariesDBName)
-		state, exists := parser.StatSQLiteContainerState(store)
-		now := time.Now()
-		if prior, applied := e.appliedAntigravityTitles[store]; applied && exists && prior.state == state && now.Sub(prior.readAt) < parser.SQLiteContainerDigestVerifyInterval {
-			continue
-		}
-		delete(e.appliedAntigravityTitles, store)
-		parser.InvalidateAntigravityTitles(store)
-		titles, state, err := parser.AntigravityStoreTitles(ctx, store)
-		if err == nil {
-			var n int
-			n, err = e.applyAntigravityStoreTitles(ctx, root, titles)
-			stats.TitlesUpdated += n
-		}
-		if err != nil {
+	e.queueFailedAntigravitySummaryStoreRetriesLocked(ctx, failedStores)
+	for _, store := range failedStores {
+		if !failedTitleStores[store] {
 			stats.RecordFailed()
-			if retry, ok := ctx.Value(antigravityTitleRetryContextKey{}).(*WatchBatch); ok {
-				retry.Paths = watchAppendUniqueString(retry.Paths, store)
-			}
-			parser.InvalidateAntigravityTitles(store)
-			log.Printf("antigravity titles %s: %v", store, err)
-			continue
-		}
-		if state != (parser.SQLiteContainerState{}) {
-			e.appliedAntigravityTitles[store] = appliedAntigravityTitles{state: state, readAt: now}
 		}
 	}
 }
 
-func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.SQLiteContainerState {
+func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
+	ctx context.Context,
+	failedStores []string,
+) {
+	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch)
+	for _, store := range failedStores {
+		delete(e.appliedNativeTitles, store)
+		parser.InvalidateSQLiteTitles(store)
+		parser.InvalidateAntigravitySummaries(filepath.Dir(store))
+		if hasRetry {
+			retry.Paths = watchAppendUniqueString(retry.Paths, store)
+		}
+	}
+}
+
+func antigravityTitleRoots(agent parser.AgentType, configured []string) []string {
+	if agent != parser.AgentAntigravityCLI {
+		return configured
+	}
+	var roots []string
+	seen := make(map[string]struct{}, len(configured))
+	for _, root := range configured {
+		expanded, _ := parser.ExpandAntigravityCLIRoot(root)
+		for _, candidate := range expanded {
+			if _, dup := seen[candidate]; dup {
+				continue
+			}
+			seen[candidate] = struct{}{}
+			roots = append(roots, candidate)
+		}
+	}
+	return roots
+}
+
+// SnapshotAntigravityTitleStates returns the title-input state each root's
+// titles were last applied from, keyed by conversation_summaries.db path.
+func (e *Engine) SnapshotAntigravityTitleStates() map[string]parser.AntigravityTitleState {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	states := make(map[string]parser.SQLiteContainerState)
-	for path, applied := range e.appliedAntigravityTitles {
-		states[path] = applied.state
+	states := make(map[string]parser.AntigravityTitleState)
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
+			path := filepath.Join(root, parser.AntigravitySummariesDBName)
+			if applied, ok := e.appliedNativeTitles[path]; ok {
+				states[path] = parser.AntigravityTitleState{
+					Summary:     applied.state,
+					Annotations: applied.annState,
+				}
+			}
+		}
 	}
 	return states
 }
 
 // Mirror snapshots change only on extraction, so persisted states can seed a delta engine.
-func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.SQLiteContainerState) {
+func (e *Engine) InjectAntigravityTitleStates(states map[string]parser.AntigravityTitleState) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	e.appliedAntigravityTitles = make(map[string]appliedAntigravityTitles, len(states))
+	if e.appliedNativeTitles == nil {
+		e.appliedNativeTitles = make(map[string]appliedNativeTitleStore)
+	}
 	now := time.Now()
-	for _, root := range e.sources().agentDirs[parser.AgentAntigravity] {
-		path := filepath.Join(root, parser.AntigravitySummariesDBName)
-		if state, ok := states[path]; ok {
-			e.appliedAntigravityTitles[path] = appliedAntigravityTitles{state: state, readAt: now}
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
+			path := filepath.Join(root, parser.AntigravitySummariesDBName)
+			delete(e.appliedNativeTitles, path)
+			if state, ok := states[path]; ok {
+				e.appliedNativeTitles[path] = appliedNativeTitleStore{
+					state:         state.Summary,
+					primaryExists: state.Summary != (parser.SQLiteContainerState{}),
+					annState:      state.Annotations,
+					readAt:        now,
+				}
+			}
 		}
 	}
-}
-
-func (e *Engine) recordAntigravityTitleUpdates(stats SyncStats) {
-	if stats.TitlesUpdated > 0 || stats.Failed > 0 {
-		e.mu.Lock()
-		if stats.TitlesUpdated > 0 && stats.ProcessingComplete() {
-			e.lastSync = time.Now()
-		}
-		e.lastSyncStats.TitlesUpdated += stats.TitlesUpdated
-		e.lastSyncStats.Failed += stats.Failed
-		e.mu.Unlock()
-	}
-}
-
-func (e *Engine) applyAntigravityStoreTitles(ctx context.Context, root string, titles map[string]string) (updated int, err error) {
-	if len(titles) == 0 {
-		return 0, nil
-	}
-	prefix := e.idPrefix + string(parser.AgentAntigravity) + ":"
-	ids := make([]string, 0, len(titles))
-	for id := range maps.Keys(titles) {
-		ids = append(ids, prefix+id)
-	}
-	slices.Sort(ids)
-	stored, err := e.db.ListSessionWriteIdentitiesByID(ctx, ids)
-	if err != nil {
-		return 0, err
-	}
-	var archived map[string]db.SessionWriteIdentity
-	if reader, ok := e.archiveStore.(sessionWriteIdentityReader); ok && e.deferredAntigravityTitles != nil {
-		// A rebuild copies archived sessions without sources only after this pass.
-		if archived, err = reader.ListSessionWriteIdentitiesByID(ctx, ids); err != nil {
-			return 0, err
-		}
-	}
-	for _, id := range ids {
-		session, ok := stored[id]
-		deferred := false
-		if !ok {
-			session, deferred = archived[id]
-		}
-		if !ok && !deferred {
-			continue
-		}
-		title := db.SanitizeUTF8(titles[strings.TrimPrefix(id, prefix)])
-		if session.SessionName != nil && *session.SessionName == title ||
-			session.SessionName == nil && title == "" {
-			continue
-		}
-		if !e.antigravityRootOwns(root, session.FilePath) || !e.cwdFilter.allows(session.Cwd) {
-			continue
-		}
-		var name *string
-		if title != "" {
-			name = &title
-		}
-		if deferred {
-			e.deferredAntigravityTitles[id] = name
-			continue
-		}
-		// Trashed sessions take the title too, so restoring one needs no store change.
-		if err := e.db.RefreshNativeSessionName(ctx, id, name); err != nil {
-			return updated, err
-		}
-		updated++
-	}
-	return updated, nil
-}
-
-// antigravityRootOwns keeps a store from renaming a same-ID session that
-// belongs to another configured root.
-func (e *Engine) antigravityRootOwns(root, storedPath string) bool {
-	if e.pathRewriter != nil {
-		if e.storedPathResolver == nil {
-			return false
-		}
-		resolved, ok := e.storedPathResolver(storedPath)
-		if !ok {
-			return false
-		}
-		storedPath = resolved
-	}
-	owner, ok := parser.AntigravitySessionRoot(storedPath)
-	return ok && sameReconciliationSourcePath(owner, root)
 }

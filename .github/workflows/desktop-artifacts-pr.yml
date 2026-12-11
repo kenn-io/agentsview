@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - 'scripts/lib/go-toolchain.sh'
       - 'frontend/**'
       - 'go.mod'
       - 'go.sum'
@@ -16,4 +17,5 @@ permissions: read-all
 
 jobs:
   run:
+    cache-mode: read
     uses: ./.github/workflows/desktop-artifacts.yml

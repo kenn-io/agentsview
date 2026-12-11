@@ -20,14 +20,57 @@ Read this file before adding or changing tests.
 - Test helpers must use testify for their own assertions.
 - Use the existing `testDB(t)` helper for database tests.
 - Use `t.TempDir()` for temporary directories.
+- Register `t.Cleanup` to close a Docbank vault, artifact repository, or raw
+  archive right after opening it, even when the test also closes it
+  explicitly. A failed `require` skips the explicit close, and `t.TempDir()`
+  then removes the directory under the open vault. Docbank keeps its
+  upload-directory lock in a per-user registry keyed by directory inode, so
+  the next directory that reuses that inode cannot open a vault in any test
+  process until the leaked vault exits.
+- Never locate files from a path returned by `runtime.Caller` or a stack trace;
+  builds use `-trimpath`, so those paths are module-relative. Tests run from
+  their package directory, so use paths relative to it, such as `testdata/...`
+  or `filepath.Join("..", "..", "docs")`.
+- Put a test that exercises the macOS file watcher in a `watch*_test.go` or
+  `*_darwin_test.go` file, or give its file a build constraint that names
+  darwin. On pull requests, the macOS FSEvents job runs only the tests that
+  `scripts/macos-watcher-tests.sh` selects by those rules.
+- A package whose tests load IANA timezone names, such as `America/New_York`,
+  keeps a `tzdata_test.go` that imports `time/tzdata`. Trimmed test binaries
+  cannot read the zone database in `GOROOT`, and Windows has no system copy.
+- Tests must bind loopback (`127.0.0.1:0` or `[::1]:0`, or `httptest`, which
+  already does). A wildcard listen (`0.0.0.0`, `[::]`, bare `:0`) makes the
+  host firewall prompt for the test binary, and because `go test` relinks it
+  into a fresh temporary directory every run, the prompt returns every run. A
+  test that genuinely needs wildcard bind semantics must call
+  `internal/testutil.RequireWildcardListen(t)` first, which skips it on local
+  Windows runs unless `CI=true`. `AGENTSVIEW_TEST_WILDCARD_LISTEN=1` enables
+  these tests; `0` skips them on every platform.
+
+For ClickHouse read tests that need the standard populated mirror, use
+`newClonedReadStore(t)`. Choose the fixture for each test using the
+[ClickHouse storage guide](storage.md#clickhouse-test-fixtures).
 
 ### Timing budgets
 
-The kit `deadlinetest` analyzer, run by `kennlint` in `make lint` and `make lint-ci`, rejects sub-second constant budgets in tests outside a `testing/synctest` bubble, such as `context.WithTimeout`, `time.After`, timers, and testify `Eventually`. Wait on a real event, run the test under `synctest.Test`, or use a long hang guard on a `select` that already waits for the event. Mutex acquisition does not durably block in a synctest bubble.
+The kit `deadlinetest` analyzer, run by `kennlint` in `make lint` and
+`make lint-ci`, rejects sub-second constant budgets in tests outside a
+`testing/synctest` bubble, such as `context.WithTimeout`, `time.After`, timers,
+and testify `Eventually`. It also checks configuration fields, same-module
+helper arguments, and standalone `time.Now().Add` deadlines. Wait on a real
+event, run the test under `synctest.Test`, or use a long hang guard on a
+`select` that already waits for the event. Mutex acquisition does not durably
+block in a synctest bubble.
 
-Mark a site `//nolint:kennlint // reason` only when the asserted result is the deadline or cancellation expiring, or when a `select` on a timer shows that an event does not happen. The reason names which case applies and what holds the wait.
+Mark a site `//nolint:kennlint // deadlinetest: <reason>` only when the asserted
+result is the deadline or cancellation expiring, or when a `select` on a timer
+shows that an event does not happen. The reason names which case applies and
+what holds the wait.
 
-The check sees only the `fts5` test files each lint run compiles: Linux and Windows in full, and on macOS only the packages the macOS job lints. Tests behind `pgtest`, `chtest`, `duckdbtest`, or `s3test` go unchecked. It skips short positive `Never` windows, which cannot fail.
+The check sees only the `fts5` test files each lint run compiles: Linux and
+Windows in full, and on macOS only the packages the macOS job lints. Tests
+behind `pgtest`, `chtest`, or `s3test` go unchecked. It skips short positive
+`Never` windows, which cannot fail.
 
 ## Frontend and End-to-End Tests
 

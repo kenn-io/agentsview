@@ -48,10 +48,11 @@ The index does not embed every message individually. The embeddable universe —
 - **User documents**: one document per embeddable user message.
 - **Run documents**: a maximal sequence of contiguous embeddable assistant
   messages within one session, bounded by embeddable user rows, session edges,
-  and `is_sidechain` transitions (a contiguous sidechain block forms its own
-  run and never mixes with non-sidechain messages). Member texts are joined in
-  ordinal order with a single blank line (`"\n\n"`); no role labels, markers,
-  or metadata are injected into the embedded text.
+  `is_sidechain` transitions, and a size cap of `4 × max_input_chars` runes. A
+  run closes after the message that reaches the cap; the next message starts a
+  new run keyed by its own first member. Sidechain blocks form separate runs.
+  Member texts are joined in ordinal order with a single blank line (`"\n\n"`);
+  no role labels, markers, or metadata are injected into the embedded text.
 
 The boundary term is deliberately "embeddable user row", not "human turn": user
 rows the system-prefix filter excludes (interruptions, task notifications,
@@ -135,13 +136,15 @@ only affects data parsed before per-message UUIDs existed.
 
 ## Mirror schema versioning
 
-`vector_meta` carries a `mirror_schema_version` key (currently `"3"`). It covers
+`vector_meta` carries a `mirror_schema_version` key (currently `"4"`). It covers
 both the mirror's DDL shape and its document-identity scheme — what one
 `vector_messages` row *means* — and is bumped whenever either changes in a way
 old rows cannot simply be read as-is. History: `"2"` added the
 `ordinal_end`/`subordinate`/`offsets` columns while still holding one row per
 message; `"3"` switched document identity to run-grouped units with no DDL
-change.
+change; `"4"` caps assistant runs. A listed older stamp (`"3"` for the message
+store) is accepted for reads and restamped in place on writable open, preserving
+vectors and generations.
 
 On a mismatch — including the key being absent while any mirror state already
 exists:
@@ -276,6 +279,12 @@ instead of being deleted outright, so a same-scan reinsert under the same
 `doc_key` survives via upsert and keeps its `embed_gen` rather than
 re-embedding.
 
+An incremental refresh scans each session newer than the watermark whole. For
+sessions that emit a non-deleted unit, it removes documents the scan did not
+produce. A re-sync that changes an earlier assistant message's length moves
+later run boundaries, and this drops the superseded pieces. Other sessions wait
+for a full refresh or journal reconciliation.
+
 An incremental refresh also reads the archive's session deletion journal from
 the revision stored in `vectors.db`. It removes the documents of permanently
 deleted sessions and rescans reinserted sessions whole, whatever their end time.
@@ -312,13 +321,31 @@ or periodic retry. The document is attempted again only when its content changes
 (a new `content_hash`), a full rebuild clears the generation's stamps, or a
 config change creates a generation with a new fingerprint.
 
-### Scope (`include_automated`)
+### Scope (`include_automated`, `agents`, `roles`)
 
 Whether automated sessions are in the embeddable universe is stored in
-`vector_meta` (`scope_include_automated`). Changing it — in config or via the
-one-off `--include-automated` flag — forces a full mirror *reconciliation*, not
-a re-embed: it inserts or removes rows to match the new scope, but documents
-that stay in scope and are unchanged keep their existing stamps.
+`vector_meta` (`scope_include_automated`). The `[vector] agents` list is stored
+as `scope_agents`, sorted, deduplicated, and comma-joined. A missing key reads as
+an empty list, so an upgrade forces no rescan. A `[vector] roles` list that
+names one role appends `;roles=<role>` to the `scope_agents` value; with both
+roles or none, the value has no suffix and matches what older versions store.
+Before downgrading to a version without `roles`, remove the key from the config
+so that version can start. Its next build reconciles the index to include both
+roles. Only the local message store applies either list; Recall and hosted
+PostgreSQL embeddings ignore them.
+The scan reads both roles before filtering, even when only one is embedded.
+
+Changing any of these values forces a full mirror *reconciliation*, not a re-embed:
+it inserts or removes rows to match the new scope, but documents that stay in
+scope and are unchanged keep their existing stamps. `include_automated` can
+change in config or via the one-off `--include-automated` flag; `agents` and `roles` come
+only from config.
+
+The run cap is stored as `run_max_runes` in the store's metadata. A missing or
+changed cap forces one full reconciliation, including idle sessions older than
+the watermark. Only pieces whose text changes re-embed. The key is cleared
+before reshaping and stored after a successful refresh, so an interrupted
+reshape still reconciles fully if the previous cap is restored.
 
 ## Concurrency and locking
 
@@ -332,10 +359,10 @@ never contend with archive writes:
 - Without a daemon, the CLI takes the same `vectors.write.lock` itself and runs
   the build in-process.
 
-The after-sync scheduler debounces sync-completion signals about 30s before
-triggering a build, and never blocks sync on embedding. A build already in
-progress causes a new trigger to be dropped, not queued — the pending state is
-left set so the next debounce or backstop tick picks it up. A periodic backstop
+On AC power with no other build running, the after-sync scheduler starts a build
+within 30s of the first sync-completion signal (encoding and search results can
+finish later), and never blocks sync on embedding. Changes announced during a
+build trigger a follow-up as soon as it finishes. A periodic backstop
 (`backstop_interval`, default 24h) runs a full reconciliation independent of
 sync activity, to catch stragglers from crashes or transient encode failures; if
 a backstop tick lands while a build is already running, it's remembered so the
@@ -436,14 +463,15 @@ uniform. The HTTP response serializes `db.ContentMatch` directly; the MCP
 - **Semantic and hybrid unit rows** carry the embedded unit's span from the
   vectors.db mirror — embedding identity, including build scope.
 - **Lexical rows and hybrid unit-less rows** carry a structurally derived unit
-  computed from the messages/sessions tables only. Deterministic, never
-  depends on whether a vector index exists or is fresh — lexical output must
-  not flicker with index state.
+  computed from the messages/sessions tables only, without the size cap.
+  Deterministic, never depends on whether a vector index exists or is fresh —
+  lexical output must not flicker with index state.
 
-Derived and embedded spans coincide except where embedding scope diverges from
-structure: sessions excluded from the build (`include_automated = false`) and
-messages newer than the last mirror refresh. There is deliberately no provenance
-discriminator field on the wire — the mode implies it.
+Derived and embedded spans differ for capped assistant runs, sessions excluded
+from the build (`include_automated = false` or omitted from `agents`), messages
+whose role is omitted from `roles`, and messages newer than the last mirror
+refresh. There is deliberately no provenance discriminator field on the wire —
+the mode implies it.
 
 Hybrid unit-less rows (FTS hits whose message resolves to no mirror unit) are
 classified **before** scope filtering and the RRF merge, so `scope` exclusion,
@@ -453,8 +481,9 @@ as top-level.
 
 ### Derived-unit rules
 
-The structural rules mirror `ScanEmbeddableUnits`'s reducer, so derived spans
-equal embedding-unit spans on in-scope data. An **embeddable user row** is
+The structural rules mirror `ScanEmbeddableUnits`'s reducer without its size
+cap, so derived spans equal embedding-unit spans on in-scope data except where
+the index split a long run. An **embeddable user row** is
 `role = 'user' AND is_system = 0` with content not system-prefixed (the dialect
 `SystemPrefixSQL` predicate); an **embeddable assistant row** is the same with
 `role = 'assistant'` — the prefix predicate constrains only user rows, so a
@@ -484,8 +513,8 @@ Automation gating is deliberately ignored: derivation is structural, so matches
 inside automated sessions still get real ranges. The invariant, pinned by the
 reducer-equivalence test in `internal/db/unit_range_test.go`: derivation at any
 member ordinal of any unit produced by
-`ScanEmbeddableUnits(include_automated = true)` returns exactly that unit's
-`[Ordinal, OrdinalEnd]`.
+an uncapped `ScanEmbeddableUnits(include_automated = true)` scan returns
+exactly that unit's `[Ordinal, OrdinalEnd]`.
 
 `subordinate` for derived rows uses the reducer's formula: session-subordinate
 (`relationship_type IN ('subagent','fork')`, or parent-linked with
@@ -498,10 +527,10 @@ backend-neutral seam, `UnitBoundsQuerier`, with two batched methods:
 `NearestUserBoundaries` (the nearest exclusive embeddable-user boundaries around
 each probe) and `RunExtents` (the first/last member ordinals of the anchor's
 same-sidechain run within an exclusive interval). `internal/db`,
-`internal/postgres`, and `internal/duckdb` each implement the seam with their
-own dialect SQL; `internal/db` never references the other stores, and co-located
-parity and reducer-parity tests in each package pin identical observable output
-across backends.
+`internal/postgres`, and `internal/clickhouse` each implement the seam with
+their own dialect SQL; `internal/db` never references the other stores, and
+co-located parity and reducer-parity tests in each package pin identical
+observable output across backends.
 
 - **Shared resolvers, SQL-only backends.** `ResolveUserBoundaries` and
   `ResolveRunExtents` own the orchestration — probe dedup, chunking at the
@@ -561,6 +590,7 @@ covers the invariants.
   content duplicated into PG so snippets and anchoring reuse the exact local
   mirror semantics (rebuilding content from `messages` at query time would
   need duplicate extraction logic that can drift).
+- Kit attaches to each application-owned chunk table for replacement and raw nearest-chunk search. AgentsView owns generations, document metadata, and result hydration.
 - `vector_chunks_g<id>` is one table per generation with a `halfvec(N)` column
   and an HNSW cosine index. Per-generation tables are required because a
   pgvector column has a fixed typed dimension; `halfvec` stays under HNSW's
@@ -663,9 +693,7 @@ covers the invariants.
   below k for large fetches, so each search runs
   `SET LOCAL hnsw.ef_search = clamp(k, 40, 1000)` in the query transaction.
   For k past pgvector's 1000 ceiling, `hnsw.iterative_scan = 'relaxed_order'`
-  (pgvector >= 0.8) lets the scan continue; the GUC is probed with
-  `current_setting(..., missing_ok)` first so older pgvector skips it instead
-  of aborting the transaction.
+  lets the scan continue. Semantic search requires pgvector 0.8.0 or newer.
 - The hybrid keyword leg selects ILIKE candidates in recency order over the
   embedded-universe predicates, resolves them to units through
   `ResolveMessageUnits` point lookups against `vector_documents`, and feeds
@@ -675,8 +703,12 @@ covers the invariants.
 
 ## Error taxonomy
 
-Two sentinel errors carry every semantic/hybrid failure across CLI, HTTP, and
-MCP:
+CLI and MCP hybrid requests opt into one keyword-only retry after
+`ErrSemanticUnavailable`. A successful retry returns `effective_mode: hybrid_keyword`
+and a reason in `note`. Semantic-only requests and HTTP callers that leave
+`allow_keyword_fallback` off still receive the errors below.
+
+Two sentinel errors classify semantic/hybrid failures:
 
 | Sentinel                 | Meaning                                                                                                                                        | HTTP |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
@@ -690,8 +722,8 @@ stale-fingerprint case.
 
 The distinction matters for callers: 501 means the feature will not work until
 something is configured or built; 503 means it should work and is worth
-retrying. CLI and MCP surface the same cause-specific remediation text described
-in the [user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
+retrying. Calls that return an error surface the cause-specific remediation
+text described in the [user-facing error taxonomy](/docs/semantic-search/#error-taxonomy).
 
 ## Skill generation
 

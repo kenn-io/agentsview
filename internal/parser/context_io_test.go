@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,14 +95,28 @@ func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
 			entryType: "user", line: `{"type":"user","message":{"content":"x"}}`,
 		}
 	}
-	ctx := newCancelOnErrCheckContext(t, 2)
-
-	_, err := parseDAG(
-		ctx, entries, "session", "project", "machine", "",
-		FileInfo{}, nil, time.Time{}, time.Time{}, claudeSessionMeta{},
+	_, _, err := parseDAG(
+		newCancelOnErrCheckContext(t, 2), entries, "session", "project", "machine", "",
+		FileInfo{}, nil, time.Time{}, time.Time{}, claudeSessionMeta{}, false,
 	)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestClaudeSubtreeUserTurnsStopsAfterContextCancellation(t *testing.T) {
+	entries := make([]dagEntry, 1024)
+	children := make(map[string][]int, len(entries))
+	for i := range entries {
+		entries[i] = dagEntry{uuid: fmt.Sprintf("entry-%d", i), entryType: "assistant"}
+		if i > 0 {
+			children[entries[i-1].uuid] = []int{i}
+		}
+	}
+	// Four checks traverse the tree; the fifth cancels during counting.
+	turns, channel, err := subtreeBranchWeightsContext(newCancelOnErrCheckContext(t, 5), entries, children, 0)
 
 	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, turns, "counting must stop before returning completed counts")
+	assert.Nil(t, channel, "counting must stop before returning completed counts")
 }
 
 func TestCodexPostReadUsageAccumulationStopsAfterContextCancellation(t *testing.T) {
@@ -172,4 +187,46 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
+	blanks := strings.Repeat("\n", 256*1024)
+	for _, tc := range []struct {
+		name   string
+		checks int
+		write  func(t *testing.T, root string) string
+	}{
+		{"primary scan", 4, func(t *testing.T, root string) string {
+			t.Helper()
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child, blanks+`{"type":"session","id":"child"}`+"\n")
+			return child
+		}},
+		{"parent scan", 6, func(t *testing.T, root string) string {
+			t.Helper()
+			parent := filepath.Join(root, "other", "parent.jsonl")
+			writePiRawFixture(t, parent, blanks)
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child,
+				`{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+			return child
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			child := tc.write(t, root)
+			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := RawCaptureSourcesForChangedPath(
+				t.Context(), provider, ChangedPathRequest{Path: child},
+			)
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			_, _, err = ResolveRawCapturePlan(
+				newCancelOnErrCheckContext(t, tc.checks), provider, sources[0],
+			)
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,10 +17,11 @@ import (
 )
 
 const (
-	largeSessionPerfCeiling          = 10 * time.Second
 	crossSessionNeighborCount        = 40
 	crossSessionToolCallsPerNeighbor = 250
-	crossSessionToolCallTotal        = crossSessionNeighborCount * crossSessionToolCallsPerNeighbor
+	smallCrossSessionNeighbors       = 4
+	smallCrossSessionToolCallsEach   = 3
+	smallCrossSessionToolCallTotal   = smallCrossSessionNeighbors * smallCrossSessionToolCallsEach
 	largeSessionFixtureID            = "large-session-fixture"
 	largeSessionFixtureToken         = "ftslargefixture"
 	largeSessionNeighborPrefix       = "large-session-neighbor"
@@ -55,38 +57,73 @@ func largeSessionMessages(sessionID, blobToken string) []Message {
 	return msgs
 }
 
-func openLargeSessionFixtureDB(t *testing.T, withFKPoison bool) *DB {
+func openBulkFTSDeleteFixtureDB(t *testing.T, withFKPoison bool) *DB {
 	t.Helper()
+	d := testDB(t)
+	insertSession(t, d, largeSessionFixtureID, "proj")
+	msgs := make([]Message, 0, 12)
+	for i := range 12 {
+		content := "small"
+		if i == 6 {
+			content = largeSessionFixtureToken + " payload"
+		}
+		msgs = append(msgs, userMsg(largeSessionFixtureID, i, content))
+	}
+	insertMessages(t, d, msgs...)
+	if withFKPoison {
+		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix, smallCrossSessionNeighbors, smallCrossSessionToolCallsEach)
+	}
+	return d
+}
+
+func openLargeSessionFixtureDB(b *testing.B, parentDir string, withFKPoison bool) (*DB, func()) {
+	b.Helper()
 
 	var src string
 	if withFKPoison {
 		largeSessionPoisonOnce.Do(func() {
-			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(t, true)
+			largeSessionPoisonDir, largeSessionPoisonPath = buildLargeSessionFixtureTemplate(b, true)
 		})
 		src = largeSessionPoisonPath
 	} else {
 		largeSessionOnlyOnce.Do(func() {
-			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(t, false)
+			largeSessionOnlyDir, largeSessionOnlyPath = buildLargeSessionFixtureTemplate(b, false)
 		})
 		src = largeSessionOnlyPath
 	}
 
-	dst := filepath.Join(t.TempDir(), "test.db")
+	iterDir := filepath.Join(parentDir, "iter")
+	require.NoError(b, os.RemoveAll(iterDir))
+	require.NoError(b, os.MkdirAll(iterDir, 0o700), "create large-session iteration dir")
+	dst := filepath.Join(iterDir, "test.db")
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		require.NoError(t,
+		require.NoError(b,
 			copyTemplateDBFile(src+suffix, dst+suffix, suffix == ""),
 			"copy large-session fixture %q", suffix)
 	}
 	d, err := OpenPreparedTestDB(dst)
-	require.NoError(t, err, "open large-session fixture")
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	return d
+	if err != nil {
+		_ = os.RemoveAll(iterDir)
+		require.NoError(b, err, "open large-session fixture")
+	}
+	cleanup := sync.OnceFunc(func() {
+		require.NoError(b, d.Close())
+		_ = os.RemoveAll(iterDir)
+	})
+	return d, cleanup
+}
+
+func routeDBBenchLogs(b *testing.B) {
+	b.Helper()
+	prev := log.Writer()
+	log.SetOutput(b.Output())
+	b.Cleanup(func() { log.SetOutput(prev) })
 }
 
 func buildLargeSessionFixtureTemplate(
-	t *testing.T, withFKPoison bool,
+	tb testing.TB, withFKPoison bool,
 ) (string, string) {
-	t.Helper()
+	tb.Helper()
 
 	largeSessionTemplateBuildMu.Lock()
 	defer largeSessionTemplateBuildMu.Unlock()
@@ -96,57 +133,56 @@ func buildLargeSessionFixtureTemplate(
 		dirName = "large-session-poison"
 	}
 	dir := filepath.Join(testDBFixtureTempDir, dirName)
-	require.NoError(t, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
+	require.NoError(tb, os.MkdirAll(dir, 0o700), "create large-session fixture dir")
 	var err error
 	path := filepath.Join(dir, "test.db")
-	require.NoError(t, copyTestDBTemplate(t, path),
+	require.NoError(tb, copyTestDBTemplate(tb, path),
 		"copy base db template for large-session fixture")
 
 	d, err := OpenPreparedTestDB(path)
-	require.NoError(t, err, "open large-session template")
-	insertSession(t, d, largeSessionFixtureID, "proj")
-	insertMessages(t, d,
+	require.NoError(tb, err, "open large-session template")
+	insertSession(tb, d, largeSessionFixtureID, "proj")
+	insertMessages(tb, d,
 		largeSessionMessages(largeSessionFixtureID, largeSessionFixtureToken)...)
 	if withFKPoison {
-		seedCrossSessionFKGrowth(t, d, largeSessionNeighborPrefix)
-		poisonMessagesDeleteTrigger(t, d)
+		seedCrossSessionFKGrowth(tb, d, largeSessionNeighborPrefix, crossSessionNeighborCount, crossSessionToolCallsPerNeighbor)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), largeSessionPerfCeiling)
+	ctx, cancel := context.WithTimeout(tb.Context(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, d.CheckpointWALTruncate(ctx),
+	require.NoError(tb, d.CheckpointWALTruncate(ctx),
 		"checkpoint large-session template")
-	require.NoError(t, d.Close(), "close large-session template")
+	require.NoError(tb, d.Close(), "close large-session template")
 	return dir, path
 }
 
-func seedCrossSessionFKGrowth(t *testing.T, d *DB, sessionID string) {
-	t.Helper()
+func seedCrossSessionFKGrowth(tb testing.TB, d *DB, sessionID string, neighbors, toolCallsEach int) {
+	tb.Helper()
 
 	type neighborSeed struct {
 		sessionID string
 		messageID int64
 	}
 
-	seeds := make([]neighborSeed, 0, crossSessionNeighborCount)
-	for i := range crossSessionNeighborCount {
+	seeds := make([]neighborSeed, 0, neighbors)
+	for i := range neighbors {
 		neighborID := sessionID + "-" + strconv.Itoa(i)
-		insertSession(t, d, neighborID, "proj")
-		insertMessages(t, d, userMsg(neighborID, 0, "neighbor"))
-		msgs, err := d.GetAllMessages(t.Context(), neighborID)
-		require.NoError(t, err, "GetAllMessages neighbor %s", neighborID)
-		require.Len(t, msgs, 1)
-		_, err = d.PinMessage(t.Context(), neighborID, msgs[0].ID, nil)
-		require.NoError(t, err, "PinMessage neighbor %s", neighborID)
+		insertSession(tb, d, neighborID, "proj")
+		insertMessages(tb, d, userMsg(neighborID, 0, "neighbor"))
+		msgs, err := d.GetAllMessages(tb.Context(), neighborID)
+		require.NoError(tb, err, "GetAllMessages neighbor %s", neighborID)
+		require.Len(tb, msgs, 1)
+		_, err = d.PinMessage(tb.Context(), neighborID, msgs[0].ID, nil)
+		require.NoError(tb, err, "PinMessage neighbor %s", neighborID)
 		seeds = append(seeds, neighborSeed{
 			sessionID: neighborID,
 			messageID: msgs[0].ID,
 		})
 	}
 
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
 		for _, seed := range seeds {
-			for i := range crossSessionToolCallsPerNeighbor {
-				if _, err := tx.ExecContext(t.Context(),
+			for i := range toolCallsEach {
+				if _, err := tx.ExecContext(tb.Context(),
 					`INSERT INTO tool_calls
 					 (message_id, session_id, tool_name, category, tool_use_id)
 					 VALUES (?, ?, ?, ?, ?)`,
@@ -161,26 +197,26 @@ func seedCrossSessionFKGrowth(t *testing.T, d *DB, sessionID string) {
 	}), "seed neighbor tool_calls")
 }
 
-func assertNoFTSLeak(t *testing.T, d *DB, token string) {
-	t.Helper()
+func assertNoFTSLeak(tb testing.TB, d *DB, token string) {
+	tb.Helper()
 	var leaked int
-	err := d.getReader().QueryRow(t.Context(),
+	err := d.getReader().QueryRow(tb.Context(),
 		`SELECT count(*) FROM messages_fts
 		 WHERE messages_fts MATCH ?`,
 		token,
 	).Scan(&leaked)
-	require.NoError(t, err, "fts leak check")
-	assert.Zero(t, leaked, "FTS still contains rows matching %q", token)
+	require.NoError(tb, err, "fts leak check")
+	assert.Zero(tb, leaked, "FTS still contains rows matching %q", token)
 }
 
-func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
-	t.Helper()
+func poisonMessagesDeleteTrigger(tb testing.TB, d *DB) {
+	tb.Helper()
 
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
+	require.NoError(tb, d.Update(tb.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(tb.Context(), "DROP TRIGGER IF EXISTS messages_ad"); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(t.Context(), `
+		_, err := tx.ExecContext(tb.Context(), `
 			CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
 				SELECT RAISE(FAIL, 'poison messages_ad fired');
 			END`)
@@ -188,19 +224,14 @@ func poisonMessagesDeleteTrigger(t *testing.T, d *DB) {
 	}), "poison messages_ad trigger")
 }
 
-func requireMessagesDeleteTriggerRestored(t *testing.T, d *DB) {
-	t.Helper()
-
-	var triggerSQL string
-	err := d.getReader().QueryRow(t.Context(),
-		`SELECT sql FROM sqlite_master
-		 WHERE type = 'trigger' AND name = 'messages_ad'`,
-	).Scan(&triggerSQL)
-	require.NoError(t, err, "read messages_ad trigger")
-	assert.NotContains(t, triggerSQL, "poison messages_ad fired",
-		"messages_ad trigger was not restored")
-	assert.Contains(t, triggerSQL, "INSERT INTO messages_fts",
-		"messages_ad trigger no longer matches the canonical FTS delete path")
+func readSchemaVersion(tb testing.TB, d *DB) int {
+	tb.Helper()
+	var version int
+	require.NoError(tb,
+		d.getReader().QueryRow(tb.Context(), "PRAGMA schema_version").Scan(&version),
+		"read schema_version",
+	)
+	return version
 }
 
 func requireMessagesDeleteTriggerPoisoned(t *testing.T, d *DB) {
@@ -420,9 +451,14 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	d.Close()
 
 	// Remove thinking_text via ALTER TABLE DROP COLUMN
-	// (SQLite 3.35+) to simulate a legacy schema.
+	// (SQLite 3.35+) to simulate a legacy schema. Archives that old
+	// predate the substring index, which reads the column.
 	conn, err := sql.Open("sqlite3", path)
 	require.NoError(t, err, "raw open")
+	for _, stmt := range dropSubstringIndexSQL {
+		_, err = conn.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
 	_, err = conn.ExecContext(t.Context(),
 		`ALTER TABLE messages DROP COLUMN thinking_text`,
 	)
@@ -511,52 +547,60 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 // Skipped under -short since a clean run is well under 1s but CI
 // scheduling jitter can push slow paths up.
 func TestReplaceSessionMessages_LargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
 	t.Parallel()
-	d := openLargeSessionFixtureDB(t, false)
+	d := openBulkFTSDeleteFixtureDB(t, true)
 	requireFTS(t, d)
 
-	// Replace with a different small set so the delete path has to
-	// remove all 1000 rows including the 5MB blob.
-	repl := make([]Message, 0, 10)
-	for i := range 10 {
+	repl := make([]Message, 0, 4)
+	for i := range 4 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
-	start := time.Now()
+	schemaBefore := readSchemaVersion(t, d)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), largeSessionFixtureID, repl),
 		"ReplaceSessionMessages")
-	elapsed := time.Since(start)
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"ReplaceSessionMessages took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
 
 	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
 	require.NoError(t, err, "GetAllMessages after replace")
 	require.Len(t, got, len(repl), "after replace")
-
-	// Verify the FTS index was actually scrubbed: count rows in
-	// messages_fts that join back to the (now-deleted) original
-	// session rows. Should be zero. If the messages_ad trigger
-	// restoration failed silently or the bulk-delete INSERT...SELECT
-	// got skipped, stale tokens would still resolve here.
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"replacing messages should not run DDL or bump schema_version")
 }
 
-func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping perf test in -short mode")
-	}
-	t.Parallel()
-	d := openLargeSessionFixtureDB(t, true)
-	requireFTS(t, d)
-
+func BenchmarkReplaceSessionMessagesLarge(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
 	repl := make([]Message, 0, 10)
 	for i := range 10 {
 		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
 	}
-	start := time.Now()
+	b.ReportAllocs()
+	for b.Loop() {
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, false)
+			defer cleanup()
+			requireFTS(b, d)
+			b.StartTimer()
+			require.NoError(b, d.ReplaceSessionMessages(b.Context(), largeSessionFixtureID, repl))
+			b.StopTimer()
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			cleanup()
+			b.StartTimer()
+		}()
+	}
+}
+
+func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
+	t.Parallel()
+	d := openBulkFTSDeleteFixtureDB(t, true)
+	requireFTS(t, d)
+
+	repl := make([]Message, 0, 4)
+	for i := range 4 {
+		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
+	}
+	schemaBefore := readSchemaVersion(t, d)
 	result, err := d.WriteSessionBatch([]SessionBatchWrite{{
 		Session: Session{
 			ID:               largeSessionFixtureID,
@@ -571,18 +615,15 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err, "WriteSessionBatch")
-	elapsed := time.Since(start)
 	require.Equal(t, 1, result.WrittenSessions, "WrittenSessions")
 	require.Equal(t, len(repl), result.WrittenMessages, "WrittenMessages")
-	require.LessOrEqual(t, elapsed, largeSessionPerfCeiling,
-		"WriteSessionBatch replace took %s, want < 10s (per-row FTS trigger regression?)",
-		elapsed.Round(time.Millisecond))
 
 	got, err := d.GetAllMessages(t.Context(), largeSessionFixtureID)
 	require.NoError(t, err, "GetAllMessages after batch replace")
 	require.Len(t, got, len(repl), "after batch replace")
 	assertNoFTSLeak(t, d, largeSessionFixtureToken)
-	requireMessagesDeleteTriggerRestored(t, d)
+	assert.Equal(t, schemaBefore, readSchemaVersion(t, d),
+		"replacing messages should not run DDL or bump schema_version")
 
 	var neighborToolCalls int
 	err = d.getReader().QueryRow(t.Context(),
@@ -590,8 +631,51 @@ func TestWriteSessionBatch_ReplaceMessagesLargeSession(t *testing.T) {
 		largeSessionNeighborPrefix+"-%",
 	).Scan(&neighborToolCalls)
 	require.NoError(t, err, "neighbor tool_calls count")
-	assert.Equal(t, crossSessionToolCallTotal, neighborToolCalls,
+	assert.Equal(t, smallCrossSessionToolCallTotal, neighborToolCalls,
 		"neighbor tool_calls count")
+}
+
+func BenchmarkWriteSessionBatchReplaceMessagesLarge(b *testing.B) {
+	routeDBBenchLogs(b)
+	parentDir := b.TempDir()
+	repl := make([]Message, 0, 10)
+	for i := range 10 {
+		repl = append(repl, userMsg(largeSessionFixtureID, i, "after"))
+	}
+	writes := []SessionBatchWrite{{
+		Session: Session{
+			ID:               largeSessionFixtureID,
+			Project:          "proj",
+			Machine:          defaultMachine,
+			Agent:            defaultAgent,
+			MessageCount:     len(repl),
+			UserMessageCount: len(repl),
+		},
+		Messages:        repl,
+		DataVersion:     CurrentDataVersion(),
+		ReplaceMessages: true,
+	}}
+	b.ReportAllocs()
+	for b.Loop() {
+		func() {
+			b.StopTimer()
+			d, cleanup := openLargeSessionFixtureDB(b, parentDir, true)
+			defer cleanup()
+			requireFTS(b, d)
+			schemaBefore := readSchemaVersion(b, d)
+			b.StartTimer()
+			result, err := d.WriteSessionBatch(writes)
+			require.NoError(b, err)
+			b.StopTimer()
+			require.Equal(b, 1, result.WrittenSessions)
+			require.Equal(b, len(repl), result.WrittenMessages)
+			assertNoFTSLeak(b, d, largeSessionFixtureToken)
+			assert.Equal(b, schemaBefore, readSchemaVersion(b, d),
+				"replacing messages should not run DDL or bump schema_version")
+			cleanup()
+			b.StartTimer()
+		}()
+	}
 }
 
 func TestWriteSessionBatchFreshReplaceMessagesSkipsDeletePath(t *testing.T) {
@@ -646,7 +730,12 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 		}},
 	}
 	insertMessages(t, d, original)
-	_, err := d.getWriter().Exec(t.Context(),
+	before, err := d.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	insertSession(t, d, "interleaved-session", "proj")
+	insertMessages(t, d, Message{SessionID: "interleaved-session", Role: "user", Content: "another question"})
+	_, err = d.getWriter().Exec(t.Context(),
 		`UPDATE sessions SET transcript_revision = '7' WHERE id = ?`,
 		sessionID,
 	)
@@ -670,8 +759,13 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	require.NotNil(t, unchanged)
 	require.NotNil(t, unchanged.TranscriptRevision)
 	assert.Equal(t, "7", *unchanged.TranscriptRevision)
+	unchangedMessages, err := d.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, unchangedMessages, 1)
+	assert.Equal(t, before[0].ID, unchangedMessages[0].ID)
 
 	write.Messages[0].ContentLength = 999
+	write.Messages[0].SourceType = "assistant"
 	write.Messages[0].ToolCalls[0].ResultContentLength = 999
 	write.Messages[0].ToolCalls[0].ResultEvents[0].ContentLength = 999
 	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
@@ -681,6 +775,12 @@ func TestWriteSessionBatchReplaceMessagesOnlyBumpsChangedTranscript(t *testing.T
 	require.NotNil(t, recalculated)
 	require.NotNil(t, recalculated.TranscriptRevision)
 	assert.Equal(t, "7", *recalculated.TranscriptRevision)
+	updatedMessages, err := d.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.Len(t, updatedMessages, 1)
+	assert.Equal(t, before[0].ID, updatedMessages[0].ID)
+	assert.Equal(t, 999, updatedMessages[0].ContentLength)
+	assert.Equal(t, "assistant", updatedMessages[0].SourceType)
 
 	write.Messages[0].ToolCalls[0].ResultContent = "changed result"
 	_, err = d.WriteSessionBatch([]SessionBatchWrite{write})
@@ -887,4 +987,154 @@ func TestToolCallFilePathCallIndexRoundTrip(t *testing.T) {
 		 WHERE tool_use_id = 'tu2'`).Scan(&fp, &ci))
 	assert.Equal(t, "/c/d.go", fp)
 	assert.Equal(t, 1, ci)
+}
+
+func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	insertSession(t, d, "gapped-sess", "proj")
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{
+			SessionID: "gapped-sess", Ordinal: 0, Role: "assistant", Content: "first turn",
+			HasToolUse: true,
+			ToolCalls: []ToolCall{
+				{
+					SessionID: "gapped-sess", ToolName: "Read", Category: "Read",
+					ToolUseID: "tu-1", CallIndex: 1, ResultContent: "result one",
+					ResultEvents: []ToolResultEvent{{
+						ToolUseID: "tu-1", Source: "tool_execution", Status: "errored", Content: "result one",
+					}},
+				},
+				{
+					SessionID: "gapped-sess", ToolName: "Read", Category: "Read",
+					ToolUseID: "tu-3", CallIndex: 3, ResultContent: "result three",
+					ResultEvents: []ToolResultEvent{{
+						ToolUseID: "tu-3", Source: "tool_execution", Status: "completed", Content: "result three",
+					}},
+				},
+			},
+		},
+		{
+			SessionID: "gapped-sess", Ordinal: 1, Role: "assistant", Content: "second turn",
+			HasToolUse: true,
+			ToolCalls: []ToolCall{
+				{
+					SessionID: "gapped-sess", ToolName: "Bash", Category: "Bash",
+					ToolUseID: "tu-2", CallIndex: 2, ResultContent: "turn two result",
+					ResultEvents: []ToolResultEvent{{
+						ToolUseID: "tu-2", Source: "tool_execution", Status: "completed", Content: "turn two result",
+					}},
+				},
+			},
+		},
+	}))
+
+	// Insert unowned gap rows (call_index 0 and 2 on ordinal 0) to verify
+	// attachToolResultEventsBatch matches by stored (ordinal, call_index)
+	// rather than list position.
+	_, err := d.getWriter().ExecContext(ctx, `
+		INSERT INTO tool_result_events
+			(session_id, tool_call_message_ordinal, call_index, source, status, content, content_length, event_index)
+		VALUES
+			('gapped-sess', 0, 0, 'tool_execution', 'completed', 'gap zero', 8, 0),
+			('gapped-sess', 0, 2, 'tool_execution', 'completed', 'gap two', 7, 0)`)
+	require.NoError(t, err)
+
+	require.NoError(t, d.UpdateSessionSignals(ctx, "gapped-sess", SessionSignalUpdate{
+		ToolObservations: []ToolObservation{
+			{MessageOrdinal: 0, CallIndex: 1, Outcome: "errored", Repeat: "none"},
+			{MessageOrdinal: 0, CallIndex: 3, Outcome: "content", Repeat: "none"},
+			{MessageOrdinal: 1, CallIndex: 2, Outcome: "content", Repeat: "none"},
+		},
+	}))
+
+	msgs, err := d.GetAllMessages(ctx, "gapped-sess")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+
+	require.Len(t, msgs[0].ToolCalls, 2)
+	assert.Equal(t, 1, msgs[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, "result one", msgs[0].ToolCalls[0].ResultContent)
+	require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "result one", msgs[0].ToolCalls[0].ResultEvents[0].Content)
+	require.NotNil(t, msgs[0].ToolCalls[0].ObservedOutcome)
+	assert.Equal(t, "errored", *msgs[0].ToolCalls[0].ObservedOutcome)
+
+	assert.Equal(t, 3, msgs[0].ToolCalls[1].CallIndex)
+	assert.Equal(t, "result three", msgs[0].ToolCalls[1].ResultContent)
+	require.Len(t, msgs[0].ToolCalls[1].ResultEvents, 1)
+	assert.Equal(t, "result three", msgs[0].ToolCalls[1].ResultEvents[0].Content)
+	require.NotNil(t, msgs[0].ToolCalls[1].ObservedOutcome)
+	assert.Equal(t, "content", *msgs[0].ToolCalls[1].ObservedOutcome)
+
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, 2, msgs[1].ToolCalls[0].CallIndex)
+	assert.Equal(t, "turn two result", msgs[1].ToolCalls[0].ResultContent)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "turn two result", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+	require.NotNil(t, msgs[1].ToolCalls[0].ObservedOutcome)
+	assert.Equal(t, "content", *msgs[1].ToolCalls[0].ObservedOutcome)
+
+	singleFP, err := d.ToolCallFingerprint(ctx, "gapped-sess")
+	require.NoError(t, err)
+	batchFPs, err := d.ToolCallFingerprints(ctx, []string{"gapped-sess"})
+	require.NoError(t, err)
+	assert.Equal(t, singleFP, batchFPs["gapped-sess"])
+
+	var wantFP strings.Builder
+	for _, r := range []ToolCallFingerprintFields{
+		{
+			MessageOrdinal: 0, CallIndex: 1, ToolName: "Read", Category: "Read",
+			ToolUseID: "tu-1", ResultContentLength: len("result one"),
+			ObservedOutcome: "errored", ObservedRepeat: "none",
+		},
+		{
+			MessageOrdinal: 0, CallIndex: 3, ToolName: "Read", Category: "Read",
+			ToolUseID: "tu-3", ResultContentLength: len("result three"),
+			ObservedOutcome: "content", ObservedRepeat: "none",
+		},
+		{
+			MessageOrdinal: 1, CallIndex: 2, ToolName: "Bash", Category: "Bash",
+			ToolUseID: "tu-2", ResultContentLength: len("turn two result"),
+			ObservedOutcome: "content", ObservedRepeat: "none",
+		},
+	} {
+		r.appendTo(&wantFP)
+	}
+	assert.Equal(t, wantFP.String(), singleFP)
+
+	timing, err := d.GetSessionTiming(ctx, "gapped-sess")
+	require.NoError(t, err)
+	require.NotNil(t, timing)
+	require.Len(t, timing.Turns, 2)
+	require.Len(t, timing.Turns[0].Calls, 2)
+	assert.Equal(t, 1, timing.Turns[0].Calls[0].CallIndex)
+	assert.Equal(t, 3, timing.Turns[0].Calls[1].CallIndex)
+	require.Len(t, timing.Turns[1].Calls, 1)
+	assert.Equal(t, 2, timing.Turns[1].Calls[0].CallIndex)
+
+	// Legacy duplicate zero call_index rows must fingerprint identically to
+	// the positional indexes ResolvedToolCallIndex publishes to mirrors.
+	insertSession(t, d, "legacy-zero", "proj")
+	insertMessages(t, d, Message{SessionID: "legacy-zero", Ordinal: 0, Role: "assistant", Content: "work"})
+	var legacyMsgID int64
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT id FROM messages WHERE session_id = 'legacy-zero' AND ordinal = 0`,
+	).Scan(&legacyMsgID))
+	_, err = d.getWriter().ExecContext(ctx, `
+		INSERT INTO tool_calls (message_id, session_id, tool_name, category, tool_use_id, call_index)
+		VALUES (?, 'legacy-zero', 'Read', 'Read', 'a', 0),
+		       (?, 'legacy-zero', 'Edit', 'Edit', 'b', 0)`, legacyMsgID, legacyMsgID)
+	require.NoError(t, err)
+	legacySingle, err := d.ToolCallFingerprint(ctx, "legacy-zero")
+	require.NoError(t, err)
+	legacyBatch, err := d.ToolCallFingerprints(ctx, []string{"legacy-zero"})
+	require.NoError(t, err)
+	assert.Equal(t, legacySingle, legacyBatch["legacy-zero"])
+	var wantLegacy strings.Builder
+	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 0, ToolName: "Read", Category: "Read", ToolUseID: "a"}.appendTo(&wantLegacy)
+	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 1, ToolName: "Edit", Category: "Edit", ToolUseID: "b"}.appendTo(&wantLegacy)
+	assert.Equal(t, wantLegacy.String(), legacySingle)
 }

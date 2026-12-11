@@ -1,0 +1,90 @@
+package sync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+
+	"go.kenn.io/agentsview/internal/parser"
+)
+
+// SyncCodexRetryLogs reads new retry warnings from every enabled local Codex
+// home. The daemon calls it on a timer instead of watching logs_2.sqlite:
+// Codex keeps rows for about an hour, and opening the database read-only
+// creates WAL events of its own. It holds the archive lock so a read cannot
+// overlap a rebuild or a source reconfiguration.
+func (e *Engine) SyncCodexRetryLogs(ctx context.Context) error {
+	return e.RunExclusiveCtx(ctx, func() error {
+		return e.syncCodexRetryStores(ctx, e.codexRetryStores(nil))
+	})
+}
+
+func (e *Engine) codexRetryStores(scope *rootSyncScope) []string {
+	if !scope.matchesAgent(parser.AgentCodex) {
+		return nil
+	}
+	sources := e.sources()
+	if _, enabled := sources.providerFactories[parser.AgentCodex]; !enabled {
+		return nil
+	}
+	metadata := e.codexMetadata()
+	var stores []string
+	for _, root := range sources.agentDirs[parser.AgentCodex] {
+		for _, store := range metadata.RetryLogFiles([]string{root}) {
+			if scope.includes(root) || scope.includes(filepath.Dir(store)) {
+				stores = watchAppendUniqueString(stores, cleanRootPath(store))
+			}
+		}
+	}
+	return stores
+}
+
+// syncCodexRetryStores runs under the engine sync lock. It is best-effort: a
+// failed store keeps its cursor and is read again on the next pass without
+// affecting rollout sync.
+func (e *Engine) syncCodexRetryStores(ctx context.Context, stores []string) error {
+	if len(stores) == 0 || e.db.ArchiveContent().OmitsToolContent() {
+		return nil
+	}
+	var errs []error
+	for _, store := range stores {
+		if err := e.syncCodexRetryStore(ctx, store); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", store, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *Engine) syncCodexRetryStore(ctx context.Context, store string) error {
+	digest := sha256.Sum256([]byte(e.idPrefix + "\x00" + store))
+	key := hex.EncodeToString(digest[:])
+	cursor, err := e.db.CodexRetryCursor(ctx, key)
+	if err != nil {
+		return fmt.Errorf("reading cursor: %w", err)
+	}
+	var allowsCwd func(string) bool
+	if !e.cwdFilter.empty() {
+		allowsCwd = e.cwdFilter.allows
+	}
+	awaitsRollout := false
+	return parser.ReadCodexRetryLog(ctx, store, cursor, func(ctx context.Context, events []parser.CodexRetryLogEvent, next parser.CodexRetryLogCursor) error {
+		release, err := HoldWriteTurn(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		// Leave unresolved text in the rolling source. Keep reading the
+		// remaining pages for admitted threads; saved event keys deduplicate
+		// them when a later pass resumes from the pinned anchor.
+		var advance *parser.CodexRetryLogCursor
+		if !awaitsRollout {
+			advance = &next
+		}
+		unresolved, err := e.db.SaveCodexRetryPage(ctx, key, e.idPrefix, events, advance, allowsCwd)
+		awaitsRollout = awaitsRollout || unresolved
+		return err
+	})
+}

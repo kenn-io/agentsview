@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { SettingsService } from "../api/generated/index";
-import { ApiError, setServerUrl } from "../api/runtime.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { DaemonService, HealthService, SettingsService } from "../api/generated/index";
+import { ApiError, getServerUrl, SERVER_URL_KEY, setServerUrl } from "../api/runtime.js";
 
 let settings: typeof import("./settings.svelte.js").settings;
 let ui: typeof import("./ui.svelte.js").ui;
@@ -28,8 +28,13 @@ vi.mock("../api/generated/index", async (importOriginal) => {
       getApiV1Settings: vi.fn(),
       putApiV1Settings: vi.fn(),
     },
+    DaemonService: { postApiV1DaemonRestart: vi.fn() },
+    HealthService: { getApiPing: vi.fn() },
   };
 });
+
+const restartDaemon = vi.mocked(DaemonService.postApiV1DaemonRestart);
+const ping = vi.mocked(HealthService.getApiPing);
 
 const settingsService = SettingsService as unknown as {
   getApiV1Settings: ReturnType<typeof vi.fn>;
@@ -44,14 +49,18 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
   ({ ui } = await import("./ui.svelte.js"));
   ({ settings } = await import("./settings.svelte.js"));
 });
 
 describe("SettingsStore.load mode handling", () => {
-  it("records read-only mode from the settings response", async () => {
+  it("loads read-only mode and privacy settings from the settings response", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
+      archive_content: "usage",
+      result_content_blocked_categories: ["Bash"],
+      sync_include_cwd_prefixes: ["/work/a"],
       chart_palette: "agentsview",
       github_configured: false,
       host: "127.0.0.1",
@@ -64,6 +73,9 @@ describe("SettingsStore.load mode handling", () => {
     await settings.load();
 
     expect(settings.readOnly).toBe(true);
+    expect(settings.archiveContent).toBe("usage");
+    expect(settings.resultContentBlockedCategories).toEqual(["Bash"]);
+    expect(settings.syncIncludeCwdPrefixes).toEqual(["/work/a"]);
   });
 
   it("seeds the insight agent with the configured default", async () => {
@@ -549,6 +561,46 @@ describe("SettingsStore session providers", () => {
     await save;
     expect(settings.saving).toBe(false);
   });
+
+  it("refreshes providers without marking settings as loading", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue(response);
+    await settings.load();
+    const refreshed = [
+      {
+        id: "claude",
+        display_name: "Claude Code",
+        dirs: ["/sessions/claude"],
+        found_dirs: ["/sessions/claude"],
+      },
+    ];
+    let resolve!: (value: unknown) => void;
+    settingsService.getApiV1Settings.mockReturnValue(new Promise((r) => (resolve = r)));
+
+    const refresh = settings.refreshSessionProviders();
+    expect(settings.loaded).toBe(true);
+    expect(settings.loading).toBe(false);
+    resolve({ ...response, session_providers: refreshed, disabled_agents: [] });
+    await refresh;
+
+    expect(settings.sessionProviders).toEqual(refreshed);
+    expect(settings.disabledAgents).toEqual([]);
+    expect(settings.loaded).toBe(true);
+  });
+
+  it("keeps a save that lands while a provider refresh is in flight", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue(response);
+    await settings.load();
+    let resolve!: (value: unknown) => void;
+    settingsService.getApiV1Settings.mockReturnValue(new Promise((r) => (resolve = r)));
+    settingsService.putApiV1Settings.mockResolvedValue({ ...response, disabled_agents: [] });
+
+    const refresh = settings.refreshSessionProviders();
+    await settings.save({ disabled_agents: [] });
+    resolve(response);
+    await refresh;
+
+    expect(settings.disabledAgents).toEqual([]);
+  });
 });
 
 describe("SettingsStore.load auth handling", () => {
@@ -581,5 +633,413 @@ describe("SettingsStore.load auth handling", () => {
 
     expect(settings.needsAuth).toBe(false);
     expect(settings.error).toBe(detail);
+  });
+});
+
+describe("SettingsStore.save", () => {
+  it("reports a saved image policy when restart status is missing", async () => {
+    settingsService.putApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      tool_result_images: "drop",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+    });
+    expect(await settings.save({ tool_result_images: "drop" })).toBe(false);
+    expect(settings.toolResultImages).toBe("drop");
+    expect(settings.saveError).toMatch(/saved/i);
+    expect(settings.saveError).toMatch(/update|restart/i);
+  });
+});
+
+describe("SettingsStore.restartDaemon", () => {
+  let reload: ReturnType<typeof vi.fn>;
+  const originalLocation = window.location;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    reload = vi.fn();
+    Object.defineProperty(window, "location", { value: { reload }, writable: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(window, "location", { value: originalLocation, writable: true });
+  });
+
+  it("only restarts the server where Friction was enabled", async () => {
+    setServerUrl("https://first.example");
+    settings.frictionEnableServer = getServerUrl();
+    settings.restartFailed = true;
+    settings.restartCanRetry = true;
+    settings.restartError = "failed";
+    localStorage.setItem(SERVER_URL_KEY, "https://second.example");
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockRejectedValue(new ApiError(500, "restart failed"));
+    await settings.restartDaemon();
+    expect(restartDaemon).not.toHaveBeenCalled();
+    expect(settings.frictionEnableServer).toBeNull();
+    expect(settings.restartFailed).toBe(false);
+    expect(settings.restartCanRetry).toBe(false);
+    expect(settings.restartError).toBeNull();
+
+    settings.frictionEnableServer = getServerUrl();
+    settings.restartFailed = true;
+    settings.restartError = "second server failed";
+    await settings.restartDaemon("https://first.example");
+    expect(restartDaemon).not.toHaveBeenCalled();
+    expect(settings.frictionEnableServer).toBe("https://second.example");
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartError).toBe("second server failed");
+
+    settings.frictionEnableServer = getServerUrl();
+    await settings.restartDaemon();
+    expect(restartDaemon).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])(
+    "sends restart to its original server with queued save %s",
+    async (queued) => {
+      const generated =
+        await vi.importActual<typeof import("../api/generated/index")>("../api/generated/index");
+      ping.mockImplementation((options) => generated.HealthService.getApiPing(options));
+      restartDaemon.mockImplementation((options) =>
+        generated.DaemonService.postApiV1DaemonRestart(options),
+      );
+      setServerUrl("https://first.example");
+      localStorage.setItem("agentsview-auth-token::https://first.example", "first-token");
+      localStorage.setItem("agentsview-auth-token::https://second.example", "second-token");
+      let finishPing!: (response: Response) => void;
+      const calls: { url: string; auth: string | null }[] = [];
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+        calls.push({ url: String(url), auth: new Headers(options?.headers).get("Authorization") });
+        if (calls.length === 1) return new Promise((resolve) => (finishPing = resolve));
+        return new Response(
+          JSON.stringify(calls.length === 2 ? { restarting: true } : { instance_id: "new" }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      });
+      try {
+        let finishSave!: () => void;
+        const save = queued
+          ? settings.runMutation(() => new Promise<void>((resolve) => (finishSave = resolve)))
+          : null;
+        const restart = settings.restartDaemon();
+        if (save) {
+          setServerUrl("https://second.example");
+          finishSave();
+          await save;
+        }
+        expect(finishPing).toBeDefined();
+        setServerUrl("https://second.example");
+        finishPing(
+          new Response(JSON.stringify({ instance_id: "old" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        await restart;
+        expect(calls.map((call) => call.url)).toEqual([
+          "https://first.example/api/ping",
+          "https://first.example/api/v1/daemon/restart",
+          "https://first.example/api/ping",
+        ]);
+        expect(calls.map((call) => call.auth)).toEqual(Array(3).fill("Bearer first-token"));
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
+
+  it("checks the original server after switching servers during recovery", async () => {
+    setServerUrl("https://first.example");
+    localStorage.setItem("agentsview-auth-token::https://first.example", "first-token");
+    localStorage.setItem("agentsview-auth-token::https://second.example", "second-token");
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+    expect(settings.restartFailed).toBe(true);
+    setServerUrl("https://second.example");
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    const check = settings.checkConnection();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await check;
+    expect(ping.mock.calls.at(-1)?.[0]).toMatchObject({
+      baseUrl: "https://first.example",
+      headers: { Authorization: "Bearer first-token" },
+    });
+  });
+
+  it.each([false, true])(
+    "keeps restart recovery for the selected server: %s",
+    async (newServerOwnsRecovery) => {
+      setServerUrl("https://first.example");
+      settingsService.getApiV1Settings.mockResolvedValue({
+        agent_dirs: {},
+        chart_palette: "agentsview",
+        terminal: { mode: "auto" },
+        restart_required: true,
+        restart_supported: true,
+      });
+      await settings.load();
+      if (newServerOwnsRecovery) {
+        localStorage.setItem(SERVER_URL_KEY, "https://second.example");
+        settings.frictionEnableServer = getServerUrl();
+      }
+      ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+      if (newServerOwnsRecovery) {
+        restartDaemon.mockRejectedValue(new ApiError(500, "restart failed"));
+        await settings.restartDaemon();
+        expect(settings.restartError).toBe("restart failed");
+      } else {
+        restartDaemon.mockResolvedValue({ restarting: true });
+        const restart = settings.restartDaemon();
+        await vi.advanceTimersByTimeAsync(30_000);
+        await restart;
+        setServerUrl("https://second.example");
+      }
+      expect(settings.restartFailed).toBe(true);
+      await settings.load();
+      expect(settings.frictionEnableServer).toBe(
+        newServerOwnsRecovery ? "https://second.example" : null,
+      );
+      expect(settings.restartFailed).toBe(newServerOwnsRecovery);
+      expect(settings.restartError).toBe(newServerOwnsRecovery ? "restart failed" : null);
+      expect(settings.restartSupported).toBe(true);
+      expect(settings.restartRequired).toBe(true);
+    },
+  );
+
+  it("queues restart behind saves and reconnects after a lost response", async () => {
+    let finishSave!: () => void;
+    const save = settings.runMutation(() => new Promise<void>((resolve) => (finishSave = resolve)));
+    ping
+      .mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" })
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" })
+      .mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    // The old process can drop the connection before it answers.
+    restartDaemon.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const restart = settings.restartDaemon();
+    void settings.restartDaemon();
+    expect(settings.restarting).toBe(true);
+    expect(restartDaemon).not.toHaveBeenCalled();
+
+    finishSave();
+    await save;
+    await vi.advanceTimersByTimeAsync(3_000);
+    await restart;
+
+    expect(restartDaemon).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(settings.restarting).toBe(true);
+    expect(settings.restartFailed).toBe(false);
+  });
+
+  it("releases the settings queue when the first request stalls", async () => {
+    ping.mockImplementation(
+      (options) =>
+        new Promise((_, reject) =>
+          options?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    );
+
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+
+    expect(restartDaemon).not.toHaveBeenCalled();
+    expect(settings.saving).toBe(false);
+    expect(settings.restarting).toBe(false);
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartError).toContain("identify");
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const retry = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await retry;
+    expect(restartDaemon).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("reports the server's reason without polling when it refuses", async () => {
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockRejectedValue(new ApiError(500, "restart failed"));
+
+    await settings.restartDaemon();
+
+    expect(ping).toHaveBeenCalledOnce();
+    expect(settings.saving).toBe(false);
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartError).toBe("restart failed");
+  });
+
+  it("stops offering the restart when the server cannot restart itself", async () => {
+    settings.restartSupported = true;
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockRejectedValue(new ApiError(501, "restart unavailable"));
+
+    await settings.restartDaemon();
+
+    expect(settings.restartSupported).toBe(false);
+    expect(settings.restartFailed).toBe(false);
+    expect(settings.restartError).toBeNull();
+    expect(settings.restarting).toBe(false);
+  });
+
+  it("shows recovery when the restart POST stalls", async () => {
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockImplementation(
+      (options) =>
+        new Promise((_, reject) =>
+          options?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    );
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+    expect(restartDaemon).toHaveBeenCalledOnce();
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restarting).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("offers retry when a lost request leaves the original server answering", async () => {
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const first = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await first;
+    expect(settings.restartCanRetry).toBe(true);
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restarting).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+
+    restartDaemon.mockResolvedValueOnce({ restarting: true });
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    const retry = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await retry;
+    expect(restartDaemon).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("keeps recovery available when the server stops during an accepted restart", async () => {
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    ping.mockRejectedValue(new TypeError("Failed to fetch"));
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartCanRetry).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the original instance", { healthy: true, ok: true, pid: 100, instance_id: "old" }],
+    ["an unidentified server", { healthy: true, ok: true, pid: 100 }],
+    ["a non-string identity", { healthy: true, ok: true, pid: 100, instance_id: 123 }],
+    ["an API error", new ApiError(500, "unavailable")],
+  ])("checks again without accepting %s as the replacement", async (_, answer) => {
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+    expect(settings.restartFailed).toBe(true);
+    expect(settings.restartCanRetry).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+
+    if (answer instanceof ApiError) ping.mockRejectedValueOnce(answer);
+    else ping.mockResolvedValueOnce(answer as never);
+    const check = settings.checkConnection();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reload).not.toHaveBeenCalled();
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await check;
+    expect(reload).toHaveBeenCalledOnce();
+    expect(restartDaemon).toHaveBeenCalledOnce();
+  });
+
+  it("asks for a token when the restarted daemon requires one", async () => {
+    ping
+      .mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" })
+      .mockRejectedValue(new ApiError(401, "Unauthorized"));
+    restartDaemon.mockResolvedValue({ restarting: true });
+
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await restart;
+
+    expect(settings.needsAuth).toBe(true);
+    expect(settings.restarting).toBe(false);
+    expect(settings.restartFailed).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("does not ask the selected server for a token when another server rejects the restart", async () => {
+    setServerUrl("https://first.example");
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    let rejectRestart!: (error: Error) => void;
+    restartDaemon.mockImplementationOnce(
+      () => new Promise((_, reject) => (rejectRestart = reject)),
+    );
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(0);
+    setServerUrl("https://second.example");
+    rejectRestart(new ApiError(401, "Unauthorized"));
+    await restart;
+    expect(settings.needsAuth).toBe(false);
+    expect(settings.restarting).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("does not reload the selected server when another server finishes restarting", async () => {
+    setServerUrl("https://first.example");
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(0);
+    setServerUrl("https://second.example");
+    ping.mockResolvedValueOnce({ healthy: true, ok: true, pid: 100, instance_id: "new" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await restart;
+    expect(reload).not.toHaveBeenCalled();
+    expect(settings.restarting).toBe(false);
+    expect(settings.restartFailed).toBe(false);
+  });
+
+  it("asks for a token when checking the replacement connection", async () => {
+    ping.mockResolvedValue({ healthy: true, ok: true, pid: 100, instance_id: "old" });
+    restartDaemon.mockResolvedValue({ restarting: true });
+    const restart = settings.restartDaemon();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await restart;
+    ping.mockRejectedValueOnce(new ApiError(401, "Unauthorized"));
+    const check = settings.checkConnection();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await check;
+    expect(settings.needsAuth).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // ValidationScope selects the sections consumed by a command. Zero validates
@@ -19,6 +22,7 @@ const (
 	ScopePG
 	ScopeClickHouse
 	ScopeDeployment
+	ScopeDocbank
 )
 
 func (s ValidationScope) uses(section ValidationScope) bool {
@@ -41,20 +45,23 @@ func (c *Config) validateSections() error {
 		name     string
 		validate func() error
 	}{
+		{ScopeLocal, "cursor_max_transcript_mb", c.applyCursorMaxTranscriptMB},
 		{ScopeServer, "proxy", func() error { return normalizeProxyConfig(&c.Proxy) }},
-		{ScopeServer, "public_url", c.resolvePublicConfigURL},
-		{ScopeServer, "public_origins", c.resolvePublicConfigOrigins},
-		{ScopeServer, "daemon_idle_timeout", func() error {
-			if c.DaemonIdleTimeout < 0 {
-				return fmt.Errorf("invalid daemon_idle_timeout: %s", c.DaemonIdleTimeout)
-			}
-			return nil
-		}},
-		{ScopeVector, "[vector]", c.Vector.Validate},
-		{ScopeRecall, "[recall.extract]", c.Recall.Extract.Validate},
-		{ScopeInsights, "[insights]", c.Insights.Validate},
+		// The public URL joins the allowed origins, so one bad value is one warning.
+		{ScopeServer, "public_url/public_origins", c.resolvePublicConfig},
+		{ScopeServer, "daemon_idle_timeout", c.validateDaemonIdleTimeout},
+		{ScopeServer, "sync_idle_after", c.validateSyncIdleAfter},
+		{ScopeServer, "accept_session_push", c.validateSessionPush},
+		// Sections with *_file secrets read them once they validate.
+		{ScopeVector, "[vector]", func() error { return resolveVectorSecrets(&c.Vector) }},
+		{ScopeRecall, "[recall.extract]", func() error { return resolveRecallExtractSecrets(&c.Recall.Extract) }},
+		{ScopeInsights, "[insights]", func() error { return resolveInsightsSecrets(&c.Insights) }},
+		{ScopeServer, "[image_text]", c.ImageText.Validate},
+		{ScopeServer, "[friction]", c.Friction.Validate},
+		{ScopeServer, "[kata]", func() error { return resolveKataSecrets(&c.Kata) }},
 		{ScopePG, "[pg]", func() error { return c.pgConfigErr }},
 		{ScopeClickHouse, "[clickhouse]", func() error { return c.clickHouseConfigErr }},
+		{ScopeDocbank, "[integrations.docbank]", func() error { return resolveDocbankSecrets(&c.Integrations.Docbank) }},
 	} {
 		if err := c.validateSection(section.scope, section.name, section.validate); err != nil {
 			return err
@@ -63,16 +70,63 @@ func (c *Config) validateSections() error {
 	return nil
 }
 
-func (c *Config) resolvePublicConfigURL() error {
+// maxCursorTranscriptMB bounds cursor_max_transcript_mb. Sync reads a whole
+// transcript into memory, so the cap is also a memory limit per parse.
+const maxCursorTranscriptMB = 4096
+
+// applyCursorMaxTranscriptMB validates cursor_max_transcript_mb and applies it
+// process-wide, so every sync engine, worker, and S3 pass uses the same cap.
+func (c *Config) applyCursorMaxTranscriptMB() error {
+	mb := c.CursorMaxTranscriptMB
+	if mb < 0 || mb > maxCursorTranscriptMB {
+		return fmt.Errorf(
+			"cursor_max_transcript_mb must be between 1 and %d, got %d",
+			maxCursorTranscriptMB, mb,
+		)
+	}
+	parser.SetCursorMaxTranscriptMB(mb)
+	return nil
+}
+
+func (c *Config) validateSessionPush() error {
+	if c.AcceptSessionPush && !c.RequireAuth {
+		return errors.New("accept_session_push requires require_auth = true")
+	}
+	return nil
+}
+
+func (c *Config) validateDaemonIdleTimeout() error {
+	if c.DaemonIdleTimeout < 0 {
+		return fmt.Errorf("invalid daemon_idle_timeout: %s", c.DaemonIdleTimeout)
+	}
+	return nil
+}
+
+func (c *Config) validateSyncIdleAfter() error {
+	if c.SyncIdleAfter < 0 {
+		return fmt.Errorf("invalid sync_idle_after: %s", c.SyncIdleAfter)
+	}
+	return nil
+}
+
+// ResolvedPublicURL validates public_url as the server does and returns it
+// normalized. A command that loads only local settings, where an invalid
+// value is just a warning, calls it before putting the URL into content
+// that leaves the machine.
+func (c Config) ResolvedPublicURL() (string, error) {
+	value, err := resolvePublicURL(c.PublicURL, c.Proxy)
+	if err != nil {
+		return "", fmt.Errorf("invalid public url: %w", err)
+	}
+	return value, nil
+}
+
+func (c *Config) resolvePublicConfig() error {
 	value, err := resolvePublicURL(c.PublicURL, c.Proxy)
 	if err != nil {
 		return fmt.Errorf("invalid public url: %w", err)
 	}
 	c.PublicURL = value
-	return nil
-}
-
-func (c *Config) resolvePublicConfigOrigins() error {
 	origins, err := normalizePublicOrigins(c.PublicOrigins)
 	if err != nil {
 		return fmt.Errorf("invalid public origins: %w", err)

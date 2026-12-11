@@ -1,6 +1,7 @@
 name: Desktop Artifacts (macOS)
 
 env:
+  GOTRACEBACK: all
   # "|" falls back to direct on any proxy error (e.g. HTTP/2 INTERNAL_ERROR), not just 404/410.
   GOPROXY: "https://proxy.golang.org|direct"
 
@@ -10,6 +11,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - 'scripts/lib/go-toolchain.sh'
       - 'frontend/**'
       - 'go.mod'
       - 'go.sum'
@@ -23,32 +25,37 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
 jobs:
   build:
     name: Desktop Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macOS (aarch64)
+            timeout: 31
             os: macos-26
             bundle: app
             target_triple: aarch64-apple-darwin
             artifact_name: agentsview-desktop-macos-aarch64
             artifact_dir: desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/
           - name: macOS (x86_64)
-            os: macos-26-intel
+            # macOS 26 Intel runners hang: https://github.com/actions/runner-images/issues/13882
+            timeout: 79
+            os: macos-15-intel
             bundle: app
             target_triple: x86_64-apple-darwin
             artifact_name: agentsview-desktop-macos-x86_64
             artifact_dir: desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/macos/
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/build-desktop-artifact
+      - uses: $/.github/actions/build-desktop-artifact
         with:
           bundle: ${{ matrix.bundle }}
           target_triple: ${{ matrix.target_triple }}

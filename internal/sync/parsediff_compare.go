@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +59,15 @@ func (e *Engine) compareStoredSession(
 	if err != nil {
 		return nil, err
 	}
+	toolLinks, err := db.ToolCallPRLinks(ctx, msgs)
+	if err != nil {
+		return nil, err
+	}
+	pushLinks, err := e.db.SessionBranchPushPRLinks(ctx, stored.ID)
+	if err != nil {
+		return nil, err
+	}
+	prepared.PRLinks = parser.CombinePRLinks(prepared.PRLinks, toolLinks, db.PromptPRLinks(msgs), pushLinks)
 	diffs := compareSessionFields(stored, prepared)
 
 	// Tier 1: three exact ordered fingerprints over the stored
@@ -95,19 +105,9 @@ func (e *Engine) compareStoredSession(
 	// tool_calls rows. Neither is reachable through the token, role/time,
 	// or content fingerprints, so without them a change confined to those
 	// columns would never load the rows and would report identical.
-	storedFlagsFP, err := e.db.MessageFlagsFingerprint(ctx, stored.ID)
+	storedFlagsFP, storedToolFP, err := e.parseDiffToolFingerprints(ctx, stored.ID)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"parse-diff: flags fingerprint for %s: %w",
-			stored.ID, err,
-		)
-	}
-	storedToolFP, err := e.db.ToolCallParseDiffFingerprint(ctx, stored.ID)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"parse-diff: tool-call fingerprint for %s: %w",
-			stored.ID, err,
-		)
+		return nil, err
 	}
 
 	tokenFPDiffers := messageTokenFingerprintTwin(msgs) != storedTokenFP
@@ -116,9 +116,9 @@ func (e *Engine) compareStoredSession(
 	contentFPDiffers :=
 		messageContentHashFingerprintTwin(msgs) != storedContentFP
 	flagsFPDiffers :=
-		messageFlagsFingerprintTwin(msgs) != storedFlagsFP
+		messageFlagsFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedFlagsFP
 	toolFPDiffers :=
-		toolCallParseDiffFingerprintTwin(msgs) != storedToolFP
+		toolCallParseDiffFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedToolFP
 	if tokenFPDiffers || roleTimeFPDiffers || contentFPDiffers ||
 		flagsFPDiffers || toolFPDiffers {
 		// Tier 2: load stored rows (with tool calls attached) and
@@ -132,7 +132,7 @@ func (e *Engine) compareStoredSession(
 			)
 		}
 		diffs = append(diffs, compareMessageMetadata(
-			storedMsgs, msgs,
+			e.parseDiffComparableMessages(storedMsgs), e.parseDiffComparableMessages(msgs),
 			tokenFPDiffers || roleTimeFPDiffers || flagsFPDiffers,
 			contentFPDiffers, toolFPDiffers,
 		)...)
@@ -146,6 +146,38 @@ func (e *Engine) compareStoredSession(
 	}
 	diffs = append(diffs, compareUsageEvents(storedEvents, events)...)
 	return diffs, nil
+}
+
+func (e *Engine) parseDiffToolFingerprints(ctx context.Context, sessionID string) (string, string, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		msgs, err := e.db.GetAllMessages(ctx, sessionID)
+		if err != nil {
+			return "", "", err
+		}
+		msgs = e.parseDiffComparableMessages(msgs)
+		return messageFlagsFingerprintTwin(msgs), toolCallParseDiffFingerprintTwin(msgs), nil
+	}
+	flags, err := e.db.MessageFlagsFingerprint(ctx, sessionID)
+	if err != nil {
+		return "", "", fmt.Errorf("parse-diff: flags fingerprint for %s: %w", sessionID, err)
+	}
+	tools, err := e.db.ToolCallParseDiffFingerprint(ctx, sessionID)
+	if err != nil {
+		return "", "", fmt.Errorf("parse-diff: tool-call fingerprint for %s: %w", sessionID, err)
+	}
+	return flags, tools, nil
+}
+
+func (e *Engine) parseDiffComparableMessages(msgs []db.Message) []db.Message {
+	if !e.db.ArchiveContent().UsageOnly() {
+		return msgs
+	}
+	result := slices.Clone(msgs)
+	for i := range result {
+		result[i].ToolCalls = slices.DeleteFunc(slices.Clone(result[i].ToolCalls), func(call db.ToolCall) bool { return call.ToolName == "" && call.Category == "" })
+		result[i].HasToolUse = len(result[i].ToolCalls) > 0
+	}
+	return result
 }
 
 // compareSessionFields compares the session-row contract fields.
@@ -182,13 +214,15 @@ func compareSessionFields(
 	// contrast first_message and started_at, also appended via
 	// appendTextFieldDiff, derive from the session head and are
 	// byte-stable across appends, so they stay strict.
-	before := len(diffs)
-	diffs = appendTextFieldDiff(
-		diffs, FieldSessionName,
-		stored.SessionName, prepared.SessionName,
-	)
-	if len(diffs) > before {
-		markIncrementalHistory(&diffs[len(diffs)-1], prepared.Agent)
+	if !prepared.PreserveSessionName {
+		before := len(diffs)
+		diffs = appendTextFieldDiff(
+			diffs, FieldSessionName,
+			stored.SessionName, prepared.SessionName,
+		)
+		if len(diffs) > before {
+			markIncrementalHistory(&diffs[len(diffs)-1], prepared.Agent)
+		}
 	}
 	diffs = appendTextFieldDiff(
 		diffs, FieldStartedAt,
@@ -293,10 +327,9 @@ func appendSessionMetadataDiffs(
 	diffs = appendScalarSessionDiff(
 		diffs, FieldGitBranch, agent, stored.GitBranch, prepared.GitBranch,
 	)
-	// Pull request links are never incremental-append history: an appended
-	// record that would change them forces a full parse, so any difference
-	// is real drift.
-	if sv, pv := db.EncodePRLinks(stored.PRLinks), db.EncodePRLinks(prepared.PRLinks); sv != pv {
+	// Incremental writes can store links in a different order from a full parse.
+	if len(stored.PRLinks) != len(prepared.PRLinks) || len(parser.CombinePRLinks(stored.PRLinks, prepared.PRLinks)) != len(stored.PRLinks) {
+		sv, pv := db.EncodePRLinks(stored.PRLinks), db.EncodePRLinks(prepared.PRLinks)
 		diffs = append(diffs, FieldDiff{
 			Field:  FieldPRLinks,
 			Stored: stringutil.TruncateRunes(renderNullableScalar(sv), maxRenderedValueRunes, "..."),
@@ -389,7 +422,7 @@ func markIncrementalHistory(d *FieldDiff, agent string) {
 // usesIncrementalAppend reports whether an agent's sync path can clear
 // termination_status to NULL via UpdateSessionIncremental. Only the
 // JSONL-tail agents (Claude and the Codex format family) take that path; see
-// tryIncrementalJSONL call sites in engine.go.
+// tryIncrementalJSONL call sites in engine_incremental.go.
 func usesIncrementalAppend(agent string) bool {
 	return agent == string(parser.AgentClaude) ||
 		isCodexFormatAgent(parser.AgentType(agent))

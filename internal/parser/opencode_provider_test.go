@@ -1221,6 +1221,29 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 	}
 }
 
+func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
+	root := t.TempDir()
+	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	seeder.AddProject("project", "/workspace/project")
+	seeder.AddSession("session", "project", "", "Session", 1700000000000, 1700000010000)
+	provider, ok := NewProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	discovered, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, discovered, 1)
+	mtime, err := OpenCodeSourceMtime(t.Context(), discovered[0].DisplayPath)
+	require.NoError(t, err)
+	assert.Equal(t, mtime, discovered[0].DiscoveryMTimeNS)
+	partial, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: dbPath, WatchRoot: root, AllowWatermarkOnlySources: true})
+	require.NoError(t, err)
+	require.Len(t, partial, 1)
+	watermark, ok := SourceWatermarkOnlyMTimeNS(partial[0])
+	require.True(t, ok)
+	assert.Positive(t, watermark)
+	assert.Zero(t, partial[0].DiscoveryMTimeNS)
+}
+
 // TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta pins that
 // fingerprinting a discovered SQLite-backed session reuses the time_updated
 // already listed during discovery instead of reopening the shared DB once per
@@ -1554,14 +1577,14 @@ func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
 }
 
 func writeOpenCodeProviderStorageSession(
-	t *testing.T,
+	tb testing.TB,
 	root, sessionSubdir, sessionID, project, title string,
 ) string {
-	t.Helper()
+	tb.Helper()
 	sessionPath := filepath.Join(
 		root, "storage", sessionSubdir, "global", sessionID+".json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	writeOpenCodeStorageFile(tb, sessionPath, map[string]any{
 		"id":        sessionID,
 		"directory": filepath.Join("/home/user/code", project),
 		"title":     title,
@@ -1570,7 +1593,7 @@ func writeOpenCodeProviderStorageSession(
 			"updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	writeOpenCodeStorageFile(tb, filepath.Join(
 		root, "storage", "message", sessionID, "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1580,7 +1603,7 @@ func writeOpenCodeProviderStorageSession(
 			"created": int64(1700000000000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	writeOpenCodeStorageFile(tb, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -2051,11 +2074,11 @@ type openCodeRouteCounters struct {
 
 func stubOpenCodeSpecRoutes(spec *openCodeProviderSpec) *openCodeRouteCounters {
 	c := &openCodeRouteCounters{}
-	spec.listSQLite = func(path string) ([]OpenCodeSessionMeta, error) {
+	spec.listSQLite = func(_ context.Context, path string) ([]OpenCodeSessionMeta, error) {
 		c.fullList++
 		return []OpenCodeSessionMeta{testOpenCodeProviderMeta(path, false)}, nil
 	}
-	spec.listSQLiteWatermark = func(path string) ([]OpenCodeSessionMeta, error) {
+	spec.listSQLiteWatermark = func(_ context.Context, path string) ([]OpenCodeSessionMeta, error) {
 		c.watermarkList++
 		return []OpenCodeSessionMeta{testOpenCodeProviderMeta(path, true)}, nil
 	}

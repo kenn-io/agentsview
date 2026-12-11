@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { fileReferences } from "../../stores/file-references.svelte.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy, tick, untrack } from "svelte";
-  import { Button, EmptyState } from "@kenn-io/kit-ui";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   // kit-ui-check-ignore: MessageList uses the local TanStack wrapper for pinned-message scroll reconciliation and per-session measurement cache resets; kit-ui VirtualList does not expose those controls yet.
   import type { Virtualizer } from "@tanstack/virtual-core";
   import { messages } from "../../stores/messages.svelte.js";
@@ -13,18 +15,22 @@
   import { cancelScrollReconcile, createVirtualizer } from "../../virtual/createVirtualizer.svelte.js";
   import MessageContent from "./MessageContent.svelte";
   import CompactBoundaryDivider from "./CompactBoundaryDivider.svelte";
+  import EmptyMessagesRow from "./EmptyMessagesRow.svelte";
   import SystemBoundaryCard from "../system/SystemBoundaryCard.svelte";
   import ToolCallGroup from "./ToolCallGroup.svelte";
+  import { savedShownCalls, TOOL_GROUP_PAGE_CALLS } from "../../utils/toolGroupVisibility.js";
   import type { DbMessage as Message } from "../../api/generated/index.js";
-  import type { DisplayItem } from "../../utils/display-items.js";
+  import { primaryOrdinal, type DisplayItem } from "../../utils/display-items.js";
   import {
-    isSystemBoundaryMessage,
     isSystemMessage,
+    systemBoundarySubtype,
   } from "../../utils/messages.js";
   import { resolveMessageLayout } from "../../utils/message-layout.js";
-  import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
+  import { inSessionSearch, linkedOrdinal } from "../../stores/inSessionSearch.svelte.js";
   import { sessionActivity } from "../../stores/sessionActivity.svelte.js";
   import SessionFindView from "./SessionFindView.svelte";
+  import LoadError from "../shared/LoadError.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
   import {
     getLatestDisplayIndex,
     type ScrollAlign,
@@ -39,7 +45,16 @@
     projectSessionScope,
   } from "../../search/session-scope.js";
 
+  $effect(() => {
+    const id = messages.sessionId;
+    const revision = messages.loadedRevision;
+    if (fileReferences.enabled) untrack(() => void fileReferences.track(id, revision));
+  });
+
+  onDestroy(() => fileReferences.reset());
+
   let containerRef: HTMLDivElement | undefined = $state(undefined);
+  let findViewportRef: HTMLDivElement | undefined = $state(undefined);
   let containerScrollTop = $state(0);
   let scrollRaf: number | null = null;
   let lastScrollRequest = 0;
@@ -59,6 +74,8 @@
     messages.messages.filter((m) => !isSystemMessage(m)),
   );
 
+  let revealOrdinal = $derived(linkedOrdinal(messages.sessionId));
+
   // Share transcript row visibility and searchable block filters with the index.
   let sessionScope = $derived(
     projectSessionScope({
@@ -70,6 +87,7 @@
         settings.sessionProviders,
         sessions.activeSession?.agent,
       ),
+      revealOrdinal,
     }),
   );
 
@@ -110,6 +128,9 @@
         if (!item) return `${sid}-${index}`;
         if (item.kind === "tool-group") {
           return `${sid}-tg-${item.ordinals[0]}`;
+        }
+        if (item.kind === "empty-group") {
+          return `${sid}-eg-${item.ordinals[0]}`;
         }
         return `${sid}-m-${item.message.ordinal}`;
       },
@@ -210,14 +231,22 @@
       const item = itemAt(row.index);
       if (!item) continue;
       if (item.kind === "message") {
-        visibleOrdinals.add(item.message.ordinal);
-        maxVisibleOrdinal = maxVisibleOrdinal === null
-          ? item.message.ordinal
-          : Math.max(maxVisibleOrdinal, item.message.ordinal);
+        // A merged skill card stands for both its rows.
+        for (const ordinal of item.ordinals) {
+          visibleOrdinals.add(ordinal);
+          maxVisibleOrdinal = maxVisibleOrdinal === null
+            ? ordinal
+            : Math.max(maxVisibleOrdinal, ordinal);
+        }
         continue;
       }
 
-      for (const ordinal of visibleToolGroupOrdinals(row.index)) {
+      // A closed empty row stands for all its members; an open one has a
+      // card per member, so only cards on screen count as read.
+      const groupOrdinals = item.kind === "empty-group" && !emptyGroupOpen(item)
+        ? item.ordinals
+        : visibleToolGroupOrdinals(row.index, item.ordinals);
+      for (const ordinal of groupOrdinals) {
         visibleOrdinals.add(ordinal);
         maxVisibleOrdinal = maxVisibleOrdinal === null
           ? ordinal
@@ -273,6 +302,7 @@
 
   function visibleToolGroupOrdinals(
     rowIndex: number,
+    memberOrdinals: number[],
   ): number[] {
     if (!containerRef) return [];
     const row = containerRef.querySelector<HTMLElement>(
@@ -281,12 +311,20 @@
     if (!row) return [];
     const rootRect = containerRef.getBoundingClientRect();
     const ordinals: number[] = [];
+    const rendered = new Set<number>();
     for (const node of row.querySelectorAll<HTMLElement>("[data-message-ordinal]")) {
       const ordinal = Number(node.dataset.messageOrdinal);
       if (!Number.isInteger(ordinal) || ordinal < 0) continue;
+      rendered.add(ordinal);
       const rect = node.getBoundingClientRect();
       if (rect.bottom <= rootRect.top || rect.top >= rootRect.bottom) continue;
       ordinals.push(ordinal);
+    }
+    // A long tool group's footer on screen stands for the calls it hides,
+    // as a closed empty row stands for its members.
+    const more = row.querySelector<HTMLElement>(".group-more")?.getBoundingClientRect();
+    if (more && more.bottom > rootRect.top && more.top < rootRect.bottom) {
+      for (const ordinal of memberOrdinals) if (!rendered.has(ordinal)) ordinals.push(ordinal);
     }
     return ordinals;
   }
@@ -460,6 +498,42 @@
     };
   }
 
+  // The overlay scrollbar mounts in the outer `.find-viewport` host beside
+  // `.message-list-scroll`, and its thumb/track pointerdown handlers call
+  // `stopPropagation()`. Capture scrollbar interactions on the host before
+  // kit-ui handles them so dragging or clicking the scrollbar cancels Follow
+  // latest just like scrolling directly inside `.message-list-scroll`.
+  $effect(() => {
+    const host = findViewportRef;
+    if (!host) return;
+    const isScrollbarTarget = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest("[data-kit-scrollbar]") !== null;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button === 0 && isScrollbarTarget(event.target)) {
+        handleManualScrollIntent();
+      }
+    };
+    const onScrollbarScrollInput = (event: Event) => {
+      if (isScrollbarTarget(event.target)) {
+        handleManualScrollIntent();
+      }
+    };
+    host.addEventListener("pointerdown", onPointerDown, true);
+    host.addEventListener("wheel", onScrollbarScrollInput, {
+      capture: true,
+      passive: true,
+    });
+    host.addEventListener("touchmove", onScrollbarScrollInput, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      host.removeEventListener("pointerdown", onPointerDown, true);
+      host.removeEventListener("wheel", onScrollbarScrollInput, true);
+      host.removeEventListener("touchmove", onScrollbarScrollInput, true);
+    };
+  });
+
   onDestroy(() => {
     destroyed = true;
     endScrollOwnership();
@@ -526,6 +600,68 @@
     return new Promise((r) => requestAnimationFrame(() => r()));
   }
 
+  // Ordinals of empty messages whose collapsed row is open. Ordinals are
+  // per session, so a session change closes every row.
+  const openEmptyOrdinals = new SvelteSet<number>();
+  // Calls shown in each long tool group, keyed by the group's first
+  // ordinal, which stays put while a live group grows (see savedShownCalls
+  // for older loads). The list keeps it because the virtualizer unmounts
+  // groups scrolled out of view.
+  const toolGroupShownCalls = new SvelteMap<number, number>();
+  $effect(() => {
+    void messages.sessionId;
+    untrack(() => {
+      openEmptyOrdinals.clear();
+      toolGroupShownCalls.clear();
+    });
+  });
+
+  function setEmptyGroupOpen(ordinals: number[], open: boolean) {
+    for (const ordinal of ordinals) {
+      if (open) openEmptyOrdinals.add(ordinal);
+      else openEmptyOrdinals.delete(ordinal);
+    }
+  }
+
+  function setToolGroupShownCalls(item: DisplayItem, calls: number) {
+    for (const ordinal of item.ordinals) toolGroupShownCalls.delete(ordinal);
+    toolGroupShownCalls.set(item.ordinals[0]!, calls);
+  }
+
+  function emptyGroupOpen(item: DisplayItem): boolean {
+    return item.ordinals.some((ordinal) => openEmptyOrdinals.has(ordinal));
+  }
+
+  // A click on a card inside an open empty row or a tool group selects that
+  // card's message, so opening a call a jump revealed keeps it selected.
+  function clickedMemberOrdinal(
+    item: DisplayItem,
+    target: EventTarget | null,
+  ): number | undefined {
+    if (item.kind === "message" || !(target instanceof Element)) return undefined;
+    const card = target.closest<HTMLElement>("[data-message-ordinal]");
+    const ordinal = Number(card?.dataset.messageOrdinal);
+    return item.ordinals.includes(ordinal) ? ordinal : undefined;
+  }
+
+  // Distance from the top of a display row to the card of `ordinal` inside an
+  // open empty row, so a jump lands on that card instead of the row's top.
+  function getMemberOffset(index: number, ordinal: number): number {
+    const item = itemAt(index);
+    if (!containerRef || (item?.kind !== "empty-group" && item?.kind !== "tool-group")) return 0;
+    const row = containerRef.querySelector<HTMLElement>(`.virtual-row[data-index="${index}"]`);
+    const card = row?.querySelector<HTMLElement>(`[data-message-ordinal="${ordinal}"]`);
+    if (!row || !card) return 0;
+    return card.getBoundingClientRect().top - row.getBoundingClientRect().top;
+  }
+
+  // A click on a tool group outside its calls selects the call shown first,
+  // not the oldest, which newest-first order may have paged out of view.
+  function clickedRowOrdinal(item: DisplayItem): number {
+    if (item.kind === "tool-group" && ui.sortNewestFirst) return item.ordinals[item.ordinals.length - 1]!;
+    return primaryOrdinal(item);
+  }
+
   function displayIndexOf(ordinal: number): number {
     const ascIndex = displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
     if (ascIndex < 0) return -1;
@@ -581,9 +717,14 @@
       return;
     }
     if (!instance) return;
-    // getOffsetForIndex initializes scrollOffset through TanStack's private getter.
-    const offset = instance.getOffsetForIndex(index, "start")?.[0];
-    if (offset === undefined) return;
+    // getOffsetForIndex reads a measurement cache that stays stale after a count change until
+    // TanStack's private getMeasurements() rebuilds it; getTotalSize() runs that rebuild publicly.
+    // getOffsetForIndex also initializes scrollOffset through TanStack's private getter.
+    instance.getTotalSize();
+    const rowOffset = instance.getOffsetForIndex(index, "start")?.[0];
+    if (rowOffset === undefined) return;
+    const memberOffset = getMemberOffset(index, jump.ordinal);
+    const offset = rowOffset + memberOffset;
     const previousOffset = untrack(() => jump.offset);
     jump.offset = offset;
     if (Math.abs(offset - (instance.scrollOffset ?? 0)) <= 1) return;
@@ -592,7 +733,8 @@
       endScrollOwnership(jump.reqId);
       return;
     }
-    instance.scrollToIndex(index, { align: "start" });
+    if (memberOffset > 0) instance.scrollToOffset(offset);
+    else instance.scrollToIndex(index, { align: "start" });
   });
 
   function endScrollOwnership(reqId = lastScrollRequest): number {
@@ -600,6 +742,22 @@
     cancelScrollReconcile(untrack(() => virtualizer.instance));
     ordinalJump = null;
     return ++lastScrollRequest;
+  }
+
+  function resolvedToolCallIndex(position: number, tc: { call_index?: number }): number {
+    return tc.call_index !== undefined && tc.call_index > position ? tc.call_index : position;
+  }
+
+  function findToolCallByIndex<T extends { call_index?: number }>(
+    calls: T[] | undefined,
+    callIndex: number,
+  ): T | undefined {
+    if (!calls || callIndex < 0) return undefined;
+    const direct = calls[callIndex];
+    if (direct !== undefined && resolvedToolCallIndex(callIndex, direct) === callIndex) {
+      return direct;
+    }
+    return calls.find((item, position) => resolvedToolCallIndex(position, item) === callIndex);
   }
 
   async function scrollToOrdinalInternal(ordinal: number, call?: ScrollCall) {
@@ -621,7 +779,7 @@
       if (call.index === undefined) return true;
       const message = messages.messages.find((m) => m.ordinal === ordinal);
       if (message === undefined) return true;
-      const held = message.tool_calls?.[call.index];
+      const held = findToolCallByIndex(message.tool_calls, call.index);
       if (held === undefined || (held.tool_use_id ?? "") !== call.toolUseId) return abandon();
       // Some agents derive tool IDs from the call's position, so a rewrite can reuse one for another call.
       return (call.fingerprint === undefined ||
@@ -633,6 +791,22 @@
       await messages.ensureOrdinalLoaded(ordinal);
       if (!isCurrent() || !targetHolds()) return endScrollOwnership(reqId);
       // Loading needs one frame for Svelte and another for resize observation.
+      await raf();
+      if (!isCurrent()) return endScrollOwnership(reqId);
+      await raf();
+      if (!isCurrent() || !targetHolds()) return endScrollOwnership(reqId);
+    }
+
+    // A message inside a collapsed empty row has no card until the row opens.
+    const emptyGroup = displayItemsAsc.find(
+      (item) => item.kind === "empty-group" && item.ordinals.includes(ordinal),
+    );
+    if (emptyGroup && !emptyGroupOpen(emptyGroup)) {
+      setEmptyGroupOpen(emptyGroup.ordinals, true);
+      // Let the opened row render and be measured before the jump scrolls
+      // into it. A row that grows above the scroll position makes the
+      // virtualizer shift the scroll by the growth, past the target card.
+      await tick();
       await raf();
       if (!isCurrent()) return endScrollOwnership(reqId);
       await raf();
@@ -711,7 +885,7 @@
   function latestDisplaySignature(): string {
     const item = displayItemsAsc[displayItemsAsc.length - 1];
     if (!item) return "";
-    if (item.kind === "tool-group") {
+    if (item.kind !== "message") {
       return item.messages
         .map((m) => `${m.ordinal}:${m.content_length}:${m.timestamp}`)
         .join("|");
@@ -766,6 +940,17 @@
     return match ? `${match.ordinal}:${match.blockKey}:${match.occurrence}` : "";
   });
 
+  // Row of the current match in ascending display order. The reveal effect
+  // re-runs when the match moves within the rendered rows (filters, mode,
+  // history loading in front of it), not when a live refresh adds rows: that
+  // must leave the user's scroll position alone. A $derived is needed so the
+  // effect sees the number, not the rebuilt items array.
+  let searchMatchRow = $derived.by(() => {
+    const ordinal = inSessionSearch.resolvedCurrent?.ordinal;
+    if (ordinal === undefined) return -1;
+    return displayItemsAsc.findIndex((item) => item.ordinals.includes(ordinal));
+  });
+
   async function revealSearchMatch(match: Match, sessionId: string, reqId: number): Promise<boolean> {
     return revealMatch({
       ordinal: match.ordinal,
@@ -786,11 +971,11 @@
     const request = inSessionSearch.navigationRevision;
     const key = searchRevealKey;
     const sessionId = messages.sessionId;
-    const count = displayItemsAsc.length;
+    const matchRow = searchMatchRow;
     const newestFirst = ui.sortNewestFirst;
     if (!inSessionSearch.isActive || !key || !sessionId || !containerRef) return;
     void request;
-    void count;
+    void matchRow;
     void newestFirst;
     return untrack(() => {
       const match = inSessionSearch.resolvedCurrent;
@@ -880,7 +1065,7 @@
     {/snippet}
   </EmptyState>
 {:else if messages.loading && messages.messages.length === 0}
-  <EmptyState title={m.message_list_loading()} />
+  <LoadingState align="center" label={m.message_list_loading()} />
 {:else if sessions.activeSessionNotFound && messages.messages.length === 0}
   <div class="missing-session" {@attach errorTelemetry("session")}>
     <EmptyState
@@ -895,8 +1080,24 @@
       </Button>
     </EmptyState>
   </div>
+{:else if messages.loadError && messages.messages.length === 0}
+  <LoadError
+    class="message-list-error"
+    message={messages.loadError}
+    onRetry={() => void messages.retryLoad()}
+    telemetry="session"
+  />
 {:else}
+  {#if messages.loadError}
+    <LoadError
+      class="message-list-error"
+      message={messages.loadError}
+      onRetry={() => void messages.retryLoad()}
+      telemetry="session"
+    />
+  {/if}
   <SessionFindView
+    bind:viewport={findViewportRef}
     items={displayItemsAsc}
     totalSize={virtualizer.instance?.getTotalSize() ?? 0}
     newestFirst={ui.sortNewestFirst}
@@ -910,6 +1111,7 @@
     data-loaded={!messages.loading}
     onscroll={handleScroll}
     use:manualScrollIntent
+    {@attach overlayScrollbars({ axis: "y", host: findViewportRef })}
   >
     <div
       style="height: {virtualizer.instance?.getTotalSize() ?? 0}px; width: 100%; position: relative;"
@@ -917,8 +1119,8 @@
       {#each virtualizer.instance?.getVirtualItems() ?? [] as row (row.key)}
         {@const item = itemAt(row.index)}
         {#if item}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          {@const boundarySubtype = item.kind === "message" ? systemBoundarySubtype(item.message) : undefined}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (pointer shortcut for message selection; keyboard users select with j/k and the arrow keys, so a tab stop per message would add nothing) -->
           <div
             class="virtual-row"
             class:selected={ui.selectedOrdinal !== null &&
@@ -926,10 +1128,10 @@
             data-index={row.index}
             style="position: absolute; top: 0; left: 0; width: 100%; transform: translateY({row.start}px);"
             use:measureElement={virtualizer.instance}
-            onclick={() => {
+            onclick={(event) => {
               const sel = window.getSelection();
               if (sel && sel.toString().length > 0) return;
-              ui.selectOrdinal(item.ordinals[0]!);
+              ui.selectOrdinal(clickedMemberOrdinal(item, event.target) ?? clickedRowOrdinal(item));
             }}
           >
             {#if item.kind !== "tool-group" && readProgressDivider !== null && item.ordinals.includes(readProgressDivider.ordinal)}
@@ -939,6 +1141,13 @@
             {/if}
             {#if item.kind === "tool-group"}
               <ToolCallGroup
+                bind:shownCalls={
+                  () => savedShownCalls(toolGroupShownCalls, item.messages, ui.sortNewestFirst)
+                    ?? TOOL_GROUP_PAGE_CALLS,
+                  (calls) => setToolGroupShownCalls(item, calls)
+                }
+                revealLatest={ui.followLatest && !ui.sortNewestFirst &&
+                  row.index === displayItemsAsc.length - 1}
                 messages={item.messages}
                 timestamp={item.timestamp}
                 searchable={true}
@@ -947,18 +1156,27 @@
                   ? readProgressDivider
                   : undefined}
               />
+            {:else if item.kind === "empty-group"}
+              <EmptyMessagesRow
+                messages={item.messages}
+                open={emptyGroupOpen(item)}
+                onToggle={(open) => setEmptyGroupOpen(item.ordinals, open)}
+              />
             {:else if item.message.is_compact_boundary}
               <CompactBoundaryDivider message={item.message} />
-            {:else if isSystemBoundaryMessage(item.message)}
+            {:else if boundarySubtype}
               <SystemBoundaryCard
-                subtype={item.message.source_subtype}
+                subtype={boundarySubtype}
                 content={item.message.content}
                 timestamp={item.message.timestamp}
+                ordinal={item.message.ordinal}
               />
             {:else}
               <MessageContent
                 message={item.message}
+                skillMessage={item.skill}
                 searchOrdinal={item.message.ordinal}
+                revealed={item.message.ordinal === sessionScope.revealedOrdinal}
               />
             {/if}
           </div>
@@ -974,11 +1192,15 @@
     display: contents;
   }
 
+  :global(.message-list-error) {
+    margin: 8px 12px;
+  }
+
   .message-list-scroll {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 8px 0;
+    padding: 4px 0 8px;
     overflow-anchor: none;
   }
 
@@ -987,9 +1209,17 @@
     overflow-anchor: none;
   }
 
+  /* One reading column for every layout: cards, tool rows, and their
+     timestamps share both edges. The find bar, SignalPanel, and
+     ToolSequencesPanel align their content to the same shared column. */
+  .virtual-row > :global(*) {
+    max-width: var(--reading-column);
+    margin-inline: auto;
+  }
+
   .virtual-row.selected > :global(*) {
-    outline: 2px solid var(--accent-blue);
-    outline-offset: -2px;
+    outline: 1px solid color-mix(in srgb, var(--accent-blue) 65%, transparent);
+    outline-offset: -1px;
     border-radius: var(--radius-md, 6px);
   }
 
@@ -1026,8 +1256,26 @@
 
   .layout-compact :global(.message) {
     padding: 6px 12px;
+    border-radius: 0;
+  }
+
+  /* Pattern mode keeps the full bar width, which the line patterns need. */
+  :global(:root:not([data-message-role-patterns])) .layout-compact :global(.message) {
     border-left-width: 2px;
     border-radius: 0;
+  }
+
+  .layout-compact :global(.tool-group) {
+    padding-inline: 12px;
+  }
+
+  /* Compact packs tool rows 2px tighter than the 24px Default rows (see
+     ToolBlock); the copy trim grows to match so the 26px hover button
+     still does not set the row height. */
+  .layout-compact :global(.tool-group-body),
+  .layout-compact :global(.pg-members) {
+    --tool-row-pad-block: 2px;
+    --tool-row-copy-trim: -2px;
   }
 
   .layout-compact :global(.message-header) {
@@ -1048,9 +1296,13 @@
     font-weight: 700;
   }
 
+  /* Token and turn summaries match the timestamp: 11px, the smallest size
+     the transcript uses for text that is read, not just scanned. */
   .layout-compact :global(.timestamp),
-  .layout-compact :global(.group-timestamp) {
-    font-size: 10px;
+  .layout-compact :global(.group-timestamp),
+  .layout-compact :global(.message-tokens),
+  .layout-compact :global(.turn-summary) {
+    font-size: 11px;
   }
 
   .layout-compact :global(.text-content) {
@@ -1063,8 +1315,10 @@
   }
 
   /* ── Stream layout ── */
+  /* Rows touch, but the first prompt keeps the same space under the
+     header as Default (list 4px + row 5px). */
   .layout-stream {
-    padding: 0;
+    padding: 9px 0 0;
   }
 
   .layout-stream .virtual-row {
@@ -1072,15 +1326,30 @@
   }
 
   .layout-stream :global(.message) {
-    border-left: none;
     border-radius: 0;
     padding: 16px 24px;
   }
 
+  /* Stream hides the role header, so the role rail is the only role
+     marker: both roles keep the same thin rule as every other layout, and
+     pattern mode keeps its patterned bars. */
+  :global(:root:not([data-message-role-patterns])) .layout-stream :global(.message) {
+    border-left-width: 2px;
+    border-left-style: solid;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+  }
+
+  /* Light takes the Default user card tint, so the prompt reads the same
+     across layouts instead of a stronger gray-blue over the page. */
   .layout-stream :global(.message.is-user) {
+    background: var(--user-bg) !important;
+  }
+
+  :global(:root.dark) .layout-stream :global(.message.is-user) {
     background: color-mix(
       in srgb,
-      var(--accent-blue) 5%,
+      var(--role-user-accent) 9%,
       transparent
     ) !important;
   }
@@ -1089,8 +1358,24 @@
     background: transparent !important;
   }
 
-  .layout-stream :global(.message-header) {
+  .layout-stream :global(.message-header),
+  .layout-skim :global(.message-header) {
+    display: flex;
+    float: right;
+    gap: 0;
+    min-height: 0;
+    margin: 0 0 0 8px;
+  }
+
+  .layout-stream :global(.message-header > :not(.pin-btn):not(.message-link-btn)),
+  .layout-skim :global(.message-header > :not(.pin-btn):not(.message-link-btn)),
+  .layout-stream :global(.message-header > .fork-btn),
+  .layout-skim :global(.message-header > .fork-btn) {
     display: none;
+  }
+
+  .layout-stream :global(.tool-group) {
+    padding-inline: 24px;
   }
 
   .layout-stream :global(.text-content) {
@@ -1107,8 +1392,10 @@
     padding: 0;
   }
 
-  .layout-skim :global(.message-header) {
-    display: none;
+  /* Skim rows touch, so rounded corners would leave notches between
+     neighboring cards; the run reads as one continuous stack. */
+  .layout-skim :global(.message) {
+    border-radius: 0;
   }
 
   .layout-skim :global(.tool-block) {
@@ -1129,6 +1416,45 @@
     pointer-events: none;
   }
 
+  /* Every tool row, standalone or inside a message, is one full-width
+     band with its name on the prose edge (the message bar plus its 16px
+     padding). Rows inside a message bleed through the message's 16px
+     padding to its bar, so both kinds share one indent and one fill. */
+  .layout-skim .virtual-row > :global(:not(.message) .tool-header) {
+    padding-inline-start: calc(var(--role-assistant-bar-width) + 16px);
+  }
+
+  .layout-skim :global(.message .tool-block),
+  .layout-skim :global(.message .parallel-group) {
+    margin-inline: -16px;
+  }
+
+  /* A parallel group bleeds as a whole; its members then sit flush in it. */
+  .layout-skim :global(.message .parallel-group .tool-block) {
+    margin-inline: 0;
+  }
+
+  .layout-skim :global(.message .tool-header) {
+    padding-inline-start: 16px;
+  }
+
+  /* A standalone Thinking row puts its label on the same edge as the tool
+     names, with its chevron in the gutter before it. */
+  .layout-skim .virtual-row > :global(:not(.message) .thinking-header) {
+    padding-inline-start: calc(var(--role-assistant-bar-width) + 16px - 16px);
+  }
+
+  /* Skim is read by scanning tool names down the left. They keep the
+     calm tool ink and medium weight of the other layouts, so a long MCP
+     name is never the loudest text. Names take their own width and show
+     in full when they fit; only a name wider than most of the row ends in
+     an ellipsis instead of crowding out the command. */
+  .layout-skim :global(.tool-label) {
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .layout-skim :global(.tool-meta),
   .layout-skim :global(.tool-content),
   .layout-skim :global(.diff-view),
@@ -1144,10 +1470,12 @@
     display: none;
   }
 
+  /* Only the block margin is reset, so standalone tool runs keep the
+     reading column's auto inline margins and line up with the messages. */
   .layout-skim :global(.tool-group),
   .layout-skim :global(.parallel-group) {
     border: none;
-    margin: 0;
+    margin-block: 0;
     padding: 0;
     background: transparent;
   }

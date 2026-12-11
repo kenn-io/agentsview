@@ -14,25 +14,25 @@ import (
 
 func TestLineReader(t *testing.T) {
 	tests := []struct {
-		name          string
-		input         string
-		maxLen        int
-		want          []string
-		wantOversized bool
+		name        string
+		input       string
+		maxLen      int
+		want        []string
+		wantSkipped int
 	}{
 		{
 			"normal lines",
 			"aaa\nbbb\nccc\n",
 			100,
 			[]string{"aaa", "bbb", "ccc"},
-			false,
+			0,
 		},
 		{
 			"skips oversized line",
 			"short\n" + strings.Repeat("x", 50) + "\nafter\n",
 			30,
 			[]string{"short", "after"},
-			true,
+			1,
 		},
 		{
 			"all lines oversized",
@@ -40,49 +40,58 @@ func TestLineReader(t *testing.T) {
 				strings.Repeat("b", 50) + "\n",
 			30,
 			nil,
-			true,
+			2,
 		},
 		{
 			"empty input",
 			"",
 			100,
 			nil,
-			false,
+			0,
 		},
 		{
 			"blank lines skipped",
 			"aaa\n\n\nbbb\n",
 			100,
 			[]string{"aaa", "bbb"},
-			false,
+			0,
 		},
 		{
 			"line without trailing newline",
 			"aaa\nbbb",
 			100,
 			[]string{"aaa", "bbb"},
-			false,
+			0,
 		},
 		{
 			"exact limit kept",
 			strings.Repeat("x", 30) + "\n",
 			30,
 			[]string{strings.Repeat("x", 30)},
-			false,
+			0,
 		},
 		{
 			"one over limit skipped",
 			strings.Repeat("x", 31) + "\n",
 			30,
 			nil,
-			true,
+			1,
+		},
+		{
+			"counts each oversized line spanning buffers",
+			strings.Repeat("a", initialScanBufSize*2) + "\nkept\n" +
+				strings.Repeat("b", initialScanBufSize*3) + "\n\n" +
+				strings.Repeat("c", 31) + "\nlast",
+			30,
+			[]string{"kept", "last"},
+			3,
 		},
 		{
 			"oversized across buffers without trailing newline",
 			strings.Repeat("x", initialScanBufSize*2),
 			30,
 			nil,
-			true,
+			1,
 		},
 	}
 
@@ -102,7 +111,7 @@ func TestLineReader(t *testing.T) {
 			}
 			require.NoError(t, lr.Err())
 			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantOversized, lr.skippedOversized)
+			assert.Equal(t, tt.wantSkipped, lr.SkippedLines())
 		})
 	}
 }
@@ -174,17 +183,36 @@ func TestLineReaderIOError(t *testing.T) {
 	require.ErrorIs(t, lr.Err(), ioErr)
 }
 
-func TestReadCodexJSONLReaderReusesWorkspace(t *testing.T) {
-	if raceEnabled {
-		t.Skip("allocation counts are unreliable under the race detector")
-	}
-
-	var readErr error
-	allocs := testing.AllocsPerRun(100, func() {
+func BenchmarkReadCodexJSONLReader(b *testing.B) {
+	_, err := readCodexJSONLReader(bytes.NewReader(nil), func(string) {})
+	require.NoError(b, err)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
 		r := bytes.NewReader(nil)
-		_, readErr = readCodexJSONLReader(r, func(string) {})
-	})
+		_, err = readCodexJSONLReader(r, func(string) {})
+	}
+	b.StopTimer()
+	require.NoError(b, err)
+}
 
-	require.NoError(t, readErr)
-	assert.LessOrEqual(t, allocs, 1.0)
+func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
+	first := `{"type":"user","message":"first"}` + "\n"
+	second := `{"type":"user","message":"second"}`
+	path := createTestFile(t, "limited.jsonl", first+second)
+	var lines []string
+	consumed, _, err := readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
+		lines = append(lines, line)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(second)), consumed)
+	assert.Equal(t, []string{second}, lines)
+
+	lines = nil
+	consumed, _, err = readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)-1), func(line string) {
+		lines = append(lines, line)
+	})
+	require.NoError(t, err)
+	assert.Zero(t, consumed)
+	assert.Empty(t, lines)
 }

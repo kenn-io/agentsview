@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { serveTranscript, transcriptMessage } from "./helpers/mock-transcript";
 
 const LOC = {
   listScroll: ".message-list-scroll",
@@ -38,6 +39,22 @@ async function expectSessionLoaded(page: Page, sessionId: string, expectedRows?:
 
 test.describe("Mixed content rendering", () => {
   test.describe.configure({ timeout: COLD_WEBKIT_TEST_TIMEOUT_MS });
+
+  test("Bash commands get colored spans from the highlighting worker", async ({ page }) => {
+    const workerReady = page.waitForEvent("worker", {
+      predicate: (worker) => /syntax-highlight\.worker/.test(worker.url()),
+    });
+    const sessionId = "test-session-duration-showcase";
+    await page.goto(`/sessions/${sessionId}`);
+    await expectSessionLoaded(page, sessionId);
+
+    const bash = page.locator(".tool-block").filter({ hasText: "go test ./... -count=10" });
+    await bash.locator(".tool-header").click();
+    await expect(bash.locator('.tool-command span[style*="color"]').first()).toBeVisible();
+
+    const worker = await workerReady;
+    expect(await worker.evaluate(() => typeof self.onmessage)).toBe("function");
+  });
 
   test("tool group renders for consecutive tool-only messages", async ({ page }) => {
     const sid = await selectSession(page);
@@ -196,8 +213,8 @@ test.describe("Mixed content rendering", () => {
     await expectSessionLoaded(page, sid, MIXED_CONTENT_DISPLAY_ROWS);
 
     // Open block filter dropdown and toggle thinking off
-    await page.locator('button[aria-label="Filter block types"]').click();
-    await page.locator(".block-filter-item").filter({ hasText: "Thinking blocks" }).click();
+    await page.locator(".view-trigger").click();
+    await page.getByRole("menuitemcheckbox", { name: "Thinking blocks", exact: true }).click();
 
     // Thinking blocks should be hidden
     const thinkingBlocks = page.locator(".thinking-block");
@@ -492,4 +509,27 @@ test.describe("retained tool images", () => {
     expect(retainedBytes).toBe(1_441_138);
     expect(retainedHash).toBe("0cd12cbc57b1b4ea2cadca8f96fb7b48bfeb5ac65db6d6f8cecee074a4687dac");
   });
+});
+
+test("opens only the linked system message in the transcript", async ({ page }) => {
+  const id = MIXED_CONTENT_SESSION_ID;
+  const row = (ordinal: number, content: string, isSystem = false) =>
+    transcriptMessage(id, ordinal, {
+      role: "user",
+      content,
+      content_length: content.length,
+      is_system: isSystem,
+    });
+  await serveTranscript(page, id, [
+    row(0, "prompt"),
+    row(1, "linked system message", true),
+    row(2, "other system message", true),
+    row(3, "answer"),
+  ]);
+  await page.goto(`/sessions/${id}?msg=1`);
+  const transcript = page.locator(".message-list-scroll");
+  await expect(transcript).toHaveAttribute("data-loaded", "true");
+  await expect(transcript.getByText("linked system message", { exact: true })).toBeVisible();
+  await expect(transcript.getByText("other system message", { exact: true })).toHaveCount(0);
+  await expect(transcript.locator(".virtual-row.selected")).toContainText("linked system message");
 });

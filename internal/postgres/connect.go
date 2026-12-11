@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -139,17 +140,16 @@ func quoteIdentifier(name string) (string, error) {
 }
 
 // Open opens a PG connection pool, validates SSL, and sets
-// search_path to the given schema on every connection.
+// search_path to the given schema on every connection. Its initial
+// connectivity check is bounded by ctx and at most ten seconds.
 //
 // The schema name is validated and quoted to prevent injection.
 // When allowInsecure is true, non-loopback connections without
 // TLS produce a warning instead of failing.
 func Open(
-	dsn, schema string, allowInsecure bool,
+	ctx context.Context, dsn, schema string, allowInsecure bool,
 ) (*sql.DB, error) {
-	ctx, cancel := context.WithTimeout(
-		context.Background(), 10*time.Second,
-	)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	return OpenContext(ctx, dsn, schema, allowInsecure)
 }
@@ -280,7 +280,7 @@ func appendConnParams(
 // OpenHosted opens and verifies a restricted pool permanently assigned to one
 // tenant schema. Startup parameters override caller values on every connection;
 // checkout reset restores context after connection reuse or caller SET commands.
-func OpenHosted(dsn, schema, tenant string, allowInsecure bool) (*sql.DB, error) {
+func OpenHosted(ctx context.Context, dsn, schema, tenant string, allowInsecure bool) (*sql.DB, error) {
 	if err := validateHostedBinding(schema, tenant); err != nil {
 		return nil, err
 	}
@@ -317,11 +317,44 @@ func OpenHosted(dsn, schema, tenant string, allowInsecure bool) (*sql.DB, error)
 	database.SetMaxIdleConns(5)
 	database.SetConnMaxLifetime(30 * time.Minute)
 	database.SetConnMaxIdleTime(5 * time.Minute)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err = CheckHostedTenant(ctx, database, schema, tenant); err != nil {
 		database.Close()
 		return nil, err
 	}
 	return database, nil
+}
+
+// pgConnCleanupDone returns pgx's asynchronous connection-cleanup channel when
+// conn is backed by pgx's database/sql driver, or nil otherwise. Call this
+// before running cancellable statements so cleanup can still wait for a
+// canceled connection's server-side teardown after database/sql marks conn
+// closed.
+func pgConnCleanupDone(conn *sql.Conn) <-chan struct{} {
+	var done <-chan struct{}
+	_ = conn.Raw(func(driverConn any) error {
+		if pgxConn, ok := driverConn.(*stdlib.Conn); ok && pgxConn != nil {
+			if c := pgxConn.Conn(); c != nil {
+				if pc := c.PgConn(); pc != nil {
+					done = pc.CleanupDone()
+				}
+			}
+		}
+		return nil
+	})
+	return done
+}
+
+// discardPGConn drops conn from the pool and waits (bounded by ctx) for pgx's
+// async teardown to finish so session-level locks held by the backend are
+// released before the caller returns.
+func discardPGConn(ctx context.Context, conn *sql.Conn, cleanupDone <-chan struct{}) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	if cleanupDone != nil {
+		select {
+		case <-cleanupDone:
+		case <-ctx.Done():
+		}
+	}
 }

@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
 )
 
 const openClawSQLiteDBName = "openclaw-agent.sqlite"
@@ -645,7 +648,7 @@ func openClawSQLiteParseMemberTx(
 		return nil, "", nil
 	}
 	sess, messages, err := builder.finish(
-		src.Path, "", machine, info, agentID, sessionID,
+		ctx, src.Path, "", machine, info, agentID, sessionID,
 	)
 	if err != nil {
 		return nil, "", err
@@ -690,8 +693,9 @@ func openClawSQLiteFingerprintsEachTx(
 	if err != nil {
 		return err
 	}
-	// OpenClaw stores an event either as event_json text or, with event_json
-	// NULL, as a zstd-compressed event_zstd blob.
+	// OpenClaw stores an event as plain event_json text, as a zstd-compressed
+	// event_zstd blob with event_json NULL, or (in schema_version 43+) with
+	// both payload columns NULL and the entry projection in navigation_json.
 	columns, err := openClawSQLiteTableColumns(ctx, tx, "transcript_events")
 	if err != nil {
 		return err
@@ -700,10 +704,14 @@ func openClawSQLiteFingerprintsEachTx(
 	if columns["event_zstd"] {
 		zstdExpr = "e.event_zstd"
 	}
-	query := `SELECT e.session_id, e.seq, e.event_json, ` + zstdExpr + `, e.created_at, NULL
+	navExpr := "NULL"
+	if columns["navigation_json"] {
+		navExpr = "e.navigation_json"
+	}
+	query := `SELECT e.session_id, e.seq, e.event_json, ` + zstdExpr + `, ` + navExpr + `, e.created_at, NULL
 		FROM transcript_events e`
 	if titleExpr != "" {
-		query = `SELECT e.session_id, e.seq, e.event_json, ` + zstdExpr + `, e.created_at, ` + titleExpr + `
+		query = `SELECT e.session_id, e.seq, e.event_json, ` + zstdExpr + `, ` + navExpr + `, e.created_at, ` + titleExpr + `
 		FROM transcript_events e
 		LEFT JOIN session_windows w ON w.session_id = e.session_id
 		LEFT JOIN session_nodes n ON n.session_key = w.session_key`
@@ -744,30 +752,22 @@ func openClawSQLiteFingerprintsEachTx(
 			seq       int64
 			eventText sql.NullString
 			eventZstd []byte
+			navText   sql.NullString
 			createdAt any
 			rowTitle  sql.NullString
 		)
-		if err := rows.Scan(&id, &seq, &eventText, &eventZstd, &createdAt, &rowTitle); err != nil {
+		if err := rows.Scan(&id, &seq, &eventText, &eventZstd, &navText, &createdAt, &rowTitle); err != nil {
 			return fmt.Errorf("scanning OpenClaw SQLite event: %w", err)
 		}
 		if !IsValidSessionID(id) {
 			continue
 		}
-		eventJSON := eventText.String
-		var decodeErr error
-		if !eventText.Valid {
-			decoded, err := openClawSQLiteDecodeZstd(eventZstd)
-			if err != nil {
-				// A corrupt event belongs to one session. Discovery
-				// (builder == nil) must still enumerate every other
-				// session, so fingerprint the raw blob and let parsing
-				// that member report the error.
-				decodeErr = err
-				eventJSON = "undecodable event_zstd:" + string(eventZstd)
-			} else {
-				eventJSON = decoded
-			}
-		}
+		// A corrupt or unreadable row belongs to one session. Discovery
+		// (builder == nil) must still enumerate every other session, so
+		// fingerprint a sentinel and let parsing that member report the error.
+		eventJSON, decodeErr := openClawSQLiteResolveEventJSON(
+			eventText, eventZstd, navText, createdAt,
+		)
 		if id != memberID {
 			if err := finish(); err != nil {
 				return err
@@ -791,8 +791,14 @@ func openClawSQLiteFingerprintsEachTx(
 					reason: fmt.Sprintf("event %d: %v", seq, decodeErr),
 				}
 			}
-			if err := builder.consume(eventJSON, true); err != nil {
+			beforeLen := len(builder.messages)
+			if err := builder.consume(ctx, eventJSON, true); err != nil {
 				return openClawSQLiteMalformedMemberError{reason: err.Error()}
+			}
+			if !eventText.Valid && len(eventZstd) == 0 && navText.Valid && !builder.hasStrippedNavigation {
+				builder.hasStrippedNavigation = openClawSQLiteRowIsStrippedNavigation(
+					builder, beforeLen, navText.String, eventJSON,
+				)
 			}
 		}
 	}
@@ -800,6 +806,32 @@ func openClawSQLiteFingerprintsEachTx(
 		return fmt.Errorf("reading OpenClaw SQLite events: %w", err)
 	}
 	return finish()
+}
+
+func openClawSQLiteResolveEventJSON(
+	eventText sql.NullString,
+	eventZstd []byte,
+	navText sql.NullString,
+	createdAt any,
+) (string, error) {
+	if eventText.Valid {
+		return eventText.String, nil
+	}
+	if len(eventZstd) > 0 {
+		decoded, err := openClawSQLiteDecodeZstd(eventZstd)
+		if err != nil {
+			return "undecodable event_zstd:" + string(eventZstd), err
+		}
+		return decoded, nil
+	}
+	if navText.Valid {
+		decoded, err := openClawSQLiteEventFromNavigation(navText.String, createdAt)
+		if err != nil {
+			return "undecodable navigation_json:" + navText.String, err
+		}
+		return decoded, nil
+	}
+	return "undecodable event_zstd:", errors.New("event has neither event_json nor event_zstd")
 }
 
 func openClawSQLiteDecodeZstd(blob []byte) (string, error) {
@@ -815,6 +847,248 @@ func openClawSQLiteDecodeZstd(blob []byte) (string, error) {
 		return "", fmt.Errorf("decompressing event_zstd: %w", err)
 	}
 	return string(out), nil
+}
+
+// openClawSQLiteEventFromNavigation reconstructs the event payload from a
+// schema-43+ navigation_json envelope when event_json and event_zstd are NULL.
+func openClawSQLiteEventFromNavigation(
+	navJSON string, createdAt any,
+) (string, error) {
+	if !gjson.Valid(navJSON) {
+		return "", errors.New("invalid navigation_json")
+	}
+	root := gjson.Parse(navJSON)
+	if !root.IsObject() {
+		return "", errors.New("navigation_json is not a JSON object")
+	}
+	entry, hasEntry, err := openClawSQLiteNavigationEntry(root)
+	if err != nil {
+		return "", err
+	}
+	if !hasEntry {
+		return "{}", nil
+	}
+	if entry.Get("type").Str == "" {
+		return entry.Raw, nil
+	}
+	if ts := openClawSQLiteJSONTimestamp(entry.Get("timestamp")); ts != "" {
+		if entry.Get("timestamp").Type == gjson.String {
+			return entry.Raw, nil
+		}
+		return openClawSQLiteWithTimestamp(entry.Raw, ts)
+	}
+	fallbackTS := openClawSQLiteNavigationTimestamp(root, entry, createdAt)
+	if fallbackTS == "" {
+		return entry.Raw, nil
+	}
+	return openClawSQLiteWithTimestamp(entry.Raw, fallbackTS)
+}
+
+func openClawSQLiteRowIsStrippedNavigation(
+	builder *openClawRecordBuilder,
+	beforeLen int,
+	navJSON, eventJSON string,
+) bool {
+	if len(builder.messages) > beforeLen {
+		msg := builder.messages[beforeLen]
+		return openClawParsedMessageEmptyContent(msg) ||
+			openClawParsedMessageHasStrippedToolCalls(msg)
+	}
+	return openClawSQLiteIsMessageNavigation(navJSON, eventJSON)
+}
+
+func openClawParsedMessageHasStrippedToolCalls(msg ParsedMessage) bool {
+	for _, tc := range msg.ToolCalls {
+		if openClawToolCallInputMissing(tc.InputJSON) {
+			return true
+		}
+	}
+	return false
+}
+
+func openClawToolCallInputMissing(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	if !gjson.Valid(trimmed) {
+		return false
+	}
+	v := gjson.Parse(trimmed)
+	switch v.Type {
+	case gjson.Null:
+		return true
+	case gjson.String:
+		return strings.TrimSpace(v.Str) == ""
+	default:
+		return false
+	}
+}
+
+func openClawParsedMessageEmptyContent(msg ParsedMessage) bool {
+	if strings.TrimSpace(msg.Content) != "" ||
+		strings.TrimSpace(msg.ThinkingText) != "" ||
+		len(msg.ToolCalls) > 0 {
+		return false
+	}
+	for _, tr := range msg.ToolResults {
+		if tr.ContentLength > 0 ||
+			strings.TrimSpace(tr.ContentText) != "" ||
+			openClawToolResultRawHasBody(tr.ContentRaw) {
+			return false
+		}
+	}
+	return true
+}
+
+func openClawToolResultRawHasBody(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if !gjson.Valid(trimmed) {
+		return true
+	}
+	v := gjson.Parse(trimmed)
+	switch {
+	case v.Type == gjson.Null:
+		return false
+	case v.Type == gjson.String:
+		return strings.TrimSpace(v.Str) != ""
+	case v.IsArray():
+		return len(v.Array()) > 0
+	case v.IsObject():
+		hasMember := false
+		v.ForEach(func(_, _ gjson.Result) bool {
+			hasMember = true
+			return false
+		})
+		return hasMember
+	default:
+		return true
+	}
+}
+
+func openClawSQLiteIsMessageNavigation(navJSON, eventJSON string) bool {
+	eventType := gjson.Get(eventJSON, "type").Str
+	if eventType == "message" {
+		return true
+	}
+	if eventType != "" {
+		return false
+	}
+	return gjson.Get(navJSON, "report.entry.type").Str == "message"
+}
+
+func openClawSQLiteNavigationEntry(
+	root gjson.Result,
+) (gjson.Result, bool, error) {
+	model := root.Get("model")
+	if model.Exists() && model.Type != gjson.Null {
+		if !model.IsObject() {
+			return gjson.Result{}, false, errors.New("navigation_json.model is not a JSON object")
+		}
+		return model, true, nil
+	}
+	nav := root.Get("navigation")
+	if nav.Exists() && nav.Type != gjson.Null {
+		if !nav.IsObject() {
+			return gjson.Result{}, false, errors.New("navigation_json.navigation is not a JSON object")
+		}
+		return nav, true, nil
+	}
+	return gjson.Result{}, false, nil
+}
+
+func openClawSQLiteNavigationTimestamp(
+	root, entry gjson.Result, createdAt any,
+) string {
+	candidates := []gjson.Result{
+		root.Get("report.entry.timestamp"),
+		entry.Get("message.timestamp"),
+		root.Get("navigation.timestamp"),
+		root.Get("reset.timestamp"),
+	}
+	for _, candidate := range candidates {
+		if ts := openClawSQLiteJSONTimestamp(candidate); ts != "" {
+			return ts
+		}
+	}
+	if ms, ok := openClawSQLiteCreatedAtMillis(createdAt); ok && ms > 0 {
+		return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
+	}
+	return ""
+}
+
+func openClawSQLiteJSONTimestamp(v gjson.Result) string {
+	switch v.Type {
+	case gjson.String:
+		if !parseTimestamp(v.Str).IsZero() {
+			return v.Str
+		}
+	case gjson.Number:
+		if ms, err := strconv.ParseInt(v.Raw, 10, 64); err == nil && ms > 0 {
+			return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano)
+		}
+	default:
+		return ""
+	}
+	return ""
+}
+
+func openClawSQLiteWithTimestamp(eventRaw, ts string) (string, error) {
+	object := bytes.TrimSpace([]byte(eventRaw))
+	if len(object) < 2 || object[0] != '{' || object[len(object)-1] != '}' {
+		return "", errors.New("navigation_json entry is not a JSON object")
+	}
+	quotedTS, err := jsontext.AppendQuote(nil, ts)
+	if err != nil {
+		return "", fmt.Errorf("encoding navigation_json timestamp: %w", err)
+	}
+	var out bytes.Buffer
+	out.Grow(len(object) + len(quotedTS) + len(`,"timestamp":`))
+	out.WriteByte('{')
+	dec := jsontext.NewDecoder(
+		bytes.NewReader(object),
+		jsontext.AllowDuplicateNames(true),
+		jsontext.AllowInvalidUTF8(true),
+	)
+	if _, err := dec.ReadToken(); err != nil {
+		return "", fmt.Errorf("decoding navigation_json entry: %w", err)
+	}
+	wrote := false
+	for dec.PeekKind() != '}' {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return "", fmt.Errorf("reading navigation_json entry key: %w", err)
+		}
+		name := token.String()
+		value, err := dec.ReadValue()
+		if err != nil {
+			return "", fmt.Errorf("reading navigation_json entry value: %w", err)
+		}
+		if name == "timestamp" {
+			continue
+		}
+		if wrote {
+			out.WriteByte(',')
+		}
+		quotedName, err := jsontext.AppendQuote(nil, name)
+		if err != nil {
+			return "", fmt.Errorf("encoding navigation_json entry key: %w", err)
+		}
+		out.Write(quotedName)
+		out.WriteByte(':')
+		out.Write(value)
+		wrote = true
+	}
+	if wrote {
+		out.WriteByte(',')
+	}
+	out.WriteString(`"timestamp":`)
+	out.Write(quotedTS)
+	out.WriteByte('}')
+	return out.String(), nil
 }
 
 func openClawSQLiteHashField(hash interface{ Write([]byte) (int, error) }, value string) {
@@ -1005,11 +1279,19 @@ func openClawSQLiteSessionIDsEachTx(
 	return nil
 }
 
-func openClawSQLiteCreatedAtMTimeNS(value any) int64 {
+func openClawSQLiteCreatedAtMillis(value any) (int64, bool) {
 	milliseconds, err := strconv.ParseInt(
 		openClawSQLiteValueString(value), 10, 64,
 	)
 	if err != nil {
+		return 0, false
+	}
+	return milliseconds, true
+}
+
+func openClawSQLiteCreatedAtMTimeNS(value any) int64 {
+	milliseconds, ok := openClawSQLiteCreatedAtMillis(value)
+	if !ok {
 		return 0
 	}
 	return time.UnixMilli(milliseconds).UnixNano()

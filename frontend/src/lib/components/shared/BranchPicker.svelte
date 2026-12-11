@@ -26,6 +26,8 @@
     search: (params: BranchPickerSearchParams) => Promise<BranchPickerSearchResponse>;
     label: string;
     allLabel: string;
+    /** Trigger text while nothing is selected; defaults to allLabel. */
+    idleLabel?: string;
     placeholder: string;
     clearSearchLabel: string;
     loadingLabel: string;
@@ -42,6 +44,7 @@
     search,
     label,
     allLabel,
+    idleLabel,
     placeholder,
     clearSearchLabel,
     loadingLabel,
@@ -77,7 +80,7 @@
     ...results.filter((branch) => !pinnedRowSet.has(branch)).slice(0, 100),
   ]);
   const buttonLabel = $derived.by(() => {
-    if (normalizedSelected.length === 0) return allLabel;
+    if (normalizedSelected.length === 0) return idleLabel ?? allLabel;
     if (normalizedSelected.length === 1) return displayBranch(normalizedSelected[0]!);
     return `${label} (${normalizedSelected.length})`;
   });
@@ -238,6 +241,7 @@
 <div class="branch-picker">
   <button
     class="branch-picker-trigger"
+    class:active={normalizedSelected.length > 0}
     bind:this={trigger}
     type="button"
     aria-haspopup="listbox"
@@ -321,20 +325,42 @@
     position: relative;
   }
 
+  /* Matches the kit-ui FilterDropdown chips it sits beside: the same
+     height, radius, raised surface, and muted medium-weight text, and the
+     same accent when a filter narrows results. */
   .branch-picker-trigger {
-    min-width: var(--branch-picker-min-width, 132px);
-    max-width: var(--branch-picker-max-width, 184px);
-    height: 28px;
+    min-width: var(--branch-picker-min-width, 0);
+    max-width: var(--branch-picker-max-width, 220px);
+    min-height: var(--filter-chip-height, var(--control-height-sm));
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 0 8px;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
+    gap: 5px;
+    padding: 3px 10px;
+    border: var(--border-width, 1px) solid var(--edge-control, var(--border-muted));
+    border-radius: var(--kit-control-radius, var(--radius-sm));
+    background: var(--bg-raised, var(--bg-inset));
+    box-shadow: var(--shadow-raised, none);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--kit-control-font-size, var(--font-size-xs));
+    font-weight: var(--font-weight-medium, 500);
+    cursor: pointer;
+  }
+
+  .branch-picker-trigger:hover {
     color: var(--text-secondary);
-    font-size: 11px;
+  }
+
+  .branch-picker-trigger.active {
+    color: var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
+
+  .branch-picker-trigger :global(svg) {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    opacity: 0.8;
   }
 
   .branch-picker-trigger span {

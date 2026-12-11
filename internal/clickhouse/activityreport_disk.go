@@ -1,52 +1,19 @@
 package clickhouse
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/agentsview/internal/db"
 )
 
-// activityReportDisk keeps the reports of ended days that clients open on
-// disk, one file per selection, so reopening a day after a restart starts
-// from a finished report. A file names the binary that wrote it and the
-// report's key; a file from another binary or under another key is rebuilt
-// and replaced. Nothing writes a report no client asked for, and a file's
-// modification time records its last open, so a sweep removes the reports
-// no one has opened for activityReportUnopened.
-type activityReportDisk struct {
-	dir, build string
-}
-
-type activityReportFile struct {
-	Artifacts activity.CandidateArtifacts
-	Done      activity.Progress
-}
-
-// openActivityReportDisk places the reports in the service's cache
-// directory, which systemd names in CACHE_DIRECTORY, or else in the user's
-// cache directory, under a directory per mirror.
 func (s *Store) openActivityReportDisk(t Target) error {
-	base, _, _ := strings.Cut(os.Getenv("CACHE_DIRECTORY"), ":")
-	if base == "" {
-		userCache, err := os.UserCacheDir()
-		if err != nil {
-			return fmt.Errorf("locating the activity report cache: %w", err)
-		}
-		base = filepath.Join(userCache, "agentsview")
-	}
 	mirror, err := url.Parse(t.URL)
 	if err != nil {
 		return fmt.Errorf("parsing the clickhouse URL for the activity report cache: %w", err)
@@ -58,233 +25,138 @@ func (s *Store) openActivityReportDisk(t Target) error {
 	// The mirror is named by its host and database only; the URL's
 	// credentials stay out of the path.
 	mirrorID := sha256.Sum256([]byte(mirror.Host + "/" + database))
-	dir := filepath.Join(base, "clickhouse-activity-reports", hex.EncodeToString(mirrorID[:8]))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("creating the activity report cache: %w", err)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("naming the binary for the activity report cache: %w", err)
-	}
-	info, err := os.Stat(exe)
-	if err != nil {
-		return fmt.Errorf("naming the binary for the activity report cache: %w", err)
-	}
-	build := sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d", exe, info.Size(), info.ModTime().UnixNano()))
-	s.reportDisk = activityReportDisk{dir: dir, build: hex.EncodeToString(build[:])}
-	return nil
-}
-
-func (d activityReportDisk) path(selection string) string {
-	name := sha256.Sum256([]byte(selection))
-	return filepath.Join(d.dir, hex.EncodeToString(name[:16])+".json")
-}
-
-func (d activityReportDisk) header(key string) []byte {
-	return []byte(d.build + " " + key + "\n")
-}
-
-// loadActivityReport returns the selection's report kept on disk under
-// key by this binary.
-func (s *Store) loadActivityReport(selection, key string) (activityReportEntry, bool) {
-	d := s.reportDisk
-	if d.dir == "" {
-		return activityReportEntry{}, false
-	}
-	data, err := os.ReadFile(d.path(selection))
-	if errors.Is(err, os.ErrNotExist) {
-		return activityReportEntry{}, false
-	}
-	if err != nil {
-		log.Printf("clickhouse: reading a kept activity report: %v", err)
-		return activityReportEntry{}, false
-	}
-	header := d.header(key)
-	if !bytes.HasPrefix(data, header) {
-		return activityReportEntry{}, false
-	}
-	var file activityReportFile
-	if err := json.Unmarshal(data[len(header):], &file); err != nil {
-		log.Printf("clickhouse: decoding a kept activity report: %v", err)
-		return activityReportEntry{}, false
-	}
-	return activityReportEntry{artifacts: file.Artifacts, done: file.Done}, true
-}
-
-// saveActivityReport replaces the selection's file. A report that cannot
-// be written is still served; the next build of the selection tries again.
-func (s *Store) saveActivityReport(selection, key string, entry activityReportEntry) {
-	d := s.reportDisk
-	if d.dir == "" {
-		return
-	}
-	body, err := json.Marshal(activityReportFile{Artifacts: entry.artifacts, Done: entry.done})
-	if err == nil {
-		err = writeFileAtomic(d.path(selection), append(d.header(key), body...))
-	}
-	if err != nil {
-		log.Printf("clickhouse: keeping an activity report on disk: %v", err)
-	}
-}
-
-// touchActivityReport records that a client opened the selection's kept
-// report now. A file the sweep has already removed is written again.
-func (s *Store) touchActivityReport(selection, key string, entry activityReportEntry) {
-	d := s.reportDisk
-	if d.dir == "" {
-		return
-	}
-	now := time.Now()
-	err := os.Chtimes(d.path(selection), now, now)
-	if errors.Is(err, os.ErrNotExist) {
-		s.saveActivityReport(selection, key, entry)
-		return
-	}
-	if err != nil {
-		log.Printf("clickhouse: recording an activity report open: %v", err)
-	}
-}
-
-const (
-	// activityReportUnopened is how long a kept report stays on disk after
-	// its last open.
-	activityReportUnopened = 30 * 24 * time.Hour
-	// activityReportSweepInterval is how often serve sweeps the kept
-	// reports.
-	activityReportSweepInterval = 24 * time.Hour
-	// activityReportTempAge is how old a temporary file must be before the
-	// sweep removes it; a write still in progress is younger.
-	activityReportTempAge = time.Hour
-)
-
-// sweep removes the kept reports whose last open is more than
-// activityReportUnopened before now, and the temporary files interrupted
-// writes left behind. It returns how many files it removed.
-func (d activityReportDisk) sweep(now time.Time) (int, error) {
-	entries, err := os.ReadDir(d.dir)
-	if err != nil {
-		return 0, fmt.Errorf("listing kept activity reports: %w", err)
-	}
-	removed := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		var maxAge time.Duration
-		switch {
-		case entry.IsDir():
-			continue
-		case strings.HasPrefix(name, activityReportTempPrefix):
-			maxAge = activityReportTempAge
-		case strings.HasSuffix(name, ".json"):
-			maxAge = activityReportUnopened
-		default:
-			continue
-		}
-		info, err := entry.Info()
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return removed, fmt.Errorf("reading a kept activity report: %w", err)
-		}
-		if now.Sub(info.ModTime()) <= maxAge {
-			continue
-		}
-		if err := os.Remove(filepath.Join(d.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, fmt.Errorf("removing an unopened activity report: %w", err)
-		}
-		removed++
-	}
-	return removed, nil
-}
-
-// activityReportTempPrefix starts the names of writeFileAtomic's temporary
-// files.
-const activityReportTempPrefix = ".write-"
-
-// writeFileAtomic writes data to a private temporary file beside path and
-// renames it over path, so a reader sees the old file or the new one.
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), activityReportTempPrefix+"*")
-	if err != nil {
+	id := hex.EncodeToString(mirrorID[:8])
+	if err := s.reports.OpenDisk("clickhouse-activity-reports", id); err != nil {
 		return err
 	}
-	_, writeErr := tmp.Write(data)
-	closeErr := tmp.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		return errors.Join(err, os.Remove(tmp.Name()))
-	}
-	if err := atomicfile.Replace(tmp.Name(), path); err != nil {
-		return errors.Join(err, os.Remove(tmp.Name()))
+	return s.usageDisk.Open("clickhouse-usage", id, 128<<20, 256<<20)
+}
+
+func (s *Store) scheduleServeMaintenance(base serveBaseResult) {
+	s.bgMu.Lock()
+	s.serveMaintenanceNeeded = true
+	s.serveMaintenanceBase = base
+	s.usageBackfillPending.Store(base.usageBackfillPending)
+	s.terminalBackfillPending.Store(base.terminalBackfillPending)
+	s.bgMu.Unlock()
+}
+
+func (s *Store) checkUsageBackfillReady() error {
+	if s.usageBackfillPending.Load() {
+		return fmt.Errorf("%w: ClickHouse usage data is still being prepared; retry shortly", db.ErrDataPreparing)
 	}
 	return nil
 }
 
-// storeBackground runs the kept reports' sweep until Close.
-type storeBackground struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+func (s *Store) checkActivityBackfillsReady() error {
+	if s.usageBackfillPending.Load() || s.terminalBackfillPending.Load() {
+		return fmt.Errorf("%w: ClickHouse Activity data is still being prepared; retry shortly", db.ErrDataPreparing)
+	}
+	return nil
 }
 
-// StartBackground reads the first prepared state and starts the sweep of
-// the kept reports. Serve calls it once, after SetCustomPricing, so the
-// prepared state prices usage with the operator's rates. The first
-// prepared state loads the pricing catalog and reads usage coverage, a few
-// hundred milliseconds; reading it before the server listens keeps that
-// off the first request. A failure here is the one the first read would
-// meet, so it is reported and left to that read.
+// StartBackground runs deferred ClickHouse schema maintenance, usage state
+// warm-up, and report cleanup asynchronously so HTTP bind and readiness never
+// block on ClickHouse table scans or mutations.
 func (s *Store) StartBackground(ctx context.Context) {
-	if _, err := s.preparedUsageState(ctx); err != nil {
-		log.Printf("clickhouse: preparing usage state at startup: %v", err)
-	}
-	if s.reportDisk.dir == "" {
+	s.bgMu.Lock()
+	if s.bgClosed || s.bgStarted {
+		s.bgMu.Unlock()
 		return
 	}
-	sweepCtx, cancel := context.WithCancel(context.Background())
-	s.background = storeBackground{cancel: cancel, done: make(chan struct{})}
+	s.bgStarted = true
+	runMaintenance := s.serveMaintenanceNeeded
+	base := s.serveMaintenanceBase
+	maintFn := s.backgroundMaintenanceFn
+	retryBase := s.backgroundMaintenanceRetryBase
+	if retryBase <= 0 {
+		retryBase = 5 * time.Second
+	}
+	warmFn := s.backgroundWarmFn
+	if warmFn == nil {
+		warmFn = func(ctx context.Context) error {
+			_, err := s.preparedUsageState(ctx)
+			return err
+		}
+	}
+	bgCtx, cancel := context.WithCancel(ctx)
+	s.bgCancel = cancel
+	s.bgWG.Add(1)
+	s.bgMu.Unlock()
+
 	go func() {
-		defer close(s.background.done)
-		ticker := time.NewTicker(activityReportSweepInterval)
-		defer ticker.Stop()
-		for {
-			s.sweepActivityReports()
-			select {
-			case <-sweepCtx.Done():
-				return
-			case <-ticker.C:
+		defer s.bgWG.Done()
+		defer cancel()
+		if runMaintenance {
+			noticed := false
+			if base.usageBackfillPending || base.terminalBackfillPending {
+				noticed = true
+				fmt.Fprintln(os.Stderr, "ClickHouse background maintenance started; usage and Activity views will unlock once derived tables finish preparing.")
+			}
+			warned := false
+			backoff := retryBase
+			const maxBackoff = 5 * time.Minute
+			for {
+				var err error
+				if maintFn != nil {
+					err = maintFn(bgCtx, s.conn, base)
+					if err == nil {
+						s.usageBackfillPending.Store(false)
+						s.terminalBackfillPending.Store(false)
+					}
+				} else {
+					err = runServeMaintenanceOnWithHooks(
+						bgCtx, s.conn, base,
+						func() { s.usageBackfillPending.Store(false) },
+						func() { s.terminalBackfillPending.Store(false) },
+					)
+				}
+				if err == nil {
+					if noticed || warned {
+						fmt.Fprintln(os.Stderr, "ClickHouse background maintenance completed.")
+					}
+					break
+				}
+				if bgCtx.Err() != nil {
+					return
+				}
+				if IsPermissionError(err) {
+					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance stopped (%v); run `agentsview replica clickhouse push` with a writable role, then restart agentsview to finish schema maintenance\n", err)
+					break
+				}
+				log.Printf("clickhouse serve: background schema maintenance failed (retrying in %s): %v", backoff, err)
+				if !warned {
+					warned = true
+					fmt.Fprintf(os.Stderr, "warning: ClickHouse background maintenance failed (%v); retrying in background\n", err)
+				}
+				timer := time.NewTimer(backoff)
+				select {
+				case <-bgCtx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				backoff = min(backoff*2, maxBackoff)
 			}
 		}
+		if bgCtx.Err() != nil {
+			return
+		}
+		if err := warmFn(bgCtx); err != nil && bgCtx.Err() == nil {
+			log.Printf("clickhouse: preparing usage state in background: %v", err)
+		}
 	}()
+	s.reports.StartSweep(ctx, s.usageDisk.Sweep)
 }
 
 func (s *Store) stopBackground() {
-	if s.background.cancel == nil {
-		return
+	s.bgMu.Lock()
+	s.bgClosed = true
+	cancel := s.bgCancel
+	s.bgMu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	s.background.cancel()
-	<-s.background.done
-}
-
-// sweepActivityReports removes the kept reports no client has opened
-// lately.
-func (s *Store) sweepActivityReports() {
-	removed, err := s.reportDisk.sweep(time.Now())
-	if err != nil {
-		log.Printf("clickhouse: sweeping kept activity reports: %v", err)
-	}
-	if removed > 0 {
-		log.Printf("clickhouse: removed %d activity reports no one opened in %s",
-			removed, activityReportUnopened)
-	}
-}
-
-// activityDayPreset reports whether q is what a plain day request produces.
-func activityDayPreset(q activity.Query, now time.Time) bool {
-	if q.Loc == nil {
-		return false
-	}
-	base, err := activity.ResolveQuery(activity.QueryInput{
-		Preset: "day", Date: q.RangeStart.In(q.Loc).Format("2006-01-02"), Timezone: q.Timezone,
-	}, now)
-	return err == nil && base.RangeStart.Equal(q.RangeStart) && base.RangeEnd.Equal(q.RangeEnd) &&
-		base.Bucket == q.Bucket && base.GapCapSeconds == q.GapCapSeconds
+	s.bgWG.Wait()
+	s.reports.Close()
 }

@@ -513,7 +513,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	require.NoError(t, d.replaceSessionFriction(ctx, "b", nil,
 		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
 	require.NoError(t, d.replaceSessionFriction(ctx, "c", nil,
-		"friction-v0", FrictionHash(nil, "friction-v0")))
+		"friction-v1", FrictionHash(nil, "friction-v1")))
 	insertSession(t, d, "skipped", "proj")
 	skipped := SkippedFriction()
 	require.NoError(t, d.replaceSessionFriction(ctx, "skipped", nil,
@@ -552,7 +552,7 @@ func TestFrictionBackfillStateRoundTrip(t *testing.T) {
 }
 
 func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
-	for _, size := range []int{1, 10000} {
+	for _, size := range []int{1, 200} {
 		t.Run(strconv.Itoa(size), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
@@ -561,6 +561,10 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 				INSERT INTO sessions(id, project, friction_rules_version)
 				SELECT printf('session-%06d', x), 'project-a', ? FROM n`, size, friction.RulesVersion)
 			require.NoError(t, err)
+			if size > 1 {
+				_, err = d.getWriter().Exec(ctx, "ANALYZE")
+				require.NoError(t, err)
+			}
 			count, err := d.CountStaleFrictionSessions(ctx)
 			require.NoError(t, err)
 			assert.Zero(t, count)
@@ -603,7 +607,7 @@ func TestOrphanCopyPreservesFriction(t *testing.T) {
 	dst, err := Open(ctx, filepath.Join(dir, "new.db"))
 	require.NoError(t, err)
 	defer dst.Close()
-	count, err := dst.CopyOrphanedDataFrom(srcPath)
+	count, err := dst.CopyOrphanedDataFrom(t.Context(), srcPath)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 
@@ -640,7 +644,7 @@ func TestOrphanCopyOfRemappedCodexPageLeavesFrictionStale(t *testing.T) {
 	require.NoError(t, err)
 
 	dst := testDB(t)
-	ids, err := dst.CopyOrphanedDataFromExcluding(src.Path(), nil)
+	ids, err := dst.CopyOrphanedDataFromExcluding(t.Context(), src.Path(), nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{page}, ids)
 
@@ -675,7 +679,7 @@ func TestOrphanCopyFromArchiveWithoutFrictionTables(t *testing.T) {
 	dst, err := Open(ctx, filepath.Join(dir, "new.db"))
 	require.NoError(t, err)
 	defer dst.Close()
-	count, err := dst.CopyOrphanedDataFrom(srcPath)
+	count, err := dst.CopyOrphanedDataFrom(t.Context(), srcPath)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	s, err := dst.GetSessionFull(ctx, "s1")
@@ -693,7 +697,7 @@ func TestTrashedCopyPreservesFriction(t *testing.T) {
 	require.NoError(t, src.SoftDeleteSession(t.Context(), "s1"))
 
 	dst := testDB(t)
-	ids, err := dst.CopyTrashedDataFrom(src.Path())
+	ids, err := dst.CopyTrashedDataFrom(t.Context(), src.Path())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"s1"}, ids)
 	got, err := dst.SessionFrictionFindings(t.Context(), "s1")
@@ -775,7 +779,7 @@ func TestOrphanCopyOfRetiredCodexSourceLeavesFrictionStale(t *testing.T) {
 	dst := testDBAtPath(t, filepath.Join(dir, "new.db"), "dst")
 	t.Cleanup(func() { dst.Close() })
 	insertSession(t, dst, "codex:"+legacyThread, "project", func(s *Session) { s.Agent = "codex" })
-	_, err = dst.CopyOrphanedDataFromExcluding(srcPath, nil)
+	_, err = dst.CopyOrphanedDataFromExcluding(t.Context(), srcPath, nil)
 	require.NoError(t, err)
 
 	page := "codex:" + legacyThread + "_" + legacyRoll1

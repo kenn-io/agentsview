@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -67,7 +68,7 @@ func (r *embedPushReplica) VectorGenerations(
 	return r.gens, nil
 }
 
-func (r *embedPushReplica) OpenStore(storage.ReplicaTarget) (storage.ReplicaStore, error) {
+func (r *embedPushReplica) OpenStore(context.Context, storage.ReplicaTarget) (storage.ReplicaStore, error) {
 	r.mu.Lock()
 	r.opens++
 	r.mu.Unlock()
@@ -288,9 +289,16 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	embedder, err := newReplicaEmbedder(cfg, &embedPushReplica{}, embedTarget(), archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
-	start := time.Now()
-	require.ErrorIs(t, embedder.startScheduler(t.Context()), errEmbedWriteLockHeld)
-	assert.Less(t, time.Since(start), vectorsWriteLockRetryTimeout,
+	// With an hour-long lock retry, only a start that skips the retry
+	// returns within the hang guard.
+	oldRetryTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = time.Hour
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = oldRetryTimeout })
+	var startErr error
+	requireReturns(t, "a start against a held lock", func() {
+		startErr = embedder.startScheduler(t.Context())
+	})
+	require.ErrorIs(t, startErr, errEmbedWriteLockHeld,
 		"a held lock fails the start without waiting out the lock retry")
 	require.NoError(t, held.Close())
 	require.NoError(t, embedder.startScheduler(t.Context()))
@@ -321,13 +329,12 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	embedder, err := newReplicaEmbedder(cfg, replica, embedTarget(), archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
-	pusher := &replicaPusher{
-		localSync: func(context.Context) error { return nil },
-		connect: func(ctx context.Context) (storage.Pusher, error) {
+	pusher := testReplicaPusher(archivepush.ReplicaSession{
+		Connect: func(ctx context.Context) (storage.Pusher, error) {
 			return replica.NewPusher(ctx, storage.ReplicaTarget{}, archive, storage.PusherOptions{VectorSource: embedder})
 		},
-	}
-	t.Cleanup(pusher.reset)
+	})
+	t.Cleanup(pusher.session.Close)
 	require.NoError(t, pusher.push(t.Context(), reasonStartup, false))
 	require.Error(t, embedder.startScheduler(t.Context()))
 	assert.Equal(t, []bool{true}, replica.skipped)
@@ -366,7 +373,7 @@ func TestReplicaWatchEmbedSpacesRecipeLookups(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
 	embedder.resolveRetry = time.Hour
 	var logs bytes.Buffer
-	restoreTestLogger(t)
+	restoreTestLogOutput(t)
 	log.SetOutput(&logs)
 
 	embedder.ensureScheduler(t.Context())
@@ -466,7 +473,19 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 				watchHooks: &archivePushWatchHooks{
 					newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
 						loopPush = work
-						loop, ticker := newPushLoopWithLabel(label, debounce, interval, work)
+						push := work
+						if notReady {
+							// Watcher dispatch opens before the startup push,
+							// so recovery starts when that push returns.
+							push = func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+								err := work(c, r, batch)
+								if r == reasonStartup {
+									recoverPush()
+								}
+								return err
+							}
+						}
+						loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
 						if !notReady {
 							loop.after = func(time.Duration) <-chan time.Time {
 								recoverPush()
@@ -475,9 +494,10 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 						}
 						return loop, ticker.Stop
 					},
-					replicaStartupSync: func(_ context.Context, _ *syncpkg.Engine, full bool) (bool, error) {
+					startupSync: func(ctx context.Context, engine *syncpkg.Engine, full bool) (bool, error) {
 						require.True(t, full)
-						return true, nil
+						_, err := runPGWatchStartupSync(ctx, engine, full)
+						return true, err
 					},
 					startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
 						recoverPush = func() {
@@ -515,9 +535,6 @@ func TestReplicaWatchEmbedKeepsFullVectorRepairAfterStartupFailure(t *testing.T)
 							assert.False(t, replica.options[2].Full)
 							assert.False(t, replica.options[2].FullVectors, "a completed vector phase clears repair")
 						}
-						if notReady {
-							return func() {}, recoverPush, nil
-						}
 						return func() {}, func() {}, nil
 					},
 				},
@@ -547,19 +564,36 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var push func(context.Context, pushReason, *syncpkg.WatchBatch) error
-	var shutdownStart time.Time
+	var engine *syncpkg.Engine
+	var afterStartup func()
 	backend := &localArchiveWriteBackend{
 		appCfg: cfg, database: archive,
 		ensurePricing: func(context.Context, *db.DB) error { return nil },
 		watchHooks: &archivePushWatchHooks{
 			newLoop: func(label string, debounce, interval time.Duration, work func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
 				push = work
-				loop, ticker := newPushLoopWithLabel(label, debounce, interval, work)
+				loop, ticker := newPushLoopWithLabel(label, debounce, interval,
+					func(c context.Context, r pushReason, batch *syncpkg.WatchBatch) error {
+						err := work(c, r, batch)
+						if r == reasonStartup {
+							afterStartup()
+						}
+						return err
+					})
 				return loop, ticker.Stop
 			},
-			replicaStartupSync: func(context.Context, *syncpkg.Engine, bool) (bool, error) { return false, nil },
-			startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
-				return func() {}, func() {
+			startupSync: func(ctx context.Context, engine *syncpkg.Engine, full bool) (bool, error) {
+				_, err := runPGWatchStartupSync(ctx, engine, full)
+				return false, err
+			},
+			startWatcher: func(_ config.Config, e *syncpkg.Engine, _ syncpkg.WatchCallback, _ syncpkg.WatcherOptions) (func(), func(), []string) {
+				engine = e
+				// Watcher dispatch opens before the startup push, so the
+				// scenario starts when that push returns.
+				afterStartup = func() {
+					// Shutdown ends the scenario even when an assertion below
+					// fails, so the test goroutine never waits on a dead watch.
+					defer cancel()
 					select {
 					case <-started:
 					case <-time.After(10 * time.Second):
@@ -569,6 +603,8 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 						AddClaudeUser("2026-01-01T00:00:00Z", "missed watcher event").
 						String()
 					require.NoError(t, os.WriteFile(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "interval-session.jsonl"), []byte(content), 0o600))
+					// Local sync runs apart from the push, as the sync lane does.
+					engine.SyncAll(ctx, nil)
 					require.NoError(t, push(ctx, reasonInterval, nil))
 					session, err := archive.GetSession(ctx, "interval-session")
 					require.NoError(t, err)
@@ -580,16 +616,35 @@ func TestReplicaWatchEmbedPushesSessionsWhileBuildWaits(t *testing.T) {
 					require.NoError(t, push(ctx, reasonInterval, nil))
 					assert.Empty(t, embedder.serving.Scheduler.dirty, "interval pushes must leave the build debounce alone")
 					assert.Equal(t, []string{"connect", "push", "push", "push"}, replica.events)
-					shutdownStart = time.Now()
-					cancel()
-				}, nil
+				}
+				return func() {}, func() {}, nil
 			},
 		},
 	}
 	captureStdout(t, func() {
-		require.NoError(t, backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour))
+		pushDone := make(chan error, 1)
+		go func() {
+			pushDone <- backend.ReplicaPushWatch(ctx, replica, embedTarget(), ReplicaPushConfig{Embed: true}, nil, nil, time.Hour, time.Hour)
+		}()
+		var pushErr error
+		select {
+		case pushErr = <-pushDone:
+			// Both cases can be ready at once; only a return before shutdown
+			// is a failure.
+			require.Error(t, ctx.Err(), "push watch returned before shutdown")
+		case <-ctx.Done():
+			// The build waits out an hour-long Retry-After unless shutdown
+			// cancels it, so the watch returns within the guard only then.
+			select {
+			case pushErr = <-pushDone:
+			case <-time.After(30 * time.Second): // hang guard; the event is the watch returning
+				require.FailNow(t, "shutdown did not cancel the rate-limited build")
+			}
+		case <-time.After(2 * time.Minute): // hang guard; the event is the startup scenario finishing
+			require.FailNow(t, "startup scenario never finished")
+		}
+		require.NoError(t, pushErr)
 	})
-	assert.Less(t, time.Since(shutdownStart), time.Second, "shutdown cancels the rate-limited build")
 }
 
 func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {
@@ -601,7 +656,7 @@ func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {
 		t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 		clearConfiguredAgentEnvVars(t)
 		isolateDefaultAgentDirs(t, dataDir)
-		restoreTestLogger(t)
+		restoreTestLogOutput(t)
 		starts := 0
 		stubStartBackgroundServeForTransport(t, func(
 			context.Context, *config.Config, time.Duration, bool,
@@ -637,12 +692,12 @@ endpoint = %q
 
 		var err error
 		captureStdout(t, func() {
-			err = runReplicaPush(pgReplica{}, ReplicaPushConfig{Embed: true}, "")
+			err = runReplicaPush(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 		})
 		require.Error(t, err, "the unreachable hub fails before building")
 		require.NotErrorIs(t, err, errEmbedNeedsLocalArchive)
 		assert.Zero(t, *starts, "no daemon is started")
-		assert.Nil(t, FindDaemonRuntime(dataDir, ""), "no daemon runtime file appears")
+		assert.Nil(t, FindDaemonRuntime(t.Context(), dataDir, ""), "no daemon runtime file appears")
 	})
 
 	t.Run("watch resolves the local writer", func(t *testing.T) {
@@ -654,11 +709,11 @@ allow_insecure = true
 `)
 		// Neither [vector] nor a deployment endpoint: the local writer's
 		// embedder rejects the request before the watch loop starts.
-		err := runReplicaPushWatch(pgReplica{}, ReplicaPushConfig{Embed: true}, "")
+		err := runReplicaPushWatch(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 		require.Error(t, err)
 		require.NotErrorIs(t, err, errEmbedNeedsLocalArchive)
 		assert.Zero(t, *starts)
-		assert.Nil(t, FindDaemonRuntime(dataDir, ""))
+		assert.Nil(t, FindDaemonRuntime(t.Context(), dataDir, ""))
 	})
 
 	for _, watch := range []bool{false, true} {
@@ -680,10 +735,10 @@ allow_insecure = true
 
 			var err error
 			if watch {
-				err = runReplicaPushWatch(pgReplica{}, ReplicaPushConfig{Embed: true}, "")
+				err = runReplicaPushWatch(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 			} else {
 				captureStdout(t, func() {
-					err = runReplicaPush(pgReplica{}, ReplicaPushConfig{Embed: true}, "")
+					err = runReplicaPush(t.Context(), pgReplica{}, ReplicaPushConfig{Embed: true}, "")
 				})
 			}
 			require.ErrorIs(t, err, errEmbedNeedsLocalArchive)
@@ -720,6 +775,8 @@ func TestReplicaPushEmbedFlagValidation(t *testing.T) {
 		{args: []string{"pg", "push", "--embed", "--no-vectors"}, want: "--embed cannot be combined with --no-vectors"},
 		{args: []string{"pg", "push", "--embed", "--all"}, want: "--embed cannot be combined with --all"},
 		{args: []string{"pg", "push", "--embed", "--all", "--watch"}, want: "--embed cannot be combined with --all"},
+		{args: []string{"pg", "push", "--watch", "--embed", "--no-start-daemon"}, want: "--embed cannot be combined with --no-start-daemon"},
+		{args: []string{"clickhouse", "push", "--no-start-daemon"}, want: "--no-start-daemon requires --watch"},
 		{args: []string{"clickhouse", "push", "--embed"}, want: "unknown flag: --embed"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

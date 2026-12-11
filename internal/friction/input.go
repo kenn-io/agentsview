@@ -27,8 +27,8 @@ type RawMessage struct {
 	HasContextTokens  bool
 }
 
-// RawToolCall is one archived tool call. LastEventContent and
-// EventStatus come from the call's last tool_result_events row.
+// RawToolCall is one archived tool call. LastEventContent, LastEventSource,
+// and EventStatus come from the call's last tool_result_events row.
 // Timestamp is the call's time when known; zero falls back to the
 // owning message's timestamp.
 type RawToolCall struct {
@@ -40,6 +40,7 @@ type RawToolCall struct {
 	FilePath            string
 	ResultContent       string
 	LastEventContent    string
+	LastEventSource     string
 	EventStatus         string
 	ContentFailure      bool
 	ContentFailureKnown bool
@@ -126,9 +127,16 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
+		failed := signals.IsFailure(c.row())
+		// The Codex parser defaults statusless custom outputs to completed.
+		// Interpret the producer's result here so backfill also repairs findings
+		// for already archived transcripts whose source files are gone.
+		if c.EventStatus == "completed" && isCodexPatchOutput(dims.Agent, c.ToolName, c.LastEventSource) {
+			failed = codexPatchFailed(c.LastEventContent)
+		}
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed:   signals.IsFailure(c.row()),
+			Failed:   failed,
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})

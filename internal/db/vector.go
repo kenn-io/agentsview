@@ -6,12 +6,12 @@ import (
 )
 
 // ErrSemanticUnavailable is returned by SearchContent for modes "semantic"
-// and "hybrid" when no VectorSearcher has been wired in (SetVectorSearcher
+// and normal "hybrid" requests when no VectorSearcher is wired (SetVectorSearcher
 // was never called, or the concrete backend doesn't support semantic search
 // at all). Backends with more specific context wrap this classification with
 // SemanticUnavailableError.
 var ErrSemanticUnavailable = errors.New(
-	"semantic search not available: enable [vector] in config.toml and run 'agentsview embeddings build'")
+	"semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on")
 
 // SemanticUnavailableError carries a backend-specific reason while retaining
 // ErrSemanticUnavailable as its machine-readable classification. Its rendered
@@ -46,6 +46,11 @@ func NewSemanticUnavailableError(reason string) error {
 // disabled".
 var ErrSemanticTransient = errors.New(
 	"semantic search embeddings endpoint is unavailable; the request can be retried")
+
+// ErrDataPreparing is returned by replica read paths whose derived tables or
+// usage counters are still being backfilled in the background after startup.
+// HTTP handlers map it to a retryable 503 with Retry-After.
+var ErrDataPreparing = errors.New("data is still being prepared; retry shortly")
 
 // VectorHit is one unit-level semantic search hit, ranked best first.
 // Ordinal is the anchor ordinal: for a run document, the member message
@@ -99,11 +104,17 @@ type VectorSearcher interface {
 	ResolveMessageUnits(ctx context.Context, refs []MessageRef) ([]UnitRef, error)
 }
 
+// ProjectConceptSearcher prepares a project-scoped concept search.
+type ProjectConceptSearcher interface {
+	PrepareProjectConceptSearch(context.Context, string) (VectorSearchPage, int, error)
+}
+
 // VectorSearchPage returns exhaustion measured before chunk rollup and hydration.
 type VectorSearchPage func(context.Context, int) ([]VectorHit, bool, error)
 
 // SemanticReadiness is a bounded, read-only snapshot of the semantic search
 // index. It deliberately contains no filesystem paths or provider secrets.
+// Producers set Generation only when Embedded and Missing are measured counts.
 type SemanticReadiness struct {
 	State      string
 	Reason     string
@@ -158,6 +169,24 @@ func (db *DB) SetVectorSearcher(v VectorSearcher) {
 	db.vectorMu.Lock()
 	defer db.vectorMu.Unlock()
 	db.vectorSearcher = v
+	if v != nil {
+		db.vectorUnavailableErr = nil
+	}
+}
+
+// SetVectorUnavailableError sets (or clears with nil) the error returned by
+// semantic and hybrid search when no VectorSearcher is wired yet, such as
+// while deferred startup initialization is running or after setup failed.
+func (db *DB) SetVectorUnavailableError(err error) {
+	db.vectorMu.Lock()
+	defer db.vectorMu.Unlock()
+	db.vectorUnavailableErr = err
+}
+
+func (db *DB) vectorUnavailableError() error {
+	db.vectorMu.RLock()
+	defer db.vectorMu.RUnlock()
+	return db.vectorUnavailableErr
 }
 
 // SetRecallVectorSearcher wires (or clears with nil) semantic recall search.

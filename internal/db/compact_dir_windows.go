@@ -3,11 +3,14 @@
 package db
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"go.kenn.io/kit/atomicfile"
 )
+
+func linkStagedFile(source, target string) error { return errors.ErrUnsupported }
 
 // replaceInstalledFile moves the old target to a failed-target name first,
 // which startup recovery and reinstateSidelinedOriginal know how to restore.

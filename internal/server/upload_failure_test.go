@@ -281,3 +281,65 @@ func TestUploadSession_ExplicitIdentityRetargetsCollision(t *testing.T) {
 	require.NotNil(t, newSession.FilePath)
 	assert.Equal(t, newPath, *newSession.FilePath)
 }
+
+func TestUploadedLauncherLinksChild(t *testing.T) {
+	const child = "codex:019eb791-cf7d-75c1-8439-9ed74c122c80"
+	te := setup(t)
+	te.seedSession(t, child, "project", 2)
+	banner := `OpenAI Codex v0.1.0\n--------\nsession id: 019eb791-cf7d-75c1-8439-9ed74c122c80\n--------\n`
+	launcher := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Review"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"codex exec review"}}]}}` + "\n" +
+		`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"` + banner + `"}]}}` + "\n"
+	assertStatus(t, te.upload(t, "launcher.jsonl", launcher, "project=project"), http.StatusOK)
+	children, err := te.db.GetChildSessions(t.Context(), "launcher")
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	assert.Equal(t, child, children[0].ID)
+}
+
+func TestUploadSessionPrivacyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content config.ArchiveContent
+	}{
+		// Uploaded source files are intentionally kept as sent, even when rows are filtered.
+		{name: "transcripts", content: config.ArchiveContentTranscripts},
+		{name: "usage", content: config.ArchiveContentUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setup(t, func(cfg *config.Config) {
+				cfg.ArchiveContent = tc.content
+			})
+			content := testjsonl.NewSessionBuilder().
+				AddClaudeUser("2024-01-01T10:00:00Z", "hello").
+				AddRaw(`{"type":"assistant","uuid":"a1","timestamp":"2024-01-01T10:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4-5","usage":{"input_tokens":100,"output_tokens":20},"content":[{"type":"text","text":"I'll read it"},{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":"example"}}]}}`).
+				AddRaw(`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"private output"}]}}`).String()
+			w := te.upload(t, "incoming.jsonl", content, "project=myproj")
+			assertStatus(t, w, http.StatusOK)
+			session, err := te.db.GetSessionFull(t.Context(), "incoming")
+			require.NoError(t, err)
+			path := filepath.Join(te.dataDir, "uploads", "myproj", "incoming.jsonl")
+			require.NotNil(t, session)
+			messages, err := te.db.GetMessages(t.Context(), "incoming", 0, 10, true)
+			require.NoError(t, err)
+			require.NotEmpty(t, messages)
+			if tc.content == config.ArchiveContentTranscripts {
+				require.Len(t, messages, 3)
+				assert.Equal(t, "hello", messages[0].Content)
+				assert.Contains(t, messages[1].Content, "I'll read it")
+				assert.Empty(t, messages[1].ToolCalls)
+				assert.Empty(t, messages[2].Content)
+			} else {
+				for _, message := range messages {
+					assert.Empty(t, message.Content)
+					assert.Empty(t, message.ToolCalls)
+				}
+				assert.Nil(t, session.FirstMessage)
+			}
+			assert.Equal(t, 20, session.TotalOutputTokens)
+			source, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(source))
+		})
+	}
+}

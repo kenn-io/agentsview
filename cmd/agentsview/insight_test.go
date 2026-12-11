@@ -656,33 +656,3 @@ func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {
 		})
 	}
 }
-
-func TestInsightGenerateRequestJSONTags(t *testing.T) {
-	data, err := json.Marshal(insightGenerateRequest{
-		Type: "daily_activity", DateFrom: "2026-09-15", DateTo: "2026-09-15",
-	})
-	require.NoError(t, err)
-	assert.Equal(t,
-		`{"type":"daily_activity","date_from":"2026-09-15","date_to":"2026-09-15"}`,
-		string(data),
-	)
-}
-
-func TestInsightCommandHelpListsScope(t *testing.T) {
-	cmd := newInsightCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
-	cmd.SetArgs([]string{"generate", "--help"})
-	_, err := cmd.ExecuteC()
-	require.NoError(t, err)
-	for _, flag := range []string{
-		"--type", "--date-from", "--date-to", "--project", "--prompt",
-		"--session-id", "--agent", "--automated-scope", "--timezone",
-	} {
-		assert.Contains(t, out.String(), flag)
-	}
-	assert.NotContains(t, out.String(), "--kind")
-	assert.NotContains(t, out.String(), "--force-refresh")
-	assert.NotContains(t, out.String(), "--llm-opt-in")
-}

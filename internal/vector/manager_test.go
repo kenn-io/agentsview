@@ -36,6 +36,47 @@ func blockingEncoder(release <-chan struct{}) kitvec.EncodeFunc {
 	}
 }
 
+func TestManagerBuildState(t *testing.T) {
+	ix := openTestIndex(t)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	m := NewManager(ix, twoDocSource(), soloEncoders(blockingEncoder(release)), fakeGeneration("fake-model"))
+	done, paused := m.BuildState()
+	assert.Nil(t, done)
+	assert.False(t, paused)
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	done, paused = m.BuildState()
+	require.NotNil(t, done)
+	assert.False(t, paused)
+	select {
+	case <-done:
+		require.FailNow(t, "build completed before release")
+	default:
+	}
+	pausing := make(chan struct{})
+	resumed := make(chan func(), 1)
+	go func() {
+		resume, err := m.Pause(t.Context(), func() { close(pausing) })
+		assert.NoError(t, err)
+		resumed <- resume
+	}()
+	<-pausing
+	current, paused := m.BuildState()
+	assert.Equal(t, done, current)
+	assert.True(t, paused)
+	releaseOnce.Do(func() { close(release) })
+	<-done
+	resume := <-resumed
+	current, paused = m.BuildState()
+	assert.Nil(t, current)
+	assert.True(t, paused)
+	resume()
+	current, paused = m.BuildState()
+	assert.Nil(t, current)
+	assert.False(t, paused)
+}
+
 // waitFor polls cond until it returns true or the deadline passes, failing
 // the test otherwise. Used instead of a fixed sleep to avoid flakiness.
 func waitFor(t *testing.T, cond func() bool, msg string) {
@@ -164,7 +205,7 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 		ix,
 		soloEncoders(fakeBuildEncoder()),
 		oldGeneration,
-		func(context.Context) (BuildTarget, error) { return target, nil },
+		func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{},
 	)
 
 	started, err := m.TryBuild(t.Context(), BuildRequest{})
@@ -177,6 +218,35 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, started)
 	assert.Equal(t, newGeneration.Fingerprint(), m.Status().LastResult.Fingerprint)
+}
+
+func TestManagerPrepareFailureSkipsSourceScan(t *testing.T) {
+	ix := openTestIndex(t)
+	src := twoDocSource()
+	notReady := errors.New("encoder cannot start")
+	encoders := soloEncoders(fakeBuildEncoder())
+	me := encoders.ByName["test"]
+	me.Prepare = func(context.Context) error { return notReady }
+	encoders.ByName["test"] = me
+	m := NewManager(ix, src, encoders, fakeGeneration("fake-model"))
+
+	// IncludeAutomated reaches the source only through a scan, so the fake
+	// recording it shows whether the failed build scanned.
+	started, err := m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
+	require.ErrorIs(t, err, notReady)
+	assert.True(t, started)
+	assert.False(t, src.gotIncludeAutomated, "a failed prepare must not scan the source")
+	gens, err := ix.Generations(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, gens, "a failed prepare must not start a generation")
+
+	me.Prepare = func(context.Context) error { return nil }
+	encoders.ByName["test"] = me
+	m = NewManager(ix, src, encoders, fakeGeneration("fake-model"))
+	started, err = m.TryBuild(t.Context(), BuildRequest{IncludeAutomated: true})
+	require.NoError(t, err)
+	assert.True(t, started)
+	assert.True(t, src.gotIncludeAutomated, "a ready encoder proceeds to the scan")
 }
 
 func TestManagerBuildUnknownUsingFailsBeforeStarting(t *testing.T) {
@@ -249,6 +319,80 @@ func TestManagerStartBuildSetsRunningAndConcurrentStartReturnsErrBuildRunning(t 
 	assert.Empty(t, m.Status().LastError)
 }
 
+func TestManagerPauseDrainsAndBlocksBuilds(t *testing.T) {
+	ix := openTestIndex(t)
+	unblock := make(chan struct{})
+	m := NewManager(ix, twoDocSource(), soloEncoders(blockingEncoder(unblock)), fakeGeneration("fake-model"))
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	t.Cleanup(func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		m.Wait()
+	})
+	paused := make(chan func(), 1)
+	go func() {
+		release, err := m.Pause(t.Context(), nil)
+		if assert.NoError(t, err) {
+			paused <- release
+		}
+	}()
+	waitFor(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.paused }, "pause was not acquired")
+	require.ErrorIs(t, m.StartBuild(BuildRequest{}), ErrBuildRunning)
+	started, err := m.TryBuild(t.Context(), BuildRequest{})
+	require.NoError(t, err)
+	assert.False(t, started)
+	select {
+	case <-paused:
+		require.FailNow(t, "pause returned before the build finished")
+	default:
+	}
+	close(unblock)
+	var release func()
+	select {
+	case release = <-paused:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "pause did not finish")
+	}
+	require.ErrorIs(t, m.StartBuild(BuildRequest{}), ErrBuildRunning)
+	release()
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	m.Wait()
+}
+
+func TestManagerPauseCanceledLeavesBuildRunning(t *testing.T) {
+	ix := openTestIndex(t)
+	unblock := make(chan struct{})
+	m := NewManager(ix, twoDocSource(), soloEncoders(blockingEncoder(unblock)), fakeGeneration("fake-model"))
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	t.Cleanup(func() {
+		select {
+		case <-unblock:
+		default:
+			close(unblock)
+		}
+		m.Wait()
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { _, err := m.Pause(ctx, nil); done <- err }()
+	waitFor(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.paused }, "pause was not acquired")
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "pause did not stop after cancellation")
+	}
+	assert.True(t, m.Status().Running)
+	close(unblock)
+	m.Wait()
+	require.NoError(t, m.StartBuild(BuildRequest{}))
+	m.Wait()
+}
+
 func TestManagerWaitBlocksUntilAsyncBuildCompletes(t *testing.T) {
 	ix := openTestIndex(t)
 	release := make(chan struct{})
@@ -267,7 +411,7 @@ func TestManagerWaitBlocksUntilAsyncBuildCompletes(t *testing.T) {
 	select {
 	case <-waited:
 		require.Fail(t, "Wait returned while the asynchronous build was active")
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // absence check; the blocked build keeps Wait waiting
+	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the blocked build keeps Wait waiting
 	}
 	close(release)
 	select {
@@ -468,23 +612,6 @@ func TestManagerStatusPublishesAndClearsBuildETA(t *testing.T) {
 	assert.Zero(t, status.ETAMilliseconds)
 }
 
-func TestManagerGenerationsDelegatesToIndex(t *testing.T) {
-	ix := openTestIndex(t)
-	ctx := t.Context()
-	src := twoDocSource()
-	gen := fakeGeneration("fake-model")
-	m := NewManager(ix, src, soloEncoders(fakeBuildEncoder()), gen)
-
-	_, err := m.TryBuild(ctx, BuildRequest{})
-	require.NoError(t, err)
-
-	want, err := ix.Generations(ctx)
-	require.NoError(t, err)
-	got, err := m.Generations(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-}
-
 func TestManagerActivateForceRefusalMatrix(t *testing.T) {
 	ix := openTestIndex(t)
 	ctx := t.Context()
@@ -667,4 +794,71 @@ func TestManagerActivateAndRetireRefuseWhileBuildRunning(t *testing.T) {
 
 	close(release)
 	waitFor(t, func() bool { return !m.Status().Running }, "build never finished")
+}
+
+func TestManagerGenerationsSearchEndpoint(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	genA, genB := fakeGeneration("model-a"), fakeGeneration("model-b")
+	builder := NewManager(ix, twoDocSource(), soloEncoders(fakeBuildEncoder()), genA)
+	t.Cleanup(builder.Shutdown)
+	_, err := builder.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	fpB, err := ix.EnsureGeneration(ctx, genB, sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	idB := generationIDByFingerprint(t, ix, fpB)
+
+	space := legacySpace(genA.Fingerprint())
+	var resolveErr, endpointErr error
+	var activate bool
+	var revision string
+	calls := 0
+	m := NewResolvingManager(ix, EncoderSet{}, genA, func(ctx context.Context) (BuildTarget, error) {
+		if activate {
+			require.NoError(t, builder.Activate(ctx, idB, true))
+			space = legacySpace(genB.Fingerprint())
+		}
+		return BuildTarget{Space: space, CorpusRevision: revision}, resolveErr
+	}, SearchReport{Endpoint: func(context.Context) (string, error) {
+		calls++
+		return "https://example.com/v1", endpointErr
+	}, RevisionFresh: func(completed, want string) bool { return completed == "r1" && want == "r2" }})
+	t.Cleanup(m.Shutdown)
+
+	gens, err := m.Generations(ctx)
+	require.NoError(t, err)
+	require.Len(t, gens, 2)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint)
+	assert.Empty(t, gens[1].SearchEndpoint)
+	assert.Equal(t, 1, calls)
+
+	endpointErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	endpointErr = nil
+	resolveErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	resolveErr = nil
+	space = legacySpace(genA.Fingerprint())
+	revision = "r2"
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint, "no completed revision")
+	require.NoError(t, ix.metaSet(ctx, completedCorpusRevisionMetaKey+gens[0].key, "r1"))
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint, "lag search accepts")
+	revision = ""
+	activate = true
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	require.Len(t, gens, 2)
+	if gens[0].Model != genA.Model {
+		gens[0], gens[1] = gens[1], gens[0]
+	}
+	require.Equal(t, genA.Model, gens[0].Model)
+	assert.Empty(t, gens[0].SearchEndpoint)
 }

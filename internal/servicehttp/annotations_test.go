@@ -4,12 +4,29 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
+
+func TestLauncherParentRefusesOlderServer(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		assert.Equal(t, "/api/v1/version", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":43}`))
+	}))
+	t.Cleanup(srv.Close)
+	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
+	ctx := service.WithLauncherStart(t.Context(), time.Now())
+	_, err := backend.SetSessionParent(ctx, "worker", "manager")
+	require.ErrorContains(t, err, "server API version 43")
+	assert.Equal(t, 1, requests)
+}
 
 func TestSessionAnnotationWritesMapRemoteReadOnly(t *testing.T) {
 	for _, tt := range []struct {
@@ -119,5 +136,42 @@ func TestSessionAnnotationsRefuseOlderServer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestListModelFilterRefusesOlderServer(t *testing.T) {
+	paths := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":57}`))
+	}))
+	t.Cleanup(srv.Close)
+	backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
+
+	_, err := backend.List(t.Context(), service.ListFilter{Model: "gpt-6.1-sol"})
+	require.ErrorContains(t, err, "server API version 57")
+	assert.Equal(t, []string{"/api/v1/version"}, paths)
+}
+
+func TestUnfilteredListReportsModelAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		available  bool
+	}{
+		{"API 57", `{"sessions":[{"id":"s1"}],"total":1}`, false},
+		{"current", `{"sessions":[{"id":"s1"}],"total":1,"models_available":true}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			backend := NewHTTPBackend(srv.URL, "", false, "")
+			list, err := backend.List(t.Context(), service.ListFilter{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.available, list.ModelsAvailable)
+		})
 	}
 }

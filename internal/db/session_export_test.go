@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -24,8 +25,8 @@ import (
 )
 
 func TestAllSessionExportKeepsTerminationCutoffAcrossPages(t *testing.T) {
-	d := testSessionExportDB(t)
 	synctest.Test(t, func(t *testing.T) {
+		d := testSessionExportDB(t)
 		// Keep the older activity timestamps within the valid 2000..2100 range.
 		time.Sleep(time.Hour)
 		for _, id := range []string{"active-a", "active-b"} {
@@ -301,6 +302,15 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	missingDirectoryRefresh.ObservedAt = first.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missingDirectoryRefresh))
 
+	afterMissing, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, afterMissing.Rows, 1)
+	require.NotNil(t, afterMissing.Rows[0].ProjectReference.Identity)
+	assert.Equal(t, "github.com/acme/project",
+		afterMissing.Rows[0].ProjectReference.Identity.NormalizedRemote,
+		"missing-directory refresh must not overwrite a resolved snapshot")
+
+	// A live checkout remote change on the same checkout adopts the new remote.
 	changedRemoteRefresh := first
 	changedRemoteRefresh.GitRemote = "https://gitlab.com/acme/other.git"
 	changedRemoteRefresh.ObservedAt = first.ObservedAt.Add(2 * time.Hour)
@@ -310,10 +320,10 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, "github.com/acme/project",
+	assert.Equal(t, "gitlab.com/acme/other",
 		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
 	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RootKey,
-		"session row retains its immutable machine-local root")
+		"session row retains its machine-local root")
 	assert.Equal(t, export.WorktreeMain,
 		result.Rows[0].ProjectReference.Worktree.Relationship)
 	assert.Equal(t, export.CheckoutBranch,
@@ -389,6 +399,22 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 		ObservedAt:       time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))
+
+	// A subsequent unknown refresh does not discard a resolved machine_root snapshot.
+	missing := first
+	missing.RepositoryPath = ""
+	missing.RemoteResolution = export.ProjectResolutionUnknown
+	missing.ObservedAt = first.ObservedAt.Add(30 * time.Minute)
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missing))
+	beforeRemote, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, beforeRemote.Rows, 1)
+	require.NotNil(t, beforeRemote.Rows[0].ProjectReference.Identity)
+	assert.Equal(t, export.ProjectKindMachineRoot,
+		beforeRemote.Rows[0].ProjectReference.Identity.Kind)
+	assert.Empty(t, beforeRemote.Rows[0].ProjectReference.Identity.NormalizedRemote)
+
+	// Adding a live remote to the same checkout promotes machine_root to git_remote.
 	changed := first
 	changed.GitRemote = "https://github.com/acme/local-app.git"
 	changed.ObservedAt = first.ObservedAt.Add(time.Hour)
@@ -398,9 +424,10 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, export.ProjectKindMachineRoot,
+	assert.Equal(t, export.ProjectKindGitRemote,
 		result.Rows[0].ProjectReference.Identity.Kind)
-	assert.Empty(t, result.Rows[0].ProjectReference.Identity.NormalizedRemote)
+	assert.Equal(t, "github.com/acme/local-app",
+		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
 }
 
 func TestSessionSummaryExportWithoutSnapshotDoesNotDeriveFromCWD(t *testing.T) {
@@ -552,11 +579,11 @@ func TestSessionSummaryExportIdentitySurvivesRebuild(t *testing.T) {
 
 	rebuilt := testDB(t)
 	require.NoError(t, rebuilt.SetDatabaseIDForTest(ctx, "generation-two"))
-	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(source.Path()))
-	count, err := rebuilt.CopyOrphanedDataFrom(source.Path())
+	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), source.Path()))
+	count, err := rebuilt.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(source.Path()))
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
 	after, err := rebuilt.ExportSessionSummaries(ctx, SessionExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, after.Rows, 1)
@@ -1460,7 +1487,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 	defer func() { require.NoError(t, tx.Rollback(), "rollback read snapshot") }()
 
 	_, watermarkSort, err := d.sessionExportWatermarkFrom(
-		ctx, tx, where, args, sessionExportActivitySource{},
+		ctx, tx, where, args, sessionExportActivitySource{}, sessionExportOrder,
 	)
 	require.NoError(t, err, "snapshot watermark")
 	rows, err := d.querySessionExportRowsFrom(
@@ -1534,7 +1561,7 @@ func TestSessionExportUsageUsesPageReadSnapshot(t *testing.T) {
 	require.NoError(t, err, "mutate live usage after page snapshot")
 
 	rows := []SessionSummaryRow{{ID: "usage-snapshot"}}
-	_, err = d.attachSessionExportUsage(ctx, tx, rows)
+	_, err = d.attachSessionExportUsageWithCache(ctx, tx, rows, nil)
 	require.NoError(t, err, "attach usage from page snapshot")
 	require.NotNil(t, rows[0].ModelUsage)
 	assert.Equal(t, 100, rows[0].ModelUsage.InputTokens)
@@ -1705,13 +1732,14 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		ctx, capture, pageRows, []string{"page-owned"},
 	)
 	require.NoError(t, err)
-	require.Len(t, capture.queries, 2)
+	// Two chunked covering-index probes + one session-meta lookup + one peer-row hydration.
+	require.Len(t, capture.queries, 4)
 	require.Len(t, capture.queries[0].args, maxSQLVars)
 	require.Len(t, capture.queries[1].args, 2)
 
-	for i, captured := range capture.queries {
+	for i := range 2 {
+		captured := capture.queries[i]
 		assert.Contains(t, captured.query, "m.claude_message_id != ''")
-		assert.Contains(t, captured.query, "m.claude_request_id != ''")
 		assert.Contains(t, captured.query,
 			"(m.claude_message_id, m.claude_request_id) IN (VALUES")
 
@@ -1722,12 +1750,21 @@ func TestSessionExportClaudeSnapshotPeersUsesSnapshotIndex(t *testing.T) {
 		defer planRows.Close()
 		details := explainQueryPlanDetails(t, planRows)
 		plan := strings.Join(details, "\n")
-		t.Logf("captured production query %d: args=%d plan=%s",
+		t.Logf("captured production probe %d: args=%d plan=%s",
 			i+1, len(captured.args), strings.Join(details, " | "))
 		assert.Contains(t, plan,
 			"SEARCH m USING INDEX idx_messages_claude_snapshot (claude_message_id=? AND claude_request_id=?)",
-			"query %d must use both Claude snapshot identity columns", i)
+			"probe %d must use both Claude snapshot identity columns", i)
 	}
+	hydratePlanRows, hydratePlanErr := d.getReader().QueryContext(
+		ctx, "EXPLAIN QUERY PLAN "+capture.queries[3].query, capture.queries[3].args...,
+	)
+	require.NoError(t, hydratePlanErr)
+	defer hydratePlanRows.Close()
+	hydratePlan := strings.Join(explainQueryPlanDetails(t, hydratePlanRows), "\n")
+	assert.Contains(t, hydratePlan,
+		"(session_id=? AND ordinal=?)",
+		"peer hydration must seek discovered (session_id, ordinal) pairs directly")
 
 	require.Len(t, peers, 2)
 	gotIDs := make([]string, 0, len(peers))
@@ -1861,6 +1898,114 @@ func TestAllSessionExportHonorsCancellation(t *testing.T) {
 	_, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Limit: 1})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSessionExportIDOrderEmpty(t *testing.T) {
+	d := testSessionExportDB(t)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion}
+	result, err := d.ExportSessionSummaries(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+	assert.Empty(t, result.Rows)
+}
+
+func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: 9})
+	require.ErrorContains(t, err, "unsupported session export schema version: 9")
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
+	}
+	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
+	require.NoError(t, err)
+	payload, err := d.decodeSessionExportCursor(first.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, payload.SchemaVersion)
+	payload.SchemaVersion = 9
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
+	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
+}
+
+func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	}
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 1, UserMessageCount: 1})
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'z-running' THEN '2020-01-02T00:00:00.000Z' ELSE '2020-01-01T00:00:00.000Z' END`)
+	require.NoError(t, err)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1, Filter: SessionFilter{ExcludeOneShot: true}}
+	result, err := d.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	seen := []string{result.Rows[0].ID}
+	for result.NextCursor != "" {
+		result, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true, Limit: 1})
+		require.NoError(t, err)
+		for _, row := range result.Rows {
+			seen = append(seen, row.ID)
+		}
+	}
+	assert.Contains(t, seen, "z-running")
+}
+
+func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	seedSessionExportPricing(t, d)
+	// 20 sessions in pages of 5 take four reads, so activity lands between
+	// every pair of pages.
+	const sessions, pageSize = 20, 5
+	for i := range sessions {
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
+	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
+	insertMessages(t, d, Message{
+		SessionID: "session-0010", Ordinal: 0, Role: "assistant",
+		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",
+		TokenUsage: jsontext.Value(`{"input_tokens":1000}`), HasContextTokens: true,
+	})
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: pageSize}
+	finished := false
+	seen := make(map[string]bool)
+	for page := range 5 {
+		result, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+		assert.NotEmpty(t, result.ArchiveID)
+		assert.NotEmpty(t, result.DatabaseID)
+		assert.NotEmpty(t, result.Projects)
+		assert.NotNil(t, result.Pricing)
+		require.LessOrEqual(t, len(result.Rows), pageSize)
+		for _, row := range result.Rows {
+			assert.False(t, seen[row.ID], row.ID)
+			seen[row.ID] = true
+			if row.ID == "session-0010" {
+				require.NotNil(t, row.ModelUsage)
+				require.Contains(t, row.ModelUsage.ByModel, "model-computed")
+				assert.Equal(t, 1000, row.ModelUsage.ByModel["model-computed"].InputTokens)
+			}
+		}
+		if result.NextCursor == "" {
+			finished = true
+			break
+		}
+		opts.Cursor = result.NextCursor
+		opts.SchemaVersion = export.SessionSummarySchemaVersion
+		for _, id := range []string{result.Rows[0].ID, "session-0019"} {
+			insertExportSession(t, d, Session{ID: id, Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z"), EndedAt: Ptr("2026-12-01T00:00:00Z")})
+		}
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("zzz-new-%d", page), Project: "alpha"})
+	}
+	assert.True(t, finished)
+	require.Len(t, seen, sessions)
+	for i := range sessions {
+		assert.True(t, seen[fmt.Sprintf("session-%04d", i)])
+	}
 }
 
 func TestSessionExportCursorResetsWhenRowMovesBeforeCursor(t *testing.T) {
@@ -2435,4 +2580,179 @@ func sortableInt(v int) string {
 	return string(rune('a'+(v/100)%10)) +
 		string(rune('a'+(v/10)%10)) +
 		string(rune('a'+v%10))
+}
+
+func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+
+	// Include tied last_activity_at values to exercise the id tiebreaker across
+	// page boundaries.
+	fixtures := []struct {
+		id, ended string
+	}{
+		{"s-01", "2026-05-01T10:00:00Z"},
+		{"s-02", "2026-05-01T09:00:00Z"},
+		{"s-03", "2026-05-01T09:00:00Z"},
+		{"s-04", "2026-05-01T08:00:00Z"},
+		{"s-05", "2026-05-01T07:00:00Z"},
+	}
+	for _, f := range fixtures {
+		insertExportSession(t, d, Session{
+			ID:               f.id,
+			Project:          "alpha",
+			Machine:          "local",
+			Agent:            "claude",
+			StartedAt:        Ptr("2026-05-01T00:00:00Z"),
+			EndedAt:          Ptr(f.ended),
+			MessageCount:     1,
+			UserMessageCount: 1,
+		})
+	}
+
+	runPage := func(cursor string) (SessionExportResult, []string) {
+		var observed []string
+		tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		res, err := d.exportSessionSummariesTx(ctx, tx, SessionExportOptions{
+			Filter: SessionFilter{Project: "alpha"},
+			Cursor: cursor,
+			Limit:  2,
+			Format: "json",
+		}, true, sessionExportActivitySource{
+			observe: func(q string, _ []any) {
+				observed = append(observed, q)
+			},
+		})
+		require.NoError(t, err)
+		return res, observed
+	}
+
+	countFingerprintQueries := func(queries []string) int {
+		n := 0
+		for _, q := range queries {
+			if strings.Contains(q, "SELECT id,") && strings.Contains(q, "AS last_activity_sort") {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Page 1: 1 snapshot scan, 0 prefix scans (prefix hashed from page rows).
+	p1, q1 := runPage("")
+	require.Equal(t, []string{"s-01", "s-02"}, sessionExportRowIDs(p1.Rows))
+	require.NotEmpty(t, p1.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q1), "page 1 should run only one fingerprint scan")
+
+	// Page 2: 1 combined snapshot+prefix scan (reused for next cursor, 0 extra scans).
+	p2, q2 := runPage(p1.NextCursor)
+	require.Equal(t, []string{"s-03", "s-04"}, sessionExportRowIDs(p2.Rows))
+	require.NotEmpty(t, p2.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q2), "page 2 should run only one fingerprint scan")
+
+	// Independently compute page 2's expected snapshot and prefix digests from
+	// raw SQLite rows using the exact v7 wire encoding (`%.17f\x00activity\x00id\x00`)
+	// without reusing production hashing helpers.
+	c2, err := d.decodeSessionExportCursor(p2.NextCursor)
+	require.NoError(t, err)
+	wantSnapHash := sha256.New()
+	wantPrefHash := sha256.New()
+	wantSnapCount, wantPrefCount := 0, 0
+	rawRows, err := d.getReader().QueryContext(ctx, `
+		SELECT id, ended_at, julianday(ended_at) AS sort_val
+		FROM sessions
+		WHERE project = 'alpha' AND deleted_at IS NULL AND julianday(ended_at) <= ?
+		ORDER BY sort_val DESC, id ASC`, c2.WatermarkSort)
+	require.NoError(t, err)
+	defer rawRows.Close()
+	for rawRows.Next() {
+		var id, act string
+		var sortVal float64
+		require.NoError(t, rawRows.Scan(&id, &act, &sortVal))
+		entry := fmt.Appendf(nil, "%.17f\x00%s\x00%s\x00", sortVal, act, id)
+		wantSnapHash.Write(entry)
+		wantSnapCount++
+		if wantPrefCount < 4 {
+			wantPrefHash.Write(entry)
+			wantPrefCount++
+		}
+	}
+	require.NoError(t, rawRows.Err())
+	wantSnapDigest := hex.EncodeToString(wantSnapHash.Sum(nil))
+	wantPrefDigest := hex.EncodeToString(wantPrefHash.Sum(nil))
+	assert.Equal(t, wantSnapCount, c2.SnapshotCount)
+	assert.Equal(t, wantSnapDigest, c2.SnapshotDigest)
+	assert.Equal(t, wantPrefCount, c2.PrefixCount)
+	assert.Equal(t, wantPrefDigest, c2.PrefixDigest)
+
+	// Page 3: final page, 1 combined scan, no next cursor.
+	p3, q3 := runPage(p2.NextCursor)
+	require.Equal(t, []string{"s-05"}, sessionExportRowIDs(p3.Rows))
+	assert.Empty(t, p3.NextCursor)
+	assert.Equal(t, 1, countFingerprintQueries(q3), "page 3 should run only one fingerprint scan")
+
+	// Legacy prefix-only cursor (no SnapshotDigest) still verifies and advances.
+	legacyPayload, err := d.decodeSessionExportCursor(p1.NextCursor)
+	require.NoError(t, err)
+	legacyPayload.SnapshotCount = 0
+	legacyPayload.SnapshotDigest = ""
+	legacyCursor := d.encodeSessionExportCursor(legacyPayload)
+	p2Legacy, q2Legacy := runPage(legacyCursor)
+	require.Equal(t, []string{"s-03", "s-04"}, sessionExportRowIDs(p2Legacy.Rows))
+	c2Legacy, err := d.decodeSessionExportCursor(p2Legacy.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, wantPrefCount, c2Legacy.PrefixCount)
+	assert.Equal(t, wantPrefDigest, c2Legacy.PrefixDigest)
+	assert.Equal(t, 2, countFingerprintQueries(q2Legacy), "prefix-only cursor runs 1 prefix verify + 1 snapshot build")
+
+	// Mutating a prefix row still triggers cursor_reset on page 2.
+	_, err = d.getWriter().ExecContext(ctx,
+		`UPDATE sessions SET ended_at = '2026-05-01T09:30:00Z' WHERE id = 's-02'`)
+	require.NoError(t, err)
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{
+		Filter: SessionFilter{Project: "alpha"},
+		Cursor: p1.NextCursor,
+		Limit:  2,
+		Format: "json",
+	})
+	require.ErrorIs(t, err, ErrSessionExportCursorReset)
+}
+
+func TestSessionExportStartFolders(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+	} {
+		insertExportSession(t, d, s)
+	}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
+	unknownHost, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range unknownHost.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+	d.SetReportingMachine("this-machine")
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Limit: 1})
+	require.NoError(t, err)
+	rows := map[string]SessionSummaryRow{}
+	for _, page := range pages {
+		for _, row := range page.Rows {
+			rows[row.ID] = row
+		}
+	}
+	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
+	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
+	assert.Empty(t, rows["foreign"].StartFolder)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
+	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range restored.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
 }

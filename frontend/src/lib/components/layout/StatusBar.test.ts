@@ -21,7 +21,11 @@ describe("StatusBar", () => {
     getCodexCloudStatus.mockReset().mockResolvedValue([]);
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-08T05:00:00Z"));
+    sync.remoteHosts = [];
     sync.archiveStale = false;
+    sync.syncPending = false;
+    sync.upgradePending = false;
+    sync.writesPaused = false;
     sync.syncing = false;
     sync.progress = null;
     sync.lastSync = "2026-04-08T05:00:00Z";
@@ -46,13 +50,105 @@ describe("StatusBar", () => {
     sync.progress = null;
     sync.syncing = false;
     sync.archiveStale = false;
+    sync.syncPending = false;
+    sync.upgradePending = false;
+    sync.writesPaused = false;
+    sync.lastSyncError = null;
   });
 
-  it("shows stale results guidance until the archive is current", async () => {
+  it("shows remote failures alongside local errors and clears them on recovery", async () => {
+    sync.lastSyncError = "local failure";
+    sync.remoteHosts = [
+      { host: "alpha", last_error: "incompatible", last_sync: "2026-04-06T05:00:00Z" },
+      { host: "beta", last_error: "timeout", last_sync: "" },
+      { host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" },
+    ];
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    expect(document.querySelector('.sync-error[role="alert"]')?.textContent?.trim()).toBe(
+      "Sync failed",
+    );
+    const lines = [...document.querySelectorAll(".remote-sync-error")];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "alpha: incompatible, last synced 2d ago",
+      "beta: timeout, never synced",
+    ]);
+    // A clipped line opens in full on a tap or Enter and stays open.
+    const trigger = lines[0]!.closest<HTMLButtonElement>("button");
+    trigger!.click();
+    await tick();
+    expect(trigger!.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      document.getElementById(trigger!.getAttribute("aria-controls")!)?.textContent?.trim(),
+    ).toBe("alpha: incompatible, last synced 2d ago");
+    sync.remoteHosts = [{ host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" }];
+    await tick();
+    expect(document.querySelector(".remote-sync-error")).toBeNull();
+    sync.remoteHosts = [{ host: "alpha", last_error: "again", last_sync: "" }];
+    await tick();
+    expect(document.querySelector(".remote-sync-detail")).toBeNull();
+    await unmount(component);
+  });
+
+  it("pauses Codex Cloud polling while hidden and resumes when visible", async () => {
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const component = mount(StatusBar, { target: document.body });
+    try {
+      await tick();
+      await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+      expect(getCodexCloudStatus).not.toHaveBeenCalled();
+      visibility.mockReturnValue(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(getCodexCloudStatus).toHaveBeenCalledOnce();
+    } finally {
+      visibility.mockRestore();
+      await unmount(component);
+    }
+  });
+
+  it("shows catch-up guidance until the archive is current", async () => {
+    sync.syncPending = true;
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("Some session results may be out of date.");
+    expect(document.body.textContent).not.toContain("Changes are paused");
+    expect(document.querySelector(".archive-rebuild")).toBeNull();
+    sync.syncPending = false;
+    await tick();
+    expect(document.body.textContent).not.toContain("Some session results may be out of date.");
+    await unmount(component);
+  });
+
+  it("keeps upgrade freshness separate from the writer pause", async () => {
+    sync.upgradePending = true;
+    sync.writesPaused = true;
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain(
+      "Some session results may be out of date after a parser upgrade.",
+    );
+    expect(document.body.textContent).toContain("Archive changes are paused.");
+
+    sync.writesPaused = false;
+    await tick();
+    expect(document.body.textContent).toContain(
+      "Some session results may be out of date after a parser upgrade.",
+    );
+    expect(document.body.textContent).not.toContain("Archive changes are paused.");
+
+    sync.upgradePending = false;
+    await tick();
+    expect(document.body.textContent).not.toContain(
+      "Some session results may be out of date after a parser upgrade.",
+    );
+    await unmount(component);
+  });
+
+  it("shows rebuild guidance until the archive is current", async () => {
     sync.archiveStale = true;
     const component = mount(StatusBar, { target: document.body });
     await tick();
-    expect(document.body.textContent).toContain("Archive results may be stale.");
+    expect(document.body.textContent).toContain("Some session results may be out of date.");
     expect(document.body.textContent).not.toContain("Changes are paused");
     sync.syncing = true;
     sync.progress = {
@@ -66,16 +162,66 @@ describe("StatusBar", () => {
     };
     await tick();
     expect(document.body.textContent).toContain(
-      "Archive results may be stale. Changes are paused until the rebuild finishes.",
+      "Some session results may be out of date. Changes are paused until rebuilding finishes.",
     );
     sync.syncing = false;
     sync.progress = null;
     await tick();
-    expect(document.body.textContent).toContain("Archive results may be stale.");
+    expect(document.body.textContent).toContain("Some session results may be out of date.");
     expect(document.body.textContent).not.toContain("Changes are paused");
     sync.archiveStale = false;
     await tick();
-    expect(document.body.textContent).not.toContain("Archive results may be stale.");
+    expect(document.body.textContent).not.toContain("Some session results may be out of date.");
+    await unmount(component);
+  });
+
+  it("offers to rebuild a stale archive from the status bar", async () => {
+    sync.archiveStale = true;
+    const triggerSync = vi.spyOn(sync, "triggerSync").mockImplementation(() => {});
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    const button = Array.from(document.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Click to rebuild."),
+    );
+    expect(button).toBeDefined();
+    button!.click();
+    expect(triggerSync).toHaveBeenCalledTimes(1);
+    triggerSync.mockRestore();
+    await unmount(component);
+  });
+
+  it("does not offer a rebuild on a read-only backend", async () => {
+    sync.archiveStale = true;
+    sync.serverVersion = {
+      version: "dev",
+      commit: "unknown",
+      build_date: "",
+      api_version: 10,
+      data_version: 1,
+      insight_generation_available: false,
+      friction_available: false,
+      friction_build_allowed: false,
+      session_stats_available: false,
+      kata_available: false,
+      read_only: true,
+    };
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("Some session results may be out of date.");
+    expect(document.body.textContent).not.toContain("Click to rebuild.");
+    await unmount(component);
+  });
+
+  it("shows the last sync failure until the next sync starts", async () => {
+    sync.lastSyncError = "the required archive rebuild did not complete";
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    const failure = document.querySelector('[role="alert"]');
+    expect(failure?.textContent?.trim()).toBe("Sync failed");
+    expect(failure?.getAttribute("title")).toBe(sync.lastSyncError);
+    sync.syncing = true;
+    await tick();
+    expect(document.body.textContent).not.toContain("Sync failed");
     await unmount(component);
   });
 
@@ -119,18 +265,20 @@ describe("StatusBar", () => {
 
   it("shows a sync-not-ready indicator when backend is degraded", async () => {
     sync.backendDegraded = true;
-    sync.backendDegradedMessage = "sync not ready";
+    sync.backendDegradedMessage = "Session data unavailable. Click to retry.";
     const component = mount(StatusBar, {
       target: document.body,
     });
     await tick();
 
-    expect(document.body.textContent).toContain("sync not ready");
-    expect(document.querySelector(".backend-warn")?.getAttribute("title")).toBe("sync not ready");
+    expect(document.body.textContent).toContain("Session data unavailable. Click to retry.");
+    expect(document.querySelector(".backend-warn")?.getAttribute("title")).toBe(
+      "Session data unavailable. Click to retry.",
+    );
 
     sync.backendDegraded = false;
     await tick();
-    expect(document.body.textContent).not.toContain("sync not ready");
+    expect(document.body.textContent).not.toContain("Session data unavailable. Click to retry.");
 
     void unmount(component);
   });

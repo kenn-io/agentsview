@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM node:24-bookworm AS frontend-build
+FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-build
 
 WORKDIR /src/frontend
 
@@ -11,9 +11,10 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/ ./
+COPY internal/importer/browser_requests/ /src/internal/importer/browser_requests/
 RUN npm run build
 
-FROM golang:1.27.2-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 
 ENV GOPROXY="https://proxy.golang.org|direct"
 
@@ -55,10 +56,20 @@ RUN /out/agentsview --version
 
 FROM debian:bookworm-slim
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && ssh -V
+
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /data /agents
 
+# Docbank, the content store under the data directory, finds its lock
+# directory through the passwd entry of the effective uid. Runtimes that pick
+# an arbitrary non-root uid (Kubernetes runAsUser, docker --user) have no such
+# entry, so point it at the data volume, which must already be writable.
 ENV AGENTSVIEW_DATA_DIR=/data \
+    DOCBANK_LOCK_DIR=/data/docbank-locks \
     AGENTSVIEW_MODE=serve \
     AGENTSVIEW_HOST=0.0.0.0 \
     AGENTSVIEW_REQUIRE_AUTH=true \

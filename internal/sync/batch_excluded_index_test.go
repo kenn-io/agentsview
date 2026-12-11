@@ -15,6 +15,7 @@ import (
 // Two writes for one excluded session id in the same bulk batch must
 // skip-cache both sources, not only whichever write used the id last.
 func TestWriteBatchBulkSkipCachesEachExcludedSource(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	dir := t.TempDir()
 	const sessionID = "gemini:shared"

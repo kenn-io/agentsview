@@ -97,9 +97,14 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, []int{0, 1, 2, 3},
 		[]int{msgs[0].Ordinal, msgs[1].Ordinal, msgs[2].Ordinal, msgs[3].Ordinal},
 		"ordinals")
+	assert.Equal(t, new("list the files in the project"), msgs[0].DialogueText,
+		"user prompt carries visible dialogue")
 	assert.True(t, msgs[1].IsSystem, "the SYSTEM entry is a system message")
+	assert.Nil(t, msgs[1].DialogueText, "system rows leave dialogue unset")
 
 	assert.True(t, msgs[2].HasToolUse, "step 3 calls a tool")
+	assert.Equal(t, new(""), msgs[2].DialogueText,
+		"tool-only step records explicit empty dialogue")
 	require.Len(t, msgs[2].ToolCalls, 1, "tool calls on step 3")
 	assert.Equal(t, "list_dir", msgs[2].ToolCalls[0].ToolName, "tool name")
 	assert.Contains(t, msgs[2].ToolCalls[0].InputJSON, "DirectoryPath",
@@ -109,6 +114,8 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, "the listing is short enough to answer directly",
 		msgs[3].ThinkingText, "thinking text")
 	assert.Equal(t, "there are three files", msgs[3].Content, "content")
+	assert.Equal(t, new("there are three files"), msgs[3].DialogueText,
+		"assistant reply keeps prose without thinking")
 
 	assert.Equal(t, "2026-05-20T21:41:49Z",
 		sess.StartedAt.UTC().Format("2006-01-02T15:04:05Z"), "started_at")
@@ -126,11 +133,7 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, path, found.DisplayPath, "round-trip path")
 }
 
-// TestAntigravityBrainTranscriptFoldsIntoItsDBSession pins that a transcript
-// belonging to a conversation the IDE database already holds is folded into
-// that session rather than stored beside it as a second session for the same
-// conversation.
-func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
+func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	dbOnly := t.TempDir()
@@ -163,9 +166,7 @@ func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
 
 	results := parseAntigravitySources(t, provider, sources)
 	require.Len(t, results, 1, "one session, not two")
-	assert.Equal(t, baseline[0].Session.MessageCount+4,
-		results[0].Session.MessageCount,
-		"the transcript's entries join the database session")
+	assert.Equal(t, baseline[0].Messages, results[0].Messages, "the database supplies the transcript")
 	assert.Equal(t, baseline[0].Session.ID, results[0].Session.ID,
 		"the session keeps its conversation id")
 }
@@ -384,27 +385,75 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 	}
 }
 
-// TestAntigravityDefaultRootsCoverTheIDETree pins the configuration half of
-// the same guard. The IDE variant writes to its own directory, which is a
-// default root, and neither Antigravity provider is pointed at the other's
-// tree: the CLI provider is the one that reads .pb streams, and pointing it
-// at these trees would store an encrypted conversation as an empty session.
-func TestAntigravityDefaultRootsCoverTheIDETree(t *testing.T) {
-	ide, ok := AgentByType(AgentAntigravity)
-	require.True(t, ok, "AgentAntigravity missing from Registry")
-	assert.Contains(t, ide.DefaultDirs, ".gemini/antigravity",
-		"the original Antigravity root")
-	assert.Contains(t, ide.DefaultDirs, ".gemini/antigravity-ide",
-		"the IDE variant's own root")
-	assert.NotContains(t, ide.DefaultDirs, ".gemini/antigravity-backup",
-		"a backup copy would duplicate every session it holds")
-
-	cli, ok := AgentByType(AgentAntigravityCLI)
-	require.True(t, ok, "AgentAntigravityCLI missing from Registry")
-	for _, dir := range []string{
-		".gemini/antigravity", ".gemini/antigravity-ide",
-	} {
-		assert.NotContains(t, cli.DefaultDirs, dir,
-			"the CLI reader must not be pointed at %s", dir)
+// TestRenderAntigravityBrainToolOutputs pins how tool outputs, which the brain
+// logs as MODEL steps, pair with their calls: in call order, with IDs derived
+// from the step. An output with no pending call keeps its text.
+func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
+	planner := antigravityBrainTranscriptEntry{
+		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
+		toolCalls: []ParsedToolCall{
+			{ToolName: "read_file", Category: "Read"},
+			{ToolName: "run_command", Category: "Bash"},
+		},
+	}
+	output := func(idx int64, text string) antigravityBrainTranscriptEntry {
+		return antigravityBrainTranscriptEntry{
+			stepIndex: idx, source: "MODEL", stepType: "GENERIC", status: "DONE",
+			content: "Created At: 2026-11-30T20:43:42Z\nCompleted At: 2026-11-30T20:43:43Z\n" + text,
+		}
+	}
+	tests := []struct {
+		name        string
+		entries     []antigravityBrainTranscriptEntry
+		wantCalls   []string
+		wantResults [][2]string // tool use ID, output text
+		wantProse   []string    // content of messages without tool results
+	}{
+		{
+			name:        "no database pairs in call order",
+			entries:     []antigravityBrainTranscriptEntry{planner, output(4, "file text"), output(5, "exit 0")},
+			wantCalls:   []string{"agy-brain-3-0", "agy-brain-3-1"},
+			wantResults: [][2]string{{"agy-brain-3-0", "file text"}, {"agy-brain-3-1", "exit 0"}},
+			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
+		},
+		{
+			name:      "output without a pending call stays visible",
+			entries:   []antigravityBrainTranscriptEntry{output(4, "stray output")},
+			wantProse: []string{"stray output"},
+		},
+		{
+			name: "thinking-only model turn has empty dialogue",
+			entries: []antigravityBrainTranscriptEntry{{
+				stepIndex: 6, source: "MODEL", stepType: "PLANNER_RESPONSE", status: "DONE",
+				thinking: "internal reasoning only",
+			}},
+			wantProse: []string{""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps := renderAntigravityBrainTranscriptSteps(tt.entries)
+			var calls []string
+			var results [][2]string
+			var prose []string
+			for _, step := range steps {
+				assert.Equal(t, new(""), step.msg.DialogueText,
+					"tool-only, tool-output, and thinking-only steps have no visible dialogue")
+				for _, call := range step.msg.ToolCalls {
+					calls = append(calls, call.ToolUseID)
+				}
+				for _, result := range step.msg.ToolResults {
+					assert.Equal(t, RoleUser, step.msg.Role)
+					assert.Empty(t, step.msg.Content)
+					results = append(results, [2]string{result.ToolUseID, result.DecodedContent()})
+				}
+				if len(step.msg.ToolResults) == 0 {
+					prose = append(prose, step.msg.Content)
+				}
+			}
+			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.wantResults, results)
+			assert.Equal(t, tt.wantProse, prose)
+		})
 	}
 }

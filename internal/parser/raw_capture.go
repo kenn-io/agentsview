@@ -16,6 +16,12 @@ const ProviderFeatureRawCapture = "raw capture"
 
 const ProviderFeatureRawSnapshotSessions = "raw snapshot sessions"
 
+// RawCaptureMaxEntries is the default manifest entry limit. rawsync initializes
+// DefaultManifestLimits().MaxEntries from it; custody may be given explicit
+// ManifestLimits, and providers that treat a source as one atomic manifest stop
+// planning past this default.
+const RawCaptureMaxEntries = 4096
+
 var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
 
 // RawCaptureShape describes the physical shape a provider exposes for raw
@@ -26,6 +32,8 @@ const (
 	RawCaptureShapeUnsupported RawCaptureShape = iota
 	RawCaptureShapeFiles
 	RawCaptureShapeSQLite
+	// RawCaptureShapeSQLiteArchive combines an optional SQLite backup with files.
+	RawCaptureShapeSQLiteArchive
 )
 
 // RawCaptureAppendPolicy declares which entries can safely extend while
@@ -74,6 +82,9 @@ type RawCapturePlan struct {
 	// provider reads as inputs for this source, such as a second Codex
 	// home's session_index.jsonl. Entries may live under any of them.
 	SidecarRoots []string
+	// SnapshotPath names the SQLite archive entry requiring online backup.
+	// Empty means the archive currently contains files only.
+	SnapshotPath string
 }
 
 // RawCaptureDiscovery reports physical sources and whether every configured
@@ -116,7 +127,8 @@ func ResolveRawSnapshotSessions(
 	provider Provider,
 	source SourceRef,
 ) ([]SourceRef, bool, error) {
-	if provider.Capabilities().RawCapture.Shape != RawCaptureShapeSQLite {
+	shape := provider.Capabilities().RawCapture.Shape
+	if shape != RawCaptureShapeSQLite && shape != RawCaptureShapeSQLiteArchive {
 		return nil, false, nil
 	}
 	fanout, ok := provider.(RawSnapshotSessionProvider)
@@ -222,6 +234,40 @@ func collectRawCaptureDiscovery(
 	return RawCaptureDiscovery{Sources: sources, Complete: err == nil}, err
 }
 
+// rawCaptureOmittedSourceError reports why discovery skips a home and what to change.
+type rawCaptureOmittedSourceError struct{ reason string }
+
+func (err rawCaptureOmittedSourceError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrInvalidRawCapturePlan, err.reason)
+}
+
+func (rawCaptureOmittedSourceError) Unwrap() error { return ErrInvalidRawCapturePlan }
+
+// OnlyRawCaptureOmissions reports whether err describes only sources
+// intentionally omitted by their planner. An unavailable root or a fatal
+// sibling in a joined error must still stop backfill.
+func OnlyRawCaptureOmissions(err error) bool {
+	//nolint:errorlint // Match each error node separately so a fatal joined sibling is never hidden.
+	switch current := err.(type) {
+	case nil:
+		return false
+	case rawCaptureOmittedSourceError:
+		return true
+	case discoveryIncompleteError:
+		return OnlyRawCaptureOmissions(current.cause)
+	case interface{ Unwrap() []error }:
+		members := current.Unwrap()
+		for _, member := range members {
+			if !OnlyRawCaptureOmissions(member) {
+				return false
+			}
+		}
+		return len(members) != 0
+	default:
+		return OnlyRawCaptureOmissions(errors.Unwrap(err))
+	}
+}
+
 func rawCaptureIncompleteRootError(
 	provider AgentType,
 	root string,
@@ -298,7 +344,7 @@ func validateRawCapturePlan(
 	switch {
 	case capabilities.Shape == RawCaptureShapeFiles &&
 		capabilities.Snapshot == RawCaptureSnapshotNone:
-	case capabilities.Shape == RawCaptureShapeSQLite &&
+	case (capabilities.Shape == RawCaptureShapeSQLite || capabilities.Shape == RawCaptureShapeSQLiteArchive) &&
 		capabilities.Snapshot == RawCaptureSnapshotOnlineBackup &&
 		capabilities.Append == RawCaptureAppendReplaceOnly:
 	default:
@@ -390,6 +436,14 @@ func validateRawCapturePlan(
 	if capabilities.Shape == RawCaptureShapeSQLite && len(entries) != 1 {
 		return RawCapturePlan{}, invalidRawCapturePlan("SQLite source must have exactly one entry")
 	}
+	if plan.SnapshotPath != "" {
+		if capabilities.Shape != RawCaptureShapeSQLiteArchive {
+			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path requires a SQLite archive")
+		}
+		if _, ok := seen[plan.SnapshotPath]; !ok {
+			return RawCapturePlan{}, invalidRawCapturePlan("snapshot path does not name an archive entry")
+		}
+	}
 	slices.SortFunc(entries, func(a, b RawCaptureEntry) int {
 		return strings.Compare(a.Path, b.Path)
 	})
@@ -399,6 +453,7 @@ func validateRawCapturePlan(
 		SourceKey:      plan.SourceKey,
 		Entries:        entries,
 		SidecarRoots:   sidecarRoots,
+		SnapshotPath:   plan.SnapshotPath,
 	}, nil
 }
 
@@ -423,6 +478,12 @@ func validateRawCaptureRoot(kind, root string) (string, error) {
 		return "", invalidRawCapturePlan("%s root is not a directory", kind)
 	}
 	return filepath.Clean(resolved), nil
+}
+
+// RawCapturePathWithin reports whether candidate is root or lies below it,
+// comparing cleaned paths with filepath.Rel's platform rules.
+func RawCapturePathWithin(root, candidate string) bool {
+	return rawCapturePathWithin(root, candidate)
 }
 
 func rawCapturePathWithin(root, candidate string) bool {

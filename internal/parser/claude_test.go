@@ -30,7 +30,7 @@ func TestClaudeSessionIdentity(t *testing.T) {
 		`{"type":"user","sessionId":"identity-shaped-noise","uuid":"u1","message":{"content":"hello"}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	results, _, err := claudeParseWithExclusions(path, "project", "local")
+	results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "triage", results[0].Session.AgentLabel)
@@ -46,7 +46,7 @@ func TestClaudeSessionIdentityPreservesRawValues(t *testing.T) {
 		`{"type":"user","sessionId":"identity-shaped-noise","uuid":"u1","message":{"content":"hello"}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	results, _, err := claudeParseWithExclusions(path, "project", "local")
+	results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Equal(t, "  Claude Code  ", results[0].Session.AgentLabel)
@@ -61,7 +61,7 @@ func TestClaudeSessionIdentityAbsent(t *testing.T) {
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"hi"}]}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	results, _, err := claudeParseWithExclusions(path, "project", "local")
+	results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Empty(t, results[0].Session.AgentLabel)
@@ -78,7 +78,7 @@ func TestClaudeSessionKindAndPromptSource(t *testing.T) {
 		`{"type":"user","uuid":"u2","parentUuid":"a1","promptSource":"queued","message":{"content":"second"}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	results, _, err := claudeParseWithExclusions(path, "project", "local")
+	results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 
@@ -108,7 +108,7 @@ func TestClaudeSessionKindAndPromptSourceAbsent(t *testing.T) {
 		`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"hi"}]}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	results, _, err := claudeParseWithExclusions(path, "project", "local")
+	results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Empty(t, results[0].Session.SessionKind)
@@ -135,7 +135,7 @@ func TestClaudeWorkerOrigin(t *testing.T) {
 				`{"type":"user",` + tc.origin + `"timestamp":"2026-01-01T00:01:00Z","promptSource":"sdk","message":{"content":"Plan a settings change."}}` + "\n" +
 				`{"type":"user","uuid":"u2","parentUuid":"u1","turnOrigin":"sdk","message":{"content":"Revise the plan."}}` + "\n"
 			path := createTestFile(t, "worker.jsonl", content)
-			results, _, err := claudeParseWithExclusions(path, "project", "local")
+			results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 			require.NoError(t, err)
 			require.Len(t, results, 1)
 			assert.Equal(t, tc.want, results[0].Session.RelationshipType)
@@ -347,6 +347,43 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 		},
 		{
+			name: "assistant first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "next"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
+			name: "assistant chunks retain first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "assistant", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"id": "m1", "content": []map[string]any{{"type": "text", "text": "reply more"}}}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
+			name: "first user has no cwd",
+			lines: []map[string]any{
+				{"type": "user", "timestamp": tsZero, "message": map[string]any{"content": "first"}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "second"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Empty(t, s.StartCwd)
+				assert.Equal(t, "/later", s.Cwd)
+			},
+		},
+		{
 			name: "cwd and gitBranch from first user entry only",
 			lines: []map[string]any{
 				{
@@ -460,7 +497,7 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 
 	// Fork from b
 	forkMsgs := []map[string]any{
-		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "message": map[string]any{"content": "forked question"}},
+		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": "forked question"}},
 		{"type": "assistant", "timestamp": "2024-01-01T10:01:01Z", "uuid": "fork-a1", "parentUuid": "fork-u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 	}
 	for _, m := range forkMsgs {
@@ -474,6 +511,8 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 	require.NoError(t, err)
 	require.Len(t, results, 2, "expected main + fork result")
 
+	assert.Equal(t, "/workspace", results[0].Session.StartCwd)
+	assert.Equal(t, "/private", results[1].Session.StartCwd)
 	// Both sessions should carry the same source metadata.
 	for i, r := range results {
 		s := r.Session
@@ -547,6 +586,63 @@ func TestClaudeIncrementalRenameTriggersFullParse(t *testing.T) {
 	_, _, _, parseErr := callParseClaudeSessionFrom(path, 0, 0, "")
 	require.Error(t, parseErr)
 	assert.True(t, IsIncrementalFullParseFallback(parseErr))
+}
+
+func TestClaudeIncrementalLineageRecordTriggersFullParse(t *testing.T) {
+	t.Parallel()
+
+	initial := buildMetadataLine(map[string]any{
+		"type":      "user",
+		"uuid":      "u1",
+		"timestamp": tsEarly,
+		"forkedFrom": map[string]any{
+			"sessionId":   "parent",
+			"messageUuid": "p1",
+		},
+		"message": map[string]any{"content": "copied"},
+	}) + "\n"
+	for _, tt := range []struct {
+		name     string
+		appended string
+	}{
+		{"copied fork row", buildMetadataLine(map[string]any{
+			"type":       "assistant",
+			"uuid":       "a1",
+			"parentUuid": "u1",
+			"timestamp":  tsLate,
+			"forkedFrom": map[string]any{
+				"sessionId":   "parent",
+				"messageUuid": "p2",
+			},
+			"message": map[string]any{
+				"role":    "assistant",
+				"content": []map[string]any{{"type": "text", "text": "copied reply"}},
+			},
+		})},
+		{"launcher record", buildMetadataLine(map[string]any{
+			"type": "derived-from",
+			"v":    1,
+			"sessions": []map[string]any{
+				{"id": "launcher", "via": "subprocess", "started": "child"},
+			},
+		})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "lineage-incremental.jsonl", initial)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(tt.appended + "\n")
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			_, _, _, parseErr := callParseClaudeSessionFrom(path, info.Size(), 1, "u1")
+			require.Error(t, parseErr)
+			assert.True(t, IsIncrementalFullParseFallback(parseErr))
+		})
+	}
 }
 
 func TestClaudeIncrementalSessionIdentityTriggersFullParse(t *testing.T) {
@@ -624,7 +720,7 @@ func TestClaudeIncrementalStoredIdentityAppendStaysIncremental(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	msgs, _, _, _, parseErr := claudeParseSessionFrom(
+	msgs, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",
@@ -674,7 +770,7 @@ func TestClaudeIncrementalNewIdentityFieldStillEscalates(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, parseErr := claudeParseSessionFrom(
+	_, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // serviceKind names one background auto-push service: PostgreSQL or
@@ -34,7 +34,7 @@ var pgServiceKind = serviceKind{
 	Name:        "pg",
 	Label:       "agentsview.pg-watch",
 	UnitName:    "agentsview-pg-watch.service",
-	Args:        []string{"pg", "push", "--watch"},
+	Args:        []string{"replica", "pg", "push", "--watch"},
 	LogName:     "pg-watch.log",
 	Description: "agentsview PostgreSQL auto-push",
 	RuntimeEnv:  []string{"AGENTSVIEW_PG_SCHEMA", "AGENTSVIEW_PG_MACHINE"},
@@ -45,7 +45,7 @@ var clickHouseServiceKind = serviceKind{
 	Name:        "clickhouse",
 	Label:       "agentsview.clickhouse-watch",
 	UnitName:    "agentsview-clickhouse-watch.service",
-	Args:        []string{"clickhouse", "push", "--watch"},
+	Args:        []string{"replica", "clickhouse", "push", "--watch"},
 	LogName:     "clickhouse-watch.log",
 	Description: "agentsview ClickHouse auto-push",
 	RuntimeEnv:  []string{"AGENTSVIEW_CLICKHOUSE_DATABASE", "AGENTSVIEW_CLICKHOUSE_MACHINE"},
@@ -102,6 +102,7 @@ func serviceRuntimeEnvVars(kind serviceKind) []string {
 			vars = append(vars, def.DefaultRootEnvVar)
 		}
 	}
+	vars = append(vars, config.MetaHarnessEnvVars()...)
 	return vars
 }
 
@@ -152,24 +153,29 @@ func isUnsafeServiceRune(r rune) bool {
 	return r == '"' || unicode.IsControl(r)
 }
 
-// buildServiceSpec validates PG config and resolves the binary path,
+// buildServiceSpec validates service config and resolves the binary path,
 // data dir, and log path for the installed service. It refuses to
-// build a spec when the PG URL is not resolvable so the service is
+// build a spec when the target URL is not resolvable so the service is
 // only ever created in a working state.
 func buildServiceSpec(appCfg config.Config, kind serviceKind) (serviceSpec, error) {
+	return buildServiceSpecWithExecutable(appCfg, kind, os.Executable)
+}
+
+func buildServiceSpecWithExecutable(
+	appCfg config.Config,
+	kind serviceKind,
+	executable func() (string, error),
+) (serviceSpec, error) {
 	if err := validateServiceKindURL(appCfg, kind); err != nil {
 		return serviceSpec{}, err
 	}
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return serviceSpec{}, fmt.Errorf("resolving binary path: %w", err)
 	}
-	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-		exe = resolved
-	}
 	spec := serviceSpec{
 		Kind:    kind,
-		BinPath: exe,
+		BinPath: resolveServiceBinPath(exe),
 		DataDir: appCfg.DataDir,
 		LogPath: filepath.Join(appCfg.DataDir, kind.LogName),
 	}
@@ -177,6 +183,70 @@ func buildServiceSpec(appCfg config.Config, kind serviceKind) (serviceSpec, erro
 		return serviceSpec{}, err
 	}
 	return spec, nil
+}
+
+// resolveServiceBinPath resolves the executable path recorded in a
+// generated service unit. It follows symlinks like filepath.EvalSymlinks
+// for non-Homebrew installs, but maps Homebrew Cellar paths
+// (<prefix>/Cellar/<formula>/<version>/bin/<binary>) back to the stable
+// Homebrew symlink (<prefix>/bin/<binary>, or
+// <prefix>/opt/<formula>/bin/<binary> for keg-only formulae) when that
+// symlink resolves to the same binary. That keeps launchd and systemd
+// units working across brew upgrade and cleanup on both macOS and Linux
+// (where os.Executable already dereferences /proc/self/exe into Cellar).
+func resolveServiceBinPath(exe string) string {
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return exe
+	}
+	if stable, ok := homebrewStableBinPath(resolved); ok {
+		return stable
+	}
+	return resolved
+}
+
+// homebrewStableBinPath maps a resolved Homebrew Cellar binary path
+// (<prefix>/Cellar/<formula>/<version>/bin/<binary>) to the stable
+// symlink under <prefix>/bin or <prefix>/opt/<formula>/bin if one exists
+// and resolves to the same binary.
+func homebrewStableBinPath(resolved string) (string, bool) {
+	resolved = filepath.Clean(resolved)
+	if !filepath.IsAbs(resolved) {
+		return "", false
+	}
+	binName := filepath.Base(resolved)
+	binDir := filepath.Dir(resolved)
+	if filepath.Base(binDir) != "bin" {
+		return "", false
+	}
+	versionDir := filepath.Dir(binDir)
+	formulaDir := filepath.Dir(versionDir)
+	cellarDir := filepath.Dir(formulaDir)
+	if filepath.Base(cellarDir) != "Cellar" {
+		return "", false
+	}
+	prefix := filepath.Dir(cellarDir)
+	formula := filepath.Base(formulaDir)
+	version := filepath.Base(versionDir)
+	if prefix == filepath.Dir(prefix) ||
+		!isSinglePathName(formula) ||
+		!isSinglePathName(version) ||
+		!isSinglePathName(binName) {
+		return "", false
+	}
+	for _, candidate := range []string{
+		filepath.Join(prefix, "bin", binName),
+		filepath.Join(prefix, "opt", formula, "bin", binName),
+	} {
+		if target, err := filepath.EvalSymlinks(candidate); err == nil && target == resolved {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func isSinglePathName(name string) bool {
+	return name != "" && name != "." && name != ".." && name != string(filepath.Separator)
 }
 
 func validateServiceKindURL(appCfg config.Config, kind serviceKind) error {
@@ -240,7 +310,7 @@ type cmdRunner func(ctx context.Context, name string, args ...string) (string, e
 func defaultRunner(
 	ctx context.Context, name string, args ...string,
 ) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := consolewindow.CommandContext(ctx, name, args...).CombinedOutput()
 	return string(out), err
 }
 

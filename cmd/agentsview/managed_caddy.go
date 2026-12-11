@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/kit/consolewindow"
 )
 
 const managedCaddyStartGrace = 300 * time.Millisecond
@@ -309,7 +310,7 @@ func startManagedCaddy(
 		return nil, fmt.Errorf("writing managed caddy config: %w", err)
 	}
 
-	validateCmd := exec.CommandContext(
+	validateCmd := consolewindow.CommandContext(
 		parent,
 		cfg.Proxy.Bin,
 		"validate",
@@ -327,8 +328,11 @@ func startManagedCaddy(
 		return nil, fmt.Errorf("validating managed caddy config: %w", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(
+	// Caddy outlives parent's cancellation on purpose: managedCaddy.Stop owns
+	// its lifetime, so the serve runtime stops it in order with the HTTP
+	// server shutdown and also releases the process guard.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	cmd := exec.CommandContext( //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 		ctx,
 		cfg.Proxy.Bin,
 		"run",
@@ -415,6 +419,21 @@ func buildManagedCaddyfile(
 	b.WriteString("{\n")
 	b.WriteString("\tadmin off\n")
 	b.WriteString("\tauto_https off\n")
+	// Caddy logs the full request URI on proxy errors, and its output lands
+	// in the daemon log. Event streams accept the bearer token as ?token=
+	// for native EventSource clients, so drop that parameter from logs.
+	// Caddy before 2.8 needs the fields block and an explicit wrap encoder;
+	// JSON is what Caddy already writes when its output is not a terminal.
+	b.WriteString("\tlog default {\n")
+	b.WriteString("\t\tformat filter {\n")
+	b.WriteString("\t\t\twrap json\n")
+	b.WriteString("\t\t\tfields {\n")
+	b.WriteString("\t\t\t\trequest>uri query {\n")
+	b.WriteString("\t\t\t\t\tdelete token\n")
+	b.WriteString("\t\t\t\t}\n")
+	b.WriteString("\t\t\t}\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
 	b.WriteString(publicURL)
 	b.WriteString(" {\n")

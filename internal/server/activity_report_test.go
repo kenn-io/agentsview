@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,35 +15,37 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
 )
 
-// TestActivityProjectReclassificationCandidatesRouteRemoved confirms the
-// legacy candidates route is no longer part of the API surface. A plain GET
-// against the removed path cannot assert 404: any unregistered /api/ path
-// falls through the stdlib ServeMux to the SPA catch-all handler and
-// returns 200 with index.html (see server.go's handleSPA), which is true of
-// every never-registered path and would not distinguish a removed route
-// from a typo'd one. Asserting against the OpenAPI document instead proves
-// the operation itself is gone.
-func TestActivityProjectReclassificationCandidatesRouteRemoved(t *testing.T) {
-	te := setup(t)
-	w := te.get(t, "/api/openapi.json")
-	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
-	var spec struct {
-		Paths map[string]map[string]any `json:"paths"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
-	assert.NotContains(t, spec.Paths,
-		"/api/v1/activity/project-reclassification/candidates")
-}
-
 // activityDate is a fixed past calendar day so the activity report is
 // deterministic and complete (non-partial) regardless of wall clock.
 const activityDate = "2025-06-02"
+
+func TestActivityReportEndpointAllSessions(t *testing.T) {
+	te := setup(t)
+	started, ended := activityDate+"T10:00:00Z", activityDate+"T10:02:00Z"
+	for i := range activity.DefaultSessionPageLimit + 1 {
+		id := fmt.Sprintf("session-%d", i)
+		te.seedSession(t, id, "project-a", 2, func(s *db.Session) {
+			s.StartedAt, s.EndedAt = &started, &ended
+		})
+		te.seedMessages(t, id, 2, func(i int, m *db.Message) {
+			m.Timestamp = []string{started, ended}[i]
+		})
+	}
+	response := te.get(t, "/api/v1/activity/report?preset=day&date="+activityDate+"&timezone=UTC&all_sessions=true")
+	assertStatus(t, response, http.StatusOK)
+	report := decode[activity.Report](t, response)
+	assert.Len(t, report.BySession, activity.DefaultSessionPageLimit+1)
+	assert.Equal(t, activity.DefaultSessionPageLimit+1, report.SessionsTotal)
+	assert.Empty(t, report.ReportID)
+	assert.Empty(t, report.SessionsNextCursor)
+}
 
 func TestActivityReportValidatesSizeBeforeResolvingMachine(t *testing.T) {
 	te := setup(t)
@@ -76,14 +79,30 @@ func TestActivityReportRejectsFilterWhoseSignedIDExceedsLimit(t *testing.T) {
 		"automation": {"all"},
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
-	)
-	req.Header.Set("Accept", "text/event-stream")
-	response := httptest.NewRecorder()
-	te.handler.ServeHTTP(response, req)
-	assertStatus(t, response, http.StatusBadRequest)
-	assert.Contains(t, response.Body.String(), "report ID")
+	for _, tc := range []struct {
+		name        string
+		allSessions bool
+		status      int
+	}{
+		{"paged", false, http.StatusBadRequest},
+		{"all sessions", true, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.allSessions {
+				values.Set("all_sessions", "true")
+			}
+			req := httptest.NewRequestWithContext(t.Context(),
+				http.MethodGet, "/api/v1/activity/report?"+values.Encode(), nil,
+			)
+			req.Header.Set("Accept", "text/event-stream")
+			response := httptest.NewRecorder()
+			te.handler.ServeHTTP(response, req)
+			assertStatus(t, response, tc.status)
+			if !tc.allSessions {
+				assert.Contains(t, response.Body.String(), "report ID")
+			}
+		})
+	}
 }
 
 // seedActivityReportFixture seeds two sessions that overlap in wall-clock
@@ -139,6 +158,58 @@ func seedActivityReportFixture(t *testing.T, te *testEnv) {
 			},
 		)
 	}
+}
+
+func TestActivityReportEndpoint_ModelAliases(t *testing.T) {
+	te := setup(t, func(c *config.Config) {
+		c.ModelAliases = map[string]string{
+			"m-00000000a1": "vendor/group",
+			"m-00000000b2": "vendor/group",
+		}
+	})
+	times := []string{
+		activityDate + "T10:00:00Z",
+		activityDate + "T10:02:00Z",
+		activityDate + "T10:04:00Z",
+	}
+	for _, seeded := range []struct {
+		id, project, model string
+	}{
+		{"alias-a", "alpha", "m-00000000a1"},
+		{"alias-b", "beta", "m-00000000b2"},
+	} {
+		started, ended := times[0], times[len(times)-1]
+		te.seedSession(t, seeded.id, seeded.project, len(times),
+			func(s *db.Session) {
+				s.Agent = "claude"
+				s.StartedAt = &started
+				s.EndedAt = &ended
+			})
+		model := seeded.model
+		te.seedMessages(t, seeded.id, len(times),
+			func(i int, m *db.Message) {
+				m.Timestamp = times[i]
+				m.Model = model
+			})
+	}
+
+	w := te.get(t, buildPathURL("/api/v1/activity/report", map[string]string{
+		"preset": "day", "date": activityDate, "timezone": "UTC",
+	}))
+	assertStatus(t, w, http.StatusOK)
+	report := decode[activity.Report](t, w)
+
+	require.Len(t, report.BySession, 2)
+	for _, row := range report.BySession {
+		assert.Equal(t, "vendor/group", row.PrimaryModel,
+			"session %s must show the alias group", row.SessionID)
+		assert.Equal(t, []string{"vendor/group"}, row.Models)
+	}
+	require.Len(t, report.ByModel, 1,
+		"both gateway keys belong to one group")
+	assert.Equal(t, "vendor/group", report.ByModel[0].Key)
+	assert.Positive(t, report.ByModel[0].AgentMinutes)
+	assert.Equal(t, 1, report.Totals.DistinctModels)
 }
 
 func TestActivityReportEndpoint_Presets(t *testing.T) {
@@ -692,6 +763,57 @@ func TestActivityReportEndpointNegotiatesProgressAndPagesSessions(t *testing.T) 
 	assertStatus(t, recorder, http.StatusOK)
 	assert.Contains(t, recorder.Body.String(), "event: progress\n")
 	assert.Contains(t, recorder.Body.String(), "event: report\n")
+}
+
+func TestActivityReportSessionPageRefreshKeepsRequestedSort(t *testing.T) {
+	te := setup(t)
+	seedActivityReportFixture(t, te)
+	initialResponse := te.get(t, "/api/v1/activity/report?preset=day&date="+
+		activityDate+"&timezone=UTC")
+	assertStatus(t, initialResponse, http.StatusOK)
+	initial := decode[activity.Report](t, initialResponse)
+	require.NotEmpty(t, initial.ReportID)
+
+	// A sync between the report load and the sort makes the report stale.
+	started, ended := activityDate+"T11:00:00Z", activityDate+"T11:03:00Z"
+	te.seedSession(t, "d3", "gamma", 2, func(s *db.Session) {
+		s.StartedAt, s.EndedAt = &started, &ended
+	})
+	te.seedMessages(t, "d3", 2, func(i int, message *db.Message) {
+		message.Timestamp = []string{started, activityDate + "T11:02:00Z"}[i]
+	})
+
+	sortResponse := te.get(t, "/api/v1/activity/report/"+initial.ReportID+
+		"/sessions?limit=2&sort=project&direction=desc")
+	assertStatus(t, sortResponse, http.StatusOK)
+	var sorted struct {
+		RefreshRequired bool             `json:"refresh_required"`
+		Report          *activity.Report `json:"report"`
+	}
+	require.NoError(t, json.Unmarshal(sortResponse.Body.Bytes(), &sorted))
+	require.True(t, sorted.RefreshRequired)
+	require.NotNil(t, sorted.Report)
+	assert.Equal(t, []string{"gamma", "beta"}, sessionProjects(sorted.Report.BySession),
+		"the replacement report's first page follows the requested sort")
+	require.NotEmpty(t, sorted.Report.SessionsNextCursor)
+
+	nextResponse := te.get(t, "/api/v1/activity/report/"+sorted.Report.ReportID+
+		"/sessions?cursor="+url.QueryEscape(sorted.Report.SessionsNextCursor))
+	assertStatus(t, nextResponse, http.StatusOK)
+	var next struct {
+		Sessions []activity.SessionRow `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(nextResponse.Body.Bytes(), &next))
+	assert.Equal(t, []string{"alpha"}, sessionProjects(next.Sessions),
+		"the replacement cursor continues the requested sort")
+}
+
+func sessionProjects(rows []activity.SessionRow) []string {
+	projects := make([]string, 0, len(rows))
+	for _, row := range rows {
+		projects = append(projects, row.Project)
+	}
+	return projects
 }
 
 func TestActivityReportSessionPageRefreshesAfterIdentityOnlyChange(t *testing.T) {

@@ -6,6 +6,7 @@ vi.mock("../../utils/telemetry.js", () => ({
 }));
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { sessions } from "../../stores/sessions.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
 import { testMoney } from "../../test/money.js";
 import type { UsageSummaryResponse } from "../../api/generated/index";
@@ -98,6 +99,11 @@ function cardSub(label: string): string | undefined {
 }
 
 afterEach(() => {
+  // Undo a reveal through the still-mocked list load, then the filters.
+  usage.hideHiddenSessions();
+  sessions.filters.includeOneShot = true;
+  sessions.filters.includeAutomated = false;
+  sessions.filters.automatedFilterSet = false;
   vi.restoreAllMocks();
   if (component) {
     unmount(component);
@@ -111,12 +117,36 @@ afterEach(() => {
   usage.referenceSummary = null;
   usage.selectedProjectKey = "";
   usage.errors.summary = null;
+  usage.hiddenCost = null;
   usage.mode = "cost";
   usage.setSelectedTokenTypes(["input", "cache_write", "cache_read", "output"]);
   document.body.innerHTML = "";
 });
 
 describe("UsageSummaryCards", () => {
+  it.each([
+    { current: 3, prior: 1, expected: "+200% vs prior" },
+    { current: 3, prior: 0, expected: "+0% vs prior" },
+    { current: 1, prior: 2, expected: "-50% vs prior" },
+  ])(
+    "compares $current dollars with $prior prior dollars",
+    async ({ current, prior, expected }) => {
+      const data = summary();
+      data.totals.totalCost = testMoney(current);
+      data.comparison = {
+        priorFrom: "2026-06-30",
+        priorTo: "2026-06-30",
+        priorTotalCost: testMoney(prior),
+        deltaPct: 0,
+      };
+      usage.summary = data;
+      component = mount(UsageSummaryCards, { target: document.body });
+      await tick();
+
+      expect(cardSub("Total Cost")).toBe(expected);
+    },
+  );
+
   it("reports the analytics kind for a displayed summary failure", async () => {
     const { UsageService } = await import("../../api/generated/index.js");
     vi.mocked(reportErrorShown).mockClear();
@@ -127,8 +157,70 @@ describe("UsageSummaryCards", () => {
     component = mount(UsageSummaryCards, { target: document.body });
     await usage.fetchSummary({ loadComparison: false });
     await tick();
-    expect(document.querySelector(".error-bar")?.textContent).toContain("Summary failed");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Summary failed");
+    expect(cardValue("Total Input")).toBe("--");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
+  });
+
+  it("keeps saved values after an exact-refresh error", async () => {
+    const saved = summary();
+    saved.totals.inputTokens = 150;
+    usage.summary = saved;
+    usage.errors.summary = "could not refresh";
+    vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+    expect(cardValue("Total Input")).toBe("990");
+    expect(cardValue("Uncached Input")).toBe("150");
+    expect(document.body.textContent).toContain("Couldn't refresh totals");
+  });
+
+  it("shows hidden spend under Total Cost and swaps it for the counted line", async () => {
+    usage.summary = summary();
+    usage.hiddenCost = testMoney(158.86);
+    vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    const note = () => cardFor("Total Cost")?.querySelector(".card-note");
+    expect(note()?.textContent?.trim()).toBe("+$158.86 hidden");
+    note()?.querySelector("button")?.click();
+    await tick();
+    expect(note()?.textContent?.replace(/\s+/g, " ").trim()).toBe("incl. $158.86 hidden · Hide");
+    note()?.querySelector("button")?.click();
+    await tick();
+    expect(note()?.textContent?.trim()).toBe("+$158.86 hidden");
+  });
+
+  it.each([
+    { oneShot: true, automated: false, kind: "Automated" },
+    { oneShot: false, automated: true, kind: "One-shot" },
+    { oneShot: false, automated: false, kind: "Automated and one-shot" },
+  ])("names only the hidden kinds in hover text ($kind)", async ({ oneShot, automated, kind }) => {
+    vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+    sessions.filters.includeOneShot = oneShot;
+    sessions.filters.includeAutomated = automated;
+    usage.summary = summary();
+    usage.hiddenCost = testMoney(5);
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    const button = () => document.querySelector<HTMLButtonElement>(".card-note button");
+    expect(button()?.title).toBe(
+      `${kind} sessions hidden by the session filters. Click to count them.`,
+    );
+    button()?.click();
+    await tick();
+    // Hide names the kinds the click revealed.
+    expect(button()?.title).toBe(`Hide ${kind.toLowerCase()} sessions again.`);
+  });
+
+  it("shows no hidden line when nothing hidden costs anything", async () => {
+    usage.summary = summary();
+    usage.hiddenCost = null;
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+    expect(document.querySelector(".card-note")).toBeNull();
   });
 
   it("uses the selected token types for aggregate token cards", async () => {
@@ -201,7 +293,7 @@ describe("UsageSummaryCards", () => {
     ]);
     expect(cardValue("Total Input")).toBe("7.9B");
     expect(cardValue("Uncached Input")).toBe("248.6M");
-    expect(cardSub("Uncached Input")).toBe("+7.6B cached");
+    expect(cardSub("Uncached Input")).toBe("+7.7B cached");
 
     unmount(component);
     component = undefined;
@@ -249,7 +341,7 @@ describe("UsageSummaryCards", () => {
 
     usage.setSelectedTokenTypes(["output"]);
     await tick();
-    expect(document.querySelector(".featured .card-value")?.textContent?.trim()).toBe("20M");
+    expect(document.querySelector(".featured .card-value")?.textContent?.trim()).toBe("20.0M");
     expect(cardValue("Total Input")).toBe("7.9B");
   });
 
@@ -300,9 +392,13 @@ describe("UsageSummaryCards", () => {
     await tick();
 
     expect(document.querySelectorAll(".summary-cards .card")).toHaveLength(10);
+    // The kept summary may answer other filters or dates, so no totals show.
     expect(cardValue("Total Input")).toBe("--");
+    const alert = document.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("Failed to load");
+    expect(alert.textContent).toContain("boom");
     // Retry keeps the brush and refetches its full-window context like any refresh.
-    document.querySelector<HTMLButtonElement>(".retry-btn")!.click();
+    alert.querySelector<HTMLButtonElement>("button")!.click();
     expect(refresh).toHaveBeenCalledExactlyOnceWith({ preserveTimeRange: true });
     refresh.mockRestore();
   });

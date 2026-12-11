@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ type TurnTiming struct {
 }
 
 type CallTiming struct {
+	CallIndex         int     `json:"call_index"`
 	ToolUseID         string  `json:"tool_use_id"`
 	ToolName          string  `json:"tool_name"`
 	Category          string  `json:"category"`
@@ -74,6 +76,7 @@ type TurnRow struct {
 // All backends pass raw execution evidence to AssembleTiming.
 type CallRow struct {
 	MessageID         int64
+	CallIndex         int
 	ToolUseID         string
 	ToolName          string
 	Category          string
@@ -123,7 +126,7 @@ func (db *DB) queryTurnRows(
 		    ELSE m2.delta_ms
 		  END AS turn_duration_ms,
 		  m2.role, m2.is_system, m2.is_system_prefixed,
-		  COALESCE(m2.source_subtype, ''), m2.content_length
+		  m2.source_subtype, m2.content_length
 		FROM (
 		  SELECT
 		    m.*,
@@ -141,6 +144,7 @@ func (db *DB) queryTurnRows(
 		  FROM messages m
 		  LEFT JOIN sessions s ON s.id = m.session_id
 		  WHERE m.session_id = ?
+		    AND `+ExcludeClaudeHooksSQL("m.source_subtype")+`
 		) m2
 		ORDER BY m2.ordinal
 	`, sessionID)
@@ -174,19 +178,10 @@ func (db *DB) queryTurnRows(
 	return out, rows.Err()
 }
 
-func (db *DB) queryCallRows(
-	ctx context.Context, sessionID string,
-) ([]CallRow, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT
-		  tc.message_id,
-		  tc.tool_use_id,
-		  tc.tool_name,
-		  tc.category,
-		  tc.skill_name,
-		  tc.subagent_session_id,
-		  tc.input_json,
-		  (
+// The first started and the last finished execution event of tool call tc on
+// message m. Both are empty when the agent recorded no execution events.
+const (
+	toolExecutionStartedSQL = `(
 		    SELECT tre.timestamp
 		    FROM tool_result_events tre
 		    WHERE tre.session_id = tc.session_id
@@ -197,8 +192,8 @@ func (db *DB) queryCallRows(
 		      AND NULLIF(tre.timestamp, '') IS NOT NULL
 		    ORDER BY tre.event_index ASC
 		    LIMIT 1
-		  ) AS execution_started_at,
-		  (
+		  )`
+	toolExecutionCompletedSQL = `(
 		    SELECT tre.timestamp
 		    FROM tool_result_events tre
 		    WHERE tre.session_id = tc.session_id
@@ -209,14 +204,31 @@ func (db *DB) queryCallRows(
 		      AND NULLIF(tre.timestamp, '') IS NOT NULL
 		    ORDER BY tre.event_index DESC
 		    LIMIT 1
-		  ) AS execution_completed_at
+		  )`
+)
+
+func (db *DB) queryCallRows(
+	ctx context.Context, sessionID string,
+) ([]CallRow, error) {
+	rows, err := db.getReader().QueryContext(ctx, `
+		SELECT
+		  tc.message_id,
+		  tc.call_index,
+		  tc.tool_use_id,
+		  tc.tool_name,
+		  tc.category,
+		  tc.skill_name,
+		  tc.subagent_session_id,
+		  tc.input_json,
+		  `+toolExecutionStartedSQL+` AS execution_started_at,
+		  `+toolExecutionCompletedSQL+` AS execution_completed_at
 		  ,s_sub.started_at
 		  ,s_sub.ended_at
 		FROM tool_calls tc
 		JOIN messages m ON m.id = tc.message_id
 		LEFT JOIN sessions s_sub ON s_sub.id = tc.subagent_session_id
 		WHERE tc.session_id = ?
-		ORDER BY tc.message_id, tc.id
+		ORDER BY tc.message_id, COALESCE(tc.call_index, 2147483647), tc.id
 	`, sessionID)
 	if err != nil {
 		return nil, err
@@ -226,14 +238,18 @@ func (db *DB) queryCallRows(
 	var out []CallRow
 	for rows.Next() {
 		var r CallRow
+		var callIndex sql.NullInt64
 		var toolUseID, inputJSON sql.NullString
 		var skill, sub, executionStarted, executionCompleted, subagentStarted, subagentEnded sql.NullString
 		if err := rows.Scan(
-			&r.MessageID, &toolUseID, &r.ToolName, &r.Category,
+			&r.MessageID, &callIndex, &toolUseID, &r.ToolName, &r.Category,
 			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
 			return nil, err
+		}
+		if callIndex.Valid {
+			r.CallIndex = int(callIndex.Int64)
 		}
 		if toolUseID.Valid {
 			r.ToolUseID = toolUseID.String
@@ -290,7 +306,10 @@ func AssembleTiming(
 	intervals := assembleTurnActivity(out, sess, turns, calls, now)
 	callsByMsg := map[int64][]CallTiming{}
 	for i, r := range calls {
+		pos := len(callsByMsg[r.MessageID])
+		callIndex := max(pos, r.CallIndex)
 		c := CallTiming{
+			CallIndex:         callIndex,
 			ToolUseID:         r.ToolUseID,
 			ToolName:          r.ToolName,
 			Category:          r.Category,
@@ -389,6 +408,24 @@ func millisBetween(a, b string) int64 {
 	return tb.Sub(ta).Milliseconds()
 }
 
+// inputPreviewArgs holds the tool input keys makeInputPreview reads. The
+// decoder skips every other key without building a value for it, so the
+// large arguments of a Write or Edit cost a scan, not a copy. Each field
+// stays raw because a key may hold a non-string, which makeInputPreview
+// ignores rather than treating as a decode error.
+type inputPreviewArgs struct {
+	FilePath      jsontext.Value `json:"file_path"`
+	Path          jsontext.Value `json:"path"`
+	FilePathCamel jsontext.Value `json:"filePath"`
+	File          jsontext.Value `json:"file"`
+	Pattern       jsontext.Value `json:"pattern"`
+	Query         jsontext.Value `json:"query"`
+	Command       jsontext.Value `json:"command"`
+	Cmd           jsontext.Value `json:"cmd"`
+	Skill         jsontext.Value `json:"skill"`
+	Name          jsontext.Value `json:"name"`
+}
+
 // makeInputPreview returns a short snippet of the tool's input args,
 // suitable for display in the timing summary's call list. Mirrors the
 // most common cases from frontend/src/lib/utils/tool-params.ts;
@@ -406,17 +443,17 @@ func makeInputPreview(category, toolName, inputJSON string) string {
 	if inputJSON == "" {
 		return ""
 	}
-	var params map[string]any
-	if err := json.Unmarshal([]byte(inputJSON), &params); err != nil {
+	var args inputPreviewArgs
+	if err := json.Unmarshal([]byte(inputJSON), &args); err != nil {
 		return ""
 	}
 
-	pickStr := func(keys ...string) string {
-		for _, k := range keys {
-			if v, ok := params[k]; ok && v != nil {
-				if s, ok := v.(string); ok && s != "" {
-					return s
-				}
+	// pickStr returns the first value that is a non-empty JSON string.
+	pickStr := func(values ...jsontext.Value) string {
+		for _, v := range values {
+			var s string
+			if v.Kind() == '"' && json.Unmarshal(v, &s) == nil && s != "" {
+				return s
 			}
 		}
 		return ""
@@ -430,27 +467,21 @@ func makeInputPreview(category, toolName, inputJSON string) string {
 	var raw string
 	switch key {
 	case "Read":
-		raw = pickStr("file_path", "path")
+		raw = pickStr(args.FilePath, args.Path)
 	case "Edit":
-		raw = pickStr("file_path", "path", "filePath", "file")
+		raw = pickStr(args.FilePath, args.Path, args.FilePathCamel, args.File)
 	case "Write":
-		raw = pickStr("file_path", "path", "file")
+		raw = pickStr(args.FilePath, args.Path, args.File)
 	case "Grep":
-		raw = pickStr("pattern", "query")
+		raw = pickStr(args.Pattern, args.Query)
 	case "Glob":
-		raw = pickStr("pattern", "path")
+		raw = pickStr(args.Pattern, args.Path)
 	case "Bash":
-		cmd := pickStr("command", "cmd")
-		if cmd != "" {
-			if i := strings.IndexByte(cmd, '\n'); i >= 0 {
-				cmd = cmd[:i]
-			}
-			raw = cmd
-		}
+		raw, _, _ = strings.Cut(pickStr(args.Command, args.Cmd), "\n")
 	case "Skill", "skill":
-		raw = pickStr("skill", "name")
+		raw = pickStr(args.Skill, args.Name)
 	default:
-		raw = pickStr("file_path", "path", "pattern", "command", "cmd")
+		raw = pickStr(args.FilePath, args.Path, args.Pattern, args.Command, args.Cmd)
 	}
 
 	const maxLen = 100

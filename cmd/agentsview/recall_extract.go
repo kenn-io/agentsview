@@ -61,6 +61,10 @@ func resolveExtractDistillation(
 		return dist, fmt.Errorf(
 			"parsing [recall.extract.servers.%s] timeout: %w", serverName, err)
 	}
+	apiKey, err := server.APIKey()
+	if err != nil {
+		return dist, fmt.Errorf("[recall.extract.servers.%s] %w", serverName, err)
+	}
 	profile, err := extract.ResolveProfile(cfg.Prompts.Profile, cfg.Model)
 	if err != nil {
 		return dist, err
@@ -90,7 +94,7 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("parsing failure_backoff: %w", err)
 	}
-	backstop, err := time.ParseDuration(cfg.BackstopInterval)
+	backstop, err := config.ParseBackstopInterval(cfg.BackstopInterval)
 	if err != nil {
 		return dist, fmt.Errorf("parsing backstop_interval: %w", err)
 	}
@@ -101,7 +105,7 @@ func resolveExtractDistillation(
 	return extractDistillation{
 		Client: &extract.Client{
 			BaseURL:    server.Endpoint,
-			APIKey:     server.APIKey(),
+			APIKey:     apiKey,
 			Model:      cfg.Model,
 			HTTPClient: httpClient,
 			Request:    request,
@@ -129,6 +133,7 @@ func buildExtractManager(
 	if err != nil {
 		return nil, err
 	}
+	database.SetExtractProjectFilter(cfg.Projects, cfg.ExcludeProjects)
 	return extract.NewManager(extract.ManagerConfig{
 		DB:             database,
 		Client:         dist.Client,
@@ -147,12 +152,16 @@ func buildExtractManager(
 // section is disabled it returns a reconcile-only scheduler if a generation
 // exists, and nil when none does.
 func setupRecallExtraction(
-	cfg config.Config, database *db.DB, idle *server.IdleTracker,
+	ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker,
 ) (*extractScheduler, error) {
+	if cfg.HostedRawMode() {
+		return nil, nil
+	}
 	if !cfg.Recall.Extract.Enabled {
 		database.SetExtractCandidateFindingsAllowed(
 			cfg.Recall.Extract.AllowCandidateFindings())
-		return setupExtractReconcileOnly(database, idle)
+		database.SetExtractProjectFilter(cfg.Recall.Extract.Projects, cfg.Recall.Extract.ExcludeProjects)
+		return setupExtractReconcileOnly(ctx, database, idle)
 	}
 	dist, err := resolveExtractDistillation(cfg.Recall.Extract)
 	if err != nil {
@@ -181,9 +190,9 @@ func setupRecallExtraction(
 // extraction was never run, so there is nothing to retract and a
 // default-disabled daemon starts no scheduler.
 func setupExtractReconcileOnly(
-	database *db.DB, idle *server.IdleTracker,
+	ctx context.Context, database *db.DB, idle *server.IdleTracker,
 ) (*extractScheduler, error) {
-	generations, err := database.ExtractGenerations(context.Background())
+	generations, err := database.ExtractGenerations(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("checking for extraction generations: %w", err)
 	}
@@ -216,6 +225,9 @@ const extractReconcileDebounce = 2 * time.Second
 func openWritableExtractDB(
 	ctx context.Context, cfg config.Config,
 ) (*db.DB, *writeOwnerLock, error) {
+	if cfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
 	tr, err := detectClientTransportContext(ctx, &cfg, 0)
 	if err != nil {
 		return nil, nil, err
@@ -256,8 +268,12 @@ func newRecallExtractCommand() *cobra.Command {
 	var dryRun bool
 	var chunkMaxChars int
 	cmd := &cobra.Command{
-		Use:          "extract",
-		Short:        "Extract recall entries from session transcripts",
+		Use:   "extract",
+		Short: "Extract recall entries from session transcripts",
+		Long: "Manage extraction recipes that propose recalled knowledge from session content. " +
+			"Inspect status and preview candidates before choosing an active recipe or running extraction; accepted recall records remain a separate reviewed layer.",
+		Example: "  agentsview recall extract status\n" +
+			"  agentsview recall extract preview --session <id>",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -367,7 +383,7 @@ type extractRunResult struct {
 func newRecallExtractStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "status",
-		Short:        "Show extraction coverage for the configured generation",
+		Short:        "Show Recall processing progress for the current settings",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -375,8 +391,7 @@ func newRecallExtractStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			applyClassifierConfig(cfg)
-			database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
+			database, err := openReadOnlyDB(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}
@@ -407,6 +422,7 @@ func printExtractStatusHuman(w io.Writer, status extract.Status) {
 		"(%d tracked, %d eligible not started)\n",
 		status.Stats.Done, status.Stats.Partial, status.Stats.Pending,
 		status.Stats.Failed, sessions, status.EligibleBacklog)
+	fmt.Fprintf(w, "Sessions excluded by project filter: %d\n", status.ProjectExcludedSessions)
 	coverage := 0.0
 	if status.Stats.UnitsTotal > 0 {
 		coverage = 100 * float64(status.Stats.UnitsDone) /
@@ -542,6 +558,8 @@ func newRecallExtractDoctorCommand() *cobra.Command {
 				candidateGate = config.RecallCandidateFindingsAllow
 			}
 			fmt.Fprintf(out, "Candidate findings: %s\n", candidateGate)
+			fmt.Fprintf(out, "projects: %q\n", cfg.Recall.Extract.Projects)
+			fmt.Fprintf(out, "exclude_projects: %q\n", cfg.Recall.Extract.ExcludeProjects)
 			fmt.Fprintf(out, "Fingerprint: %s\n", fingerprint)
 
 			ctx, cancel := context.WithTimeout(cmd.Context(),
@@ -590,7 +608,7 @@ func runRecallExtractPreview(
 	if strings.TrimSpace(sessionID) == "" {
 		return errors.New("recall extract preview requires --session")
 	}
-	svc, cleanup, err := resolveRecallEntryService(cmd)
+	svc, cleanup, err := resolveExplicitRecallEntryService(cmd)
 	if err != nil {
 		return err
 	}

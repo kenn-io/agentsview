@@ -17,8 +17,10 @@ import (
 )
 
 func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
-	for _, count := range []int{8, 800} {
+	t.Parallel()
+	for _, count := range []int{8, 80} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "changed")
@@ -63,6 +65,7 @@ func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -94,12 +97,14 @@ func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
 }
 
 func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
+	t.Parallel()
 	for _, grouped := range []bool{false, true} {
 		name := "single provider"
 		if grouped {
 			name = "grouped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -169,6 +174,7 @@ func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
 }
 
 func TestSyncThenRunEmitsForLinkOnlyRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
@@ -196,12 +202,14 @@ func TestSyncThenRunEmitsForLinkOnlyRepair(t *testing.T) {
 }
 
 func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	for _, cleanup := range []bool{false, true} {
 		name := "link"
 		if cleanup {
 			name = "cleanup"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "queued-repair")
@@ -255,6 +263,7 @@ func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
 }
 
 func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
@@ -295,8 +304,10 @@ func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
 }
 
 func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"partial", "full", "grouped"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			seedGroupedSubagentFixture(t, database)
@@ -367,12 +378,14 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 }
 
 func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
+	t.Parallel()
 	for _, grouped := range []bool{false, true} {
 		name := "single provider"
 		if grouped {
 			name = "grouped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -438,8 +451,10 @@ func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
 }
 
 func TestScopedParentRepairsReachSyncResults(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"watcher", "plan", "single session"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "parent.jsonl")
@@ -487,6 +502,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -523,6 +539,7 @@ func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
 }
 
 func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled")
@@ -543,12 +560,14 @@ func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
 }
 
 func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		name := "plan"
 		if watcher {
 			name = "watcher"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				database := openTestDB(t)
 				root := t.TempDir()

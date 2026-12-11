@@ -13,14 +13,18 @@ import (
 
 func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 	seed := codexCursorState{
-		model:                    "gpt-5.6-luna",
-		cwd:                      "/workspace/project-a",
-		agentPath:                "codex/agents/a",
-		firstUserSeen:            true,
-		sawUserTurnAfterFirst:    true,
-		mayReplayFirstUserPrompt: false,
-		lastTokenUsageSeen:       true,
-		lastTokenUsageDigest:     [sha256.Size]byte{1, 2, 3},
+		model:                      "gpt-5.6-luna",
+		serviceTierProviderID:      "openai-priority",
+		cwd:                        "/workspace/project-a",
+		agentPath:                  "codex/agents/a",
+		firstUserSeen:              true,
+		importedTurn:               true,
+		sawUserTurnAfterFirst:      true,
+		mayReplayFirstUserPrompt:   false,
+		lastTokenUsageSeen:         true,
+		lastTokenUsageDigest:       [sha256.Size]byte{1, 2, 3},
+		lastTokenUsageRecordDigest: [sha256.Size]byte{4, 5, 6},
+		lastTokenUsageResponseID:   "response-1",
 		forkGate: codexForkGate{
 			active:          true,
 			parentSessionID: "019f0000-0000-7000-8000-000000000000",
@@ -48,7 +52,7 @@ func TestCodexCursorStateCheckpointRejectsBadPayloads(t *testing.T) {
 	// Wrong version.
 	blob, err := state.MarshalBinary()
 	require.NoError(t, err)
-	blob[0] = 99
+	blob[0] = 9
 	require.Error(t, state.UnmarshalBinary(blob))
 
 	// Truncated payload.
@@ -72,6 +76,7 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 		testjsonl.CodexSessionMetaJSON(
 			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
 		),
+		`{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model_provider_id":"openai","service_tier":"priority"}}}`,
 		testjsonl.CodexMsgJSON("user", "run the command", tsEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
 			"exec_command", callID, nil, tsEarlyS5,
@@ -97,10 +102,18 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 	checkpoint := outcome.Results[0].Result.Checkpoint
 	require.NotEmpty(t, checkpoint,
 		"a full parse of a safe-offset transcript must produce a checkpoint")
+	concrete, ok := provider.(*codexProvider)
+	require.True(t, ok)
+	concrete.cursorCache = newProductionCodexCursorCache()
 
-	tail := testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON(
-		callID, "done", "2026-08-02T09:00:03Z",
-	))
+	tail := testjsonl.JoinJSONL(
+		testjsonl.CodexFunctionCallOutputJSON(
+			callID, "done", "2026-08-02T09:00:03Z",
+		),
+		testjsonl.CodexMsgJSON(
+			"assistant", "resumed answer", "2026-08-02T09:00:04Z",
+		),
+	)
 	appendCodexProviderContent(t, path, tail)
 
 	fingerprint, err = provider.Fingerprint(t.Context(), source)
@@ -117,7 +130,8 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalApplied, status)
-	assert.Empty(t, incOutcome.Messages)
+	require.Len(t, incOutcome.Messages, 1)
+	assert.Equal(t, "openai-priority", incOutcome.Messages[0].ProviderID)
 	require.Len(t, incOutcome.ToolCallUpdates, 1)
 	assert.Equal(t, callID, incOutcome.ToolCallUpdates[0].ToolUseID)
 	assert.NotEmpty(t, incOutcome.NextCursor,
@@ -150,8 +164,11 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 
 	fingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
+	staleFingerprint := fingerprint
+	staleHash := sha256.Sum256([]byte("earlier transcript snapshot"))
+	staleFingerprint.Hash = hex.EncodeToString(staleHash[:])
 	outcome, err := provider.Parse(t.Context(), ParseRequest{
-		Source: source, Fingerprint: fingerprint,
+		Source: source, Fingerprint: staleFingerprint,
 	})
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -99,23 +100,28 @@ func (e *fakeVectorExport) Close() error { e.closed = true; return nil }
 // newVectorPushTestSync creates a fresh schema with the base + vector tables
 // and returns a Sync wired to a local SQLite DB. It skips the test when the
 // pgvector extension is unavailable, since the whole phase no-ops there.
-func newVectorPushTestSync(
-	t *testing.T, pgURL, schema string,
-) (*Sync, *db.DB, *sql.DB) {
+// vectorPushTestSchema is the schema newVectorPushTestSync pushes into.
+const vectorPushTestSchema = "agentsview_vector_push_test"
+
+func newVectorPushTestSync(t *testing.T) (*Sync, *db.DB, *sql.DB) {
 	t.Helper()
-	pg, err := Open(pgURL, schema, true)
+	const schema = vectorPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
+	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	t.Cleanup(func() { _ = pg.Close() })
 
-	ctx := context.Background()
-	_, err = pg.Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`)
-	require.NoError(t, err, "drop schema")
-	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
+	ctx := t.Context()
+	if !takeFreshSchemaCopy(t, pgURL, schema) {
+		_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+		require.NoError(t, err, "drop schema")
+		require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
+	}
 
-	available, err := VectorExtensionAvailable(ctx, pg)
-	require.NoError(t, err, "VectorExtensionAvailable")
-	if !available {
-		t.Skip("pgvector extension unavailable")
+	unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
+	require.NoError(t, err, "ensureVectorBaseSchemaPG")
+	if unavailable != "" {
+		t.Skip(unavailable)
 	}
 
 	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
@@ -200,7 +206,7 @@ func vdoc(
 func countRows(t *testing.T, pg *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int
-	require.NoError(t, pg.QueryRow(query, args...).Scan(&n), "count: "+query)
+	require.NoError(t, pg.QueryRowContext(t.Context(), query, args...).Scan(&n), "count: "+query)
 	return n
 }
 
@@ -208,7 +214,7 @@ func countRows(t *testing.T, pg *sql.DB, query string, args ...any) int {
 func docOrdinal(t *testing.T, pg *sql.DB, docKey string) int {
 	t.Helper()
 	var ord int
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT ordinal FROM vector_documents WHERE doc_key = $1`, docKey,
 	).Scan(&ord), "ordinal of "+docKey)
 	return ord
@@ -219,10 +225,9 @@ func docOrdinal(t *testing.T, pg *sql.DB, docKey string) int {
 // relational sessions, updates exactly those, and leaves vector-only
 // changes and PG-only orphan rows for the next generation-wide push.
 func TestVectorPushChangeScoped(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_change_scoped_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -242,14 +247,14 @@ func TestVectorPushChangeScoped(t *testing.T) {
 	require.Equal(t, 2, res.Vectors.SessionsPushed)
 
 	var genID int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`,
 		"fp-scoped",
 	).Scan(&genID), "generation id")
 
 	// A PG-only state row no local session backs: eviction fodder that a
 	// scoped push must not touch.
-	_, err = pg.Exec(`
+	_, err = pg.ExecContext(t.Context(), `
 INSERT INTO vector_push_state (generation_id, session_id, doc_agg_hash)
 VALUES ($1, 'orphan', 'stale')`, genID)
 	require.NoError(t, err, "seed orphan state row")
@@ -296,12 +301,12 @@ VALUES ($1, 'orphan', 'stale')`, genID)
 		"local hash read must be scoped to the changed session")
 
 	var aggHash string
-	require.NoError(t, pg.QueryRow(`
+	require.NoError(t, pg.QueryRowContext(t.Context(), `
 SELECT doc_agg_hash FROM vector_push_state
  WHERE generation_id = $1 AND session_id = 'A'`, genID,
 	).Scan(&aggHash))
 	assert.Equal(t, "ha2", aggHash, "A's state row updates")
-	require.NoError(t, pg.QueryRow(`
+	require.NoError(t, pg.QueryRowContext(t.Context(), `
 SELECT doc_agg_hash FROM vector_push_state
  WHERE generation_id = $1 AND session_id = 'B'`, genID,
 	).Scan(&aggHash))
@@ -314,7 +319,7 @@ SELECT COUNT(*) FROM vector_push_state
 
 	res, err = sync.Push(ctx, false, nil)
 	require.NoError(t, err, "generation-wide Push")
-	require.NoError(t, pg.QueryRow(`
+	require.NoError(t, pg.QueryRowContext(t.Context(), `
 SELECT doc_agg_hash FROM vector_push_state
  WHERE generation_id = $1 AND session_id = 'B'`, genID,
 	).Scan(&aggHash))
@@ -332,10 +337,9 @@ SELECT COUNT(*) FROM vector_push_state
 // register the new generation and write only the changed session's chunks,
 // leaving search reading an incomplete generation until the interval floor.
 func TestVectorPushGenerationSwitchPromotesScopedPush(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_gen_switch_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -380,7 +384,7 @@ func TestVectorPushGenerationSwitchPromotesScopedPush(t *testing.T) {
 		"promotion reads the whole generation, not the changed subset")
 
 	var gen2 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp2",
 	).Scan(&gen2), "fp2 generation id")
 	assert.NotEqual(t, gen1, gen2, "the new fingerprint got a new generation id")
@@ -396,10 +400,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen2),
 // in-memory fingerprint memo cannot leave the recreated generation populated
 // with only the changed session's chunks.
 func TestVectorPushRecreatedGenerationPromotesScopedPush(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_gen_recreated_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -418,7 +421,7 @@ func TestVectorPushRecreatedGenerationPromotesScopedPush(t *testing.T) {
 	require.NoError(t, err, "baseline Push")
 
 	var gen1 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp1",
 	).Scan(&gen1), "gen1 id")
 
@@ -429,7 +432,7 @@ func TestVectorPushRecreatedGenerationPromotesScopedPush(t *testing.T) {
 		`DELETE FROM vector_generation_machines WHERE generation_id = $1`,
 		`DELETE FROM vector_generations WHERE id = $1`,
 	} {
-		_, err := pg.Exec(q, gen1)
+		_, err := pg.ExecContext(t.Context(), q, gen1)
 		require.NoError(t, err, q)
 	}
 	src.hashScopes = nil
@@ -446,7 +449,7 @@ func TestVectorPushRecreatedGenerationPromotesScopedPush(t *testing.T) {
 		"promotion reads the whole generation, not the changed subset")
 
 	var gen2 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp1",
 	).Scan(&gen2), "recreated generation id")
 	assert.NotEqual(t, gen1, gen2, "the generation row was recreated with a new id")
@@ -462,10 +465,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen2),
 // so the id comparison passes and only the machine push record — wiped in
 // the same reset — reveals the new incarnation.
 func TestVectorPushRecreatedTablesReusedIDPromotesScopedPush(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_tables_recreated_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -484,7 +486,7 @@ func TestVectorPushRecreatedTablesReusedIDPromotesScopedPush(t *testing.T) {
 	require.NoError(t, err, "baseline Push")
 
 	var gen1 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp1",
 	).Scan(&gen1), "gen1 id")
 
@@ -498,7 +500,7 @@ func TestVectorPushRecreatedTablesReusedIDPromotesScopedPush(t *testing.T) {
 		`DROP TABLE IF EXISTS vector_documents`,
 		`DROP TABLE IF EXISTS vector_generations`,
 	} {
-		_, err := pg.Exec(q)
+		_, err := pg.ExecContext(t.Context(), q)
 		require.NoError(t, err, q)
 	}
 	src.hashScopes = nil
@@ -507,7 +509,7 @@ func TestVectorPushRecreatedTablesReusedIDPromotesScopedPush(t *testing.T) {
 	require.NoError(t, err, "scoped push after table recreation")
 
 	var gen2 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp1",
 	).Scan(&gen2), "recreated generation id")
 	require.Equal(t, gen1, gen2,
@@ -527,10 +529,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen2),
 // promotion safety check: if a scoped push is promoted to generation-wide, the
 // source must be re-read with full readiness before any hash scan or PG write.
 func TestVectorPushPromotionRechecksFullReadiness(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_promotion_recheck_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -549,7 +550,7 @@ func TestVectorPushPromotionRechecksFullReadiness(t *testing.T) {
 	require.NoError(t, err, "baseline Push")
 	genID := res.Vectors.GenerationID
 	require.NotZero(t, genID)
-	_, err = pg.Exec(
+	_, err = pg.ExecContext(t.Context(),
 		`DELETE FROM vector_generation_machines WHERE generation_id = $1`, genID,
 	)
 	require.NoError(t, err, "drop machine record")
@@ -582,10 +583,9 @@ func TestVectorPushPromotionRechecksFullReadiness(t *testing.T) {
 // generation is not registered in PostgreSQL must not create that generation
 // before the full export proves ready.
 func TestVectorPushPromotionDefersRegistrationUntilReady(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_promotion_registration_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -631,10 +631,9 @@ func TestVectorPushPromotionDefersRegistrationUntilReady(t *testing.T) {
 // generation before scoped deltas are applied, the push must reopen
 // generation-wide and fill the recreated generation instead of scoping into it.
 func TestVectorPushRecreatedGenerationAfterScopedProbePromotesGenerationWide(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_probe_race_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -653,7 +652,7 @@ func TestVectorPushRecreatedGenerationAfterScopedProbePromotesGenerationWide(t *
 	require.NoError(t, err, "baseline Push")
 
 	var gen1 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp-race",
 	).Scan(&gen1), "gen1 id")
 
@@ -664,7 +663,7 @@ func TestVectorPushRecreatedGenerationAfterScopedProbePromotesGenerationWide(t *
 			`DELETE FROM vector_generation_machines WHERE generation_id = $1`,
 			`DELETE FROM vector_generations WHERE id = $1`,
 		} {
-			_, err := pg.Exec(q, gen1)
+			_, err := pg.ExecContext(t.Context(), q, gen1)
 			require.NoError(t, err, q)
 		}
 		gen2, err := ensureVectorGeneration(
@@ -683,7 +682,7 @@ func TestVectorPushRecreatedGenerationAfterScopedProbePromotesGenerationWide(t *
 		"recreated-generation race must reopen the full export")
 
 	var gen2 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp-race",
 	).Scan(&gen2), "recreated generation id")
 	assert.NotEqual(t, gen1, gen2, "the recreated generation replaced the old id")
@@ -698,10 +697,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen2),
 // scoped generation probe but before success returns, the push must discard
 // the scoped result and repopulate the recreated generation generation-wide.
 func TestVectorPushRecreatedTablesAfterScopedApplyRetriesGenerationWide(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_post_apply_race_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -720,7 +718,7 @@ func TestVectorPushRecreatedTablesAfterScopedApplyRetriesGenerationWide(t *testi
 	require.NoError(t, err, "baseline Push")
 
 	var gen1 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp-post",
 	).Scan(&gen1), "gen1 id")
 
@@ -733,7 +731,7 @@ func TestVectorPushRecreatedTablesAfterScopedApplyRetriesGenerationWide(t *testi
 			`DROP TABLE IF EXISTS vector_documents`,
 			`DROP TABLE IF EXISTS vector_generations`,
 		} {
-			_, err := pg.Exec(q)
+			_, err := pg.ExecContext(t.Context(), q)
 			require.NoError(t, err, q)
 		}
 		unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
@@ -768,10 +766,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen1),
 // write the machine witness, or a later scoped push would trust an incomplete
 // baseline and skip the required promotion back to generation-wide.
 func TestVectorPushDeferredFullPassDoesNotRecordMachineWitness(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_deferred_witness_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -792,7 +789,7 @@ func TestVectorPushDeferredFullPassDoesNotRecordMachineWitness(t *testing.T) {
 	require.NotZero(t, genID)
 	witnessKey, err := sync.vectorGenerationWitnessKey(t.Context())
 	require.NoError(t, err, "vectorGenerationWitnessKey")
-	_, err = pg.Exec(
+	_, err = pg.ExecContext(t.Context(),
 		`DELETE FROM vector_generation_machines WHERE generation_id = $1`, genID,
 	)
 	require.NoError(t, err, "drop machine record")
@@ -841,10 +838,9 @@ SELECT COUNT(*) FROM vector_push_state
 // same machine, one filter's generation-wide witness must not let another
 // filter trust a reused generation id for a scoped push.
 func TestVectorPushFilteredWitnessDoesNotCrossScopesAfterTableRecreation(t *testing.T) {
-	pgURL := testPGURL(t)
-	_, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_filtered_witness_test")
-	ctx := context.Background()
+	t.Parallel()
+	_, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSessionProject(t, localDB, "alpha", "alpha")
 	seedVectorSessionProject(t, localDB, "beta-1", "beta")
@@ -869,7 +865,7 @@ func TestVectorPushFilteredWitnessDoesNotCrossScopesAfterTableRecreation(t *test
 		syncState:          newScopedSyncStateStore(localDB, filterScopeAlpha, false),
 		aliasBackfillState: targetState,
 		machine:            "test-machine",
-		schema:             "agentsview_vector_push_filtered_witness_test",
+		schema:             vectorPushTestSchema,
 		targetFingerprint:  "target-fp",
 		syncStateTarget:    filterScopeAlpha,
 		projects:           []string{"alpha"},
@@ -882,7 +878,7 @@ func TestVectorPushFilteredWitnessDoesNotCrossScopesAfterTableRecreation(t *test
 		syncState:          newScopedSyncStateStore(localDB, filterScopeBeta, false),
 		aliasBackfillState: targetState,
 		machine:            "test-machine",
-		schema:             "agentsview_vector_push_filtered_witness_test",
+		schema:             vectorPushTestSchema,
 		targetFingerprint:  "target-fp",
 		syncStateTarget:    filterScopeBeta,
 		projects:           []string{"beta"},
@@ -902,7 +898,7 @@ func TestVectorPushFilteredWitnessDoesNotCrossScopesAfterTableRecreation(t *test
 		`DROP TABLE IF EXISTS vector_documents`,
 		`DROP TABLE IF EXISTS vector_generations`,
 	} {
-		_, err := pg.Exec(q)
+		_, err := pg.ExecContext(t.Context(), q)
 		require.NoError(t, err, q)
 	}
 
@@ -935,10 +931,9 @@ SELECT COUNT(*) FROM vector_push_state
 // incarnation race: a full reconciliation must verify the generation survived
 // intact before it records the durable witness that later scoped pushes trust.
 func TestVectorPushFullRechecksGenerationBeforeRecordingWitness(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_full_witness_race_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -957,7 +952,7 @@ func TestVectorPushFullRechecksGenerationBeforeRecordingWitness(t *testing.T) {
 	require.NoError(t, err, "baseline Push")
 
 	var gen1 int64
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT id FROM vector_generations WHERE fingerprint = $1`, "fp-full-race",
 	).Scan(&gen1), "gen1 id")
 	witnessKey, err := sync.vectorGenerationWitnessKey(ctx)
@@ -978,7 +973,7 @@ func TestVectorPushFullRechecksGenerationBeforeRecordingWitness(t *testing.T) {
 			`DROP TABLE IF EXISTS vector_documents`,
 			`DROP TABLE IF EXISTS vector_generations`,
 		} {
-			_, err := pg.Exec(q)
+			_, err := pg.ExecContext(t.Context(), q)
 			require.NoError(t, err, q)
 		}
 		unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
@@ -1016,10 +1011,9 @@ SELECT COUNT(*) FROM vector_push_state WHERE generation_id = $1`, gen1),
 }
 
 func TestVectorPushRoundTrip(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_roundtrip_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1082,11 +1076,67 @@ func TestVectorPushRoundTrip(t *testing.T) {
 		 WHERE generation_id = $1 AND machine = $2`, genID, witnessKey))
 }
 
+func TestVectorPushUsesReadCommitted(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+	// Kit requires read committed even when the database defaults to repeatable read.
+	var database string
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
+	_, err := pg.ExecContext(ctx, `ALTER DATABASE `+pgx.Identifier{database}.Sanitize()+` SET default_transaction_isolation = 'repeatable read'`)
+	require.NoError(t, err)
+	sync.pg, err = Open(ctx, testPGURL(t), vectorPushTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, sync.pg.Close()) })
+
+	seedVectorSession(t, localDB, "A")
+	sync.vectorSource = &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-isolation", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"A": "ha"},
+		docs:   map[string][]storage.VectorPushDoc{"A": {vdoc("A", "A#0", 0, "content", "hash", []float32{1, 0, 0, 0})}},
+	}
+	res, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Vectors.ChunksPushed)
+}
+
+func TestVectorPushInvalidStoredVectorReportsRepair(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		vector []float32
+		repair bool
+	}{
+		{"zero", []float32{0, 0, 0, 0}, true},
+		{"rounds to zero", []float32{1e-10, 0, 0, 0}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sync, localDB, _ := newVectorPushTestSync(t)
+			seedVectorSession(t, localDB, "A")
+			sync.vectorSource = &fakeVectorSource{
+				gen:    storage.VectorGenerationInfo{Fingerprint: "fp-invalid", Model: "m", Dimension: 4},
+				hasGen: true,
+				hashes: map[string]string{"A": "ha"},
+				docs: map[string][]storage.VectorPushDoc{
+					"A": {vdoc("A", "A#0", 0, "content", "hash", tc.vector)},
+				},
+			}
+			_, err := sync.Push(t.Context(), false, nil)
+			require.Error(t, err)
+			if tc.repair {
+				assert.ErrorContains(t, err, "agentsview index embeddings build --repair-invalid")
+			} else {
+				assert.NotContains(t, err.Error(), "--repair-invalid")
+			}
+		})
+	}
+}
+
 func TestVectorPushDeltaNoop(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, _ := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_noop_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, _ := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1111,15 +1161,52 @@ func TestVectorPushDeltaNoop(t *testing.T) {
 	assert.Equal(t, 0, res.Vectors.DocsPushed)
 }
 
+func TestVectorPushLazyChunkAttachment(t *testing.T) {
+	t.Parallel()
+	t.Run("missing session after chunk table drop", func(t *testing.T) {
+		sync, localDB, pg := newVectorPushTestSync(t)
+		ctx := t.Context()
+		seedVectorSession(t, localDB, "A")
+		src := &fakeVectorSource{
+			gen:    storage.VectorGenerationInfo{Fingerprint: "race-drop", Model: "model", Dimension: 4},
+			hasGen: true,
+			hashes: map[string]string{"A": "ha"},
+			docs: map[string][]storage.VectorPushDoc{
+				"A": {vdoc("A", "A#0", 0, "a", "a1", []float32{1, 0, 0, 0})},
+			},
+		}
+		sync.vectorSource = src
+		_, err := sync.Push(ctx, false, nil)
+		require.NoError(t, err)
+		id, _, ok, err := LookupVectorGeneration(ctx, pg, "race-drop")
+		require.NoError(t, err)
+		require.True(t, ok)
+		src.hashes["A"] = "changed"
+		src.hashScopes = nil
+		sync.afterVectorGenerationLookup = func() {
+			for _, q := range []string{
+				`DELETE FROM sessions WHERE id = 'A'`,
+				`DROP TABLE ` + vectorChunkTable(id),
+			} {
+				_, err := pg.ExecContext(ctx, q)
+				require.NoError(t, err)
+			}
+		}
+		result, err := sync.pushVectors(ctx, false, []string{"A"}, id, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{"A"}}, src.hashScopes)
+		assert.Zero(t, result.SessionsPushed)
+	})
+}
+
 // TestVectorPushFullRepairsSilentCorruption pins --full's repair contract for
 // the vector phase: a chunk row missing from PG while vector_push_state still
 // reports the session current is invisible to a normal delta push, but a full
 // push bypasses the unchanged-hash skip and restores it.
 func TestVectorPushFullRepairsSilentCorruption(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_full_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 
@@ -1139,7 +1226,7 @@ func TestVectorPushFullRepairsSilentCorruption(t *testing.T) {
 	require.True(t, ok)
 
 	// Silently lose the chunk while push state still says "current".
-	_, err = pg.Exec(`DELETE FROM ` + vectorChunkTable(genID))
+	_, err = pg.ExecContext(t.Context(), `DELETE FROM `+vectorChunkTable(genID))
 	require.NoError(t, err, "corrupting chunk table")
 
 	res, err := sync.pushVectors(ctx, false, nil, 0, nil, nil)
@@ -1156,7 +1243,7 @@ func TestVectorPushFullRepairsSilentCorruption(t *testing.T) {
 		countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genID)),
 		"full push restores the missing chunk")
 
-	_, err = pg.Exec(`DELETE FROM ` + vectorChunkTable(genID))
+	_, err = pg.ExecContext(t.Context(), `DELETE FROM `+vectorChunkTable(genID))
 	require.NoError(t, err)
 	repair, err := sync.PushWithOptions(ctx, storage.PushOptions{
 		FullVectors: true, ScopeVectorsToChangedSessions: true,
@@ -1174,10 +1261,9 @@ func TestVectorPushFullRepairsSilentCorruption(t *testing.T) {
 // session's chunks are restored although its push state reports it current,
 // while other sessions keep the unchanged-hash skip.
 func TestVectorPushRepairsNamedSessions(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_repair_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
 	sync.vectorSource = &fakeVectorSource{
@@ -1194,7 +1280,7 @@ func TestVectorPushRepairsNamedSessions(t *testing.T) {
 	genID, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-repair")
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = pg.Exec(`DELETE FROM ` + vectorChunkTable(genID))
+	_, err = pg.ExecContext(t.Context(), `DELETE FROM `+vectorChunkTable(genID))
 	require.NoError(t, err, "corrupting chunk table")
 
 	res, err := sync.PushWithOptions(ctx, storage.PushOptions{
@@ -1214,10 +1300,9 @@ func TestVectorPushRepairsNamedSessions(t *testing.T) {
 // sessions/messages rows its session-phase push failed to write — and that
 // the untouched delta state sends it on the next successful push.
 func TestVectorPushDeferredOnSessionError(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_deferred_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1251,7 +1336,7 @@ func TestVectorPushDeferredOnSessionError(t *testing.T) {
 	assert.Equal(t, 1, res.SessionsUnchanged, "B is unchanged")
 
 	var content string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "A#0",
 	).Scan(&content))
 	assert.Equal(t, "old", content, "deferred session keeps its prior vectors")
@@ -1261,17 +1346,16 @@ func TestVectorPushDeferredOnSessionError(t *testing.T) {
 	require.NoError(t, err, "healing pushVectors")
 	assert.Equal(t, 0, res.SessionsDeferred)
 	assert.Equal(t, 1, res.SessionsPushed)
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "A#0",
 	).Scan(&content))
 	assert.Equal(t, "new", content)
 }
 
 func TestVectorPushContentChange(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_content_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1301,18 +1385,23 @@ func TestVectorPushContentChange(t *testing.T) {
 	assert.Equal(t, 1, res.Vectors.SessionsUnchanged)
 
 	var content, hash string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content, content_hash FROM vector_documents WHERE doc_key = $1`,
 		"A#0").Scan(&content, &hash), "read updated doc")
 	assert.Equal(t, "c1-updated", content)
 	assert.Equal(t, "h1b", hash)
+	genID, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-cc")
+	require.NoError(t, err)
+	require.True(t, ok)
+	var updatedVector string
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT embedding::text FROM `+vectorChunkTable(genID)+` WHERE doc_key=$1 AND chunk_index=0`, "A#0").Scan(&updatedVector))
+	assert.Equal(t, "[0,1,0,0]", updatedVector)
 }
 
 func TestVectorPushEviction(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_evict_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1355,10 +1444,9 @@ func TestVectorPushEviction(t *testing.T) {
 }
 
 func TestVectorPushNoActiveGeneration(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_nogen_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	sync.vectorSource = &fakeVectorSource{hasGen: false}
@@ -1372,10 +1460,9 @@ func TestVectorPushNoActiveGeneration(t *testing.T) {
 }
 
 func TestVectorPushSharedDocAcrossGenerations(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_sharedgen_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "X")
 	seedVectorSession(t, localDB, "Y")
@@ -1434,10 +1521,9 @@ func TestVectorPushSharedDocAcrossGenerations(t *testing.T) {
 // without a UNIQUE (session_id, ordinal) violation and land on their final
 // ordinals.
 func TestVectorPushOrdinalShift(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_shift_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 
@@ -1486,10 +1572,9 @@ func TestVectorPushOrdinalShift(t *testing.T) {
 // removal deletes a vanished doc's vectors from all generations, and PG must
 // match.
 func TestVectorPushDocRemovedAndShared(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_shrink_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 
@@ -1571,10 +1656,9 @@ func TestVectorPushDocRemovedAndShared(t *testing.T) {
 // names another machine is skipped on push (counted in Conflicts) and left
 // untouched on evict (also counted).
 func TestVectorPushConflictSkipped(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_conflict_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1593,7 +1677,7 @@ func TestVectorPushConflictSkipped(t *testing.T) {
 	require.NoError(t, err, "first Push")
 
 	// Hand A to another machine on the PG side.
-	_, err = pg.Exec(
+	_, err = pg.ExecContext(t.Context(),
 		`UPDATE sessions SET owner_marker = 'other-machine' WHERE id = $1`, "A")
 	require.NoError(t, err, "reassign owner")
 
@@ -1608,7 +1692,7 @@ func TestVectorPushConflictSkipped(t *testing.T) {
 	assert.Equal(t, 1, res.Conflicts)
 	assert.Equal(t, 0, res.SessionsPushed)
 	var content string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "cA0",
 	).Scan(&content))
 	assert.Equal(t, "ca", content, "conflicted doc left untouched")
@@ -1636,10 +1720,9 @@ func TestVectorPushConflictSkipped(t *testing.T) {
 // both the push and evict paths (counted as conflicts), while this pusher's
 // own machine name self-heals — its vectors push and evict normally.
 func TestVectorPushLegacyMachineOwnership(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_legacy_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1659,10 +1742,10 @@ func TestVectorPushLegacyMachineOwnership(t *testing.T) {
 
 	// Rewrite both PG rows as legacy (empty marker): A owned by a foreign
 	// machine, B carrying this pusher's own machine name.
-	_, err = pg.Exec(`UPDATE sessions
+	_, err = pg.ExecContext(t.Context(), `UPDATE sessions
 	   SET owner_marker = '', machine = 'other-machine' WHERE id = $1`, "A")
 	require.NoError(t, err, "make A a foreign legacy row")
-	_, err = pg.Exec(`UPDATE sessions
+	_, err = pg.ExecContext(t.Context(), `UPDATE sessions
 	   SET owner_marker = '', machine = 'test-machine' WHERE id = $1`, "B")
 	require.NoError(t, err, "make B an owned legacy row")
 
@@ -1679,11 +1762,11 @@ func TestVectorPushLegacyMachineOwnership(t *testing.T) {
 	assert.Equal(t, 1, res.Conflicts, "foreign legacy row is a conflict")
 	assert.Equal(t, 1, res.SessionsPushed, "owned legacy row self-heals")
 	var content string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "lA0",
 	).Scan(&content))
 	assert.Equal(t, "ca", content, "foreign legacy doc left untouched")
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "lB0",
 	).Scan(&content))
 	assert.Equal(t, "cb-new", content)
@@ -1701,15 +1784,77 @@ func TestVectorPushLegacyMachineOwnership(t *testing.T) {
 		`SELECT COUNT(*) FROM vector_documents WHERE session_id = $1`, "B"))
 }
 
+// TestVectorPushForeignMachineSessionsNotConflicts pins that vector state
+// owned by another machine, for a session this archive does not hold, is
+// neither evicted nor counted as a conflict. With several machines pushing
+// into one generation, PG state spans all of them, so counting these rows
+// reported every other machine's sessions as ownership conflicts.
+func TestVectorPushForeignMachineSessionsNotConflicts(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+
+	seedVectorSession(t, localDB, "mine")
+	seedVectorSession(t, localDB, "theirs")
+	seedVectorSession(t, localDB, "shared")
+
+	fake := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-fm", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"mine": "hm", "theirs": "ht", "shared": "hs"},
+		docs: map[string][]storage.VectorPushDoc{
+			"mine":   {vdoc("mine", "fM0", 0, "cm", "hcm", []float32{1, 0, 0, 0})},
+			"theirs": {vdoc("theirs", "fT0", 0, "ct", "hct", []float32{0, 1, 0, 0})},
+			"shared": {vdoc("shared", "fS0", 0, "cs", "hcs", []float32{0, 0, 1, 0})},
+		},
+	}
+	sync.vectorSource = fake
+	_, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err, "first Push")
+
+	// Hand "theirs" and "shared" to another machine on the PG side.
+	_, err = pg.ExecContext(t.Context(), `UPDATE sessions SET owner_marker = 'other-machine'
+	   WHERE id IN ('theirs', 'shared')`)
+	require.NoError(t, err, "reassign owners")
+
+	// "theirs" was never this archive's: it is gone from the local sessions
+	// table entirely. "shared" stays in the local archive but has no
+	// embedded docs, so this pusher would evict it if it owned the row.
+	require.NoError(t, localDB.DeleteSession(ctx, "theirs"))
+	delete(fake.hashes, "theirs")
+	delete(fake.docs, "theirs")
+	delete(fake.hashes, "shared")
+	delete(fake.docs, "shared")
+
+	res, err := sync.pushVectors(ctx, false, nil, 0, nil, nil)
+	require.NoError(t, err, "push")
+	assert.Equal(t, 1, res.Conflicts,
+		"only the locally held foreign session is a conflict")
+	assert.Equal(t, 0, res.SessionsEvicted)
+	assert.Equal(t, 1, res.SessionsUnchanged, "own session unchanged")
+
+	genID, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-fm")
+	require.NoError(t, err)
+	require.True(t, ok)
+	for _, id := range []string{"theirs", "shared"} {
+		assert.Equal(t, 1, countRows(t, pg,
+			`SELECT COUNT(*) FROM vector_push_state
+			 WHERE generation_id = $1 AND session_id = $2`, genID, id),
+			id+" push state left in place")
+		assert.Equal(t, 1, countRows(t, pg,
+			`SELECT COUNT(*) FROM vector_documents WHERE session_id = $1`, id),
+			id+" docs left in place")
+	}
+}
+
 // TestVectorPushEvictionUsesStableExportSnapshot pins the new snapshot
 // contract: once BeginExport succeeds, the phase keeps using that export even
 // if a later BeginExport would report the source as unready. The export still
 // sees B as absent, so the eviction proceeds from the stable snapshot.
 func TestVectorPushEvictionUsesStableExportSnapshot(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_unready_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1755,10 +1900,9 @@ func TestVectorPushEvictionUsesStableExportSnapshot(t *testing.T) {
 // a rebuild is in progress, the whole phase skips without applying evictions,
 // and the next healthy push re-derives them from a fresh export.
 func TestVectorPushSkipsWhenSourceUnreadyAtBeginExport(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_begin_unready_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -1810,10 +1954,9 @@ func TestVectorPushSkipsWhenSourceUnreadyAtBeginExport(t *testing.T) {
 // changes. The vectors.db source carries every session regardless of scope, so
 // without the gate the beta doc would be re-pushed under a filtered push.
 func TestVectorPushProjectScope(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_scope_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSessionProject(t, localDB, "alpha", "alpha")
 	seedVectorSessionProject(t, localDB, "beta", "beta")
@@ -1851,10 +1994,10 @@ func TestVectorPushProjectScope(t *testing.T) {
 	assert.Equal(t, 0, res.SessionsEvicted, "beta must not be evicted")
 
 	var alphaContent, betaContent string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "alpha#0",
 	).Scan(&alphaContent))
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "beta#0",
 	).Scan(&betaContent))
 	assert.Equal(t, "a-updated", alphaContent, "in-scope alpha updated")
@@ -1864,7 +2007,7 @@ func TestVectorPushProjectScope(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	var betaHash string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT doc_agg_hash FROM vector_push_state
 		 WHERE generation_id = $1 AND session_id = $2`, genID, "beta",
 	).Scan(&betaHash))
@@ -1879,10 +2022,9 @@ func TestVectorPushProjectScope(t *testing.T) {
 // re-push or evict its vectors. Scoping by the local project must leave them
 // untouched.
 func TestVectorPushLocalProjectMoveOutOfScope(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_localmove_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSessionProject(t, localDB, "mover", "alpha")
 
@@ -1917,7 +2059,7 @@ func TestVectorPushLocalProjectMoveOutOfScope(t *testing.T) {
 	}
 
 	var pgProject string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT project FROM sessions WHERE id = $1`, "mover",
 	).Scan(&pgProject))
 	require.Equal(t, "alpha", pgProject, "PG project is still stale alpha")
@@ -1931,7 +2073,7 @@ func TestVectorPushLocalProjectMoveOutOfScope(t *testing.T) {
 	assert.Equal(t, 0, res.Conflicts, "moved-out session is not a conflict")
 
 	var content string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT content FROM vector_documents WHERE doc_key = $1`, "mover#0",
 	).Scan(&content))
 	assert.Equal(t, "orig", content, "out-of-scope vector left untouched")
@@ -1940,7 +2082,7 @@ func TestVectorPushLocalProjectMoveOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	var stateHash string
-	require.NoError(t, pg.QueryRow(
+	require.NoError(t, pg.QueryRowContext(t.Context(),
 		`SELECT doc_agg_hash FROM vector_push_state
 		 WHERE generation_id = $1 AND session_id = $2`, genID, "mover",
 	).Scan(&stateHash))
@@ -1952,10 +2094,9 @@ func TestVectorPushLocalProjectMoveOutOfScope(t *testing.T) {
 // (content + chunk decode) must run only after the in-tx existence probe
 // passes, so a session that always skips never re-exports docs each push.
 func TestVectorPushSkipsDocExportForMissingSession(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, _ := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_skipexport_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, _ := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	// "A" is a real session (pushed to PG). "ghost" is local-only: it never gets
 	// a PG sessions row, so the vector push must skip it.
@@ -1987,10 +2128,9 @@ func TestVectorPushSkipsDocExportForMissingSession(t *testing.T) {
 // TestVectorPushOrphanStateEvicted pins finding-3 rule d: a vector_push_state
 // row whose sessions row has vanished is evicted regardless of owner marker.
 func TestVectorPushOrphanStateEvicted(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_orphan_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -2013,7 +2153,7 @@ func TestVectorPushOrphanStateEvicted(t *testing.T) {
 
 	// Session A's row disappears (e.g. deleted) but its vector state lingers,
 	// and A leaves local so it is an eviction candidate.
-	_, err = pg.Exec(`DELETE FROM sessions WHERE id = $1`, "A")
+	_, err = pg.ExecContext(t.Context(), `DELETE FROM sessions WHERE id = $1`, "A")
 	require.NoError(t, err, "delete session row")
 	delete(fake.hashes, "A")
 	delete(fake.docs, "A")
@@ -2041,10 +2181,9 @@ func TestVectorPushOrphanStateEvicted(t *testing.T) {
 // the partial view and record the stale scan hash as current, which a
 // same-fingerprint rebuild (same content, same hash) would never repair.
 func TestVectorPushDefersSessionWhenExportDiverges(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_push_diverge_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 
@@ -2106,10 +2245,9 @@ func TestVectorPushDefersSessionWhenExportDiverges(t *testing.T) {
 // owner's chunks and push state survive — while a session whose row vanished
 // is still evicted.
 func TestVectorEvictionRechecksOwnershipInTx(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_evict_recheck_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 	seedVectorSession(t, localDB, "B")
@@ -2177,10 +2315,9 @@ func TestVectorEvictionRechecksOwnershipInTx(t *testing.T) {
 // state running ahead of the sessions/messages rows its session-phase push
 // failed to write. It must defer instead, and evict on the next clean push.
 func TestVectorPushEvictionDefersFailedSession(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_evict_failed_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSession(t, localDB, "A")
 
@@ -2231,10 +2368,9 @@ func TestVectorPushEvictionDefersFailedSession(t *testing.T) {
 // candidates genuinely absent from the local sessions table fall back to PG
 // project scoping.
 func TestVectorPushFilteredEvictionScopesByLocalProject(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, localDB, pg := newVectorPushTestSync(
-		t, pgURL, "agentsview_vector_evict_scope_test")
-	ctx := context.Background()
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
 
 	seedVectorSessionProject(t, localDB, "moved", "alpha")
 	seedVectorSessionProject(t, localDB, "gone-out", "beta")
@@ -2299,17 +2435,18 @@ func TestVectorPushFilteredEvictionScopesByLocalProject(t *testing.T) {
 // 42501. That must skip the vector phase with a reason — matching a database
 // without pgvector — not fail a push whose session phase succeeded.
 func TestVectorPushSkipsOnInsufficientPrivilege(t *testing.T) {
+	t.Parallel()
 	pgURL := testPGURL(t)
 	const schema = "agentsview_vector_privilege_test"
 	const role = "agentsview_vector_restricted"
 	const rolePassword = "agentsview_vector_restricted_pw"
 
-	admin, err := Open(pgURL, schema, true)
+	admin, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open admin")
 	t.Cleanup(func() { _ = admin.Close() })
 
-	ctx := context.Background()
-	_, err = admin.Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`)
+	ctx := t.Context()
+	_, err = admin.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
 	require.NoError(t, err, "drop schema")
 	require.NoError(t, EnsureSchema(ctx, admin, schema))
 	unavailable, err := ensureVectorBaseSchemaPG(ctx, admin)
@@ -2325,33 +2462,33 @@ func TestVectorPushSkipsOnInsufficientPrivilege(t *testing.T) {
 		"vector_push_state", "vector_documents",
 		"vector_generation_machines", "vector_generations",
 	} {
-		_, err = admin.Exec(`DROP TABLE IF EXISTS ` + tbl + ` CASCADE`)
+		_, err = admin.ExecContext(t.Context(), `DROP TABLE IF EXISTS `+tbl+` CASCADE`)
 		require.NoError(t, err, tbl)
 	}
 
-	_, _ = admin.Exec(`DROP OWNED BY ` + role) // clear grants from prior runs
-	_, _ = admin.Exec(`DROP ROLE IF EXISTS ` + role)
-	_, err = admin.Exec(
-		`CREATE ROLE ` + role + ` LOGIN PASSWORD '` + rolePassword + `'`)
+	_, _ = admin.ExecContext(t.Context(), `DROP OWNED BY `+role) // clear grants from prior runs
+	_, _ = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS `+role)
+	_, err = admin.ExecContext(t.Context(),
+		`CREATE ROLE `+role+` LOGIN PASSWORD '`+rolePassword+`'`)
 	require.NoError(t, err, "create restricted role")
 	t.Cleanup(func() {
-		_, _ = admin.Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`)
-		_, _ = admin.Exec(`DROP OWNED BY ` + role)
-		_, _ = admin.Exec(`DROP ROLE IF EXISTS ` + role)
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP OWNED BY `+role)
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP ROLE IF EXISTS `+role)
 	})
 	for _, grant := range []string{
 		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
 		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ` +
 			schema + ` TO ` + role,
 	} {
-		_, err = admin.Exec(grant)
+		_, err = admin.ExecContext(t.Context(), grant)
 		require.NoError(t, err, grant)
 	}
 
 	restrictedURL, err := url.Parse(pgURL)
 	require.NoError(t, err)
 	restrictedURL.User = url.UserPassword(role, rolePassword)
-	restricted, err := Open(restrictedURL.String(), schema, true)
+	restricted, err := Open(t.Context(), restrictedURL.String(), schema, true)
 	require.NoError(t, err, "Open restricted")
 	t.Cleanup(func() { _ = restricted.Close() })
 
@@ -2381,8 +2518,8 @@ func TestVectorPushSkipsOnInsufficientPrivilege(t *testing.T) {
 }
 
 func TestUsageOnlyPushClearsVectors(t *testing.T) {
-	pgURL := testPGURL(t)
-	sync, local, pg := newVectorPushTestSync(t, pgURL, "agentsview_usage_vector_test")
+	t.Parallel()
+	sync, local, pg := newVectorPushTestSync(t)
 	seedVectorSession(t, local, "usage-session")
 	src := &fakeVectorSource{
 		gen: storage.VectorGenerationInfo{Fingerprint: "usage-gen", Model: "model-a", Dimension: 4}, hasGen: true,
@@ -2393,10 +2530,10 @@ func TestUsageOnlyPushClearsVectors(t *testing.T) {
 	_, err := sync.Push(t.Context(), true, nil)
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_documents`).Scan(&count))
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_documents`).Scan(&count))
 	require.Equal(t, 1, count)
 	// A different archive's indexed document must survive this policy change.
-	_, err = pg.Exec(`INSERT INTO vector_documents (doc_key, session_id, ordinal, ordinal_end, content, content_hash) VALUES ('other#0', 'other-session', 0, 0, 'other archive text', 'other-hash')`)
+	_, err = pg.ExecContext(t.Context(), `INSERT INTO vector_documents (doc_key, session_id, ordinal, ordinal_end, content, content_hash) VALUES ('other#0', 'other-session', 0, 0, 'other archive text', 'other-hash')`)
 	require.NoError(t, err)
 	local.SetArchiveContent(config.ArchiveContentUsage)
 	seedVectorSession(t, local, "usage-session")
@@ -2405,19 +2542,20 @@ func TestUsageOnlyPushClearsVectors(t *testing.T) {
 		result, err := sync.Push(t.Context(), full, nil)
 		require.NoError(t, err)
 		assert.True(t, result.Vectors.Skipped)
-		require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_documents WHERE session_id = 'usage-session'`).Scan(&count))
+		require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_documents WHERE session_id = 'usage-session'`).Scan(&count))
 		assert.Zero(t, count)
-		require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_documents WHERE session_id = 'other-session'`).Scan(&count))
+		require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_documents WHERE session_id = 'other-session'`).Scan(&count))
 		assert.Equal(t, 1, count)
-		require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_push_state`).Scan(&count))
+		require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_push_state`).Scan(&count))
 		assert.Zero(t, count)
 	}
 }
 
 func TestUsageOnlyPushEvictsDeletedSessionVectors(t *testing.T) {
+	t.Parallel()
 	for _, full := range []bool{false, true} {
 		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
-			sync, local, pg := newVectorPushTestSync(t, testPGURL(t), "agentsview_usage_deleted_vector_test")
+			sync, local, pg := newVectorPushTestSync(t)
 			src := &fakeVectorSource{
 				gen: storage.VectorGenerationInfo{Fingerprint: "generation-a", Model: "model-a", Dimension: 4}, hasGen: true,
 				hashes: map[string]string{}, docs: map[string][]storage.VectorPushDoc{},
@@ -2437,7 +2575,7 @@ func TestUsageOnlyPushEvictsDeletedSessionVectors(t *testing.T) {
 				generations = append(generations, result.Vectors.GenerationID)
 			}
 			// Another archive owns this session now, even though its machine matches.
-			_, err := pg.Exec(`UPDATE sessions SET owner_marker = 'another-archive' WHERE id = 'other-owner'`)
+			_, err := pg.ExecContext(t.Context(), `UPDATE sessions SET owner_marker = 'another-archive' WHERE id = 'other-owner'`)
 			require.NoError(t, err)
 			for _, id := range []string{"removed", "other-owner"} {
 				require.NoError(t, local.DeleteSession(t.Context(), id))
@@ -2462,14 +2600,131 @@ func TestUsageOnlyPushEvictsDeletedSessionVectors(t *testing.T) {
 				{"removed", 0, 0}, {"other-owner", 1, 2},
 			} {
 				var count int
-				require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_documents WHERE session_id = $1`, tc.id).Scan(&count))
+				require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_documents WHERE session_id = $1`, tc.id).Scan(&count))
 				assert.Equal(t, tc.docs, count, tc.id)
-				require.NoError(t, pg.QueryRow(`SELECT count(*) FROM vector_push_state WHERE session_id = $1`, tc.id).Scan(&count))
+				require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM vector_push_state WHERE session_id = $1`, tc.id).Scan(&count))
 				assert.Equal(t, tc.states, count, tc.id)
 				for _, generation := range generations {
-					require.NoError(t, pg.QueryRow(`SELECT count(*) FROM `+vectorChunkTable(generation)+` WHERE doc_key = $1`, tc.id+"#0").Scan(&count))
+					require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM `+vectorChunkTable(generation)+` WHERE doc_key = $1`, tc.id+"#0").Scan(&count))
 					assert.Equal(t, tc.docs, count, "generation %d, session %s", generation, tc.id)
 				}
+			}
+		})
+	}
+}
+
+func TestVectorPushOtherGenerationInvalidation(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		docs       []storage.VectorPushDoc
+		mutate     func(*fakeVectorSource)
+		staleScope bool
+		wantChunks map[string]int
+		wantState  int
+		recover    bool
+		ordinal    bool
+	}{
+		{
+			name: "changed content and recovery",
+			docs: []storage.VectorPushDoc{
+				vdoc("X", "X#0", 0, "old text", "old", []float32{1, 0, 0, 0}),
+				vdoc("X", "X#1", 1, "unchanged", "same", []float32{0, 1, 0, 0}),
+			},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"][0] = vdoc("X", "X#0", 0, "new text", "new", []float32{1, 0, 0, 0})
+			},
+			wantChunks: map[string]int{"X#0": 0, "X#1": 1}, wantState: 0, recover: true,
+		},
+		{
+			name: "generation created after scope was captured",
+			docs: []storage.VectorPushDoc{
+				vdoc("X", "X#0", 0, "old", "old", []float32{1, 0, 0, 0}),
+				vdoc("X", "X#1", 1, "removed", "removed", []float32{0, 1, 0, 0}),
+			},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"] = []storage.VectorPushDoc{vdoc("X", "X#0", 0, "new", "new", []float32{1, 0, 0, 0})}
+			},
+			staleScope: true, wantChunks: map[string]int{"X#0": 0, "X#1": 0}, wantState: 0,
+		},
+		{
+			name: "append preserves existing vectors but clears state",
+			docs: []storage.VectorPushDoc{vdoc("X", "X#0", 0, "first", "first", []float32{1, 0, 0, 0})},
+			mutate: func(fake *fakeVectorSource) {
+				fake.docs["X"] = append(fake.docs["X"], vdoc("X", "X#1", 1, "second", "second", []float32{0, 1, 0, 0}))
+			},
+			wantChunks: map[string]int{"X#0": 1}, wantState: 0,
+		},
+		{
+			name:       "ordinal change preserves existing vectors and state",
+			docs:       []storage.VectorPushDoc{vdoc("X", "X#0", 0, "same text", "same", []float32{1, 0, 0, 0})},
+			mutate:     func(fake *fakeVectorSource) { fake.docs["X"][0].Ordinal = 2 },
+			wantChunks: map[string]int{"X#0": 1}, wantState: 1, ordinal: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sync, localDB, pg := newVectorPushTestSync(t)
+			ctx := t.Context()
+			seedVectorSession(t, localDB, "X")
+			fake := &fakeVectorSource{
+				gen: storage.VectorGenerationInfo{Fingerprint: "fp-a", Model: "m", Dimension: 4}, hasGen: true,
+				hashes: map[string]string{"X": "old"}, docs: map[string][]storage.VectorPushDoc{"X": tt.docs},
+			}
+			sync.vectorSource = fake
+			_, err := sync.Push(ctx, false, nil)
+			require.NoError(t, err)
+			genA, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-a")
+			require.NoError(t, err)
+			require.True(t, ok)
+
+			var scope vectorPushScope
+			if tt.staleScope {
+				owner, err := sync.vectorOwnerIdentity(ctx)
+				require.NoError(t, err)
+				// This hand-built stale list traps a regression that reuses the scope's generation list.
+				scope = vectorPushScope{gen: vectorGeneration{id: genA}, genIDs: []int64{genA}, owner: owner}
+			}
+			fake.gen.Fingerprint = "fp-b"
+			if tt.staleScope {
+				_, err = sync.Push(ctx, false, nil)
+				require.NoError(t, err)
+			}
+			fake.hashes["X"] = "new"
+			tt.mutate(fake)
+			if tt.staleScope {
+				_, err = sync.pushVectorSession(ctx, &scope, &fakeVectorExport{source: fake}, "X", "new")
+			} else {
+				_, err = sync.Push(ctx, false, nil)
+			}
+			require.NoError(t, err)
+			genB, _, ok, err := LookupVectorGeneration(ctx, pg, "fp-b")
+			require.NoError(t, err)
+			require.True(t, ok)
+			otherGen := genA
+			if tt.staleScope {
+				otherGen = genB
+			}
+			if tt.ordinal {
+				// Confirm the metadata change was applied before checking the other generation.
+				require.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM vector_documents WHERE doc_key='X#0' AND ordinal=2`))
+			}
+			for key, want := range tt.wantChunks {
+				assert.Equal(t, want, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(otherGen)+` WHERE doc_key=$1`, key), key)
+			}
+			assert.Equal(t, tt.wantState, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, otherGen, "X"))
+			if tt.recover {
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genB)+` WHERE doc_key=$1`, "X#0"))
+				searcher := NewVectorSearcher(pg, genA, 4, searchMaxInputChars, fixedEncoder([]float32{1, 0, 0, 0}))
+				hits, err := dbtest.SemanticSearch(ctx, searcher, "query", 10)
+				require.NoError(t, err)
+				require.Len(t, hits, 1)
+				assert.Equal(t, "unchanged", hits[0].Snippet)
+				fake.gen.Fingerprint = "fp-a"
+				_, err = sync.Push(ctx, false, nil)
+				require.NoError(t, err)
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM `+vectorChunkTable(genA)+` WHERE doc_key=$1`, "X#0"))
+				assert.Equal(t, 1, countRows(t, pg, `SELECT count(*) FROM vector_push_state WHERE generation_id=$1 AND session_id=$2`, genA, "X"))
 			}
 		})
 	}

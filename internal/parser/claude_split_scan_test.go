@@ -16,14 +16,8 @@ func TestClaudeSplitRunStart(t *testing.T) {
 	attach := line(`{"type":"attachment","uuid":"at1","content":"queued"}`)
 	other := line(`{"type":"assistant","uuid":"o1","message":{"id":"m2","content":[{"type":"text","text":"other"}]}}`)
 	broken := line(`{"type":"assistant","uuid":"a1"`)
-
-	var long strings.Builder
-	long.WriteString(user)
-	for range 4096 {
-		long.WriteString(line(`{"type":"assistant","uuid":"a` + strings.Repeat("x", 8) +
-			`","message":{"id":"m","content":[{"type":"text","text":"` +
-			strings.Repeat("y", 40) + `"}]}}`))
-	}
+	largeRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", 2*claudeSplitScanChunk) + `"}]}}`)
+	oversizedRun := line(`{"type":"assistant","uuid":"a1","message":{"id":"m","content":[{"type":"text","text":"` + strings.Repeat("x", ClaudeSplitScanWindow) + `"}]}}`)
 
 	tests := []struct {
 		name        string
@@ -72,11 +66,17 @@ func TestClaudeSplitRunStart(t *testing.T) {
 			wantVerdict: ClaudeSplitUnknown,
 		},
 		{
-			name:        "run spans a read chunk",
-			stored:      []string{long.String()},
+			name:        "record spans chunks within the window",
+			stored:      []string{user, largeRun},
 			appended:    []string{run2},
 			wantVerdict: ClaudeSplitFound,
 			wantStart:   int64(len(user)),
+		},
+		{
+			name:        "record exceeds the scan window",
+			stored:      []string{user, oversizedRun},
+			appended:    []string{run2},
+			wantVerdict: ClaudeSplitUnknown,
 		},
 	}
 	for _, tt := range tests {

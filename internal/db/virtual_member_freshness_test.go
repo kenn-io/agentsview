@@ -1,6 +1,8 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,10 +36,11 @@ func TestListVirtualContainerMemberFreshnessPagePagesCompleteFolds(
 ) {
 	d := testDB(t)
 	const container = "/data/opencode.db"
-	// Member "a" is stored twice: the newer row carries the hash the fold
-	// must surface and the lower data version the fold must keep.
+	// Member "a" has three rows. The first newest row supplies the hash,
+	// and the lower data version survives the fold.
 	seedVirtualMemberRow(t, d, "a-old", container+"#a", 100, 5, "old-hash")
-	seedVirtualMemberRow(t, d, "a-new", container+"#a", 200, 2, "new-hash")
+	seedVirtualMemberRow(t, d, "a-new", container+"#a", 200, 5, "new-hash")
+	seedVirtualMemberRow(t, d, "a-tie", container+"#a", 200, 2, "tie-hash")
 	seedVirtualMemberRow(t, d, "b", container+"#b", 150, 5, "")
 	seedVirtualMemberRow(t, d, "c", container+"#c", 300, 5, "")
 	seedVirtualMemberRow(t, d, "outside", "/data/other.db#x", 400, 5, "")
@@ -60,7 +63,7 @@ func TestListVirtualContainerMemberFreshnessPagePagesCompleteFolds(
 	assert.Equal(t, "opencode", page[0].Agent)
 	assert.Equal(t, "proj", page[0].Project)
 	assert.Equal(t, "new-hash", page[0].Hash,
-		"the hash rides the newest-mtime row")
+		"the first rowid wins when newest mtimes tie")
 	assert.Equal(t, 2, page[0].DataVersion,
 		"the minimum stored data version survives the fold")
 
@@ -89,6 +92,99 @@ func TestListVirtualContainerMemberFreshnessPagePagesCompleteFolds(
 		"one call over a large limit folds the whole membership")
 	assert.Equal(t, container+"#a", page[0].Path)
 	assert.Equal(t, container+"#c", page[1].Path)
+}
+
+func TestVirtualContainerMemberFreshnessStreamingPlan(t *testing.T) {
+	d := testDB(t)
+	for _, op := range []string{">=", ">"} {
+		t.Run(op, func(t *testing.T) {
+			plan := queryPlanOf(t, d, fmt.Sprintf(virtualContainerMemberFreshnessQuery, op), "/data/opencode.db#", "/data/opencode.db")
+			assert.NotContains(t, plan, "TEMP B-TREE", "pages must stream without sorting the container")
+		})
+	}
+}
+
+func TestVirtualContainerMemberFreshnessPagingUsesIndexSeek(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	const container = "/data/opencode.db"
+	const members = 65
+	_, err := d.getWriter().Exec(t.Context(), `
+		WITH RECURSIVE members(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
+		)
+		INSERT INTO sessions (id, project, agent, file_path, file_mtime, data_version, file_hash)
+		SELECT printf('member-%05d', n), 'proj', 'opencode',
+			? || printf('#%05d', n), 100, 5, 'hash' FROM members`, members, container)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), "ANALYZE")
+	require.NoError(t, err)
+
+	for _, op := range []string{">=", ">"} {
+		plan := strings.Join(explainQueryPlan(t, d,
+			fmt.Sprintf(virtualContainerMemberFreshnessQuery, op),
+			container+"#00016", container,
+		), "\n")
+		assert.Contains(t, plan, "SEARCH sessions USING", "op=%s plan=%s", op, plan)
+		assert.NotContains(t, plan, "SCAN sessions", "op=%s plan=%s", op, plan)
+		assert.NotContains(t, plan, "TEMP B-TREE", "op=%s plan=%s", op, plan)
+	}
+
+	after, total, pages := "", 0, 0
+	for {
+		page, done, err := d.ListVirtualContainerMemberFreshnessPage(t.Context(), container, "opencode:", after, 16)
+		require.NoError(t, err)
+		require.NotEmpty(t, page)
+		pages++
+		total += len(page)
+		if done {
+			break
+		}
+		after = page[len(page)-1].Path
+	}
+	assert.Equal(t, members, total)
+	assert.Equal(t, 5, pages)
+}
+
+func BenchmarkVirtualContainerMemberFreshnessPaging(b *testing.B) {
+	d := testDB(b)
+	const container = "/data/opencode.db"
+	const members = 50000
+	_, err := d.getWriter().Exec(b.Context(), `
+		WITH RECURSIVE members(n) AS (
+			SELECT 1 UNION ALL SELECT n + 1 FROM members WHERE n < ?
+		)
+		INSERT INTO sessions (id, project, agent, file_path, file_mtime, data_version, file_hash)
+		SELECT printf('member-%05d', n), 'proj', 'opencode',
+			? || printf('#%05d', n), 100, 5, 'hash' FROM members`, members, container)
+	require.NoError(b, err)
+
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"paged_256", 256},
+		{"unpaged", members + 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				after, total := "", 0
+				for {
+					page, done, err := d.ListVirtualContainerMemberFreshnessPage(b.Context(), container, "opencode:", after, tc.limit)
+					require.NoError(b, err)
+					total += len(page)
+					if done {
+						break
+					}
+					require.NotEmpty(b, page)
+					after = page[len(page)-1].Path
+				}
+				require.Equal(b, members, total)
+			}
+		})
+	}
 }
 
 // TestListVirtualContainerMemberFreshnessPageMarksTrashedAndExcluded pins the

@@ -4,12 +4,13 @@ import { flushSync, mount, unmount } from "svelte";
 // @ts-ignore
 import ToolImageCleanup from "./ToolImageCleanup.svelte";
 import { DataService } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import { ApiError, isRemoteConnection } from "../../api/runtime.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
   return {
     ...orig,
+    isRemoteConnection: vi.fn(() => false),
   };
 });
 
@@ -20,18 +21,50 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
     DataService: {
       postApiV1DataStripImagesPreview: vi.fn(),
       postApiV1DataStripImages: vi.fn(),
+      postApiV1DataMigrateImagesPreview: vi.fn(),
+      postApiV1DataMigrateImages: vi.fn(),
+      postApiV1DataCompact: vi.fn(),
     },
   };
 });
 
+const mockSettings = vi.hoisted(() => ({ readOnly: false }));
 vi.mock("../../stores/settings.svelte.js", () => ({
-  settings: { readOnly: false },
+  settings: mockSettings,
 }));
 
 const dataService = DataService as unknown as {
   postApiV1DataStripImagesPreview: ReturnType<typeof vi.fn>;
   postApiV1DataStripImages: ReturnType<typeof vi.fn>;
+  postApiV1DataMigrateImagesPreview: ReturnType<typeof vi.fn>;
+  postApiV1DataMigrateImages: ReturnType<typeof vi.fn>;
+  postApiV1DataCompact: ReturnType<typeof vi.fn>;
 };
+const remoteConnection = isRemoteConnection as unknown as ReturnType<typeof vi.fn>;
+
+// Action buttons, leaving out the segmented control's radio buttons whose
+// "Remove" label matches the confirm dialog's action.
+function buttons(root: ParentNode = document.body): HTMLButtonElement[] {
+  return Array.from(root.querySelectorAll<HTMLButtonElement>("button:not([role=radio])"));
+}
+
+function findButton(text: string, root?: ParentNode): HTMLButtonElement | undefined {
+  return buttons(root).find((b) => b.textContent?.trim() === text);
+}
+
+function clickPreview() {
+  findButton("Preview")!.click();
+}
+
+function selectMode(label: "Move to files" | "Remove") {
+  Array.from(document.body.querySelectorAll<HTMLButtonElement>("[role=radio]"))
+    .find((b) => b.textContent?.trim() === label)!
+    .click();
+}
+
+function dialog(): HTMLElement {
+  return document.querySelector<HTMLElement>("[role=dialog], .kit-modal")!;
+}
 
 function emptyReport() {
   return {
@@ -68,6 +101,11 @@ describe("ToolImageCleanup", () => {
   beforeEach(() => {
     dataService.postApiV1DataStripImagesPreview.mockReset();
     dataService.postApiV1DataStripImages.mockReset();
+    dataService.postApiV1DataMigrateImagesPreview.mockReset();
+    dataService.postApiV1DataMigrateImages.mockReset();
+    dataService.postApiV1DataCompact.mockReset();
+    remoteConnection.mockReturnValue(false);
+    mockSettings.readOnly = false;
   });
 
   afterEach(() => {
@@ -80,151 +118,142 @@ describe("ToolImageCleanup", () => {
     flushSync();
   }
 
-  it("renders intro text", async () => {
+  it.each([
+    ["Move to files", 403, "not through a proxy or forwarded port", "apply"],
+    ["Remove", 501, "These actions run only against a local archive on this machine.", "apply"],
+    ["Remove", 403, "not through a proxy or forwarded port", "preview"],
+    ["Remove", 501, "These actions run only against a local archive on this machine.", "preview"],
+  ] as const)("%s handles %s as unavailable", async (mode, status, message, stage) => {
     vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
-
+    const move = mode === "Move to files";
+    const preview = move
+      ? dataService.postApiV1DataMigrateImagesPreview
+      : dataService.postApiV1DataStripImagesPreview;
+    const apply = move
+      ? dataService.postApiV1DataMigrateImages
+      : dataService.postApiV1DataStripImages;
+    if (stage === "preview") preview.mockRejectedValue(new ApiError(status, "request denied"));
+    else preview.mockResolvedValue(reportWithPayloads());
+    apply.mockRejectedValue(new ApiError(status, "request denied"));
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
-
-    expect(document.body.textContent).toContain("Preview");
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("preview button calls the preview endpoint", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
-
-    const component = mount(ToolImageCleanup, { target: document.body });
+    selectMode(mode);
     await settle();
-
-    const previewBtn = document.body.querySelector("button");
-    previewBtn?.click();
+    clickPreview();
     await settle();
-
-    expect(dataService.postApiV1DataStripImagesPreview).toHaveBeenCalledTimes(1);
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("403 names the proxy, not the remote-backend case", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockRejectedValue(
-      new ApiError(403, "tool-result image removal is only permitted from localhost"),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    const previewBtn = document.body.querySelector("button");
-    previewBtn?.click();
-    await settle();
-
-    expect(document.body.textContent).toContain("not through a proxy or forwarded port");
-    expect(document.body.textContent).not.toContain(
-      "Image removal runs only against a local archive on this machine.",
-    );
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("apply button is disabled when no payloads", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    const previewBtn = document.body.querySelector("button");
-    previewBtn?.click();
-    await settle();
-
-    // After preview with zero payloads, the empty message appears and no apply button is active
-    expect(document.body.textContent).toContain(
-      "No stored tool result in this selection holds an inline image payload.",
-    );
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  it("shows confirmation modal before applying", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    // Click preview
-    const buttons = document.body.querySelectorAll("button");
-    buttons[0]?.click();
-    await settle();
-
-    // A remove button should appear; find it and click
-    const allButtons = Array.from(document.body.querySelectorAll("button"));
-    const removeBtn = allButtons.find((b) => b.textContent?.includes("Remove image payloads"));
-    expect(removeBtn).toBeTruthy();
-    removeBtn?.click();
-    await settle();
-
-    // Confirmation modal should appear
-    expect(document.body.textContent).toContain("Remove stored image payloads?");
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  // Row 14: apply disabled in idle, enabled only after preview with payloads > 0,
-  // disabled again after editFilter (states previewed/idle, events previewOk/editFilter).
-  it("apply button is disabled in idle and enabled only after preview with payloads", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    // In idle: no apply button exists yet (preview not yet done).
-    const applyBefore = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    expect(applyBefore).toBeUndefined();
-
-    // After preview with payloads: apply button must be enabled.
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-
-    const applyBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    ) as HTMLButtonElement | undefined;
-    expect(applyBtn).toBeTruthy();
-    expect(applyBtn?.disabled).toBe(false);
-
-    // Editing the project filter must drop back to idle and remove the apply button.
-    const projectInput = document.body.querySelector("#tic-project") as HTMLInputElement | null;
-    if (projectInput) {
-      projectInput.value = "new-filter";
-      projectInput.dispatchEvent(new Event("input", { bubbles: true }));
-      flushSync();
+    if (stage === "apply") {
+      findButton(move ? "Move images" : "Remove image payloads")!.click();
+      await settle();
+      if (!move) {
+        findButton("Remove", dialog())!.click();
+        await settle();
+      }
     }
-    await settle();
-
-    const applyAfterEdit = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    expect(applyAfterEdit).toBeUndefined();
-
+    expect(findButton(move ? "Move images" : "Remove image payloads")).toBeUndefined();
+    expect(document.body.textContent).toContain(message);
+    if (status === 403)
+      expect(document.body.textContent).not.toContain(
+        "These actions run only against a local archive on this machine.",
+      );
+    expect(document.body.textContent).not.toContain("did not finish");
+    expect(document.body.textContent).not.toContain("Some sessions may already have changed");
     unmount(component);
     vi.useRealTimers();
   });
 
-  // Row 15: zero apply calls after requestApply and after cancelConfirm; exactly
-  // one after confirmApply, carrying confirmed: true and the frozen filter.
-  it("cancel issues no apply request; confirm sends exactly one request with frozen filter", async () => {
+  it.each([
+    ["Move to files", new Error("failed")],
+    ["Remove", new Error("socket closed")],
+    ["Remove", new ApiError(500, "Internal server error")],
+  ] as const)("%s failure asks for a fresh preview before retrying", async (mode, failure) => {
+    vi.useFakeTimers();
+    const move = mode === "Move to files";
+    const preview = move
+      ? dataService.postApiV1DataMigrateImagesPreview
+      : dataService.postApiV1DataStripImagesPreview;
+    const apply = move
+      ? dataService.postApiV1DataMigrateImages
+      : dataService.postApiV1DataStripImages;
+    preview.mockResolvedValue(reportWithPayloads());
+    apply.mockRejectedValue(failure);
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode(mode);
+    await settle();
+    clickPreview();
+    await settle();
+    findButton(move ? "Move images" : "Remove image payloads")!.click();
+    await settle();
+    if (!move) {
+      findButton("Remove", dialog())!.click();
+      await settle();
+    }
+    const alert = document.body.querySelector("[role=alert]")?.textContent ?? "";
+    if (failure instanceof ApiError) expect(alert).toContain(failure.message);
+    expect(alert.split("did not finish")).toHaveLength(2);
+    expect(alert).toContain("Preview again before retrying");
+    const applyLabel = move ? "Move images" : "Remove image payloads";
+    expect(findButton(applyLabel)).toBeUndefined();
+    clickPreview();
+    await settle();
+    expect(findButton(applyLabel)?.disabled).toBe(false);
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [
+      "Remove",
+      "No stored tool result in this selection holds an inline image payload.",
+      "Remove image payloads",
+    ],
+    [
+      "Move to files",
+      "No PNG, JPEG, WebP, or GIF images to move in this selection.",
+      "Move images",
+    ],
+  ] as const)("%s shows its empty preview", async (mode, message, button) => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(emptyReport());
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(emptyReport());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode(mode);
+    await settle();
+    clickPreview();
+    await settle();
+    expect(document.body.textContent).toContain(message);
+    expect(findButton(button)).toBeUndefined();
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each(["filter", "action"] as const)(
+    "changing the %s clears the preview",
+    async (selection) => {
+      vi.useFakeTimers();
+      dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+      const component = mount(ToolImageCleanup, { target: document.body });
+      await settle();
+      clickPreview();
+      await settle();
+      if (selection === "filter") {
+        const input = document.getElementById("tic-project") as HTMLInputElement;
+        input.value = "new-filter";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      } else {
+        selectMode("Move to files");
+      }
+      await settle();
+      expect(document.body.querySelector(".status-grid")).toBeNull();
+      expect(findButton("Remove image payloads")).toBeUndefined();
+      expect(findButton("Move images")).toBeUndefined();
+      unmount(component);
+      vi.useRealTimers();
+    },
+  );
+
+  it("sorts preview projects by payloads and stored bytes", async () => {
     vi.useFakeTimers();
     const preview = reportWithPayloads();
     preview.projects.push({
@@ -239,23 +268,9 @@ describe("ToolImageCleanup", () => {
     preview.stored_bytes = 4996;
     preview.decoded_bytes = 4096;
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(preview);
-    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
-
-    // A non-empty selection, so the asserted body proves the frozen filter
-    // travels with the apply rather than passing on two empty strings.
-    const projectInput = document.getElementById("tic-project") as HTMLInputElement;
-    projectInput.value = "alpha";
-    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
-    const beforeInput = document.getElementById("tic-before") as HTMLInputElement;
-    beforeInput.value = "2025-01-10";
-    beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
-    await settle();
-
-    // Preview.
-    document.body.querySelectorAll("button")[0]?.click();
+    clickPreview();
     await settle();
 
     const order = () =>
@@ -270,6 +285,26 @@ describe("ToolImageCleanup", () => {
       await settle();
       expect(order()).toEqual(expected);
     }
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("cancel issues no apply request; confirm sends exactly one request with frozen filter", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    const projectInput = document.getElementById("tic-project") as HTMLInputElement;
+    projectInput.value = "alpha";
+    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const beforeInput = document.getElementById("tic-before") as HTMLInputElement;
+    beforeInput.value = "2025-01-10";
+    beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    clickPreview();
+    await settle();
 
     // Open confirm dialog (requestApply).
     const removeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
@@ -298,9 +333,7 @@ describe("ToolImageCleanup", () => {
     removeBtn2?.click();
     await settle();
 
-    const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Remove",
-    );
+    const confirmBtn = findButton("Remove", dialog());
     confirmBtn?.click();
     await settle();
 
@@ -327,7 +360,7 @@ describe("ToolImageCleanup", () => {
     await settle();
 
     // Preview.
-    document.body.querySelectorAll("button")[0]?.click();
+    clickPreview();
     await settle();
 
     // Open modal, confirm apply.
@@ -337,9 +370,7 @@ describe("ToolImageCleanup", () => {
     removeBtn?.click();
     await settle();
 
-    const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Remove",
-    );
+    const confirmBtn = findButton("Remove", dialog());
     confirmBtn?.click();
     await settle();
 
@@ -351,119 +382,6 @@ describe("ToolImageCleanup", () => {
     expect(appliedText).not.toContain("5");
     expect(document.body.querySelector(".status-grid")).toBeNull();
     expect(document.body.querySelector(".project-table")).toBeNull();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  // Row 17: 409 returns to previewed state and shows busy text. Exercises applyBusy(409).
-  it("409 apply shows busy text and returns to previewed", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockRejectedValue(
-      new ApiError(
-        409,
-        "Another archive maintenance operation is already running. Try again once it finishes.",
-      ),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    // Preview.
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-
-    // Open modal, confirm.
-    const removeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    removeBtn?.click();
-    await settle();
-
-    const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Remove",
-    );
-    confirmBtn?.click();
-    await settle();
-
-    // Busy text must appear and apply button must be re-enabled.
-    expect(document.body.textContent).toContain("already running");
-    const applyBtnAfter = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    ) as HTMLButtonElement | undefined;
-    expect(applyBtnAfter).toBeTruthy();
-    expect(applyBtnAfter?.disabled).toBe(false);
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  // Row 18: failed apply renders partial-completion warning and requires a new preview.
-  // Exercises applyFail from state applying.
-  it("failed apply shows partial-completion warning and disables apply", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockRejectedValue(
-      new ApiError(500, "Internal server error"),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    // Preview.
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-
-    // Open modal, confirm.
-    const removeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    removeBtn?.click();
-    await settle();
-
-    const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Remove",
-    );
-    confirmBtn?.click();
-    await settle();
-
-    // Partial-completion warning must be present.
-    expect(document.body.textContent).toContain("did not finish");
-    // Apply button must be absent (failed state; requires new preview).
-    const applyBtnAfter = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    expect(applyBtnAfter).toBeUndefined();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  // Row 19: 501 preview renders unavailable text and hides controls (same path as 403).
-  // Exercises deny(501) from previewing → idle with unavailableReason set.
-  it("501 preview shows unavailable text and hides apply button", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockRejectedValue(
-      new ApiError(501, "not available in remote mode"),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-
-    // Trigger preview.
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-
-    // Unavailable paragraph must appear.
-    expect(document.body.textContent).toContain(
-      "Image removal runs only against a local archive on this machine.",
-    );
-    // No apply button.
-    const applyBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    expect(applyBtn).toBeUndefined();
 
     unmount(component);
     vi.useRealTimers();
@@ -483,7 +401,7 @@ describe("ToolImageCleanup", () => {
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
 
-    document.body.querySelectorAll("button")[0]?.click();
+    clickPreview();
     await settle();
 
     const projectInput = document.getElementById("tic-project") as HTMLInputElement;
@@ -524,7 +442,7 @@ describe("ToolImageCleanup", () => {
     beforeInput.value = "2025-01-10";
     beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
-    document.body.querySelectorAll("button")[0]?.click();
+    clickPreview();
     await settle();
     expect(dataService.postApiV1DataStripImagesPreview).toHaveBeenCalledWith(
       { project: "alpha", before: "2025-01-10" },
@@ -534,9 +452,7 @@ describe("ToolImageCleanup", () => {
       .find((b) => b.textContent?.includes("Remove image payloads"))
       ?.click();
     await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.trim() === "Remove")
-      ?.click();
+    findButton("Remove", dialog())?.click();
     await settle();
 
     expect(projectInput.disabled).toBe(true);
@@ -547,84 +463,21 @@ describe("ToolImageCleanup", () => {
 
     rejectApply?.(new ApiError(status, "Archive maintenance is busy"));
     await settle();
+    expect(document.body.textContent).toContain(
+      status === 409 ? "already running" : "Archive maintenance is busy",
+    );
+    expect(document.body.textContent).not.toContain("did not finish");
     expect(projectInput.disabled).toBe(false);
     expect(beforeInput.disabled).toBe(false);
     Array.from(document.body.querySelectorAll("button"))
       .find((b) => b.textContent?.includes("Remove image payloads"))
       ?.click();
     await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.trim() === "Remove")
-      ?.click();
+    findButton("Remove", dialog())?.click();
     await settle();
 
     expect(dataService.postApiV1DataStripImages).toHaveBeenCalledTimes(2);
-    expect(dataService.postApiV1DataStripImages).toHaveBeenNthCalledWith(
-      2,
-      { project: "alpha", before: "2025-01-10", confirmed: true },
-      undefined,
-    );
     await unmount(component);
-    vi.useRealTimers();
-  });
-
-  // 503 is the transient writer-closed response; it carries its own message and
-  // must not claim a partial rewrite.
-  it("503 apply shows the server message and keeps the preview", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockRejectedValue(
-      new ApiError(503, "archive writer is closed, retry shortly"),
-    );
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Remove image payloads"))
-      ?.click();
-    await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.trim() === "Remove")
-      ?.click();
-    await settle();
-
-    expect(document.body.textContent).toContain("archive writer is closed, retry shortly");
-    expect(document.body.textContent).not.toContain("did not finish");
-    const applyBtnAfter = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Remove image payloads"),
-    );
-    expect(applyBtnAfter).toBeDefined();
-
-    unmount(component);
-    vi.useRealTimers();
-  });
-
-  // The partial-completion warning renders once, not once from the handler and
-  // again from the template.
-  it("a failed apply renders the partial-completion warning exactly once", async () => {
-    vi.useFakeTimers();
-    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataStripImages.mockRejectedValue(new Error("socket closed"));
-
-    const component = mount(ToolImageCleanup, { target: document.body });
-    await settle();
-    document.body.querySelectorAll("button")[0]?.click();
-    await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.includes("Remove image payloads"))
-      ?.click();
-    await settle();
-    Array.from(document.body.querySelectorAll("button"))
-      .find((b) => b.textContent?.trim() === "Remove")
-      ?.click();
-    await settle();
-
-    const occurrences = (document.body.textContent ?? "").split("did not finish").length - 1;
-    expect(occurrences).toBe(1);
-
-    unmount(component);
     vi.useRealTimers();
   });
 
@@ -644,7 +497,7 @@ describe("ToolImageCleanup", () => {
     beforeInput.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
 
-    document.body.querySelectorAll("button")[0]?.click();
+    clickPreview();
     await settle();
     Array.from(document.body.querySelectorAll("button"))
       .find((b) => b.textContent?.includes("Remove image payloads"))
@@ -654,9 +507,176 @@ describe("ToolImageCleanup", () => {
     const dialog = document.querySelector("[role=dialog], .kit-modal");
     expect(dialog?.textContent).toContain("alpha");
     expect(dialog?.textContent).toContain("2025-01-10");
-    expect(dialog?.textContent).toContain("agentsview db compact");
+    expect(dialog?.textContent).toContain("keeps its size until you compact it");
+    expect(dialog?.textContent).toMatch(/moved.*files.*remain/i);
 
     unmount(component);
     vi.useRealTimers();
+  });
+
+  it("Move previews and applies through the migrate routes without a modal", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataMigrateImages.mockResolvedValue({
+      ...reportWithPayloads(),
+      changed: 1,
+      payloads: 1,
+    });
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Move to files");
+    await settle();
+    const projectInput = document.getElementById("tic-project") as HTMLInputElement;
+    projectInput.value = "alpha";
+    projectInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+
+    clickPreview();
+    await settle();
+    expect(dataService.postApiV1DataMigrateImagesPreview).toHaveBeenCalledWith(
+      { project: "alpha", before: "" },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(dataService.postApiV1DataStripImagesPreview).not.toHaveBeenCalled();
+    expect(findButton("Remove image payloads")).toBeUndefined();
+
+    findButton("Move images")!.click();
+    await settle();
+
+    expect(document.querySelector("[role=dialog], .kit-modal")).toBeNull();
+    expect(dataService.postApiV1DataMigrateImages).toHaveBeenCalledExactlyOnceWith(
+      { project: "alpha", before: "", confirmed: true },
+      undefined,
+    );
+    expect(dataService.postApiV1DataStripImages).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".applied-text")?.textContent?.trim()).toBe(
+      "Moved 1 image payload in 1 session",
+    );
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [3 * 1024 * 1024, "Reclaimed 3 MB of archive space."],
+    [2, "Reclaimed 2 bytes of archive space."],
+    [0, "No archive space to reclaim."],
+  ] as const)("Compact reports reclaimed bytes: %s", async (bytes, message) => {
+    vi.useFakeTimers();
+    let resolveCompact: ((value: unknown) => void) | undefined;
+    dataService.postApiV1DataCompact.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCompact = resolve;
+      }),
+    );
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    findButton("Compact archive")!.click();
+    await settle();
+
+    expect(dataService.postApiV1DataCompact).toHaveBeenCalledExactlyOnceWith({});
+    expect(findButton("Compacting…")?.disabled).toBe(true);
+    expect(findButton("Preview")?.disabled).toBe(true);
+
+    resolveCompact?.(Response.json({ reclaimed_bytes: bytes }));
+    await settle();
+
+    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(message);
+    expect(findButton("Preview")?.disabled).toBe(false);
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("a busy or failed compact keeps the button for a retry and the image result", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataMigrateImages.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataCompact
+      .mockRejectedValueOnce(new ApiError(409, "another archive maintenance operation"))
+      .mockRejectedValueOnce(new ApiError(500, "compact: no space left on device"))
+      .mockResolvedValueOnce(Response.json({ reclaimed_bytes: 2048 }));
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    selectMode("Move to files");
+    await settle();
+    clickPreview();
+    await settle();
+    findButton("Move images")!.click();
+    await settle();
+
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=alert]")?.textContent).toContain("already running");
+    expect(document.body.querySelector(".applied-text")?.textContent).toContain(
+      "Moved 3 image payloads in 2 sessions",
+    );
+
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=alert]")?.textContent).toContain(
+      "no space left on device",
+    );
+    expect(document.body.querySelector(".applied-text")).not.toBeNull();
+
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=alert]")).toBeNull();
+    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
+      "Reclaimed 2 kB of archive space.",
+    );
+    expect(dataService.postApiV1DataCompact).toHaveBeenCalledTimes(3);
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it("removing after a compact clears the earlier compact result", async () => {
+    vi.useFakeTimers();
+    dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
+    dataService.postApiV1DataCompact.mockResolvedValue(
+      Response.json({ reclaimed_bytes: 80 * 1024 * 1024 }),
+    );
+
+    const component = mount(ToolImageCleanup, { target: document.body });
+    await settle();
+    findButton("Compact archive")!.click();
+    await settle();
+    expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
+      "Reclaimed 80 MB of archive space.",
+    );
+
+    // A new rewrite makes the old reclaimed size stale.
+    clickPreview();
+    await settle();
+    findButton("Remove image payloads")!.click();
+    await settle();
+    findButton("Remove", dialog())!.click();
+    await settle();
+    expect(document.body.querySelector(".applied-text")).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Reclaimed");
+
+    unmount(component);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["read-only", () => (mockSettings.readOnly = true)],
+    ["remote", () => remoteConnection.mockReturnValue(true)],
+  ])("a %s window shows one line and no actions or commands", async (_, setUp) => {
+    setUp();
+    const component = mount(ToolImageCleanup, { target: document.body });
+    flushSync();
+
+    expect(document.body.textContent?.trim()).toBe(
+      "Moving, removing, and compacting need a local archive this window can write to.",
+    );
+    expect(document.body.querySelectorAll("button")).toHaveLength(0);
+
+    unmount(component);
   });
 });

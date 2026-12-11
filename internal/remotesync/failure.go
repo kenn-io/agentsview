@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"syscall"
+
+	"go.kenn.io/agentsview/internal/httputil"
 )
 
 // Transports outside this package classify their own errors through these
@@ -31,9 +34,10 @@ type remoteRefusalError interface {
 
 // isRemoteRefusal reports a remote that understood the request and refused
 // it, which prepareMirror answers by retrying a delta as a full archive.
+// Temporary and server errors fail the pass so a later pass can retry.
 func isRemoteRefusal(err error) bool {
-	if _, ok := errors.AsType[*StatusError](err); ok {
-		return true
+	if status, ok := errors.AsType[*StatusError](err); ok {
+		return !httputil.IsTransientStatus(status.Code)
 	}
 	refusal, ok := errors.AsType[remoteRefusalError](err)
 	return ok && refusal.RemoteRefused()
@@ -53,6 +57,12 @@ func FailureSummary(err error) string {
 	if _, ok := errors.AsType[*PendingCleanupError](err); ok {
 		return "remote sync blocked: cleanup from an earlier sync " +
 			"still owns resources"
+	}
+	if len(cleanupRetriers(err)) > 0 {
+		if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok && cleanup.primary != nil && !errors.Is(cleanup.primary, context.Canceled) {
+			return FailureSummary(cleanup.primary) + "; remote sync cleanup failed"
+		}
+		return "remote sync cleanup failed"
 	}
 	if summary, ok := errors.AsType[failureSummaryError](err); ok {
 		return summary.FailureSummary()
@@ -91,7 +101,7 @@ func FailureSummary(err error) string {
 			"on both hosts"
 	}
 
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if isAnyErrno(err, connRefusedErrnos) {
 		return "HTTP remote sync failed: connection refused; check " +
 			"that the remote daemon is running and bound to a " +
 			"reachable address (serve --host 0.0.0.0 or host in its " +
@@ -110,6 +120,12 @@ func FailureSummary(err error) string {
 			"that the remote host is reachable and the url is correct"
 	}
 
+	if _, networkError := errors.AsType[*net.OpError](err); !networkError && errors.Is(err, fs.ErrPermission) {
+		return "remote sync failed: permission denied writing the local archive"
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		return "remote sync failed: disk is full"
+	}
 	return generic
 }
 
@@ -139,13 +155,8 @@ func IsHostUnavailable(err error) bool {
 		return true
 	}
 	if errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ECONNABORTED) ||
-		errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, syscall.ETIMEDOUT) ||
-		errors.Is(err, syscall.EHOSTUNREACH) ||
-		errors.Is(err, syscall.ENETUNREACH) {
+		isAnyErrno(err, connRefusedErrnos) ||
+		isAnyErrno(err, unreachableErrnos) {
 		return true
 	}
 	if errors.Is(err, io.EOF) {
@@ -166,6 +177,36 @@ func IsHostUnavailable(err error) bool {
 		return false
 	}
 	return netErr.Timeout()
+}
+
+// connRefusedErrnos and unreachableErrnos are the socket errors that mean
+// the remote host cannot be reached. Windows sockets report their own WSA
+// codes, which platformConnRefusedErrnos and platformUnreachableErrnos add.
+var (
+	connRefusedErrnos = append([]error{syscall.ECONNREFUSED}, platformConnRefusedErrnos...)
+	unreachableErrnos = append([]error{
+		syscall.ECONNRESET,
+		syscall.ECONNABORTED,
+		syscall.EPIPE,
+		syscall.ETIMEDOUT,
+		syscall.EHOSTUNREACH,
+		syscall.ENETUNREACH,
+	}, platformUnreachableErrnos...)
+)
+
+// IsConnectionRefused reports whether the remote host refused the
+// connection, including the WSA code that Windows sockets report.
+func IsConnectionRefused(err error) bool {
+	return isAnyErrno(err, connRefusedErrnos)
+}
+
+func isAnyErrno(err error, errnos []error) bool {
+	for _, errno := range errnos {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	return false
 }
 
 // statusLabel renders an HTTP status for user-facing messages using

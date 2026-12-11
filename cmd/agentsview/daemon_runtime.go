@@ -3,16 +3,20 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,27 +44,43 @@ const (
 	runtimePort            = "port"
 	runtimeExplicitPort    = "explicit_port"
 	runtimeRequireAuth     = "require_auth"
+	runtimePersistent      = "persistent"
+	runtimeIdleTimeout     = "idle_timeout"
 	runtimeNoSync          = "no_sync"
 	runtimeAPIVersion      = "api_version"
 	runtimeDataVersion     = "data_version"
 	runtimeCreateTime      = "create_time"
+	runtimeOwnerLock       = "owner_lock"
 	runtimeCaddyPID        = "caddy_pid"
 	runtimeCaddyCreateTime = "caddy_create_time"
+	daemonOwnerLockFile    = "daemon.lock.owner"
 	defaultStartProbeTick  = 250 * time.Millisecond
+	defaultRuntimeProbe    = 500 * time.Millisecond
 )
 
 var (
 	startProbeTickNanos int64 = int64(defaultStartProbeTick)
-	tryAcquireStartLock       = daemon.RuntimeStore.TryAcquireStartLock
+	// runtimeProbeNanos bounds one runtime ping. Tests lengthen it to show a
+	// stalled daemon is abandoned at the caller's deadline, not this bound.
+	runtimeProbeNanos      int64 = int64(defaultRuntimeProbe)
+	tryAcquireStartLock          = daemon.RuntimeStore.TryAcquireStartLock
+	runtimeProbeHTTPClient       = func(ep daemon.Endpoint, opts daemon.HTTPClientOptions) *http.Client {
+		return ep.HTTPClient(opts)
+	}
 )
 
 func startProbeTick() time.Duration {
 	return time.Duration(atomic.LoadInt64(&startProbeTickNanos))
 }
 
+func runtimeProbeTimeout() time.Duration {
+	return time.Duration(atomic.LoadInt64(&runtimeProbeNanos))
+}
+
 // DaemonRuntime is the agentsview-specific view of a kit daemon runtime record.
 type DaemonRuntime struct {
 	Record           daemon.RuntimeRecord
+	BackfillError    string
 	Host             string
 	BrowserURL       string
 	BasePath         string
@@ -69,11 +89,26 @@ type DaemonRuntime struct {
 	ReadOnly         bool
 	RequireAuth      bool
 	RequireAuthKnown bool
+	Persistent       bool
+	IdleTimeout      *time.Duration
 	NoSync           bool
 	API              int
 	Data             int
 	RuntimeFallback  bool
 	RuntimeError     string
+}
+
+// temporary reports whether the daemon exits when idle.
+func (rt *DaemonRuntime) temporary() bool {
+	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
+}
+
+func (rt *DaemonRuntime) replaceableByForeground() bool {
+	return !rt.Persistent && rt.IdleTimeout != nil
+}
+
+func (rt *DaemonRuntime) collectionOff() bool {
+	return rt.API <= daemonAPIVersion && server.CollectionOff(rt.NoSync, rt.ReadOnly)
 }
 
 type daemonRuntimeStore struct {
@@ -156,14 +191,19 @@ func WriteDaemonRuntimeWithAuth(
 	dataDir string, host string, port int, version, browserURL string,
 	readOnly bool, requireAuth bool, caddyPID ...int,
 ) (string, error) {
-	return WriteDaemonRuntimeWithAuthAndNoSync(
+	return WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dataDir, host, port, version, browserURL, readOnly, requireAuth, false,
 		nil, caddyPID...,
 	)
 }
 
+type daemonLifetime struct {
+	Persistent  bool
+	IdleTimeout time.Duration
+}
+
 func WriteDaemonRuntimeWithAuthAndNoSync(
-	dataDir string, host string, port int, version, browserURL string,
+	lifetime *daemonLifetime, dataDir string, host string, port int, version, browserURL string,
 	readOnly bool, requireAuth bool, noSync bool, explicitPort *int, caddyPID ...int,
 ) (string, error) {
 	ep := daemon.Endpoint{
@@ -180,6 +220,13 @@ func WriteDaemonRuntimeWithAuthAndNoSync(
 		runtimeNoSync:      strconv.FormatBool(noSync),
 		runtimeAPIVersion:  strconv.Itoa(daemonAPIVersion),
 		runtimeDataVersion: strconv.Itoa(db.CurrentDataVersion()),
+	}
+	if !readOnly && lifetime != nil {
+		rec.Metadata[runtimePersistent] = strconv.FormatBool(lifetime.Persistent)
+		rec.Metadata[runtimeIdleTimeout] = lifetime.IdleTimeout.String()
+	}
+	if !readOnly && ownsDaemonOwnerLock(dataDir) {
+		rec.Metadata[runtimeOwnerLock] = "true"
 	}
 	if explicitPort != nil {
 		rec.Metadata[runtimeExplicitPort] = strconv.Itoa(*explicitPort)
@@ -203,9 +250,7 @@ func WriteDaemonRuntimeWithAuthAndNoSync(
 	path, err := runtimeStore(dataDir).Write(rec)
 	if err != nil {
 		if !readOnly {
-			publishStartupStateFallback(
-				dataDir, host, port, browserURL, requireAuth, noSync, explicitPort, caddy, err,
-			)
+			publishStartupStateFallback(dataDir, host, port, browserURL, requireAuth, noSync, explicitPort, caddy, err)
 		}
 		return "", err
 	}
@@ -287,8 +332,8 @@ var listDaemonRuntimeRecords = func(store daemonRuntimeStore) ([]daemon.RuntimeR
 // passes the ping probe. Writable daemons are preferred over read-only pg serve
 // daemons when both are discoverable. When authToken is non-empty, it is sent
 // as a bearer token so require_auth daemons remain discoverable.
-func FindDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
-	migrateLegacyDaemonRuntimes(dataDir, authToken...)
+func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) *DaemonRuntime {
+	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -296,24 +341,23 @@ func FindDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
 	token := firstAuthToken(authToken)
 	records, err := listDaemonRuntimeRecords(store)
 	if err != nil {
-		rt := findStartupStateFallback(dataDir, token)
+		rt := findStartupStateFallback(ctx, dataDir, token)
 		if rt != nil && daemonRuntimeCompatibilityError(rt) == nil {
 			return rt
 		}
 		return nil
 	}
 
-	ctx := context.Background()
 	var readOnly *DaemonRuntime
 	writableRecordSeen := false
 	for _, rec := range records {
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -321,12 +365,13 @@ func FindDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
 		}
 		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != rec.PID {
 			continue
 		}
 		rt := daemonRuntimeFromRecord(rec)
+		rt.BackfillError = info.BackfillError
 		if daemonRuntimeCompatibilityError(rt) != nil {
 			continue
 		}
@@ -338,7 +383,7 @@ func FindDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
 		}
 	}
 	if !writableRecordSeen {
-		if rt := findStartupStateFallback(dataDir, token); rt != nil {
+		if rt := findStartupStateFallback(ctx, dataDir, token); rt != nil {
 			if daemonRuntimeCompatibilityError(rt) != nil {
 				return nil
 			}
@@ -351,8 +396,8 @@ func FindDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
 // FindWritableDaemonRuntime resolves the writable daemon used by lifecycle
 // operations. Runtime records stay primary; the startup-state fallback is
 // accepted only for a writable daemon with a live, identity-matching ping.
-func FindWritableDaemonRuntime(dataDir string, authToken ...string) *DaemonRuntime {
-	rt := FindDaemonRuntime(dataDir, authToken...)
+func FindWritableDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) *DaemonRuntime {
+	rt := FindDaemonRuntime(ctx, dataDir, authToken...)
 	if rt == nil || rt.ReadOnly {
 		return nil
 	}
@@ -391,18 +436,18 @@ func writableDaemonRecordsWithFallback(
 }
 
 func localWritableDaemonRecordsWithFallback(
-	dataDir, authToken string,
+	ctx context.Context, dataDir, authToken string,
 ) ([]daemon.RuntimeRecord, bool) {
 	return writableDaemonRecordsWithFallback(
-		liveDaemonRecords(dataDir),
+		liveDaemonRecords(ctx, dataDir),
 		func() *DaemonRuntime {
-			return FindWritableDaemonRuntime(dataDir, authToken)
+			return FindWritableDaemonRuntime(ctx, dataDir, authToken)
 		},
 	)
 }
 
-func findStartupStateFallback(dataDir, authToken string) *DaemonRuntime {
-	if !IsDaemonStarting(dataDir) {
+func validatedStartupFallback(ctx context.Context, dataDir string) *startupState {
+	if !IsDaemonStarting(ctx, dataDir) {
 		return nil
 	}
 	st := readStartupState(dataDir)
@@ -410,6 +455,14 @@ func findStartupStateFallback(dataDir, authToken string) *DaemonRuntime {
 		st.RuntimeError == "" || st.CreateTime == "" ||
 		!daemon.ProcessAlive(st.PID) ||
 		!processCreateTimeMatches(st.PID, st.CreateTime) {
+		return nil
+	}
+	return st
+}
+
+func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
+	st := validatedStartupFallback(ctx, dataDir)
+	if st == nil {
 		return nil
 	}
 	rec := daemon.NewRuntimeRecord(daemonService, "", daemon.Endpoint{
@@ -435,6 +488,10 @@ func findStartupStateFallback(dataDir, authToken string) *DaemonRuntime {
 	if st.RequireAuthKnown {
 		rec.Metadata[runtimeRequireAuth] = strconv.FormatBool(st.RequireAuth)
 	}
+	rec.Metadata[runtimePersistent] = strconv.FormatBool(st.Persistent)
+	if st.IdleTimeout != "" {
+		rec.Metadata[runtimeIdleTimeout] = st.IdleTimeout
+	}
 	if st.NoSyncKnown {
 		rec.Metadata[runtimeNoSync] = strconv.FormatBool(st.NoSync)
 	}
@@ -444,22 +501,23 @@ func findStartupStateFallback(dataDir, authToken string) *DaemonRuntime {
 	if st.CaddyCreateTime != "" {
 		rec.Metadata[runtimeCaddyCreateTime] = st.CaddyCreateTime
 	}
-	info, err := probeRuntime(context.Background(), rec, authToken,
-		daemon.ProbeOptions{ExpectedService: daemonService, Timeout: 500 * time.Millisecond})
+	info, err := probeRuntime(ctx, rec, authToken,
+		daemon.ProbeOptions{ExpectedService: daemonService, Timeout: runtimeProbeTimeout()})
 	if err != nil || info.PID != st.PID {
 		return nil
 	}
 	rec.Version = info.Version
 	rt := daemonRuntimeFromRecord(rec)
+	rt.BackfillError = info.BackfillError
 	rt.RuntimeFallback = true
 	rt.RuntimeError = st.RuntimeError
 	return rt
 }
 
 func FindIncompatibleDaemonRuntime(
-	dataDir string, authToken ...string,
+	ctx context.Context, dataDir string, authToken ...string,
 ) (*DaemonRuntime, error) {
-	rt := findIncompatibleDaemonRuntime(dataDir, firstAuthToken(authToken))
+	rt := findIncompatibleDaemonRuntime(ctx, dataDir, firstAuthToken(authToken))
 	if rt == nil {
 		return nil, nil
 	}
@@ -467,9 +525,9 @@ func FindIncompatibleDaemonRuntime(
 }
 
 func findIncompatibleWritableDaemonRuntime(
-	dataDir string, authToken ...string,
+	ctx context.Context, dataDir string, authToken ...string,
 ) (*DaemonRuntime, error) {
-	rt, err := FindIncompatibleDaemonRuntime(dataDir, authToken...)
+	rt, err := FindIncompatibleDaemonRuntime(ctx, dataDir, authToken...)
 	if rt != nil && rt.ReadOnly {
 		return nil, nil
 	}
@@ -477,32 +535,31 @@ func findIncompatibleWritableDaemonRuntime(
 }
 
 func findIncompatibleDaemonRuntime(
-	dataDir string, token string,
+	ctx context.Context, dataDir string, token string,
 ) *DaemonRuntime {
-	migrateLegacyDaemonRuntimes(dataDir, token)
+	migrateLegacyDaemonRuntimes(ctx, dataDir, token)
 
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
 	records, err := listDaemonRuntimeRecords(store)
 	if err != nil {
-		rt := findStartupStateFallback(dataDir, token)
+		rt := findStartupStateFallback(ctx, dataDir, token)
 		if rt != nil && daemonRuntimeCompatibilityError(rt) != nil {
 			return rt
 		}
 		return nil
 	}
 
-	ctx := context.Background()
 	var readOnly *DaemonRuntime
 	writableRecordSeen := false
 	for _, rec := range records {
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -510,7 +567,7 @@ func findIncompatibleDaemonRuntime(
 		}
 		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != rec.PID {
 			continue
@@ -527,7 +584,7 @@ func findIncompatibleDaemonRuntime(
 		}
 	}
 	if !writableRecordSeen {
-		if rt := findStartupStateFallback(dataDir, token); rt != nil &&
+		if rt := findStartupStateFallback(ctx, dataDir, token); rt != nil &&
 			daemonRuntimeCompatibilityError(rt) != nil {
 			return rt
 		}
@@ -542,53 +599,68 @@ func firstAuthToken(tokens []string) string {
 	return tokens[0]
 }
 
+type runtimePing struct {
+	daemon.PingInfo
+	BackfillError string
+}
+
 func probeRuntime(
 	ctx context.Context,
 	rec daemon.RuntimeRecord,
 	authToken string,
 	opts daemon.ProbeOptions,
-) (daemon.PingInfo, error) {
+) (runtimePing, error) {
 	ep := rec.Endpoint()
 	if opts.Path == "" {
 		opts.Path = daemon.DefaultPingPath
 	}
 	opts.Path = daemonRuntimeFromRecord(rec).BasePath + opts.Path
-	if authToken == "" {
-		return daemon.Probe(ctx, ep, opts)
-	}
 	timeout := opts.Timeout
 	if timeout == 0 {
 		timeout = time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	client := ep.HTTPClient(daemon.HTTPClientOptions{
+	client := runtimeProbeHTTPClient(ep, daemon.HTTPClientOptions{
 		Timeout:           timeout,
 		DisableKeepAlives: true,
 	})
-	client.Transport = bearerAuthTransport{
-		token: authToken,
-		base:  client.Transport,
+	var body bytes.Buffer
+	client.Transport = runtimeProbeTransport{base: client.Transport, token: authToken, body: &body}
+	info, err := daemon.ProbeHTTP(ctx, client, ep.BaseURL(), opts)
+	if err != nil {
+		return runtimePing{}, err
 	}
-	return daemon.ProbeHTTP(ctx, client, ep.BaseURL(), opts)
+	var details struct {
+		BackfillError string `json:"project_identity_backfill_error"`
+	}
+	if err := json.Unmarshal(body.Bytes(), &details); err != nil {
+		return runtimePing{}, fmt.Errorf("decode daemon ping: %w", err)
+	}
+	return runtimePing{PingInfo: info, BackfillError: details.BackfillError}, nil
 }
 
-type bearerAuthTransport struct {
-	token string
+type runtimeProbeTransport struct {
 	base  http.RoundTripper
+	token string
+	body  *bytes.Buffer
 }
 
-func (t bearerAuthTransport) RoundTrip(
-	req *http.Request,
-) (*http.Response, error) {
-	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
+func (t runtimeProbeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.token != "" {
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", "Bearer "+t.token)
+	}
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(clone)
+	resp, err := base.RoundTrip(req)
+	if err == nil {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(resp.Body, t.body), resp.Body}
+	}
+	return resp, err
 }
 
 func daemonRuntimeFromRecord(rec daemon.RuntimeRecord) *DaemonRuntime {
@@ -630,7 +702,13 @@ func daemonRuntimeFromRecord(rec daemon.RuntimeRecord) *DaemonRuntime {
 		apiVersion, _ = strconv.Atoi(rec.Metadata[runtimeAPIVersion])
 		dataVersion, _ = strconv.Atoi(rec.Metadata[runtimeDataVersion])
 	}
+	var idleTimeout *time.Duration
+	if parsed, err := time.ParseDuration(rec.Metadata[runtimeIdleTimeout]); err == nil {
+		idleTimeout = &parsed
+	}
+	persistent, _ := strconv.ParseBool(rec.Metadata[runtimePersistent])
 	return &DaemonRuntime{
+		Persistent: persistent, IdleTimeout: idleTimeout,
 		Record:           rec,
 		Port:             port,
 		ExplicitPort:     explicitPort,
@@ -667,10 +745,11 @@ func daemonRuntimeCompatibilityError(rt *DaemonRuntime) error {
 }
 
 // liveDaemonRecords returns runtime records for agentsview daemons in dataDir
-// whose process is still alive. Unlike FindDaemonRuntime it does not require a
-// successful ping, so it can target a hung-but-alive server (e.g. for stop).
-func liveDaemonRecords(dataDir string) []daemon.RuntimeRecord {
-	migrateLegacyDaemonRuntimes(dataDir)
+// whose process may still be alive. Unlike FindDaemonRuntime it does not require
+// a successful ping, so it can target a hung server (e.g. for stop) and retain
+// records whose process identity cannot be checked from this PID namespace.
+func liveDaemonRecords(ctx context.Context, dataDir string) []daemon.RuntimeRecord {
+	migrateLegacyDaemonRuntimes(ctx, dataDir)
 
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -683,7 +762,10 @@ func liveDaemonRecords(dataDir string) []daemon.RuntimeRecord {
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
+			continue
+		}
+		if stale, _ := reclaimStaleOwnerLockedRecord(store, rec, true); stale {
 			continue
 		}
 		alive = append(alive, rec)
@@ -696,12 +778,13 @@ type daemonRuntimeRecordStore interface {
 	List() ([]daemon.RuntimeRecord, error)
 }
 
-// writableDaemonRecords returns every live writable agentsview runtime record.
-// It does not probe the daemon, so callers can recover or stop a hung process.
+// writableDaemonRecords returns writable agentsview records whose processes may
+// still be alive. It does not probe the daemon, so callers can recover or stop a
+// hung process without overlooking an owner in another PID namespace.
 func writableDaemonRecords(
-	dataDir string, authToken string,
+	ctx context.Context, dataDir string, authToken string,
 ) ([]daemon.RuntimeRecord, error) {
-	migrateLegacyDaemonRuntimes(dataDir, authToken)
+	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken)
 	return writableDaemonRecordsFromStore(runtimeStore(dataDir))
 }
 
@@ -721,7 +804,7 @@ func writableDaemonRecordsFromStore(
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
 		if runtimeRecordIdentityState(rec) == processCreateTimeMismatch {
@@ -739,13 +822,22 @@ func writableDaemonRecordsFromStore(
 		if daemonRuntimeFromRecord(rec).ReadOnly {
 			continue
 		}
+		if realStore, ok := store.(daemonRuntimeStore); ok {
+			stale, err := reclaimStaleOwnerLockedRecord(realStore, rec, true)
+			if err != nil {
+				return nil, err
+			}
+			if stale {
+				continue
+			}
+		}
 		writable = append(writable, rec)
 	}
 	return writable, nil
 }
 
-func hasLiveDaemonRuntime(dataDir string, authToken ...string) bool {
-	migrateLegacyDaemonRuntimes(dataDir, authToken...)
+func hasLiveDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) bool {
+	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -757,10 +849,10 @@ func hasLiveDaemonRuntime(dataDir string, authToken ...string) bool {
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		return true
@@ -782,7 +874,7 @@ func isLegacyStateFileName(name string) bool {
 		strings.HasSuffix(name, ".json")
 }
 
-func migrateLegacyDaemonRuntimes(dataDir string, authToken ...string) {
+func migrateLegacyDaemonRuntimes(ctx context.Context, dataDir string, authToken ...string) {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
 		return
@@ -812,9 +904,9 @@ func migrateLegacyDaemonRuntimes(dataDir string, authToken ...string) {
 			continue
 		}
 		rec := legacyRuntimeRecord(sf)
-		info, err := probeRuntime(context.Background(), rec, token, daemon.ProbeOptions{
+		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
 			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
+			Timeout:         runtimeProbeTimeout(),
 		})
 		if err != nil || info.PID != sf.PID {
 			continue
@@ -860,8 +952,8 @@ func legacyRuntimeRecord(sf legacyStateFile) daemon.RuntimeRecord {
 	return rec
 }
 
-func hasLiveWritableDaemonRuntime(dataDir string, authToken ...string) bool {
-	migrateLegacyDaemonRuntimes(dataDir, authToken...)
+func hasLiveWritableDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) bool {
+	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -873,10 +965,10 @@ func hasLiveWritableDaemonRuntime(dataDir string, authToken ...string) bool {
 		if rec.Service != "" && rec.Service != daemonService {
 			continue
 		}
-		if !daemon.ProcessAlive(rec.PID) {
+		if !daemon.RuntimeProcessAlive(rec) {
 			continue
 		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
+		if runtimeRecordIsStale(store, rec) {
 			continue
 		}
 		if !daemonRuntimeFromRecord(rec).ReadOnly {
@@ -903,6 +995,262 @@ func runtimeRecordHasMismatchedIdentity(
 	return true
 }
 
+func runtimeRecordIsStale(
+	store daemonRuntimeStore,
+	rec daemon.RuntimeRecord,
+) bool {
+	if runtimeRecordHasMismatchedIdentity(store, rec) {
+		return true
+	}
+	stale, _ := reclaimStaleOwnerLockedRecord(store, rec, true)
+	return stale
+}
+
+func runtimeRecordHasOwnerLock(rec daemon.RuntimeRecord) bool {
+	if rec.Metadata == nil {
+		return false
+	}
+	held, err := strconv.ParseBool(rec.Metadata[runtimeOwnerLock])
+	return err == nil && held
+}
+
+func sameStaleOwnerLockedRecord(a, b daemon.RuntimeRecord) bool {
+	return a.PID == b.PID &&
+		a.Service == b.Service &&
+		a.Address == b.Address &&
+		a.StartedAt.Equal(b.StartedAt) &&
+		a.ProcessIdentityV2 == b.ProcessIdentityV2 &&
+		a.ProcessIdentity == b.ProcessIdentity &&
+		a.Metadata[runtimeCreateTime] == b.Metadata[runtimeCreateTime] &&
+		!daemonRuntimeFromRecord(b).ReadOnly &&
+		runtimeRecordHasOwnerLock(b)
+}
+
+func daemonOwnerLockPath(dataDir string) string {
+	return filepath.Join(config.RuntimeDir(dataDir), daemonOwnerLockFile)
+}
+
+func (s daemonRuntimeStore) ownerLockPath() string {
+	return filepath.Join(s.Dir, daemonOwnerLockFile)
+}
+
+// ownerLockOpenFlag opens an existing daemon.lock.owner without creating it.
+// Exclusive flock requires O_RDWR on AIX, Solaris, and illumos; on Linux,
+// macOS, BSD, and Windows, gofrs/flock locks an O_RDONLY handle.
+func ownerLockOpenFlag() int {
+	switch runtime.GOOS {
+	case "aix", "solaris", "illumos":
+		return os.O_RDWR
+	default:
+		return os.O_RDONLY
+	}
+}
+
+type heldDaemonOwnerLock struct {
+	lock    *flock.Flock
+	existed bool
+}
+
+var (
+	// daemonOwnerLockMu serializes same-process acquisition, release, and
+	// staleness checks so observers never see a gap between holding the flock
+	// and updating daemonOwnerLocks.
+	daemonOwnerLockMu sync.Mutex
+	daemonOwnerLocks  = map[string]heldDaemonOwnerLock{}
+)
+
+// hasUnresolvedOwnerLockedWritableRecord reports whether store contains a
+// writable owner_lock record whose process identity cannot be judged locally.
+// Creating a fresh daemon.lock.owner while such a record exists would give a
+// new inode that does not contend with a live daemon still holding a deleted
+// lock file.
+func hasUnresolvedOwnerLockedWritableRecord(store daemonRuntimeStore) bool {
+	records, err := store.List()
+	if err != nil {
+		return true
+	}
+	for _, rec := range records {
+		if rec.Service != "" && rec.Service != daemonService {
+			continue
+		}
+		if !daemon.RuntimeProcessAlive(rec) {
+			continue
+		}
+		if daemonRuntimeFromRecord(rec).ReadOnly || !runtimeRecordHasOwnerLock(rec) {
+			continue
+		}
+		if runtimeRecordIdentityState(rec) == processCreateTimeUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// tryAcquireDaemonOwnerLock acquires an exclusive flock on daemon.lock.owner
+// for the full lifetime of a writable daemon. Unlike db.write.lock, this lock
+// is never yielded during sync-worker passes and stays held until after
+// RemoveDaemonRuntime finishes on shutdown, so another process in any PID
+// namespace that can acquire it knows the prior owner-locked daemon is gone.
+// When daemon.lock.owner is missing while an unjudged owner_lock writable
+// record exists, it refuses to create a replacement lock inode.
+func tryAcquireDaemonOwnerLock(ctx context.Context, dataDir string) (release func(), acquired bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	store := runtimeStore(dataDir)
+	if safefileio.ValidatePrivateDir(store.Dir) != nil {
+		if err := safefileio.EnsurePrivateDir(store.Dir); err != nil {
+			return nil, false, fmt.Errorf("prepare runtime dir for daemon owner lock: %w", err)
+		}
+	}
+	path := filepath.Clean(store.ownerLockPath())
+
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if _, ok := daemonOwnerLocks[path]; ok {
+		return nil, false, nil
+	}
+
+	// Prefer locking an existing daemon.lock.owner inode without O_CREATE so
+	// we can distinguish acquiring the prior owner's lock from creating a fresh
+	// file after the original lock file was deleted out from under a live daemon.
+	existed := true
+	lock := flock.New(path, flock.SetFlag(ownerLockOpenFlag()))
+	locked, err := lock.TryLock()
+	if err != nil {
+		_ = lock.Close()
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
+		if hasUnresolvedOwnerLockedWritableRecord(store) {
+			return nil, false, nil
+		}
+		existed = false
+		lock = flock.New(path)
+		locked, err = lock.TryLock()
+		if err != nil {
+			_ = lock.Close()
+			return nil, false, fmt.Errorf("acquiring daemon owner lock %s: %w", path, err)
+		}
+	}
+	if !locked {
+		_ = lock.Close()
+		return nil, false, nil
+	}
+	daemonOwnerLocks[path] = heldDaemonOwnerLock{lock: lock, existed: existed}
+	var releaseOnce sync.Once
+	release = func() {
+		releaseOnce.Do(func() {
+			daemonOwnerLockMu.Lock()
+			defer daemonOwnerLockMu.Unlock()
+			delete(daemonOwnerLocks, path)
+			if unlockErr := lock.Close(); unlockErr != nil {
+				log.Printf("release daemon owner lock %s: %v", path, unlockErr)
+			}
+		})
+	}
+	return release, true, nil
+}
+
+func ownsDaemonOwnerLock(dataDir string) bool {
+	path := filepath.Clean(daemonOwnerLockPath(dataDir))
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	_, ok := daemonOwnerLocks[path]
+	return ok
+}
+
+func daemonOwnerLockHeld(dataDir string, externalOnly bool) bool {
+	path := filepath.Clean(daemonOwnerLockPath(dataDir))
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if _, ownedHere := daemonOwnerLocks[path]; ownedHere {
+		return !externalOnly
+	}
+	lock := flock.New(path, flock.SetFlag(ownerLockOpenFlag()))
+	defer func() { _ = lock.Close() }()
+	locked, err := lock.TryLock()
+	if err != nil {
+		return false
+	}
+	if locked {
+		_ = lock.Unlock()
+		return false
+	}
+	return true
+}
+
+func isDaemonOwnerLockHeld(dataDir string) bool {
+	return daemonOwnerLockHeld(dataDir, false)
+}
+
+func isExternalDaemonOwnerLockHeld(dataDir string) bool {
+	return daemonOwnerLockHeld(dataDir, true)
+}
+
+// reclaimStaleOwnerLockedRecord proves a writable runtime record with an
+// unjudged process identity (such as a record from another Linux PID namespace
+// after a hard-killed container) is dead by acquiring daemon.lock.owner
+// exclusively without creating it, re-verifying the record file under that
+// lock, and optionally unlinking it. Missing, contended, or unreadable lock
+// files fail closed so a live cross-namespace daemon is never disturbed.
+func reclaimStaleOwnerLockedRecord(
+	store daemonRuntimeStore,
+	rec daemon.RuntimeRecord,
+	remove bool,
+) (bool, error) {
+	if daemonRuntimeFromRecord(rec).ReadOnly || !runtimeRecordHasOwnerLock(rec) {
+		return false, nil
+	}
+	if runtimeRecordIdentityState(rec) != processCreateTimeUnknown {
+		return false, nil
+	}
+	lockPath := filepath.Clean(store.ownerLockPath())
+
+	daemonOwnerLockMu.Lock()
+	defer daemonOwnerLockMu.Unlock()
+	if held, ownedHere := daemonOwnerLocks[lockPath]; ownedHere {
+		if !held.existed {
+			return false, nil
+		}
+	} else {
+		lock := flock.New(lockPath, flock.SetFlag(ownerLockOpenFlag()))
+		locked, err := lock.TryLock()
+		if err != nil || !locked {
+			_ = lock.Close()
+			return false, nil
+		}
+		defer func() { _ = lock.Close() }()
+	}
+
+	path := rec.SourcePath
+	if path == "" {
+		var err error
+		path, err = store.Path(rec.PID)
+		if err != nil {
+			return false, nil
+		}
+	}
+	current, err := store.Read(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, nil
+	}
+	if !sameStaleOwnerLockedRecord(rec, current) ||
+		runtimeRecordIdentityState(current) != processCreateTimeUnknown {
+		return false, nil
+	}
+	if !remove {
+		return true, nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("remove stale daemon runtime record %s: %w", path, err)
+	}
+	return true, nil
+}
+
 type heldStartLock struct {
 	release func()
 }
@@ -919,7 +1267,7 @@ var startLockMu sync.Mutex
 // markDaemonStarting acquires the kit daemon start lock for this data dir while
 // the server is starting. owned reports whether this process now owns the
 // marker; acquired reports whether this call acquired it.
-func markDaemonStarting(dataDir string) (owned bool, acquired bool) {
+func markDaemonStarting(ctx context.Context, dataDir string) (owned bool, acquired bool) {
 	path, err := runtimeStore(dataDir).LockPath()
 	if err != nil {
 		return false, false
@@ -929,7 +1277,7 @@ func markDaemonStarting(dataDir string) (owned bool, acquired bool) {
 	if _, ok := startLocks.Load(path); ok {
 		return true, false
 	}
-	release, locked, err := runtimeStore(dataDir).TryAcquireStartLock(context.Background())
+	release, locked, err := runtimeStore(dataDir).TryAcquireStartLock(ctx)
 	if err != nil || !locked {
 		return false, false
 	}
@@ -940,8 +1288,8 @@ func markDaemonStarting(dataDir string) (owned bool, acquired bool) {
 // MarkDaemonStarting acquires the kit daemon start lock for this data dir while
 // the server is starting. The lock file itself is advisory; lock ownership is
 // what other processes observe.
-func MarkDaemonStarting(dataDir string) {
-	markDaemonStarting(dataDir)
+func MarkDaemonStarting(ctx context.Context, dataDir string) {
+	markDaemonStarting(ctx, dataDir)
 }
 
 // UnmarkDaemonStarting releases the kit daemon start lock for this data dir.
@@ -963,36 +1311,58 @@ func UnmarkDaemonStarting(dataDir string) {
 	held.release()
 }
 
-func isDaemonStarting(dataDir string) bool {
-	return daemonStartingWithLockProbe(dataDir, false)
+func isDaemonStarting(ctx context.Context, dataDir string) bool {
+	return daemonStartingWithLockProbe(ctx, dataDir, false, false)
 }
 
-func daemonStartingWithLockProbe(dataDir string, external bool) bool {
-	if config.RuntimeDir(dataDir) != dataDir {
+func daemonStartingWithLockProbe(ctx context.Context, dataDir string, external, readOnly bool) bool {
+	if readOnly && isLegacyDaemonStarting(dataDir, false) {
+		return true
+	}
+	dir := config.RuntimeDir(dataDir)
+	if dir != dataDir {
 		// Remove this bridge once upgrades from 0.45.x and earlier are unsupported.
-		path := filepath.Join(dataDir, "daemon.lock")
-		if _, err := os.Stat(path); err == nil {
-			lock := flock.New(path)
-			defer lock.Close()
-			acquired, err := lock.TryLock()
-			if err == nil {
-				if !acquired {
-					return true
+		if readOnly {
+			held, err := (daemon.RuntimeStore{Dir: dataDir}).StartLockHeld(ctx)
+			if err == nil && held {
+				return true
+			}
+		} else {
+			path := filepath.Join(dataDir, "daemon.lock")
+			if _, err := os.Stat(path); err == nil {
+				lock := flock.New(path)
+				defer lock.Close()
+				acquired, err := lock.TryLock()
+				if err == nil {
+					if !acquired {
+						return true
+					}
+					_ = lock.Unlock()
 				}
-				_ = lock.Unlock()
 			}
 		}
 	}
-	path, err := runtimeStore(dataDir).LockPath()
-	if err != nil {
-		return false
+	path := filepath.Join(dir, "daemon.lock")
+	if !readOnly {
+		var err error
+		path, err = runtimeStore(dataDir).LockPath()
+		if err != nil {
+			return false
+		}
 	}
 	startLockMu.Lock()
 	defer startLockMu.Unlock()
 	if _, ok := startLocks.Load(path); ok {
 		return !external
 	}
-	release, locked, err := tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, context.Background())
+	probe := func() (func(), bool, error) {
+		if readOnly {
+			held, err := (daemon.RuntimeStore{Dir: dir}).StartLockHeld(ctx)
+			return func() {}, !held, err
+		}
+		return tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, ctx)
+	}
+	release, locked, err := probe()
 	if err == nil {
 		if locked {
 			release()
@@ -1007,19 +1377,19 @@ func daemonStartingWithLockProbe(dataDir string, external bool) bool {
 		return true
 	}
 	// An error leaves ownership unknown. Retry for an old snapshot whose
-	// recorded owner is gone, but only successful acquisition permits cleanup.
+	// recorded owner is gone; only the writable probe may clean it up.
 	if !orphanedStartupState(dataDir, orphanedStartupStateNow()) {
 		return true
 	}
-	release, recoveryLocked, recoveryErr := tryAcquireStartLock(runtimeStore(dataDir).RuntimeStore, context.Background())
+	release, recoveryLocked, recoveryErr := probe()
 	if recoveryErr != nil || !recoveryLocked {
 		return true
 	}
-	// Remove the stale snapshot while still holding the lock we just
-	// verified is free, not after releasing it: unlocking first would leave
-	// a window where a genuinely new holder could acquire the lock and
-	// publish its own fresh snapshot right before this deletes it.
-	removeStartupState(dataDir)
+	// The writable probe removes the snapshot while holding the lock, before a
+	// new holder can publish its own snapshot.
+	if !readOnly {
+		removeStartupState(dataDir)
+	}
 	release()
 	return false
 }
@@ -1059,13 +1429,19 @@ func orphanedStartupState(dataDir string, now time.Time) bool {
 		processCreateTimeStateForPID(st.PID, st.CreateTime) == processCreateTimeMismatch
 }
 
-func isExternalDaemonStarting(dataDir string) bool {
-	return daemonStartingWithLockProbe(dataDir, true)
+func isExternalDaemonStarting(ctx context.Context, dataDir string) bool {
+	return daemonStartingWithLockProbe(ctx, dataDir, true, false)
+}
+
+// isExternalDaemonStartingReadOnly observes the start lock without preparing
+// the runtime directory or changing its permissions.
+func isExternalDaemonStartingReadOnly(ctx context.Context, dataDir string) bool {
+	return daemonStartingWithLockProbe(ctx, dataDir, true, true)
 }
 
 const legacyStartupLockPrefix = "server.starting."
 
-func isLegacyDaemonStarting(dataDir string) bool {
+func isLegacyDaemonStarting(dataDir string, clean bool) bool {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
 		return false
@@ -1084,7 +1460,9 @@ func isLegacyDaemonStarting(dataDir string) bool {
 			continue
 		}
 		if !daemon.ProcessAlive(pid) {
-			_ = os.Remove(path)
+			if clean {
+				_ = os.Remove(path)
+			}
 			continue
 		}
 		return true
@@ -1093,33 +1471,27 @@ func isLegacyDaemonStarting(dataDir string) bool {
 }
 
 // IsDaemonStarting reports whether the shared kit daemon start lock is held.
-func IsDaemonStarting(dataDir string) bool {
-	return isDaemonStarting(dataDir) || isLegacyDaemonStarting(dataDir)
+func IsDaemonStarting(ctx context.Context, dataDir string) bool {
+	return isDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true)
 }
 
 // IsDaemonActive reports whether a server process is managing dataDir.
-func IsDaemonActive(dataDir string, authToken ...string) bool {
-	return hasLiveDaemonRuntime(dataDir, authToken...) ||
-		IsDaemonStarting(dataDir)
+func IsDaemonActive(ctx context.Context, dataDir string, authToken ...string) bool {
+	return hasLiveDaemonRuntime(ctx, dataDir, authToken...) ||
+		IsDaemonStarting(ctx, dataDir) ||
+		isDaemonOwnerLockHeld(dataDir)
 }
 
 // IsLocalDaemonActive reports whether a writable local daemon is managing the
 // SQLite archive in dataDir.
-func IsLocalDaemonActive(dataDir string, authToken ...string) bool {
-	return hasLiveWritableDaemonRuntime(dataDir, authToken...) ||
-		IsDaemonStarting(dataDir)
+func IsLocalDaemonActive(ctx context.Context, dataDir string, authToken ...string) bool {
+	return hasLiveWritableDaemonRuntime(ctx, dataDir, authToken...) ||
+		IsDaemonStarting(ctx, dataDir) ||
+		isDaemonOwnerLockHeld(dataDir)
 }
 
-// WaitForDaemonStartup polls until the daemon start lock clears or a running daemon is
-// detected, up to the given timeout.
-func WaitForDaemonStartup(
-	dataDir string, timeout time.Duration, authToken ...string,
-) bool {
-	return WaitForDaemonStartupContext(
-		context.Background(), dataDir, timeout, authToken...,
-	)
-}
-
+// WaitForDaemonStartupContext polls until the daemon start lock clears or a
+// running daemon is detected, up to the given timeout or until ctx ends.
 func WaitForDaemonStartupContext(
 	ctx context.Context,
 	dataDir string,
@@ -1128,13 +1500,13 @@ func WaitForDaemonStartupContext(
 ) bool {
 	started := time.Now()
 	deadline := started.Add(timeout)
-	progress := daemonLaunchProgressWriter{w: os.Stderr}
+	progress := daemonLaunchProgressWriter{w: daemonProgressWriter(ctx)}
 	var lastUpdate time.Time
 	for time.Now().Before(deadline) {
-		if FindDaemonRuntime(dataDir, authToken...) != nil {
+		if FindDaemonRuntime(ctx, dataDir, authToken...) != nil {
 			return true
 		}
-		if !IsDaemonStarting(dataDir) {
+		if !IsDaemonStarting(ctx, dataDir) {
 			return false
 		}
 		state := readStartupState(dataDir)
@@ -1166,4 +1538,28 @@ func probeHostForDial(host string) string {
 	default:
 		return host
 	}
+}
+
+func publishPersistentDaemon(dataDir string) error {
+	store := runtimeStore(dataDir)
+	path, err := store.Path(os.Getpid())
+	if err != nil {
+		return err
+	}
+	rec, err := store.Read(path)
+	if err != nil {
+		st := readStartupState(dataDir)
+		if st == nil || st.PID != os.Getpid() || st.RuntimeError == "" {
+			return err
+		}
+		st.Persistent, st.IdleTimeout = true, "0s"
+		data, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		return writeStartupState(dataDir, data)
+	}
+	rec.Metadata[runtimePersistent], rec.Metadata[runtimeIdleTimeout] = "true", "0s"
+	_, err = store.Write(rec)
+	return err
 }

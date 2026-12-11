@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +20,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func newStatsCommand() *cobra.Command {
@@ -30,12 +32,18 @@ func newStatsCommand() *cobra.Command {
 		includeGitOutcomes, includeGHOutcomes bool
 	)
 	cmd := &cobra.Command{
-		Use:          "stats",
-		Short:        "Window-scoped workspace analytics (v1 schema)",
+		Use:   "stats",
+		Short: "Window-scoped workspace analytics (v1 schema)",
+		Long: "Summarize sessions, activity, and outcomes within a bounded time window. " +
+			"--since and --until accept Nd, Nh, YYYY-MM-DD, or RFC3339. " +
+			"GitHub outcome enrichment is opt-in and may contact GitHub.",
 		GroupID:      groupData,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateStatsCLIWindow(since, until, timezone); err != nil {
+				return err
+			}
 			svc, cleanup, err := openStatsService(cmd)
 			if err != nil {
 				return err
@@ -55,7 +63,11 @@ func newStatsCommand() *cobra.Command {
 				includeGitOutcomes = true
 			}
 			var ghToken string
-			if includeGHOutcomes {
+			server, _ := cmd.Flags().GetString("server")
+			if server != "" && timezone == "" {
+				timezone = localTimezone()
+			}
+			if includeGHOutcomes && server == "" {
 				ghToken = resolveGitHubToken(cmd.Context())
 			}
 			stats, err := svc.Stats(cmd.Context(), service.StatsFilter{
@@ -89,6 +101,7 @@ func newStatsCommand() *cobra.Command {
 		&includeProjects, &excludeProjects,
 		&includeGitOutcomes, &includeGHOutcomes,
 	)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -102,12 +115,20 @@ func newStatsCommand() *cobra.Command {
 // argv (visible to other local users via ps/proc/cmdline, and
 // commonly captured by CI logs and crash reporters).
 func resolveGitHubToken(ctx context.Context) string {
+	return resolveGitHubTokenForHost(ctx, "")
+}
+
+func resolveGitHubTokenForHost(ctx context.Context, host string) string {
 	if t := strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN")); t != "" {
 		return t
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "gh", "auth", "token")
+	args := []string{"auth", "token"}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	cmd := consolewindow.CommandContext(cctx, "gh", args...)
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {
@@ -152,11 +173,29 @@ func registerStatsFlags(
 func openStatsService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if server != "" {
+		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), server, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !caps.SessionStatsAvailable {
+			return nil, nil, errors.New("stats not available from this server; try --local")
+		}
+		return servicehttp.NewHTTPBackendForServer(server, token, caps), func() {}, nil
+	}
+
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransport(&cfg, transportIntentRead, 0)
+	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentRead, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -646,4 +685,24 @@ func sortedInt64Map(m map[string]int64) []kvInt64 {
 		return out[i].key < out[j].key
 	})
 	return out
+}
+
+// Validate existing window syntax before resolving or starting the daemon.
+// Stats deliberately has a narrower duration grammar than session --since.
+func validateStatsCLIWindow(since, until, timezone string) error {
+	now := time.Now()
+	for _, point := range []struct{ name, value string }{{"since", since}, {"until", until}} {
+		if point.value == "" {
+			continue
+		}
+		if _, err := db.ParseWindowPoint(point.value, now); err != nil {
+			return cliValidationError(fmt.Errorf("invalid --%s: %w", point.name, err), "use --"+point.name+" with Nd, Nh, YYYY-MM-DD, or RFC3339")
+		}
+	}
+	if timezone != "" {
+		if _, err := time.LoadLocation(timezone); err != nil {
+			return cliValidationError(fmt.Errorf("invalid --timezone: %w", err), "use an IANA timezone such as America/New_York or UTC")
+		}
+	}
+	return nil
 }

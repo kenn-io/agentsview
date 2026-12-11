@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -26,7 +27,7 @@ func replicaVectorUnavailableReason(
 		fps = append(fps, g.Fingerprint)
 	}
 	return fmt.Sprintf(
-		"semantic search: %s (present: %s); run 'agentsview %s push' from a "+
+		"semantic search: %s (present: %s); run 'agentsview replica %s push' from a "+
 			"machine with a matching [vector.embeddings] config",
 		unavailable, strings.Join(fps, ", "), backend.Name())
 }
@@ -53,12 +54,14 @@ func replicaVectorUnavailableReason(
 // restart re-runs this gate.
 func wireReplicaVectorSearch(
 	ctx context.Context, appCfg config.Config, backend storage.Replica,
-	store storage.ReplicaStore, label string,
+	store storage.ReplicaStore, label string, warmer *queryWarmer,
 ) error {
 	vectorStore, ok := store.(storage.VectorSearchStore)
 	if !ok {
 		return nil
 	}
+	_, hosted := store.(*postgres.HostedStore)
+	hostedHint := "configure [vector] and [vector.embeddings] for the hosted target, then run 'agentsview replica pg hosted-provision provision' with the owner target"
 	provider, ok := backend.(storage.VectorSearchProvider)
 	if !ok {
 		vectorStore.SetSemanticUnavailableReason(fmt.Sprintf(
@@ -73,17 +76,26 @@ func wireReplicaVectorSearch(
 	if !appCfg.Vector.Enabled && appCfg.DeploymentEmbeddings != nil {
 		adopted, err := adoptReplicaVectorConfig(ctx, appCfg, backend, store)
 		if err != nil {
-			vectorStore.SetSemanticUnavailableReason(err.Error())
-			log.Printf("%s: %v", label, err)
+			reason := err.Error()
+			if hosted {
+				reason, _, _ = strings.Cut(reason, ";")
+				reason += "; " + hostedHint
+			}
+			vectorStore.SetSemanticUnavailableReason(reason)
+			log.Printf("%s: %s", label, reason)
 			return nil
 		}
 		appCfg = adopted
 	}
 	if !appCfg.Vector.Enabled {
+		if hosted {
+			vectorStore.SetSemanticUnavailableReason("semantic search: " + hostedHint)
+			return nil
+		}
 		vectorStore.SetSemanticUnavailableReason(fmt.Sprintf(
 			"semantic search: %s requires [vector] enabled with a matching "+
 				"[vector.embeddings] config and a generation pushed by "+
-				"'agentsview %s push'", backend.DisplayName(), backend.Name()))
+				"'agentsview replica %s push'", backend.DisplayName(), backend.Name()))
 		return nil
 	}
 	gen := vectorGeneration(appCfg.Vector.Embeddings)
@@ -91,8 +103,9 @@ func wireReplicaVectorSearch(
 	if err != nil {
 		return fmt.Errorf("building query encoder: %w", err)
 	}
+	encode := enc.Encode
 	encodeQuery := func(ctx context.Context, text string) ([]float32, error) {
-		return kitvec.EncodeOne(ctx, enc, text)
+		return kitvec.EncodeOne(ctx, encode, text)
 	}
 	info := storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model}
 	searcher, unavailable, err := provider.OpenVectorSearcher(
@@ -106,9 +119,16 @@ func wireReplicaVectorSearch(
 			log.Printf("%s: listing vector generations: %v", label, err)
 		}
 		reason := replicaVectorUnavailableReason(backend, unavailable, present)
+		if hosted {
+			unavailable = strings.TrimSuffix(unavailable, " (interrupted push?)")
+			reason = "semantic search: " + unavailable + "; " + hostedHint
+		}
 		vectorStore.SetSemanticUnavailableReason(reason)
 		log.Printf("%s: %s", label, reason)
 		return nil
+	}
+	if warmer != nil {
+		encode = warmer.wrap(enc, appCfg.Vector.Embeddings)
 	}
 	vectorStore.SetVectorSearcher(searcher)
 	log.Printf("%s: semantic search enabled (fingerprint %s, model %s)",
@@ -129,15 +149,27 @@ var wireReplicaReadVectorSearchFn = wireReplicaReadVectorSearch
 // as a warning and the command continues with semantic search returning
 // db.ErrSemanticUnavailable. Stores that are not replica stores (test fakes
 // injected through the store opener) are left untouched.
+// blockHostedReplicaRead keeps the hosted switch, which retires workstation
+// derivation, from giving a direct read an encoder. Replica servers own their
+// own encoding and never pass through here.
+func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool {
+	vectorStore, ok := store.(storage.VectorSearchStore)
+	if !ok || !cfg.HostedRawMode() {
+		return false
+	}
+	vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
+	return true
+}
+
 func wireReplicaReadVectorSearch(
-	cfg config.Config, backend storage.Replica, store db.Store,
+	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store, warmer *queryWarmer,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
-	if !ok {
+	if !ok || blockHostedReplicaRead(cfg, replicaStore) {
 		return
 	}
 	if err := wireReplicaVectorSearch(
-		context.Background(), cfg, backend, replicaStore, backend.Name()+" read",
+		ctx, cfg, backend, replicaStore, backend.Name()+" read", warmer,
 	); err != nil {
 		log.Printf(
 			"warning: wiring %s semantic search: %v; continuing without semantic search",

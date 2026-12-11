@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vite-plus/test";
-import { buildResumeCommand, formatResumeResponseCommand, supportsResume } from "./resume.js";
+import {
+  buildResumeCommand,
+  canResumeSession,
+  formatResumeResponseCommand,
+  supportsResume,
+} from "./resume.js";
 
 describe("supportsResume", () => {
   it("returns true for supported agents", () => {
@@ -7,9 +12,11 @@ describe("supportsResume", () => {
     expect(supportsResume("codex")).toBe(true);
     expect(supportsResume("traex")).toBe(true);
     expect(supportsResume("augure-code")).toBe(true);
+    expect(supportsResume("open-interpreter")).toBe(true);
     expect(supportsResume("copilot")).toBe(true);
     expect(supportsResume("cursor")).toBe(true);
     expect(supportsResume("gemini")).toBe(true);
+    expect(supportsResume("antigravity-cli")).toBe(true);
     expect(supportsResume("opencode")).toBe(true);
     expect(supportsResume("amp")).toBe(true);
     expect(supportsResume("kiro")).toBe(true);
@@ -61,9 +68,6 @@ describe("buildResumeCommand", () => {
       }),
     ).toBe("claude --resume abc-123 --dangerously-skip-permissions --fork-session --print");
   });
-  it("generates claude resume command", () => {
-    expect(buildResumeCommand("claude", "abc-123-def")).toBe("claude --resume abc-123-def");
-  });
 
   it("generates codex resume command", () => {
     expect(buildResumeCommand("codex", "codex:sess-1")).toBe("codex resume sess-1");
@@ -83,6 +87,15 @@ describe("buildResumeCommand", () => {
     );
   });
 
+  it("generates open-interpreter resume command with the interpreter CLI", () => {
+    expect(buildResumeCommand("open-interpreter", "open-interpreter:sess-1")).toBe(
+      "interpreter resume sess-1",
+    );
+    expect(
+      buildResumeCommand("open-interpreter", "open-interpreter:run-1", { model: "glm-5.2" }),
+    ).toBe("interpreter resume run-1 -m 'glm-5.2'");
+  });
+
   it("leaves possible collision IDs to the server for every agent", () => {
     expect(buildResumeCommand("gemini", "gemini:abc_alt-0a1b2c3d4e5f6a7b")).toBeNull();
     expect(buildResumeCommand("gemini", "host~gemini:abc_alt-0a1b2c3d4e5f6a7b")).toBeNull();
@@ -97,6 +110,9 @@ describe("buildResumeCommand", () => {
     expect(buildResumeCommand("traex", `traex:${page}`)).toBe(`traex resume ${thread}`);
     expect(buildResumeCommand("augure-code", `augure-code:${page}`)).toBe(
       `augure resume ${thread}`,
+    );
+    expect(buildResumeCommand("open-interpreter", `open-interpreter:${page}`)).toBe(
+      `interpreter resume ${thread}`,
     );
     expect(buildResumeCommand("codex", `codex:${thread}`)).toBe(`codex resume ${thread}`);
     expect(buildResumeCommand("augure-code", "augure-code:run_1")).toBe("augure resume run_1");
@@ -129,6 +145,15 @@ describe("buildResumeCommand", () => {
     expect(buildResumeCommand("gemini", "gemini:sess-2")).toBe("gemini --resume sess-2");
   });
 
+  it.each([
+    ["antigravity-cli:abc-123", true],
+    ["antigravity-cli:implicit-abc", false],
+    ["host~antigravity-cli:implicit-abc", false],
+    ["antigravity-cli:implicit-abc~cohort", false],
+  ])("checks Antigravity session %s", (id, expected) => {
+    expect(canResumeSession({ agent: "antigravity-cli", id, cwd: "/work" })).toBe(expected);
+  });
+
   it("returns null for cursor (server-only resume)", () => {
     expect(buildResumeCommand("cursor", "cursor:chat-7")).toBeNull();
   });
@@ -149,10 +174,6 @@ describe("buildResumeCommand", () => {
 
   it("returns null for pi (server-only resume)", () => {
     expect(buildResumeCommand("pi", "pi:session-1")).toBeNull();
-  });
-
-  it("strips agent prefix from compound IDs", () => {
-    expect(buildResumeCommand("codex", "codex:my-session-id")).toBe("codex resume my-session-id");
   });
 
   it("handles plain IDs without prefix", () => {
@@ -292,6 +313,18 @@ describe("formatResumeResponseCommand", () => {
     ).toBe(
       "cd '/tmp/project dir/frontend' && " +
         "cursor agent --resume chat-7 --workspace '/tmp/project dir'",
+    );
+  });
+
+  it("enters a Windows cursor cwd with PowerShell", () => {
+    expect(
+      formatResumeResponseCommand("cursor", {
+        command: "cursor agent --resume chat-7 --workspace 'C:\\work'",
+        cwd: "C:\\work\\it's",
+      }),
+    ).toBe(
+      "Set-Location -LiteralPath 'C:\\work\\it''s' -ErrorAction Stop; " +
+        "cursor agent --resume chat-7 --workspace 'C:\\work'",
     );
   });
 

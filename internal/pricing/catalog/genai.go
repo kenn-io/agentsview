@@ -164,7 +164,7 @@ type rawGenAIMatch struct {
 // FetchGenAIPricesContext downloads and parses the current GenAI Prices v2
 // document. The returned value retains the upstream JSON for persistence.
 func FetchGenAIPricesContext(ctx context.Context) (*GenAIPrices, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newClient()
 	return fetchGenAIPrices(ctx, client, GenAIPricesURL)
 }
 
@@ -173,7 +173,7 @@ func FetchGenAIPricesContext(ctx context.Context) (*GenAIPrices, error) {
 func FetchGenAIPricesAtRef(
 	ctx context.Context, ref string,
 ) (*GenAIPrices, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newClient()
 	return fetchGenAIPrices(
 		ctx, client, genAIPricesBaseURL+ref+"/"+genAIPricesPath,
 	)
@@ -724,6 +724,42 @@ func (m *genAIModel) activePrices(timestamp time.Time) map[string]genAIRate {
 		}
 	}
 	return m.prices[0].prices
+}
+
+// PriceChanges returns, in order, every instant strictly between from and
+// to at which some model's active conditional price can change: each start
+// date, and each daily start and end of a time-of-day window. Resolve
+// returns the same price for every timestamp between two adjacent instants.
+func (p *GenAIPrices) PriceChanges(from, to time.Time) []time.Time {
+	if p == nil || !from.Before(to) {
+		return nil
+	}
+	var out []time.Time
+	add := func(t time.Time) {
+		if t.After(from) && t.Before(to) {
+			out = append(out, t)
+		}
+	}
+	firstDay := from.UTC().Truncate(24 * time.Hour)
+	for _, provider := range p.providers {
+		for _, model := range provider.models {
+			for _, conditional := range model.prices {
+				c := conditional.constraint
+				switch c.kind {
+				case genAIConstraintAlways:
+				case genAIConstraintStartDate:
+					add(c.startDate)
+				case genAIConstraintTimeOfDay:
+					for day := firstDay; day.Before(to); day = day.Add(24 * time.Hour) {
+						add(day.Add(c.startTime))
+						add(day.Add(c.endTime))
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return slices.CompactFunc(out, time.Time.Equal)
 }
 
 func (c genAIConstraint) active(timestamp time.Time) bool {

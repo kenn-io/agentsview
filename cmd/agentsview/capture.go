@@ -24,8 +24,12 @@ type captureRunFlags struct {
 
 func newCaptureCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "capture",
-		Short:        "Capture one non-interactive agent execution",
+		Use:   "capture",
+		Short: "Capture one non-interactive agent execution",
+		Long: "Capture one non-interactive Claude or Codex execution and produce a recoverable usage result. " +
+			"run launches the exact producer command after --; report recovers or replays its capture.",
+		Example: "  agentsview capture run --help\n" +
+			"  agentsview capture report --help",
 		GroupID:      groupUsage,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -38,6 +42,19 @@ func newCaptureCommand() *cobra.Command {
 	return cmd
 }
 
+// requireLocalCaptureAllowed refuses one-shot capture work in hosted raw mode
+// before touching capture state, launching a producer, or loading pricing.
+func requireLocalCaptureAllowed() error {
+	hosted, err := config.LoadHostedRawMode()
+	if err != nil {
+		return err
+	}
+	if hosted {
+		return config.ErrHostedRawMode
+	}
+	return nil
+}
+
 func newCaptureRunCommand() *cobra.Command {
 	flags := captureRunFlags{}
 	cmd := &cobra.Command{
@@ -47,6 +64,9 @@ func newCaptureRunCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.ArgsLenAtDash() != 0 {
 				return errors.New("producer command must follow --")
+			}
+			if err := requireLocalCaptureAllowed(); err != nil {
+				return err
 			}
 			cfg, err := config.LoadCapture()
 			if err != nil {
@@ -122,7 +142,8 @@ func newCaptureReportCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			_, err := capture.Report(cmd.Context(), capture.ReportOptions{
 				CaptureDir: captureDir, ResultPath: result,
-				Stdout: cmd.OutOrStdout(),
+				Stdout:         cmd.OutOrStdout(),
+				BeforeFinalize: requireLocalCaptureAllowed,
 				LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
 					cfg, loadErr := config.LoadCapture()
 					if loadErr != nil {

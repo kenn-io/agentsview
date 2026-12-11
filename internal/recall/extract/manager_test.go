@@ -1853,6 +1853,38 @@ func TestManagerRevisitSyncsEntryContext(t *testing.T) {
 	}
 }
 
+func TestManagerDiscardsSessionMovedOutOfProjectFilterMidExtraction(t *testing.T) {
+	d := newTestArchive(t)
+	ctx := t.Context()
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
+	var moveErr error
+	server, log := modelServer(t, func(_ string, call int) (int, string) {
+		if call == 2 {
+			// The session moves out of scope while its second unit is at
+			// the model: units after this must never be sent.
+			_, moveErr = d.AssignSessionProject(ctx, "sess-1", "scratch")
+		}
+		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
+	})
+	seedSession(t, d, "sess-1", turnMessages("a", "b", "c", "d"), nil)
+	m := newManager(t, d, server.URL, nil)
+
+	result, err := m.RunPass(ctx, PassOptions{})
+	server.Close() // Join the handler before reading moveErr.
+	require.NoError(t, moveErr)
+	require.NoError(t, err)
+	assert.Equal(t, 2, log.count(), "units after the move must not reach the model")
+	assert.Equal(t, 1, result.Failed)
+	assert.Zero(t, result.Sessions)
+	status, err := m.Status(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, status.Stats.Entries, "output from the moved session must be discarded")
+	assert.Equal(t, 1, status.ProjectExcludedSessions)
+	_, found, err := d.ExtractProgress(ctx, "sess-1", m.Fingerprint())
+	require.NoError(t, err)
+	assert.False(t, found, "the end-of-pass retraction removes the excluded session's progress")
+}
+
 func TestManagerDiscardsSessionTrashedMidExtraction(t *testing.T) {
 	d := newTestArchive(t)
 	ctx := t.Context()
@@ -2837,13 +2869,13 @@ func TestManagerRepairsFailedZeroUnitSession(t *testing.T) {
 	}
 }
 
-// TestManagerScheduledPassSkipsSessionsTrashedAfterSelection pins that
+// TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection pins that
 // eligibility lost between candidate selection and the session's first
 // snapshot is drift, not a pass failure: selection only returns eligible
-// sessions, so one that reads back trashed was excluded concurrently.
+// sessions, so one refused at the first snapshot was excluded concurrently.
 // Aborting would throw away the pass's remaining candidates; the session
 // must be skipped the way every later drift check skips.
-func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
+func TestManagerScheduledPassSkipsSessionsIneligibleAfterSelection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d, err := db.Open(t.Context(), path)
@@ -2861,12 +2893,11 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 		require.FailNowf(t, "test failed", "opening side connection: %v", err)
 	}
 	t.Cleanup(func() { _ = side.Close() })
+	var moveErr error
 	server, _ := modelServer(t, func(_ string, call int) (int, string) {
 		if call == 1 {
 			// While the manager waits on sess-a's model call, the other
-			// two candidates — already selected — become ineligible:
-			// sess-b is trashed and sess-c's row vanishes entirely, so
-			// their first snapshots read as ineligible and missing.
+			// candidates lose eligibility after selection.
 			if _, err := side.ExecContext(ctx, "UPDATE sessions SET deleted_at = "+
 				"'2026-01-01T00:00:00.000Z' WHERE id = 'sess-b'"); err != nil {
 				assert.Failf(t, "test failed", "trashing session: %v", err)
@@ -2875,6 +2906,8 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 				"DELETE FROM sessions WHERE id = 'sess-c'"); err != nil {
 				assert.Failf(t, "test failed", "deleting session: %v", err)
 			}
+			_, moveErr = side.ExecContext(ctx,
+				"UPDATE sessions SET project = 'scratch' WHERE id = 'sess-d'")
 		}
 		return http.StatusOK, completionBody(t, entriesJSON(t, "x"))
 	})
@@ -2884,18 +2917,18 @@ func TestManagerScheduledPassSkipsSessionsTrashedAfterSelection(t *testing.T) {
 		endedAgo(2*time.Hour))
 	seedSession(t, d, "sess-c", turnMessages("try this", "tried"),
 		endedAgo(3*time.Hour))
+	seedSession(t, d, "sess-d", turnMessages("check this", "checked"),
+		endedAgo(4*time.Hour))
+	d.SetExtractProjectFilter(nil, []string{"scratch"})
 	m := newManager(t, d, server.URL, nil)
 
 	result, err := m.RunPass(ctx, PassOptions{})
-	if err != nil {
-		require.FailNowf(t, "test failed", "RunPass: %v; a session trashed or deleted after "+
-			"selection is drift, not a pass failure", err)
-	}
-	if result.Sessions != 1 || result.Failed != 0 {
-		require.FailNowf(t, "test failed", "result = %+v; want the surviving session done and the "+
-			"trashed and deleted ones skipped silently", result)
-	}
-	for _, id := range []string{"sess-b", "sess-c"} {
+	server.Close() // Join the handler before asserting the reassignment result.
+	require.NoError(t, moveErr, "reclassifying session")
+	require.NoError(t, err, "ineligibility after selection is drift, not a pass failure")
+	assert.Equal(t, 1, result.Sessions)
+	assert.Zero(t, result.Failed)
+	for _, id := range []string{"sess-b", "sess-c", "sess-d"} {
 		if _, found, err := d.ExtractProgress(
 			ctx, id, m.Fingerprint(),
 		); err != nil || found {

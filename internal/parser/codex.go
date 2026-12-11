@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 // Codex JSONL entry types.
@@ -29,6 +32,7 @@ const (
 	codexTypeEventMsg         = "event_msg"
 	codexTypeHistoryMutation  = "history_mutation"
 	codexTypeTokenUsageRecord = "token_usage_record"
+	codexTypeCompacted        = "compacted"
 	codexOriginatorExec       = "codex_exec"
 )
 
@@ -61,6 +65,12 @@ type codexSessionIndexEntry struct {
 // codexSessionBuilder accumulates state while scanning a Codex
 // JSONL session file line by line.
 type codexSessionBuilder struct {
+	sourceLine         int
+	sourceTurnID       string
+	sourceInTurn       bool
+	sourceTurnContexts []string
+	// sourceTimestamp is the envelope timestamp of the line being processed.
+	sourceTimestamp time.Time
 	codexCursorState
 	agent       AgentType
 	incremental bool
@@ -68,13 +78,14 @@ type codexSessionBuilder struct {
 	// implementation keeps the slice-based behavior, the streaming one
 	// batches into a scratch store.
 	sink                        CodexSessionSink
-	projectContext              context.Context
 	resolveParentTurns          codexParentTurnResolver
 	parentTurnIDs               map[string]struct{}
 	firstMessage                string
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
+	startCwd                    string
+	startCwdSeen                bool
 	parentSessionID             string
 	relationshipType            RelationshipType
 	historyBase                 string
@@ -86,11 +97,15 @@ type codexSessionBuilder struct {
 	gitBranch                   string
 	gitRemote                   string
 	callNames                   map[string]string
+	launchedCalls               map[string]*codexLaunchCall
+	launchedRuns                []string
 	agentSpawnCalls             map[string]string
 	agentWaitCalls              map[string]string
 	pendingAgentEvents          map[string][]codexPendingEvent
 	unattachedTokenUsage        bool
 	committedUsageTarget        *int
+	committedReasoningTarget    *int
+	committedUsageExact         bool
 	committedUsageBlockedByUser bool
 	messageUsageUpdates         []ParsedMessageTokenUsageUpdate
 	checkpointUnsafe            bool
@@ -138,7 +153,7 @@ func (g *codexForkGate) retryReason() string {
 	if g.resolvedOnce {
 		return ""
 	}
-	return "codex parent turns unresolved for " + g.parentSessionID
+	return "could not read the Codex session it was forked from (" + g.parentSessionID + ")"
 }
 
 type codexParentTurnResolver func(string) (map[string]struct{}, bool)
@@ -223,6 +238,7 @@ type codexToolCallRef struct {
 }
 
 type codexPendingEvent struct {
+	origin    CodexMessageOrigin
 	agentID   string
 	source    string
 	status    string
@@ -232,7 +248,6 @@ type codexPendingEvent struct {
 }
 
 func newCodexSessionBuilder(
-	ctx context.Context,
 	agent AgentType,
 	_ bool,
 	resolveParentTurns codexParentTurnResolver,
@@ -241,7 +256,6 @@ func newCodexSessionBuilder(
 	return &codexSessionBuilder{
 		agent:              agent,
 		sink:               sink,
-		projectContext:     ctx,
 		resolveParentTurns: resolveParentTurns,
 		project:            "unknown",
 		callNames:          make(map[string]string),
@@ -271,7 +285,12 @@ func (b *codexSessionBuilder) suppresses(
 		b.resolveParentTurns != nil {
 		b.parentTurnIDs, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
 	}
-	return b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	wasActive := b.forkGate.active
+	suppressed := b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	if wasActive && !b.forkGate.active {
+		b.clearUsageDedupKeys()
+	}
+	return suppressed
 }
 
 func (b *codexSessionBuilder) incrementalSeed() codexIncrementalSeed {
@@ -376,8 +395,23 @@ func (b *codexSessionBuilder) refreshPendingCallPositions() {
 func (b *codexSessionBuilder) processLine(ctx context.Context,
 	line string,
 ) (skip bool, err error) {
+	b.sourceLine++
+	lineType := gjson.Get(line, "type").Str
+	// A token_usage_record is commonly followed by response_item and
+	// item_completed lines before Codex emits the mirrored token_count, so the
+	// record stays pending across those lines. The next non-repeat token_count
+	// resolves it, and a new turn expires it.
+	if lineType == codexTypeTurnContext {
+		b.expireUsageRecordAtTurn()
+	}
+	if lineType == codexTypeTurnContext {
+		b.sourceTurnID = strings.Clone(gjson.Get(line, "payload.turn_id").Str)
+		b.sourceTurnContexts = append(b.sourceTurnContexts, b.sourceTurnID)
+		b.sourceInTurn = true
+	}
 	tsStr := gjson.Get(line, "timestamp").Str
 	ts := parseTimestamp(tsStr)
+	b.sourceTimestamp = ts
 	if ts.IsZero() {
 		if tsStr != "" {
 			logParseError(tsStr)
@@ -398,20 +432,28 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			// too — the fork's own meta came first and wins.
 			return false, nil
 		}
-		return b.handleSessionMeta(payload, ts), nil
+		return b.handleSessionMeta(ctx, payload, ts), nil
 	case codexTypeTurnContext:
 		if b.suppresses(codexTypeTurnContext, payload) {
 			return false, nil
 		}
-		b.model = payload.Get("model").Str
-		b.reasoningEffort = payload.Get("effort").Str
+		b.importedTurn = false
+		b.model = strings.Clone(payload.Get("model").Str)
+		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
 		if b.suppresses(codexTypeResponseItem, payload) {
 			return false, nil
 		}
 		b.handleResponseItem(ctx, payload, ts)
 	case codexTypeEventMsg:
+		if payload.Get("type").Str == "thread_settings_applied" {
+			b.applyThreadSettings(payload)
+			return false, nil
+		}
 		if b.suppresses(codexTypeEventMsg, payload) {
+			if payload.Get("type").Str == "token_count" {
+				b.observeTokenCountPayload(payload)
+			}
 			return false, nil
 		}
 		b.handleEventMsg(payload)
@@ -419,11 +461,43 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		return false, b.handleHistoryMutation(ctx, payload, ts)
 	case codexTypeTokenUsageRecord:
 		if b.suppresses(codexTypeTokenUsageRecord, payload) {
+			b.observeTokenUsageRecordPayload(payload)
 			return false, nil
 		}
 		b.handleTokenUsageRecord(payload)
+	case codexTypeCompacted:
+		if b.suppresses(codexTypeCompacted, payload) {
+			b.observeCompacted(payload.Get("compaction_response_id").Str)
+			return false, nil
+		}
+		b.handleCompacted(payload, ts)
 	}
 	return false, nil
+}
+
+// handleCompacted records a compaction as a system boundary carrying the
+// summary Codex keeps in place of the earlier history. Remote compaction
+// writes no summary; its boundary stays empty, because the divider already
+// labels every compaction. The record's
+// replacement_history repeats messages already in the transcript and is not
+// replayed. The boundary is never a usage target: the compaction call's usage
+// belongs to the response that produced it.
+func (b *codexSessionBuilder) handleCompacted(payload gjson.Result, ts time.Time) {
+	b.observeCompacted(payload.Get("compaction_response_id").Str)
+	// A copy keeps the stored row from holding the whole line, which carries
+	// replacement_history, in memory.
+	content := strings.Clone(strings.TrimSpace(payload.Get("message").Str))
+	b.sink.AppendMessage(ParsedMessage{
+		CodexOrigin:       CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		Role:              RoleAssistant,
+		Content:           content,
+		Timestamp:         ts,
+		IsSystem:          true,
+		ContentLength:     len(content),
+		SourceType:        "system",
+		SourceSubtype:     "compact_boundary",
+		IsCompactBoundary: true,
+	})
 }
 
 // codexAcceptSessionMetaID keeps the first nonempty ID as the file's owner.
@@ -437,26 +511,35 @@ func codexAcceptSessionMetaID(sessionID *string, id string) bool {
 }
 
 func (b *codexSessionBuilder) handleSessionMeta(
-	payload gjson.Result, envelopeTS time.Time,
+	ctx context.Context, payload gjson.Result, envelopeTS time.Time,
 ) (skip bool) {
 	// Legacy forks copy foreign metadata without explicit lineage fields.
-	if !codexAcceptSessionMetaID(&b.sessionID, payload.Get("id").Str) {
+	if !codexAcceptSessionMetaID(&b.sessionID, strings.Clone(payload.Get("id").Str)) {
 		return false
 	}
-	b.metaSessionID = payload.Get("session_id").Str
-	b.historyBase = strings.TrimSpace(payload.Get("history_base.thread_id").Str)
-	b.forkedFromID = strings.TrimSpace(payload.Get("forked_from_id").Str)
+	if !b.startCwdSeen {
+		b.startCwd = strings.Clone(payload.Get("cwd").Str)
+		b.startCwdSeen = true
+	}
+	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
+	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
+	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
 	b.forkBaseInherited = codexForkBaseInherited(payload, b.historyBase, b.forkedFromID)
-	b.agentPath = strings.TrimSpace(payload.Get("agent_path").Str)
+	b.agentPath = strings.Clone(strings.TrimSpace(payload.Get("agent_path").Str))
 	if b.agentPath == "" {
-		b.agentPath = strings.TrimSpace(
+		b.agentPath = strings.Clone(strings.TrimSpace(
 			payload.Get("source.subagent.thread_spawn.agent_path").Str,
-		)
+		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
 	if b.parentSessionID != "" {
 		b.parentSessionID = codexSubagentSessionID(b.parentSessionID)
 		b.relationshipType = RelSubagent
+	} else if b.forkedFromID != "" {
+		// An ordinary fork names the thread it was forked from. Revert pages
+		// replace this with their continuation parent after parsing.
+		b.parentSessionID = codexSubagentSessionID(b.forkedFromID)
+		b.relationshipType = RelFork
 	}
 	if payload.Get("originator").Str == codexOriginatorExec && b.sessionKind != SessionKindRoborev {
 		b.sessionKind = SessionKindNonInteractive
@@ -466,16 +549,16 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	}
 
 	if cwd := payload.Get("cwd").Str; cwd != "" {
-		b.cwd = cwd
-		branch := payload.Get("git.branch").Str
+		b.cwd = strings.Clone(cwd)
+		branch := strings.Clone(payload.Get("git.branch").Str)
 		b.gitBranch = branch
 		// Codex replays omit git to keep the previous repository; only a
 		// git object replaces the recorded URL.
 		if git := payload.Get("git"); git.Exists() {
-			b.gitRemote = export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str)
+			b.gitRemote = strings.Clone(export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str))
 		}
 		if proj := ExtractProjectFromCwdWithBranchContext(
-			b.projectContext, cwd, branch,
+			ctx, b.cwd, branch,
 		); proj != "" {
 			b.project = proj
 		} else {
@@ -493,7 +576,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 ) {
 	switch payload.Get("type").Str {
 	case "function_call", "custom_tool_call":
-		b.handleFunctionCall(payload, ts)
+		b.handleFunctionCall(ctx, payload, ts)
 		return
 	case "function_call_output", "custom_tool_call_output":
 		b.handleFunctionCallOutput(ctx, payload, ts)
@@ -501,19 +584,30 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	case "agent_message":
 		b.handleAgentMessage(payload, ts)
 		return
+	case "image_generation_call":
+		b.handleImageGenerationCall(ctx, payload, ts)
+		return
+	case "reasoning":
+		b.handleReasoning(payload, ts)
+		return
 	}
 
-	role := payload.Get("role").Str
-	if role != "user" && role != "assistant" {
+	var msgRole RoleType
+	switch payload.Get("role").Str {
+	case "user":
+		msgRole = RoleUser
+	case "assistant":
+		msgRole = RoleAssistant
+	default:
 		return
 	}
 
 	content := extractCodexContent(payload)
-	if role == "user" && b.handleSubagentNotification(ctx, content, ts) {
+	if msgRole == RoleUser && b.handleSubagentNotification(ctx, content, ts) {
 		return
 	}
 
-	if role == "user" {
+	if msgRole == RoleUser {
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
@@ -523,14 +617,8 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	if role == "user" {
-		first, replay := b.observeUserPrompt(content)
-		if first {
-			b.firstMessage = truncate(
-				strings.ReplaceAll(content, "\n", " "), 300,
-			)
-		}
-		if replay {
+	if msgRole == RoleUser {
+		if b.observeUserPrompt(content) {
 			// Codex can re-emit the initial prompt verbatim after a
 			// turn_aborted continuation signal. Drop only that positively
 			// identified replay; otherwise an identical second prompt is
@@ -538,19 +626,25 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 			// not the truncated first-message preview.
 			return
 		}
+		b.observeFirstMessage(content)
 		b.committedUsageTarget = nil
+		b.committedReasoningTarget = nil
 		b.committedUsageBlockedByUser = true
 	}
 
 	msg := ParsedMessage{
-		Role:          RoleType(role),
+		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
+		Role:          msgRole,
 		Content:       content,
+		DialogueText:  new(content),
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
 	}
-	if role == string(RoleAssistant) {
+	if msgRole == RoleAssistant {
 		msg.ReasoningEffort = b.reasoningEffort
+		msg.ProviderID = b.serviceTierProviderID
 	}
 	b.sink.AppendMessage(msg)
 }
@@ -562,30 +656,169 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	if strings.TrimSpace(content) == "" {
 		return
 	}
-	first, replay := b.observeUserPrompt(content)
-	if first {
-		b.firstMessage = truncate(
-			strings.ReplaceAll(content, "\n", " "), 300,
-		)
-	}
-	if replay {
+	if b.observeUserPrompt(content) {
 		return
 	}
+	b.observeFirstMessage(content)
 	b.committedUsageTarget = nil
+	b.committedReasoningTarget = nil
 	b.committedUsageBlockedByUser = true
 	b.sink.AppendMessage(ParsedMessage{
+		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
 		Role:          RoleUser,
 		Content:       content,
+		DialogueText:  new(content),
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
 	})
 }
 
+var codexControlWrappers = []string{
+	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
+}
+
+// CodexPreviewText removes complete leading control wrappers from titles.
+// Transcript content remains unchanged.
+func CodexPreviewText(content string, imported bool) string {
+	if !imported {
+		return content
+	}
+	rest := trimClaudeSystemMessagePrefix(content)
+	for {
+		end, ok := codexControlWrapperEnd(rest)
+		if !ok {
+			rest = strings.TrimSpace(rest)
+			for _, tag := range codexControlWrappers {
+				if strings.HasPrefix(rest, "<"+tag+">") {
+					return rest
+				}
+			}
+			if isClaudeSystemMessage(rest) {
+				return ""
+			}
+			return rest
+		}
+		rest = trimClaudeSystemMessagePrefix(rest[end:])
+	}
+}
+
+// codexControlWrapperEnd matches nested recognized wrappers. A mismatched or
+// incomplete wrapper stays in the title with all of its content.
+func codexControlWrapperEnd(content string) (int, bool) {
+	var stack []string
+	for pos := 0; pos < len(content); {
+		start := strings.IndexByte(content[pos:], '<')
+		if start < 0 {
+			return 0, false
+		}
+		start += pos
+		if len(stack) == 0 && start != 0 {
+			return 0, false
+		}
+		end := strings.IndexByte(content[start:], '>')
+		if end < 0 {
+			return 0, false
+		}
+		end += start
+		if nested := strings.IndexByte(content[start+1:end], '<'); nested >= 0 {
+			if len(stack) == 0 {
+				return 0, false
+			}
+			pos = start + 1 + nested
+			continue
+		}
+		tag := content[start+1 : end]
+		closing := strings.HasPrefix(tag, "/")
+		name := strings.TrimPrefix(tag, "/")
+		if !slices.Contains(codexControlWrappers, name) {
+			if len(stack) == 0 {
+				return 0, false
+			}
+			pos = end + 1
+			continue
+		}
+		if closing {
+			if len(stack) == 0 || stack[len(stack)-1] != name {
+				return 0, false
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return end + 1, true
+			}
+		} else {
+			stack = append(stack, name)
+		}
+		pos = end + 1
+	}
+	return 0, false
+}
+
+func (b *codexSessionBuilder) observeFirstMessage(content string) {
+	if b.firstMessage != "" {
+		return
+	}
+	preview := CodexPreviewText(content, b.importedTurn)
+	if preview != "" {
+		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
+	}
+}
+
+// handleReasoning keeps a reasoning item's readable text as a thinking row.
+// Codex writes the summary under summary[].text and, for models that expose
+// it, raw reasoning under content[].text; the summary wins, as in Codex Cloud.
+// Encrypted reasoning with no readable text adds no row.
+func (b *codexSessionBuilder) handleReasoning(payload gjson.Result, ts time.Time) {
+	thinking := codexReasoningText(payload.Get("summary"))
+	if thinking == "" {
+		thinking = codexReasoningText(payload.Get("content"))
+	}
+	if thinking == "" {
+		return
+	}
+	content := "[Thinking]\n" + thinking + "\n[/Thinking]"
+	b.sink.AppendMessage(ParsedMessage{
+		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		Role:            RoleAssistant,
+		Content:         content,
+		DialogueText:    new(""),
+		ThinkingText:    thinking,
+		HasThinking:     true,
+		Timestamp:       ts,
+		ContentLength:   len(content),
+		Model:           b.model,
+		ReasoningEffort: b.reasoningEffort,
+		ProviderID:      b.serviceTierProviderID,
+	})
+}
+
+// codexReasoningText joins the nonblank text parts of a reasoning summary or
+// content array with blank lines, the thinking-block boundary used elsewhere.
+func codexReasoningText(parts gjson.Result) string {
+	var texts []string
+	for _, part := range parts.Array() {
+		if text := strings.TrimSpace(part.Get("text").Str); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	// Join returns a lone part as is; the copy keeps the row from holding
+	// the whole line, encrypted reasoning included, in memory.
+	return strings.Clone(strings.Join(texts, "\n\n"))
+}
+
+func (b *codexSessionBuilder) applyThreadSettings(payload gjson.Result) {
+	b.serviceTierProviderID = ""
+	if payload.Get("thread_settings.model_provider_id").Str == "openai" && payload.Get("thread_settings.service_tier").Str == "priority" {
+		b.serviceTierProviderID = pricing.OpenAIPriorityProviderID
+	}
+}
+
 func (b *codexSessionBuilder) handleEventMsg(payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
 	case "task_started", "task_complete", "turn_aborted":
+		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)
@@ -618,29 +851,60 @@ func (b *codexSessionBuilder) handleHistoryMutation(
 	}
 	for _, item := range items.Array() {
 		if b.incremental && b.codexResponseItemNeedsFullParse(item) {
-			return errCodexIncrementalNeedsFullParse
+			return needsFullParse(errCodexIncrementalNeedsFullParse, "subagent event")
 		}
 		b.handleResponseItem(ctx, item, ts)
 	}
 	return nil
 }
 
-func (b *codexSessionBuilder) handleTokenUsageRecord(
-	payload gjson.Result,
-) {
-	if b.agent != AgentTraeX {
-		return
-	}
-	usage := payload.Get("usage")
+func codexUsageRecordHasCounter(usage gjson.Result) bool {
 	if !usage.IsObject() {
-		return
+		return false
 	}
 	for _, counter := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens"} {
 		if usage.Get(counter).Type == gjson.Number {
-			b.applyTokenUsage(usage.Raw, payload.Get("response_id").Str)
-			return
+			return true
 		}
 	}
+	return false
+}
+
+func (b *codexSessionBuilder) observeTokenUsageRecordPayload(
+	payload gjson.Result,
+) (string, bool) {
+	usage := payload.Get("usage")
+	if !codexUsageRecordHasCounter(usage) {
+		return "", false
+	}
+	threadTotal := payload.Get("thread_token_usage.total_tokens")
+	if b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
+		return "", false
+	}
+	return usage.Raw, true
+}
+
+func (b *codexSessionBuilder) handleTokenUsageRecord(
+	payload gjson.Result,
+) {
+	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
+		b.attachTokenUsage(raw)
+	}
+}
+
+func (b *codexSessionBuilder) observeTokenCountPayload(
+	payload gjson.Result,
+) (string, bool) {
+	info := payload.Get("info")
+	raw := info.Get("last_token_usage").Raw
+	if raw == "" {
+		return "", false
+	}
+	total := info.Get("total_token_usage.total_tokens")
+	if b.observeTokenUsage(raw, info.Raw, total.Int(), total.Exists()) {
+		return "", false
+	}
+	return raw, true
 }
 
 func (b *codexSessionBuilder) markFirstUserReplayPossible() {
@@ -650,29 +914,36 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 func (b *codexSessionBuilder) handleTokenCountEvent(
 	payload gjson.Result,
 ) {
-	raw := payload.Get("info.last_token_usage").Raw
-	if raw == "" {
-		return
+	if raw, ok := b.observeTokenCountPayload(payload); ok {
+		b.attachTokenUsage(raw)
 	}
-	b.applyTokenUsage(raw, "")
 }
 
-func (b *codexSessionBuilder) applyTokenUsage(raw, responseID string) {
-	if b.observeTokenUsage(raw, responseID) {
-		return
-	}
-
+// handleTokenUsageRecord and handleTokenCountEvent dedupe first, then
+// attachTokenUsage attaches one call's usage.
+func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 	// Attach usage to the last assistant message without usage in the
 	// current turn; the sink stops at the user boundary so turns are
 	// never crossed.
-	if b.sink.ApplyTokenUsageToLastAssistant(raw) {
+	applied, sawResponse := b.sink.ApplyTokenUsageToLastAssistant(raw)
+	if applied {
 		return
 	}
-	if b.committedUsageBlockedByUser {
-		return
+	target := b.committedUsageTarget
+	if !sawResponse && b.committedReasoningTarget != nil {
+		target = b.committedReasoningTarget
 	}
-	if b.committedUsageTarget == nil {
-		b.unattachedTokenUsage = true
+	if target == nil {
+		if b.incremental && !b.committedUsageBlockedByUser && !b.committedUsageExact {
+			// The target may precede the resume offset; a full parse
+			// decides whether one exists.
+			b.unattachedTokenUsage = true
+			return
+		}
+		// No row in this turn can take the usage, for example after
+		// encrypted-only reasoning or a compaction request. Keep it as a
+		// hidden usage-only row instead of dropping it.
+		b.appendUsageOnlyMessage(raw)
 		return
 	}
 	msg := ParsedMessage{}
@@ -680,7 +951,7 @@ func (b *codexSessionBuilder) applyTokenUsage(raw, responseID string) {
 	b.messageUsageUpdates = append(
 		b.messageUsageUpdates,
 		ParsedMessageTokenUsageUpdate{
-			Ordinal:          *b.committedUsageTarget,
+			Ordinal:          *target,
 			TokenUsage:       append([]byte(nil), msg.TokenUsage...),
 			ContextTokens:    msg.ContextTokens,
 			OutputTokens:     msg.OutputTokens,
@@ -688,14 +959,34 @@ func (b *codexSessionBuilder) applyTokenUsage(raw, responseID string) {
 			HasOutputTokens:  msg.HasOutputTokens,
 		},
 	)
-	b.committedUsageTarget = nil
+	if target == b.committedUsageTarget {
+		b.committedUsageTarget = nil
+		b.committedUsageExact = false
+	}
+	b.committedReasoningTarget = nil
+}
+
+// appendUsageOnlyMessage appends the hidden row that carries token usage no
+// assistant message in the current turn can take.
+func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
+	msg := ParsedMessage{
+		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		Timestamp:       b.sourceTimestamp,
+		Model:           b.model,
+		ReasoningEffort: b.reasoningEffort,
+		ProviderID:      b.serviceTierProviderID,
+	}
+	applyCodexTokenUsage(&msg, raw)
+	if msg, ok := usageOnlyMessage(msg); ok {
+		b.sink.AppendMessage(msg)
+	}
 }
 
 func (b *codexSessionBuilder) handleCollabAgentSpawnEnd(
 	payload gjson.Result,
 ) {
-	callID := payload.Get("call_id").Str
-	agentID := strings.TrimSpace(payload.Get("new_thread_id").Str)
+	callID := strings.Clone(payload.Get("call_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("new_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -712,8 +1003,8 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	if payload.Get("kind").Str != "started" {
 		return
 	}
-	callID := payload.Get("event_id").Str
-	agentID := strings.TrimSpace(payload.Get("agent_thread_id").Str)
+	callID := strings.Clone(payload.Get("event_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("agent_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -725,24 +1016,30 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
-	payload gjson.Result, ts time.Time,
+	ctx context.Context, payload gjson.Result, ts time.Time,
 ) {
-	name := payload.Get("name").Str
+	name := strings.Clone(payload.Get("name").Str)
 	if name == "" {
 		return
 	}
-	callID := payload.Get("call_id").Str
-	if callID != "" {
-		b.callNames[callID] = name
-	}
+	callID := strings.Clone(payload.Get("call_id").Str)
 
 	content := formatCodexFunctionCall(name, payload)
 	inputJSON := extractCodexInputJSON(payload)
-	skillName := inferCodexSkillNameWithBase(b.projectContext, name, inputJSON, b.cwd)
+	skillName := inferCodexSkillNameWithBase(ctx, name, inputJSON, b.cwd)
 	waitAgentIDs := []string(nil)
+	outputName := name
 	if isCodexWaitAgentCall(name) && callID != "" {
 		args, _ := parseCodexFunctionArgs(payload)
 		waitAgentIDs = codexWaitAgentIDs(args)
+		if name == "wait" && strings.TrimSpace(args.Get("cell_id").Str) != "" &&
+			!args.Get("ids").Exists() && !args.Get("targets").Exists() {
+			// Keep the display name, but route code-mode polls as ordinary results.
+			outputName = "code_mode_wait"
+		}
+	}
+	if callID != "" {
+		b.callNames[callID] = outputName
 	}
 
 	call := ParsedToolCall{
@@ -752,6 +1049,14 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		InputJSON: inputJSON,
 		Rendering: content,
 		SkillName: skillName,
+	}
+	// A reused call ID starts a new call, so judge the previous one now.
+	b.judgeLaunchCall(callID)
+	if callID != "" && call.Category == "Bash" && mentionsLauncher(inputJSON) {
+		if b.launchedCalls == nil {
+			b.launchedCalls = make(map[string]*codexLaunchCall)
+		}
+		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
 	if name == "apply_patch" {
@@ -768,13 +1073,16 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	}
 
 	messageOrdinal := b.sink.AppendMessage(ParsedMessage{
+		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 		Role:            RoleAssistant,
 		Content:         content,
+		DialogueText:    new(""),
 		Timestamp:       ts,
 		HasToolUse:      true,
 		ContentLength:   len(content),
 		Model:           b.model,
 		ReasoningEffort: b.reasoningEffort,
+		ProviderID:      b.serviceTierProviderID,
 		ToolCalls:       toolCalls,
 	})
 	if callID != "" {
@@ -782,7 +1090,7 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			MessageOrdinal: messageOrdinal,
 			CallIndex:      0,
 		}
-		if !b.rememberToolCall(callID, name, position) {
+		if !b.rememberToolCall(callID, outputName, position) {
 			b.checkpointUnsafe = true
 		}
 	}
@@ -790,21 +1098,82 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	if isCodexWaitAgentCall(name) && callID != "" {
 		for _, agentID := range waitAgentIDs {
 			b.agentWaitCalls[agentID] = callID
-			b.claimPendingAgentEvents(callID, agentID)
+			// Its only error is cancellation, which processLine's caller
+			// observes on the next line or flush.
+			_ = b.claimPendingAgentEventsContext(ctx, callID, agentID)
 		}
 	}
+}
+
+// handleImageGenerationCall records a generated image as a call whose result
+// holds the image. The response item carries both the call and its outcome;
+// the image_generation_end event that follows repeats them and is not read.
+func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
+	payload gjson.Result, ts time.Time,
+) {
+	// The id is a slice of the whole line, image included; a copy keeps the
+	// stored call from holding the payload in memory.
+	callID := strings.Clone(payload.Get("id").Str)
+	inputJSON := payload.Raw
+	image, hasImage := generatedImageResult(payload.Get("result").Str)
+	// A result attaches to its call by id, so an item without one keeps the
+	// image in its input.
+	if hasImage && callID != "" {
+		input, ok := jsonWithoutField(jsontext.Value(payload.Raw), "result")
+		hasImage = ok
+		if ok {
+			inputJSON = input
+		}
+	}
+	// The viewer hides tool markers, so the call shows once, as its block.
+	content := formatToolHeader("Tool", generatedImageCallName)
+	messageOrdinal := b.sink.AppendMessage(ParsedMessage{
+		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		Role:            RoleAssistant,
+		Content:         content,
+		DialogueText:    new(""),
+		Timestamp:       ts,
+		HasToolUse:      true,
+		ContentLength:   len(content),
+		Model:           b.model,
+		ProviderID:      b.serviceTierProviderID,
+		ReasoningEffort: b.reasoningEffort,
+		ToolCalls: []ParsedToolCall{{
+			ToolUseID: callID,
+			ToolName:  generatedImageCallName,
+			Category:  "Tool",
+			InputJSON: inputJSON,
+			Rendering: content,
+		}},
+	})
+	if !hasImage || callID == "" {
+		return
+	}
+	b.sink.AppendToolResultEvent(ctx, callID, &ParsedToolCallPosition{
+		MessageOrdinal: messageOrdinal,
+	}, ParsedToolResultEvent{
+		ToolUseID: callID,
+		Source:    "image_generation_call",
+		Status:    "completed",
+		Content:   image,
+		Timestamp: ts,
+	})
 }
 
 func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	payload gjson.Result, ts time.Time,
 ) {
-	callID := payload.Get("call_id").Str
+	callID := strings.Clone(payload.Get("call_id").Str)
 	if callID == "" {
 		return
 	}
 	defer b.forgetToolCall(callID)
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
+	// A call can report several results; its launch is judged on all of them.
+	if call := b.launchedCalls[callID]; call != nil {
+		call.output += codexOutputText(output, raw) + "\n"
+	}
 	if !output.Exists() {
 		if strings.TrimSpace(raw) == "" {
 			return
@@ -813,7 +1182,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 
 	switch b.toolCallNameForOutput(callID) {
 	case "spawn_agent":
-		agentID := strings.TrimSpace(output.Get("agent_id").Str)
+		agentID := strings.Clone(strings.TrimSpace(output.Get("agent_id").Str))
 		if agentID == "" {
 			return
 		}
@@ -828,7 +1197,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return
 		}
 		status.ForEach(func(key, entry gjson.Result) bool {
-			agentID := key.Str
+			agentID := strings.Clone(key.Str)
 			statusName, text := codexTerminalSubagentEvent(entry)
 			if text == "" {
 				return true
@@ -850,7 +1219,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			status := ""
 			if payload.Get("type").Str == "custom_tool_call_output" {
 				source = "custom_tool_call_output"
-				status = payload.Get("status").Str
+				status = strings.Clone(payload.Get("status").Str)
 				if status == "" {
 					status = "completed"
 				}
@@ -864,6 +1233,50 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			})
 		}
 	}
+}
+
+// codexOutputText unwraps the {"output": ...} envelope of shell results and
+// joins the text blocks code-mode results carry.
+func codexOutputText(output gjson.Result, raw string) string {
+	if wrapped := output.Get("output"); wrapped.Type == gjson.String {
+		return wrapped.Str
+	}
+	if output.IsArray() {
+		var text strings.Builder
+		for _, block := range output.Array() {
+			text.WriteString(block.Get("text").Str)
+		}
+		return text.String()
+	}
+	return raw
+}
+
+// codexLaunchCall is a shell call that may start a run and the output of
+// every result it has reported so far.
+type codexLaunchCall struct {
+	input, output string
+}
+
+// judgeLaunchCall records the run a finished call started, if any.
+func (b *codexSessionBuilder) judgeLaunchCall(callID string) {
+	call := b.launchedCalls[callID]
+	if call == nil {
+		return
+	}
+	delete(b.launchedCalls, callID)
+	if id := LaunchedRunID(call.input, call.output); id != "" && !slices.Contains(b.launchedRuns, id) {
+		b.launchedRuns = append(b.launchedRuns, id)
+	}
+}
+
+// finishLaunchedRuns judges every call once all results are in and returns
+// the session's runs in a stable order.
+func (b *codexSessionBuilder) finishLaunchedRuns() []string {
+	for callID := range b.launchedCalls {
+		b.judgeLaunchCall(callID)
+	}
+	slices.Sort(b.launchedRuns)
+	return b.launchedRuns
 }
 
 func (b *codexSessionBuilder) appendToolResultEvent(ctx context.Context,
@@ -908,6 +1321,7 @@ func (b *codexSessionBuilder) handleSubagentNotification(ctx context.Context,
 
 	b.pendingAgentEvents[agentID] = append(
 		b.pendingAgentEvents[agentID], codexPendingEvent{
+			origin:    CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 			agentID:   agentID,
 			source:    "subagent_notification",
 			status:    statusName,
@@ -917,14 +1331,6 @@ func (b *codexSessionBuilder) handleSubagentNotification(ctx context.Context,
 		},
 	)
 	return true
-}
-
-func (b *codexSessionBuilder) claimPendingAgentEvents(
-	callID, agentID string,
-) {
-	_ = b.claimPendingAgentEventsContext(
-		context.Background(), callID, agentID,
-	)
 }
 
 func (b *codexSessionBuilder) claimPendingAgentEventsContext(
@@ -949,10 +1355,6 @@ func (b *codexSessionBuilder) claimPendingAgentEventsContext(
 	}
 	delete(b.pendingAgentEvents, agentID)
 	return ctx.Err()
-}
-
-func (b *codexSessionBuilder) flushPendingAgentResults() {
-	_ = b.flushPendingAgentResultsContext(context.Background())
 }
 
 func (b *codexSessionBuilder) flushPendingAgentResultsContext(
@@ -994,9 +1396,11 @@ func (b *codexSessionBuilder) flushPendingAgentResultsContext(
 				}
 				key := agentID + "\x00" + ev.status + "\x00" + ev.text
 				b.sink.InsertOrphanMessage(key, ParsedMessage{
+					CodexOrigin:   ev.origin,
 					Ordinal:       ev.ordinal,
 					Role:          RoleUser,
 					Content:       ev.text,
+					DialogueText:  new(""),
 					SourceSubtype: SourceSubtypeToolResult,
 					Timestamp:     ev.timestamp,
 					Model:         b.model,
@@ -1261,6 +1665,12 @@ func formatCodexSpawnAgentCall(
 	return header
 }
 
+// ExtractPatchedFiles returns the distinct file paths named by Codex
+// apply_patch headers, in patch order.
+func ExtractPatchedFiles(patch string) []string {
+	return extractPatchedFiles(patch)
+}
+
 func extractPatchedFiles(patch string) []string {
 	if patch == "" {
 		return nil
@@ -1492,6 +1902,12 @@ func codexWaitAgentIDs(args gjson.Result) []string {
 
 func isCodexWaitAgentCall(name string) bool {
 	return name == "wait" || name == "wait_agent"
+}
+
+// Code-mode wait resumes an exec cell and binds no agents.
+func isCodexExecCellWait(name string, args gjson.Result) bool {
+	return name == "wait" && args.Get("cell_id").Str != "" &&
+		len(codexWaitAgentIDs(args)) == 0
 }
 
 func parseCodexSubagentNotification(
@@ -1747,10 +2163,12 @@ func (p *codexProvider) parseSessionWithCursor(
 func (p *codexProvider) parentTurnResolver(
 	ctx context.Context, childPath string,
 ) codexParentTurnResolver {
+	ctx = p.parentInventoryContext(ctx)
+	roots := p.parentRoots(childPath)
 	return func(parentID string) (map[string]struct{}, bool) {
 		var paths []string
 		hasOriginal := false
-		for _, root := range p.sources.roots {
+		for _, root := range roots {
 			if ctx.Err() != nil {
 				return nil, false
 			}
@@ -1773,7 +2191,7 @@ func (p *codexProvider) parentTurnResolver(
 		if !hasOriginal {
 			// The original can return within the same filesystem timestamp
 			// tick. Let the next parse rediscover it instead of caching absence.
-			p.sources.threadFiles.invalidate(p.sources.roots)
+			p.sources.threadFiles.invalidate(roots)
 			return nil, false
 		}
 		files := make([]codexParentTurnCacheKey, 0, len(paths))
@@ -1793,8 +2211,8 @@ func (p *codexProvider) parentTurnResolver(
 		turnIDs := make(map[string]struct{})
 		for _, path := range paths {
 			_, err := readCodexJSONLFromContext(ctx, path, 0, func(line string) {
-				if gjson.Get(line, "type").Str == codexTypeTurnContext {
-					turnIDs[gjson.Get(line, "payload.turn_id").Str] = struct{}{}
+				if turnID, ok := codexTurnContextID(line); ok {
+					turnIDs[turnID] = struct{}{}
 				}
 			})
 			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
@@ -1804,6 +2222,22 @@ func (p *codexProvider) parentTurnResolver(
 		p.parentTurnCache.Put(files, turnIDs)
 		return turnIDs, true
 	}
+}
+
+func codexTurnContextID(line string) (string, bool) {
+	if gjson.Get(line, "type").Str != codexTypeTurnContext {
+		return "", false
+	}
+	// Clone the turn ID so the cached set does not pin the full
+	// turn_context line (which can hold large developer instructions).
+	return strings.Clone(gjson.Get(line, "payload.turn_id").Str), true
+}
+
+func (p *codexProvider) parentInventoryContext(ctx context.Context) context.Context {
+	if !p.Config.StableSourceSnapshots {
+		return ctx
+	}
+	return context.WithValue(ctx, codexThreadInventoryContextKey{}, &codexThreadInventoryBatch{stable: true})
 }
 
 // CodexReplayParentID returns the explicit parent only when the rollout has a
@@ -1866,7 +2300,7 @@ func codexReplayParentIDContext(
 	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
 		return "", false
 	}
-	return parentID, true
+	return strings.Clone(parentID), true
 }
 
 // parseSessionSnapshot parses exactly the raw-size snapshot captured from f.
@@ -1981,7 +2415,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	lr := newLineReaderContext(ctx, tee, maxLineSize)
 	defer releaseLineReader(lr)
 	b := newCodexSessionBuilder(
-		ctx, p.spec.agent, includeExec, p.parentTurnResolver(ctx, path), sink,
+		p.spec.agent, includeExec, p.parentTurnResolver(ctx, path), sink,
 	)
 	malformedLines := 0
 
@@ -2096,7 +2530,27 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		sessionName = codexAgentPathLeaf(b.agentPath)
 	}
 
+	recordedLabel := ""
+	if p.spec.agent == AgentCodex {
+		var err error
+		recordedLabel, err = CodexRecordedLabel(ctx, path)
+		if err != nil {
+			return nil, nil, codexCursorState{}, false, nil, "", "", err
+		}
+		label := recordedLabel
+		if label == "" {
+			label = CodexSourceLabelForRoots(p.sources.roots, path)
+		}
+		if label != "" {
+			b.project = label
+		}
+		if (label != "" || codexRunHome(path) != "") && b.sessionKind == SessionKindNonInteractive && b.relationshipType == "" {
+			b.sessionKind = SessionKindRoborev
+		}
+	}
+
 	sess := &ParsedSession{
+		RecordedProject:    recordedLabel != "",
 		ID:                 sessionID,
 		Project:            b.project,
 		Machine:            machine,
@@ -2105,17 +2559,19 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		RelationshipType:   relationshipType,
 		SessionKind:        b.sessionKind,
 		Cwd:                b.cwd,
+		StartCwd:           b.startCwd,
 		GitBranch:          b.gitBranch,
 		GitRemote:          b.gitRemote,
 		FirstMessage:       b.firstMessage,
 		SessionName:        sessionName,
 		SessionNamePresent: sessionNamePresent,
-		MalformedLines:     malformedLines,
+		MalformedLines:     malformedLines + lr.SkippedLines(),
 		StartedAt:          b.startedAt,
 		EndedAt:            b.endedAt,
 		MessageCount:       len(msgs),
 		UserMessageCount:   userCount,
 		TerminationStatus:  classifyCodexTermination(b.lastTaskEvent),
+		LaunchedRuns:       b.finishLaunchedRuns(),
 		File: FileInfo{
 			Path:       path,
 			Size:       snapshot.Source.Size(),
@@ -2126,6 +2582,9 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		},
 	}
 
+	if b.forkGate.lineagePositive {
+		sess.CodexFork = &CodexForkInfo{ParentID: b.forkGate.parentSessionID, Resolved: b.forkGate.resolvedOnce, ParentTurns: b.parentTurnIDs, TurnContexts: b.sourceTurnContexts}
+	}
 	if err := accumulateMessageTokenUsageContext(ctx, sess, msgs); err != nil {
 		return nil, nil, codexCursorState{}, false, nil, "", "", err
 	}
@@ -2330,7 +2789,7 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 		if id == "" || !threadName.Exists() {
 			continue
 		}
-		titles[id] = strings.TrimSpace(threadName.Str)
+		titles[strings.Clone(id)] = strings.Clone(strings.TrimSpace(threadName.Str))
 	}
 	if err := s.Err(); err != nil {
 		return nil, err
@@ -2406,9 +2865,9 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 ) (codexIncrementalSeed, error) {
 	sink := newCodexSeedSink()
 	b := newCodexSessionBuilder(
-		ctx, agent, false, resolveParentTurns, sink,
+		agent, false, resolveParentTurns, sink,
 	)
-	lr := newLineReader(r, maxLineSize)
+	lr := newLineReaderContext(ctx, r, maxLineSize)
 	defer releaseLineReader(lr)
 	for {
 		line, ok := lr.next()
@@ -2425,9 +2884,11 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 	if err := lr.Err(); err != nil {
 		return codexIncrementalSeed{}, err
 	}
-	b.flushPendingAgentResults()
+	if err := b.flushPendingAgentResultsContext(ctx); err != nil {
+		return codexIncrementalSeed{}, err
+	}
 	if b.checkpointUnsafe {
-		return codexIncrementalSeed{}, errCodexIncrementalNeedsFullParse
+		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
 	if sink.hadReservation {
 		// ReserveOrdinal may later be claimed without materializing a message,
@@ -2501,20 +2962,9 @@ func readCodexJSONLFromContext(
 	return readCodexJSONLSectionContext(ctx, snapshot.File, offset, snapshot.Source.Size(), fn)
 }
 
-// readCodexJSONLSection applies the conservative Codex JSONL rules to the
-// exact byte range [offset, limit). A SectionReader makes the captured limit a
-// real EOF even if the underlying descriptor has since grown.
-func readCodexJSONLSection(
-	f *os.File,
-	offset int64,
-	limit int64,
-	fn func(line string),
-) (consumed int64, err error) {
-	return readCodexJSONLSectionContext(
-		context.Background(), f, offset, limit, fn,
-	)
-}
-
+// readCodexJSONLSectionContext applies the conservative Codex JSONL rules to
+// the exact byte range [offset, limit). A SectionReader makes the captured
+// limit a real EOF even if the underlying descriptor has since grown.
 func readCodexJSONLSectionContext(
 	ctx context.Context,
 	f *os.File,
@@ -2557,7 +3007,7 @@ func readCodexJSONLReaderContext(
 		}
 		if !lr.terminated {
 			if gjson.Valid(line) {
-				return consumed, errCodexIncrementalNeedsFullParse
+				return consumed, needsFullParse(errCodexIncrementalNeedsFullParse, "unterminated JSON record")
 			}
 			break
 		}
@@ -2635,7 +3085,7 @@ func (p *codexProvider) parseSessionFromDetailed(ctx context.Context,
 		)
 	}
 	return p.parseSessionFromSnapshot(ctx,
-		path, offset, startOrdinal, includeExec, f, info, info.Size(), nil,
+		path, offset, startOrdinal, includeExec, f, info, info.Size(), true, codexStoredUsageTargets{},
 	)
 }
 
@@ -2647,7 +3097,8 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 	f *os.File,
 	info os.FileInfo,
 	limit int64,
-	committedUsageTarget *int,
+	prefixReserved bool,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	return p.parseSessionFromWithSources(ctx,
 		path,
@@ -2656,15 +3107,18 @@ func (p *codexProvider) parseSessionFromSnapshot(ctx context.Context,
 		includeExec,
 		info,
 		func(fn func(string)) (int64, error) {
-			return readCodexJSONLSection(f, offset, limit, fn)
+			return readCodexJSONLSectionContext(ctx, f, offset, limit, fn)
 		},
 		func() (codexIncrementalSeed, error) {
+			if !prefixReserved {
+				return codexIncrementalSeed{}, ErrIncrementalPrefixNotReserved
+			}
 			return seedCodexIncrementalStateFromReader(ctx, p.spec.agent,
 				io.NewSectionReader(f, 0, offset),
 				p.parentTurnResolver(ctx, path),
 			)
 		},
-		committedUsageTarget,
+		targets,
 	)
 }
 
@@ -2680,7 +3134,7 @@ func (p *codexProvider) parseSessionFromCheckpoint(ctx context.Context,
 	info os.FileInfo,
 	limit int64,
 	seed codexCursorState,
-	committedUsageTarget *int,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	return p.parseSessionFromWithSources(ctx,
 		path,
@@ -2689,12 +3143,12 @@ func (p *codexProvider) parseSessionFromCheckpoint(ctx context.Context,
 		includeExec,
 		info,
 		func(fn func(string)) (int64, error) {
-			return readCodexJSONLSection(f, offset, limit, fn)
+			return readCodexJSONLSectionContext(ctx, f, offset, limit, fn)
 		},
 		func() (codexIncrementalSeed, error) {
 			return codexIncrementalSeed{codexCursorState: seed}, nil
 		},
-		committedUsageTarget,
+		targets,
 	)
 }
 
@@ -2741,8 +3195,13 @@ func (p *codexProvider) parseSessionFromWithReaders(ctx context.Context,
 		func() (codexIncrementalSeed, error) {
 			return readSeed(ctx, path, offset)
 		},
-		nil,
+		codexStoredUsageTargets{},
 	)
+}
+
+type codexStoredUsageTargets struct {
+	pending, reasoning *int
+	exact              bool
 }
 
 func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
@@ -2753,7 +3212,7 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	info os.FileInfo,
 	readLines func(func(string)) (int64, error),
 	readSeed func() (codexIncrementalSeed, error),
-	committedUsageTarget *int,
+	targets codexStoredUsageTargets,
 ) (codexIncrementalParseResult, error) {
 	inode, device := sourceFileIdentityForPath(path, info)
 	cached, cacheHit := p.cursorCache.Get(path, offset, inode, device)
@@ -2770,17 +3229,16 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 	}
 
 	b := newCodexSessionBuilder(
-		ctx, p.spec.agent, includeExec,
+		p.spec.agent, includeExec,
 		p.parentTurnResolver(ctx, path),
 		NewCodexCollectingSink(startOrdinal),
 	)
 	b.incremental = true
 	b.codexCursorState = seed.codexCursorState
 	b.overflowPendingCalls = seed.overflowPendingCalls
-	if committedUsageTarget != nil {
-		ordinal := *committedUsageTarget
-		b.committedUsageTarget = &ordinal
-	}
+	b.committedUsageTarget = targets.pending
+	b.committedReasoningTarget = targets.reasoning
+	b.committedUsageExact = targets.exact
 	var fallbackErr error
 
 	consumed, err := readLines(
@@ -2793,11 +3251,11 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 			// subagent replay classification. Rebuild the current session
 			// authoritatively instead of appending against stale gate state.
 			if lineType == codexTypeSessionMeta {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "new session_meta")
 				return
 			}
 			if b.codexIncrementalNeedsFullParse(line) {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "subagent event")
 				return
 			}
 			_, fallbackErr = b.processLine(ctx, line)
@@ -2805,7 +3263,7 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 				return
 			}
 			if b.unattachedTokenUsage {
-				fallbackErr = errCodexIncrementalNeedsFullParse
+				fallbackErr = needsFullParse(errCodexIncrementalNeedsFullParse, "late token count")
 				return
 			}
 		},
@@ -2820,13 +3278,15 @@ func (p *codexProvider) parseSessionFromWithSources(ctx context.Context,
 		return codexIncrementalParseResult{}, fallbackErr
 	}
 
-	b.flushPendingAgentResults()
+	if err := b.flushPendingAgentResultsContext(ctx); err != nil {
+		return codexIncrementalParseResult{}, err
+	}
 	if b.checkpointUnsafe {
-		return codexIncrementalParseResult{}, errCodexIncrementalNeedsFullParse
+		return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
 	for _, update := range b.sink.ToolCallUpdates() {
 		if !update.TargetKnown {
-			return codexIncrementalParseResult{}, errCodexIncrementalNeedsFullParse
+			return codexIncrementalParseResult{}, needsFullParse(errCodexIncrementalNeedsFullParse, "tool output for unknown call")
 		}
 	}
 	result := codexIncrementalParseResult{
@@ -2858,7 +3318,9 @@ func (p *codexProvider) parseSessionFrom(ctx context.Context,
 		offset,
 		startOrdinal,
 		includeExec,
-		readJSONLFrom,
+		func(path string, offset int64, fn func(string)) (int64, error) {
+			return readJSONLFrom(ctx, path, offset, fn)
+		},
 	)
 	if err != nil {
 		return nil, time.Time{}, 0, err
@@ -2976,7 +3438,7 @@ func isCodexSubagentNotification(content string) bool {
 
 func codexIncrementalNeedsFullParse(line string) bool {
 	b := newCodexSessionBuilder(
-		context.Background(), AgentCodex, false, nil,
+		AgentCodex, false, nil,
 		NewCodexCollectingSink(0),
 	)
 	return b.codexIncrementalNeedsFullParse(line)
@@ -3007,10 +3469,19 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Result) bool {
 	switch payload.Get("type").Str {
 	case "function_call", "custom_tool_call":
-		return isCodexWaitAgentCall(payload.Get("name").Str)
+		name := payload.Get("name").Str
+		// Only a full parse records launched runs on the session.
+		if NormalizeToolCategory(name) == "Bash" && LaunchedRunID(extractCodexInputJSON(payload), "") != "" {
+			return true
+		}
+		if !isCodexWaitAgentCall(name) {
+			return false
+		}
+		args, _ := parseCodexFunctionArgs(payload)
+		return !isCodexExecCellWait(name, args)
 	case "function_call_output", "custom_tool_call_output":
 		output, raw := parseCodexFunctionOutput(payload, b.agent)
-		if isCodexSubagentFunctionOutput(output) {
+		if isCodexSubagentFunctionOutput(output) || hasLaunchedOutputID(codexOutputText(output, raw)) {
 			return true
 		}
 		if strings.TrimSpace(raw) == "" {
@@ -3018,7 +3489,7 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		}
 		name := b.toolCallNameForOutput(payload.Get("call_id").Str)
 		return name == "" || name == "spawn_agent" ||
-			isCodexWaitAgentCall(name)
+			(isCodexWaitAgentCall(name) && output.Get("status").IsObject())
 	default:
 		role := payload.Get("role").Str
 		if role != "user" {

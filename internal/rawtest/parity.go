@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -52,6 +53,8 @@ func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, i
 		b, err := got.GetSessionFull(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, b, id)
+		// Hosted rows use the mirror version, which can differ from the archive version.
+		a.DataVersion = db.MirrorDataVersion(a.DataVersion, false)
 		assert.Equal(t, normalizeSession(*a), normalizeSession(*b), "session %s", id)
 		am, err := want.GetAllMessages(ctx, id)
 		require.NoError(t, err)
@@ -74,6 +77,7 @@ func EqualStored(t *testing.T, ctx context.Context, want *db.DB, got db.Store, i
 func normalizeSession(s db.Session) db.Session {
 	// Machine and file coordinates identify the custody transport, not content.
 	s.Machine = ""
+	s.SourceMachines = nil
 	s.FilePath = nil
 	s.FileSize = nil
 	s.FileMtime = nil
@@ -99,7 +103,16 @@ func normalizeSession(s db.Session) db.Session {
 	s.CreatedAt = ""
 	s.LocalModifiedAt = nil
 	s.TranscriptRevision = nil
-	return s
+	// SQLite reads also fill unexported relationship provenance, which
+	// PostgreSQL reads do not load. Compare the exported fields.
+	var exported db.Session
+	from, to := reflect.ValueOf(s), reflect.ValueOf(&exported).Elem()
+	for i := range from.NumField() {
+		if from.Type().Field(i).IsExported() {
+			to.Field(i).Set(from.Field(i))
+		}
+	}
+	return exported
 }
 
 func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
@@ -111,6 +124,8 @@ func normalizeMessages(t *testing.T, messages []db.Message) []db.Message {
 	for i := range messages {
 		m := &messages[i]
 		m.ID = 0
+		// DialogueText is a SQLite-only search projection, not captured source content.
+		m.DialogueText = nil
 		// PostgreSQL JSONB changes key order/whitespace, never the usage values.
 		if len(m.TokenUsage) > 0 {
 			var v any

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import { Button, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
   import {
@@ -13,49 +13,75 @@
     { value: "clipboard", label: m.settings_terminal_mode_clipboard() },
   ]);
 
-  let localMode: string = $state(settings.terminal.mode || "auto");
-  let localBin: string = $state(settings.terminal.custom_bin ?? "");
-  let localArgs: string = $state(settings.terminal.custom_args ?? "");
+  type Draft = { mode: string; bin: string; args: string };
 
-  $effect(() => {
-    localMode = settings.terminal.mode || "auto";
-    localBin = settings.terminal.custom_bin ?? "";
-    localArgs = settings.terminal.custom_args ?? "";
+  let saved = $derived({
+    mode: settings.terminal.mode || "auto",
+    bin: settings.terminal.custom_bin ?? "",
+    args: settings.terminal.custom_args ?? "",
   });
+
+  function equal(a: Draft, b: Draft): boolean {
+    return a.mode === b.mode && a.bin === b.bin && a.args === b.args;
+  }
+
+  function takeDraft(): Draft | null {
+    const terminalDraft = (history.state as { terminalDraft?: Draft } | null)?.terminalDraft;
+    if (terminalDraft) history.replaceState(null, "");
+    return terminalDraft ?? null;
+  }
+
+  let draft = $state<Draft | null>(takeDraft());
+  let shown = $derived(draft ?? saved);
+  let dirty = $derived(draft !== null);
+
+  function edit(patch: Partial<Draft>) {
+    const next = { ...shown, ...patch };
+    draft = equal(next, saved) ? null : next;
+  }
+
+  export function handOffDraft(): void {
+    if (!draft) return;
+    history.replaceState({ terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } }, "");
+  }
+
+  let error: string | null = $state(null);
 
   async function saveTerminal() {
     if (settings.saving) return;
-    await settings.runMutation(async () => {
-      await ConfigService.postApiV1ConfigTerminal({
-        mode: localMode as TerminalConfigBody["mode"],
-        custom_bin: localBin || undefined,
-        custom_args: localArgs || undefined,
+    error = null;
+    try {
+      await settings.runMutation(async () => {
+        await ConfigService.postApiV1ConfigTerminal({
+          mode: shown.mode as TerminalConfigBody["mode"],
+          custom_bin: shown.bin || undefined,
+          custom_args: shown.args || undefined,
+        });
       });
-    });
-    // Reload settings after the mutation so hydration sees the saved config.
-    await settings.load();
+      // Reload settings after the mutation so hydration sees the saved config.
+      await settings.load();
+      draft = null;
+    } catch (e) {
+      // Keep the edited values so the user can correct them and save again.
+      error = e instanceof Error ? e.message : m.settings_save_failed();
+    }
   }
-
-  let dirty = $derived(
-    localMode !== (settings.terminal.mode || "auto") ||
-      localBin !== (settings.terminal.custom_bin ?? "") ||
-      localArgs !== (settings.terminal.custom_args ?? ""),
-  );
 </script>
 
 <div class="terminal-settings">
+  <h4 class="subsection-title">{m.settings_terminal_title()}</h4>
   <div class="setting-row">
     <span class="setting-label">{m.settings_terminal_launch_mode()}</span>
     <SegmentedControl
       options={MODES}
-      value={localMode}
+      value={shown.mode}
       ariaLabel={m.settings_terminal_launch_mode()}
-      onchange={(value) => (localMode = value)}
+      onchange={(value) => edit({ mode: value })}
     />
   </div>
 
-  {#if localMode === "custom"}
-    <div class="setting-row column">
+  {#if shown.mode === "custom"}
+    <div class="setting-row">
       <label class="setting-label" for="terminal-bin">{m.settings_terminal_terminal_binary()}</label>
       <TextInput
         id="terminal-bin"
@@ -64,11 +90,11 @@
         block
         type="text"
         placeholder="/usr/bin/kitty"
-        bind:value={localBin}
+        bind:value={() => shown.bin, (value) => edit({ bin: value })}
       />
     </div>
 
-    <div class="setting-row column">
+    <div class="setting-row">
       <label class="setting-label" for="terminal-args">
         {m.settings_terminal_arguments()} <span class="hint">{m.settings_terminal_args_hint()}</span>
       </label>
@@ -79,48 +105,48 @@
         block
         type="text"
         placeholder="-- bash -c {"{cmd}"}"
-        bind:value={localArgs}
+        bind:value={() => shown.args, (value) => edit({ args: value })}
       />
     </div>
   {/if}
 
   {#if dirty}
-    <div class="save-row">
-      <button
-        class="save-btn"
+    <div class="save-row control-offset">
+      <Button
+        tone="info"
+        surface="solid"
         disabled={settings.saving}
         onclick={saveTerminal}
       >
         {settings.saving ? m.settings_terminal_saving() : m.settings_terminal_save()}
-      </button>
+      </Button>
     </div>
+  {/if}
+  {#if error}
+    <p class="msg error control-offset">{error}</p>
   {/if}
 </div>
 
 <style>
+  .subsection-title {
+    margin: var(--space-4) 0 calc(-1 * var(--space-2));
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
   .terminal-settings {
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
   }
 
-  .setting-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .setting-row.column {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
+  /* Rows use the shared settings grid from SettingsPage: label column,
+     then the control. */
   .setting-label {
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
-    white-space: nowrap;
   }
 
   .hint {
@@ -134,28 +160,24 @@
 
   .save-row {
     display: flex;
-    justify-content: flex-end;
   }
 
-  .save-btn {
-    height: 28px;
-    padding: 0 16px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--accent-blue-foreground);
-    background: var(--accent-blue);
-    border: none;
-    cursor: pointer;
-    transition: opacity 0.12s;
+  .msg {
+    font-size: 11px;
+    margin: 0;
   }
 
-  .save-btn:hover:not(:disabled) {
-    opacity: 0.9;
+  .msg.error {
+    color: var(--accent-red, #ef4444);
   }
 
-  .save-btn:disabled {
-    opacity: var(--opacity-disabled);
-    cursor: default;
+  .control-offset {
+    padding-left: calc(var(--setting-label-width, 222px) + 12px);
+  }
+
+  @media (max-width: 640px) {
+    .control-offset {
+      padding-left: 0;
+    }
   }
 </style>

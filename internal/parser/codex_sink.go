@@ -42,7 +42,7 @@ type CodexSessionSink interface {
 	InsertMessage(m ParsedMessage) int
 	AppendToolResultEvent(ctx context.Context, callID string, target *ParsedToolCallPosition, ev ParsedToolResultEvent)
 	SetCallSubagentSessionID(callID string, target *ParsedToolCallPosition, sessionID string)
-	ApplyTokenUsageToLastAssistant(raw string) bool
+	ApplyTokenUsageToLastAssistant(raw string) (applied, sawResponse bool)
 	InsertOrphanMessage(key string, m ParsedMessage) bool
 	Finalize()
 	Messages() []ParsedMessage

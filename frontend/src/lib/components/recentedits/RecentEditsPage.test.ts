@@ -67,6 +67,32 @@ vi.mock("../../stores/sessions.svelte.js", () => ({
 // @ts-ignore
 import RecentEditsPage from "./RecentEditsPage.svelte";
 
+function responseForPath(filePath: string) {
+  return {
+    files: [
+      {
+        project: "agentsview",
+        file_path: filePath,
+        edit_count: 3,
+        last_edited_at: "2026-06-24T12:00:00Z",
+        last_session_id: "s1",
+        edits_truncated: true,
+        edits: [
+          {
+            session_id: "s1",
+            ordinal: 12,
+            call_index: 0,
+            tool_name: "Edit",
+            category: "Edit",
+            timestamp: "2026-06-24T12:00:00Z",
+          },
+        ],
+      },
+    ],
+    has_more: false,
+  };
+}
+
 describe("RecentEditsPage", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -104,19 +130,52 @@ describe("RecentEditsPage", () => {
     expect(document.body.textContent).toContain("b/config.go");
   });
 
-  it("expands to show edits on file row click", async () => {
+  it("shortens a Windows path to its last two segments and keeps the full path in the title", async () => {
+    const fullPath = "C:\\work\\shop\\cart\\total.ts";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
     component = mount(RecentEditsPage, { target: document.body });
     await tick();
     await tick();
 
-    const fileRowBtn = document.querySelector<HTMLButtonElement>(".re-file-row");
-    expect(fileRowBtn).not.toBeNull();
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe("cart\\total.ts");
+    expect(path?.title).toBe(fullPath);
+  });
 
-    fileRowBtn!.click();
+  it("keeps backslashes in a Unix path label", async () => {
+    const fullPath = "/src/a\\b\\config.go";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
     await tick();
 
-    const editsContainer = document.querySelector(".re-edits");
-    expect(editsContainer).not.toBeNull();
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe("src/a\\b\\config.go");
+  });
+
+  it("keeps a Unix name with a colon but no drive backslash whole", async () => {
+    const fullPath = "a:b\\cart\\total.ts";
+    mocks.getApiV1RecentEdits.mockResolvedValueOnce(responseForPath(fullPath));
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const path = document.querySelector<HTMLButtonElement>(".re-path");
+    expect(path?.textContent?.trim()).toBe(fullPath);
+  });
+
+  it("labels the columns above the file rows", async () => {
+    component = mount(RecentEditsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const head = document.querySelectorAll(".re-list thead th");
+    expect(Array.from(head, (cell) => cell.textContent?.trim())).toEqual([
+      "Project",
+      "File",
+      "Edits",
+      "Last edit",
+    ]);
   });
 
   it("shows truncation hint when edits_truncated is true", async () => {
@@ -189,6 +248,59 @@ describe("RecentEditsPage", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]![0].offset).toBe(0);
     expect(calls[1]![0].offset).toBe(2);
+  });
+
+  it("shows a failed first page with Retry instead of the empty state", async () => {
+    mocks.getApiV1RecentEdits.mockRejectedValueOnce(new Error("database is locked"));
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(alert.textContent).toContain("Failed to load");
+    expect(alert.textContent).toContain("database is locked");
+    expect(document.body.textContent).not.toContain("No file edits found yet.");
+
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("b/config.go"));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps loaded rows and retries the next page after it fails", async () => {
+    const fileAt = (path: string) => ({
+      project: "p",
+      file_path: path,
+      edit_count: 1,
+      last_edited_at: "2026-06-24T12:00:00Z",
+      last_session_id: "s1",
+      edits_truncated: false,
+      edits: [],
+    });
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go")], has_more: true })
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValueOnce({ files: [fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".re-load-more")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".re-load-more")!.click();
+
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(alert.textContent).toContain("connection reset");
+    expect(document.body.textContent).toContain("x/a.go");
+
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+    const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
+    expect(calls.map((call) => call[0].offset)).toEqual([0, 1, 1]);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("debounces the search box and sends the term as a reset request", async () => {

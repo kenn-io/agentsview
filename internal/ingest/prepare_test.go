@@ -1,6 +1,7 @@
 package ingest_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,25 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
+
+func TestPrepareCandidateStartFolderAgents(t *testing.T) {
+	for _, tc := range []struct {
+		agent parser.AgentType
+		want  string
+	}{
+		{parser.AgentClaude, "/work/project"},
+		{parser.AgentCodex, "/work/project"},
+		{parser.AgentTraeX, ""},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			candidate, err := ingest.PrepareCandidate(t.Context(), parser.ParseResult{
+				Session: parser.ParsedSession{ID: "session-1", Agent: tc.agent, StartCwd: "/work/project"},
+			}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, candidate.Session.StartCwd)
+		})
+	}
+}
 
 func TestPrepareCandidatePairsToolResultsAndFiltersCarrier(t *testing.T) {
 	parsed := parser.ParseResult{
@@ -235,4 +255,79 @@ func TestFinalizeProjectsStoredContentBeforeSecretFindings(t *testing.T) {
 	assert.Empty(t, projected.Messages[0].ToolCalls[0].InputJSON)
 	assert.Empty(t, projected.Findings,
 		"findings must describe only content retained by storage policy")
+}
+
+func TestFinalizeTranscriptsDoesNotCountDistinctCallsAsRetries(t *testing.T) {
+	commands := []string{"ls -la", "cat README.md", "go test ./..."}
+	parsed := parser.ParseResult{
+		Session: parser.ParsedSession{ID: "session-1", Agent: parser.AgentClaude},
+	}
+	for i, command := range commands {
+		parsed.Messages = append(parsed.Messages, parser.ParsedMessage{
+			Ordinal: i, Role: parser.RoleAssistant,
+			Timestamp: time.Date(2026, 11, 5, 10, 0, i, 0, time.UTC),
+			ToolCalls: []parser.ParsedToolCall{{
+				ToolUseID: fmt.Sprintf("call-%d", i),
+				ToolName:  "Bash", Category: "Bash",
+				InputJSON: fmt.Sprintf(`{"command":%q}`, command),
+			}},
+		})
+	}
+
+	finalize := func(policy config.ArchiveContent) db.SessionSignalUpdate {
+		t.Helper()
+		candidate, err := ingest.PrepareCandidate(
+			t.Context(), parsed, ingest.ContentOptions{},
+		)
+		require.NoError(t, err)
+		prepared, err := ingest.Finalize(t.Context(), candidate,
+			ingest.ContentOptions{ArchiveContent: policy})
+		require.NoError(t, err)
+		return prepared.Signals
+	}
+	full := finalize(config.ArchiveContentFull)
+	transcripts := finalize(config.ArchiveContentTranscripts)
+
+	assert.Zero(t, full.ToolRetryCount)
+	assert.Zero(t, transcripts.ToolRetryCount,
+		"calls sharing only a tool name are not retries")
+	require.NotNil(t, full.HealthScore)
+	require.NotNil(t, transcripts.HealthScore)
+	assert.Equal(t, *full.HealthScore, *transcripts.HealthScore)
+}
+
+// A result the parser read as text is stored as that text. Decoding it as
+// JSON would turn this output into "savedoutput".
+func TestPrepareCandidateStoresToolResultReadAsText(t *testing.T) {
+	const output = `[{"type":"text","text":"saved"},{"type":"text","text":"output"}]`
+	parsed := parser.ParseResult{
+		Session: parser.ParsedSession{ID: "session-1", Agent: parser.AgentClaude},
+		Messages: []parser.ParsedMessage{
+			{
+				Ordinal: 2, Role: parser.RoleAssistant, Content: "checking",
+				ToolCalls: []parser.ParsedToolCall{{
+					ToolUseID: "call-1", ToolName: "Bash", Category: "Bash",
+				}},
+			},
+			{
+				Ordinal: 3, Role: parser.RoleUser,
+				ToolResults: []parser.ParsedToolResult{{
+					ToolUseID: "call-1", Source: "tool_result",
+					ContentLength: len(output), ContentText: output,
+				}},
+			},
+		},
+	}
+
+	candidate, err := ingest.PrepareCandidate(
+		t.Context(), parsed, ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	require.Len(t, candidate.Messages, 1)
+	require.Len(t, candidate.Messages[0].ToolCalls, 1)
+	call := candidate.Messages[0].ToolCalls[0]
+	assert.Equal(t, output, call.ResultContent)
+	assert.Equal(t, len(output), call.ResultContentLength)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, output, call.ResultEvents[0].Content)
 }

@@ -76,6 +76,11 @@ type UsageSummaryInput struct {
 	UsageFilterInput
 }
 
+type usagePartialSummaryInput struct {
+	UsageSummaryInput
+	Partial bool `query:"partial" doc:"Allow installed totals while usage catches up"`
+}
+
 func usageSummaryRequestFromInput(in UsageSummaryInput) service.UsageRequest {
 	req := usageRequestFromInput(in.UsageFilterInput)
 	req.GroupModels = in.GroupModels
@@ -191,9 +196,11 @@ func (s *Server) usageFilterFromInput(
 
 func (s *Server) humaUsageSummary(
 	ctx context.Context,
-	in *UsageSummaryInput,
+	in *usagePartialSummaryInput,
 ) (*jsonOutput[UsageSummaryResponse], error) {
-	res, err := s.sessions.UsageSummary(ctx, usageSummaryRequestFromInput(*in))
+	req := usageSummaryRequestFromInput(in.UsageSummaryInput)
+	req.Partial = in.Partial
+	res, err := s.sessions.UsageSummary(ctx, req)
 	if err != nil {
 		return nil, usageSummaryAPIError(err)
 	}
@@ -346,6 +353,7 @@ func (s *Server) computeUsageComparison(
 	priorFilter.ExcludeProjectLabels = slices.Clone(f.ExcludeProjectLabels)
 	priorFilter.Breakdowns = false
 	priorFilter.BranchBreakdowns = false
+	priorFilter.SkipSessionCounts = true
 	priorResult, err := s.db.GetDailyUsage(ctx, priorFilter)
 	if err != nil {
 		return nil, err

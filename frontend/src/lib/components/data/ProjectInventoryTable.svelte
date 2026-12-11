@@ -1,8 +1,8 @@
 <script lang="ts">
   import { formatDateTime, m } from "../../i18n/index.js";
-  import { formatNumber } from "../../utils/format.js";
+  import { formatCount } from "../../utils/format.js";
   import type { DbProjectInventory, DbProjectInventoryRow } from "../../api/generated/index";
-  import { Button, TableHeaderCell, TextInput } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, TableHeaderCell, TextInput } from "@kenn-io/kit-ui";
   import { displayProjectLabel } from "./project-label.js";
 
   interface Props {
@@ -20,6 +20,7 @@
 
   let filterText = $state("");
   let selectionAnchor = $state("");
+  let theadEl: HTMLTableSectionElement | undefined = $state();
 
   // export.SafeProjectDisplayLabel legitimately returns "" for absolute-path
   // and URL-scheme projects. Display-only copy also distinguishes the
@@ -151,9 +152,9 @@
   </div>
 
   {#if sortedRows.length > 0}
-    <div class="table-scroll">
+    <div class="table-scroll" {@attach overlayScrollbars({ axis: "both", insetTop: theadEl })}>
       <table class="table">
-        <thead>
+        <thead bind:this={theadEl}>
           <tr>
             <TableHeaderCell
               label={m.data_col_project()}
@@ -197,12 +198,12 @@
                   <span class="original-badge" title={m.data_recorded_original()}></span>
                 {/if}
               </td>
-              <td class="col-num">{formatNumber(row.sessions)}</td>
-              <td class="col-num">{formatNumber(row.machines)}</td>
-              <td class="col-num">{formatNumber(row.distinct_cwds)}</td>
+              <td class="col-num">{formatCount(row.sessions)}</td>
+              <td class="col-num">{formatCount(row.machines)}</td>
+              <td class="col-num">{formatCount(row.distinct_cwds)}</td>
               <td>{fmtDate(row.last_activity)}</td>
               <td class="col-num">
-                {row.enabled_rules_targeting > 0 ? formatNumber(row.enabled_rules_targeting) : "—"}
+                {row.enabled_rules_targeting > 0 ? formatCount(row.enabled_rules_targeting) : "—"}
               </td>
             </tr>
           {/each}
@@ -260,9 +261,10 @@
     z-index: 1;
   }
 
+  /* Numeric columns use the tabular sans shared by the other tables. */
   .col-num {
     text-align: right;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   tbody td {

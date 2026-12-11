@@ -23,7 +23,7 @@ func TestHostedSkillInferenceKeepsNamesLexical(t *testing.T) {
 		{"claude", func(t *testing.T, ctx context.Context, path string) string {
 			t.Helper()
 
-			_, _, _, _, calls, _ := ExtractTextContent(ctx, gjson.Parse(
+			_, _, _, _, _, calls, _ := ExtractTextContent(ctx, gjson.Parse(
 				`[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":`+strconv.Quote(path)+`}}]`,
 			))
 			require.Len(t, calls, 1)
@@ -61,7 +61,7 @@ func TestHostedSkillInferenceKeepsNamesLexical(t *testing.T) {
 func TestInferCursorSkillNameFromReadFile(t *testing.T) {
 	path := writeTestSkill(t, "foo", "foo")
 
-	_, _, toolCalls := extractAssistantContent([]string{
+	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
 		"[Tool call] ReadFile",
 		"  path=" + path,
 	})
@@ -74,7 +74,7 @@ func TestInferCursorSkillNameFromReadFile(t *testing.T) {
 func TestInferCursorSkillNameFromShellCommand(t *testing.T) {
 	path := writeTestSkill(t, "foo", "foo")
 
-	_, _, toolCalls := extractAssistantContent([]string{
+	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
 		"[Tool call] Shell",
 		"  command=cat " + path,
 	})
@@ -87,7 +87,7 @@ func TestInferCursorSkillNameFromShellCommand(t *testing.T) {
 func TestInferCursorSkillNameIgnoresShellWriteCommand(t *testing.T) {
 	path := writeTestSkill(t, "foo", "foo")
 
-	_, _, toolCalls := extractAssistantContent([]string{
+	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
 		"[Tool call] Shell",
 		"  command=cp " + path + " /tmp/SKILL.md",
 	})
@@ -99,7 +99,7 @@ func TestInferCursorSkillNameIgnoresShellWriteCommand(t *testing.T) {
 func TestInferCursorSkillNameUsesFrontmatterName(t *testing.T) {
 	path := writeTestSkill(t, "index", "data-analytics:index")
 
-	_, _, toolCalls := extractAssistantContent([]string{
+	_, _, toolCalls := extractAssistantContent(t.Context(), []string{
 		"[Tool call] ReadFile",
 		`  {"path":` + quoteJSON(t, path) + `}`,
 	})
@@ -134,7 +134,7 @@ func TestInferCursorSkillNameIgnoresDiscoveryAndNonSkillPaths(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, toolCalls := extractAssistantContent(
+			_, _, toolCalls := extractAssistantContent(t.Context(),
 				splitTestLines(tt.line),
 			)
 			require.Len(t, toolCalls, 1)
@@ -552,7 +552,7 @@ func TestExtractTextContentInfersCursorJSONLSkillName(t *testing.T) {
 			quoteJSON(t, path) + `}}]`,
 	)
 
-	_, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
+	_, _, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
 
 	require.Len(t, toolCalls, 1)
 	assert.Equal(t, "Read", toolCalls[0].ToolName)
@@ -566,7 +566,7 @@ func TestExtractTextContentInfersCursorJSONLSkillNameFromFrontmatter(t *testing.
 			quoteJSON(t, path) + `}}]`,
 	)
 
-	_, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
+	_, _, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
 
 	require.Len(t, toolCalls, 1)
 	assert.Equal(t, "ReadFile", toolCalls[0].ToolName)
@@ -582,7 +582,7 @@ func TestExtractTextContentInfersSkillNameFromPathWithSpaces(t *testing.T) {
 			quoteJSON(t, path) + `}}]`,
 	)
 
-	_, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
+	_, _, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
 
 	require.Len(t, toolCalls, 1)
 	assert.Equal(t, "data-analytics:index", toolCalls[0].SkillName)
@@ -595,7 +595,7 @@ func TestExtractTextContentInfersCursorJSONLSkillNameFromShellRead(t *testing.T)
 			quoteJSON(t, "cd /tmp && sed -n '1,120p' "+path) + `}}]`,
 	)
 
-	_, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
+	_, _, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
 
 	require.Len(t, toolCalls, 1)
 	assert.Equal(t, "Shell", toolCalls[0].ToolName)
@@ -651,7 +651,7 @@ func TestExtractTextContentDoesNotInferCursorJSONLNonUsage(t *testing.T) {
 					quoteJSON(t, tt.toolName) + `,"input":` + tt.input + `}]`,
 			)
 
-			_, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
+			_, _, _, _, _, toolCalls, _ := ExtractTextContent(t.Context(), content)
 
 			require.Len(t, toolCalls, 1)
 			assert.Empty(t, toolCalls[0].SkillName)
@@ -796,6 +796,84 @@ func TestSkillNameFromFrontmatterBoundsReadSize(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(sb.String()), 0o644))
 
 	assert.Equal(t, "huge", skillNameFromPath(t.Context(), path, ""))
+}
+
+func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
+	const store = "/nix/store/"
+	tests := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{"assigned variable", "d=~/.claude/plugins/cache/x/kenn/0.2.29/skills/scrub-private-data; cat $d/SKILL.md", ""},
+		{"loop variable", "for s in a b; do cat $P/$s/SKILL.md; done", ""},
+		{"variable inside folder name", "cat $P/principle-$s/SKILL.md", ""},
+		{"braced variable", "cat ${d}/SKILL.md", ""},
+		{"command substitution", `cat "$(ls -d ~/.claude/skills/* | head -1)/SKILL.md"`, ""},
+		{"backtick substitution", "cat `pwd`/SKILL.md", ""},
+		{"variable root keeps folder name", "cat $HOME/.claude/skills/foo/SKILL.md", "foo"},
+		{"version folder", "cat ~/.claude/plugins/cache/x/kenn/0.3/SKILL.md", ""},
+		{"three part version folder", "cat /opt/skills/1.2.3/SKILL.md", ""},
+		{"nix store folder named after the file", "cat " + store + "1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md", ""},
+		{"nix store folder with a name", "cat " + store + "zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
+		{"nix store folder with a hyphenated name", "sed -n 1,40p " + store + "1wblblvsqzpzfcp114z7rr0xgfxkyqm0-sql-opt/SKILL.md", "sql-opt"},
+		{"nix store folder with only a hash", "cat " + store + "k9258qyqyaq0dayx5mflzknlg07p7fjs/SKILL.md", ""},
+		{"skill folder inside a nix store package", "cat " + store + "1wblblvsqzpzfcp114z7rr0xgfxkyqm0-skills/share/review/SKILL.md", "review"},
+	}
+	contexts := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"discovery enabled", t.Context()},
+		{"discovery disabled", WithoutFilesystemProjectDiscovery(t.Context())},
+	}
+	for _, tt := range tests {
+		for _, c := range contexts {
+			t.Run(tt.name+"/"+c.name, func(t *testing.T) {
+				input := `{"cmd":` + quoteJSON(t, tt.cmd) + `}`
+				assert.Equal(t, tt.want, inferCodexSkillNameWithBase(c.ctx, "exec_command", input, "/work"))
+				assert.Equal(t, tt.want, inferToolSkillName(c.ctx, "Bash", `{"command":`+quoteJSON(t, tt.cmd)+`}`))
+			})
+		}
+	}
+}
+
+func TestInferSkillNameValidatesReadToolPaths(t *testing.T) {
+	tests := []struct {
+		path string
+		want string
+	}{
+		{"/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md", ""},
+		{"/nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
+		{"/opt/skills/0.3/SKILL.md", ""},
+		{"/opt/skills/$s/SKILL.md", ""},
+		{"/opt/skills/data-analytics:index/SKILL.md", "data-analytics:index"},
+	}
+	for _, tt := range tests {
+		for _, ctx := range []context.Context{t.Context(), WithoutFilesystemProjectDiscovery(t.Context())} {
+			t.Run(tt.path, func(t *testing.T) {
+				input := `{"file_path":` + quoteJSON(t, tt.path) + `}`
+				assert.Equal(t, tt.want, inferToolSkillName(ctx, "Read", input))
+				assert.Equal(t, tt.want, inferPiSkillName(ctx, "read", input, "/work"))
+				assert.Equal(t, tt.want, inferOpenCodeSkillName(ctx, "read", input, "/work"))
+			})
+		}
+	}
+}
+
+func TestSkillNameFromPathValidatesFrontmatterAndRetries(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "0.3")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "SKILL.md")
+
+	// Unreadable file under a version folder: no name, and nothing cached.
+	assert.Empty(t, skillNameFromPath(t.Context(), path, ""))
+
+	require.NoError(t, os.WriteFile(path, []byte("---\nname: $s\n---\n"), 0o644))
+	assert.Empty(t, skillNameFromPath(t.Context(), path, ""), "junk frontmatter name is rejected")
+
+	require.NoError(t, os.WriteFile(path, []byte("---\nname: scrub-private-data\n---\n"), 0o644))
+	assert.Equal(t, "scrub-private-data", skillNameFromPath(t.Context(), path, ""))
 }
 
 func writeTestSkill(t *testing.T, folder, name string) string {

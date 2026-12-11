@@ -1,20 +1,22 @@
 /** Collect the searchable text blocks rendered by one transcript message. */
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 import { LRUCache } from "../utils/cache.js";
-import { enrichSegments, parseContent } from "../utils/content-parser.js";
+import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
-import { resolveToolInputText } from "./tool-input.js";
+import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
 
 export { resolveToolInputText } from "./tool-input.js";
 
 export type SearchBlockKind =
   | "text"
+  | "system"
   | "thinking"
   | "code"
   | "skill"
+  | "tool-meta"
   | "tool-input"
   | "tool-output"
   | "tool-history";
@@ -62,17 +64,20 @@ export function collectSearchBlocks(
   if (cached) return cached;
   const blocks: SearchBlock[] = [];
   cache.set(message, blocks);
-  if (
-    isSystemMessage(message) ||
-    message.is_compact_boundary ||
-    (message.is_system && message.source_subtype && message.source_subtype !== "compact_boundary")
-  )
+  if (message.is_compact_boundary) return blocks;
+  if (message.is_system) {
+    if (delegationSubtype(message) === "peer_message") {
+      blocks.push({
+        key: blockKey(message.ordinal, "system", 0),
+        ordinal: message.ordinal,
+        kind: "system",
+        text: message.content,
+      });
+    }
     return blocks;
-
-  const segments = enrichSegments(
-    parseContent(message.content, message.has_tool_use, message.id, message.content_length),
-    message.tool_calls,
-  );
+  }
+  if (isSystemMessage(message)) return blocks;
+  const segments = enrichSegments(parseMessageContent(message), message.tool_calls);
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {
     if (!text) return;
     blocks.push({
@@ -84,7 +89,7 @@ export function collectSearchBlocks(
     });
   };
   segments.forEach((segment, index) => {
-    if (segment.type === "tool") return;
+    if (segment.type === "tool" || segment.type === "xml-fold") return;
     const text =
       segment.type === "text" || segment.type === "skill"
         ? renderedText(segment.content, options)
@@ -99,6 +104,9 @@ export function collectSearchBlocks(
     label?: string,
   ) => {
     const name = call?.tool_name ?? label;
+    toolMetaTags(call)?.forEach((tag, tagIndex) => {
+      add("tool-meta", `${index}.${tagIndex}`, tag.value, name);
+    });
     add("tool-input", index, resolveToolInputText(call, content), name);
     add("tool-output", index, displayToolResult(call?.result_content ?? ""), name);
     call?.result_events?.forEach((event, eventIndex) => {

@@ -53,7 +53,7 @@ func (s *Server) humaRemoteSyncTargets(
 	if _, ok := s.db.(*db.DB); !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	targets, err := remotesync.ResolveTargets(s.ingestionConfig())
+	targets, err := remotesync.ResolveTargets(ctx, s.ingestionConfig())
 	if err != nil {
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
@@ -115,6 +115,42 @@ func (s *Server) remoteSyncManifestHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+func (s *Server) remoteSyncOriginMetadataHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireRemoteSyncProtocol(w, r) {
+		return
+	}
+	localDB, ok := s.db.(*db.DB)
+	if !ok {
+		http.Error(w, "not available in remote mode", http.StatusNotImplemented)
+		return
+	}
+	var req remotesync.OriginMetadataRequest
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+		http.Error(w, "invalid origin metadata request", http.StatusBadRequest)
+		return
+	}
+	metadata, err := remotesync.ServeOriginMetadata(r.Context(), s.ingestionConfig(), localDB, req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Encoding", "gzip")
+	gz := gzip.NewWriter(w)
+	if err := json.MarshalEncode(jsontext.NewEncoder(gz), metadata); err != nil {
+		log.Printf("remote sync origin metadata stream failed: %v", err)
+		_ = gz.Close()
+		return
+	}
+	if err := gz.Close(); err != nil {
+		log.Printf("remote sync origin metadata stream failed: %v", err)
+	}
+}
+
 func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -132,7 +168,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid archive request", http.StatusBadRequest)
 		return
 	}
-	plan, err := remotesync.PlanArchive(s.ingestionConfig(), req)
+	plan, err := remotesync.PlanArchive(r.Context(), s.ingestionConfig(), req)
 	switch {
 	case errors.Is(err, remotesync.ErrTargetNotAllowed),
 		errors.Is(err, remotesync.ErrFileNotAllowed):

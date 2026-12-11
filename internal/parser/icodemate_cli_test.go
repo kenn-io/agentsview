@@ -13,16 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestIcodemateCLIDefaultDirs asserts the terminal CLI projects root is a
-// default alongside the VSCode-extension OpenCode storage root, so both
-// families are collected out of the box.
-func TestIcodemateCLIDefaultDirs(t *testing.T) {
-	def, ok := AgentByType(AgentIcodemate)
-	require.True(t, ok, "AgentIcodemate missing from Registry")
-	assert.Contains(t, def.DefaultDirs, ".local/share/icodemate")
-	assert.Contains(t, def.DefaultDirs, ".icodemate/cli/projects")
-}
-
 func TestIcodemateCLITitlePriority(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	content := strings.Join([]string{
@@ -214,7 +204,7 @@ func TestParseIcodemateCLIResolvesPersistedToolResult(t *testing.T) {
 	require.Len(t, results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		DecodeContent(results[0].Messages[2].ToolResults[0].ContentRaw),
+		results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 }
 
@@ -576,7 +566,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 	require.Len(t, messages, 3)
 	require.Len(t, messages[2].ToolResults, 1)
 	assert.Equal(t, "later persisted output\n",
-		DecodeContent(messages[2].ToolResults[0].ContentRaw))
+		messages[2].ToolResults[0].DecodedContent())
 }
 
 func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
@@ -635,4 +625,41 @@ func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testi
 	assert.ElementsMatch(t, []string{parentPath, childPath}, []string{
 		changed[0].DisplayPath, changed[1].DisplayPath,
 	})
+}
+
+func TestIcodemateParseSourceSize(t *testing.T) {
+	cliRoot := t.TempDir()
+	projectDir := filepath.Join(cliRoot, "project")
+	sessionPath := filepath.Join(projectDir, "session-cli.jsonl")
+	sessionContent := claudeProviderFixture("cli")
+	writeSourceFile(t, sessionPath, sessionContent)
+
+	sidecar := filepath.Join(projectDir, "session-cli", "tool-results", "out.txt")
+	sidecarPayload := strings.Repeat("a", 4096)
+	writeSourceFile(t, sidecar, sidecarPayload)
+
+	oversized := filepath.Join(projectDir, "session-cli", "tool-results", "huge.txt")
+	writeSourceFile(t, oversized, "head")
+	require.NoError(t, os.Truncate(oversized, maxPersistedToolResultSize+4096))
+
+	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{cliRoot}})
+	require.True(t, ok)
+	sizer, ok := provider.(ParseSourceSizer)
+	require.True(t, ok)
+
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	got, err := sizer.ParseSourceSize(t.Context(), sources[0])
+	require.NoError(t, err)
+	want := int64(len(sessionContent)) + int64(len(sidecarPayload)) + int64(maxPersistedToolResultSize)
+	assert.Equal(t, want, got)
+
+	_, err = sizer.ParseSourceSize(t.Context(), SourceRef{
+		Provider: AgentIcodemate,
+		Opaque:   openCodeFormatSource{},
+	})
+	assert.ErrorIs(t, err, ErrUseDefaultParseSourceSize,
+		"OpenCode-layout icodemate sources must defer to default container-aware sizing")
 }

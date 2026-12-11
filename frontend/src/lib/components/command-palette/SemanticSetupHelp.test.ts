@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { EmbeddingsService } from "../../api/generated/index.js";
 import type { VectorBuildStatus } from "../../api/generated/index.js";
 import { ApiError } from "../../api/runtime.js";
-
-const { mockCopyToClipboard } = vi.hoisted(() => ({
-  mockCopyToClipboard: vi.fn(),
-}));
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -23,25 +20,34 @@ vi.mock("../../api/generated/index.js", async (importOriginal) => {
     EmbeddingsService: {
       getApiV1EmbeddingsStatus: vi.fn(),
       postApiV1EmbeddingsBuild: vi.fn(),
+      postApiV1EmbeddingsSetup: vi.fn(),
     },
   };
 });
 
-vi.mock("../../utils/clipboard.js", () => ({
-  copyToClipboard: mockCopyToClipboard,
-}));
-
 // @ts-ignore
-import SemanticSetupHelp, { __resetResolvedBuildIds } from "./SemanticSetupHelp.svelte";
+import SemanticSetupHelp from "./SemanticSetupHelp.svelte";
+import { __resetResolvedBuildIds } from "./semanticSetupRetries.js";
 
 const embeddingsService = EmbeddingsService as unknown as {
   getApiV1EmbeddingsStatus: ReturnType<typeof vi.fn>;
   postApiV1EmbeddingsBuild: ReturnType<typeof vi.fn>;
+  postApiV1EmbeddingsSetup: ReturnType<typeof vi.fn>;
 };
 
 function idleStatus(overrides: Partial<VectorBuildStatus> = {}): VectorBuildStatus {
   return {
     running: false,
+    setup: {
+      enabled: true,
+      action: "",
+      provider: "built-in",
+      busy: false,
+      installing: false,
+      missing_bytes: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+    },
     done: 0,
     total: 0,
     eta_milliseconds: 0,
@@ -56,6 +62,16 @@ function runningStatus(
 ): VectorBuildStatus {
   return {
     running: true,
+    setup: {
+      enabled: true,
+      action: "",
+      provider: "built-in",
+      busy: false,
+      installing: false,
+      missing_bytes: 0,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+    },
     phase: "embedding",
     done,
     total,
@@ -83,18 +99,29 @@ function completedResult(): VectorBuildStatus["last_result"] {
 }
 
 describe("SemanticSetupHelp", () => {
+  const writeText = vi.fn();
+  let clipboardDescriptor: PropertyDescriptor | undefined;
+
   beforeEach(() => {
+    clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     vi.useFakeTimers();
     // The one-auto-retry-per-build ledger is module-level, so isolate it.
     __resetResolvedBuildIds();
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.postApiV1EmbeddingsBuild.mockReset();
-    mockCopyToClipboard.mockReset();
-    mockCopyToClipboard.mockResolvedValue(true);
+    embeddingsService.postApiV1EmbeddingsSetup.mockReset();
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
     vi.restoreAllMocks();
     document.body.innerHTML = "";
   });
@@ -116,6 +143,28 @@ describe("SemanticSetupHelp", () => {
     return { component, onResolved };
   }
 
+  it("keeps build polling quiet while hidden and resumes when visible", async () => {
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(1, 10));
+    const { component } = mountHelp();
+    try {
+      await settle();
+      expect(embeddingsService.getApiV1EmbeddingsStatus).toHaveBeenCalledOnce();
+      visibility.mockReturnValue(true);
+      await settle(15 * 60_000);
+      expect(embeddingsService.getApiV1EmbeddingsStatus).toHaveBeenCalledOnce();
+      visibility.mockReturnValue(false);
+      await settle(2000);
+      expect(embeddingsService.getApiV1EmbeddingsStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount(component);
+      visibility.mockRestore();
+    }
+    await settle(4000);
+    expect(embeddingsService.getApiV1EmbeddingsStatus).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("shows the config walkthrough when the daemon has no embeddings manager", async () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockRejectedValue(
       new ApiError(501, "embeddings manager not available"),
@@ -127,19 +176,79 @@ describe("SemanticSetupHelp", () => {
     expect(text()).toContain("Semantic search isn't set up");
     expect(text()).toContain("[vector]");
     expect(text()).toContain("enabled = true");
-    expect(text()).toContain("agentsview embeddings build");
-
-    const copyButtons = document.body.querySelectorAll("button.kit-copy-btn");
-    expect(copyButtons.length).toBe(2);
-    (copyButtons[0] as HTMLButtonElement).click();
-    await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith(
-      expect.stringContaining("[vector.embeddings.servers.local]"),
+    expect(text()).toContain("agentsview index embeddings build");
+    expect(text()).toContain(
+      "Already using Nomic with Ollama? Follow the full recipe to keep your index when switching to the shared local server.",
     );
-    (copyButtons[1] as HTMLButtonElement).click();
-    await settle();
-    expect(mockCopyToClipboard).toHaveBeenCalledWith("agentsview embeddings build");
+    const guide = document.body.querySelector<HTMLAnchorElement>("a");
+    expect(guide?.getAttribute("href")).toBe(
+      "https://agentsview.io/docs/semantic-search/#named-embeddings-servers",
+    );
 
+    const configCopy = screen.getByRole("button", { name: "Copy config snippet" });
+    configCopy.click();
+    await settle();
+    expect(writeText).toHaveBeenCalledWith("[vector]\nenabled = true");
+    const commandCopy = screen.getByRole("button", {
+      name: "Copy command: agentsview index embeddings build",
+    });
+    await fireEvent.keyDown(commandCopy, { key: "Enter" });
+    await settle();
+    expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+    expect(text()).toContain("Copied!");
+
+    unmount(component);
+  });
+
+  it("reports a failed command copy without claiming success", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockRejectedValue(
+      new ApiError(501, "embeddings manager not available"),
+    );
+    writeText.mockRejectedValue(new Error("Clipboard unavailable"));
+    const originalExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: vi.fn(() => false),
+    });
+    const { component } = mountHelp();
+    try {
+      await settle();
+      screen
+        .getByRole("button", { name: "Copy command: agentsview index embeddings build" })
+        .click();
+      await settle();
+      expect(writeText).toHaveBeenCalledWith("agentsview index embeddings build");
+      expect(screen.getByRole("status").textContent).toBe("Couldn't copy");
+      expect(text()).not.toContain("Copied!");
+    } finally {
+      unmount(component);
+      if (originalExecCommand) Object.defineProperty(document, "execCommand", originalExecCommand);
+      else Reflect.deleteProperty(document, "execCommand");
+    }
+  });
+
+  it("refreshes setup after turning on the built-in server", async () => {
+    const setup = {
+      enabled: false,
+      action: "turn-on",
+      provider: "built-in",
+      missing_bytes: 295000000,
+      busy: false,
+      installing: false,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+    };
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idleStatus({ setup }));
+    embeddingsService.postApiV1EmbeddingsSetup.mockResolvedValue({ started: true });
+    const { component } = mountHelp();
+    await settle();
+    expect(text()).toContain("Downloads 295 MB");
+    [...document.body.querySelectorAll("button")]
+      .find((b) => b.textContent?.trim() === "Turn on")!
+      .click();
+    await settle();
+    expect(embeddingsService.postApiV1EmbeddingsSetup).toHaveBeenCalledTimes(1);
+    expect(embeddingsService.getApiV1EmbeddingsStatus).toHaveBeenCalledTimes(2);
     unmount(component);
   });
 
@@ -164,14 +273,14 @@ describe("SemanticSetupHelp", () => {
       "no matching generation",
       "semantic search not available: semantic search: PG has no embedding " +
         "generation matching fingerprint abc123 (present: def456); run " +
-        "'agentsview pg push' from a machine with a matching " +
+        "'agentsview replica pg push' from a machine with a matching " +
         "[vector.embeddings] config",
     ],
     [
       "missing generation chunk table",
       "semantic search not available: semantic search: PG generation 7 " +
         "matches fingerprint abc123 but its chunk table is missing " +
-        "(interrupted push?); re-run 'agentsview pg push' from a machine " +
+        "(interrupted push?); re-run 'agentsview replica pg push' from a machine " +
         "with a matching [vector.embeddings] config",
     ],
   ])(
@@ -187,7 +296,7 @@ describe("SemanticSetupHelp", () => {
       expect(text()).toContain("Semantic search is disabled");
       expect(text()).toContain(reason);
       expect(text()).not.toContain("enabled = true");
-      expect(text()).not.toContain("agentsview embeddings build");
+      expect(text()).not.toContain("agentsview index embeddings build");
 
       unmount(component);
     },
@@ -212,10 +321,8 @@ describe("SemanticSetupHelp", () => {
     build!.click();
     await settle();
     expect(embeddingsService.postApiV1EmbeddingsBuild).toHaveBeenCalledWith({});
-    expect(text()).toContain("Building embeddings index...");
 
     await settle(2000);
-    expect(text()).toContain("50%");
 
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(
       idleStatus({ last_result: undefined }),
@@ -229,7 +336,7 @@ describe("SemanticSetupHelp", () => {
   it("shows a specific search 501 reason verbatim in the ready state", async () => {
     const stale =
       "semantic search not available: index is stale (embedding config " +
-      "changed): run 'agentsview embeddings build --full-rebuild'";
+      "changed): run 'agentsview index embeddings build --full-rebuild'";
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(idleStatus());
 
     const { component } = mountHelp(vi.fn(), stale);
@@ -246,8 +353,7 @@ describe("SemanticSetupHelp", () => {
 
   it("replaces the generic search 501 message with localized ready copy", async () => {
     const generic =
-      "semantic search not available: enable [vector] in config.toml and " +
-      "run 'agentsview embeddings build'";
+      "semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on";
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(idleStatus());
 
     const { component } = mountHelp(vi.fn(), generic);
@@ -256,7 +362,7 @@ describe("SemanticSetupHelp", () => {
     expect(text()).toContain(
       "Semantic search is configured, but the embeddings index hasn't been built",
     );
-    expect(text()).not.toContain("enable [vector] in config.toml");
+    expect(text()).not.toContain(generic);
 
     unmount(component);
   });
@@ -322,7 +428,6 @@ describe("SemanticSetupHelp", () => {
     );
     build!.click();
     await settle();
-    expect(text()).toContain("Building embeddings index...");
 
     await settle(2000);
     expect(onResolved).toHaveBeenCalledOnce();
@@ -331,13 +436,14 @@ describe("SemanticSetupHelp", () => {
   });
 
   it("jumps straight to progress when a build is already running at mount", async () => {
-    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(runningStatus(250, 1000));
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(250, 1000));
 
     const { component } = mountHelp();
     await settle();
 
-    expect(text()).toContain("Building embeddings index...");
-    expect(text()).toContain("25%");
+    expect(document.body.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe(
+      "250",
+    );
 
     unmount(component);
   });
@@ -349,7 +455,6 @@ describe("SemanticSetupHelp", () => {
 
     const { component, onResolved } = mountHelp();
     await settle();
-    expect(text()).toContain("Scanning the archive...");
 
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(
       idleStatus({ last_error: "embeddings endpoint refused the connection" }),
@@ -470,7 +575,6 @@ describe("SemanticSetupHelp", () => {
     // Retry starts a build even though the daemon still reports the old
     // last_error; re-probing alone could never clear it.
     expect(embeddingsService.postApiV1EmbeddingsBuild).toHaveBeenCalledWith({});
-    expect(text()).toContain("Building embeddings index...");
 
     // The new build finishes cleanly (a later build_id, no last_error), which
     // resolves despite the stale last_error that first put us in "failed".

@@ -57,7 +57,7 @@ type readOnlyInsightPersistStore struct {
 func fastInsightLogDrainTimeouts() server.Option {
 	return server.WithInsightLogDrainTimeouts(
 		20*time.Millisecond,
-		50*time.Millisecond,
+		50*time.Millisecond, //nolint:kennlint // deadlinetest: the blocked log writer forces the drain deadline to expire
 	)
 }
 
@@ -1151,16 +1151,32 @@ func TestGenerateCannedInsight_UsesSessionFilterPayload(t *testing.T) {
 	assert.NotContains(t, generatedPrompts[1], codexPrompt)
 }
 
-func TestGenerateCannedInsight_CoachSummaryUsesFilterTimezone(t *testing.T) {
-	var generatedPrompt string
-	stubGen := func(
-		_ context.Context, _ string, prompt string, _ insight.LogFunc,
-	) (insight.Result, error) {
-		generatedPrompt = prompt
-		return insight.Result{
-			Agent: "claude",
-			Model: "test-model",
-			Content: `{
+func TestGenerateCannedInsight_CoachSummaryUsesTimezone(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+	}{
+		{
+			name:    "filter timezone",
+			payload: `{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","project":"my-app","agent":"claude","llm_opt_in":true,"filters":{"timezone":"America/Los_Angeles","include_one_shot":false,"automated_scope":"human"}}`,
+		},
+		{
+			name:    "top-level timezone",
+			payload: `{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","project":"my-app","agent":"claude","llm_opt_in":true,"timezone":"America/Los_Angeles"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var generatedPrompt string
+			stubGen := func(
+				_ context.Context, _ string, prompt string, _ insight.LogFunc,
+			) (insight.Result, error) {
+				generatedPrompt = prompt
+				return insight.Result{
+					Agent: "claude",
+					Model: "test-model",
+					Content: `{
 				"schema_version":"llm_insight.v1",
 				"kind":"prompt_maturity_review",
 				"summary":"Prompt maturity evidence is scoped to the requested local day.",
@@ -1176,95 +1192,38 @@ func TestGenerateCannedInsight_CoachSummaryUsesFilterTimezone(t *testing.T) {
 				"risks":[],
 				"evidence_refs":["coach:prompt_maturity"]
 			}`,
-		}, nil
+				}, nil
+			}
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateStreamFunc(stubGen),
+			})
+
+			localDayPrompt := "Implement local-day filtering with acceptance criteria and verification steps"
+			previousLocalDayPrompt := "Implement previous-day filtering with acceptance criteria and verification steps"
+			te.seedSession(t, "local-day-match", "my-app", 4, func(s *db.Session) {
+				started := "2025-01-16T07:30:00Z"
+				ended := "2025-01-16T07:45:00Z"
+				s.StartedAt = &started
+				s.EndedAt = &ended
+				s.FirstMessage = &localDayPrompt
+			})
+			te.seedSession(t, "previous-local-day", "my-app", 4, func(s *db.Session) {
+				started := "2025-01-15T01:00:00Z"
+				ended := "2025-01-15T01:15:00Z"
+				s.StartedAt = &started
+				s.EndedAt = &ended
+				s.FirstMessage = &previousLocalDayPrompt
+			})
+
+			w := te.post(t, "/api/v1/insights/generate", tt.payload)
+			assertStatus(t, w, http.StatusOK)
+
+			assert.Contains(t, generatedPrompt, `"timezone":"America/Los_Angeles"`)
+			assert.Contains(t, generatedPrompt, `"session_count":1`)
+			assert.Contains(t, generatedPrompt, localDayPrompt)
+			assert.NotContains(t, generatedPrompt, previousLocalDayPrompt)
+		})
 	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateStreamFunc(stubGen),
-	})
-
-	localDayPrompt := "Implement local-day filtering with acceptance criteria and verification steps"
-	previousLocalDayPrompt := "Implement previous-day filtering with acceptance criteria and verification steps"
-	te.seedSession(t, "local-day-match", "my-app", 4, func(s *db.Session) {
-		started := "2025-01-16T07:30:00Z"
-		ended := "2025-01-16T07:45:00Z"
-		s.StartedAt = &started
-		s.EndedAt = &ended
-		s.FirstMessage = &localDayPrompt
-	})
-	te.seedSession(t, "previous-local-day", "my-app", 4, func(s *db.Session) {
-		started := "2025-01-15T01:00:00Z"
-		ended := "2025-01-15T01:15:00Z"
-		s.StartedAt = &started
-		s.EndedAt = &ended
-		s.FirstMessage = &previousLocalDayPrompt
-	})
-
-	payload := `{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","project":"my-app","agent":"claude","llm_opt_in":true,"filters":{"timezone":"America/Los_Angeles","include_one_shot":false,"automated_scope":"human"}}`
-	w := te.post(t, "/api/v1/insights/generate", payload)
-	assertStatus(t, w, http.StatusOK)
-
-	assert.Contains(t, generatedPrompt, `"timezone":"America/Los_Angeles"`)
-	assert.Contains(t, generatedPrompt, `"session_count":1`)
-	assert.Contains(t, generatedPrompt, localDayPrompt)
-	assert.NotContains(t, generatedPrompt, previousLocalDayPrompt)
-}
-
-func TestGenerateCannedInsight_CoachSummaryUsesTopLevelTimezone(t *testing.T) {
-	var generatedPrompt string
-	stubGen := func(
-		_ context.Context, _ string, prompt string, _ insight.LogFunc,
-	) (insight.Result, error) {
-		generatedPrompt = prompt
-		return insight.Result{
-			Agent: "claude",
-			Model: "test-model",
-			Content: `{
-				"schema_version":"llm_insight.v1",
-				"kind":"prompt_maturity_review",
-				"summary":"Prompt maturity evidence is scoped to the requested local day.",
-				"confidence":"medium",
-				"recommendations":[{
-					"title":"Keep local-day Coach scope aligned",
-					"rationale":"Coach prompt maturity uses the same local-date filter as the canned payload.",
-					"actions":["Generate recommendations from the selected local day"],
-					"evidence_refs":["coach:prompt_maturity"],
-					"impact":"medium",
-					"effort":"low"
-				}],
-				"risks":[],
-				"evidence_refs":["coach:prompt_maturity"]
-			}`,
-		}, nil
-	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateStreamFunc(stubGen),
-	})
-
-	localDayPrompt := "Implement local-day filtering with acceptance criteria and verification steps"
-	previousLocalDayPrompt := "Implement previous-day filtering with acceptance criteria and verification steps"
-	te.seedSession(t, "local-day-match", "my-app", 4, func(s *db.Session) {
-		started := "2025-01-16T07:30:00Z"
-		ended := "2025-01-16T07:45:00Z"
-		s.StartedAt = &started
-		s.EndedAt = &ended
-		s.FirstMessage = &localDayPrompt
-	})
-	te.seedSession(t, "previous-local-day", "my-app", 4, func(s *db.Session) {
-		started := "2025-01-15T01:00:00Z"
-		ended := "2025-01-15T01:15:00Z"
-		s.StartedAt = &started
-		s.EndedAt = &ended
-		s.FirstMessage = &previousLocalDayPrompt
-	})
-
-	payload := `{"type":"llm_canned","kind":"prompt_maturity_review","date_from":"2025-01-15","date_to":"2025-01-15","project":"my-app","agent":"claude","llm_opt_in":true,"timezone":"America/Los_Angeles"}`
-	w := te.post(t, "/api/v1/insights/generate", payload)
-	assertStatus(t, w, http.StatusOK)
-
-	assert.Contains(t, generatedPrompt, `"timezone":"America/Los_Angeles"`)
-	assert.Contains(t, generatedPrompt, `"session_count":1`)
-	assert.Contains(t, generatedPrompt, localDayPrompt)
-	assert.NotContains(t, generatedPrompt, previousLocalDayPrompt)
 }
 
 func TestGenerateCannedInsight_RejectsOversizedFocus(t *testing.T) {
@@ -1912,53 +1871,55 @@ func testGenerateInsightLogDrainTimeoutReportsBufferedDrops(t *testing.T, wait f
 }
 
 func TestGenerateInsight_LogDrainTimeoutBoundedWhenWriterStuck(t *testing.T) {
-	stubGen := func(
-		_ context.Context, _ string, _ string, onLog insight.LogFunc,
-	) (insight.Result, error) {
-		onLog(insight.LogEvent{Stream: "stdout", Line: "stuck-line"})
-		return insight.Result{Content: "# Insight", Agent: "claude"}, nil
-	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateStreamFunc(stubGen),
-		fastInsightLogDrainTimeouts(),
+	synctest.Test(t, func(t *testing.T) {
+		stubGen := func(
+			_ context.Context, _ string, _ string, onLog insight.LogFunc,
+		) (insight.Result, error) {
+			onLog(insight.LogEvent{Stream: "stdout", Line: "stuck-line"})
+			return insight.Result{Content: "# Insight", Agent: "claude"}, nil
+		}
+		te := setupWithServerOpts(t, []server.Option{
+			server.WithGenerateStreamFunc(stubGen),
+			fastInsightLogDrainTimeouts(),
+		})
+
+		req := httptest.NewRequestWithContext(t.Context(),
+			http.MethodPost, "/api/v1/insights/generate",
+			strings.NewReader(
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15","agent":"claude"}`,
+			),
+		)
+		req.Header.Set("Content-Type", "application/json")
+		release := make(chan struct{})
+		w := &blockingLogRecorder{
+			ResponseRecorder: httptest.NewRecorder(),
+			release:          release,
+		}
+
+		started := time.Now()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			te.handler.ServeHTTP(w, req)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(7 * time.Second):
+			require.Fail(t, "timed out waiting for bounded timeout behavior")
+		}
+		elapsed := time.Since(started)
+		require.LessOrEqual(t, elapsed, 6*time.Second,
+			"handler returned too slowly for stuck writer path")
+		close(release)
+
+		assertStatus(t, w.ResponseRecorder, http.StatusOK)
+		events := parseSSE(w.BodyString())
+		for _, ev := range events {
+			require.NotEqual(t, "done", ev.Event,
+				"did not expect done event on stuck writer timeout path")
+		}
 	})
-
-	req := httptest.NewRequestWithContext(t.Context(),
-		http.MethodPost, "/api/v1/insights/generate",
-		strings.NewReader(
-			`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15","agent":"claude"}`,
-		),
-	)
-	req.Header.Set("Content-Type", "application/json")
-	release := make(chan struct{})
-	w := &blockingLogRecorder{
-		ResponseRecorder: httptest.NewRecorder(),
-		release:          release,
-	}
-
-	started := time.Now()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		te.handler.ServeHTTP(w, req)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(7 * time.Second):
-		require.Fail(t, "timed out waiting for bounded timeout behavior")
-	}
-	elapsed := time.Since(started)
-	require.LessOrEqual(t, elapsed, 6*time.Second,
-		"handler returned too slowly for stuck writer path")
-	close(release)
-
-	assertStatus(t, w.ResponseRecorder, http.StatusOK)
-	events := parseSSE(w.BodyString())
-	for _, ev := range events {
-		require.NotEqual(t, "done", ev.Event,
-			"did not expect done event on stuck writer timeout path")
-	}
 }
 
 func TestGenerateInsight_LogDrainTimeoutForceUnblocksAndNoPostReturnWrites(t *testing.T) {
@@ -1999,7 +1960,7 @@ func TestGenerateInsight_LogDrainTimeoutForceUnblocksAndNoPostReturnWrites(t *te
 	select {
 	case <-w.PostReturnAttempted():
 		require.Fail(t, "expected no writes after handler return")
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // absence check; the handler has returned, so no write may follow
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the handler has returned, so no write may follow
 	}
 	require.Zero(t, w.PostReturnWrites(), "expected no writes after handler return")
 

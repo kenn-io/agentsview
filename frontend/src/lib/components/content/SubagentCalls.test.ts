@@ -33,6 +33,7 @@ describe("SubagentCalls measured timing", () => {
             primary_category: "Mixed",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "a",
                 tool_name: "Bash",
                 category: "Bash",
@@ -41,6 +42,7 @@ describe("SubagentCalls measured timing", () => {
                 input_preview: "pwd",
               },
               {
+                call_index: 1,
                 tool_use_id: "b",
                 tool_name: "Read",
                 category: "Read",
@@ -58,6 +60,7 @@ describe("SubagentCalls measured timing", () => {
             primary_category: "Task",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "c",
                 tool_name: "Task",
                 category: "Task",
@@ -77,9 +80,9 @@ describe("SubagentCalls measured timing", () => {
       await tick();
 
       const durations = [...document.querySelectorAll(".cd")].map((el) => el.textContent?.trim());
-      expect(durations.slice(0, 2)).toEqual(["2.0s", "unknown"]);
+      expect(durations.slice(0, 2)).toEqual(["2.0s", ""]);
       if (running) expect(durations[2]).toMatch(/^running /);
-      else expect(durations[2]).toBe("unknown");
+      else expect(durations[2]).toBe("");
       expect(
         [...document.querySelectorAll<HTMLElement>(".cbar")].map((el) => el.style.width),
       ).toEqual(["50%", "0%", "0%"]);

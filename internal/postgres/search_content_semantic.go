@@ -65,6 +65,7 @@ func (s *Store) searchContentSemanticPG(
 			Relationship:       info.relationshipType,
 			ParentSessionID:    info.parentSessionID,
 			Sidechain:          info.isSidechain,
+			System:             info.isSystem,
 			Timestamp:          info.timestamp,
 			Snippet:            f.SemanticSnippet(info.content, h.Snippet),
 			Score:              &score,
@@ -104,7 +105,7 @@ func (s *Store) semanticAllowedSessionIDsPG(
 	}
 	sessionFilter := db.SemanticContentSessionFilter(f)
 	sessionFilter.ExcludeActiveSince = time.Time{}
-	where, args := buildPGSessionBaseFilter(sessionFilter)
+	where, args := buildPGSessionBaseFilter(sessionFilter, s.sessionDialect())
 	where, args = appendExcludeSessionIDsPG(where, args, "id", f.ExcludeSessionIDs)
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), len(args))
 	activity := "TRUE"
@@ -147,11 +148,12 @@ func (s *Store) semanticAllowedSessionIDsPG(
 // sessions/messages rows; isSidechain is the ANCHOR ordinal's message flag.
 type pgSemanticHitInfo struct {
 	project, agent, role, timestamp, content string
+	dialogueContent                          string
 	machine                                  string
 	displayName                              *string
 	transcriptRevision                       string
 	relationshipType, parentSessionID        string
-	isSidechain                              bool
+	isSidechain, isSystem                    bool
 }
 
 // enrichSemanticHitsPG looks up session/message metadata for hits' anchor
@@ -177,10 +179,10 @@ func (s *Store) enrichSemanticHitsPG(
 
 	const query = `
 SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name), m.role, m.ordinal,
-       m.timestamp, m.content,
-       COALESCE(s.transcript_revision, ''),
-       COALESCE(s.relationship_type, ''), COALESCE(s.parent_session_id, ''),
-       m.is_sidechain
+       m.timestamp, m.content, COALESCE(m.dialogue_text, m.content),
+       s.transcript_revision,
+       s.relationship_type, COALESCE(s.parent_session_id, ''),
+       m.is_sidechain, m.is_system
   FROM (SELECT unnest($1::text[]) AS session_id,
                unnest($2::int[]) AS ordinal) h
   JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal
@@ -198,10 +200,10 @@ SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.s
 		var info pgSemanticHitInfo
 		var ts *time.Time
 		if err := rows.Scan(&ref.SessionID, &info.project, &info.agent, &info.machine, &info.displayName,
-			&info.role, &ref.Ordinal, &ts, &info.content,
+			&info.role, &ref.Ordinal, &ts, &info.content, &info.dialogueContent,
 			&info.transcriptRevision,
 			&info.relationshipType, &info.parentSessionID,
-			&info.isSidechain); err != nil {
+			&info.isSidechain, &info.isSystem); err != nil {
 			return nil, fmt.Errorf("scan pg semantic hit: %w", err)
 		}
 		if ts != nil {

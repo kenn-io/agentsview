@@ -184,7 +184,7 @@ func (db *DB) ClearSessionProjectAssignment(
 		)
 	}
 
-	mappings, err := loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
 			"loading active worktree mappings: %w", err,
@@ -205,6 +205,12 @@ func (db *DB) ClearSessionProjectAssignment(
 			return ClearedSessionProjectAssignment{}, err
 		}
 		effectiveProject = update.nextProject
+	}
+	if err := db.applyRecordedRepositoryProjectTx(ctx, tx, sessionID); err != nil {
+		return ClearedSessionProjectAssignment{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT project FROM sessions WHERE id = ?`, sessionID).Scan(&effectiveProject); err != nil {
+		return ClearedSessionProjectAssignment{}, err
 	}
 	if assignedProject != effectiveProject {
 		if err := reconcileSessionProjectIdentityAggregatesTx(

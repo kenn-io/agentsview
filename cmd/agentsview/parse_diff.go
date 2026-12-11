@@ -130,11 +130,12 @@ func doParseDiff(ctx context.Context, cfg ParseDiffConfig) (failed bool) {
 	engine := sync.NewDiffEngine(ctx, database, sync.EngineConfig{
 		AgentDirs:               appCfg.AgentDirs,
 		SourceMachines:          appCfg.SourceMachines,
+		SourceIdentities:        appCfg.SourceIdentities,
 		ProviderMetadata:        appCfg.ProviderMetadata,
 		DisabledAgents:          appCfg.DisabledAgents,
 		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
-		Machine:                 appCfg.InstallationID,
+		Machine:                 appCfg.LocalSessionMachine(),
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
 		ArchiveContent:          appCfg.ArchiveContent,
 	})
@@ -309,7 +310,7 @@ func renderParseDiffReport(
 		fmt.Fprintln(w,
 			"Warning: this binary's data version is ahead of every "+
 				"examined session, so all of them are pending resync "+
-				"and no drift can be detected. Run parse-diff with a "+
+				"and no drift can be detected. Run archive diff with a "+
 				"binary built before the data-version bump, or against "+
 				"a freshly resynced archive, to vet a parser change.")
 		fmt.Fprintln(w)
@@ -417,7 +418,7 @@ func renderParseDiffSummary(w io.Writer, t sync.ParseDiffTotals) {
 	line("New on disk", t.NewOnDisk,
 		"(no stored row; sync would add them)")
 	line("Skipped", t.Skipped,
-		"(source not re-parsed: missing, remote, trashed, or not sampled)")
+		"(not compared: source missing or empty, remote, trashed, or not sampled)")
 	line("Raced", t.Raced,
 		"(source changed mid-run; inconclusive, not counted as drift)")
 	line("Incremental skew", t.IncrementalSkew,

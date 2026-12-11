@@ -2,15 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount, type ComponentProps } from "svelte";
 import type { Session } from "../../api/types.js";
-import type {
-  DbMessage as Message,
-  DbSessionTiming as SessionTiming,
-} from "../../api/generated/index.js";
+import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
+import { router } from "../../stores/router.svelte.js";
+import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
-
-const timingState = vi.hoisted(() => ({ timing: null as SessionTiming | null }));
-vi.mock("../../stores/sessionTiming.svelte.js", () => ({ sessionTiming: timingState }));
 
 const copyMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const mermaidMock = vi.hoisted(() => vi.fn(() => ({ renderNow: vi.fn(), disconnect: vi.fn() })));
@@ -18,16 +14,20 @@ const forkMock = vi.hoisted(() => vi.fn());
 const pinMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const state = vi.hoisted(() => ({
   sessions: [] as Session[],
+  view: (row: Session) => row,
   activeSession: null as Session | null,
   readOnly: false,
+  isDesktop: false,
   remote: false,
   searching: false,
+  hostSessionActionsAvailable: true,
 }));
 vi.mock("../../stores/messages.svelte.js", () => ({ messages: { sessionId: "", mainModel: "" } }));
 const uiState = vi.hoisted(() => {
   const hidden = new Set<string>();
   return {
     hidden,
+    alwaysShowYear: false,
     isBlockVisible: (type: string) => !hidden.has(type),
     hideBlock: (type: string) => hidden.add(type),
     showAllBlocks: () => hidden.clear(),
@@ -66,6 +66,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => ({
   SessionsService: { postApiV1SessionsByIdResume: forkMock },
 }));
 vi.mock("../../utils/clipboard.js", () => ({ copyToClipboard: copyMock }));
+vi.mock("@kenn-io/kit-ui/utils/clipboard", () => ({ copyToClipboard: copyMock }));
 vi.mock("@kenn-io/kit-ui/utils/markdown-mermaid", () => ({
   mermaidCodeFence: (code: string, lang: string) => {
     if (lang !== "mermaid") return undefined;
@@ -156,18 +157,83 @@ beforeEach(() => {
 afterEach(async () => {
   for (const component of components.splice(0)) await unmount(component);
   document.body.replaceChildren();
-  timingState.timing = null;
+  sessionTiming.reset();
   setLocale("en");
   vi.clearAllMocks();
   state.sessions = [];
   state.activeSession = null;
   state.readOnly = false;
   state.remote = false;
+  state.isDesktop = false;
+  localStorage.removeItem("agentsview-server-url");
   state.searching = false;
+  state.hostSessionActionsAvailable = true;
   uiState.showAllBlocks();
+  uiState.alwaysShowYear = false;
 });
 
 describe("MessageContent", () => {
+  it("copies a message link without the current session filters", async () => {
+    router.navigate("sessions", { project: "project-a", agent: "claude", desktop: "on" });
+    try {
+      await render(message({ session_id: "session-1", ordinal: 7 }));
+      await click('[aria-label="Copy link to message"]');
+      expect(copyMock).toHaveBeenCalledWith(`${window.location.origin}/sessions/session-1?msg=7`);
+    } finally {
+      window.history.replaceState(null, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
+  });
+
+  it("copies a browser link under the configured base path", async () => {
+    const base = document.createElement("base");
+    base.href = "/app/";
+    document.head.appendChild(base);
+    try {
+      await render(message({ session_id: "session-1", ordinal: 7 }));
+      await click('[aria-label="Copy link to message"]');
+      expect(copyMock).toHaveBeenCalledWith(
+        `${window.location.origin}/app/sessions/session-1?msg=7`,
+      );
+    } finally {
+      base.remove();
+    }
+  });
+
+  it("copies a local desktop deep link", async () => {
+    state.isDesktop = true;
+    await render(message({ session_id: "codex:session-1", ordinal: 7 }));
+    await click('[aria-label="Copy link to message"]');
+    expect(copyMock).toHaveBeenCalledWith("agentsview://sessions/codex%3Asession-1?msg=7");
+  });
+
+  it("copies a link to the selected remote server", async () => {
+    state.isDesktop = true;
+    localStorage.setItem("agentsview-server-url", "https://example.org/archive/");
+    const base = document.createElement("base");
+    base.href = "/desktop/";
+    document.head.appendChild(base);
+    try {
+      await render(message({ session_id: "session-1", ordinal: 7 }));
+      await click('[aria-label="Copy link to message"]');
+      expect(copyMock).toHaveBeenCalledWith("https://example.org/archive/sessions/session-1?msg=7");
+    } finally {
+      base.remove();
+    }
+  });
+
+  it("offers message links when mutations are disabled", async () => {
+    await render(message({ ordinal: 7 }), { allowMutations: false });
+    await click('[aria-label="Copy link to message"]');
+    expect(copyMock).toHaveBeenCalledWith(`${window.location.origin}/sessions/session-1?msg=7`);
+  });
+
+  it("shows the year in message timestamps when enabled", async () => {
+    uiState.alwaysShowYear = true;
+    await render(message());
+    expect(text(".timestamp")).toContain("2026");
+  });
+
   it("shows pin success only after persistence", async () => {
     let resolve!: (saved: boolean) => void;
     pinMock.mockReturnValueOnce(
@@ -203,7 +269,7 @@ describe("MessageContent", () => {
   ])(
     "uses the call evidence for $label, running=$running",
     async ({ duration, running, turnDurationMs, label }) => {
-      timingState.timing = {
+      sessionTiming.timing = {
         session_id: "session-1",
         total_duration_ms: 6000,
         tool_duration_ms: duration ?? 0,
@@ -227,6 +293,7 @@ describe("MessageContent", () => {
             primary_category: "Bash",
             calls: [
               {
+                call_index: 0,
                 tool_use_id: "call-1",
                 tool_name: "Bash",
                 category: "Bash",
@@ -245,6 +312,7 @@ describe("MessageContent", () => {
           has_tool_use: true,
           tool_calls: [
             {
+              call_index: 0,
               tool_use_id: "call-1",
               tool_name: "Bash",
               category: "Bash",
@@ -364,7 +432,7 @@ describe("MessageContent", () => {
     await render(message({ role: "user", content: "Do not translate this prompt." }));
     expect(text(".role-label")).toBe("用户");
     expect(document.querySelector(".role-icon")?.getAttribute("style")).toContain(
-      "var(--accent-blue-foreground)",
+      "var(--role-user-accent-foreground)",
     );
     expect(document.querySelector('button[aria-label="复制消息"]')?.getAttribute("title")).toBe(
       "复制消息",
@@ -393,12 +461,12 @@ describe("MessageContent", () => {
         has_output_tokens: true,
       }),
     );
-    expect(text(".message-tokens").replace(/\s+/g, " ")).toBe("2.4k ctx / 180 out");
+    expect(text(".message-tokens").replace(/\s+/g, " ")).toBe("2.4K ctx / 180 out");
   });
   it("uses the assistant accent foreground", async () => {
     await render();
     expect(document.querySelector(".role-icon")?.getAttribute("style")).toContain(
-      "var(--accent-purple-foreground)",
+      "var(--role-assistant-accent-foreground)",
     );
   });
   it("shows the missing context placeholder", async () => {
@@ -446,6 +514,12 @@ describe("MessageContent", () => {
       expect(text(".fork-feedback")).not.toBe("");
     },
   );
+  it("hides message-point resume when host actions are unavailable", async () => {
+    state.hostSessionActionsAvailable = false;
+    state.sessions = [session()];
+    await render(message({ ordinal: 1 }));
+    expect(document.querySelector(".fork-btn")).toBeNull();
+  });
   it("hides forking in remote read-only mode", async () => {
     state.readOnly = true;
     state.remote = true;
@@ -476,6 +550,130 @@ describe("MessageContent", () => {
     expect(text(".code-content")).toContain("A-->SearchTarget");
     expect(text(".code-lang")).toBe("mermaid");
     expect(document.querySelector("mark")).toBeNull();
+  });
+});
+
+describe("MessageContent folded harness envelopes", () => {
+  /** Clicks the summary and waits for the details element's async toggle event. */
+  async function toggleFold(fold: HTMLDetailsElement | null) {
+    const summary = fold?.querySelector("summary");
+    expect(summary).toBeTruthy();
+    const toggled = new Promise((resolve) =>
+      fold?.addEventListener("toggle", resolve, { once: true }),
+    );
+    summary?.click();
+    await toggled;
+    await tick();
+  }
+
+  const instructions = "<t3_code_instructions>\nHarness rules body\n</t3_code_instructions>";
+  const request = "<user_request>\nPlease fix the bug\n</user_request>";
+  const content = `${instructions}\n\n${request}`;
+
+  it("shows the tag folded with the request visible, and expands on click", async () => {
+    await render(message({ role: "user", content }));
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const toggle = fold?.querySelector("summary");
+    expect(fold?.open).toBe(false);
+    expect(toggle?.getAttribute("title")).toBe("Expand <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("t3 code instructions");
+    expect(toggle?.textContent).toContain("<t3_code_instructions ... />");
+    expect(document.body.textContent).not.toContain("Harness rules body");
+    expect(text(".text-content")).toContain("Please fix the bug");
+
+    await toggleFold(fold);
+    expect(fold?.open).toBe(true);
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(toggle?.getAttribute("title")).toBe("Collapse <t3_code_instructions>");
+    expect(toggle?.getAttribute("aria-label")).toBe("t3 code instructions");
+
+    await toggleFold(fold);
+    expect(fold?.open).toBe(false);
+    expect(document.querySelector(".xml-fold-body")).toBeNull();
+  });
+
+  it("reads <tag ... /> while folded, and <tag> over the text and </tag> while open", async () => {
+    await render(message({ role: "user", content }));
+    const fold = document.querySelector<HTMLDetailsElement>("details.xml-fold");
+    const tag = () => fold?.querySelector("summary .tag")?.textContent;
+    expect(tag()).toBe("<t3_code_instructions ... />");
+    expect(fold?.textContent).not.toContain("</t3_code_instructions>");
+
+    await toggleFold(fold);
+    expect(tag()).toBe("<t3_code_instructions>");
+    expect(text(".xml-fold .closing")).toBe("</t3_code_instructions>");
+  });
+
+  it("folds the blocks that end a message after the typed request", async () => {
+    const tail =
+      "<runtime_info>harness</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>";
+    await render(message({ role: "user", content: `${instructions}\n\n${request}\n\n${tail}` }));
+    const labels = [...document.querySelectorAll("details.xml-fold summary")].map(
+      (summary) => summary.querySelector(".tag")?.textContent,
+    );
+    expect(labels).toEqual([
+      "<t3_code_instructions ... />",
+      "<runtime_info ... />",
+      "<pull_request_linking ... />",
+    ]);
+    expect(text(".text-content")).toContain("Please fix the bug");
+    expect(document.body.textContent).not.toContain("links");
+    const runs = [...document.querySelectorAll(".xml-fold-run")].map(
+      (run) => run.querySelectorAll("details.xml-fold").length,
+    );
+    expect(runs).toEqual([1, 2]);
+  });
+
+  it("keeps an expanded fold out of the find highlights", async () => {
+    state.searching = true;
+    await render(message({ role: "user", content }), { searchOrdinal: 0 });
+    await toggleFold(document.querySelector<HTMLDetailsElement>("details.xml-fold"));
+    expect(text(".xml-fold-body")).toBe("Harness rules body");
+    expect(document.querySelector(".text-content[data-search-block]")).not.toBeNull();
+    expect(document.querySelector(".xml-fold [data-search-block]")).toBeNull();
+  });
+
+  it("hides the folded tag with its turn when the user filter is off", async () => {
+    uiState.hideBlock("user");
+    try {
+      await render(message({ role: "user", content }));
+      expect(document.querySelector(".xml-fold")).toBeNull();
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+
+  it("does not fold the same block in an assistant answer", async () => {
+    await render(message({ role: "assistant", content }));
+    expect(document.querySelector(".xml-fold")).toBeNull();
+  });
+
+  it("keeps an instructions example the person typed visible with the system filter off", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(
+        message({
+          role: "user",
+          content:
+            "<t3_code_instructions>my example</t3_code_instructions>\nPlease explain this element.",
+        }),
+      );
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toContain("my example");
+    } finally {
+      uiState.showAllBlocks();
+    }
+  });
+
+  it("hides the folded tag with the system filter", async () => {
+    uiState.hideBlock("system");
+    try {
+      await render(message({ role: "user", content }));
+      expect(document.querySelector(".xml-fold")).toBeNull();
+      expect(text(".text-content")).toContain("Please fix the bug");
+    } finally {
+      uiState.showAllBlocks();
+    }
   });
 });
 
@@ -687,4 +885,59 @@ describe("MessageContent filtered code fences", () => {
 
     unmount(component);
   });
+});
+
+const docbankLookup = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ integration: "disabled", occurrences: [] }),
+);
+vi.mock("../../api/generated/sessions/sessions.js", () => ({
+  getApiV1SessionsByIdFileReferences: docbankLookup,
+}));
+
+it("shows tracked Docbank evidence under the matching message", async () => {
+  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
+  await trackDocbank({ integration: "enabled", occurrences: [imageOccurrence] });
+  await render(message({ content: "What does this image show?" }), { session: session() });
+  expect(document.querySelectorAll(".docbank-matches")).toHaveLength(1);
+});
+
+it("passes session, ordinal, and archive call index through parallel tools", async () => {
+  const { imageOccurrence, trackDocbank } = await import("./docbankTestHelpers.js");
+  await trackDocbank({
+    integration: "enabled",
+    occurrences: [
+      {
+        ...imageOccurrence,
+        size: 3,
+        tool_name: "Read",
+        tool_use_id: "",
+        call_index: 0,
+        media_type: "image/png",
+      },
+      {
+        ...imageOccurrence,
+        size: 3,
+        tool_name: "Read",
+        tool_use_id: "",
+        call_index: 1,
+        media_type: "image/jpeg",
+      },
+    ],
+  });
+  await render(
+    message({
+      has_tool_use: true,
+      tool_calls: [
+        { tool_name: "Read", category: "read", result_content: "first", call_index: 0 },
+        { tool_name: "Read", category: "read", result_content: "second", call_index: 1 },
+      ],
+    }),
+    { session: session() },
+  );
+  for (const header of document.querySelectorAll<HTMLButtonElement>(".tool-header")) header.click();
+  await tick();
+  const rows = [...document.querySelectorAll(".docbank-matches")];
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.textContent).toContain("image/png");
+  expect(rows[1]!.textContent).toContain("image/jpeg");
 });

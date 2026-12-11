@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	gosync "sync"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sync"
@@ -22,6 +24,15 @@ import (
 // guard.
 const syncWorkerChildEnvVar = "AGENTSVIEW_SYNC_WORKER"
 
+const syncWorkerPrivacyEnvVar = "AGENTSVIEW_SYNC_WORKER_PRIVACY"
+
+type syncWorkerPrivacy struct {
+	ArchiveContent   config.ArchiveContent
+	Folders          []string
+	Blocked          []string
+	ToolResultImages config.ToolResultImages
+}
+
 // runningAsSyncWorker reports whether this process is a sync-worker child
 // spawned by a daemon that has yielded write ownership for the pass.
 func runningAsSyncWorker() bool {
@@ -31,24 +42,28 @@ func runningAsSyncWorker() bool {
 // workerLine is one NDJSON record on the sync-worker's stdout. Every stdout
 // line unmarshals to a workerLine; log diagnostics are redirected to debug.log
 // (setupLogFile) and anything else lands on inherited stderr, so the parent can
-// parse stdout strictly. A run streams zero or more Progress lines followed by
+// parse stdout strictly. A run streams progress and session changes followed by
 // exactly one Result line.
 type workerLine struct {
-	Progress *sync.Progress `json:"progress,omitempty"`
-	Result   *workerResult  `json:"result,omitempty"`
+	Progress        *sync.Progress `json:"progress,omitempty"`
+	SessionsChanged bool           `json:"sessionsChanged,omitempty"`
+	Result          *workerResult  `json:"result,omitempty"`
 }
 
 // workerResult is the single terminal record a sync-worker run emits. Status is
 // "ok" only when the pass completed and discovery was authoritative; the parent
 // treats anything else, or a missing/duplicate result, as a failed run.
 type workerResult struct {
-	Status            string `json:"status"` // "ok" | "aborted" | "failed"
-	Synced            int    `json:"synced"`
-	Skipped           int    `json:"skipped"`
-	Failed            int    `json:"failed"`
-	Tombstoned        int    `json:"tombstoned,omitempty"`
-	DiscoveryComplete bool   `json:"discoveryComplete"`
-	Error             string `json:"error,omitempty"`
+	Status              string          `json:"status"` // "ok" | "aborted" | "failed"
+	Synced              int             `json:"synced"`
+	Skipped             int             `json:"skipped"`
+	Failed              int             `json:"failed"`
+	Tombstoned          int             `json:"tombstoned,omitempty"`
+	PlaceholdersDeleted int             `json:"placeholdersDeleted,omitempty"`
+	DiscoveryComplete   bool            `json:"discoveryComplete"`
+	Error               string          `json:"error,omitempty"`
+	Deferred            int             `json:"deferred,omitempty"`
+	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
 	// Stats carries the complete public SyncStats payload so the daemon's
 	// /sync and /resync responses keep result parity with in-process passes
 	// (total sessions, orphan counts, warnings, anomalies). The summary
@@ -64,6 +79,7 @@ type workerResult struct {
 type syncWorkerRequest struct {
 	Mode         string
 	LinksPending bool
+	Startup      bool
 }
 
 // newSyncWorkerCommand registers the hidden self-exec'd worker. The daemon runs
@@ -85,12 +101,22 @@ func newSyncWorkerCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("sync-worker: loading config: %w", err)
 			}
+			if raw := os.Getenv(syncWorkerPrivacyEnvVar); raw != "" {
+				var privacy syncWorkerPrivacy
+				if err := json.Unmarshal([]byte(raw), &privacy, json.RejectUnknownMembers(true)); err != nil {
+					return fmt.Errorf("sync-worker: loading running privacy policy: %w", err)
+				}
+				cfg.ArchiveContent = privacy.ArchiveContent
+				cfg.SyncIncludeCwdPrefixes = privacy.Folders
+				cfg.ResultContentBlockedCategories = privacy.Blocked
+				cfg.ToolResultImages = privacy.ToolResultImages
+			}
 			// Route log output to debug.log like every other subcommand.
 			// The daemon passes its own stderr to this child, so engine
 			// log.Printf diagnostics would otherwise flood the serve
 			// console instead of landing in the debug log.
 			setupLogFile(cfg.DataDir)
-			return runSyncWorker(cfg, request, cmd.OutOrStdout())
+			return runSyncWorkerContext(cmd.Context(), cfg, request, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(
@@ -99,17 +125,13 @@ func newSyncWorkerCommand() *cobra.Command {
 	)
 	cmd.Flags().BoolVar(&request.LinksPending, "links-pending", false,
 		"finish parent linking retained by the daemon")
+	cmd.Flags().BoolVar(&request.Startup, "startup", false, "run as startup work")
 	if err := cmd.MarkFlagRequired("mode"); err != nil {
 		panic(err)
 	}
 	// Register the serve config flags so forwarded overrides parse and apply.
 	config.RegisterServePFlags(cmd.Flags())
 	return cmd
-}
-
-// runSyncWorker runs one worker pass with a background context.
-func runSyncWorker(cfg config.Config, request syncWorkerRequest, out io.Writer) error {
-	return runSyncWorkerContext(context.Background(), cfg, request, out)
 }
 
 // runSyncWorkerContext dispatches on mode, streaming NDJSON progress and exactly
@@ -129,7 +151,10 @@ func runSyncWorkerContext(
 	// protocol failure, but the worker's own exit contract must not lie.
 	var encErr error
 	var emittedResult bool
+	var emitMu gosync.Mutex
 	emit := func(line workerLine) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
 		if line.Result != nil {
 			emittedResult = true
 		}
@@ -138,7 +163,13 @@ func runSyncWorkerContext(
 		}
 	}
 	onProgress := func(p sync.Progress) { emit(workerLine{Progress: &p}) }
-	archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	var archiveOnly bool
+	var err error
+	if cfg.HostedRawMode() {
+		err = config.ErrHostedRawMode
+	} else {
+		archiveOnly, err = db.ArchiveOnlyAt(ctx, cfg.DBPath)
+	}
 	if archiveOnly && mode != "resync-build" {
 		err = db.ErrArchiveOnly
 	}
@@ -154,6 +185,9 @@ func runSyncWorkerContext(
 			// which swaps and resets caches daemon-side.
 			err = runSyncWorkerStartup(ctx, cfg, request, emit, onProgress)
 		case "resync-build":
+			if request.Startup {
+				ctx = sync.WithStartupReconciliation(ctx)
+			}
 			err = runSyncWorkerResyncBuild(ctx, cfg, mode, emit, onProgress)
 		default:
 			return fmt.Errorf("unknown sync-worker mode %q", mode)
@@ -172,6 +206,31 @@ func runSyncWorkerContext(
 	return nil
 }
 
+// prepareScopedConversationExport initializes the index before a scoped reparse.
+func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+	if database.NeedsResync() {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return fmt.Errorf("checking scoped upgrade: %w", err)
+	}
+	if pending {
+		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
+			return fmt.Errorf("initializing conversation export: %w", err)
+		}
+	}
+	return nil
+}
+
+type workerSessionEmitter func()
+
+func (emit workerSessionEmitter) Emit(scope string) {
+	if scope == "sessions" {
+		emit()
+	}
+}
+
 // runSyncWorkerStartup performs a full sync (or full resync when the data
 // version changed) as a self-contained pass, then emits the terminal result. It
 // mirrors the sync/resync branch in runServe minus daemon-only wiring (watcher,
@@ -188,7 +247,7 @@ func runSyncWorkerStartup(
 		onProgress(sync.Progress{Phase: sync.PhaseOpeningDatabase, Detail: p.Detail, Resync: p.ResyncRequired})
 	}
 	reportOpening(db.OpenProgress{Detail: "Waiting for database write lock"})
-	database, writeLock, err := openWorkerWriteDB(ctx, cfg, reportOpening)
+	database, writeLock, err := openWorkerWriteDB(ctx, cfg, request.Mode == "startup", reportOpening)
 	if err != nil {
 		return err
 	}
@@ -202,9 +261,12 @@ func runSyncWorkerStartup(
 	// stages a fresh one, matching runServe's startup cleanup.
 	cleanResyncTemp(cfg.DBPath)
 
-	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
+	engineConfig := workerEngineConfig(cfg)
+	engineConfig.Emitter = workerSessionEmitter(func() { emit(workerLine{SessionsChanged: true}) })
+	engine := sync.NewEngine(ctx, database, engineConfig)
 	defer engine.Close()
 	engine.RetainSubagentLinkRetry(request.LinksPending)
+	engine.SetSoleArchiveWriter(mode == "startup")
 
 	if database.NeedsResync() && mode != "startup" {
 		// A resync would CloseConnections + rename the archive file, but the
@@ -249,19 +311,31 @@ func runSyncWorkerStartup(
 		}
 		result = workerResultFromStats(ctx, stats)
 		result.Tombstoned = tombstoned
-		if auditErr != nil && result.Status == "ok" {
-			result.Status = "failed"
+		if auditErr != nil {
+			if result.Status == "ok" {
+				result.Status = "failed"
+			}
+			// The reconciliation error names the cause more precisely than
+			// the stats summary.
 			result.Error = auditErr.Error()
 		}
 	default:
-		result = workerResultFromStats(ctx, engine.SyncAll(ctx, onProgress))
+		if mode == "startup" || request.Startup {
+			ctx = sync.WithStartupReconciliation(ctx)
+		}
+		stats := engine.SyncAll(ctx, onProgress)
+		result = workerResultFromStats(ctx, stats)
+	}
+	if (mode == "startup" || request.Startup) && result.Deferred > 0 && result.Failed == 0 && result.DiscoveryComplete && ctx.Err() == nil {
+		result.Status = "ok"
+		result.Error = ""
 	}
 
 	result.Stats.LinksPending = engine.PendingSubagentLinks()
 	result.LinkStateKnown = true
 	emit(workerLine{Result: &result})
 	if result.Status != "ok" || !result.DiscoveryComplete {
-		return fmt.Errorf("sync worker %s: %s", mode, result.Status)
+		return fmt.Errorf("sync worker %s: %s", mode, workerResultDetail(result))
 	}
 	return nil
 }
@@ -294,6 +368,9 @@ func runSyncWorkerResyncBuild(
 		return fmt.Errorf("resync-build: open read-only archive: %w", err)
 	}
 	defer origRO.Close()
+	if err := origRO.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
+		return fmt.Errorf("resync-build: %w", err)
+	}
 
 	engine := sync.NewEngine(ctx, origRO, workerEngineConfig(cfg))
 	defer engine.Close()
@@ -306,14 +383,14 @@ func runSyncWorkerResyncBuild(
 		if buildErr != nil {
 			return fmt.Errorf("sync worker %s: %w", mode, buildErr)
 		}
-		return fmt.Errorf("sync worker %s: %s", mode, result.Status)
+		return fmt.Errorf("sync worker %s: %s", mode, workerResultDetail(result))
 	}
 	return nil
 }
 
 // resyncBuildResultFromStats maps a resync build outcome to a terminal result.
 // Unlike a live sync pass, a completed build tolerates a minority of permanent
-// parse failures: shouldAbortResyncSwap already folded that judgment into
+// parse failures: resyncSwapAbortReason already folded that judgment into
 // stats.Aborted, so Failed alone must not fail the pass and make the daemon
 // discard an otherwise valid replacement of a stale-version archive.
 //
@@ -326,12 +403,15 @@ func resyncBuildResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -344,10 +424,10 @@ func resyncBuildResultFromStats(
 	case stats.Aborted:
 		result.Status = "aborted"
 		result.DiscoveryComplete = false
-	case stats.Deferred > 0:
-		result.Status = "failed"
+		result.Error = stats.AbortCause()
 	case !result.DiscoveryComplete:
 		result.Status = "failed"
+		result.Error = "did not read every session: " + stats.IncompleteCause()
 	default:
 		result.Status = "ok"
 	}
@@ -376,12 +456,15 @@ func workerResultFromStats(
 ) workerResult {
 	statsCopy := stats
 	result := workerResult{
-		Synced:            stats.Synced,
-		Skipped:           stats.Skipped,
-		Failed:            stats.Failed,
-		Tombstoned:        stats.Tombstoned,
-		DiscoveryComplete: stats.AuthoritativeDiscoveryComplete(),
-		Stats:             &statsCopy,
+		Synced:              stats.Synced,
+		Skipped:             stats.Skipped,
+		Failed:              stats.Failed,
+		Tombstoned:          stats.Tombstoned,
+		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
+		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		Stats:               &statsCopy,
+		Deferred:            stats.Deferred,
+		DeferredRetry:       stats.DeferredRetryBatch(),
 	}
 	switch {
 	case ctx.Err() != nil || stats.Aborted:
@@ -391,9 +474,12 @@ func workerResultFromStats(
 		result.DiscoveryComplete = false
 		if ctx.Err() != nil {
 			result.Error = ctx.Err().Error()
+		} else {
+			result.Error = stats.AbortCause()
 		}
 	case !stats.ProcessingComplete() || !result.DiscoveryComplete:
 		result.Status = "failed"
+		result.Error = stats.IncompleteCause()
 	default:
 		result.Status = "ok"
 	}
@@ -405,9 +491,16 @@ func workerResultFromStats(
 // must tear down through closeWriteDB so a failed database close (undrained
 // connections) retains the write-owner flock instead of letting another
 // process acquire writer ownership alongside a surviving SQLite connection.
-func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *writeOwnerLock, error) {
+func openWorkerWriteDB(ctx context.Context, cfg config.Config, deferSearchRepair bool, progress db.OpenProgressFunc) (*db.DB, *writeOwnerLock, error) {
 	return openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		return openDBWithProgress(ctx, cfg, progress)
+		open := db.OpenWithProgress
+		if deferSearchRepair {
+			open = db.OpenDaemonWithProgress
+		}
+		return openDBWithOpener(ctx, cfg, open, progress,
+			db.WithDeferredToolIndex(),
+			db.WithEagerRepositoryProjectRepair(),
+		)
 	})
 }
 
@@ -415,13 +508,17 @@ func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenP
 // daemon-only callbacks (emitter, watcher reconciliation, deferred maintenance).
 func workerEngineConfig(cfg config.Config) sync.EngineConfig {
 	return sync.EngineConfig{
-		AgentDirs:               cfg.AgentDirs,
+		AgentDirs: cfg.AgentDirs,
+		RebuildSources: func(ctx context.Context) (sync.RebuildOptions, error) {
+			return archivesource.RebuildContributors(ctx, cfg)
+		},
 		SourceMachines:          cfg.SourceMachines,
+		SourceIdentities:        cfg.SourceIdentities,
 		ProviderMetadata:        cfg.ProviderMetadata,
 		DisabledAgents:          cfg.DisabledAgents,
 		IncludeCwdPrefixes:      cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths:      cfg.ScanProtectedPaths,
-		Machine:                 cfg.InstallationID,
+		Machine:                 cfg.LocalSessionMachine(),
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ToolResultImages:        cfg.ToolResultImages,
 		AssetsDir:               filepath.Join(cfg.DataDir, "assets"),

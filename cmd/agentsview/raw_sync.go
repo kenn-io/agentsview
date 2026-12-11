@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -35,6 +36,8 @@ const (
 	defaultRawSyncRetry      = time.Minute
 	defaultRawSyncAuditLimit = 128
 )
+
+var errNoRawCaptureProviders = errors.New("no configured provider supports raw capture")
 
 type rawSyncWatchConfig struct {
 	Server            string
@@ -58,6 +61,7 @@ func newRawSyncCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "raw-sync",
 		Short:        "Capture and upload provider-owned raw session sources",
+		Long:         "Capture and upload provider-owned source artifacts to the configured raw-sync server, keeping durable local progress.",
 		GroupID:      groupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -79,8 +83,8 @@ func newRawSyncWatchCommand() *cobra.Command {
 		Use:   "watch",
 		Short: "Continuously capture and upload raw session sources",
 		Long: "Continuously capture and upload raw session sources.\n\n" +
-			"The device credential is read only from " +
-			"AGENTSVIEW_RAW_SYNC_CREDENTIAL; it cannot be passed as an argument.",
+			"The device credential is read from AGENTSVIEW_RAW_SYNC_CREDENTIAL or " +
+			"[raw_sync] credential_file; it cannot be passed as an argument.",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -118,17 +122,147 @@ func newRawSyncStatusCommand() *cobra.Command {
 	}
 }
 
-func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
-	watchCfg.Server = firstNonempty(watchCfg.Server, os.Getenv("AGENTSVIEW_RAW_SYNC_URL"))
-	watchCfg.DeviceID = firstNonempty(
-		watchCfg.DeviceID, os.Getenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID"),
-	)
-	credential := os.Getenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL")
-	if err := validateRawSyncWatchConfig(watchCfg, credential); err != nil {
-		return err
+type rawSyncConnection struct {
+	Server            string
+	DeviceID          string
+	Credential        string
+	AllowInsecureHTTP bool
+}
+
+type rawSyncRuntime struct {
+	store     *rawcheckpoint.Store
+	auditor   *rawwatch.Auditor
+	worker    *rawwatch.Worker
+	providers []parser.Provider
+	roots     []syncpkg.WatchRoot
+}
+
+func (r *rawSyncRuntime) Close() error {
+	if r == nil {
+		return nil
 	}
+	if r.auditor != nil {
+		r.auditor.Close()
+	}
+	if r.store == nil {
+		return nil
+	}
+	return r.store.Close()
+}
+
+func resolveRawSyncConnection(
+	appCfg config.Config,
+	flagServer, flagDeviceID string,
+	flagAllowInsecure bool,
+) (rawSyncConnection, error) {
+	conn := rawSyncConnection{
+		Server: firstNonempty(
+			flagServer, os.Getenv("AGENTSVIEW_RAW_SYNC_URL"), appCfg.RawSync.Server,
+		),
+		DeviceID: firstNonempty(
+			flagDeviceID, os.Getenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID"), appCfg.RawSync.DeviceID,
+		),
+		AllowInsecureHTTP: flagAllowInsecure || appCfg.RawSync.AllowInsecureHTTP,
+	}
+	credential, err := appCfg.RawSync.ResolveCredential()
+	if err != nil {
+		return rawSyncConnection{}, err
+	}
+	conn.Credential = credential
+	if err := validateRawSyncConnection(
+		conn.Server, conn.DeviceID, conn.Credential, conn.AllowInsecureHTTP,
+	); err != nil {
+		return rawSyncConnection{}, err
+	}
+	return conn, nil
+}
+
+func openRawSyncRuntime(
+	ctx context.Context,
+	appCfg config.Config,
+	conn rawSyncConnection,
+	auditLimit int,
+) (*rawSyncRuntime, error) {
+	providers, roots, err := rawSyncProvidersAndRoots(ctx, appCfg)
+	if err != nil {
+		return nil, err
+	}
+	if len(providers) == 0 {
+		return nil, errNoRawCaptureProviders
+	}
+	checkpointPath := rawSyncCheckpointPath(appCfg.DataDir)
+	store, err := rawcheckpoint.Open(ctx, checkpointPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.EnsureDevice(ctx, conn.DeviceID); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	if err := store.EnsureDestination(ctx, conn.Server); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	client, err := rawclient.NewClient(rawclient.Config{
+		BaseURL: conn.Server, DeviceID: conn.DeviceID, Credential: conn.Credential,
+	})
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	capturer := rawcapture.New(store)
+	auditor := rawwatch.NewAuditor(store, capturer, auditLimit)
+	worker := rawwatch.NewWorker(
+		providers,
+		capturer,
+		auditor,
+		rawupload.New(store, client, conn.DeviceID),
+	)
+	return &rawSyncRuntime{
+		store:     store,
+		auditor:   auditor,
+		worker:    worker,
+		providers: providers,
+		roots:     roots,
+	}, nil
+}
+
+// classifyDaemonRawSyncConfigError maps connection/credential config errors to
+// safe, path-free messages for daemon status, HTTP API, and logs.
+func classifyDaemonRawSyncConfigError(err error) string {
+	if errors.Is(err, config.ErrRawSyncCredentialFile) {
+		return "credential_file is unreadable or not owner-only (0600)"
+	}
+	return err.Error()
+}
+
+func rawSyncStoreLockedError() error {
+	return fmt.Errorf("%w: another raw-sync process (such as the daemon with [raw_sync] upload = true) holds the checkpoint lock; stop the daemon, or set upload = false and restart it, first", rawcheckpoint.ErrStoreLocked)
+}
+
+func rawSyncErrorSuffix(err error) string {
+	reason := rawwatch.ClassifyError(err)
+	if reason == "" {
+		return ""
+	}
+	return ": " + reason
+}
+
+func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 	appCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	if err != nil {
+		return err
+	}
+	conn, err := resolveRawSyncConnection(
+		appCfg, watchCfg.Server, watchCfg.DeviceID, watchCfg.AllowInsecureHTTP,
+	)
+	if err != nil {
+		return err
+	}
+	watchCfg.Server = conn.Server
+	watchCfg.DeviceID = conn.DeviceID
+	watchCfg.AllowInsecureHTTP = conn.AllowInsecureHTTP
+	if err := validateRawSyncWatchConfig(watchCfg, conn.Credential); err != nil {
 		return err
 	}
 	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
@@ -138,42 +272,18 @@ func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 	if archiveOnly {
 		return db.ErrArchiveOnly
 	}
-	providers, roots, err := rawSyncProvidersAndRoots(ctx, appCfg)
+	rt, err := openRawSyncRuntime(ctx, appCfg, conn, watchCfg.AuditLimit)
 	if err != nil {
+		if errors.Is(err, rawcheckpoint.ErrStoreLocked) {
+			return rawSyncStoreLockedError()
+		}
 		return err
 	}
-	if len(providers) == 0 {
-		return errors.New("no configured provider supports raw capture")
-	}
-	checkpointPath := rawSyncCheckpointPath(appCfg.DataDir)
-	store, err := rawcheckpoint.Open(ctx, checkpointPath)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	if err := store.EnsureDevice(ctx, watchCfg.DeviceID); err != nil {
-		return err
-	}
-	if err := store.EnsureDestination(ctx, watchCfg.Server); err != nil {
-		return err
-	}
-	client, err := rawclient.NewClient(rawclient.Config{
-		BaseURL: watchCfg.Server, DeviceID: watchCfg.DeviceID, Credential: credential,
-	})
-	if err != nil {
-		return err
-	}
-	capturer := rawcapture.New(store)
-	worker := rawwatch.NewWorker(
-		providers,
-		capturer,
-		rawwatch.NewAuditor(store, capturer, watchCfg.AuditLimit),
-		rawupload.New(store, client, watchCfg.DeviceID),
-	)
+	defer rt.Close()
 	watcher, err := syncpkg.NewWatcherWithCallback(
 		watchCfg.Debounce,
 		watchCfg.Debounce,
-		rawSyncWatchCallback(worker.HandleBatch),
+		rawSyncWatchCallback(rt.worker.HandleBatch),
 		appCfg.WatchExcludePatterns,
 		syncpkg.WatcherOptions{},
 	)
@@ -181,18 +291,18 @@ func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 		return err
 	}
 	defer watcher.Stop()
-	pendingRoots, uncovered := registerRawSyncRoots(watcher, roots)
+	pendingRoots, uncovered := registerRawSyncRoots(watcher, rt.roots)
 	if uncovered != 0 {
 		log.Printf("warning: raw-sync watcher has %d uncovered roots; registration retry and periodic audit remain active", uncovered)
 	}
 	if err := watcher.StartCollecting(); err != nil {
 		return err
 	}
-	if err := worker.AuditAll(ctx); err != nil {
+	if err := rt.worker.AuditAll(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
-		log.Printf("warning: initial raw-sync audit failed; periodic repair remains active")
+		log.Printf("warning: initial raw-sync audit failed%s; periodic repair remains active", rawSyncErrorSuffix(err))
 	}
 	watcher.OpenDispatch()
 	refreshRoots := func() error {
@@ -201,7 +311,7 @@ func runRawSyncWatch(ctx context.Context, watchCfg rawSyncWatchConfig) error {
 		return err
 	}
 	return runRawSyncLoop(
-		ctx, worker, watchCfg.Interval, defaultRawSyncRetry, refreshRoots,
+		ctx, rt.worker, watchCfg.Interval, defaultRawSyncRetry, refreshRoots,
 	)
 }
 
@@ -222,16 +332,16 @@ func runRawSyncLoop(
 			return nil
 		case <-audit.C:
 			if err := worker.AuditAll(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("warning: raw-sync audit failed")
+				log.Printf("warning: raw-sync audit failed%s", rawSyncErrorSuffix(err))
 			}
 		case <-retry.C:
 			if refreshRoots != nil {
 				if err := refreshRoots(); err != nil && ctx.Err() == nil {
-					log.Printf("warning: raw-sync watcher registration retry failed")
+					log.Printf("warning: raw-sync watcher registration retry failed%s", rawSyncErrorSuffix(err))
 				}
 			}
 			if err := worker.Drain(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("warning: raw-sync upload retry failed")
+				log.Printf("warning: raw-sync upload retry failed%s", rawSyncErrorSuffix(err))
 			}
 		}
 	}
@@ -302,7 +412,7 @@ func validateRawSyncConnection(
 	allowInsecureHTTP bool,
 ) error {
 	if strings.TrimSpace(server) == "" {
-		return errors.New("--server or AGENTSVIEW_RAW_SYNC_URL is required")
+		return errors.New("[raw_sync] server, --server or AGENTSVIEW_RAW_SYNC_URL is required")
 	}
 	parsed, err := url.Parse(server)
 	if err != nil || parsed.Host == "" ||
@@ -321,10 +431,10 @@ func validateRawSyncConnection(
 		}
 	}
 	if strings.TrimSpace(deviceID) == "" {
-		return errors.New("--device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID is required")
+		return errors.New("[raw_sync] device_id, --device-id or AGENTSVIEW_RAW_SYNC_DEVICE_ID is required")
 	}
 	if credential == "" {
-		return errors.New("AGENTSVIEW_RAW_SYNC_CREDENTIAL is required")
+		return errors.New("[raw_sync] credential_file or AGENTSVIEW_RAW_SYNC_CREDENTIAL is required")
 	}
 	return nil
 }
@@ -338,10 +448,14 @@ func rawSyncLoopbackHost(host string) bool {
 }
 
 type rawSyncWatchError struct {
-	retry syncpkg.WatchBatch
+	retry  syncpkg.WatchBatch
+	reason string
 }
 
-func (*rawSyncWatchError) Error() string {
+func (e *rawSyncWatchError) Error() string {
+	if e.reason != "" {
+		return "raw-sync watcher work failed: " + e.reason
+	}
 	return "raw-sync watcher work failed"
 }
 
@@ -368,7 +482,10 @@ func rawSyncWatchCallback(
 ) func(context.Context, syncpkg.WatchBatch) error {
 	return func(ctx context.Context, batch syncpkg.WatchBatch) error {
 		if err := handle(ctx, batch); err != nil {
-			return &rawSyncWatchError{retry: rawSyncWatchRetryBatch(batch)}
+			return &rawSyncWatchError{
+				retry:  rawSyncWatchRetryBatch(batch),
+				reason: rawwatch.ClassifyError(err),
+			}
 		}
 		return nil
 	}
@@ -457,16 +574,75 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 		}
 		roots[index] = absoluteRoot
 	}
+	if agent == parser.AgentHermes {
+		roots = hermesRawSyncRoots(roots, cfg.ProviderMetadata[agent])
+	}
 	return parser.ProviderConfig{
-		Roots: roots, Machine: cfg.InstallationID,
-		SourceMachines: cfg.SourceMachines[agent],
+		Roots: roots, Machine: cfg.LocalSessionMachine(),
+		SourceMachines:            cfg.SourceMachines[agent],
+		RawCaptureHermesSpellings: agent == parser.AgentHermes,
 	}, nil
+}
+
+// hermesRawSyncRoots restores, per recorded spelling, the selector that
+// configuration resolved away, so each role has its own string. A .../state.db
+// stays that file under its resolved parent (an unresolvable parent keeps the
+// spelling). A bare .../sessions linking outside its home selects the home's
+// state.db; one inside stays <home>/sessions, link leaf kept. A container that
+// collides with a real bare sessions root keeps its lexical selector. Any other
+// spelling keeps the resolved root unless that string would read as another
+// role, and then selects <root>/state.db. Local parsing keeps configured roots.
+func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
+	out := make([]string, 0, len(roots))
+	add := func(root string) {
+		if !slices.Contains(out, root) {
+			out = append(out, root)
+		}
+	}
+	for _, root := range roots {
+		names := spellings[root]
+		if len(names) == 0 {
+			add(root)
+			continue
+		}
+		containerSpelled := slices.ContainsFunc(names, parser.IsHermesProfilesContainerPath)
+		collides := parser.HermesRawContainerCollides(root, names)
+		for _, spelling := range names {
+			name := filepath.Base(spelling)
+			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
+			switch {
+			case name == "state.db" && err != nil:
+				add(spelling)
+			case name == "state.db",
+				name == "sessions" && err == nil && !parser.RawCapturePathWithin(home, root):
+				// The selector keeps this directory as the home, named sessions or not.
+				add(filepath.Join(home, "state.db"))
+			case name == "sessions" && err == nil,
+				collides && parser.IsHermesProfilesContainerPath(spelling):
+				// Bare: the parent is the home. A colliding container keeps its
+				// lexical selector, since a real bare sessions dir selects root.
+				add(parser.HermesRawSelector(spelling))
+			case name == "sessions" || parser.IsHermesProfilesContainerPath(spelling):
+				add(root)
+			case containerSpelled || parser.IsHermesProfilesContainerPath(root) ||
+				filepath.Base(root) == "sessions" || filepath.Base(root) == "state.db":
+				add(filepath.Join(root, "state.db"))
+			default:
+				add(root)
+			}
+		}
+	}
+	return out
 }
 
 func rawSyncFilesystemRoots(roots []string) []string {
 	return slices.DeleteFunc(append([]string(nil), roots...), func(root string) bool {
-		return root == "" || strings.HasPrefix(strings.ToLower(root), "s3://")
+		return root == "" || rawSyncS3Root(root)
 	})
+}
+
+func rawSyncS3Root(root string) bool {
+	return strings.HasPrefix(strings.ToLower(root), "s3://")
 }
 
 func rawSyncConfiguredRootForPath(configuredRoots []string, watchPath string) string {
@@ -494,9 +670,13 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	report := struct {
+		rawcheckpoint.ClientStatus
+		UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers,omitempty"`
+	}{UnsupportedEnabledProviders: unsupportedRawSyncProviders(cfg)}
 	path := rawSyncCheckpointPath(cfg.DataDir)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return writeRawSyncStatus(out, rawcheckpoint.ClientStatus{})
+		return writeRawSyncStatus(out, report)
 	} else if err != nil {
 		return err
 	}
@@ -509,7 +689,8 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeRawSyncStatus(out, status)
+	report.ClientStatus = status
+	return writeRawSyncStatus(out, report)
 }
 
 func writeRawSyncStatus(out io.Writer, status any) error {

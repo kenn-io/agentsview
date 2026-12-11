@@ -52,8 +52,10 @@ func writeCodexIdentityRollouts(t *testing.T) (root, pathA, pathB string) {
 }
 
 func TestCodexForeignMetadataKeepsSessionsSeparate(t *testing.T) {
+	t.Parallel()
 	for _, bFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("b_first_%t", bFirst), func(t *testing.T) {
+			t.Parallel()
 			root, pathA, pathB := writeCodexIdentityRollouts(t)
 			database := openTestDB(t)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}

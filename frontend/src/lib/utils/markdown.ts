@@ -245,7 +245,7 @@ function getUnknownXmlScanContext(
       source: src,
       results: new Map(),
       candidateResults: new Map(),
-      links: Object.assign(Object.create(null), links, documentLinks),
+      links: Object.assign(Object.create(null) as Links, links, documentLinks),
     };
     Object.defineProperty(tokenArray, UNKNOWN_XML_SCAN_CONTEXT, {
       configurable: true,
@@ -265,7 +265,7 @@ function collectReferenceLinks(src: string): Links {
   return tokens.links ?? (Object.create(null) as Links);
 }
 
-function createMarkdownScanner(links: Links = Object.create(null)): MarkdownScanner {
+function createMarkdownScanner(links: Links = Object.create(null) as Links): MarkdownScanner {
   const lexer = new Lexer({ gfm: true, breaks: true }) as unknown as {
     tokenizer: Tokenizer;
   };
@@ -725,7 +725,8 @@ function unknownXmlBlockExtension(): TokenizerAndRendererExtension {
       return { type: "unknownXmlBlock", raw, text: raw };
     },
     renderer(token) {
-      const text = escapeHTML(token.text.replace(/\n$/, "") + "\n");
+      // The tokenizer sets text to raw; raw is the typed field.
+      const text = escapeHTML(token.raw.replace(/\n$/, "") + "\n");
       return `<pre class="unknown-xml-block"><code>${text}</code></pre>\n`;
     },
   };
@@ -789,10 +790,19 @@ const cache = new LRUCache<string, RenderCacheEntry>(6000);
 const ASSET_PLACEHOLDER_PREFIX = "/__agentsview_asset__/";
 
 function resolveAssetURLs(text: string): string {
-  return text.replace(
-    /asset:\/\/([^\s)]+)/g,
-    (_match, reference: string) => `${ASSET_PLACEHOLDER_PREFIX}${encodeURIComponent(reference)}`,
+  return text.replace(/asset:\/\/([^\s)]+)/g, (_match, reference: string) =>
+    assetPlaceholderURL(reference),
   );
+}
+
+function assetPlaceholderURL(reference: string): string {
+  return `${ASSET_PLACEHOLDER_PREFIX}${encodeURIComponent(reference)}`;
+}
+
+/** Returns an image source loadAssetImages can fetch: asset:// references
+ * become loader URLs, and any other source is returned unchanged. */
+export function assetImageSource(src: string): string {
+  return src.startsWith("asset://") ? assetPlaceholderURL(src.slice("asset://".length)) : src;
 }
 
 function getAssetReference(src: string | null): string | undefined {

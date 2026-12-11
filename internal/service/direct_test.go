@@ -53,6 +53,16 @@ func newDirectTestSvc(t *testing.T) (service.SessionService, *directTestEnv) {
 	return service.NewDirectBackend(d, nil), &directTestEnv{db: d}
 }
 
+func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedSession(t, env.db, "abc", "project")
+	dbtest.SeedSession(t, env.db, "codex:abc", "project")
+	require.NoError(t, env.db.SoftDeleteSession(t.Context(), "abc"))
+	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
+	require.ErrorIs(t, err, db.ErrSessionTrashed)
+	assert.Empty(t, ids)
+}
+
 type cursorCommitFixture struct {
 	commitHash           string
 	scoredAt             int64
@@ -221,6 +231,7 @@ func TestDirectBackend_Stats_CursorAttribution(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, stats)
+	assert.Equal(t, 1, stats.Totals.SessionsAll)
 	source := requireCursorAttributionSource(t, stats)
 	assert.Equal(t, "available", source.Status)
 	assert.Equal(t, "machine_local", source.Scope)
@@ -233,6 +244,13 @@ func TestDirectBackend_Stats_CursorAttribution(t *testing.T) {
 		"claude-3.5-sonnet",
 		source.Metrics.ConversationCounts[0].Model,
 	)
+
+	outcomes, err := svc.Stats(t.Context(), service.StatsFilter{
+		Since: "28d", Agent: "cursor", OutcomesOnly: true,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, outcomes.Totals)
+	assert.Nil(t, outcomes.CodeAttribution)
 }
 
 func TestDirectBackend_Stats_CursorAttributionIgnoredForNonCursorFilter(
@@ -509,6 +527,7 @@ func TestDirectBackend_List_Empty(t *testing.T) {
 	list, err := svc.List(t.Context(), service.ListFilter{Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, 0, list.Total)
+	assert.True(t, list.ModelsAvailable)
 }
 
 func TestDirectBackend_List_HidesStaleSecretIndicators(t *testing.T) {
@@ -938,6 +957,83 @@ func TestDirectBackend_Sync_WindsurfPhysicalDBPathAmbiguous(t *testing.T) {
 	assert.Contains(t, msg, "session sync <id>")
 }
 
+func TestDirectBackend_Sync_CodexPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{"configured duplicate path", "duplicate"},
+		{"unconfigured path", "unconfigured"},
+		{"unstored Codex ID", "unstored"},
+		{"ID whose source was removed", "removed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			name := "rollout-2026-10-08T12-00-00-" + id + ".jsonl"
+			roots := []string{filepath.Join(root, "ordinary"), filepath.Join(root, "logs")}
+			paths := []string{
+				filepath.Join(roots[0], "2026", "10", "08", name),
+				filepath.Join(roots[1], "b", ".codex-run-v1-abc", "sessions", "2026", "10", "08", name),
+			}
+			unconfigured := filepath.Join(root, "unconfigured", name)
+			write := func(path, content string) {
+				t.Helper()
+				meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
+				dbtest.WriteTestFile(t, path, []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", content, "2026-10-08T12:00:01Z")+"\n"))
+			}
+			switch tc.mode {
+			case "duplicate":
+				write(paths[0], "ordinary")
+				write(paths[1], "b")
+			case "unconfigured":
+				write(unconfigured, "unconfigured")
+			case "unstored", "removed":
+				write(paths[1], "b")
+			}
+			d := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local", DisableFilesystemProjectDiscovery: true, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots}})
+			t.Cleanup(engine.Close)
+			if tc.mode == "duplicate" || tc.mode == "removed" {
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))
+			}
+			input := service.SyncInput{Path: paths[0]}
+			switch tc.mode {
+			case "unconfigured":
+				input.Path = unconfigured
+			case "unstored", "removed":
+				input = service.SyncInput{ID: "codex:" + id}
+			}
+			if tc.mode == "removed" {
+				require.NoError(t, os.Remove(paths[1]))
+			}
+			detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+			if tc.mode == "unconfigured" {
+				require.ErrorContains(t, err, "no session found")
+				assert.Nil(t, detail)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, "codex:"+id, detail.ID)
+		})
+	}
+}
+
+func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := "remote:/archive/session.jsonl"
+	const id = "remote~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id})
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	assert.Equal(t, id, detail.ID)
+	assert.Equal(t, "archived", detail.Project)
+}
+
 func TestDirectBackend_Sync_VSCopilotIDRefreshesOnlyRequestedConversation(t *testing.T) {
 	t.Parallel()
 	tracesDir := t.TempDir()
@@ -1296,6 +1392,8 @@ func TestDirectBackend_Messages_AroundMutuallyExclusiveWithFrom(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "around is mutually exclusive with from/direction")
+	_, err = svc.Messages(t.Context(), sid, service.MessageFilter{Around: &around, CompactBoundaryOnly: true})
+	assert.ErrorIs(t, err, service.ErrAroundMutuallyExclusive)
 }
 
 // TestDirectBackend_Messages_AroundMutuallyExclusiveWithDirection is the

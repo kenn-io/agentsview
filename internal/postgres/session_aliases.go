@@ -12,7 +12,7 @@ import (
 )
 
 func replacePGSessionAliases(
-	ctx context.Context, tx *sql.Tx, sess db.Session,
+	ctx context.Context, tx pgSessionExecer, sess db.Session,
 ) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM session_aliases WHERE session_id = $1`,
@@ -57,9 +57,7 @@ func pgSessionTombstoneIDs(sess db.Session) []string {
 // held before data version 134. A permanent purge of that old row leaves only
 // its exclusion, so the canonical page must honor an exclusion recorded there.
 func pgRetiredCodexRolloutIDs(sess db.Session) []string {
-	switch sess.Agent {
-	case "codex", "traex", "augure-code":
-	default:
+	if !parser.IsCodexFormatAgent(parser.AgentType(sess.Agent)) {
 		return nil
 	}
 	prefixEnd := strings.LastIndex(sess.ID, ":") + 1

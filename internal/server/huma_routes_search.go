@@ -1,10 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -16,7 +19,7 @@ func (s *Server) registerSearchRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/search")
 	configureRouteGroup(group, "Search")
 
-	s.get(group, "", "Search sessions", s.humaSearch)
+	s.getLong(group, "", "Search sessions", s.humaSearch)
 	s.getLong(group, "/content", "Search session content", s.humaSearchContent)
 }
 
@@ -25,6 +28,11 @@ type searchSort string
 type contentSearchMode string
 
 type contentSearchScope string
+
+type contentSearchOutput struct {
+	Deadline string `header:"X-AgentsView-Content-Scan-Deadline"`
+	Body     *service.ContentSearchResult
+}
 
 type searchInput struct {
 	DateFrom string     `query:"date_from" format:"date" doc:"Filter sessions active on or after this date"`
@@ -37,12 +45,16 @@ type searchInput struct {
 }
 
 type contentSearchInput struct {
-	Pattern            string             `query:"pattern" required:"true" doc:"Pattern to search for"`
+	Pattern            string             `query:"pattern" doc:"Pattern to search for; mutually exclusive with concepts"`
+	Concepts           []string           `query:"concepts,explode" doc:"Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern"`
 	Mode               contentSearchMode  `query:"mode" enum:"substring,regex,fts,terms,semantic,hybrid" doc:"Search mode"`
-	Scope              contentSearchScope `query:"scope" enum:"top,all,subordinate" doc:"Semantic/hybrid/terms result scope: top, all, or subordinate (default all)"`
+	KeywordFallback    bool               `query:"allow_keyword_fallback" doc:"Return hybrid keyword matches when semantic search is unavailable"`
+	Scope              contentSearchScope `query:"scope" enum:"top,all,subordinate" doc:"Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"`
 	SearchIntent       string             `header:"X-AgentsView-Search-Intent" doc:"Required for semantic/hybrid GET searches"`
 	In                 string             `query:"in" doc:"Comma-separated content sources"`
 	ExcludeSystem      bool               `query:"exclude_system" doc:"Exclude system messages"`
+	FailedOnly         bool               `query:"failed_only" doc:"Search only tool results recorded as failed"`
+	Tool               string             `query:"tool" doc:"Search only tool inputs and results of calls with this exact tool name"`
 	Reveal             bool               `query:"reveal" doc:"Return unredacted secret matches for localhost callers"`
 	Project            string             `query:"project" doc:"Filter by project"`
 	ExcludeProject     string             `query:"exclude_project" doc:"Exclude a project"`
@@ -105,16 +117,49 @@ func (s *Server) humaSearch(
 func (s *Server) humaSearchContent(
 	ctx context.Context,
 	in *contentSearchInput,
-) (*jsonOutput[*service.ContentSearchResult], error) {
+) (_ *contentSearchOutput, err error) {
+	started := time.Now()
+	ctx = db.WithContentScanBudget(ctx)
+	timezone, tzErr := db.NormalizeSessionTimezone(in.Timezone)
+	logTimezone := timezone
+	if tzErr != nil {
+		logTimezone = in.Timezone
+	}
+	logMode := string(in.Mode)
+	defer func() {
+		wait := "n/a"
+		if _, ok := s.db.(*db.DB); ok {
+			wait = db.ContentScanWait(ctx).String()
+		}
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		log.Printf("content search: mode=%s date=%q date_from=%q date_to=%q active_since=%q exclude_active_since=%q timezone=%q wait=%s elapsed=%s status=%s",
+			cmp.Or(logMode, "n/a"), in.Date, in.DateFrom, in.DateTo, in.ActiveSince, in.ExcludeActiveSince,
+			logTimezone, wait, time.Since(started), status)
+	}()
+	if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
+		return nil, apiError(http.StatusBadRequest, "pattern or concepts required")
+	}
+	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
+		Pattern: in.Pattern, Concepts: in.Concepts, Mode: string(in.Mode),
+		Limit: in.Limit, Cursor: in.Cursor,
+	})
+	if err != nil {
+		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	logMode = cmp.Or(normalized.Mode, "substring")
+	mode := contentSearchMode(normalized.Mode)
 	if in.Reveal && !isLocalhostContext(ctx) {
 		return nil, apiError(http.StatusForbidden, "reveal is only permitted from localhost")
 	}
-	if requiresSemanticSearchIntent(in.Mode) &&
+	if requiresSemanticSearchIntent(mode) &&
 		in.SearchIntent != service.SemanticSearchIntentValue {
 		return nil, apiError(http.StatusForbidden,
 			"semantic and hybrid search require "+service.SemanticSearchIntentHeader)
 	}
-	if in.Scope != "" && !db.ContentSearchModeSupportsScope(string(in.Mode)) {
+	if in.Scope != "" && !db.ContentSearchModeSupportsScope(string(mode)) {
 		return nil, apiError(http.StatusBadRequest,
 			db.ContentSearchScopeUnsupportedMsg)
 	}
@@ -125,15 +170,18 @@ func (s *Server) humaSearchContent(
 	if err := validateDateFilterValues(in.Date, in.DateFrom, in.DateTo, in.ActiveSince); err != nil {
 		return nil, err
 	}
-	timezone, err := db.NormalizeSessionTimezone(in.Timezone)
-	if err != nil {
-		return nil, apiError(http.StatusBadRequest, err.Error())
+	if tzErr != nil {
+		return nil, apiError(http.StatusBadRequest, tzErr.Error())
 	}
 	res, err := s.sessions.SearchContent(ctx, service.ContentSearchRequest{
 		Pattern:            in.Pattern,
+		Concepts:           in.Concepts,
 		Mode:               string(in.Mode),
+		KeywordFallback:    in.KeywordFallback,
 		Sources:            sources,
 		ExcludeSystem:      in.ExcludeSystem,
+		FailedOnly:         in.FailedOnly,
+		Tool:               in.Tool,
 		Reveal:             in.Reveal,
 		Project:            in.Project,
 		ExcludeProject:     in.ExcludeProject,
@@ -185,7 +233,11 @@ func (s *Server) humaSearchContent(
 	if res.Matches == nil {
 		res.Matches = []db.ContentMatch{}
 	}
-	return &jsonOutput[*service.ContentSearchResult]{Body: res}, nil
+	out := &contentSearchOutput{Body: res}
+	if deadline := db.ContentScanDeadline(ctx); !deadline.IsZero() {
+		out.Deadline = deadline.UTC().Format(time.RFC3339Nano)
+	}
+	return out, nil
 }
 
 func requiresSemanticSearchIntent(mode contentSearchMode) bool {

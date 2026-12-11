@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -150,7 +151,7 @@ func TestCleanupRegistrySerializesConcurrentWork(t *testing.T) {
 	select {
 	case <-secondStarted:
 		require.FailNow(t, "concurrent work entered before the active run completed")
-	case <-time.After(20 * time.Millisecond): //nolint:kennlint // absence check; the held first run keeps the second out
+	case <-time.After(20 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held first run keeps the second out
 	}
 	close(releaseFirst)
 	wg.Wait()
@@ -189,4 +190,28 @@ func assertClosed(t *testing.T, ch <-chan struct{}) {
 	default:
 		assert.Fail(t, "channel remains open")
 	}
+}
+
+func TestCleanupRegistryCancelledWaitDoesNotRun(t *testing.T) {
+	var registry CleanupRegistry
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = registry.Run(func() (SyncStats, error) {
+			close(started)
+			<-release
+			return SyncStats{}, nil
+		})
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	called := false
+	_, err := registry.RunCtx(ctx, func() (SyncStats, error) { called = true; return SyncStats{}, nil })
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, called)
+	close(release)
+	<-finished
 }

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
@@ -44,51 +45,69 @@ type resumeResponse struct {
 // resumeAgents maps agent type strings to their resume command templates.
 // The %s placeholder is replaced with the (quoted) session ID. TraeX ships the
 // traex, traecli, and trae-cli aliases; the shortest is used. The Augure Code
-// agent's command is the vendor's own `augure resume` CLI, not the agent id.
+// agent's command is the vendor's own `augure resume` CLI, not the agent id,
+// and Open Interpreter installs as `interpreter`.
 var resumeAgents = map[string]string{
-	"claude":      "claude --resume %s",
-	"codex":       "codex resume %s",
-	"traex":       "traex resume %s",
-	"augure-code": "augure resume %s",
-	"copilot":     "copilot --resume=%s",
-	"cursor":      "cursor agent --resume %s",
-	"gemini":      "gemini --resume %s",
-	"opencode":    "opencode --session %s",
-	"amp":         "amp --resume %s",
-	"kiro":        "kiro-cli chat --resume-id %s",
-	"pi":          "pi --session %s",
+	"claude":           "claude --resume %s",
+	"codex":            "codex resume %s",
+	"traex":            "traex resume %s",
+	"augure-code":      "augure resume %s",
+	"open-interpreter": "interpreter resume %s",
+	"copilot":          "copilot --resume=%s",
+	"cursor":           "cursor agent --resume %s",
+	"gemini":           "gemini --resume %s",
+	"antigravity-cli":  "agy --conversation %s",
+	"opencode":         "opencode --session %s",
+	"amp":              "amp --resume %s",
+	"kiro":             "kiro-cli chat --resume-id %s",
+	"pi":               "pi --session %s",
 }
 
 const syntheticModel = "<synthetic>"
 
-func resumeCommand(agent, tmpl, rawID, model string) string {
+// resumeCLISessionID returns the session id the agent's CLI knows the
+// session by, which can differ from the id the archive stores it under.
+func resumeCLISessionID(agent, rawID string) string {
 	if parser.SharesSessionIDs(parser.AgentType(agent)) {
 		// A second file sharing a session id is stored under a derived id; the CLI resumes the original.
 		rawID = parser.BaseSessionID(rawID)
 	}
-	if agent == "codex" || agent == "traex" || agent == "augure-code" {
+	if parser.IsCodexFormatAgent(parser.AgentType(agent)) {
 		// Codex stores a revert page as <thread>_<rollout>; the CLI resumes the thread.
 		rawID = parser.CodexThreadIDFromSessionKey(rawID)
 	}
-	cmd := fmt.Sprintf(tmpl, shellQuote(rawID))
+	return rawID
+}
+
+func resumeCommand(agent, tmpl, rawID, model string) string {
+	return resumeCommandQuoted(agent, tmpl, rawID, model, shellQuote)
+}
+
+// resumeCommandQuoted builds the resume command with quote applied to
+// every argument value, so the result matches the target shell's syntax.
+func resumeCommandQuoted(
+	agent, tmpl, rawID, model string, quote func(string) string,
+) string {
+	rawID = resumeCLISessionID(agent, rawID)
+	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
+	cmd := fmt.Sprintf(tmpl, quote(rawID))
 	if !resumeAgentNeedsModel(agent) {
 		return cmd
 	}
 	if model == "" {
 		return cmd
 	}
-	switch agent {
-	case "claude":
-		cmd += " --model " + shellQuote(model)
-	case "codex", "traex", "augure-code":
-		cmd += " -m " + shellQuote(model)
+	switch {
+	case agent == "claude":
+		cmd += " --model " + quote(model)
+	case codexFormat:
+		cmd += " -m " + quote(model)
 	}
 	return cmd
 }
 
 func resumeAgentNeedsModel(agent string) bool {
-	return agent == "claude" || agent == "codex" || agent == "traex" ||
-		agent == "augure-code"
+	return agent == "claude" || parser.IsCodexFormatAgent(parser.AgentType(agent))
 }
 
 func primaryResumeModel(counts []db.ModelCount) string {
@@ -173,11 +192,30 @@ func commandWithCwd(cmd, cwd string) string {
 	return commandWithDir(cmd, cwd)
 }
 
+// commandWithDir enters dir before cmd in the shell of the machine that
+// recorded it: PowerShell for a drive or UNC path, POSIX sh otherwise.
 func commandWithDir(cmd, dir string) string {
 	if dir == "" {
 		return cmd
 	}
+	if windowsPath(dir) {
+		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+	}
 	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
+}
+
+// powerShellArg quotes like shellQuote, but with PowerShell's rules where
+// quoting is needed.
+func powerShellArg(s string) string {
+	if q := shellQuote(s); q == s {
+		return s
+	}
+	return shellquote.PowerShell(s)
+}
+
+// windowsPath reports whether s is a Windows drive or UNC path.
+func windowsPath(s string) bool {
+	return len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') || strings.HasPrefix(s, `\\`)
 }
 
 func commandWithCleanup(cmd, cleanupPath string) string {
@@ -226,7 +264,10 @@ func claudeMessagePointWindowsScript(
 	promptPath string, skipPermissions bool, cwd string,
 ) string {
 	var b strings.Builder
-	b.WriteString("try { ")
+	// Windows PowerShell 5.1 pipes native-command input as ASCII.
+	b.WriteString("$OutputEncoding = [System.Text.UTF8Encoding]::new($false); ")
+	// A failure before claude reads the prompt leaves the file for a retry.
+	b.WriteString("$ErrorActionPreference = 'Stop'; ")
 	if cwd != "" {
 		b.WriteString("Set-Location -LiteralPath ")
 		b.WriteString(shellquote.PowerShell(cwd))
@@ -238,7 +279,7 @@ func claudeMessagePointWindowsScript(
 	if skipPermissions {
 		b.WriteString(" --dangerously-skip-permissions")
 	}
-	b.WriteString(" } finally { Remove-Item -LiteralPath ")
+	b.WriteString("; if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath ")
 	b.WriteString(shellquote.PowerShell(promptPath))
 	b.WriteString(" -Force -ErrorAction SilentlyContinue }")
 	return b.String()
@@ -400,6 +441,8 @@ func detectTerminal(
 		return detectTerminalDarwin(cmd, cwd)
 	case "linux":
 		return detectTerminalLinux(cmd)
+	case "windows":
+		return detectTerminalWindows(cmd, cwd)
 	default:
 		return "", nil, "", fmt.Errorf(
 			"unsupported OS %q for terminal launch", runtime.GOOS,
@@ -564,6 +607,9 @@ func resolveCursorResumePaths(
 }
 
 func resolveResumePaths(session *db.Session) (launchDir, workspaceDir string) {
+	if session.Agent == "antigravity-cli" {
+		return session.Cwd, ""
+	}
 	if session.Agent != "cursor" {
 		return resolveSessionDir(session), ""
 	}
@@ -704,6 +750,41 @@ func isDir(path string) bool {
 	return info.IsDir()
 }
 
+// windowsDefaultTerminal reports whether a launch uses the built-in
+// Windows PowerShell terminal, which needs PowerShell syntax. Custom
+// terminals keep the command they were given.
+func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
+	return goos == "windows" &&
+		(tc.Mode != "custom" || tc.CustomBin == "")
+}
+
+// detectTerminalWindows opens a PowerShell script in a new console through
+// `cmd /c start`, so the console owns real standard handles. The script is
+// passed encoded so quoting never depends on argument parsing.
+func detectTerminalWindows(
+	script, cwd string,
+) (string, []string, string, error) {
+	cmdExe, err := exec.LookPath("cmd.exe")
+	if err != nil {
+		return "", nil, "", errors.New("cmd.exe not found")
+	}
+	ps, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		return "", nil, "", errors.New("powershell.exe not found")
+	}
+	// Enter the folder after the user's profile has run, which may change
+	// it, and stop if it can't be entered.
+	if cwd != "" {
+		script = "$ErrorActionPreference = 'Stop'; " +
+			"Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
+			"; $ErrorActionPreference = 'Continue'; " + script
+	}
+	return cmdExe, []string{
+		"/c", "start", "", ps, "-NoLogo", "-NoExit",
+		"-EncodedCommand", powerShellEncodedCommand(script),
+	}, "PowerShell", nil
+}
+
 func detectTerminalLinux(cmd string) (string, []string, string, error) {
 	// Check $TERMINAL env var first. The value may contain
 	// arguments (e.g. "kitty --single-instance"), so split it
@@ -770,7 +851,7 @@ func buildTerminalArgs(bin, cmd string) []string {
 // opener kind is not "terminal" (or "action" for special openers like
 // Claude Desktop) or the terminal is not supported.
 func launchResumeInOpener(ctx context.Context,
-	o Opener, cmd string, cwd string,
+	o Opener, agent, cmd, cwd string,
 ) *exec.Cmd {
 	if o.ID == "claude-desktop" {
 		return nil // handled separately via launchClaudeDesktop
@@ -780,13 +861,13 @@ func launchResumeInOpener(ctx context.Context,
 	}
 
 	if runtime.GOOS == "darwin" {
-		return launchResumeDarwin(ctx, o, cmd, cwd)
+		return launchResumeDarwin(ctx, o, agent, cmd, cwd)
 	}
 
 	// Linux: launch via CLI binary with per-terminal arg patterns.
 	// Wrap the resume command so the shell stays open after it exits.
 	args := buildTerminalArgs(o.ID, cmd+"; exec bash")
-	proc := exec.CommandContext(ctx, o.Bin, args...)
+	proc := consolewindow.CommandContext(ctx, o.Bin, args...)
 	if cwd != "" {
 		proc.Dir = cwd
 	}
@@ -796,17 +877,24 @@ func launchResumeInOpener(ctx context.Context,
 	return proc
 }
 
+func resumeDarwinCommand(agent, cmd, cwd string) string {
+	if agent == "antigravity-cli" {
+		return commandWithDir(cmd, cwd)
+	}
+	return commandWithCwd(cmd, cwd)
+}
+
 // launchResumeDarwin launches a resume command in a macOS terminal
 // app. Uses AppleScript for iTerm2/Terminal.app and `open -na` with
 // appropriate flags for others.
 func launchResumeDarwin(ctx context.Context,
-	o Opener, cmd string, cwd string,
+	o Opener, agent, cmd, cwd string,
 ) *exec.Cmd {
 	// For AppleScript-based terminals, build a single shell command
 	// that enters the requested directory and then runs the resume
 	// command. The caller passes the raw resume command without a
 	// leading `cd` so terminal-specific launchers only add it once.
-	shellCmd := commandWithCwd(cmd, cwd)
+	shellCmd := resumeDarwinCommand(agent, cmd, cwd)
 	safe := escapeForAppleScript(shellCmd)
 
 	switch o.ID {
@@ -831,7 +919,7 @@ func launchResumeDarwin(ctx context.Context,
 				end tell
 			end tell`, safe,
 		)
-		return exec.CommandContext(ctx, "osascript", "-e", script)
+		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 	case "terminal":
 		script := fmt.Sprintf(
 			`tell application "Terminal"
@@ -839,7 +927,7 @@ func launchResumeDarwin(ctx context.Context,
 				do script "%s"
 			end tell`, safe,
 		)
-		return exec.CommandContext(ctx, "osascript", "-e", script)
+		return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 	case "ghostty":
 		var args []string
 		if cwd != "" {
@@ -884,5 +972,5 @@ func launchClaudeDesktop(ctx context.Context, sessionID string, cwd string) *exe
 	if cwd != "" {
 		u += "&cwd=" + url.QueryEscape(cwd)
 	}
-	return exec.CommandContext(ctx, "open", u)
+	return consolewindow.CommandContext(ctx, "open", u)
 }

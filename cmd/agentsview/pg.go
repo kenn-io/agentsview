@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction/filing"
+	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
@@ -32,14 +36,21 @@ func (pgReplica) serveOptions(
 			"pg serve store is %T, not *postgres.Store", store,
 		)
 	}
+	if err := pgStore.ConfigureUsageCache(ctx, appCfg.DataDir, target.URL, target.Schema); err != nil {
+		log.Printf("pg serve: Usage cache unavailable, using direct reads: %v", err)
+	}
+	pool := pgStore.DB()
+	if pool == nil {
+		return nil, nil, db.ErrReadOnly
+	}
 	rawSyncWritable, err := postgres.CanWriteRawSyncSchema(
-		ctx, pgStore.DB(), target.Schema,
+		ctx, pool, target.Schema,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
 	rawSyncOption, closeRawSync, err := preparePGRawSyncServicesIfWritable(
-		ctx, appCfg.DataDir, pgStore.DB(), rawSyncWritable,
+		ctx, appCfg.DataDir, pool, rawSyncWritable,
 	)
 	if err != nil {
 		return nil, nil, err
@@ -48,5 +59,28 @@ func (pgReplica) serveOptions(
 	if rawSyncOption != nil {
 		opts = append(opts, rawSyncOption)
 	}
-	return opts, closeRawSync, nil
+	frictionExcl := serialExclusive()
+	frictionRunner, waitFriction := startFrictionReview(ctx, appCfg, pgStore, frictionExcl)
+	if frictionRunner != nil {
+		opts = append(opts, server.WithFriction(frictionRunner, frictionExcl))
+	}
+	opts = append(opts, pgKataConn(appCfg))
+	stopFrustrationFill := pgStore.StartFrustrationFill(ctx)
+	closeAll := func() error {
+		stopFrustrationFill()
+		waitFriction()
+		if closeRawSync != nil {
+			return closeRawSync()
+		}
+		return nil
+	}
+	return opts, closeAll, nil
+}
+
+// pgKataConn connects pg serve to Kata. A PostgreSQL hub holds the combined
+// archive, so it is the host eligible to file.
+func pgKataConn(appCfg config.Config) server.Option {
+	return server.WithKataConn(kata.NewConn(kata.ConfigFrom(
+		appCfg.Kata, filing.EligibleHost(true, false),
+	)))
 }

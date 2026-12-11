@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
@@ -43,7 +44,7 @@ func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
 	), 0o600))
 	require.NoError(t, os.Chtimes(otherIndex, time.Now().Add(time.Hour), time.Now().Add(time.Hour)))
 
-	targets, err := ResolveTargets(config.Config{
+	targets, err := ResolveTargets(t.Context(), config.Config{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {primary, archiveRoot}},
 		ProviderMetadata: map[parser.AgentType]map[string][]string{
 			parser.AgentCodex: {primary: {filepath.Dir(alias)}, archiveRoot: {filepath.Dir(primary)}},
@@ -94,7 +95,7 @@ func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
 	assert.Equal(t, "Renamed in alternate home", name, "import cannot replace another provider's configuration")
 	// Even an empty association must not revive the physical parent's index.
 	require.NoError(t, os.Remove(index))
-	emptyTargets, err := ResolveTargets(config.Config{
+	emptyTargets, err := ResolveTargets(t.Context(), config.Config{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {primary, archiveRoot}},
 		ProviderMetadata: map[parser.AgentType]map[string][]string{
 			parser.AgentCodex: {primary: {filepath.Dir(alias)}, archiveRoot: {filepath.Dir(primary)}},
@@ -144,7 +145,7 @@ func TestHTTPMirrorCodexIndexRemoval(t *testing.T) {
 					ProviderMetadata: map[parser.AgentType]map[string][]string{parser.AgentCodex: {root: {primary, alternate}}},
 				}
 				var err error
-				remote.targets, err = ResolveTargets(cfg)
+				remote.targets, err = ResolveTargets(t.Context(), cfg)
 				require.NoError(t, err)
 				database, hs := newMirrorSync(t, remote, t.TempDir())
 				_, err = hs.Run(t.Context())
@@ -171,7 +172,7 @@ func TestHTTPMirrorCodexIndexRemoval(t *testing.T) {
 				case "remove-home":
 					cfg.ProviderMetadata[parser.AgentCodex][root] = []string{primary}
 				}
-				remote.targets, err = ResolveTargets(cfg)
+				remote.targets, err = ResolveTargets(t.Context(), cfg)
 				require.NoError(t, err)
 				// Leave the mirrored change pending, then replay it after the old
 				// index contents are gone from disk.
@@ -193,7 +194,7 @@ func TestHTTPMirrorCodexIndexRemoval(t *testing.T) {
 
 				require.NoError(t, os.Remove(primaryIndex))
 				cfg.ProviderMetadata[parser.AgentCodex][root] = []string{primary}
-				remote.targets, err = ResolveTargets(cfg)
+				remote.targets, err = ResolveTargets(t.Context(), cfg)
 				require.NoError(t, err)
 				_, err = hs.Run(t.Context())
 				require.NoError(t, err)
@@ -233,7 +234,7 @@ func TestHTTPMirrorCodexIndexRemovalRenamesRevertPages(t *testing.T) {
 	require.NoError(t, os.Chtimes(primaryIndex, stamp, stamp))
 	require.NoError(t, os.Chtimes(alternateIndex, stamp.Add(time.Hour), stamp.Add(time.Hour)))
 	var err error
-	remote.targets, err = ResolveTargets(config.Config{
+	remote.targets, err = ResolveTargets(t.Context(), config.Config{
 		AgentDirs:        map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		ProviderMetadata: map[parser.AgentType]map[string][]string{parser.AgentCodex: {root: {primary, alternate}}},
 	})
@@ -259,4 +260,70 @@ func TestHTTPMirrorCodexIndexRemovalRenamesRevertPages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, stats.SessionsSynced, "removing an index entry reparses the thread and its revert page")
 	assertNames("Primary title")
+}
+
+func TestHTTPMirrorCodexIndexChangeKeepsPendingFullReparse(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted=%t", deleted), func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			base := t.TempDir()
+			root := filepath.Join(base, "sessions")
+			require.NoError(t, os.MkdirAll(root, 0o755))
+			const id = "019f0000-0000-7000-8000-000000000009"
+			transcript := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+id+".jsonl")
+			const otherID = "019f0000-0000-7000-8000-00000000000a"
+			other := filepath.Join(root, "rollout-2026-09-03T10-00-00-"+otherID+".jsonl")
+			meta := testjsonl.CodexSessionMetaJSON(id, "/work", "", "2026-09-03T10:00:00Z")
+			// A same-length rewrite with an appended answer looks like an append without a full reparse.
+			tail := testjsonl.CodexMsgJSON("assistant", "Earlier response", "2026-09-03T10:00:02Z")
+			prompt := func(text string) string { return testjsonl.CodexMsgJSON("user", text, "2026-09-03T10:00:01Z") }
+			answer := testjsonl.CodexMsgJSON("assistant", "New response", "2026-09-03T10:00:03Z")
+			index := filepath.Join(base, parser.CodexSessionIndexFilename)
+			writeIndex := func(title, otherTitle string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(index, []byte(`{"id":"`+id+`","thread_name":"`+title+`"}`+"\n"+`{"id":"`+otherID+`","thread_name":"`+otherTitle+`"}`+"\n"), 0o600))
+			}
+			require.NoError(t, os.WriteFile(transcript, []byte(testjsonl.JoinJSONL(meta, prompt("Original prompt"), tail)), 0o600))
+			require.NoError(t, os.WriteFile(other, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(otherID, "/work", "", "2026-09-03T10:00:00Z"), prompt("Other prompt"))), 0o600))
+			writeIndex("Original title", "Original title")
+			var err error
+			remote.targets, err = ResolveTargets(t.Context(), config.Config{
+				AgentDirs:        map[parser.AgentType][]string{parser.AgentCodex: {root}},
+				ProviderMetadata: map[parser.AgentType]map[string][]string{parser.AgentCodex: {root: {base}}},
+			})
+			require.NoError(t, err)
+			database, hs := newMirrorSync(t, remote, t.TempDir())
+			_, err = hs.Run(t.Context())
+			require.NoError(t, err)
+
+			require.NoError(t, os.WriteFile(transcript, []byte(testjsonl.JoinJSONL(meta, prompt("Modified prompt"), tail, answer)), 0o600))
+			prepared, err := hs.Prepare(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, prepared.Close())
+			if deleted {
+				require.NoError(t, os.Remove(transcript))
+				writeIndex("Changed title", "Original title")
+			} else {
+				writeIndex("Original title", "Changed title")
+			}
+			requests := len(remote.archiveRequests)
+			stats, err := hs.Run(t.Context())
+			require.NoError(t, err)
+			if deleted {
+				assert.Zero(t, stats.SessionsSynced)
+				return
+			}
+			require.Len(t, remote.archiveRequests, requests+1)
+			assert.Equal(t, []string{index}, remote.archiveRequests[requests].DeltaFiles)
+			messages, err := database.GetAllMessages(t.Context(), "devbox~codex:"+id)
+			require.NoError(t, err)
+			require.Len(t, messages, 3)
+			assert.Equal(t, "Modified prompt", messages[0].Content)
+			assert.Equal(t, "Earlier response", messages[1].Content)
+			assert.Equal(t, "New response", messages[2].Content)
+			stats, err = hs.Run(t.Context())
+			require.NoError(t, err)
+			assert.Zero(t, stats.SessionsSynced)
+		})
+	}
 }

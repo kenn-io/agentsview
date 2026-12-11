@@ -33,6 +33,7 @@ func (ctx *cancelAfterErrChecksContext) Err() error {
 }
 
 func TestPrepareSessionWriteStopsDuringMessageConversion(t *testing.T) {
+	t.Parallel()
 	msgs := make([]parser.ParsedMessage, 1024)
 	for i := range msgs {
 		msgs[i] = parser.ParsedMessage{
@@ -58,6 +59,7 @@ func TestPrepareSessionWriteStopsDuringMessageConversion(t *testing.T) {
 }
 
 func TestValidateAndSanitizeStopsDuringMessages(t *testing.T) {
+	t.Parallel()
 	msgs := make([]db.Message, 1024)
 
 	_, err := validateAndSanitizeContext(
@@ -68,6 +70,7 @@ func TestValidateAndSanitizeStopsDuringMessages(t *testing.T) {
 }
 
 func TestUsageEventConversionStopsAfterContextCancellation(t *testing.T) {
+	t.Parallel()
 	events := make([]parser.ParsedUsageEvent, 1024)
 
 	_, _, err := toDBUsageEventsContext(

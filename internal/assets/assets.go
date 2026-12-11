@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,19 @@ var mediaTypeToExt = map[string]string{
 func ExtForMediaType(mediaType string) (string, bool) {
 	ext, ok := mediaTypeToExt[mediaType]
 	return ext, ok
+}
+
+// MediaTypeForExt returns an asset image's media type independently of host MIME configuration.
+func MediaTypeForExt(ext string) (string, bool) {
+	if ext == ".jpeg" {
+		ext = ".jpg"
+	}
+	for mediaType, canonical := range mediaTypeToExt {
+		if ext == canonical {
+			return mediaType, true
+		}
+	}
+	return "", false
 }
 
 // Reference returns the content-addressed asset:// reference for body.
@@ -150,25 +164,35 @@ func writeObject(assetsDir, destPath string, fill func(*os.File) error) error {
 
 // CopyAsset copies a file to the assets directory using its SHA-256 hash as
 // the filename. Returns the asset:// reference. Only passive image types are
-// accepted; active content is rejected.
+// accepted; active content is rejected. A file whose name carries no image
+// extension (ChatGPT exports store uploads as .dat) is accepted only when its
+// leading bytes sniff as a passive image type, and is stored under that
+// type's extension.
 func CopyAsset(srcPath, assetsDir string) (string, error) {
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return "", fmt.Errorf("reading asset: %w", err)
+	}
+	defer f.Close()
+
 	ext := strings.ToLower(filepath.Ext(srcPath))
 	if !allowedImageExts[ext] {
-		return "", fmt.Errorf(
-			"unsupported asset type: %s", ext,
-		)
+		sniffed, err := sniffImageExt(f)
+		if err != nil {
+			return "", err
+		}
+		if sniffed == "" {
+			return "", fmt.Errorf(
+				"unsupported asset type: %s", ext,
+			)
+		}
+		ext = sniffed
 	}
 	// Normalize .jpeg to .jpg so Put and CopyAsset produce the same filename.
 	// Gated first, so allowedImageExts stays the list of accepted suffixes.
 	if ext == ".jpeg" {
 		ext = ".jpg"
 	}
-
-	f, err := os.Open(srcPath)
-	if err != nil {
-		return "", fmt.Errorf("reading asset: %w", err)
-	}
-	defer f.Close()
 
 	h := sha256.New()
 	size, err := io.Copy(h, f)
@@ -199,4 +223,19 @@ func CopyAsset(srcPath, assetsDir string) (string, error) {
 	}
 
 	return "asset://" + filename, nil
+}
+
+// sniffImageExt returns the canonical extension of the passive image type
+// that f's leading bytes identify, or "" when they identify none. It leaves f
+// positioned at its start.
+func sniffImageExt(f *os.File) (string, error) {
+	head := make([]byte, 512)
+	n, err := io.ReadFull(f, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return "", fmt.Errorf("reading asset: %w", err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", fmt.Errorf("rewinding asset: %w", err)
+	}
+	return mediaTypeToExt[http.DetectContentType(head[:n])], nil
 }

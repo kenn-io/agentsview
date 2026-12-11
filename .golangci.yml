@@ -56,6 +56,10 @@ linters:
     - gocheckcompilerdirectives
     # kit analyzers (requires a custom golangci-lint build, see docs)
     - kennlint
+    - kennnolint
+    # Catches contexts re-derived from themselves in loops and closures,
+    # which grow an ever-deeper parent chain.
+    - fatcontext
   settings:
     errcheck:
       check-type-assertions: false
@@ -105,6 +109,8 @@ linters:
           msg: Use testify assert/require helpers in tests.
         - pattern: '^exec\.Command$'
           msg: Use exec.CommandContext so subprocesses honor cancellation.
+        - pattern: '^exec\.CommandContext$'
+          msg: Use consolewindow.CommandContext from go.kenn.io/kit so a non-interactive child opens no console window on Windows; use exec.CommandContext with a nolint reason only when the child needs the console.
         - pattern: '^http\.(Get|Post|Head|PostForm)$'
           msg: Build the request with http.NewRequestWithContext and a client with timeouts.
         - pattern: '^http\.DefaultClient$'
@@ -120,11 +126,17 @@ linters:
         - pattern: '^os\.Rename$'
           msg: Use atomicfile.Replace from go.kenn.io/kit, or atomicfile.RenameNoReplace when the target must not exist, so a Windows reader that opened the target with share-delete can't block the rename.
     custom:
+      kennnolint:
+        type: module
+        description: Require a kit analyzer and reason in suppressions.
+        original-url: go.kenn.io/kit/lint/nolintdirective
       kennlint:
         type: module
         description: kit analyzers for test discipline, error identity, and route registration.
         original-url: go.kenn.io/kit/lint
         settings:
+          benchtest:
+            enabled: true
           errtext:
             include-tests: false
   exclusions:
@@ -153,7 +165,7 @@ linters:
       - linters:
           - forbidigo
         path: ^(cmd/|main\.go)
-        text: exec\.Command
+        text: use of `exec\.Command`
       - linters:
           - modernize
         text: "omitzero:"

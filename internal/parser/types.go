@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 // AgentType identifies the AI agent that produced a session.
@@ -22,9 +26,11 @@ const (
 	AgentCodex          AgentType = "codex"
 	AgentTraeX          AgentType = "traex"
 	AgentAugureCode     AgentType = "augure-code"
+	AgentInterpreter    AgentType = "open-interpreter"
 	AgentCopilot        AgentType = "copilot"
 	AgentGemini         AgentType = "gemini"
 	AgentGeminiApps     AgentType = "gemini-apps"
+	AgentGrokWeb        AgentType = "grok-web"
 	AgentMiMoCode       AgentType = "mimocode"
 	AgentOpenCode       AgentType = "opencode"
 	AgentOpenCodeReview AgentType = "opencodereview"
@@ -48,6 +54,7 @@ const (
 	AgentOMP            AgentType = "omp"
 	AgentOMO            AgentType = "omo"
 	AgentStepCode       AgentType = "stepcode"
+	AgentDirectAPI      AgentType = "direct-api"
 	AgentQwen           AgentType = "qwen"
 	AgentCommandCode    AgentType = "commandcode"
 	AgentDeepSeekTUI    AgentType = "deepseek-tui"
@@ -63,6 +70,7 @@ const (
 	AgentHermes         AgentType = "hermes"
 	AgentAugureDesktop  AgentType = "augure-desktop"
 	AgentGrok           AgentType = "grok"
+	AgentFactory        AgentType = "factory"
 	AgentGoose          AgentType = "goose"
 	AgentWorkBuddy      AgentType = "workbuddy"
 	AgentCodeBuddy      AgentType = "codebuddy"
@@ -84,6 +92,7 @@ const (
 	AgentAider          AgentType = "aider"
 	AgentReasonix       AgentType = "reasonix"
 	AgentEvener         AgentType = "evener"
+	AgentMusePersonal   AgentType = "muse-personal"
 	AgentIcodemate      AgentType = "icodemate"
 	AgentRooCode        AgentType = "roocode"
 	AgentCline          AgentType = "cline"
@@ -98,6 +107,16 @@ const (
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
 
 const AgentCodexCloud AgentType = "codex-cloud"
+
+const AgentFreebuffDesktop AgentType = "freebuff-desktop"
+
+// HasConversationContext reports whether consecutive assistant context-token
+// measurements belong to one growing conversation transcript. Direct API
+// sessions log independent stateless calls in one stream, so prompt-size drops
+// between calls do not indicate context compaction.
+func (a AgentType) HasConversationContext() bool {
+	return a != AgentDirectAPI
+}
 
 // AgentDef describes a supported coding agent's filesystem
 // layout, configuration keys, and session ID conventions.
@@ -145,6 +164,10 @@ type AgentDef struct {
 	// data directory in slash form, for sources AgentsView writes itself. Such an agent
 	// has no user-configurable directories.
 	DataDirRoot string
+
+	// RootDBFile names the database file a configured root may point at
+	// directly. Empty means the agent's roots must be directories.
+	RootDBFile string
 
 	// WatchRootsFunc resolves the directories to watch for live
 	// updates under a configured root, for agents whose watch
@@ -259,6 +282,30 @@ var Registry = []AgentDef{
 		// No ShallowWatchRootsFunc: that hook exists for Codex's sibling
 		// session_index.jsonl, which Augure does not write (verified: none
 		// exists under ~/.augure).
+	},
+	{
+		// Open Interpreter's Rust rewrite is an open-source fork of codex-rs
+		// that keeps the Codex rollout recorder, so it reuses the Codex parser
+		// through a relabel hook like TraeX. INTERPRETER_HOME replaces
+		// ~/.openinterpreter the way CODEX_HOME replaces ~/.codex; the fork
+		// deliberately ignores CODEX_HOME. Distinct agent because resuming
+		// needs `interpreter resume` and the two products keep separate
+		// session archives.
+		Type:              AgentInterpreter,
+		DisplayName:       "Open Interpreter",
+		EnvVar:            "OPEN_INTERPRETER_SESSIONS_DIR",
+		DefaultRootEnvVar: "INTERPRETER_HOME",
+		ConfigKey:         "open_interpreter_sessions_dirs",
+		DefaultDirs: []string{
+			".openinterpreter/sessions",
+			".openinterpreter/archived_sessions",
+		},
+		IDPrefix:           "open-interpreter:",
+		FileBased:          true,
+		PostAnswerToolWork: true,
+		// No ShallowWatchRootsFunc: session titles from the fork's
+		// session_index.jsonl are read for Codex only, so watching the home
+		// directory would deliver nothing this agent consumes.
 	},
 	{
 		Type:         AgentCopilot,
@@ -629,6 +676,18 @@ var Registry = []AgentDef{
 		FileBased:         true,
 	},
 	{
+		// Direct API sessions come from tools that call model APIs directly.
+		// They write a body-free subset of Pi's v3 JSONL, so the Pi provider
+		// ingests them for token and cost accounting.
+		Type:        AgentDirectAPI,
+		DisplayName: "Direct API",
+		EnvVar:      "DIRECT_API_DIR",
+		ConfigKey:   "direct_api_dirs",
+		DefaultDirs: []string{".agentsview/direct-api"},
+		IDPrefix:    "direct-api:",
+		FileBased:   true,
+	},
+	{
 		Type:        AgentQwen,
 		DisplayName: "Qwen Code",
 		EnvVar:      "QWEN_PROJECTS_DIR",
@@ -754,6 +813,12 @@ var Registry = []AgentDef{
 		FileBased:   false,
 	},
 	{
+		Type:        AgentGrokWeb,
+		DisplayName: "Grok Web",
+		IDPrefix:    "grok-web:",
+		FileBased:   false,
+	},
+	{
 		Type:        AgentKiro,
 		DisplayName: "Kiro",
 		EnvVar:      "KIRO_SESSIONS_DIR",
@@ -787,6 +852,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:                  AgentHermes,
+		RootDBFile:            "state.db",
 		DisplayName:           "Hermes Agent",
 		EnvVar:                "HERMES_SESSIONS_DIR",
 		ConfigKey:             "hermes_sessions_dirs",
@@ -807,6 +873,7 @@ var Registry = []AgentDef{
 		// Hermes store is never claimed, while explicitly configured roots
 		// are trusted as given (TraeX precedent).
 		Type:        AgentAugureDesktop,
+		RootDBFile:  "state.db",
 		DisplayName: "Augure Desktop",
 		EnvVar:      "AUGURE_DESKTOP_DIR",
 		ConfigKey:   "augure_desktop_dirs",
@@ -835,7 +902,20 @@ var Registry = []AgentDef{
 		FileBased:   true,
 	},
 	{
+		Type:        AgentFactory,
+		DisplayName: "Factory Droid",
+		EnvVar:      "FACTORY_DIR",
+		ConfigKey:   "factory_dirs",
+		DefaultDirs: []string{".factory/sessions"},
+		IDPrefix:    "factory:",
+		FileBased:   true,
+		Usage: UsageCapabilities{
+			NoPerMessageTokenData: true,
+		},
+	},
+	{
 		Type:              AgentGoose,
+		RootDBFile:        GooseDBName,
 		DisplayName:       "Goose",
 		EnvVar:            "GOOSE_PATH_ROOT",
 		ConfigKey:         "goose_dirs",
@@ -991,6 +1071,7 @@ var Registry = []AgentDef{
 			"conversations",
 			"implicit",
 			"brain",
+			"annotations",
 		},
 		FileBased: true,
 	},
@@ -1065,6 +1146,16 @@ var Registry = []AgentDef{
 		FileBased:         true,
 		ShallowWatch:      true,
 		PeriodicReconcile: true,
+	},
+	{
+		Type:              AgentMusePersonal,
+		DisplayName:       "Muse Personal",
+		EnvVar:            "MUSE_PERSONAL_AGENTS_DIR",
+		DefaultDirs:       []string{"agents"},
+		IDPrefix:          "muse-personal:",
+		FileBased:         true,
+		PeriodicReconcile: true,
+		Usage:             UsageCapabilities{NoPerMessageTokenData: true},
 	},
 	{
 		Type:              AgentEvener,
@@ -1193,11 +1284,26 @@ var Registry = []AgentDef{
 		},
 	},
 	{
+		// Freebuff Desktop keeps one WAL-mode SQLite store per project under
+		// ~/.config/freebuff-desktop/projects/<project>/desktop-v2.db. The root
+		// is the projects directory so auth material in state.json one level up
+		// stays outside discovery and raw capture.
+		Type:              AgentFreebuffDesktop,
+		DisplayName:       "Freebuff Desktop",
+		EnvVar:            "FREEBUFF_DESKTOP_DIR",
+		ConfigKey:         "freebuff_desktop_dirs",
+		DefaultDirs:       []string{".config/freebuff-desktop/projects"},
+		IDPrefix:          "freebuff-desktop:",
+		FileBased:         false,
+		PeriodicReconcile: true,
+	},
+	{
 		// Charm Crush keeps one SQLite store per project at
 		// <project>/.crush/crush.db and records the project list in
 		// ~/.local/share/crush/projects.json; the provider expands that
 		// registry into roots at configuration time.
 		Type:        AgentCrush,
+		RootDBFile:  CrushDBName,
 		DisplayName: "Charm Crush",
 		EnvVar:      "CRUSH_DIR",
 		ConfigKey:   "crush_dirs",
@@ -1226,6 +1332,17 @@ var Registry = []AgentDef{
 	},
 }
 
+// SessionIDCandidates returns the exact ID followed by registered agent prefixes.
+func SessionIDCandidates(raw string) []string {
+	ids := []string{raw}
+	for _, def := range Registry {
+		if def.IDPrefix != "" {
+			ids = append(ids, def.IDPrefix+raw)
+		}
+	}
+	return ids
+}
+
 // AgentByType returns the AgentDef for the given type.
 func AgentByType(t AgentType) (AgentDef, bool) {
 	for _, def := range Registry {
@@ -1234,6 +1351,27 @@ func AgentByType(t AgentType) (AgentDef, bool) {
 		}
 	}
 	return AgentDef{}, false
+}
+
+// CheckScanRootKind rejects an existing local root that is a file, unless it is
+// the database file the agent's provider accepts in place of a directory.
+func CheckScanRootKind(ctx context.Context, agent AgentType, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path, err := pathutil.ExpandHome(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return err
+	}
+	def, _ := AgentByType(agent)
+	if def.RootDBFile == "" || filepath.Base(path) != def.RootDBFile {
+		return errors.New("not a folder")
+	}
+	return nil
 }
 
 // RemoteSyncExcludedAgent reports whether the agent's raw source tree must
@@ -1457,6 +1595,10 @@ const SessionKindNonInteractive = "non-interactive"
 // is the roborev feature tag (`codex exec --thread-source roborev`).
 const SessionKindRoborev = "roborev"
 
+// SessionKindMuseBackground marks a Muse Personal scheduled job or upkeep
+// pass that Muse started itself, rather than a conversation with the person.
+const SessionKindMuseBackground = "muse-background"
+
 // FileInfo holds file system metadata for a session source file.
 type FileInfo struct {
 	Path   string
@@ -1471,14 +1613,37 @@ type FileInfo struct {
 	ChangeTime int64
 }
 
+// CodexForkInfo records the replay evidence from one complete source parse.
+type CodexForkInfo struct {
+	ParentID    string
+	Resolved    bool
+	ParentTurns map[string]struct{}
+	// TurnContexts contains every source turn ID, including empty IDs and
+	// contexts suppressed as replay, in source order.
+	TurnContexts []string
+}
+
+// CodexMessageOrigin identifies a record within its source rollout.
+// Line counts valid JSON records, before replay filtering.
+type CodexMessageOrigin struct {
+	Line   int
+	TurnID string
+	InTurn bool
+	// TurnContext is the 1-based index in CodexForkInfo.TurnContexts.
+	// Zero identifies a record before the first turn context.
+	TurnContext int
+}
+
 // ParsedSession holds session metadata extracted from a JSONL file.
 type ParsedSession struct {
-	ID         string
-	Project    string
-	Machine    string
-	Agent      AgentType
-	AgentLabel string
-	Entrypoint string
+	RecordedProject bool           `json:"-"`
+	CodexFork       *CodexForkInfo `json:"-"`
+	ID              string
+	Project         string
+	Machine         string
+	Agent           AgentType
+	AgentLabel      string
+	Entrypoint      string
 	// SessionKind is a provider-owned top-level session classification marker
 	// (for example, Claude Code "bg" or Grok "non-interactive"); empty for
 	// interactive sessions and for agents that do not emit one.
@@ -1486,7 +1651,9 @@ type ParsedSession struct {
 	ParentSessionID  string
 	RelationshipType RelationshipType
 	Cwd              string
-	GitBranch        string
+	// StartCwd is the first recorded working folder; empty means unknown.
+	StartCwd  string
+	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string
@@ -1511,9 +1678,11 @@ type ParsedSession struct {
 	FirstMessage            string
 	SessionName             string
 	// SessionNamePresent distinguishes an explicitly present provider title
-	// (including a blank title) from no title signal. Codex and Antigravity
-	// keep titles outside the transcript, so a missing or unreadable title
-	// source keeps the stored title while an explicit blank clears it.
+	// (including a blank title) from no title signal. Codex, Antigravity,
+	// and Qoder keep titles outside the transcript, so a missing or
+	// unreadable title source keeps the stored title while an explicit
+	// blank clears it. Qoder's app database leaves a blank title unset, so
+	// it keeps the stored title too.
 	SessionNamePresent bool
 	// PRLinks lists the pull or merge requests the source associated with
 	// this session, deduplicated by URL in first-appearance order.
@@ -1523,6 +1692,9 @@ type ParsedSession struct {
 	MessageCount     int
 	UserMessageCount int
 	File             FileInfo
+	// LaunchedRuns lists the stored IDs of the codex exec and claude -p runs
+	// whose starting shell call in this transcript shows the run's own ID.
+	LaunchedRuns []string
 
 	// TerminationStatus describes how the session appears to have
 	// ended. Empty string = unknown (parser did not classify, or
@@ -1542,6 +1714,16 @@ type ParsedSession struct {
 	// claudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	claudeRenameSeen bool
+	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	// .meta.json sidecar rather than a transcript title record, so transcript
+	// ai-title records keep precedence across subagent continuations.
+	claudeMetaTitleOnly bool
+
+	// HasOpenClawStrippedNavigation reports that at least one SQLite
+	// transcript_events row decoded from metadata-only navigation_json with
+	// empty message or tool-result body content, so sync preserves previously
+	// archived transcript content instead of overwriting it with placeholders.
+	HasOpenClawStrippedNavigation bool `json:"has_openclaw_stripped_navigation,omitempty"`
 
 	TotalOutputTokens    int
 	PeakContextTokens    int
@@ -1563,6 +1745,12 @@ type ParsedSession struct {
 	// not checked yet, for a session with neither plan usage records nor
 	// token records.
 	PlanUsage *ParsedPlanUsage
+
+	// SessionTotal is a usage total the agent recorded for the whole
+	// session, such as Claude Code's cost-state. It overlaps the session's
+	// usage rows, so it is stored apart from them and never summed with
+	// them; see ParsedSessionTotal.
+	SessionTotal *ParsedSessionTotal
 
 	// CountsAuthoritative marks parsers that own MessageCount and
 	// UserMessageCount even when they intentionally emit no transcript rows.
@@ -1635,12 +1823,31 @@ type ParsedToolResult struct {
 	Source        string
 	Status        string
 	ContentLength int
-	ContentRaw    string // raw JSON of the content field; decode with DecodeContent
+	ContentRaw    string // raw JSON of the content field; read it with DecodedContent
+	// ContentText is the decoded content of a result the parser read as text,
+	// such as a Claude tool output saved to a side file. It takes the place of
+	// ContentRaw, which is then empty, so the text is never escaped into JSON
+	// and decoded back out. An empty result always uses ContentRaw.
+	ContentText string
 	// PersistedOutputUnresolved is set, transiently and parse-time only, when
 	// this block genuinely referenced a Claude or iCodeMate
 	// persistedOutputPath side file that failed to resolve. It is never
 	// derived from ContentRaw's shape, only from that resolution attempt.
 	PersistedOutputUnresolved bool
+}
+
+// DecodedContent returns the result's display payload.
+func (r ParsedToolResult) DecodedContent() string {
+	return DecodedToolResultContent(r.ContentText, r.ContentRaw)
+}
+
+// DecodedToolResultContent returns text when a parser supplied the decoded
+// content of a tool result, and otherwise decodes the raw JSON content.
+func DecodedToolResultContent(text, raw string) string {
+	if text != "" {
+		return text
+	}
+	return DecodeContent(raw)
 }
 
 // ParsedToolResultEvent is a canonical chronological update attached
@@ -1659,10 +1866,25 @@ type ParsedToolResultEvent struct {
 }
 
 // ParsedMessage holds a single extracted message.
+//
+// Usage contract: a native record that carries token usage always yields a
+// message with that usage or a ParsedUsageEvent, never nothing. A record with
+// no text, tool call, or tool result to show still keeps its usage as a hidden
+// usage-only row: an assistant message with no content and IsSystem set, so
+// the transcript hides it while usage and cost count its tokens. Build that row
+// with usageOnlyMessage.
 type ParsedMessage struct {
+	CodexOrigin   CodexMessageOrigin `json:"-"`
+	CodexImported bool               `json:"-"`
 	Ordinal       int
 	Role          RoleType
 	Content       string
+	// PriorContent is the text an earlier version of this parser stored for
+	// the message, set only when it differs from Content. A re-import may
+	// then update an archived row in place instead of refusing it as changed
+	// history. It is never stored.
+	PriorContent  string `json:"-"`
+	DialogueText  *string
 	ThinkingText  string // concatenated text of all thinking blocks; "" if none
 	Timestamp     time.Time
 	HasThinking   bool
@@ -1674,8 +1896,8 @@ type ParsedMessage struct {
 
 	Model           string
 	ReasoningEffort string
-	// ProviderID identifies the billing provider for this response, such as
-	// Posit Assistant's "positai" managed service or BYO "anthropic".
+	// ProviderID carries the billing identity for this response, including Codex
+	// service tiers, Posit Assistant's "positai" service, or BYO "anthropic".
 	ProviderID       string
 	TokenUsage       jsontext.Value
 	ContextTokens    int
@@ -1705,6 +1927,10 @@ type ParsedMessage struct {
 	IsSidechain       bool
 	IsCompactBoundary bool
 
+	// claudeChannelOrigin limits preview unwrapping to channel entries.
+	claudeChannelOrigin    bool
+	antigravityTypedPrompt bool
+
 	// StopReason is the reason the assistant stopped generating
 	// (Claude: "end_turn", "tool_use", "max_tokens", "stop_sequence";
 	// other agents may use their own vocabulary or leave it empty).
@@ -1723,6 +1949,44 @@ type ParsedMessage struct {
 type ParsedCaptureCoverage struct {
 	LastCaptureAt   *time.Time
 	UncapturedTurns int
+}
+
+// Subagent scopes of a ParsedSessionTotal: whether its figures include
+// the usage of the session's subagent sessions.
+const (
+	SubagentScopeUnknown  = ""
+	SubagentScopeIncluded = "included"
+	SubagentScopeExcluded = "excluded"
+)
+
+// ParsedSessionTotal is a total the agent recorded for a whole session.
+// It is a reconciliation value, not usage: it covers calls that also have
+// their own usage rows, and with SubagentScope included it also covers the
+// subagent sessions' rows. AgentsView stores it apart from usage rows and
+// only shows it next to its own totals. A parser must set SubagentScope
+// from producer evidence; leave it unknown otherwise.
+type ParsedSessionTotal struct {
+	Source        string
+	SubagentScope string
+	// Cost is the agent's own estimate for the session, nil when absent.
+	Cost *money.Money
+	// Incomplete reports that the agent could not price every model, so
+	// Cost leaves some usage out.
+	Incomplete bool
+	Models     []ParsedSessionTotalModel
+}
+
+// ParsedSessionTotalModel is one model's share of a ParsedSessionTotal.
+// OutputTokens includes ReasoningTokens; input counters are disjoint.
+type ParsedSessionTotalModel struct {
+	Model                    string
+	InputTokens              int64
+	OutputTokens             int64
+	ReasoningTokens          int64
+	CacheCreationInputTokens int64
+	CacheReadInputTokens     int64
+	WebSearchRequests        int64
+	Cost                     *money.Money
 }
 
 // ParsedPlanUsage is a session's plan usage: OpenAI's latest report of
@@ -1761,6 +2025,18 @@ type ParsedPlanUsageGroup struct {
 // ParsedUsageEvent records session-level usage emitted by parsers
 // when an agent exposes aggregate accounting instead of per-message
 // token_usage rows.
+//
+// Every event is additive: usage reads sum it with the session's message
+// rows and its other events. A total that already covers those rows must
+// not be emitted as an event.
+//
+// Cost carries a cost the harness wrote itself; CostStatus says how much to
+// trust it. usagefacts.CostStatusRecorded marks a harness estimate kept as
+// evidence: it prices the row only when the catalog has no rate for Model,
+// and a recorded $0 never does. Any other status makes Cost the row's price.
+// A recorded cost for one message belongs on that message instead, through
+// ParsedMessage.SetRecordedCost. An event with a Cost and no Model is stored
+// under usagefacts.UnknownModel.
 type ParsedUsageEvent struct {
 	SessionID                string
 	MessageOrdinal           *int
@@ -1777,6 +2053,30 @@ type ParsedUsageEvent struct {
 	CostSource               string
 	OccurredAt               string
 	DedupKey                 string
+}
+
+// usageOnlyMessage returns msg as the hidden usage-only row the
+// ParsedMessage usage contract describes. Call it for a record that has
+// nothing to show in the transcript. It reports false when msg carries no
+// positive token count, so a record without usage is still dropped. The row
+// keeps msg's identity, timestamp, model, and token fields and drops any
+// thinking text, which a hidden row cannot show.
+func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
+	if len(msg.TokenUsage) == 0 ||
+		(msg.ContextTokens <= 0 && msg.OutputTokens <= 0) {
+		return ParsedMessage{}, false
+	}
+	msg.Role = RoleAssistant
+	msg.IsSystem = true
+	msg.Content = ""
+	msg.DialogueText = nil
+	msg.ContentLength = 0
+	msg.ThinkingText = ""
+	msg.HasThinking = false
+	msg.HasToolUse = false
+	msg.ToolCalls = nil
+	msg.ToolResults = nil
+	return msg, true
 }
 
 // accumulateMessageTokenUsage rolls up explicit per-message token
@@ -1982,6 +2282,9 @@ type ParseResult struct {
 	Session     ParsedSession
 	Messages    []ParsedMessage
 	UsageEvents []ParsedUsageEvent
+	// ChatGPTOmittedReplies retain original ordinals so re-import can align
+	// with empty replies that earlier parsers stored.
+	ChatGPTOmittedReplies []ParsedMessage `json:"-"`
 	// Checkpoint is opaque provider continuation state (a parser
 	// checkpoint) that the sync engine persists after this result's
 	// session rows commit, so later appends can resume without rescanning
@@ -1995,6 +2298,9 @@ type ParseResult struct {
 	// checkpoint so it never re-reads the source after a full parse.
 	CheckpointHashState    []byte
 	CheckpointAnchorDigest string
+	// replacesStored marks a single-file parse whose messages replace the
+	// stored transcript instead of appending to it (ParseOutcome.ForceReplace).
+	replacesStored bool
 }
 
 // PromoteParentlessWorker classifies workers without an existing parent or relationship.

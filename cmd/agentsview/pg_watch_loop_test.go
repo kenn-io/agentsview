@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/stacktest"
 )
 
 // newTestLoop wires a pushLoop with caller-controlled timers.
@@ -45,6 +47,7 @@ func receivePushLoopValue[T any](t *testing.T, values <-chan T) T {
 	case value := <-values:
 		return value
 	case <-time.After(time.Second):
+		stacktest.Dump(t)
 		require.FailNow(t, "timed out waiting for push loop value")
 		var zero T
 		return zero
@@ -226,10 +229,10 @@ func TestPushLoopOverflowBatchSurvivesRetry(t *testing.T) {
 	}})
 	fire <- time.Now()
 	first := receivePushLoopValue(t, attempts)
-	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true}, first)
+	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, first)
 	fire <- time.Now()
 	second := receivePushLoopValue(t, attempts)
-	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true}, second)
+	assert.Equal(t, &syncpkg.WatchBatch{FullSync: true, LostEvents: true, Reasons: 2}, second)
 }
 
 func TestPushLoopShutdownFlushClaimsPendingBatch(t *testing.T) {
@@ -325,7 +328,7 @@ func TestPushLoop_BurstCoalesces(t *testing.T) {
 	select {
 	case <-pushed:
 		require.FailNow(t, "expected exactly one push for a burst")
-	case <-time.After(100 * time.Millisecond): //nolint:kennlint // absence check; the fake timer fired once, so no second push may follow
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the fake timer fired once, so no second push may follow
 	}
 }
 
@@ -397,7 +400,7 @@ func TestPushLoop_NotifyDirtyWithAckWaitsForSuccessfulRetry(t *testing.T) {
 	select {
 	case err := <-ack:
 		require.Fail(t, "failed push acknowledged dirty generation", "%v", err)
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // absence check; the failed push must never acknowledge the dirty generation
+	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the failed push must never acknowledge the dirty generation
 	}
 
 	// Failure retains the dirty generation and rearms debounce without a
@@ -451,6 +454,253 @@ func TestPushLoop_RunWithWakeQueuesChange(t *testing.T) {
 	})
 }
 
+func TestPushLoop_ConsecutiveFailuresBackOffCappedAndReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		start := time.Now()
+		var attempts []time.Duration
+		calls := 0
+		loop := &pushLoop{
+			debounce:        10 * time.Second,
+			maxRetry:        35 * time.Second,
+			dirty:           make(chan struct{}, 1),
+			floor:           make(chan time.Time),
+			after:           time.After,
+			promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+			push: func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+				calls++
+				attempts = append(attempts, time.Since(start))
+				if calls <= 4 {
+					return errors.New("pg down")
+				}
+				return nil
+			},
+		}
+		go loop.Run(ctx)
+
+		loop.NotifyDirty()
+		time.Sleep(12 * time.Second)
+		// Dirty signals arriving mid-backoff coalesce without shortening the delay.
+		loop.NotifyDirty()
+		time.Sleep(103 * time.Second)
+		synctest.Wait()
+
+		// Once a push succeeds, subsequent changes return to normal debounce.
+		loop.NotifyDirty()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{
+			10 * time.Second,
+			20 * time.Second,
+			40 * time.Second,
+			75 * time.Second,
+			110 * time.Second,
+			125 * time.Second,
+		}, attempts)
+	})
+}
+
+func TestPushLoop_NewPushLoopWithLabelBackoffAndCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		start := time.Now()
+		var attempts []time.Duration
+		calls := 0
+		loop, ticker := newPushLoopWithLabel(
+			"pg watch",
+			30*time.Second,
+			15*time.Minute,
+			func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+				calls++
+				attempts = append(attempts, time.Since(start))
+				if calls <= 7 {
+					return errors.New("pg ping failed")
+				}
+				return nil
+			},
+		)
+		defer ticker.Stop()
+
+		loop.enqueueUnscoped(reasonStartup, nil, false)
+		loop.runNextTask(ctx, false)
+		go loop.Run(ctx)
+
+		time.Sleep(46 * time.Minute)
+		synctest.Wait()
+
+		// Post-recovery dirty uses the 30s debounce again.
+		loop.NotifyDirty()
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []time.Duration{
+			0,
+			30 * time.Second,
+			90 * time.Second,
+			210 * time.Second,
+			450 * time.Second,
+			15*time.Minute + 30*time.Second,
+			30*time.Minute + 30*time.Second,
+			45*time.Minute + 30*time.Second,
+			46*time.Minute + 30*time.Second,
+		}, attempts)
+	})
+}
+
+// A push that keeps failing for longer than the floor interval leaves an
+// overdue tick buffered. The tick must keep its periodic work queued but wait
+// for the retry delay instead of retrying the expensive push at once.
+func TestPushLoop_SlowFailureOverdueFloorTickWaitsForRetryDelay(t *testing.T) {
+	for _, drainDirty := range []bool{true, false} {
+		name := "dirty signal pending"
+		if drainDirty {
+			name = "only floor tick pending"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				const (
+					slowFailure = 50 * time.Second
+					interval    = 30 * time.Second
+					debounce    = 10 * time.Second
+				)
+				type attempt struct {
+					at     time.Duration
+					reason pushReason
+					batch  *syncpkg.WatchBatch
+				}
+				start := time.Now()
+				var (
+					mu       sync.Mutex
+					attempts []attempt
+				)
+				loop, ticker := newPushLoopWithLabel(
+					"pg watch", debounce, interval,
+					func(_ context.Context, reason pushReason, batch *syncpkg.WatchBatch) error {
+						mu.Lock()
+						attempts = append(attempts, attempt{
+							at: time.Since(start), reason: reason, batch: batch,
+						})
+						count := len(attempts)
+						mu.Unlock()
+						if count <= 2 {
+							time.Sleep(slowFailure)
+							return errors.New("pg unreachable")
+						}
+						return nil
+					},
+				)
+				defer ticker.Stop()
+
+				ack := loop.NotifyDirtyWithAck()
+				<-loop.dirty
+				loop.enqueueUnscoped(reasonStartup, nil, false)
+				// The startup push outlasts the floor interval and fails, so a
+				// tick is overdue by the time the loop starts.
+				loop.runNextTask(ctx, false)
+				if drainDirty {
+					<-loop.dirty
+				}
+				go loop.Run(ctx)
+
+				// The startup failure already used 50s. Floor ticks at 60s and
+				// 90s land during the slow retry; neither may shorten the 10s
+				// then 20s retry delays. Run until just before the 160s tick.
+				time.Sleep(100 * time.Second)
+				synctest.Wait()
+
+				mu.Lock()
+				recorded := append([]attempt(nil), attempts...)
+				mu.Unlock()
+				assert.Equal(t, []attempt{
+					{at: 0, reason: reasonStartup},
+					{at: 60 * time.Second, reason: reasonInterval},
+					{at: 130 * time.Second, reason: reasonInterval},
+				}, recorded, "retries start only after each full backoff delay")
+				require.NoError(t, <-ack,
+					"the preserved task still acknowledges its waiter after the retry succeeds")
+			})
+		})
+	}
+}
+
+// An overdue floor tick that arrives while a retry delay is pending queues
+// unscoped periodic work behind that delay: nothing runs early, and the work
+// runs once the delay expires.
+func TestPushLoop_FloorTickDuringBackoffQueuesPeriodicWorkUntilRetryDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var (
+			mu       sync.Mutex
+			attempts []time.Duration
+			reasons  []pushReason
+		)
+		start := time.Now()
+		floor := make(chan time.Time, 1)
+		loop := &pushLoop{
+			debounce:        10 * time.Second,
+			maxRetry:        time.Minute,
+			dirty:           make(chan struct{}, 1),
+			floor:           floor,
+			after:           time.After,
+			promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+			push: func(_ context.Context, reason pushReason, _ *syncpkg.WatchBatch) error {
+				mu.Lock()
+				attempts = append(attempts, time.Since(start))
+				reasons = append(reasons, reason)
+				count := len(attempts)
+				mu.Unlock()
+				if count == 1 {
+					return errors.New("pg unreachable")
+				}
+				return nil
+			},
+		}
+
+		loop.enqueueUnscoped(reasonStartup, nil, false)
+		loop.runNextTask(ctx, false)
+		<-loop.dirty
+		go loop.Run(ctx)
+
+		snapshot := func() ([]time.Duration, []pushReason) {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]time.Duration(nil), attempts...), append([]pushReason(nil), reasons...)
+		}
+
+		floor <- time.Now()
+		synctest.Wait()
+		gotAttempts, _ := snapshot()
+		assert.Equal(t, []time.Duration{0}, gotAttempts,
+			"an overdue floor tick must not retry before the delay expires")
+		pending, _ := pushLoopPendingState(loop)
+		assert.True(t, pending, "the failed work stays queued behind the delay")
+
+		time.Sleep(9 * time.Second)
+		synctest.Wait()
+		gotAttempts, _ = snapshot()
+		assert.Equal(t, []time.Duration{0}, gotAttempts, "retry delay has not elapsed")
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		gotAttempts, gotReasons := snapshot()
+		assert.Equal(t, []time.Duration{0, 10 * time.Second}, gotAttempts)
+		assert.Equal(t, []pushReason{reasonStartup, reasonInterval}, gotReasons,
+			"the periodic work queued by the overdue tick runs at the retry delay")
+		pending, _ = pushLoopPendingState(loop)
+		assert.False(t, pending, "the successful retry drains the queue")
+	})
+}
+
 func TestPushWatchFallbackCoverageMarksLoopDirty(t *testing.T) {
 	loop, _, _ := newTestLoop(func(context.Context, pushReason) error { return nil })
 
@@ -490,7 +740,7 @@ func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
 		gotDeadline <- ok
 		return nil
 	})
-	l.flushTimeout = 50 * time.Millisecond
+	l.flushTimeout = time.Second
 	ctx, cancel := context.WithCancel(t.Context())
 	go l.Run(ctx)
 	cancel()
@@ -503,4 +753,128 @@ func TestPushLoop_ShutdownFlushHonorsTimeout(t *testing.T) {
 	case <-time.After(time.Second):
 		require.FailNow(t, "expected a shutdown flush push")
 	}
+}
+
+func TestPushLoop_FailedRetryCappedAtIntervalWhenDebounceExceedsInterval(t *testing.T) {
+	t.Run("preserves change debounce before and after backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			const (
+				debounce = time.Hour
+				interval = 5 * time.Minute
+			)
+			start := time.Now()
+			var (
+				mu       sync.Mutex
+				attempts []time.Duration
+			)
+			loop := &pushLoop{
+				debounce:        debounce,
+				maxRetry:        interval,
+				dirty:           make(chan struct{}, 1),
+				floor:           make(chan time.Time),
+				after:           time.After,
+				promotionCounts: make(map[syncpkg.WatchBatchPromotionReason]int),
+				push: func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+					mu.Lock()
+					defer mu.Unlock()
+					attempts = append(attempts, time.Since(start))
+					if len(attempts) <= 2 {
+						return errors.New("pg down")
+					}
+					return nil
+				},
+			}
+			snapshot := func() []time.Duration {
+				mu.Lock()
+				defer mu.Unlock()
+				return append([]time.Duration(nil), attempts...)
+			}
+			go loop.Run(ctx)
+
+			// First normal change push waits the full 1h debounce.
+			loop.NotifyDirty()
+			time.Sleep(59 * time.Minute)
+			synctest.Wait()
+			assert.Empty(t, snapshot(), "normal change push must keep the 1h debounce")
+
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{time.Hour}, snapshot())
+
+			// First and second retries cap at the 5m positive periodic interval.
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{time.Hour, time.Hour + 5*time.Minute}, snapshot())
+
+			time.Sleep(5 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{
+				time.Hour,
+				time.Hour + 5*time.Minute,
+				time.Hour + 10*time.Minute,
+			}, snapshot())
+
+			// After recovery, the next normal change push waits the 1h debounce again.
+			loop.NotifyDirty()
+			time.Sleep(59 * time.Minute)
+			synctest.Wait()
+			assert.Len(t, snapshot(), 3, "post-recovery change must keep the 1h debounce")
+
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, []time.Duration{
+				time.Hour,
+				time.Hour + 5*time.Minute,
+				time.Hour + 10*time.Minute,
+				2*time.Hour + 10*time.Minute,
+			}, snapshot())
+		})
+	})
+
+	t.Run("newPushLoopWithLabel caps initial and repeated retries at interval", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			start := time.Now()
+			var (
+				mu       sync.Mutex
+				attempts []time.Duration
+			)
+			loop, ticker := newPushLoopWithLabel(
+				"pg watch",
+				time.Hour,
+				5*time.Minute,
+				func(context.Context, pushReason, *syncpkg.WatchBatch) error {
+					mu.Lock()
+					defer mu.Unlock()
+					attempts = append(attempts, time.Since(start))
+					if len(attempts) <= 2 {
+						return errors.New("pg down")
+					}
+					return nil
+				},
+			)
+			defer ticker.Stop()
+
+			loop.enqueueUnscoped(reasonStartup, nil, false)
+			loop.runNextTask(ctx, false)
+			go loop.Run(ctx)
+
+			time.Sleep(10 * time.Minute)
+			synctest.Wait()
+
+			mu.Lock()
+			got := append([]time.Duration(nil), attempts...)
+			mu.Unlock()
+			assert.Equal(t, []time.Duration{
+				0,
+				5 * time.Minute,
+				10 * time.Minute,
+			}, got)
+		})
+	})
 }

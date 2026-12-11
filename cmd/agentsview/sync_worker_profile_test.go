@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +66,7 @@ func TestSyncWorkerProfilesActualPass(t *testing.T) {
 				"CLAUDE_PROJECTS_DIR=" + cfg.AgentDirs[parser.AgentClaude][0],
 				syncWorkerProfileTraceEnv + "=" + tc.trace,
 			}
+			cmd.Env = append(cmd.Env, testRuntimeRootEnv()...)
 			if value := os.Getenv("SYSTEMROOT"); value != "" {
 				cmd.Env = append(cmd.Env, "SYSTEMROOT="+value)
 			}
@@ -149,4 +152,40 @@ func TestSyncProfileTraceExcludesHeapSnapshotGC(t *testing.T) {
 	// forced collection ran while tracing was still active.
 	assert.NotContains(t, string(output), "\truntime.GC @",
 		"the trace must end before the heap snapshot's forced GC")
+}
+
+// TestHeapSnapshotsLeaveProfileBeforeStop checks that a worker which never
+// reaches its deferred profile writer, because it was killed, still leaves a
+// complete heap profile, including when it is killed before the first tick.
+func TestHeapSnapshotsLeaveProfileBeforeStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "memory.pprof")
+		stop := startHeapSnapshots(path, time.Minute)
+		defer stop()
+
+		requireGzipProfile(t, path)
+
+		for range 2 {
+			// Each tick must replace the previous profile, not keep it.
+			require.NoError(t, os.WriteFile(path, []byte("stale"), 0o600))
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			requireGzipProfile(t, path)
+		}
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		require.Len(t, entries, 1, "snapshots replace the profile without leaving temporary files")
+	})
+}
+
+func requireGzipProfile(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	compressed, err := gzip.NewReader(bytes.NewReader(data))
+	require.NoError(t, err, "%s must be a complete gzip-encoded profile", path)
+	profile, err := io.ReadAll(compressed)
+	require.NoError(t, err)
+	assert.NotEmpty(t, profile)
 }

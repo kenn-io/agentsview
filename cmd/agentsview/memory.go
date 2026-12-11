@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -42,6 +43,7 @@ type memorySessionStartRequest struct {
 	Server      string
 	ServerToken string
 	PG          bool
+	Hook        bool
 }
 
 var (
@@ -56,8 +58,11 @@ var (
 
 func newMemoryCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "memory",
-		Short:        "Manage conversation-memory integration",
+		Use:   "memory",
+		Short: "Manage conversation-memory integration",
+		Long: "Integrate recalled conversation knowledge into an agent's session-start lifecycle. " +
+			"The session-start action selects local, hosted-contributor, or hosted-reader mode; it is intended for the configured hook or plugin integration.",
+		Example:      "  agentsview memory session-start --help",
 		GroupID:      groupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -79,14 +84,17 @@ func newMemorySessionStartCommand() *cobra.Command {
 	var pluginRoot string
 	cmd := &cobra.Command{
 		Use:   "session-start",
-		Short: "Run the bounded memory lifecycle action for a session start",
-		Long: "Queue a local refresh, wake a hosted contributor's existing " +
-			"push owner, or check a hosted reader target. The command returns " +
-			"within two seconds without waiting for archive reconciliation.",
+		Short: "Update session memory when a session starts",
+		Long: "Queue a local refresh, ask a hosted contributor to sync, " +
+			"or check a hosted reader. The command returns " +
+			"within two seconds without waiting for the refresh to finish. " +
+			"With --hook, it also reads the agent's SessionStart input and, " +
+			"for a new Claude Code or Codex session started by another one, " +
+			"records the launcher as its parent.",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			err := runMemorySessionStartCommand(cmd, pluginRoot)
+			err := runMemorySessionStartCommand(cmd, pluginRoot, hook)
 			if hook && err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: %v\n", err)
 				return nil
@@ -112,34 +120,51 @@ func newMemorySessionStartCommand() *cobra.Command {
 }
 
 func runMemorySessionStartCommand(
-	cmd *cobra.Command, pluginRoot string,
+	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
+	started := time.Now()
 	if err := applyMemorySessionEnv(cmd); err != nil {
 		return err
 	}
 	mode, _ := cmd.Flags().GetString("mode")
+	if memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+		if err := applySavedRemote(cmd); err != nil {
+			return err
+		}
+	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
 	serverTokenFile, _ := cmd.Flags().GetString("server-token-file")
 	pg, _ := cmd.Flags().GetBool("pg")
 
 	if strings.TrimSpace(pluginRoot) != "" {
-		reportMemoryPluginConflicts(cmd.ErrOrStderr(), pluginRoot)
-	}
-	if os.Getenv("AGENTSVIEW_DISABLE_AUTO_SYNC") == "1" {
-		fmt.Fprintln(cmd.ErrOrStderr(),
-			"agentsview memory: automatic sync disabled by "+
-				"AGENTSVIEW_DISABLE_AUTO_SYNC=1")
-		return nil
+		reportMemoryPluginConflicts(cmd.Context(), cmd.ErrOrStderr(), pluginRoot)
 	}
 	req := memorySessionStartRequest{
 		Mode:   memorySessionStartMode(strings.TrimSpace(mode)),
 		Target: strings.TrimSpace(target),
 		Server: strings.TrimSpace(server),
 		PG:     pg,
+		Hook:   hook,
 	}
 	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
 		return err
+	}
+	// A hosted reader has no archive of its own to record the launcher in.
+	if hook && req.Mode != memoryModeHostedReader {
+		defer func() {
+			captureCtx, captureCancel := context.WithTimeout(cmd.Context(), 6*time.Second)
+			defer captureCancel()
+			if err := captureLaunchParent(captureCtx, cmd, started); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", err)
+			}
+		}()
+	}
+	if os.Getenv("AGENTSVIEW_DISABLE_AUTO_SYNC") == "1" {
+		fmt.Fprintln(cmd.ErrOrStderr(),
+			"agentsview memory: automatic sync disabled by "+
+				"AGENTSVIEW_DISABLE_AUTO_SYNC=1")
+		return nil
 	}
 	if req.Server != "" {
 		token, err := explicitServerToken(cmd)
@@ -156,19 +181,27 @@ func runMemorySessionStartCommand(
 }
 
 func applyMemorySessionEnv(cmd *cobra.Command) error {
-	for _, name := range []string{"mode", "target", "server", "server-token-file", "pg"} {
+	for _, name := range []string{"target", "server", "server-token-file", "pg"} {
 		if cmd.Flags().Changed(name) {
 			return nil
 		}
 	}
-	for _, item := range []struct{ flag, env string }{
-		{"mode", "AGENTSVIEW_MEMORY_MODE"},
-		{"target", "AGENTSVIEW_MEMORY_TARGET"},
-	} {
-		if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
-			if err := cmd.Flags().Set(item.flag, value); err != nil {
-				return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
+	type envFlag struct{ flag, env string }
+	set := func(items ...envFlag) error {
+		for _, item := range items {
+			if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
+				if err := cmd.Flags().Set(item.flag, value); err != nil {
+					return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
+				}
 			}
+		}
+		return nil
+	}
+	target := envFlag{"target", "AGENTSVIEW_MEMORY_TARGET"}
+	explicitMode := cmd.Flags().Changed("mode")
+	if !explicitMode {
+		if err := set(envFlag{"mode", "AGENTSVIEW_MEMORY_MODE"}, target); err != nil {
+			return err
 		}
 	}
 	mode, err := cmd.Flags().GetString("mode")
@@ -181,25 +214,25 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 	if memorySessionStartMode(strings.TrimSpace(mode)) != memoryModeHostedReader {
 		return nil
 	}
-	for _, item := range []struct{ flag, env string }{
+	readTargets := []envFlag{
 		{"server", "AGENTSVIEW_MEMORY_SERVER"},
 		{"server-token-file", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE"},
 		{"pg", "AGENTSVIEW_MEMORY_PG"},
-	} {
-		if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
-			if err := cmd.Flags().Set(item.flag, value); err != nil {
-				return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
-			}
-		}
 	}
-	return nil
+	if explicitMode {
+		readTargets = append(readTargets, target)
+	}
+	return set(readTargets...)
 }
 
-func reportMemoryPluginConflicts(out io.Writer, pluginRoot string) {
+func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot string) {
 	if _, err := os.Stat(filepath.Join(pluginRoot, "skills",
 		"agentsview-finding-history", "SKILL.md")); err != nil {
 		fmt.Fprintf(out, "agentsview memory: plugin skill unavailable: %v\n", err)
 		return
+	}
+	if hooks, err := agenthook.Check(ctx, agenthook.AgentClaude, sessionStartHookOptions()); err == nil && hooks.HookCount > 0 && hooks.State != agenthook.CheckDisabled {
+		fmt.Fprintln(out, "agentsview memory: standalone SessionStart hook found in Claude settings; remove it to avoid duplicate refreshes")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -276,7 +309,7 @@ func executeMemorySessionStart(
 ) error {
 	switch req.Mode {
 	case memoryModeLocal:
-		return requestMemoryLocalRefresh(ctx)
+		return requestMemoryLocalRefresh(ctx, req.Hook)
 	case memoryModeHostedContributor:
 		return requestMemoryContributorRefresh(ctx, req.Target)
 	case memoryModeHostedReader:
@@ -371,16 +404,30 @@ func probeHostedReaderPostgreSQL(
 	return database.Close()
 }
 
-func requestLocalMemoryRefresh(ctx context.Context) error {
-	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+// requestLocalMemoryRefresh asks the local server to refresh. A hook never
+// starts, replaces, or waits for a server: without one already answering it
+// skips the request, since a server syncs when it starts, and it reports an
+// answering server it can't talk to.
+func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
+	cfg, err := loadDaemonClientConfig(config.ScopeLocal)
 	if err != nil {
 		return fmt.Errorf("memory session-start: loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(
-		ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
-	)
-	if err != nil {
-		return fmt.Errorf("memory session-start: local daemon: %w", err)
+	var tr transport
+	if hook {
+		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			_, err = findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+			return err
+		}
+		tr = transportFromRuntime(rt)
+	} else {
+		tr, err = ensureTransportContext(
+			ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
+		)
+		if err != nil {
+			return fmt.Errorf("memory session-start: local daemon: %w", err)
+		}
 	}
 	if tr.Mode != transportHTTP || tr.ReadOnly {
 		return errors.New(

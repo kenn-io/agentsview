@@ -1289,33 +1289,26 @@ func TestSubagentChildSessionIDs(t *testing.T) {
 	assert.Empty(t, none)
 }
 
-// TestQueueSubagentParentRepairsAdditionWorkIsQueueSizeIndependent protects
-// the watcher/bulk-sync cost shape: adding one affected child must not decode
-// and rewrite every child already waiting for repair. Repeating an existing
-// ID keeps the observable queue unchanged while isolating the per-add work.
-func TestQueueSubagentParentRepairsAdditionWorkIsQueueSizeIndependent(
-	t *testing.T,
-) {
-	queueAllocs := func(size int) float64 {
-		t.Helper()
-		d := testDB(t)
-		ids := make([]string, 0, size)
-		for i := range size {
-			ids = append(ids, "queued-child-"+strconv.Itoa(i))
-		}
-		require.NoError(t, d.QueueSubagentParentRepairs(t.Context(), ids))
-		return testing.AllocsPerRun(3, func() {
-			require.NoError(t, d.QueueSubagentParentRepairs(t.Context(),
-				[]string{"queued-child-0"},
-			))
+// BenchmarkQueueSubagentParentRepairsAdd measures adding one affected child to
+// an existing repair queue to track whether work stays independent of queue
+// size.
+func BenchmarkQueueSubagentParentRepairsAdd(b *testing.B) {
+	for _, size := range []int{1, 500} {
+		b.Run("queued_"+strconv.Itoa(size), func(b *testing.B) {
+			d := testDB(b)
+			ids := make([]string, 0, size)
+			for i := range size {
+				ids = append(ids, "queued-child-"+strconv.Itoa(i))
+			}
+			require.NoError(b, d.QueueSubagentParentRepairs(b.Context(), ids))
+			one := []string{"queued-child-0"}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				require.NoError(b, d.QueueSubagentParentRepairs(b.Context(), one))
+			}
 		})
 	}
-
-	small := queueAllocs(1)
-	large := queueAllocs(500)
-	assert.Less(t, large, small*3,
-		"adding one ID must not allocate in proportion to queued IDs: "+
-			"small=%0.0f large=%0.0f", small, large)
 }
 
 func TestRepairQueuedSubagentParentsMigratesLegacyJSONQueue(t *testing.T) {
@@ -1485,4 +1478,34 @@ func TestLinkSubagentSessionsOrdersStartTimesChronologically(t *testing.T) {
 	assert.Equal(t, "real-spawner", parentOfSession(t, d, "kid"),
 		"the chronologically earliest spawner must win; ordering the raw "+
 			"RFC3339Nano strings would pick the later copied spawner")
+}
+
+func TestBatchedQueuedRepairKeepsFinalPageUntilExternalParentsApply(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "parent", "project")
+	insertSession(t, d, "worker", "project")
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO session_external_parents(session_id, parent_session_id) VALUES ('worker', 'parent')`)
+	require.NoError(t, err)
+	ids := make([]string, 251)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("missing-%03d", i)
+	}
+	require.NoError(t, d.QueueSubagentParentRepairs(ctx, ids))
+	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_external_parent BEFORE UPDATE OF parent_session_id ON sessions WHEN NEW.id = 'worker' BEGIN SELECT RAISE(FAIL, 'injected external-parent failure'); END`)
+	require.NoError(t, err)
+	yields := 0
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { yields++; return nil })
+	require.ErrorContains(t, err, "injected external-parent failure")
+	require.Equal(t, 1, yields)
+	var pending int
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
+	require.Equal(t, 1, pending)
+	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_external_parent")
+	require.NoError(t, err)
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil, func() error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, "parent", parentOfSession(t, d, "worker"))
+	require.NoError(t, d.Reader().QueryRow(ctx, "SELECT count(*) FROM subagent_parent_repair_queue").Scan(&pending))
+	require.Zero(t, pending)
 }

@@ -19,18 +19,26 @@ import (
 	"strings"
 	gosync "sync"
 	"time"
+	"uuid"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction/filing"
+	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/kata"
+	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
@@ -42,22 +50,48 @@ import (
 
 // VersionInfo holds build-time version metadata.
 type VersionInfo struct {
+	DocbankEnabled             bool   `json:"docbank_enabled,omitempty"`
 	Version                    string `json:"version"`
 	Commit                     string `json:"commit"`
 	BuildDate                  string `json:"build_date"`
 	ReadOnly                   bool   `json:"read_only,omitempty"`
 	ArchiveOnly                bool   `json:"archive_only,omitempty"`
+	HostPathsDetached          bool   `json:"host_paths_detached,omitempty"`
 	InsightGenerationAvailable bool   `json:"insight_generation_available"`
 	SessionStatsAvailable      bool   `json:"session_stats_available"`
-	APIVersion                 int    `json:"api_version"`
-	DataVersion                int    `json:"data_version"`
+	FrictionAvailable          bool   `json:"friction_available"`
+	FrictionCanEnable          bool   `json:"friction_can_enable,omitempty"`
+	// FrictionReadable reports that this store serves the Friction Log
+	// read routes; mirrors without friction tables omit it.
+	FrictionReadable bool `json:"friction_readable,omitempty"`
+	// FrictionBuildAllowed reports that this request may start a build:
+	// the server has a friction runner and accepts runs from this caller.
+	FrictionBuildAllowed bool `json:"friction_build_allowed"`
+	// FrictionAutoFile reports that this hub files Friction Log patterns to
+	// Kata automatically.
+	FrictionAutoFile bool `json:"friction_auto_file,omitempty"`
+	KataAvailable    bool `json:"kata_available"`
+	APIVersion       int  `json:"api_version"`
+	DataVersion      int  `json:"data_version"`
 }
 
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 12
+	APIVersion = 60
+	// SyncPendingAPIVersion reports catch-up in sync status.
+	SyncPendingAPIVersion = 15
+	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
+	UsageWaitAPIVersion = 26
+	// ArchiveWatchPushAPIVersion accepts archive-notification pushes without
+	// another source scan.
+	ArchiveWatchPushAPIVersion = 27
+	// KataAPIVersion is the first daemon API that serves /api/v1/kata/status.
+	KataAPIVersion = 14
+	// FrictionAPIVersion is the first daemon API that serves
+	// /api/v1/friction digests, findings, patterns and runs.
+	FrictionAPIVersion = 13
 	// ScopedWatchPushAPIVersion is the first daemon API that accepts bounded
 	// watcher batches and their authoritative recovery scope on push requests.
 	ScopedWatchPushAPIVersion = 7
@@ -78,29 +112,37 @@ const (
 		service.SemanticSearchIntentHeader + ", " + rawSyncDeviceIDHeader +
 		", " + rawSyncUploadOffsetHeader
 	corsExposedResponseHeaders = rawSyncUploadOffsetHeader + ", " +
-		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, " + apiclient.ArchiveStaleHeader
+		rawSyncUploadLengthHeader + ", " + rawSyncUploadCompleteHeader + ", Location, Retry-After, " + apiclient.ArchiveStaleHeader + ", " + apiclient.NotCollectingHeader
 )
 
 // Server is the HTTP server that serves the SPA and REST API.
 type Server struct {
-	modelGroups          service.ModelGroups
-	mu                   gosync.RWMutex
-	cfg                  config.Config
-	activeDisabledAgents []parser.AgentType
+	instanceID              uuid.UUID
+	modelGroups             service.ModelGroups
+	mu                      gosync.RWMutex
+	cfg                     config.Config
+	activeDisabledAgents    []parser.AgentType
+	activeArchiveContent    config.ArchiveContent
+	activeCwdPrefixes       []string
+	activeBlockedCategories []string
 	// ingestionReloader applies saved provider settings to the running
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
+	scanFolderCheck   func(context.Context, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
+	// pushTurn lets one archive push run at a time.
+	pushTurn              pushTurn
 	db                    db.Store
 	activityReports       *activityReportCache
 	assetCache            *assetCache
-	activityReportFlights *activityReportBuildGroup
+	activityReportFlights *kept.Flights[activity.CandidateArtifacts]
 	engine                *sync.Engine
 	onDemandEngine        *sync.Engine
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
+	syncInterval          *sync.IntervalOverride
 	mux                   *http.ServeMux
 	api                   huma.API
 	httpSrv               *http.Server
@@ -139,8 +181,13 @@ type Server struct {
 	// (e.g. "/agentsview"). When set, all routes are served
 	// under this prefix and a <base href> tag is injected
 	// into the SPA's index.html.
-	basePath string
-	idle     *IdleTracker
+	basePath                       string
+	idle                           *IdleTracker
+	persistDaemon                  func() error
+	projectIdentityBackfillFailure func() string
+	restartDaemon                  func(context.Context, config.Config) error
+
+	ingestionFreshness IngestionFreshness
 
 	// sessionMutationNotify, when set, is called after a route changes a
 	// session's lifecycle (trash, restore, permanent delete), so consumers
@@ -160,22 +207,14 @@ type Server struct {
 	// default; enabled by the hidden serve --pprof flag.
 	pprofEnabled bool
 
-	// embeddingsManager, when set, backs the /api/v1/embeddings/...
-	// build lifecycle routes. Nil (the default) leaves those routes
-	// unregistered, e.g. when semantic search is not configured.
-	embeddingsManager EmbeddingsManager
-	embeddingsStores  map[string]EmbeddingsManager
+	// embeddingsRuntime coordinates live setup and access to embedding managers.
+	embeddingsRuntime EmbeddingsRuntime
 
 	// embeddingsUnavailableReason, when non-empty, replaces the generic
 	// "embeddings manager not available" 501 message on the embeddings
 	// routes with a cause-specific one (e.g. vector serving disabled at
 	// startup because vectors.write.lock was held).
 	embeddingsUnavailableReason string
-
-	// embeddingsIncludeAutomatedDefault is the daemon's configured
-	// [vector].include_automated scope, applied to HTTP build requests
-	// that leave include_automated unset.
-	embeddingsIncludeAutomatedDefault bool
 
 	// vectorPushSource, when set, supplies the local vectors.db active
 	// generation to the daemon's pg push handler. Nil leaves the vector
@@ -185,11 +224,12 @@ type Server struct {
 	// replicas and mirror are the push backends registered by the
 	// composition root; each gets a daemon push route.
 	replicas []storage.Replica
-	mirror   storage.Mirror
 
 	// localSyncRunner, when set, backs the foreground local-sync HTTP handler
 	// with the worker-backed pass instead of running SyncThenRun in process.
-	localSyncRunner LocalSyncRunner
+	localSyncRunner        LocalSyncRunner
+	archiveSources         *archivesource.Manager
+	onDemandArchiveSources *archivesource.Manager
 
 	// localResyncRunner, when set, backs the foreground full-resync HTTP handler
 	// with the worker-backed build-and-swap instead of an in-process resync.
@@ -208,14 +248,24 @@ type Server struct {
 	telemetryCapture http.Handler
 
 	artifactExchangeRunner ArtifactExchangeRunner
+	sessionPushMu          gosync.Mutex
 	rawSyncTenant          string
-	rawSyncDeviceAuth      RawSyncDeviceAuth
-	rawSyncCustody         RawSyncCustody
-	rawSyncStatus          RawSyncStatusReader
-	codexCloudStatus       *codexcloud.StatusBoard
-	rawSyncSchemaOnly      bool
-	rawSyncUploads         RawSyncUploads
-	rawSyncJobHealth       RawSyncJobHealth
+	frictionRunner         *review.Runner
+	// The friction job runs its automatic filing passes sequentially.
+	frictionEvaluatedOccurrences map[string]time.Time
+	// kata is the optional Kata spoke connection; never nil after New.
+	kata              *kata.Conn
+	frictionExclusive func(func() error) error
+	// constructed is set when New returns; see WithFriction.
+	constructed       bool
+	rawSyncDeviceAuth RawSyncDeviceAuth
+	rawSyncCustody    RawSyncCustody
+	rawSyncStatus     RawSyncStatusReader
+	rawCaptureStatus  *rawwatch.StatusBoard
+	codexCloudStatus  *codexcloud.StatusBoard
+	rawSyncSchemaOnly bool
+	rawSyncUploads    RawSyncUploads
+	rawSyncJobHealth  RawSyncJobHealth
 
 	ensurePricing func(context.Context, *db.DB) error
 }
@@ -258,21 +308,28 @@ func New(
 	// still need the local handle. Non-SQLite stores use the generic read-only
 	// backend.
 	modelGroups := service.NewModelGroups(cfg.ModelAliases)
+	backendOptions := []service.DirectBackendOption{
+		service.WithModelGroups(modelGroups), service.WithConfiguredDocbank(cfg),
+	}
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		sessions = service.NewDirectBackend(local, engine, service.WithModelGroups(modelGroups))
+		sessions = service.NewDirectBackend(local, engine, backendOptions...)
 	} else {
-		sessions = service.NewReadOnlyBackend(database, service.WithModelGroups(modelGroups))
+		sessions = service.NewReadOnlyBackend(database, backendOptions...)
 	}
 
 	s := &Server{
+		instanceID:                uuid.New(),
 		cfg:                       cfg,
 		modelGroups:               modelGroups,
 		activeDisabledAgents:      append([]parser.AgentType(nil), cfg.DisabledAgents...),
+		activeArchiveContent:      cfg.ArchiveContent,
+		activeCwdPrefixes:         append([]string{}, cfg.SyncIncludeCwdPrefixes...),
+		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
-		activityReportFlights:     newActivityReportBuildGroup(),
+		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},
 		engine:                    engine,
 		sessions:                  sessions,
 		mux:                       http.NewServeMux(),
@@ -288,6 +345,22 @@ func New(
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.kata == nil {
+		// Only a local SQLite archive with no PG push target is its own hub.
+		// pg serve passes its own hub Conn; read-only replicas are not hubs.
+		_, local := database.(*db.DB)
+		hub := local && filing.EligibleHost(false, cfg.HasPGPushTarget())
+		s.kata = kata.NewConn(kata.ConfigFrom(cfg.Kata, hub))
+	}
+	eligibility := "disabled"
+	if kataCfg := s.kata.Config(); kataCfg.Enabled {
+		if kataCfg.Hub {
+			eligibility = "hub"
+		} else {
+			eligibility = "not_hub"
+		}
+	}
+	log.Printf("kata: hub eligibility %s", eligibility)
 	if s.version.APIVersion == 0 {
 		s.version.APIVersion = APIVersion
 	}
@@ -296,6 +369,8 @@ func New(
 	}
 	s.assetCache = newAssetCache()
 	s.routes()
+	s.constructed = true
+	s.installAutoFile()
 	return s
 }
 
@@ -336,11 +411,20 @@ func (s *Server) insightDefaultAgent() string {
 // selection as the running daemon applies it. Without an IngestionReloader,
 // settings updates are persisted and reflected by GET immediately, but the
 // running local engine, watchers, and polling keep the startup provider set.
+// Privacy settings remain at their startup values until restart.
 // Remote import and export ignore DisabledAgents.
 func (s *Server) ingestionConfig() config.Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.ingestionConfigLocked()
+}
+
+// ingestionConfigLocked returns the running settings while s.mu is held.
+func (s *Server) ingestionConfigLocked() config.Config {
 	cfg := s.cfg
+	cfg.ArchiveContent = s.activeArchiveContent
+	cfg.SyncIncludeCwdPrefixes = append([]string(nil), s.activeCwdPrefixes...)
+	cfg.ResultContentBlockedCategories = append([]string(nil), s.activeBlockedCategories...)
 	cfg.DisabledAgents = append(
 		[]parser.AgentType(nil), s.activeDisabledAgents...,
 	)
@@ -350,10 +434,8 @@ func (s *Server) ingestionConfig() config.Config {
 // Option configures a Server.
 type Option func(*Server)
 
-// IngestionReloader reloads the saved session provider settings and applies
-// them to the running daemon's sync engine, watchers, and polling. It returns
-// the reloaded configuration once accepted; applying it to the engine may
-// finish in the background.
+// IngestionReloader loads saved session settings and applies them to the
+// daemon's sync engine, watchers, and polling in the background.
 type IngestionReloader func(ctx context.Context) (config.Config, error)
 
 // WithIngestionReloader applies provider settings changes without a daemon
@@ -514,6 +596,23 @@ func WithBroadcaster(b *Broadcaster) Option {
 	return func(s *Server) { s.broadcaster = b }
 }
 
+// WithSyncIntervalOverride lets connected change-stream subscribers and open
+// web UIs shorten the minimum interval between watcher-triggered syncs that
+// share override.
+func WithSyncIntervalOverride(override *sync.IntervalOverride) Option {
+	return func(s *Server) { s.syncInterval = override }
+}
+
+// holdSyncInterval keeps watcher-triggered syncs at most d apart until the
+// returned release runs; sync.LiveInterval asks for each watcher's live
+// interval. A server without a shared override holds nothing.
+func (s *Server) holdSyncInterval(d time.Duration) (release func()) {
+	if s.syncInterval == nil {
+		return func() {}
+	}
+	return s.syncInterval.Hold(d)
+}
+
 // WithUpdateChecker overrides the update check function,
 // allowing tests to substitute a deterministic stub.
 func WithUpdateChecker(f UpdateCheckFunc) Option {
@@ -555,6 +654,29 @@ func WithGenerateStreamFunc(f insight.GenerateStreamFunc) Option {
 	}
 }
 
+// WithFriction attaches the Friction Log review runner. A nil runner leaves
+// the feature unavailable. exclusive serializes on-demand runs with the
+// scheduled catch-up job; nil runs them directly.
+func WithFriction(runner *review.Runner, exclusive func(func() error) error) Option {
+	return func(s *Server) {
+		s.frictionRunner = runner
+		s.frictionExclusive = exclusive
+		// Within New the job may already be running, so New installs
+		// automatic filing once the Kata connection exists.
+		if s.constructed {
+			s.installAutoFile()
+		}
+	}
+}
+
+// installAutoFile gives the friction job its automatic filing pass. Every
+// field the pass reads must be set first.
+func (s *Server) installAutoFile() {
+	if s.frictionRunner != nil {
+		s.frictionRunner.SetAfterCatchUp(s.autoFileFriction)
+	}
+}
+
 // WithInsightLogDrainTimeouts overrides SSE insight log stream drain timeouts.
 // Zero or negative values keep the production defaults.
 func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
@@ -566,6 +688,26 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 			s.insightLogStopWaitTimeout = stopWait
 		}
 	}
+}
+
+// IngestionFreshness tracks the local archive catch-up obligation.
+type IngestionFreshness interface {
+	EnsureFresh(context.Context) bool
+	RefreshSessionDuringStartupCatchup(context.Context, string)
+	Pending() bool
+	// FlushChanges syncs what the file watchers collected. It reports false
+	// when only a full discovery pass can bring the archive up to date.
+	FlushChanges(context.Context) (bool, error)
+}
+
+// WithIngestionFreshness waits for local ingestion before archive operations.
+func WithIngestionFreshness(f IngestionFreshness) Option {
+	return func(s *Server) { s.ingestionFreshness = f }
+}
+
+// WithProjectIdentityBackfillFailure reports worker failures independently of the archive.
+func WithProjectIdentityBackfillFailure(f func() string) Option {
+	return func(s *Server) { s.projectIdentityBackfillFailure = f }
 }
 
 func WithIdleTracker(t *IdleTracker) Option {
@@ -643,6 +785,12 @@ func WithLocalSyncRunner(r LocalSyncRunner) Option {
 	return func(s *Server) { s.localSyncRunner = r }
 }
 
+// WithArchiveSources shares the daemon's attached-archive manager with manual
+// sync requests that include local sources.
+func WithArchiveSources(manager *archivesource.Manager) Option {
+	return func(s *Server) { s.archiveSources = manager }
+}
+
 // LocalResyncRunner runs the daemon's foreground full resync, streaming progress
 // to the optional callback and returning the resulting stats. When injected, the
 // resync HTTP handler routes through it (the worker-backed build-and-swap)
@@ -693,7 +841,7 @@ func (s *Server) humaConfig() huma.Config {
 		"application/json": jsonFormat,
 		"json":             jsonFormat,
 	}
-	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is pending; GET /api/v1/sync/status reports its state."
+	cfg.Info.Description = "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. Responses carry X-Agentsview-Not-Collecting: true when local collection is off. GET /api/v1/sync/status reports its state."
 	cfg.OpenAPIPath = "/api/openapi"
 	cfg.DocsPath = ""
 	cfg.SchemasPath = ""
@@ -908,26 +1056,73 @@ func (s *Server) Handler() http.Handler {
 				ServeHTTP(w, r)
 		})
 	}
-	h = s.idle.Wrap(h)
+	h = s.idle.Wrap(h, s.basePath)
 	return h
 }
 
 // Archive probes report readiness rather than archive results.
 func archiveFreshnessProbe(path string) bool {
 	switch path {
-	case "/api/ping", "/api/v1/version", "/api/v1/sync/status":
+	case "/api/ping", "/api/v1/version", "/api/v1/sync/status", "/api/v1/daemon/raw-sync":
 		return true
 	}
 	return false
 }
 
+// archiveFreshnessExempt reports requests that do not read the archive and so
+// must not make it catch up first. Remote sync serves session files from disk
+// to another machine; syncing them into this archive first helps nobody.
+func archiveFreshnessExempt(r *http.Request) bool {
+	path := r.URL.Path
+	if strings.HasPrefix(path, "/api/v1/remote-sync/") {
+		return true
+	}
+	return r.Method == http.MethodPost &&
+		(path == "/api/v1/daemon/restart" || path == "/api/v1/resync" ||
+			(path == "/api/v1/sync" && archiveWriteRequest(r)))
+}
+
+func archiveSessionRead(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/commits/sessions" {
+		return true
+	}
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+}
+
+// CollectionOff reports whether a writable local archive has no collector.
+func CollectionOff(noSync, readOnly bool) bool {
+	return noSync && !readOnly
+}
+
+func (s *Server) collectionOff() bool {
+	return s.db != nil && CollectionOff(s.cfg.NoSync, s.db.ReadOnly())
+}
+
 func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A session push reads no local sources and returns no archive rows;
+		// its handler reports pending rebuilds in its own error contract.
+		if r.URL.Path == sessionPushPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			if !archiveFreshnessProbe(r.URL.Path) && s.archiveStale() {
+			probe := archiveFreshnessProbe(r.URL.Path)
+			if archiveSessionRead(r) && s.collectionOff() {
+				w.Header().Set(apiclient.NotCollectingHeader, "true")
+			}
+			pending := false
+			scopedPending := false
+			if !probe {
+				scopedPending = s.scopedUpgradePending(r.Context())
+			}
+			if !probe && (!scopedPending || s.archiveStale() || !s.archiveWritesPaused()) && s.ingestionFreshness != nil && !archiveFreshnessExempt(r) {
+				pending = !s.ingestionFreshness.EnsureFresh(r.Context())
+			}
+			if !probe && (s.archiveStale() || pending || scopedPending) {
 				w.Header().Set(apiclient.ArchiveStaleHeader, "true")
 				// Session sync returns its stale-archive conflict through the route.
-				if archiveWriteRequest(r) && r.URL.Path != "/api/v1/sessions/sync" {
+				if archiveWriteRequest(r) && (s.archiveStale() && r.URL.Path != "/api/v1/sessions/sync" || scopedPending && !s.archiveStale()) {
 					if local, ok := s.db.(*db.DB); ok && local.WriterClosed() {
 						response := writerClosedResponse(w.Header().Add, true)
 						writeError(w, response.Status, response.Message)
@@ -957,7 +1152,7 @@ func archiveWriteRequest(r *http.Request) bool {
 		return !startupOnly
 	case "/api/v1/recall/import":
 		return r.URL.Query().Get("dry_run") != "true"
-	case "/api/v1/settings", "/api/v1/recall/query", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
+	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/commits/sessions", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
 		return false
 	}
 	for _, prefix := range []string{"/api/v1/config/", "/api/v1/telemetry/", "/api/v1/remote-sync/", "/api/v1/embeddings/", "/api/v1/raw-sync/uploads", "/api/v1/import/claude-ai/sync/results/"} {
@@ -992,6 +1187,13 @@ func cspMiddleware(
 		next.ServeHTTP(w, r)
 	})
 }
+
+// holdFirstPaintScriptHash allows the one inline script in the SPA's
+// index.html: frontend/src/hold-first-paint.js, which the Vite build inlines
+// verbatim so the page stays hidden until its stylesheets and fonts load.
+// The fallback page for backend-only builds inlines the same bytes. It is the
+// base64 SHA-256 of that file's bytes.
+const holdFirstPaintScriptHash = "'sha256-Eym3PxQdYuGzQsfi2PA2bxFhXVJD9GuQ/Ig3m6m3of8='"
 
 // buildCSPPolicy constructs the Content-Security-Policy string.
 //
@@ -1033,7 +1235,7 @@ func buildCSPPolicy(
 
 	return fmt.Sprintf(
 		"default-src %[1]s; "+
-			"script-src %[1]s; "+
+			"script-src %[1]s %[3]s; "+
 			"connect-src 'self' http: https: ws: wss:; "+
 			"img-src %[1]s data: blob:; "+
 			"style-src %[1]s 'unsafe-inline' https://fonts.googleapis.com; "+
@@ -1041,7 +1243,7 @@ func buildCSPPolicy(
 			"object-src 'none'; "+
 			"base-uri %[2]s; "+
 			"frame-ancestors 'none'",
-		resourceSrc, baseURI,
+		resourceSrc, baseURI, holdFirstPaintScriptHash,
 	)
 }
 
@@ -1365,7 +1567,7 @@ func localInterfaceIPs() map[string]bool {
 
 // ListenAndServe starts the HTTP server.
 func (s *Server) ListenAndServe() error {
-	addr := fmt.Sprintf("%s:%d", s.cfg.Host, s.cfg.Port)
+	addr := net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port))
 	listenCtx := context.Background()
 	if s.baseCtx != nil {
 		listenCtx = s.baseCtx
@@ -1431,10 +1633,9 @@ func (s *Server) Serve(ln net.Listener) error {
 	return srv.Serve(ln)
 }
 
-// Shutdown gracefully shuts down the HTTP server, then closes the
-// server-owned on-demand sync engine (if one was lazily created) so
-// its pending debounced signal recomputes flush while the DB is
-// still open. Injected engines are closed by their owner.
+// Shutdown gracefully shuts down the HTTP server, stops its on-demand archive
+// drain, then closes its on-demand engine so pending signal recomputes flush
+// while the DB is still open. Injected managers and engines keep their owner.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.RLock()
 	srv := s.httpSrv
@@ -1449,60 +1650,114 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if srv != nil {
 		shutdownCount++
-		go func() { shutdownErrors <- srv.Shutdown(ctx) }()
+		go func() {
+			err := srv.Shutdown(ctx)
+			if err != nil {
+				err = errors.Join(err, srv.Close())
+			}
+			shutdownErrors <- err
+		}()
 	}
 	for range shutdownCount {
 		err = errors.Join(err, <-shutdownErrors)
 	}
+	s.chrome.shutdown()
 	s.mu.Lock()
 	engine := s.onDemandEngine
 	s.onDemandEngine = nil
+	attachments := s.onDemandArchiveSources
+	s.onDemandArchiveSources = nil
 	s.mu.Unlock()
+	if attachments != nil {
+		attachments.Close()
+	}
 	if engine != nil {
 		engine.Close()
 	}
 	return err
 }
 
-// FindAvailablePort finds an available port starting from the given port,
-// binding to the specified host. It returns an error instead of reusing an
-// occupied port when the candidate range is exhausted.
-func FindAvailablePort(ctx context.Context, host string, start int) (int, error) {
-	return findAvailablePort(ctx, host, start, selectEphemeralPort)
+// ListenAvailablePort binds host at the first available port from start and
+// returns the listener. Serving on that listener keeps the port the search
+// found; probing a port, releasing it, and binding it again later lets another
+// process take it in between. A start of 0 asks the system for an ephemeral
+// port. The search returns an error instead of an occupied port when the
+// candidate range is exhausted.
+func ListenAvailablePort(ctx context.Context, host string, start int) (net.Listener, error) {
+	return listenAvailablePort(ctx, host, start, selectEphemeralPort, listenProbesFree, listenTCP)
 }
 
-func findAvailablePort(ctx context.Context,
+// FindAvailablePort reports the port ListenAvailablePort would bind without
+// keeping it. Another process can take the port once this returns, so use it
+// only to check that a port is free; a server should serve the listener from
+// ListenAvailablePort.
+func FindAvailablePort(ctx context.Context, host string, start int) (int, error) {
+	ln, err := ListenAvailablePort(ctx, host, start)
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		return 0, fmt.Errorf("release port %d on %s: %w", port, host, err)
+	}
+	return port, nil
+}
+
+func listenTCP(ctx context.Context, host string, port int) (net.Listener, error) {
+	return (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+func listenAvailablePort(ctx context.Context,
 	host string,
 	start int,
 	selectEphemeral func(context.Context, string) (int, error),
-) (int, error) {
-	if start == 0 {
-		if !isWildcardListenHost(host) {
-			return selectEphemeral(ctx, host)
+	portFree func(context.Context, []listenProbe, int) bool,
+	listen func(context.Context, string, int) (net.Listener, error),
+) (net.Listener, error) {
+	if start == 0 && !isWildcardListenHost(host) {
+		ln, err := listen(ctx, host, 0)
+		if err != nil {
+			return nil, fmt.Errorf("select ephemeral port on %s: %w", host, err)
 		}
-		probes := listenProbes(ctx, host)
+		return ln, nil
+	}
+
+	probes := listenProbes(ctx, host)
+	// claim binds a port the probes found free. The bind can still fail when
+	// another listener takes the port after the probe; the search then moves
+	// on as it does for any occupied port.
+	claim := func(port int) net.Listener {
+		if !portFree(ctx, probes, port) {
+			return nil
+		}
+		ln, err := listen(ctx, host, port)
+		if err != nil {
+			return nil
+		}
+		return ln
+	}
+	if start == 0 {
 		for range 100 {
 			port, err := selectEphemeral(ctx, host)
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
-			if listenProbesFree(ctx, probes, port) {
-				return port, nil
+			if ln := claim(port); ln != nil {
+				return ln, nil
 			}
 		}
-		return 0, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"no available ephemeral port on %s after 100 attempts", host,
 		)
 	}
 
-	probes := listenProbes(ctx, host)
 	last := min(start+99, 65535)
 	for port := start; port <= last; port++ {
-		if listenProbesFree(ctx, probes, port) {
-			return port, nil
+		if ln := claim(port); ln != nil {
+			return ln, nil
 		}
 	}
-	return 0, fmt.Errorf(
+	return nil, fmt.Errorf(
 		"no available port on %s in range %d-%d", host, start, last,
 	)
 }
@@ -1738,3 +1993,13 @@ func logMiddleware(next http.Handler) http.Handler {
 
 // WithRawSyncTenant binds every raw credential/token identity before route work.
 func WithRawSyncTenant(tenant string) Option { return func(s *Server) { s.rawSyncTenant = tenant } }
+
+// WithDaemonPersistence installs the writable local daemon's lifetime publisher.
+func WithDaemonPersistence(publish func() error) Option {
+	return func(s *Server) { s.persistDaemon = publish }
+}
+
+// WithDaemonRestart installs the background daemon's restart launcher.
+func WithDaemonRestart(restart func(context.Context, config.Config) error) Option {
+	return func(s *Server) { s.restartDaemon = restart }
+}

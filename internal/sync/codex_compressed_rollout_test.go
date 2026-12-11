@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -188,6 +189,7 @@ func TestCodexCompressedRolloutStoresSameMessagesAsPlain(t *testing.T) {
 // plain one is the session's source; after Codex removes it, the session
 // keeps its id and messages and its path moves to the compressed file.
 func TestCodexPlainRolloutWinsUntilCompressed(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	content := compressedRolloutContent(one, two)
@@ -210,6 +212,7 @@ func TestCodexPlainRolloutWinsUntilCompressed(t *testing.T) {
 }
 
 func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "new answer")
 	root := t.TempDir()
@@ -234,6 +237,7 @@ func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
 // synced while plain and then compressed by Codex keeps its archived rows,
 // follows the path change, and is not parsed again while it stays unchanged.
 func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
@@ -278,11 +282,13 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 	e.SyncAll(t.Context(), nil)
 	require.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
 
-	writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two, three, four))
+	logs := captureCompressedRolloutLog(t)
+	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two, three, four))
 	require.NoError(t, os.Remove(plain))
 	e.SyncAll(t.Context(), nil)
 	assert.Equal(t, []string{"one", "two", "three", "four"},
 		compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Contains(t, logs.String(), "full parse codex "+compressed+": compressed transcript")
 }
 
 // TestCodexTruncatedCompressedRolloutKeepsArchive: a compressed file that
@@ -315,7 +321,7 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 				"the path moves only when the compressed file was read")
 			mentions := 0
 			for line := range strings.SplitSeq(logs.String(), "\n") {
-				if strings.Contains(line, codexCompressedName) {
+				if strings.Contains(line, codexCompressedName) && strings.Contains(line, "sync error:") {
 					mentions++
 				}
 			}
@@ -325,6 +331,7 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 }
 
 func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := compressedRolloutContent(codexUserEntryJSON("2026-09-01T10:00:01Z", "one"))
 	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, content)
@@ -350,6 +357,7 @@ func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
 }
 
 func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		plainFlat      bool
@@ -361,6 +369,7 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 		{name: "dated compressed before flat plain", plainFlat: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			base := t.TempDir()
 			compressedRoot := filepath.Join(base, "a-compressed")
 			plainRoot := filepath.Join(base, "z-plain")
@@ -411,6 +420,43 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodexReconciliationPrefersPlainOnEqualRecency(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	base := t.TempDir()
+	compressedRoot := filepath.Join(base, "a-root")
+	plainRoot := filepath.Join(base, "z-root")
+	compressed := filepath.Join(compressedRoot, "a-compressed", ".codex-run-v1-abc", "sessions", "2026", "09", "01", codexCompressedName)
+	plain := filepath.Join(plainRoot, "z-plain", ".codex-run-v1-abc", "sessions", "2026", "09", "01", compressedRolloutPlain)
+	changedAt := time.Unix(1_800_000_000, 0)
+	stale := compressedRolloutContent(testjsonl.CodexMsgJSON("user", "stale", "2026-09-01T10:00:01Z"))
+	current := compressedRolloutContent(testjsonl.CodexMsgJSON("user", "current", "2026-09-01T10:00:01Z"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(compressed), 0o755))
+	require.NoError(t, os.WriteFile(compressed, zstdCompressString(t, stale), 0o600))
+	require.NoError(t, os.Chtimes(compressed, changedAt, changedAt))
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine: "local", DisableFilesystemProjectDiscovery: true,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {compressedRoot, plainRoot}},
+	})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{compressed}))
+	require.NoError(t, os.MkdirAll(filepath.Dir(plain), 0o755))
+	require.NoError(t, os.WriteFile(plain, []byte(current), 0o600))
+	require.NoError(t, os.Chtimes(plain, changedAt, changedAt))
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), nil, true))
+
+	session, err := database.GetSessionFull(t.Context(), compressedRolloutSession)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.FilePath)
+	assert.Equal(t, plain, *session.FilePath)
+	messages, err := database.GetMessages(t.Context(), compressedRolloutSession, 0, 100, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "current", messages[0].Content)
 }
 
 func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {

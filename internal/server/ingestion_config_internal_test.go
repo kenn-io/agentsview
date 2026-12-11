@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -11,9 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
@@ -60,31 +65,214 @@ func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
 	wg.Wait()
 }
 
-func TestProviderSettingsReconfigureOnDemandEngine(t *testing.T) {
-	root := t.TempDir()
-	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{
-		AgentDirs:      map[parser.AgentType][]string{parser.AgentGemini: {root}},
-		DisabledAgents: []parser.AgentType{parser.AgentGemini},
-	})
-	t.Cleanup(engine.Close)
-	require.Empty(t, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-
-	s := &Server{
-		onDemandEngine: engine,
-		ingestionReloader: func(context.Context) (config.Config, error) {
-			return config.Config{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}},
-			}, nil
-		},
+func TestSettingsReportsSessionSources(t *testing.T) {
+	source := config.SessionSource{Agent: parser.AgentGemini, Dir: "/sessions/other", Machine: "host-a"}
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{SessionSources: []config.SessionSource{source}}}
+	response, err := s.humaGetSettings(t.Context(), &emptyInput{})
+	require.NoError(t, err)
+	data, err := json.Marshal(response.Body)
+	require.NoError(t, err)
+	var decoded settingsResponse
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	for _, provider := range decoded.SessionProviders {
+		if provider.ID == parser.AgentGemini {
+			assert.Equal(t, []config.SessionSource{source}, provider.SessionSources)
+			return
+		}
 	}
-	require.NoError(t, s.applyIngestionSettings(t.Context(),
-		map[string]any{"disabled_agents": []parser.AgentType{}}))
+	require.FailNow(t, "Gemini provider missing")
+}
 
-	assert.Eventually(t, func() bool {
-		return slices.Equal(
-			engine.ReconciliationRootsForAgent(string(parser.AgentGemini)),
-			[]string{root},
-		)
-	}, 5*time.Second, 10*time.Millisecond,
-		"manual syncs use the saved provider selection")
+func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, scanFolderCheck: func(context.Context, string) error {
+		close(entered)
+		<-unblock
+		return nil
+	}}
+	dirs := map[string][]string{"gemini": {t.TempDir()}}
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() { release(); <-finished })
+	go func() {
+		defer close(finished)
+		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{ScanDirs: &dirs}})
+		done <- err
+	}()
+	<-entered
+	read := make(chan error, 1)
+	go func() { _, err := s.humaGetSettings(t.Context(), &emptyInput{}); read <- err }()
+	select {
+	case err := <-read:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "settings read blocked on folder validation")
+	}
+	release()
+	require.NoError(t, <-done)
+}
+
+func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
+	t.Run("overlapping saves apply latest folders", func(t *testing.T) {
+		first, latest := t.TempDir(), t.TempDir()
+		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+		t.Cleanup(engine.Close)
+		var saved atomic.Pointer[config.Config]
+		saved.Store(&config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {first}}})
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) { return *saved.Load(), nil }}
+		s.onDemandReconfigureMu.Lock()
+		release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+		t.Cleanup(release)
+		require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}}))
+		saved.Store(&config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {latest}}})
+		require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}}))
+		release()
+		require.Eventually(t, func() bool {
+			return slices.Equal([]string{latest}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, s.Shutdown(t.Context()))
+		assert.Equal(t, []string{latest}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	})
+	t.Run("engine created mid-reload is reconfigured", func(t *testing.T) {
+		oldRoot, newRoot := t.TempDir(), t.TempDir()
+		database := dbtest.OpenTestDB(t)
+		reloaded, proceed := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(proceed) })
+		t.Cleanup(release)
+		s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context) (config.Config, error) {
+			close(reloaded)
+			<-proceed
+			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
+		}}
+		result := make(chan error, 1)
+		go func() {
+			result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+		}()
+		<-reloaded
+		engine := s.syncEngineForLocal(t.Context(), database)
+		t.Cleanup(engine.Close)
+		assert.Equal(t, []string{oldRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		release()
+		require.NoError(t, <-result)
+		require.Eventually(t, func() bool {
+			return slices.Equal([]string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, s.Shutdown(t.Context()))
+	})
+	t.Run("save returns while sync holds engine", func(t *testing.T) {
+		root := t.TempDir()
+		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+		t.Cleanup(engine.Close)
+		entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(func() { releaseOnce(); <-finished })
+		go func() {
+			defer close(finished)
+			_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
+		}()
+		<-entered
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
+			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
+		}}
+		result := make(chan error, 1)
+		go func() {
+			result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+		}()
+		require.NoError(t, <-result)
+		assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
+		releaseOnce()
+		require.Eventually(t, func() bool {
+			return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, s.Shutdown(t.Context()))
+	})
+}
+
+func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
+	dataDir, root := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: dataDir}, ingestionReloader: func(context.Context) (config.Config, error) {
+		cfg, err := config.LoadReadOnlyAt(dataDir)
+		cancel()
+		return cfg, err
+	}}
+	dirs := map[string][]string{"gemini": {root}}
+	response, err := s.humaUpdateSettings(ctx, &settingsInput{Body: settingsUpdateRequest{ScanDirs: &dirs}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{root}, response.Body.AgentDirs["gemini"])
+	saved, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{root}, saved.SavedAgentDirs(parser.AgentGemini))
+}
+
+func TestIngestionConfigKeepsPrivacySettingsUntilRestart(t *testing.T) {
+	dataDir, root, startupFolder, savedFolder, excluded := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	startup := config.Config{
+		DataDir:                        dataDir,
+		AgentDirs:                      map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		ArchiveContent:                 config.ArchiveContentTranscripts,
+		SyncIncludeCwdPrefixes:         []string{startupFolder},
+		ResultContentBlockedCategories: []string{"Read"},
+	}
+	database := dbtest.OpenTestDB(t)
+	s := New(startup, database, nil, WithIngestionReloader(func(context.Context) (config.Config, error) {
+		loaded, err := config.LoadReadOnlyAt(dataDir)
+		loaded.AgentDirs = startup.AgentDirs
+		return loaded, err
+	}))
+	content := "usage"
+	folders := []string{savedFolder}
+	categories := []string{"Bash"}
+	disabled := []string{"gemini"}
+	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{
+		ArchiveContent: &content, SyncIncludeCwdPrefixes: &folders,
+		ResultContentBlockedCategories: &categories, DisabledAgents: &disabled,
+	}})
+	require.NoError(t, err)
+	got := s.ingestionConfig()
+	assert.Equal(t, startup.ArchiveContent, got.ArchiveContent)
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, got.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, got.ResultContentBlockedCategories)
+	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, got.DisabledAgents)
+	got.SyncIncludeCwdPrefixes[0] = savedFolder
+	got.ResultContentBlockedCategories[0] = "Bash"
+	again := s.ingestionConfig()
+	assert.Equal(t, startup.SyncIncludeCwdPrefixes, again.SyncIncludeCwdPrefixes)
+	assert.Equal(t, startup.ResultContentBlockedCategories, again.ResultContentBlockedCategories)
+
+	for _, session := range []struct{ id, cwd string }{
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e1", savedFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e2", startupFolder},
+		{"019eb791-cf7d-75c1-8439-9ed74c1229e3", excluded},
+	} {
+		path := filepath.Join(root, "2026", "08", "31", "rollout-2026-08-31T10-00-00-"+session.id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(session.id, session.cwd, "codex_cli_rs", "2026-08-31T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "example prompt", "2026-08-31T10:00:01Z"),
+		)), 0o600))
+	}
+	engine := s.syncEngineForLocal(t.Context(), database)
+	t.Cleanup(func() { assert.NoError(t, s.Shutdown(context.WithoutCancel(t.Context()))) })
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, startupFolder, page.Sessions[0].Cwd)
+
+	loaded, err := config.LoadReadOnlyAt(dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{savedFolder}, loaded.SyncIncludeCwdPrefixes)
+	require.NoError(t, s.Shutdown(t.Context()))
+	loaded.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	restarted := New(loaded, database, nil)
+	t.Cleanup(func() { assert.NoError(t, restarted.Shutdown(context.WithoutCancel(t.Context()))) })
+	engine = restarted.syncEngineForLocal(t.Context(), database)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	page, err = database.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	assert.ElementsMatch(t, []string{savedFolder, startupFolder}, []string{page.Sessions[0].Cwd, page.Sessions[1].Cwd})
 }

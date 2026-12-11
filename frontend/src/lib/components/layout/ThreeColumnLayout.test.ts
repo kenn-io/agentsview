@@ -189,7 +189,10 @@ describe("ThreeColumnLayout", () => {
       api_version: 1,
       data_version: 1,
       session_stats_available: false,
+      friction_available: false,
+      friction_build_allowed: false,
       insight_generation_available: false,
+      kata_available: false,
       version: "dev",
       commit: "unknown",
       build_date: "",
@@ -217,7 +220,10 @@ describe("ThreeColumnLayout", () => {
       api_version: 1,
       data_version: 1,
       session_stats_available: false,
+      friction_available: false,
+      friction_build_allowed: false,
       insight_generation_available: false,
+      kata_available: false,
       version: "dev",
       commit: "unknown",
       build_date: "",
@@ -264,6 +270,47 @@ describe("ThreeColumnLayout", () => {
     data!.click();
     expect(navigate).toHaveBeenCalledWith("data");
     navigate.mockRestore();
+  });
+
+  it("exposes the Friction Log in mobile nav when the server builds digests", async () => {
+    sync.serverVersion = {
+      api_version: 1,
+      data_version: 1,
+      insight_generation_available: false,
+      friction_available: true,
+      friction_build_allowed: true,
+      friction_readable: true,
+      session_stats_available: false,
+      kata_available: false,
+      version: "dev",
+      commit: "unknown",
+      build_date: "",
+      read_only: false,
+    };
+    renderLayout();
+    await tick();
+
+    const navButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".mobile-nav .mobile-nav-btn"),
+    );
+    const frictionButton = navButtons.find((btn) => btn.textContent?.trim() === m.nav_friction());
+    expect(frictionButton).not.toBeUndefined();
+
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => true);
+    frictionButton!.click();
+    expect(navigate).toHaveBeenCalledWith("friction");
+    navigate.mockRestore();
+  });
+
+  it("omits the Friction Log from mobile nav when the server does not report it", async () => {
+    sync.serverVersion = null;
+    renderLayout();
+    await tick();
+
+    const labels = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".mobile-nav .mobile-nav-btn"),
+    ).map((button) => button.textContent?.trim());
+    expect(labels).not.toContain(m.nav_friction());
   });
 
   it("renders the resize handle at the desktop layout breakpoint", async () => {
@@ -344,7 +391,7 @@ describe("ThreeColumnLayout", () => {
   });
 
   it("dragging clamps to the computed minimum/max using mocked layout width", async () => {
-    const layoutWidth = 760;
+    const layoutWidth = 800;
 
     setViewportWidth(1280);
     ui.setSidebarWidth(SIDEBAR_WIDTH_DEFAULT);
@@ -605,12 +652,12 @@ describe("ThreeColumnLayout", () => {
 
     await dragHandle(SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_DEFAULT + 400);
 
-    // 1280 minus both 4px handles leaves 992 for the sidebar clamp once the
-    // vitals minimum footprint (280 + 4) is reserved; the 480 content minimum
-    // caps the sidebar at 512 and the vitals panel yields to 280, keeping the
-    // content column at exactly 480.
-    expect(ui.sidebarWidth).toBe(512);
-    expect(getSidebar().style.width).toBe("512px");
+    // 1280 minus the 1px handle and the vitals footprint (280 + 1) leaves 998
+    // for the sidebar and content columns; the 480 content minimum caps the
+    // sidebar at 518 (998 - 480), the vitals panel yields to 280, and the
+    // content column stays at exactly 480.
+    expect(ui.sidebarWidth).toBe(518);
+    expect(getSidebar().style.width).toBe("518px");
     expect(getVitalsPanel().style.width).toBe("280px");
   });
 
@@ -624,12 +671,12 @@ describe("ThreeColumnLayout", () => {
     renderLayout(true);
     await tick();
 
-    expect(getSidebar().style.width).toBe("512px");
+    expect(getSidebar().style.width).toBe("518px");
     expect(getVitalsPanel().style.width).toBe("280px");
 
     // The separators advertise the layout-effective maxima, not the
     // storage caps the current window cannot grant.
-    expect(getHandle()!.getAttribute("aria-valuemax")).toBe("512");
+    expect(getHandle()!.getAttribute("aria-valuemax")).toBe("518");
     expect(getVitalsHandle()!.getAttribute("aria-valuemax")).toBe("280");
   });
 });

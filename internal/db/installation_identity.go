@@ -43,6 +43,13 @@ func (db *DB) ListMachineIdentityCandidates(ctx context.Context) ([]MachineIdent
 	return candidates, rows.Err()
 }
 
+// WithArchiveOwnership runs machine adoption after schema upgrades but before
+// repository project repair evaluates the sessions' machine-scoped rules.
+// It is only for writable opens of the local archive.
+func WithArchiveOwnership(adopt func(context.Context, *DB) error) OpenOption {
+	return func(opts *openOptions) { opts.adoptArchiveOwnership = adopt }
+}
+
 // EnsureInstallationIdentity adopts the archive's recorded local owner once.
 // Archives that predate recorded ownership keep their named machines in place;
 // the returned keys are left for an explicit AdoptMachineIdentity decision.
@@ -159,7 +166,7 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 		SELECT old.path_prefix FROM worktree_project_mappings old
 		JOIN worktree_project_mappings target ON target.machine = ? AND target.path_prefix = old.path_prefix
 		WHERE old.machine = ? AND (old.project != target.project OR old.layout != target.layout
-			OR old.enabled != target.enabled OR old.original_project != target.original_project)
+			OR old.pattern != target.pattern OR old.enabled != target.enabled OR old.original_project != target.original_project)
 		LIMIT 1`, identity, machine).Scan(&conflict)
 	if err == nil {
 		return fmt.Errorf("conflicting worktree rules for %q on %q and %q; reconcile these rules before adopting the machine", conflict, machine, identity)

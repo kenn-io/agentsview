@@ -1223,6 +1223,32 @@ func TestCursorStoreFingerprintTracksWAL(t *testing.T) {
 	assert.NotEqual(t, fp1.Hash, fp2.Hash)
 }
 
+func TestCursorStoreFingerprintIgnoresStoreForOversizedTranscript(t *testing.T) {
+	fx := setupCursorStoreFixture(t, true)
+	require.NoError(t, os.Truncate(fx.Transcript, CursorMaxTranscriptBytes()+1))
+
+	fp1, err := fx.Provider.Fingerprint(t.Context(), fx.Source)
+	require.NoError(t, err)
+	assert.Empty(t, fp1.Hash)
+	assert.Equal(t, CursorMaxTranscriptBytes()+1, fp1.Size)
+
+	_, err = fx.Writer.ExecContext(t.Context(),
+		`INSERT INTO blobs(id, data) VALUES(?, ?)`,
+		cursorStoreHashID("extra-wal-row"), []byte("x"),
+	)
+	require.NoError(t, err)
+	fp2, err := fx.Provider.Fingerprint(t.Context(), fx.Source)
+	require.NoError(t, err)
+	assert.Equal(t, fp1, fp2)
+
+	outcome, err := fx.Provider.Parse(t.Context(), ParseRequest{
+		Source:      fx.Source,
+		Fingerprint: fp2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, SkipOversized, outcome.SkipReason)
+}
+
 func TestCursorStoreFingerprintSurvivesStoreRemoval(t *testing.T) {
 	fx := setupCursorStoreFixture(t, false)
 	_, err := fx.Provider.Fingerprint(t.Context(), fx.Source)

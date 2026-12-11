@@ -47,14 +47,105 @@ func (db *DB) GetSessionExternalParent(
 	return loadSessionExternalParent(ctx, db.getReader(), sessionID)
 }
 
+// ScopedSessionExternalParent pairs a session's stored external parent with
+// its recorded machine for owner-guarded mirror backfills.
+type ScopedSessionExternalParent struct {
+	SessionID       string
+	ParentSessionID string
+	Machine         string
+}
+
+// ListScopedSessionExternalParents returns stored external parent links for
+// sessions matching the project filter scope.
+func (db *DB) ListScopedSessionExternalParents(
+	ctx context.Context, projects, excludeProjects []string,
+) (map[string]ScopedSessionExternalParent, error) {
+	query := `SELECT ep.session_id, ep.parent_session_id, s.machine
+		FROM session_external_parents ep
+		JOIN sessions s ON s.id = ep.session_id`
+	where, args := projectScopeWhere("s.project", projects, excludeProjects)
+	if where != "" {
+		query += " WHERE " + where
+	}
+	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing scoped external parents: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]ScopedSessionExternalParent)
+	for rows.Next() {
+		var row ScopedSessionExternalParent
+		if err := rows.Scan(&row.SessionID, &row.ParentSessionID, &row.Machine); err != nil {
+			return nil, fmt.Errorf("scanning scoped external parent: %w", err)
+		}
+		out[row.SessionID] = row
+	}
+	return out, rows.Err()
+}
+
+// SessionExternalParentsBySession returns stored parent IDs for the requested sessions.
+func (db *DB) SessionExternalParentsBySession(ctx context.Context, sessionIDs []string) (map[string]string, error) {
+	out := make(map[string]string)
+	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
+		ph, args := sessionIDArgs(chunk)
+		rows, err := db.getReader().QueryContext(ctx, `SELECT session_id, parent_session_id FROM session_external_parents WHERE session_id IN (`+ph+`)`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, parent string
+			if err := rows.Scan(&id, &parent); err != nil {
+				return err
+			}
+			out[id] = parent
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// WithSessionParentWriter serializes parent operations with archive writes.
+// The callback must use the supplied writer for parent writes.
+func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParentWriter) error) error {
+	if err := db.requireWritable(); err != nil {
+		return err
+	}
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
+	defer db.mu.Unlock()
+	return fn(&SessionParentWriter{db: db})
+}
+
+// SessionParentWriter writes parent links while the archive writer is held.
+type SessionParentWriter struct{ db *DB }
+
+// Set records a parent link while the archive writer is held.
+func (w *SessionParentWriter) Set(ctx context.Context, sessionID, parentID string) (SessionExternalParent, error) {
+	return w.db.setSessionExternalParentLocked(ctx, sessionID, parentID)
+}
+
+// Clear removes a parent link while the archive writer is held.
+func (w *SessionParentWriter) Clear(ctx context.Context, sessionID string) (SessionExternalParent, error) {
+	return w.db.clearSessionExternalParentLocked(ctx, sessionID)
+}
+
 // SetSessionExternalParent records a launcher-supplied parent and applies
 // it when the session has no transcript parent or spawn edge.
 func (db *DB) SetSessionExternalParent(
 	ctx context.Context, sessionID, parentID string,
 ) (SessionExternalParent, error) {
-	if err := db.requireWritable(); err != nil {
-		return SessionExternalParent{}, err
-	}
+	var link SessionExternalParent
+	err := db.WithSessionParentWriter(ctx, func(w *SessionParentWriter) error {
+		var err error
+		link, err = w.Set(ctx, sessionID, parentID)
+		return err
+	})
+	return link, err
+}
+
+func (db *DB) setSessionExternalParentLocked(ctx context.Context, sessionID, parentID string) (SessionExternalParent, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	parentID = strings.TrimSpace(parentID)
 	switch {
@@ -69,38 +160,30 @@ func (db *DB) SetSessionExternalParent(
 			"%w: a session cannot be its own parent", ErrSessionExternalParentInvalid)
 	}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent write: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := rejectExternalParentCycle(ctx, tx, sessionID, parentID); err != nil {
+	link, err := setSessionExternalParentTx(ctx, tx, sessionID, parentID)
+	if err != nil {
 		return SessionExternalParent{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions SET parser_relationship_type = CASE
-			WHEN COALESCE(parser_parent_session_id, '') = '' AND `+spawnEdgeExistsSQL("sessions")+`
-			THEN `+parentlessRelationshipSQL+` ELSE relationship_type END
-		WHERE id = ? AND parser_relationship_type IS NULL`, sessionID); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("initializing parser relationship: %w", err)
+	if err := tx.Commit(); err != nil {
+		return SessionExternalParent{}, fmt.Errorf("committing session parent: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO session_external_parents (session_id, parent_session_id)
-		VALUES (?, ?)
-		ON CONFLICT(session_id) DO UPDATE SET
-			parent_session_id = excluded.parent_session_id,
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-		sessionID, parentID,
-	); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("saving session parent: %w", err)
+	return link, nil
+}
+
+func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, parentID string) (SessionExternalParent, error) {
+	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+		return tx.QueryRowContext(ctx, query, args...)
 	}
-	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, []string{sessionID})
+	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
+		return SessionExternalParent{}, err
+	}
+	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext, queryRow, []string{sessionID})
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
@@ -109,9 +192,6 @@ func (db *DB) SetSessionExternalParent(
 		return SessionExternalParent{}, err
 	}
 	link.Changed = moved > 0
-	if err := tx.Commit(); err != nil {
-		return SessionExternalParent{}, fmt.Errorf("committing session parent: %w", err)
-	}
 	return link, nil
 }
 
@@ -121,13 +201,17 @@ func (db *DB) SetSessionExternalParent(
 func (db *DB) ClearSessionExternalParent(
 	ctx context.Context, sessionID string,
 ) (SessionExternalParent, error) {
-	if err := db.requireWritable(); err != nil {
-		return SessionExternalParent{}, err
-	}
-	sessionID = strings.TrimSpace(sessionID)
+	var link SessionExternalParent
+	err := db.WithSessionParentWriter(ctx, func(w *SessionParentWriter) error {
+		var err error
+		link, err = w.Clear(ctx, sessionID)
+		return err
+	})
+	return link, err
+}
 
-	db.mu.Lock()
-	defer db.mu.Unlock()
+func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID string) (SessionExternalParent, error) {
+	sessionID = strings.TrimSpace(sessionID)
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("beginning session parent clear: %w", err)
@@ -148,10 +232,13 @@ func (db *DB) ClearSessionExternalParent(
 	); err != nil {
 		return SessionExternalParent{}, fmt.Errorf("deleting session parent: %w", err)
 	}
+	// An explicit unlink also drops the spawn record the link left, unless a
+	// spawn edge still names the session.
 	cleared, err := tx.ExecContext(ctx, `
 		UPDATE sessions
 		SET parent_session_id = NULL,
-			relationship_type = `+parserRelationshipSQL+`,
+			relationship_type = `+unlinkedRelationshipSQL("0")+`,
+			spawn_linked = 0,
 			friction_rules_version = '',
 			sync_marker = MAX(COALESCE(sync_marker, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 		WHERE id = ? AND parent_session_id = ? AND relationship_type = 'subagent'
@@ -164,6 +251,26 @@ func (db *DB) ClearSessionExternalParent(
 	if err != nil {
 		return SessionExternalParent{}, fmt.Errorf("counting removed session parent: %w", err)
 	}
+	// A link that no longer applied, such as one whose parent was deleted,
+	// still left a spawn record.
+	unrecordedRelationship := `IIF(COALESCE(parent_session_id, '') = '' AND relationship_type = 'subagent',
+				` + unlinkedRelationshipSQL("0") + `, relationship_type)`
+	forgotten, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET relationship_type = `+unrecordedRelationship+`,
+			spawn_linked = 0,
+			friction_rules_version = IIF(relationship_type IS `+unrecordedRelationship+`, friction_rules_version, ''),
+			sync_marker = MAX(COALESCE(sync_marker, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+		WHERE id = ? AND spawn_linked = 1
+		AND NOT `+spawnEdgeExistsSQL("sessions"), sessionID)
+	if err != nil {
+		return SessionExternalParent{}, fmt.Errorf("removing session spawn record: %w", err)
+	}
+	unrecorded, err := forgotten.RowsAffected()
+	if err != nil {
+		return SessionExternalParent{}, fmt.Errorf("counting removed session spawn record: %w", err)
+	}
+	removed += unrecorded
 	// Dropping the link can release another link whose chain ran through it.
 	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
 		func(ctx context.Context, query string, args ...any) rowScanner {
@@ -184,10 +291,29 @@ func (db *DB) ClearSessionExternalParent(
 // named by alias as a spawned subagent. Linking derives that session's
 // parent from the edge, so a launcher-supplied link never owns it.
 func spawnEdgeExistsSQL(alias string) string {
+	return SpawnEdgeExistsDialectSQL(alias, SQLiteQueryDialect())
+}
+
+// SpawnEdgeExistsDialectSQL is spawnEdgeExistsSQL for any dialect. A pushed
+// transcript's tool calls only name other sessions, and a pushed session was
+// launched elsewhere, so neither side of an edge may be a pushed session.
+// SQLite keeps push receipts; PostgreSQL mirrors them as received_by_push.
+func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
+	if dialect.name != "sqlite" {
+		return `EXISTS (
+			SELECT 1 FROM tool_calls tc
+			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + alias + `.received_by_push
+			AND tc.session_id IS DISTINCT FROM tc.subagent_session_id
+			AND NOT EXISTS (SELECT 1 FROM sessions spr WHERE spr.id = tc.session_id AND spr.received_by_push)
+		)`
+	}
 	return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT EXISTS (SELECT 1 FROM session_push_receipts own WHERE own.session_id = ` + alias + `.id)
 			AND tc.session_id IS NOT tc.subagent_session_id
+			AND ` + activeSubagentSpawnerSQL + `
 		)`
 }
 
@@ -275,7 +401,10 @@ func applySessionExternalParentsSQL(linksSQL string) string {
 	return `
 	UPDATE sessions
 	SET parent_session_id = IIF(l.blocked, NULL, l.parent_session_id),
-		relationship_type = IIF(l.blocked, ` + parserRelationshipSQL + `, 'subagent'),
+		relationship_type = IIF(l.blocked, ` + effectiveParentlessRelationshipSQL + `, 'subagent'),
+		-- A link that applied once keeps the session a spawned worker after
+		-- its parent is deleted.
+		spawn_linked = IIF(l.blocked, sessions.spawn_linked, 1),
 		-- Friction review reads the hierarchy; a moved session needs a new one.
 		friction_rules_version = '',
 		sync_marker = MAX(COALESCE(sync_marker, ''), strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -291,7 +420,8 @@ func applySessionExternalParentsSQL(linksSQL string) string {
 	AND NOT ` + spawnEdgeExistsSQL("sessions") + `
 	AND (
 		COALESCE(sessions.parent_session_id, '') <> IIF(l.blocked, '', l.parent_session_id)
-		OR COALESCE(sessions.relationship_type, '') <> IIF(l.blocked, ` + parserRelationshipSQL + `, 'subagent')
+		OR sessions.relationship_type <> IIF(l.blocked, ` + effectiveParentlessRelationshipSQL + `, 'subagent')
+		OR (NOT l.blocked AND sessions.spawn_linked = 0)
 	)`
 }
 
@@ -391,13 +521,17 @@ func execSessionExternalParents(
 	return int(n), nil
 }
 
-// rejectExternalParentCycle rejects a link whose parent chain already leads
-// back to the session.
+// storeExternalParent saves a launcher link after rejecting one whose parent
+// chain already leads back to the session. Unless replace is set, an existing
+// link stays. It reports whether it wrote the link.
+// rejectExternalParentCycle refuses a parent that already descends from the
+// session.
 func rejectExternalParentCycle(
-	ctx context.Context, q recallQueryRower, sessionID, parentID string,
+	ctx context.Context, queryRow func(context.Context, string, ...any) rowScanner,
+	sessionID, parentID string,
 ) error {
 	var cyclic bool
-	if err := q.QueryRowContext(ctx,
+	if err := queryRow(ctx,
 		"SELECT "+externalParentChainSQL("?", "?"), parentID, sessionID,
 	).Scan(&cyclic); err != nil {
 		return fmt.Errorf("checking session parent ancestry: %w", err)
@@ -408,4 +542,88 @@ func rejectExternalParentCycle(
 			ErrSessionExternalParentInvalid, parentID, sessionID)
 	}
 	return nil
+}
+
+func storeExternalParent(
+	ctx context.Context,
+	exec func(context.Context, string, ...any) (sql.Result, error),
+	queryRow func(context.Context, string, ...any) rowScanner,
+	sessionID, parentID string, replace bool,
+) (bool, error) {
+	if err := rejectExternalParentCycle(ctx, queryRow, sessionID, parentID); err != nil {
+		return false, err
+	}
+	if _, err := exec(ctx, `
+		UPDATE sessions SET parser_relationship_type = CASE
+			WHEN COALESCE(parser_parent_session_id, '') = '' AND `+spawnEdgeExistsSQL("sessions")+`
+			THEN `+parentlessRelationshipSQL+` ELSE relationship_type END
+		WHERE id = ? AND parser_relationship_type IS NULL`, sessionID); err != nil {
+		return false, fmt.Errorf("initializing parser relationship: %w", err)
+	}
+	conflict := "DO NOTHING"
+	if replace {
+		conflict = `DO UPDATE SET
+			parent_session_id = excluded.parent_session_id,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+	}
+	res, err := exec(ctx, `
+		INSERT INTO session_external_parents (session_id, parent_session_id)
+		VALUES (?, ?) ON CONFLICT(session_id) `+conflict, sessionID, parentID)
+	if err != nil {
+		return false, fmt.Errorf("saving session parent: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// saveLaunchedRuns links each run the session launched to it, keeping any
+// link the run already has, such as one its SessionStart hook recorded.
+func saveLaunchedRuns(
+	ctx context.Context,
+	exec func(context.Context, string, ...any) (sql.Result, error),
+	queryRow func(context.Context, string, ...any) rowScanner,
+	parentID string, runs []string,
+) (int, error) {
+	var saved []string
+	for _, run := range runs {
+		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false)
+		if errors.Is(err, ErrSessionExternalParentInvalid) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if stored {
+			saved = append(saved, run)
+		}
+	}
+	return applySessionExternalParentsFor(ctx, exec, queryRow, saved)
+}
+
+// SaveLaunchedRuns links each run to parentID in one writer transaction,
+// keeping links the runs already have. skip, called under the writer lock,
+// names runs to leave alone. It reports whether any session's parent moved.
+func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []string, skip func(id string) bool) (bool, error) {
+	var moved int
+	err := db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
+		tx, err := db.getWriter().BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("beginning launched run links: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+			return tx.QueryRowContext(ctx, query, args...)
+		}
+		var keep []string
+		for _, run := range runs {
+			if skip == nil || !skip(run) {
+				keep = append(keep, run)
+			}
+		}
+		if moved, err = saveLaunchedRuns(ctx, tx.ExecContext, queryRow, parentID, keep); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	return moved > 0, err
 }

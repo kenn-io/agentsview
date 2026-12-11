@@ -119,6 +119,8 @@ type IndexSpec struct {
 	// MirrorSchemaVersion versions the mirror's DDL shape and its
 	// document-identity scheme; see prepareMirrorSchema.
 	MirrorSchemaVersion string
+	// UpgradableFrom lists older stamps whose rows can be retained in place.
+	UpgradableFrom []string
 }
 
 // NormalizeIncludeAutomated applies the store's scope capability to a build
@@ -143,15 +145,17 @@ func (s IndexSpec) generationsTable() string { return s.VectorsPrefix + "_genera
 func (s IndexSpec) stampsTable() string      { return s.VectorsPrefix + "_stamps" }
 func (s IndexSpec) chunksTable() string      { return s.VectorsPrefix + "_chunks" }
 func (s IndexSpec) repairQueueTable() string { return s.VectorsPrefix + "_repair_queue" }
+func (s IndexSpec) reuseTable() string       { return s.VectorsPrefix + "_reuse" }
+func (s IndexSpec) chunkTextTable() string   { return s.VectorsPrefix + "_chunk_text" }
 
 // MessageIndexSpec is the conversation-message embedding store. Its table
-// names, metadata keys, and schema version predate IndexSpec and must stay
-// byte-identical so existing vectors.db files open without a reset.
+// names and metadata keys predate IndexSpec.
 //
 // History: "2" added the ordinal_end/subordinate/offsets columns but still
 // held one row per message; "3" switched document identity to run-grouped
 // units (one row per user message or per run of contiguous assistant
-// messages) with no DDL change.
+// messages) with no DDL change; "4" caps assistant runs and upgrades "3"
+// in place.
 func MessageIndexSpec() IndexSpec {
 	return IndexSpec{
 		Name:                   "messages",
@@ -160,7 +164,8 @@ func MessageIndexSpec() IndexSpec {
 		MetaTable:              "vector_meta",
 		VectorsPrefix:          "message_vectors",
 		MirrorDDL:              messageMirrorDDL,
-		MirrorSchemaVersion:    "3",
+		MirrorSchemaVersion:    "4",
+		UpgradableFrom:         []string{"3"},
 	}
 }
 
@@ -185,17 +190,22 @@ func RecallIndexSpec() IndexSpec {
 // but every subsequent Search call on that Index fails with this sentinel
 // until a build recreates the mirror.
 var ErrMirrorVersionMismatch = errors.New(
-	"vector index was built by an incompatible version: run `agentsview embeddings build`")
+	"vector index was built by an incompatible version: run `agentsview index embeddings build`")
 
 // Index wraps vectors.db: agentsview's mirror of embeddable message content
 // plus kit's sqlitevec store, which owns the generation and vec0 tables
 // derived from spec's VectorsPrefix.
 type Index struct {
-	db       *sql.DB
-	store    *sqlitevec.Store[string, string]
-	spec     IndexSpec
-	split    kitvec.SplitOptions
-	readOnly bool
+	db    *sql.DB
+	store *sqlitevec.Store[string, string]
+	// Snapshots use a separate read-only pool: the cgo driver applies
+	// _txlock even when BeginTx requests a read-only transaction.
+	readDB    *sql.DB
+	readStore *sqlitevec.Store[string, string]
+	changeDB  *sql.Conn
+	spec      IndexSpec
+	split     kitvec.SplitOptions
+	readOnly  bool
 
 	// versionMismatch records a read-path Open's version-gate finding: the
 	// mirror was written by a different spec.MirrorSchemaVersion. Write-path
@@ -208,13 +218,14 @@ type Index struct {
 // GenerationInfo describes one embedding generation and its coverage of the
 // current mirror, for CLI and status display.
 type GenerationInfo struct {
-	ID          int64  `json:"id"` // generations-table ordinal, CLI-facing
-	State       string `json:"state"`
-	Model       string `json:"model"`
-	Dimension   int    `json:"dimension"`
-	Fingerprint string `json:"fingerprint"`
-	Embedded    int64  `json:"embedded"` // stamped docs
-	Missing     int64  `json:"missing"`  // mirror docs not stamped
+	ID             int64  `json:"id"` // generations-table ordinal, CLI-facing
+	State          string `json:"state"`
+	Model          string `json:"model"`
+	Dimension      int    `json:"dimension"`
+	SearchEndpoint string `json:"search_endpoint,omitempty"`
+	Fingerprint    string `json:"fingerprint"`
+	Embedded       int64  `json:"embedded"` // stamped docs
+	Missing        int64  `json:"missing"`  // mirror docs not stamped
 	// Store names the embedding store this generation belongs to (e.g.
 	// "messages"). Populated by the CLI after fetching, not by the daemon
 	// API, since generation IDs are only unique within a store.
@@ -230,6 +241,12 @@ type GenerationInfo struct {
 // the split behavior and its fingerprint can never drift apart.
 func ChunkOverlap(maxInputChars int) int {
 	return maxInputChars * 15 / 100
+}
+
+// RunMaxRunes caps runs at four inputs. Chunks step by 0.85 * maxInputChars,
+// so a full piece takes about 4.7 chunks, plus the appended message.
+func RunMaxRunes(maxInputChars int) int {
+	return 4 * maxInputChars
 }
 
 // Open opens the message-store index; see OpenSpec.
@@ -313,6 +330,33 @@ func OpenSpec(
 		return nil, fmt.Errorf("opening vector store: %w", err)
 	}
 	if !readOnly {
+		if spec.Name == "messages" {
+			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.chunkTextTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, chunk_index INTEGER NOT NULL, revision TEXT NOT NULL, text_hash TEXT NOT NULL, PRIMARY KEY (ordinal, doc_key, chunk_index)) WITHOUT ROWID`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text table: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_hash ON `+spec.chunkTextTable()+` (ordinal, text_hash)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text index: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.chunkTextTable()+`_doc ON `+spec.chunkTextTable()+` (doc_key)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk text document index: %w", err)
+			}
+
+			if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+spec.reuseTable()+` (ordinal INTEGER NOT NULL, doc_key TEXT NOT NULL, text_hash TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY (ordinal, doc_key, text_hash)) WITHOUT ROWID`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse table: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.reuseTable()+`_hash ON `+spec.reuseTable()+` (ordinal, text_hash)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse index: %w", err)
+			}
+			if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+spec.reuseTable()+`_doc ON `+spec.reuseTable()+` (doc_key)`); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("creating chunk reuse document index: %w", err)
+			}
+		}
 		if _, err := db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
     ordinal INTEGER NOT NULL,
@@ -330,10 +374,35 @@ CREATE TABLE IF NOT EXISTS `+spec.repairQueueTable()+` (
 		}
 	}
 
+	readDB, readStore := db, store
+	if !readOnly {
+		readDB, err = sql.Open(vectorDriverName, vectorDSN(path, true))
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		readStore, err = sqlitevec.New[string, string](ctx, readDB, spec.schema())
+		if err != nil {
+			readDB.Close()
+			db.Close()
+			return nil, err
+		}
+	}
+	changeDB, err := readDB.Conn(ctx)
+	if err != nil {
+		if readDB != db {
+			readDB.Close()
+		}
+		db.Close()
+		return nil, fmt.Errorf("opening vectors.db change connection: %w", err)
+	}
 	overlap := ChunkOverlap(maxInputChars)
 	return &Index{
 		db:              db,
 		store:           store,
+		readDB:          readDB,
+		readStore:       readStore,
+		changeDB:        changeDB,
 		spec:            spec,
 		split:           kitvec.SplitOptions{MaxRunes: maxInputChars, Overlap: overlap},
 		readOnly:        readOnly,
@@ -410,12 +479,12 @@ SELECT name FROM sqlite_master
 }
 
 // mirrorVersionMismatch reports whether vectors.db's stamped
-// mirror_schema_version differs from spec.MirrorSchemaVersion. An
-// empty/fresh database (no mirror-state table at all) is never a mismatch —
+// mirror_schema_version differs from spec.MirrorSchemaVersion and is absent
+// from spec.UpgradableFrom. An empty/fresh database (no mirror-state table at
+// all) is never a mismatch —
 // there is nothing yet to be incompatible with. Otherwise, a version key
-// that is absent, or holds a different value, while any mirror-state table
-// already exists is a mismatch: that table predates versioning entirely, or
-// was stamped by a different scheme. tables is always returned so a
+// that is absent, or holds an incompatible value, while any mirror-state
+// table already exists is a mismatch. tables is always returned so a
 // write-path caller can drop exactly the set that was inspected.
 func mirrorVersionMismatch(ctx context.Context, db *sql.DB, spec IndexSpec) (mismatch bool, tables []string, err error) {
 	tables, err = mirrorStateTableNames(ctx, db, spec)
@@ -439,7 +508,7 @@ func mirrorVersionMismatch(ctx context.Context, db *sql.DB, spec IndexSpec) (mis
 	if err != nil {
 		return false, nil, fmt.Errorf("reading mirror schema version: %w", err)
 	}
-	return stamped != spec.MirrorSchemaVersion, tables, nil
+	return stamped != spec.MirrorSchemaVersion && !slices.Contains(spec.UpgradableFrom, stamped), tables, nil
 }
 
 // dropMirrorTables drops every named table, resetting vectors.db's mirror
@@ -471,7 +540,11 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 
 // Close closes the underlying vectors.db connection.
 func (ix *Index) Close() error {
-	return ix.db.Close()
+	changeErr := ix.changeDB.Close()
+	if ix.readDB != nil && ix.readDB != ix.db {
+		return errors.Join(changeErr, ix.readDB.Close(), ix.db.Close())
+	}
+	return errors.Join(changeErr, ix.db.Close())
 }
 
 // requireWritable rejects generation-mutating calls on an Index opened
@@ -684,7 +757,7 @@ func (ix *Index) MissingEmbeddedDocs(
 	if ix.versionMismatch {
 		return 0, ErrMirrorVersionMismatch
 	}
-	snap, err := ix.store.Snapshot(ctx, fingerprint)
+	snap, err := ix.readStore.Snapshot(ctx, fingerprint)
 	if err != nil {
 		return 0, err
 	}

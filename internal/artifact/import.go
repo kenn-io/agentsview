@@ -35,7 +35,10 @@ type StoreImportCoordinator struct {
 	store       ArtifactStore
 	localOrigin string
 	hooks       *importCoordinatorHooks
-	checkpoint  *retainedImportCheckpoint
+	// drainLimit caps claims, decoded sessions, and pruned stages per
+	// Finalize call. Tests lower it to cross page boundaries cheaply.
+	drainLimit int
+	checkpoint *retainedImportCheckpoint
 	// Future requirements stay provisional until the active attempt has
 	// visited every staged row. Attempt generations are durable, so a
 	// restarted coordinator re-observes them before raising the queue gate.
@@ -71,7 +74,7 @@ func NewStoreImportCoordinator(
 ) *StoreImportCoordinator {
 	return &StoreImportCoordinator{
 		database: database, store: store, localOrigin: localOrigin,
-		generation: 1,
+		drainLimit: artifactImportDrainLimit, generation: 1,
 	}
 }
 
@@ -169,7 +172,7 @@ func (c *StoreImportCoordinator) Finalize(
 	if c.activeAttemptGeneration == 0 {
 		if completed >= drainGeneration {
 			_, more, err := c.database.PruneArtifactCheckpointStages(
-				ctx, artifactImportDrainLimit,
+				ctx, c.drainLimit,
 			)
 			if err != nil {
 				return result, err
@@ -199,15 +202,15 @@ func (c *StoreImportCoordinator) Finalize(
 			Segment:    messageSegmentFormatVersion,
 		},
 		c.activeAttemptGeneration,
-		artifactImportDrainLimit,
+		c.drainLimit,
 	)
 	if err != nil {
 		return result, err
 	}
 	if c.hooks != nil && c.hooks.observePending != nil {
-		c.hooks.observePending(artifactImportDrainLimit, len(work))
+		c.hooks.observePending(c.drainLimit, len(work))
 	}
-	sessionBudget := artifactImportDrainLimit
+	sessionBudget := c.drainLimit
 	for _, claim := range work {
 		if err := c.processImportClaim(
 			ctx, claim, &sessionBudget, &result,
@@ -219,13 +222,13 @@ func (c *StoreImportCoordinator) Finalize(
 		}
 	}
 	_, pruneMore, err := c.database.PruneArtifactCheckpointStages(
-		ctx, artifactImportDrainLimit,
+		ctx, c.drainLimit,
 	)
 	if err != nil {
 		return result, err
 	}
 	result.More = result.More || pruneMore
-	if result.More || len(work) == artifactImportDrainLimit {
+	if result.More || len(work) == c.drainLimit {
 		result.More = true
 		return result, nil
 	}

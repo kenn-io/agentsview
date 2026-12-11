@@ -104,4 +104,8 @@ export type GetApiV1UsageSummaryParams = {
    * Include distinct session counts
    */
   session_counts?: boolean;
+  /**
+   * Allow installed totals while usage catches up
+   */
+  partial?: boolean;
 };

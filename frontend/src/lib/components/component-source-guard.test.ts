@@ -10,7 +10,7 @@ const componentsRoot = resolve(
 );
 
 function svelteFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry: any) => {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return svelteFiles(path);
     if (entry.isFile() && entry.name.endsWith(".svelte")) return [path];

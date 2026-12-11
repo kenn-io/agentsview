@@ -4,44 +4,100 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
+func TestDeferredStartupOpensWatcherDispatchDuringSync(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	writeReloadGeminiSession(t, root, "aaa")
 	database := dbtest.OpenTestDB(t)
-	reconciled := make(chan struct{}, 1)
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	require.True(t, ok)
+	var ingestion *daemonIngestion
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
-		Machine:                 "local",
-		DeferStartupMaintenance: true,
-		OnStartupReconciled: func(syncpkg.SyncStats, error) {
-			reconciled <- struct{}{}
-		},
+		AgentDirs: cfg.AgentDirs, Machine: "local", DeferStartupMaintenance: true,
+		ProviderFactories:   []parser.ProviderFactory{startupReadFactory{ProviderFactory: factory, liveEntered: entered, liveRelease: release}},
+		OnStartupReconciled: func(syncpkg.SyncStats, error) { ingestion.OpenWatcherDispatch() },
 	})
 	t.Cleanup(engine.Close)
+	idle := server.NewIdleTracker(0, func() {})
+	ingestion = newDaemonIngestionDeferred(t.Context(), cfg, engine, database, idle, nil)
+	t.Cleanup(ingestion.Stop)
 	timeout := make(chan time.Time, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runDeferredStartupSyncFallback(t.Context(), engine, idle, timeout, false, ingestion.OpenWatcherDispatch)
+		done <- err
+	}()
 	timeout <- time.Now()
-
-	// Under a test binary the worker path is skipped (testing.Testing()), so
-	// the fallback runs the in-process sync; database/lock stay unused.
-	ran, err := runDeferredStartupSyncFallback(
-		t.Context(), config.Config{}, engine, database, nil, nil, timeout,
-	)
-
-	require.NoError(t, err)
-	assert.True(t, ran)
-	assert.False(t, engine.LastSyncStartedAt(t.Context()).IsZero(),
-		"timeout fallback must perform the skipped local sync")
 	select {
-	case <-reconciled:
-	case <-time.After(time.Second):
-		require.FailNow(t, "deferred fallback did not reconcile watcher startup")
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred sync did not start")
+	}
+	ingestion.mu.Lock()
+	open := ingestion.dispatchOpen
+	ingestion.mu.Unlock()
+	assert.True(t, open, "watcher updates must be admitted while deferred sync is reading")
+	releaseOnce()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "deferred sync did not finish")
+	}
+}
+
+func TestRunDeferredStartupSyncFallbackPerformsSkippedSync(t *testing.T) {
+	for _, firstImport := range []bool{false, true} {
+		t.Run(fmt.Sprintf("first-import-%t", firstImport), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			reconciled := make(chan struct{}, 1)
+			emitter := &scopedEmitter{scopes: make(chan string, 100)}
+			engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{
+				AgentDirs: cfg.AgentDirs, Machine: "local", Emitter: emitter,
+				DeferStartupMaintenance: true,
+				OnStartupReconciled:     func(syncpkg.SyncStats, error) { reconciled <- struct{}{} },
+			})
+			t.Cleanup(engine.Close)
+			timeout := make(chan time.Time, 1)
+			timeout <- time.Now()
+			ran, err := runDeferredStartupSyncFallback(t.Context(), engine, nil, timeout, firstImport, func() {})
+			require.NoError(t, err)
+			assert.True(t, ran)
+			found := false
+			for len(emitter.scopes) > 0 {
+				if <-emitter.scopes == "sessions" {
+					found = true
+				}
+			}
+			assert.Equal(t, firstImport, found)
+			assert.False(t, engine.LastSyncStartedAt(t.Context()).IsZero())
+			select {
+			case <-reconciled:
+			case <-time.After(time.Second):
+				require.FailNow(t, "deferred fallback did not reconcile watcher startup")
+			}
+		})
 	}
 }
 
@@ -61,7 +117,7 @@ func TestRunDeferredStartupSyncFallbackSkipsWhenAlreadyReconciled(t *testing.T) 
 	timeout := make(chan time.Time, 1)
 	timeout <- time.Now()
 	ran, err := runDeferredStartupSyncFallback(
-		t.Context(), config.Config{}, engine, database, nil, nil, timeout,
+		t.Context(), engine, nil, timeout, false, func() {},
 	)
 
 	require.NoError(t, err)
@@ -108,4 +164,25 @@ func TestForegroundSyncRunnerReconcilesStartup(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "foreground runner did not open watcher dispatch")
 	}
+}
+
+func TestFirstImportProbe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	cfg := config.Config{DBPath: path}
+	first, err := isFirstImport(t.Context(), cfg)
+	require.NoError(t, err)
+	require.True(t, first)
+	database := dbtest.OpenTestDBAt(t, path)
+	first, err = isFirstImport(t.Context(), cfg)
+	require.NoError(t, err)
+	require.True(t, first)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Machine: "local"}))
+	require.NoError(t, database.SetSyncState(t.Context(), "first_import_pending", "1"))
+	first, err = isFirstImport(t.Context(), cfg)
+	require.NoError(t, err)
+	require.True(t, first, "an interrupted first import resumes without blocking startup")
+	require.NoError(t, database.DeleteSyncState(t.Context(), "first_import_pending"))
+	first, err = isFirstImport(t.Context(), cfg)
+	require.NoError(t, err)
+	require.False(t, first)
 }

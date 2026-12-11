@@ -1,15 +1,37 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSetSessionExternalParentCanceledWhileWaitingForWriter(t *testing.T) {
+	d := testDB(t)
+	d.mu.Lock()
+	t.Cleanup(d.mu.Unlock)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.SetSessionExternalParent(ctx, "child", "parent")
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "parent write did not stop after cancellation")
+	}
+}
 
 func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	d := testDB(t)
@@ -28,6 +50,12 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	insertSession(t, d, "without-prs", "proj")
 	insertSession(t, d, "other-host", "proj", func(s *Session) {
 		s.PRLinks = []PRLink{{URL: "https://gitlab.com/owner/repo/-/merge_requests/12", Host: "gitlab.com", Repository: "owner/repo", Number: 12}}
+	})
+	insertSession(t, d, "special", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: `owner/a%_\b`, Number: 120}}
+	})
+	insertSession(t, d, "wildcards", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/a%_b", Number: 120}}
 	})
 
 	got, err := d.GetSession(t.Context(), "with-prs")
@@ -55,6 +83,10 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 		{filter: "forge.example::owner/repo#12", want: []string{}},
 		{filter: "github.com::owner/repo#3", want: []string{}},
 		{filter: "owner/repo#13", want: []string{}},
+		{filter: "owner/repo#120", want: []string{}},
+		{filter: `owner/a%_\b#120`, want: []string{"special"}},
+		{filter: "owner/a%_b#120", want: []string{"wildcards"}},
+		{filter: "owner/axxqb#120", want: []string{}},
 
 		{filter: "owner/missing", want: []string{}},
 	}
@@ -62,7 +94,7 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 		t.Run(tt.filter, func(t *testing.T) {
 			pr, err := ParsePRFilter(tt.filter)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, listSortedIDs(t, d, SessionFilter{PR: pr}))
+			assert.ElementsMatch(t, tt.want, listSortedIDs(t, d, SessionFilter{PR: pr}))
 		})
 	}
 
@@ -71,6 +103,22 @@ func TestSessionPRLinksRoundTripAndFilter(t *testing.T) {
 	got, err = d.GetSession(t.Context(), "with-prs")
 	require.NoError(t, err)
 	assert.Empty(t, got.PRLinks)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"other-host"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksFilterPreservesNumberTypes(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "text-number", "proj")
+	insertSession(t, d, "real-number", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":"12"}]' WHERE id = 'text-number'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '[{"repository":"owner/repo","number":12.0}]' WHERE id = 'real-number'`)
+	require.NoError(t, err)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"real-number"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
 }
 
 func TestSessionLabelsLifecycle(t *testing.T) {
@@ -183,6 +231,165 @@ func TestMalformedStoredPRLinksPreserveSessionReads(t *testing.T) {
 	links, err := d.GetSessionPRLinkURLs(t.Context(), "worker")
 	require.NoError(t, err)
 	assert.Empty(t, links)
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	for _, raw := range []string{`{"repository":"owner/repo","number":12}`, `["plain text"]`, `null`} {
+		_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET pr_links = ? WHERE id = 'worker'", raw)
+		require.NoError(t, err)
+		assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	}
+}
+
+func TestSessionPRLinksUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-upgrade")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	insertSession(t, d, "malformed", "proj")
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET pr_links = '["plain text"]' WHERE id = 'malformed'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 210`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	// A failed writable open may have created the table before backfilling it.
+	execRawSQLite(t, path, `CREATE TABLE session_pr_links(session_id TEXT NOT NULL, host, repository, number)`)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	// Trigger installation and backfill use separate transactions.
+	execRawSQLite(t, path, sessionPRLinksTriggersSQL)
+	_, err = OpenReadOnly(t.Context(), path)
+	require.Error(t, err)
+	assert.True(t, IsSchemaUpgradeRequired(err))
+	migrated, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, migrated.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, migrated, SessionFilter{PR: pr}))
+}
+
+func TestSessionPRLinksDuringFullRebuild(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "pr-links-rebuild")
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	require.NoError(t, d.Close())
+	execRawSQLite(t, path, `DROP TRIGGER session_pr_links_insert; DROP TRIGGER session_pr_links_update; DROP TRIGGER session_pr_links_delete; DROP TABLE session_pr_links; DELETE FROM stats WHERE key = 'session_pr_links_index_ready'; PRAGMA user_version = 129`)
+	stale, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stale.Close()) })
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, stale, SessionFilter{PR: pr}))
+	readonly, err := OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, readonly, SessionFilter{PR: pr}))
+	insertSession(t, stale, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 13}}
+	})
+	updated, err := ParsePRFilter("owner/repo#13")
+	require.NoError(t, err)
+	assert.Empty(t, listSortedIDs(t, readonly, SessionFilter{PR: pr}))
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, readonly, SessionFilter{PR: updated}))
+}
+
+func TestFreshIsolatedSessionPRLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	d, err := OpenFreshIsolatedContext(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	pr, err := ParsePRFilter("owner/repo#12")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 13}}
+	})
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: pr}))
+	updated, err := ParsePRFilter("owner/repo#13")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker"}, listSortedIDs(t, d, SessionFilter{PR: updated}))
+	insertSession(t, d, "worker", "proj")
+	assert.Empty(t, listSortedIDs(t, d, SessionFilter{PR: updated}))
+	insertSession(t, d, "worker", "proj", func(s *Session) {
+		s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+	})
+	require.NoError(t, d.DeleteSession(t.Context(), "worker"))
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'`).Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestSessionPRLinksRepairMissingTriggers(t *testing.T) {
+	for _, version := range []int{129, 211} {
+		for _, tc := range []struct {
+			name, change   string
+			want12, want13 []string
+		}{
+			{"insert", `INSERT INTO sessions(id, project, message_count, user_message_count, pr_links) VALUES ('new-worker', 'proj', 1, 2, '[{"host":"github.com","repository":"owner/repo","number":12}]')`, []string{"worker", "new-worker"}, []string{}},
+			{"update", `UPDATE sessions SET pr_links = '[{"host":"github.com","repository":"owner/repo","number":13}]' WHERE id = 'worker'`, []string{}, []string{"worker"}},
+			{"delete", `DELETE FROM sessions WHERE id = 'worker'`, []string{}, []string{}},
+		} {
+			t.Run(fmt.Sprintf("version-%d/%s", version, tc.name), func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "archive.db")
+				d := testDBAtPath(t, path, "pr-links-trigger-repair")
+				insertSession(t, d, "worker", "proj", func(s *Session) {
+					s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+				})
+				require.NoError(t, d.Close())
+				execRawSQLite(t, path, fmt.Sprintf(`PRAGMA user_version = %d;
+					CREATE TABLE pr_index_writes (n INTEGER NOT NULL);
+					INSERT INTO pr_index_writes VALUES (0);
+					CREATE TRIGGER pr_index_insert AFTER INSERT ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;
+					CREATE TRIGGER pr_index_delete AFTER DELETE ON session_pr_links BEGIN UPDATE pr_index_writes SET n = n + 1; END;`, version))
+				reopened, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				var writes int
+				require.NoError(t, reopened.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Zero(t, writes, "a ready index needs no backfill on reopen")
+				require.NoError(t, reopened.Close())
+				execRawSQLite(t, path, `DROP TRIGGER session_pr_links_`+tc.name+`; `+tc.change)
+				_, err = OpenReadOnly(t.Context(), path)
+				require.Error(t, err)
+				assert.True(t, IsSchemaUpgradeRequired(err))
+				if version == 211 && tc.name == "update" {
+					conn, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					tx, err := conn.BeginTx(t.Context(), nil)
+					require.NoError(t, err)
+					require.NoError(t, installSessionPRLinksTriggersTx(t.Context(), tx))
+					require.NoError(t, tx.Commit())
+					require.NoError(t, conn.Close())
+					_, err = OpenReadOnly(t.Context(), path)
+					require.Error(t, err)
+					assert.True(t, IsSchemaUpgradeRequired(err))
+				}
+				repaired, err := Open(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, repaired.Close()) })
+				pr12, err := ParsePRFilter("owner/repo#12")
+				require.NoError(t, err)
+				pr13, err := ParsePRFilter("owner/repo#13")
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.want12, listSortedIDs(t, repaired, SessionFilter{PR: pr12}))
+				assert.ElementsMatch(t, tc.want13, listSortedIDs(t, repaired, SessionFilter{PR: pr13}))
+				require.NoError(t, repaired.getReader().QueryRowContext(t.Context(), `SELECT n FROM pr_index_writes`).Scan(&writes))
+				assert.Positive(t, writes, "repair rebuilds the index")
+			})
+		}
+	}
 }
 
 func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
@@ -190,7 +397,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			insertSession(t, d, "worker", "proj")
+			insertSession(t, d, "worker", "proj", func(s *Session) {
+				s.PRLinks = []PRLink{{Host: "github.com", Repository: "owner/repo", Number: 12}}
+			})
 			insertSession(t, d, "manager", "proj")
 			for _, id := range []string{"worker", "pending"} {
 				_, err := d.SetSessionLabels(ctx, id, []string{"nightly"})
@@ -219,7 +428,7 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 					if err := excludeSessionIDTx(ctx, tx, "worker", sql.NullString{}); err != nil {
 						return err
 					}
-					_, err := purgeExcludedSessionsTx(ctx, tx)
+					_, err := purgeExcludedSessionsTx(ctx, tx, false)
 					return err
 				}))
 			}
@@ -228,6 +437,9 @@ func TestPermanentDeletionRemovesOnlyStoredSessionAnnotations(t *testing.T) {
 				require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT group_concat(session_id) FROM "+table).Scan(&ids))
 				assert.Equal(t, "pending", ids)
 			}
+			var remaining int
+			require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM session_pr_links WHERE session_id = 'worker'").Scan(&remaining))
+			assert.Zero(t, remaining)
 		})
 	}
 }
@@ -300,6 +512,7 @@ func TestSessionExternalParentApplication(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, link.SessionFound)
 	assert.False(t, link.Applied)
+	assert.False(t, link.Changed)
 	assert.Equal(t, ExternalRelationshipType, link.RelationshipType)
 
 	for range 2 {
@@ -473,7 +686,7 @@ func TestCopySessionMetadataFromPreservesLabelsAndExternalParents(t *testing.T) 
 	insertSession(t, destination, "manager", "proj")
 	insertSession(t, destination, "worker", "proj")
 
-	require.NoError(t, destination.CopySessionMetadataFrom(sourcePath))
+	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
 
 	worker, err := destination.GetSession(ctx, "worker")
 	require.NoError(t, err)
@@ -514,7 +727,7 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 				require.NoError(t, err)
 			}
 			destination := testDB(t)
-			_, err = destination.CopyTrashedDataFrom(source.Path())
+			_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
 			insertSession(t, destination, "manager", "proj")
 			if !tc.copied {
@@ -528,10 +741,10 @@ func TestRebuildLauncherRelationshipProvenance(t *testing.T) {
 					insertSession(t, destination, "worker", "proj", func(s *Session) { s.RelationshipType = tc.fresh })
 				}
 			}
-			_, err = destination.CopyOrphanedDataFrom(source.Path())
+			_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
 			for range 2 {
-				require.NoError(t, destination.CopySessionMetadataFrom(source.Path()))
+				require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), source.Path()))
 			}
 			link, err := destination.GetSessionExternalParent(ctx, "worker")
 			require.NoError(t, err)
@@ -745,6 +958,78 @@ func TestSessionExternalParentYieldsToSpawnEdge(t *testing.T) {
 	assert.True(t, link.Applied)
 }
 
+func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	managerID := "manager-fixture"
+	workerID := "worker-fixture"
+	pushedID := "pushed-fixture"
+	for _, id := range []string{managerID, workerID} {
+		require.NoError(t, d.UpsertSession(ctx, Session{
+			ID: id, Project: "proj", Machine: defaultMachine, Agent: defaultAgent,
+		}))
+	}
+
+	link, err := d.SetSessionExternalParent(ctx, workerID, managerID)
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+
+	receipt, write := sessionPushFixture(pushedID)
+	write.Session.UserMessageCount = 0
+	write.Messages[0].Role = "assistant"
+	write.Messages[0].HasToolUse = true
+	write.Messages[0].ToolCalls = []ToolCall{{
+		ToolName: "Agent", Category: "Task", SubagentSessionID: workerID,
+	}}
+	created, err := d.ApplySessionPush(ctx, receipt, write)
+	require.NoError(t, err)
+	assert.True(t, created)
+
+	assertApplied := func() {
+		link, err := d.GetSessionExternalParent(ctx, workerID)
+		require.NoError(t, err)
+		assert.True(t, link.Applied)
+		worker, err := d.GetSession(ctx, workerID)
+		require.NoError(t, err)
+		require.NotNil(t, worker)
+		require.NotNil(t, worker.ParentSessionID)
+		assert.Equal(t, managerID, *worker.ParentSessionID)
+	}
+	assertCleared := func() {
+		worker, err := d.GetSession(ctx, workerID)
+		require.NoError(t, err)
+		require.NotNil(t, worker)
+		assert.Nil(t, worker.ParentSessionID)
+		assert.Empty(t, worker.RelationshipType)
+		_, err = d.GetSessionExternalParent(ctx, workerID)
+		require.ErrorIs(t, err, sql.ErrNoRows)
+	}
+	_, err = d.LinkSubagentSessionsContext(ctx)
+	require.NoError(t, err)
+	assertApplied()
+	cleared, err := d.ClearSessionExternalParent(ctx, workerID)
+	require.NoError(t, err)
+	assert.True(t, cleared.Changed)
+	assertCleared()
+
+	children, err := d.SubagentChildSessionIDs(ctx, []string{pushedID})
+	require.NoError(t, err)
+	assert.Empty(t, children)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'absent', relationship_type = 'subagent' WHERE id = ?`, workerID)
+	require.NoError(t, err)
+	require.NoError(t, d.QueueSubagentParentCleanupRepairs(ctx, []string{workerID}))
+	_, err = d.RepairQueuedSubagentParentsContext(ctx, nil)
+	require.NoError(t, err)
+	worker, err := d.GetSession(ctx, workerID)
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	assert.Nil(t, worker.ParentSessionID)
+	link, err = d.SetSessionExternalParent(ctx, workerID, managerID)
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+	assertApplied()
+}
+
 func TestAnnotationTreeSkipsHiddenAncestors(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -887,10 +1172,13 @@ func TestSessionExternalParentWaitsForParentArrival(t *testing.T) {
 func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 	for _, classification := range []struct {
 		kind, relationship, want string
-		legacy, spawned          bool
+		// exportEmpty marks a promoted headless run, which exports no
+		// relationship so the importer promotes it again.
+		exportEmpty     bool
+		legacy, spawned bool
 	}{
 		{relationship: "subagent", want: "subagent"},
-		{kind: "non-interactive", want: "subagent"},
+		{kind: "non-interactive", want: "subagent", exportEmpty: true},
 		{},
 		{spawned: true},
 		{relationship: "subagent", want: "subagent", spawned: true},
@@ -950,7 +1238,11 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 				exported, err := d.GetArtifactExportSession(ctx, "worker")
 				require.NoError(t, err)
 				assert.Nil(t, exported.ParentSessionID)
-				assert.Equal(t, classification.want, exported.RelationshipType)
+				wantExport := classification.want
+				if classification.exportEmpty {
+					wantExport = ""
+				}
+				assert.Equal(t, wantExport, exported.RelationshipType)
 				switch action {
 				case "clear":
 					_, err = d.ClearSessionExternalParent(ctx, "worker")
@@ -968,6 +1260,80 @@ func TestAppliedLauncherParentRestoresParserClassification(t *testing.T) {
 				require.NoError(t, err)
 				assert.Nil(t, worker.ParentSessionID)
 				assert.Equal(t, classification.want, worker.RelationshipType)
+			})
+		}
+	}
+}
+
+func TestVSCodeLegacyReplyPinConversion(t *testing.T) {
+	for _, scenario := range []string{"shifted", "duplicate-old", "duplicate-new", "changed-prompt", "zero-time"} {
+		writers := []string{"replace"}
+		if scenario == "shifted" {
+			writers = append(writers, "copy")
+		}
+		for _, writer := range writers {
+			t.Run(scenario+"/"+writer, func(t *testing.T) {
+				d := testDB(t)
+				insertSession(t, d, "s1", "project", func(s *Session) { s.Agent = "vscode-copilot" })
+				stamp := "2026-08-06T05:51:31.425Z"
+				if scenario == "zero-time" {
+					stamp = ""
+				}
+				old := []Message{
+					{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Which release?", Timestamp: stamp},
+					{SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "Let me check.", Timestamp: stamp},
+				}
+				incoming := []Message{
+					{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Earlier question", Timestamp: stamp, SourceUUID: "vscode-copilot:user:earlier"},
+					{SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "Earlier answer", Timestamp: stamp, SourceUUID: "vscode-copilot:assistant:earlier"},
+					{SessionID: "s1", Ordinal: 2, Role: "user", Content: "Which release?", Timestamp: stamp, SourceUUID: "vscode-copilot:user:r1"},
+					{SessionID: "s1", Ordinal: 3, Role: "assistant", Content: "[Tool: fetch]\nThe newest release is v2.", Timestamp: stamp, SourceUUID: "vscode-copilot:assistant:r1"},
+				}
+				switch scenario {
+				case "shifted":
+					// Matching the old text must not pin this unrelated reply too.
+					incoming[1].Content = "Let me check."
+				case "duplicate-old":
+					extra := append([]Message(nil), old...)
+					extra[0].Ordinal, extra[1].Ordinal = 2, 3
+					old = append(old, extra...)
+				case "duplicate-new":
+					incoming[0].Content = "Which release?"
+				case "changed-prompt":
+					incoming[2].Content = "A different question"
+				}
+				insertMessages(t, d, old...)
+				stored, err := d.GetAllMessages(t.Context(), "s1")
+				require.NoError(t, err)
+				note := "Release notes"
+				_, err = d.PinMessage(t.Context(), "s1", stored[1].ID, &note)
+				require.NoError(t, err)
+				beforePins, err := d.ListPinnedMessages(t.Context(), "", "")
+				require.NoError(t, err)
+				require.Len(t, beforePins, 1)
+				if writer == "copy" {
+					fresh := testDB(t)
+					insertSession(t, fresh, "s1", "project", func(s *Session) { s.Agent = "vscode-copilot" })
+					insertMessages(t, fresh, incoming...)
+					path := d.Path()
+					require.NoError(t, d.Close())
+					require.NoError(t, fresh.CopySessionMetadataFrom(t.Context(), path))
+					d = fresh
+				} else {
+					require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", incoming))
+				}
+				pins, err := d.ListPinnedMessages(t.Context(), "", "")
+				require.NoError(t, err)
+				if scenario != "shifted" {
+					assert.Empty(t, pins)
+					return
+				}
+				require.Len(t, pins, 1)
+				assert.Equal(t, 3, pins[0].Ordinal)
+				assert.Equal(t, &note, pins[0].Note)
+				assert.Equal(t, beforePins[0].CreatedAt, pins[0].CreatedAt)
+				require.NotNil(t, pins[0].Content)
+				assert.Contains(t, *pins[0].Content, "The newest release is v2.")
 			})
 		}
 	}

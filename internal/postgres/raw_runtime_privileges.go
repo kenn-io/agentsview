@@ -21,6 +21,7 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"tool_result_events", "SELECT,INSERT"},
 	{"usage_events", "SELECT,INSERT"},
 	{"session_plan_usage", "SELECT,INSERT"},
+	{"session_usage_totals", "SELECT,INSERT"},
 	{"secret_findings", "SELECT,INSERT"},
 	{"friction_findings", "SELECT,INSERT,DELETE"},
 	{"excluded_sessions", "SELECT,INSERT,UPDATE"},
@@ -31,6 +32,7 @@ var hostedProjectionPrivileges = []struct{ table, privileges string }{
 	{"raw_projection_generations", "SELECT,INSERT"},
 	{"raw_session_groups", "SELECT,INSERT,UPDATE"},
 	{"raw_content_revisions", "SELECT,INSERT,UPDATE"},
+	{"raw_message_dialogue", "SELECT,INSERT,UPDATE,DELETE"},
 	{"raw_session_branches", "SELECT,INSERT,UPDATE"},
 	{"session_sources", "SELECT,INSERT,UPDATE,DELETE"},
 	{"raw_source_contributions", "SELECT,INSERT"},
@@ -76,6 +78,14 @@ func CheckHostedRuntimeWritable(ctx context.Context, database *sql.DB, schema st
 	if !observationsWritable {
 		return errors.New("hosted runtime cannot update tool_calls observed_outcome, observed_repeat, and sequence_ending; owner provisioning required")
 	}
+	var dialogueWritable bool
+	err = database.QueryRowContext(ctx, `SELECT COALESCE(bool_and(has_column_privilege(a.attrelid, a.attnum, 'UPDATE')), false) FROM pg_attribute a WHERE a.attrelid = to_regclass(format('%I.messages', $1::text)) AND a.attname = 'dialogue_text' AND NOT a.attisdropped`, schema).Scan(&dialogueWritable)
+	if err != nil {
+		return fmt.Errorf("checking message dialogue privileges: %w", err)
+	}
+	if !dialogueWritable {
+		return errors.New("hosted runtime cannot update messages.dialogue_text; owner provisioning required")
+	}
 	// nextval accepts USAGE or UPDATE. GENERATED AS IDENTITY does not require
 	// sequence privileges; neither does a provisioned sequence-free ID default.
 	for _, table := range []string{"tool_calls", "tool_result_events", "usage_events", "pinned_messages"} {
@@ -89,7 +99,7 @@ func CheckHostedRuntimeWritable(ctx context.Context, database *sql.DB, schema st
 		}
 	}
 	if archive.UsageOnly() {
-		return checkHostedUsageVectorPrivileges(ctx, database, schema)
+		return checkHostedUsageVectorPrivileges(ctx, database, schema, "")
 	}
 	return nil
 }
@@ -106,7 +116,25 @@ func checkHostedTablePrivileges(ctx context.Context, database *sql.DB, schema, t
 	return nil
 }
 
-func checkHostedUsageVectorPrivileges(ctx context.Context, database *sql.DB, schema string) error {
+func checkHostedUsageVectorPrivileges(ctx context.Context, database *sql.DB, schema, fingerprint string) error {
+	var active int64
+	if fingerprint != "" {
+		id, _, ok, err := LookupVectorGeneration(ctx, database, fingerprint)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("hosted embedding generation is missing; run hosted-provision")
+		}
+		exists, err := VectorChunkTableExists(ctx, database, id)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("%s is missing; run hosted-provision", vectorChunkTable(id))
+		}
+		active = id
+	}
 	var exists bool
 	if err := database.QueryRowContext(ctx, `SELECT to_regclass(format('%I.vector_documents',$1::text)) IS NOT NULL`, schema).Scan(&exists); err != nil {
 		return err
@@ -114,7 +142,11 @@ func checkHostedUsageVectorPrivileges(ctx context.Context, database *sql.DB, sch
 	if !exists {
 		return nil
 	}
-	for _, grant := range []struct{ table, privileges string }{{"vector_generations", "SELECT"}, {"vector_documents", "SELECT,DELETE"}, {"vector_push_state", "SELECT,DELETE"}} {
+	shared := "SELECT,DELETE"
+	if fingerprint != "" {
+		shared = "SELECT,INSERT,UPDATE,DELETE"
+	}
+	for _, grant := range []struct{ table, privileges string }{{"vector_generations", "SELECT"}, {"vector_documents", shared}, {"vector_push_state", shared}} {
 		if err := checkHostedTablePrivileges(ctx, database, schema, grant.table, grant.privileges); err != nil {
 			return err
 		}
@@ -140,9 +172,18 @@ func checkHostedUsageVectorPrivileges(ctx context.Context, database *sql.DB, sch
 		return err
 	}
 	for _, table := range tables {
-		if err = checkHostedTablePrivileges(ctx, database, schema, table, "SELECT,DELETE"); err != nil {
+		privileges := "SELECT,DELETE"
+		if active != 0 && table == vectorChunkTable(active) {
+			privileges = "SELECT,INSERT,DELETE"
+		}
+		if err = checkHostedTablePrivileges(ctx, database, schema, table, privileges); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// CheckHostedVectorPrivileges checks the grants needed by the embedding worker.
+func CheckHostedVectorPrivileges(ctx context.Context, database *sql.DB, schema, fingerprint string) error {
+	return checkHostedUsageVectorPrivileges(ctx, database, schema, fingerprint)
 }

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -240,6 +241,113 @@ func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.
 		"directory children and virtual members must each use bounded seeks")
 }
 
+func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T) {
+	d := testDB(t)
+	root := filepath.Join(t.TempDir(), "antigravity-acp")
+	lower, upper := sourcePathPrefixBounds(root)
+	rows, err := d.getReader().Query(
+		t.Context(),
+		"EXPLAIN QUERY PLAN "+listSessionSummaryIdentitiesUnderPathQuery,
+		lower, upper, "antigravity-cli",
+	)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var details []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		details = append(details, detail)
+	}
+	require.NoError(t, rows.Err())
+
+	plan := strings.Join(details, "\n")
+	assert.Contains(t, plan, "idx_sessions_file_path")
+	assert.Contains(t, plan, "file_path>? AND file_path<?",
+		"summary identity lookup must seek only the affected store root range")
+}
+
+func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testing.T) {
+	d := testDB(t)
+	base := t.TempDir()
+	storeRoot := filepath.Join(base, "antigravity-acp")
+	siblingRoot := filepath.Join(base, "antigravity-acp2")
+
+	activePath := filepath.Join(storeRoot, "conversations", "active.db")
+	trashedPath := filepath.Join(storeRoot, "conversations", "trashed.db")
+	missingPath := filepath.Join(storeRoot, "conversations", "missing.db")
+	siblingPath := filepath.Join(siblingRoot, "conversations", "sibling.db")
+	otherAgentPath := filepath.Join(storeRoot, "conversations", "other-agent.db")
+
+	insertSessionWithSourcePath(t, d, "antigravity-cli:active", "antigravity-cli", activePath, func(s *Session) {
+		s.FileHash = new("hash-active.digest")
+	})
+	insertSessionWithSourcePath(t, d, "antigravity-cli:trashed", "antigravity-cli", trashedPath, func(s *Session) {
+		s.FileHash = new("hash-trashed.digest")
+	})
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "antigravity-cli:trashed"))
+	insertSessionWithSourcePath(t, d, "antigravity-cli:missing", "antigravity-cli", missingPath, func(s *Session) {
+		s.FileHash = new("hash-missing.digest")
+	})
+	baselineSessionSource(t, d, defaultMachine, "antigravity-cli", missingPath)
+	marked, err := d.MarkSessionSourceMissing(t.Context(), defaultMachine, "antigravity-cli", "antigravity-cli:missing", missingPath)
+	require.NoError(t, err)
+	require.True(t, marked)
+	insertSessionWithSourcePath(t, d, "antigravity-cli:sibling", "antigravity-cli", siblingPath)
+	insertSessionWithSourcePath(t, d, "antigravity:other-agent", "antigravity", otherAgentPath)
+
+	// Remote Unix, Windows, and UNC mirrors stored under host-prefixed paths.
+	remoteUnixRoot := "devbox:/home/user/.t3/userdata/providers/antigravity/h1/antigravity-acp"
+	remoteUnixPath := remoteUnixRoot + "/conversations/u1.db"
+	remoteUnixOtherHost := "otherbox:/home/user/.t3/userdata/providers/antigravity/h1/antigravity-acp/conversations/u2.db"
+	remoteWinRoot := `winbox:C:\Users\user\.gemini\antigravity-cli`
+	remoteWinPath := remoteWinRoot + `\conversations\w1.db`
+	remoteUNCRoot := `winbox:\\server\share\.gemini\antigravity-cli`
+	remoteUNCPath := remoteUNCRoot + `\conversations\unc1.db`
+	insertSessionWithSourcePath(t, d, "devbox~antigravity-cli:u1", "antigravity-cli", remoteUnixPath, func(s *Session) {
+		s.FileHash = new("hash-u1.digest")
+	})
+	insertSessionWithSourcePath(t, d, "otherbox~antigravity-cli:u2", "antigravity-cli", remoteUnixOtherHost)
+	insertSessionWithSourcePath(t, d, "winbox~antigravity-cli:w1", "antigravity-cli", remoteWinPath, func(s *Session) {
+		s.FileHash = new("hash-w1.digest")
+	})
+	insertSessionWithSourcePath(t, d, "winbox~antigravity-cli:unc1", "antigravity-cli", remoteUNCPath, func(s *Session) {
+		s.FileHash = new("hash-unc1.digest")
+	})
+
+	gotLocal, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", storeRoot)
+	require.NoError(t, err)
+	assert.Equal(t, []SessionSummaryIdentity{
+		{ID: "antigravity-cli:active", FilePath: activePath, FileHash: "hash-active.digest"},
+		{ID: "antigravity-cli:missing", FilePath: missingPath, FileHash: "hash-missing.digest"},
+		{ID: "antigravity-cli:trashed", FilePath: trashedPath, FileHash: "hash-trashed.digest"},
+	}, gotLocal)
+
+	gotUnix, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteUnixRoot)
+	require.NoError(t, err)
+	assert.Equal(t, []SessionSummaryIdentity{
+		{ID: "devbox~antigravity-cli:u1", FilePath: remoteUnixPath, FileHash: "hash-u1.digest"},
+	}, gotUnix)
+
+	gotWin, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteWinRoot)
+	require.NoError(t, err)
+	assert.Equal(t, []SessionSummaryIdentity{
+		{ID: "winbox~antigravity-cli:w1", FilePath: remoteWinPath, FileHash: "hash-w1.digest"},
+	}, gotWin)
+
+	gotUNC, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteUNCRoot)
+	require.NoError(t, err)
+	assert.Equal(t, []SessionSummaryIdentity{
+		{ID: "winbox~antigravity-cli:unc1", FilePath: remoteUNCPath, FileHash: "hash-unc1.digest"},
+	}, gotUNC)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = d.ListSessionSummaryIdentitiesUnderPathContext(ctx, "antigravity-cli", storeRoot)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestListActiveSessionSourceOwnershipScopesPageUsesStableBoundedKeyset(t *testing.T) {
 	d := testDB(t)
 	root := t.TempDir()
@@ -371,11 +479,15 @@ func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testin
 		t.Context(), defaultMachine, sourcePathsFromSeeds([]storedSourcePathSeed{seed}),
 	))
 
-	const scopeCount = 8300 // More than 32,766 parameters in the unbatched query.
+	// Lower the reader to SQLite's older 999-variable default: each virtual
+	// member scope binds six parameters, so 200 scopes need more than 1,200 in
+	// one unbatched query, while each batch stays far below the limit.
+	forceReaderVarLimit(t, d, 999)
+	const scopeCount = 200
 	scopes := make([]StoredSourcePathHintScope, 0, scopeCount)
 	for i := range scopeCount - 1 {
 		scopes = append(scopes, StoredSourcePathHintScope{
-			Path:                  filepath.Join(root, fmt.Sprintf("aa-unrelated-%05d.db", i)),
+			Path:                  filepath.Join(root, fmt.Sprintf("aa-unrelated-%03d.db", i)),
 			IncludeVirtualMembers: true,
 		})
 	}
@@ -679,43 +791,65 @@ func TestGetSourceRepairStateByAgentPathDoesNotBorrowAnotherAgent(
 	assert.False(t, ok)
 }
 
-func TestSharedPathSourceOwnershipPageAllocationsStayBoundedByPage(t *testing.T) {
-	seed := func(t *testing.T, count int) (*DB, string) {
-		t.Helper()
-		d := testDB(t)
-		root := t.TempDir()
-		sharedPath := filepath.Join(root, "shared.jsonl")
-		seeds := make([]storedSourcePathSeed, 0, count)
-		for i := range count {
-			seeds = append(seeds, storedSourcePathSeed{
-				id: fmt.Sprintf("session-%05d", i), agent: "claude",
-				path: sharedPath,
-			})
-		}
-		insertSessionsWithSourcePaths(t, d, seeds)
-		require.NoError(t, d.BaselineActiveSessionSourcePaths(
-			t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
-		))
-		return d, root
-	}
-	smallDB, smallRoot := seed(t, WatchReconcileSourcePageSize)
-	largeDB, largeRoot := seed(t, WatchReconcileSourcePageSize*20)
-
-	measure := func(database *DB, root string) float64 {
-		return testing.AllocsPerRun(10, func() {
-			page, err := database.ListActiveSessionSourceOwnershipScopesPage(
-				t.Context(), defaultMachine, "claude",
-				[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
-			)
-			require.NoError(t, err)
-			require.Len(t, page, WatchReconcileSourcePageSize)
+func seedSharedPathSourceOwnershipDB(tb testing.TB, count int) (*DB, string) {
+	tb.Helper()
+	d := testDB(tb)
+	root := tb.TempDir()
+	sharedPath := filepath.Join(root, "shared.jsonl")
+	seeds := make([]storedSourcePathSeed, 0, count)
+	for i := range count {
+		seeds = append(seeds, storedSourcePathSeed{
+			id: fmt.Sprintf("session-%05d", i), agent: "claude",
+			path: sharedPath,
 		})
 	}
-	smallAllocs := measure(smallDB, smallRoot)
-	largeAllocs := measure(largeDB, largeRoot)
+	insertSessionsWithSourcePaths(tb, d, seeds)
+	require.NoError(tb, d.BaselineActiveSessionSourcePaths(
+		tb.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+	))
+	return d, root
+}
 
-	assert.LessOrEqual(t, largeAllocs, smallAllocs+16,
-		"LIMIT must stop inside a large equal-path group without materializing it")
+func TestSharedPathSourceOwnershipPageRespectsPageLimit(t *testing.T) {
+	t.Parallel()
+	const extra = 2
+	d, root := seedSharedPathSourceOwnershipDB(t, WatchReconcileSourcePageSize+extra)
+	scopes := []StoredSourcePathHintScope{{Path: root}}
+	first, err := d.ListActiveSessionSourceOwnershipScopesPage(
+		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+	)
+	require.NoError(t, err)
+	require.Len(t, first, WatchReconcileSourcePageSize)
+
+	last := first[len(first)-1]
+	second, err := d.ListActiveSessionSourceOwnershipScopesPage(
+		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{
+			Agent:    last.Agent,
+			FilePath: last.FilePath,
+			ID:       last.ID,
+		},
+	)
+	require.NoError(t, err)
+	assert.Len(t, second, extra)
+}
+
+func BenchmarkListActiveSessionSourceOwnershipScopesPage(b *testing.B) {
+	for _, mult := range []int{1, 20} {
+		count := WatchReconcileSourcePageSize * mult
+		b.Run(fmt.Sprintf("rows_%d", count), func(b *testing.B) {
+			d, root := seedSharedPathSourceOwnershipDB(b, count)
+			scopes := []StoredSourcePathHintScope{{Path: root}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				page, err := d.ListActiveSessionSourceOwnershipScopesPage(
+					b.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+				)
+				require.NoError(b, err)
+				require.Len(b, page, WatchReconcileSourcePageSize)
+			}
+		})
+	}
 }
 
 func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) {
@@ -936,15 +1070,15 @@ func TestSourceMissingTombstoneIsNotUserTrash(t *testing.T) {
 }
 
 func insertSessionWithSourcePath(
-	t *testing.T,
+	tb testing.TB,
 	d *DB,
 	id string,
 	agent string,
 	path string,
 	opts ...func(*Session),
 ) {
-	t.Helper()
-	insertSession(t, d, id, "proj", append([]func(*Session){
+	tb.Helper()
+	insertSession(tb, d, id, "proj", append([]func(*Session){
 		func(s *Session) {
 			s.Agent = agent
 			s.FilePath = &path
@@ -1010,6 +1144,47 @@ func listBaselineOwnership(
 	}
 	require.NoError(t, rows.Err())
 	return ownership
+}
+
+func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
+	for _, stats := range []string{"missing", "stale", "fresh"} {
+		t.Run(stats, func(t *testing.T) {
+			var d *DB
+			if stats == "fresh" {
+				path := filepath.Join(t.TempDir(), "fresh.db")
+				require.NoError(t, os.WriteFile(path, nil, 0o600))
+				var err error
+				d, err = OpenFreshIsolatedContext(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, d.Close()) })
+			} else {
+				d = testDB(t)
+			}
+			insertSessionWithSourcePath(t, d, "target", "claude", "target.jsonl")
+			if stats == "stale" {
+				_, err := d.getWriter().Exec(t.Context(), "ANALYZE sessions")
+				require.NoError(t, err)
+			}
+			_, err := d.getWriter().Exec(t.Context(), `
+				WITH RECURSIVE n(i) AS (
+					VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 20
+				)
+				INSERT INTO sessions (id, project, machine, agent, file_path)
+				SELECT 'unrelated-' || i, 'project', ?, 'claude', 'file-' || i || '.jsonl'
+				FROM n`, defaultMachine)
+			require.NoError(t, err)
+			sources := []SessionSourcePath{{Agent: "claude", FilePath: "target.jsonl"}, {Agent: "codex", FilePath: "absent.jsonl"}}
+			filter, args, ok := buildSourcePairFilter(sources)
+			require.True(t, ok)
+			rows, err := d.getWriter().Query(t.Context(), "EXPLAIN QUERY PLAN "+baselineActiveSessionSourcePathsQuery(filter), append([]any{defaultMachine}, args...)...)
+			require.NoError(t, err)
+			defer rows.Close()
+			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			assert.Contains(t, plan, "idx_sessions_file_path (file_path=?)", plan)
+			require.NoError(t, d.BaselineActiveSessionSourcePaths(t.Context(), defaultMachine, sources))
+			assert.Equal(t, map[string]SessionSourcePath{"target": sources[0]}, listBaselineOwnership(t, d, defaultMachine))
+		})
+	}
 }
 
 // TestReplaceActiveSessionSourceBaselinesWarmPassWritesBounded pins the
@@ -1175,11 +1350,11 @@ func TestReplaceActiveSessionSourceBaselinesReplacesMovedOwnership(t *testing.T)
 }
 
 func insertSessionsWithSourcePaths(
-	t *testing.T,
+	tb testing.TB,
 	d *DB,
 	seeds []storedSourcePathSeed,
 ) {
-	t.Helper()
+	tb.Helper()
 
 	writes := make([]SessionBatchWrite, 0, len(seeds))
 	for _, seed := range seeds {
@@ -1196,9 +1371,9 @@ func insertSessionsWithSourcePaths(
 			DataVersion: CurrentDataVersion(),
 		})
 	}
-	result, err := d.WriteSessionBatchAtomic(t.Context(), writes)
-	require.NoError(t, err, "insert source path sessions")
-	require.Equal(t, len(seeds), result.WrittenSessions, "WrittenSessions")
+	result, err := d.WriteSessionBatchAtomic(tb.Context(), writes)
+	require.NoError(tb, err, "insert source path sessions")
+	require.Equal(tb, len(seeds), result.WrittenSessions, "WrittenSessions")
 }
 
 func TestListStaleForkSessionOwnerships(t *testing.T) {

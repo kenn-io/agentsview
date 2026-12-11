@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -43,17 +44,30 @@ func s3SourceFileInfo(file parser.DiscoveredFile) (os.FileInfo, error) {
 }
 
 func s3SourceFingerprint(file parser.DiscoveredFile) string {
-	if file.SourceFingerprint != "" {
-		return file.SourceFingerprint
+	fingerprint := file.SourceFingerprint
+	size := file.SourceSize
+	if fingerprint == "" && file.SourceMtime == 0 {
+		obj, err := statS3SourceObject(file)
+		if err != nil {
+			return ""
+		}
+		fingerprint, size = obj.Fingerprint, obj.Size
 	}
-	if file.SourceMtime != 0 {
-		return ""
+	if file.Agent == parser.AgentCursor {
+		// The Cursor transcript cap decides whether an object imports, so it
+		// is part of the skip-cache identity of an oversized object, and of
+		// any object without a fingerprint of its own: an empty fingerprint
+		// would let the cached skip survive a raised cap.
+		limit := parser.CursorMaxTranscriptBytes()
+		capIdentity := "cursor_max_bytes=" + strconv.FormatInt(limit, 10)
+		if fingerprint == "" {
+			return capIdentity
+		}
+		if size > limit {
+			return fingerprint + "|" + capIdentity
+		}
 	}
-	obj, err := statS3SourceObject(file)
-	if err != nil {
-		return ""
-	}
-	return obj.Fingerprint
+	return fingerprint
 }
 
 func statS3SourceObject(file parser.DiscoveredFile) (parser.S3Object, error) {
@@ -109,35 +123,36 @@ func (e *Engine) s3SourceMetadataChanged(ctx context.Context, file parser.Discov
 	if err != nil || storedID == "" {
 		return true
 	}
-	return e.s3SourceMetadataChangedFromInfo(ctx,
+	changed, _ := e.s3SourceMetadataChangedFromInfo(ctx,
 		file, storedID, file.SourceSize, file.SourceMtime, file.SourceFingerprint,
 	)
+	return changed
 }
 
 func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 	file parser.DiscoveredFile, sessionID string,
 	size, mtime int64, sourceFingerprint string,
-) bool {
+) (changed, stored bool) {
 	if sessionID == "" {
-		return false
-	}
-	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
-		return true
+		return false, false
 	}
 	storedSize, storedMtime, ok := e.db.GetSessionFileInfo(ctx, sessionID)
 	if !ok {
-		return true
+		return true, false
+	}
+	if !parser.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
+		return true, true
 	}
 	if storedSize != size || storedMtime != mtime {
-		return true
+		return true, true
 	}
 	if sourceFingerprint != "" {
 		storedHash, ok := e.db.GetSessionFileHash(ctx, sessionID)
 		if !ok || storedHash != sourceFingerprint {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 // Shared-ID sources must compare metadata with the row owned by this object.
@@ -224,6 +239,7 @@ func (e *Engine) s3CodexIndexSnapshot(
 }
 
 func (e *Engine) s3CodexIndexNeedsRefreshSince(
+	ctx context.Context,
 	file parser.DiscoveredFile,
 	cutoffNs int64,
 ) bool {
@@ -264,11 +280,28 @@ func (e *Engine) s3CodexIndexNeedsRefreshSince(
 	if !ok {
 		return false
 	}
-	return e.s3CodexStoredNameDiffers(file, uuid, title)
+	return e.s3CodexStoredNameDiffers(ctx, file, uuid, title)
+}
+
+// s3CodexCachedSkipIndexChanged reports whether session_index.jsonl renamed
+// the Codex session behind a cached S3 skip. The rollout fingerprint does not
+// cover the index, so a cached skip must check it the way processS3Session
+// does for an unchanged rollout.
+func (e *Engine) s3CodexCachedSkipIndexChanged(
+	ctx context.Context, file parser.DiscoveredFile,
+) (bool, error) {
+	if file.Agent != parser.AgentCodex {
+		return false, nil
+	}
+	uuid := parser.CodexSessionUUIDFromFilename(path.Base(file.Path))
+	if uuid == "" {
+		return false, nil
+	}
+	return e.s3CodexIndexSessionNameChanged(ctx, file, uuid)
 }
 
 func (e *Engine) s3CodexIndexSessionNameChanged(
-	file parser.DiscoveredFile, uuid string,
+	ctx context.Context, file parser.DiscoveredFile, uuid string,
 ) (bool, error) {
 	indexURI, ok := parser.CodexS3SessionIndexURI(file.Path)
 	if !ok {
@@ -288,17 +321,17 @@ func (e *Engine) s3CodexIndexSessionNameChanged(
 	if !ok {
 		return false, nil
 	}
-	return e.s3CodexStoredNameDiffers(file, uuid, title), nil
+	return e.s3CodexStoredNameDiffers(ctx, file, uuid, title), nil
 }
 
 func (e *Engine) s3CodexStoredNameDiffers(
-	file parser.DiscoveredFile, uuid, indexTitle string,
+	ctx context.Context, file parser.DiscoveredFile, uuid, indexTitle string,
 ) bool {
 	sessionID := applyIDPrefixToID(
 		s3SessionIDPrefix(file.Machine), "codex:"+uuid,
 	)
 	return e.codexStoredNameDiffersBySessionID(
-		sessionID, indexTitle, false,
+		ctx, sessionID, indexTitle, false,
 	)
 }
 

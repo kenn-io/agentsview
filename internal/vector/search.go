@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/sqlitevec"
 )
 
 // snippetMaxRunes bounds the length of a Hit's Snippet; longer chunks are
@@ -108,16 +109,19 @@ func (ix *Index) Search(
 func (ix *Index) SearchPage(
 	ctx context.Context, enc kitvec.EncodeFunc, query string, limit int,
 ) ([]Hit, bool, error) {
-	search, err := ix.PrepareSearch(ctx, enc, query)
+	search, err := ix.PrepareSearch(ctx, enc, query, false)
 	if err != nil {
 		return nil, false, err
 	}
 	return search(ctx, limit)
 }
 
-// PrepareSearch pins the active generation and encodes once for candidate expansion within a request.
+// PrepareSearch pins the active generation and encodes once for candidate expansion.
+// Its returned page is for one request and must not be called concurrently.
+// keepWindow retains the first candidate window across writes. New matches may
+// appear on the next search; changed or deleted cached matches are dropped.
 func (ix *Index) PrepareSearch(
-	ctx context.Context, enc kitvec.EncodeFunc, query string,
+	ctx context.Context, enc kitvec.EncodeFunc, query string, keepWindow bool,
 ) (func(context.Context, int) ([]Hit, bool, error), error) {
 	if ix.versionMismatch {
 		return nil, ErrMirrorVersionMismatch
@@ -136,23 +140,52 @@ func (ix *Index) PrepareSearch(
 		return nil, &QueryEncodeError{Err: err}
 	}
 
+	w := &prefixWindow{ix: ix, active: active, query: queryVector, keep: keepWindow}
+	first := true
 	return func(ctx context.Context, limit int) ([]Hit, bool, error) {
-		hits, err := ix.store.QueryGeneration(ctx, active, queryVector, limit)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
+		var hits []kitvec.Hit[string]
+		var ok bool
+		if (keepWindow || !first) && limit <= MaxKNNCandidates {
+			hits, ok = w.prefix(ctx, limit)
 		}
-		exhausted := len(hits) < limit
-		hits, err = kitvec.RollupByDocument(hits)
-		if err != nil {
-			return nil, false, fmt.Errorf("search: %w", err)
+		first = false
+		if !ok {
+			var err error
+			hits, err = ix.store.QueryGeneration(ctx, active, queryVector, limit)
+			if err != nil {
+				return nil, false, fmt.Errorf("search: %w", err)
+			}
 		}
-		if len(hits) > limit {
-			hits = hits[:limit]
-		}
-
-		hydrated, err := ix.hydrateHits(ctx, hits)
-		return hydrated, exhausted, err
+		hydrated, count, err := ix.hydrateHits(ctx, hits)
+		return hydrated, count < limit, err
 	}, nil
+}
+
+// prefixWindow caches one KNN window for a prepared search. Unless keep is set,
+// it rebuilds after another connection commits to vectors.db.
+type prefixWindow struct {
+	ix      *Index
+	active  string
+	query   []float32
+	window  sqlitevec.PrefixWindow[string]
+	version int64
+	built   bool
+	keep    bool
+}
+
+func (w *prefixWindow) prefix(ctx context.Context, limit int) ([]kitvec.Hit[string], bool) {
+	var version int64
+	if !w.keep && w.ix.changeDB.QueryRowContext(ctx, "PRAGMA data_version").Scan(&version) != nil {
+		return nil, false
+	}
+	if !w.built || version != w.version {
+		window, err := w.ix.store.QueryGenerationPrefixWindow(ctx, w.active, w.query, MaxKNNCandidates-1)
+		if err != nil {
+			return nil, false
+		}
+		w.window, w.version, w.built = window, version, true
+	}
+	return w.window.Prefix(limit)
 }
 
 // MaxSearchCandidates reports the largest KNN candidate count accepted by
@@ -206,17 +239,18 @@ type mirrorDoc struct {
 	subordinate bool
 	offsets     []db.UnitOffset
 	content     string
+	revision    string
 }
 
 // hydrateHits maps kit's doc-key-level hits to agentsview Hits: it looks up
 // each doc_key's mirror row in one query, anchors run hits to a member
 // ordinal, and computes a snippet by re-splitting content. Hits whose
-// doc_key vanished from the mirror mid-flight (a concurrent Refresh
-// reconciled it away) are dropped rather than erroring, since the search
-// itself still succeeded.
-func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, error) {
+// doc_key vanished or changed since its vector was indexed are dropped,
+// since the search itself still succeeded. The count includes every fetched
+// candidate, including those dropped during hydration.
+func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]Hit, int, error) {
 	if len(hits) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 
 	docKeys := make([]string, len(hits))
@@ -225,18 +259,27 @@ func (ix *Index) hydrateHits(ctx context.Context, hits []kitvec.Hit[string]) ([]
 	}
 	docs, err := ix.lookupMirrorDocs(ctx, docKeys)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-
-	out := make([]Hit, 0, len(hits))
+	count := len(hits)
+	fresh := hits[:0]
 	for _, h := range hits {
 		doc, ok := docs[h.Doc]
-		if !ok {
-			continue
+		if ok && h.Revision == doc.revision {
+			if doc.ordinal >= 0 {
+				fresh = append(fresh, h)
+			}
 		}
-		out = append(out, ix.resolveHit(h, doc))
 	}
-	return out, nil
+	rolled, err := kitvec.RollupByDocument(fresh)
+	if err != nil {
+		return nil, 0, fmt.Errorf("search: %w", err)
+	}
+	out := make([]Hit, 0, len(rolled))
+	for _, h := range rolled {
+		out = append(out, ix.resolveHit(h, docs[h.Doc]))
+	}
+	return out, count, nil
 }
 
 // resolveHit builds the Hit for one matched document. A user document
@@ -368,16 +411,15 @@ func anchorMemberIndex(offsets []db.UnitOffset, start, end int) int {
 // (large limit * over-fetch factor) can carry thousands of doc keys, well
 // past what a single IN (...) clause can bind. A key with no matching row is
 // simply absent from the result. Rows parked at a negative sentinel ordinal
-// by a concurrent Refresh (see evictSlotOccupant) are excluded the same way:
-// mid-refresh state must never hydrate into a hit with a negative ordinal.
+// by a concurrent Refresh retain their candidate slot but are not hydrated.
 func (ix *Index) lookupMirrorDocs(ctx context.Context, docKeys []string) (map[string]mirrorDoc, error) {
 	docs := make(map[string]mirrorDoc, len(docKeys))
 	err := chunkKeys(docKeys, func(chunk []string) error {
 		placeholders, args := inPlaceholders(chunk)
 		rows, err := ix.db.QueryContext(ctx, `
-SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content
+SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content, content_hash
   FROM `+ix.spec.DocsTable+`
- WHERE ordinal >= 0 AND doc_key IN `+placeholders, args...)
+ WHERE doc_key IN `+placeholders, args...)
 		if err != nil {
 			return fmt.Errorf("look up search hit documents: %w", err)
 		}
@@ -386,13 +428,15 @@ SELECT doc_key, session_id, ordinal, ordinal_end, subordinate, offsets, content
 			var key, offsets string
 			var doc mirrorDoc
 			if err := rows.Scan(&key, &doc.sessionID, &doc.ordinal,
-				&doc.ordinalEnd, &doc.subordinate, &offsets, &doc.content); err != nil {
+				&doc.ordinalEnd, &doc.subordinate, &offsets, &doc.content, &doc.revision); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan search hit document: %w", err)
 			}
-			if err := json.Unmarshal([]byte(offsets), &doc.offsets); err != nil {
-				rows.Close()
-				return fmt.Errorf("parse offsets for search hit %s: %w", key, err)
+			if doc.ordinal >= 0 {
+				if err := json.Unmarshal([]byte(offsets), &doc.offsets); err != nil {
+					rows.Close()
+					return fmt.Errorf("parse offsets for search hit %s: %w", key, err)
+				}
 			}
 			docs[key] = doc
 		}
@@ -532,7 +576,15 @@ func (ix *Index) StaleActiveWithin(
 	if !hasActive {
 		return false, nil
 	}
-	matches, err := space.Matches(active)
+	return ix.generationStale(ctx, active, space, wantRevision, fresh)
+}
+
+// generationStale applies StaleActiveWithin's test to the generation key.
+func (ix *Index) generationStale(
+	ctx context.Context, key string, space embedmodel.Descriptor, wantRevision string,
+	fresh func(completed, want string) bool,
+) (bool, error) {
+	matches, err := space.Matches(key)
 	if err != nil {
 		return false, fmt.Errorf("matching active generation: %w", err)
 	}
@@ -542,7 +594,7 @@ func (ix *Index) StaleActiveWithin(
 	if wantRevision == "" {
 		return false, nil
 	}
-	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+active)
+	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+key)
 	if err != nil {
 		return false, fmt.Errorf("reading completed corpus revision: %w", err)
 	}

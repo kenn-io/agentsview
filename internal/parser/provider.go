@@ -17,6 +17,7 @@ const (
 	ProviderFeatureWatchRoots           = "watch roots"
 	ProviderFeatureActivityHints        = "activity hints"
 	ProviderFeatureChangedPathRelevance = "changed path relevance"
+	ProviderFeatureScopedDiscovery      = "scoped discovery"
 )
 
 // ErrUnsupportedProviderFeature identifies optional provider behavior that is
@@ -58,8 +59,18 @@ type ProviderConfig struct {
 	// RawCaptureProjectDirs preserves registry-derived project paths when a
 	// finite backfill rebuilds providers from its saved data directories.
 	RawCaptureProjectDirs map[string]string
-	Roots                 []string
-	Machine               string
+	// RawCaptureHermesProfilesContainerRoots preserves Hermes profile-container
+	// semantics when a backfill rebuilds a provider from canonical roots.
+	RawCaptureHermesProfilesContainerRoots map[string]bool
+	// RawCaptureHermesSpellings makes Hermes take each root's role from the
+	// root string itself (explicit state.db, bare sessions or plain home) and a
+	// linked profiles container's role from the spelling in MetadataDirs, which
+	// configuration resolved away. A bare sessions root that links to another
+	// directory inside its home also watches that home's database. Raw sync
+	// sets it at runtime; local sync keeps its resolved roots.
+	RawCaptureHermesSpellings bool
+	Roots                     []string
+	Machine                   string
 	// StableSourceSnapshots reports that source files cannot change during
 	// parsing. Bounded capture enables it after copying quiescent transcripts
 	// so providers can classify an invalid end-of-file record as durable.
@@ -74,6 +85,9 @@ type ProviderConfig struct {
 	// path (Aider) use it to seed those IDs from the canonical remote path
 	// rather than the changing temp path. Most providers ignore it.
 	PathRewriter func(string) string
+	// StoredPathResolver maps captured client paths to materialized entries.
+	// It is available during discovery and raw plan matching, before Parse.
+	StoredPathResolver func(string) (string, bool)
 	// SQLiteContainerListsWatermarkOnly authorizes a shared SQLite container
 	// at dbPath to use its complete-membership, session/project-watermark
 	// listing for this discovery pass. The caller's container gate decides
@@ -87,6 +101,7 @@ func (cfg ProviderConfig) Clone() ProviderConfig {
 	cfg.Roots = cfg.RootsCopy()
 	cfg.MetadataDirs = cloneMetadataDirs(cfg.MetadataDirs)
 	cfg.RawCaptureProjectDirs = maps.Clone(cfg.RawCaptureProjectDirs)
+	cfg.RawCaptureHermesProfilesContainerRoots = maps.Clone(cfg.RawCaptureHermesProfilesContainerRoots)
 	cfg.SourceMachines = maps.Clone(cfg.SourceMachines)
 	return cfg
 }
@@ -110,12 +125,18 @@ type StoredFingerprintProvider interface {
 }
 
 // ParseSourceSizer reports all bytes a full parse may read, including companion
-// sources. A negative size means unknown. It affects memory admission and
-// staging, never stored fingerprints or offsets. Providers without this
-// capability use the discovered source's size.
+// sources. A negative size means unknown. Returning ErrUseDefaultParseSourceSize
+// defers to the engine's default discovered-source sizing (for example, shared
+// SQLite container member-share estimates on hybrid providers). It affects
+// memory admission and staging, never stored fingerprints or offsets. Providers
+// without this capability use the discovered source's size.
 type ParseSourceSizer interface {
 	ParseSourceSize(context.Context, SourceRef) (int64, error)
 }
+
+// ErrUseDefaultParseSourceSize tells callers of ParseSourceSizer to keep the
+// engine's default discovered-source size estimate for this source.
+var ErrUseDefaultParseSourceSize = errors.New("use default parse source size")
 
 // SourceFingerprints, and normalized ParseResults without knowing whether the
 // backing data is a file, virtual DB row, sidecar set, remote canonical path, or
@@ -232,6 +253,8 @@ type ReconciliationSourceStateProvider interface {
 type ReconciliationSourceRank struct {
 	Class   int64
 	Recency int64
+	// TieBreak resolves provider-specific representation preferences after recency.
+	TieBreak int64
 	// Path breaks otherwise equal ranks in favor of the smaller path.
 	// Providers that do not rank by path leave it empty.
 	Path string
@@ -791,6 +814,7 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 		out = append(out, WatchRoot{
 			Path:             root.Path,
 			Recursive:        root.Recursive,
+			Optional:         root.Optional,
 			MaxDepth:         root.MaxDepth,
 			ExtraDirectories: append([]string(nil), root.ExtraDirectories...),
 			DebounceKey:      root.DebounceKey,
@@ -806,6 +830,10 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 type WatchRoot struct {
 	Path      string
 	Recursive bool
+	// Optional roots remain watched but do not make an audit incomplete while
+	// the path is absent. Providers use this for directories that may be created
+	// after an archive or home becomes available.
+	Optional bool
 	// MaxDepth limits a recursive root to directories at most MaxDepth
 	// levels below Path; zero means no limit. Set it when a provider reads
 	// only a fixed depth under a root whose deeper subtrees it never
@@ -1044,10 +1072,16 @@ type ParseRequest struct {
 type ParseOutcome struct {
 	Results            []ParseResultOutcome
 	ExcludedSessionIDs []string
-	SourceErrors       []SourceError
-	ResultSetComplete  bool
-	ForceReplace       bool
-	SkipReason         SkipReason
+	// EmptyPlaceholderSessionIDs names deterministic session IDs for files
+	// that currently carry no recoverable session data (such as encrypted
+	// Antigravity CLI implicit/*.pb files without companions). Sync deletes
+	// a listed row only after verifying the archived row has no messages,
+	// saved usage, or user curation, without recording a permanent exclusion.
+	EmptyPlaceholderSessionIDs []string
+	SourceErrors               []SourceError
+	ResultSetComplete          bool
+	ForceReplace               bool
+	SkipReason                 SkipReason
 }
 
 // ParseResultOutcome pairs a normalized parse result with per-session retry and
@@ -1093,6 +1127,10 @@ const (
 	SkipUnsupportedSource
 	SkipNonInteractive
 	SkipShadowedBySidecar
+	// SkipOversized marks a source larger than the provider will read into
+	// memory. The source holds a session the archive cannot ingest, so the
+	// sync counts it as skipped rather than failed and keeps any stored rows.
+	SkipOversized
 )
 
 // IncrementalRequest is the append-only parse input.
@@ -1109,6 +1147,11 @@ type IncrementalRequest struct {
 	// means cold-start reconstruction. A seed the provider cannot decode
 	// must be treated as IncrementalNeedsFullParse.
 	Seed []byte
+	// ForbidPrefixRescan makes a provider whose in-memory cursor missed
+	// return ErrIncrementalPrefixNotReserved before reading the committed
+	// prefix. The zero value permits the rescan; the sync engine sets it
+	// until it has reserved memory for one.
+	ForbidPrefixRescan bool
 	// LastEntryUUID is the UUID of the last entry stored for this
 	// session, used by DAG-aware parsers (Claude) to detect when an
 	// appended tail forks away from the stored tip and must trigger a
@@ -1141,6 +1184,8 @@ type IncrementalRequest struct {
 	// the appended assistant head continues exactly this message id.
 	// nil keeps the conservative fallback.
 	StoredLastClaudeMessageID *string
+	// StoredTailTimestamp is the last stored row's timestamp for hook ordering.
+	StoredTailTimestamp time.Time
 	// StoredSessionName is the session_name already persisted for this
 	// session ("" when the row carries none), or nil when the call site
 	// cannot supply it. Claude adopts a generated ai-title only when no
@@ -1152,11 +1197,18 @@ type IncrementalRequest struct {
 	StoredSessionName *string
 	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
 	StoredPRLinks map[string]struct{}
-	// StoredPendingUsageOrdinal is the last assistant message without token
-	// usage in the current turn, as resolved from the committed transcript.
-	// Codex uses it to attach a token_count that follows a late tool result
-	// without re-reading or rebuilding the committed prefix.
+	// PersistedToolResultSizes bounds each saved tool output a Claude parse
+	// resolves to the size the engine reserved memory for. A larger output is
+	// left unresolved; nil leaves reads at the 16 MiB cap.
+	PersistedToolResultSizes map[string]int64
+	// StoredPendingUsageOrdinal is the newest usage-less non-reasoning assistant
+	// in the current turn. Codex uses it to attach a late token count; reasoning
+	// is eligible only while newest, as in CodexCollectingSink.
 	StoredPendingUsageOrdinal *int
+	// StoredReasoningOrdinal is the newest assistant when it is usage-less reasoning.
+	StoredReasoningOrdinal *int
+	// StoredUsageTargetsExact permits a usage-only row when neither stored target exists.
+	StoredUsageTargetsExact bool
 }
 
 // IncrementalOutcome is the append-only parse output.
@@ -1179,6 +1231,7 @@ type IncrementalOutcome struct {
 	HasPeakContextTokens bool
 	TerminationStatus    *TerminationStatus
 	ForceReplace         bool
+	FullParseReason      string
 }
 
 // IncrementalStatus describes how an incremental parse attempt should proceed.
@@ -1196,6 +1249,32 @@ const (
 // replaces stored rows. It is provider-agnostic; parser-internal
 // fallbacks (Claude, Codex) are mapped to it at the provider seam.
 var ErrIncrementalNeedsFullParse = errors.New("incremental parse: appended lines require a replacing full parse")
+
+type fullParseError struct {
+	sentinel error
+	reason   string
+}
+
+func (e *fullParseError) Error() string                  { return e.sentinel.Error() + ": " + e.reason }
+func (e *fullParseError) Unwrap() error                  { return e.sentinel }
+func needsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
+
+// FullParseReason returns the reason attached to an incremental fallback.
+func FullParseReason(err error) string {
+	if fallback, ok := errors.AsType[*fullParseError](err); ok {
+		return fallback.reason
+	}
+	return ""
+}
+
+// IncrementalFullParse attaches a reason to the provider-independent fallback.
+func IncrementalFullParse(reason string) error {
+	return needsFullParse(ErrIncrementalNeedsFullParse, reason)
+}
+
+// ErrIncrementalPrefixNotReserved reports that resuming needs a committed
+// prefix rescan the caller has not reserved memory for.
+var ErrIncrementalPrefixNotReserved = errors.New("incremental parse: prefix rescan not reserved")
 
 // ProviderFactories returns one provider factory for every registered agent.
 func ProviderFactories() []ProviderFactory {
@@ -1244,12 +1323,16 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newCommandCodeProviderFactory(def)
 	case AgentCrush:
 		return newCrushProviderFactory(def)
+	case AgentFreebuffDesktop:
+		return newFreebuffDesktopProviderFactory(def)
 	case AgentCodex:
 		return newCodexProviderFactory(def)
 	case AgentTraeX:
 		return newTraeXProviderFactory(def)
 	case AgentAugureCode:
 		return newAugureCodeProviderFactory(def)
+	case AgentInterpreter:
+		return newOpenInterpreterProviderFactory(def)
 	case AgentCopilot:
 		return newCopilotProviderFactory(def)
 	case AgentCowork:
@@ -1278,6 +1361,8 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newAugureDesktopProviderFactory(def)
 	case AgentGrok:
 		return newGrokProviderFactory(def)
+	case AgentFactory:
+		return newFactoryProviderFactory(def)
 	case AgentGoose:
 		return newGooseProviderFactory(def)
 	case AgentIflow:
@@ -1286,7 +1371,7 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newGptmeProviderFactory(def)
 	case AgentGemini:
 		return newGeminiProviderFactory(def)
-	case AgentGeminiApps:
+	case AgentGeminiApps, AgentGrokWeb:
 		return newImportOnlyProviderFactory(def)
 	case AgentKimi:
 		return newKimiProviderFactory(def)
@@ -1310,7 +1395,7 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newOpenCodeProviderFactory(def)
 	case AgentOpenCodeReview:
 		return newOpenCodeReviewProviderFactory(def)
-	case AgentOMP, AgentOMO, AgentStepCode:
+	case AgentOMP, AgentOMO, AgentStepCode, AgentDirectAPI:
 		return newPiProviderFactory(def)
 	case AgentOpenClaw:
 		return newOpenClawProviderFactory(def)
@@ -1324,6 +1409,8 @@ func providerFactoryForDef(def AgentDef) ProviderFactory {
 		return newFxProviderFactory(def)
 	case AgentTau:
 		return newTauProviderFactory(def)
+	case AgentMusePersonal:
+		return newMusePersonalProviderFactory(def)
 	case AgentMuse:
 		return newMuseProviderFactory(def)
 	case AgentPrimeAgent:

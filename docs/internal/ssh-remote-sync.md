@@ -46,7 +46,7 @@ time. Each `serve` process loads configuration with `config.LoadReadOnly()`,
 resolves its own allowed targets fresh, authorizes the request against them,
 streams a zstd-compressed response, and exits; it never opens or creates
 `sessions.db` (one exception below), never creates the data directory, and
-never starts a daemon, watcher, or telemetry.
+never starts a daemon or watcher.
 
 `serve` refuses with a `forbidden` error when an existing local database is
 archive-only, the same check the HTTP remote-sync routes make, so a seeded or
@@ -81,9 +81,9 @@ already blocked on a full pipe: on Linux and macOS, `serve` reopens file
 descriptor 1 as non-blocking and pollable, and a goroutine closes it when the
 context is cancelled, which fails a stalled write with `os.ErrClosed`. The
 request read runs in a goroutine so a collector that stalls mid-request does
-not block process exit either. `SIGKILL` cannot be handled and can leave one
-`agentsview-sqlite-snapshot-*` directory behind; this is an accepted limit,
-not a correctness issue, since the local SQLite archive never depends on it.
+not block process exit either. `SIGKILL` cannot be handled and can leave
+`agentsview-sqlite-snapshot-*` directories behind; this is an accepted limit,
+not a correctness issue, since the local SQLite archive never depends on them.
 
 Archive generation and the SQLite snapshot observe the same context: tar
 writes go through a context-checking writer, and the snapshot's online backup
@@ -215,8 +215,15 @@ collector decodes both transports' zstd archives through the same bounded
   decode shell banner text.
 - The first sync to a remote, and the first after each upgrade, uploads
   roughly 50 MB; a development build re-uploads itself after every rebuild.
-- A `serve` process killed with `SIGKILL` can leave one
-  `agentsview-sqlite-snapshot-*` directory in the remote's temp directory.
+- AgentsView removes each snapshot after adding it to the archive. A `serve`
+  process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
+  directories on the remote. Later syncs do not clean them; delete them when no
+  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
+  (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override is
+  set; then they use the temp directory first. They try the other location if
+  the first fails. The temp directory follows `TMPDIR` on Unix, `TMP` or `TEMP`
+  on Windows, and `SystemTemp` for Windows SYSTEM processes, or the platform
+  default.
 - Offline detection depends on OpenSSH's English error text; a different SSH
   client or new OpenSSH wording makes an unreachable host a reported failure
   instead of a silently skipped one — never the reverse.

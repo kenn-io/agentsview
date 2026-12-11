@@ -97,7 +97,7 @@ func TestDailyUsageBranchBreakdowns(t *testing.T) {
 	ctx := t.Context()
 	local, target := seedBranchUsageFixture(t)
 	syncer := newTestSync(t, local, target, storage.PusherOptions{})
-	store := NewStoreFromDB(syncer.conn)
+	store := newTestStore(t, syncer.conn, syncer.target)
 	// The stopped view holds the push's refresh so the first read uses the
 	// raw rows and the second the prepared rows.
 	_, err := store.DB().ExecContext(ctx, "SYSTEM STOP VIEW prepare_usage")

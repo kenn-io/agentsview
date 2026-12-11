@@ -30,13 +30,15 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 	cases := []struct {
 		name, query string
 		want        []string
+		counts      *db.SessionExclusionCounts
 	}{
-		{"raw", "ids=codex:shared", []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}},
-		{"qualified", "ids=node-a~codex:shared", []string{"node-a~codex:shared"}},
-		{"unknown", "ids=missing", []string{}},
-		{"intersection", "ids=codex:shared&project=app", []string{"codex:shared", "node-a~codex:shared"}},
-		{"duplicates whitespace", "ids=" + url.QueryEscape(" codex:shared , node-a~codex:shared,missing,codex:shared"), []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}},
-		{"quoted comma and quote", "ids=" + url.QueryEscape(`"openclaw:main:part,""quoted"""`), []string{`openclaw:main:part,"quoted"`}},
+		{"raw", "ids=codex:shared", []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}, nil},
+		{"qualified", "ids=node-a~codex:shared", []string{"node-a~codex:shared"}, nil},
+		{"child with exclusion counts", "ids=node-b~codex:shared&exclusion_counts=true", []string{"node-b~codex:shared"}, &db.SessionExclusionCounts{}},
+		{"unknown", "ids=missing", []string{}, nil},
+		{"intersection", "ids=codex:shared&project=app", []string{"codex:shared", "node-a~codex:shared"}, nil},
+		{"duplicates whitespace", "ids=" + url.QueryEscape(" codex:shared , node-a~codex:shared,missing,codex:shared"), []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared"}, nil},
+		{"quoted comma and quote", "ids=" + url.QueryEscape(`"openclaw:main:part,""quoted"""`), []string{`openclaw:main:part,"quoted"`}, nil},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -49,6 +51,7 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 				ids = append(ids, s.ID)
 			}
 			assert.ElementsMatch(t, tt.want, ids)
+			assert.Equal(t, tt.counts, page.ExclusionCounts)
 		})
 	}
 	for _, ids := range []string{"", ",", "codex:shared,", ",codex:shared", "codex:shared, ,missing", "openclaw:main:bad\r\nid", strings.Repeat("x,", 100) + "x"} {
@@ -74,4 +77,29 @@ func TestListSessionsIDsHTTP(t *testing.T) {
 		require.Len(t, page.Sessions, 1)
 		assert.Equal(t, `openclaw:main:part,"quoted"`, page.Sessions[0].ID)
 	})
+}
+
+func TestSessionsModelFilterOnListNotSidebarIndex(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "used", "proj", 4)
+	te.seedSession(t, "other", "proj", 4)
+	te.seedMessages(t, "used", 2, func(i int, m *db.Message) {
+		if m.Role == "assistant" {
+			m.Model = "gpt-6.1-sol"
+		}
+	})
+
+	w := te.get(t, "/api/v1/sessions?model=gpt-6.1-sol")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var page db.SessionPage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "used", page.Sessions[0].ID)
+
+	w = te.get(t, "/api/v1/sessions/sidebar-index?model=gpt-6.1-sol")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var index db.SidebarSessionIndex
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &index))
+	assert.Equal(t, 2, index.Total)
+	assert.ElementsMatch(t, []string{"used", "other"}, sidebarIndexRowIDs(index.Sessions))
 }

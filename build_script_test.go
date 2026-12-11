@@ -18,6 +18,7 @@ func TestDevBackendBuildRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(t, root, stubs.env(), "bash", "scripts/dev-backend-build.sh")
@@ -36,6 +37,7 @@ func TestDevBackendBuildStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(
@@ -58,6 +60,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -75,7 +78,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 		"fixture -out",
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
 		"npm run build",
-		"go build -tags fts5,kit_posthog_disabled",
+		"go build -tags fts5",
 		"built-binary serve --port 8090 --no-browser",
 	)
 }
@@ -85,6 +88,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeFixtureBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	server := writeServerBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -100,7 +104,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeFixtureBuild(t *testing.T) {
 
 	assertEventOrder(t, stubs.events(t),
 		"go run ./internal/pricing/cmd/litellm-snapshot -restore",
-		"go build -tags fts5,kit_posthog_disabled",
+		"go build -tags fts5",
 		"built-binary -out",
 		"server serve --port 8090 --no-browser",
 	)
@@ -111,6 +115,7 @@ func TestE2EServerStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -421,7 +426,7 @@ set -eu
 printf 'fixture %s\n' "$*" >> "$CALL_LOG"
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -out|-duckdb-out)
+    -out)
       shift
       mkdir -p "$(dirname "$1")"
       printf 'fixture\n' > "$1"

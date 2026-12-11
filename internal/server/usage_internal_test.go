@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,7 +55,7 @@ type usageComparisonProjectKeySpy struct {
 }
 
 func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
-	s := testServer(t, 30)
+	s := testServer(t, 30*time.Second)
 	require.NoError(t, s.db.(*db.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
 	spy := &usageSummaryCountsSpy{Store: s.db}
 	s.db = spy
@@ -95,7 +96,7 @@ func TestUsageStreamMapsCatalogFailures(t *testing.T) {
 		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "gateway timeout", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := testServer(t, 30)
+			s := testServer(t, 30*time.Second)
 			query := "&project_key=pl1:sha256:known"
 			if tt.machine {
 				s.db = usageMachineCatalogFailureStore{Store: s.db}
@@ -288,6 +289,7 @@ func TestUsageComparisonScansPriorPeriodOnly(t *testing.T) {
 	require.Len(t, spy.filters, 1)
 	assert.False(t, spy.filters[0].Breakdowns)
 	assert.False(t, spy.filters[0].BranchBreakdowns)
+	assert.True(t, spy.filters[0].SkipSessionCounts, "prior-period comparison only consumes total cost")
 
 	var out Comparison
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
@@ -566,7 +568,7 @@ func TestUsagePairwiseComparisonScansTwoDailyFilters(t *testing.T) {
 }
 
 func TestUsagePairwiseComparisonOpenAPIOptionalSideParams(t *testing.T) {
-	s := testServer(t, 30)
+	s := testServer(t, 30*time.Second)
 	spec := readOpenAPISpec(t, s.Handler())
 	op := requireOpenAPIOperation(t, spec, "get", "/api/v1/usage/pairwise-comparison")
 
@@ -625,5 +627,36 @@ func TestUsageRoutesRejectUnknownProjectKeysBeforeQuerying(t *testing.T) {
 				assertUsageQueryCalls(t, &spy.usageSummaryCountsSpy, 0, 0, 0)
 			})
 		}
+	}
+}
+
+func TestUsageSummaryPartialOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix     string
+		partial          bool
+		resultCatchingUp bool
+	}{
+		{"default exact", "", false, false},
+		{"partial catches up", "&partial=true", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &usageSummaryCountsSpy{
+				result: db.DailyUsageResult{
+					CatchingUp: tc.resultCatchingUp,
+					Daily:      []db.DailyUsageEntry{{Date: "2024-06-01"}},
+				},
+			}
+			s := newRoutedTestServerWithStore(t, spy)
+			w := serveGet(t, s, "/api/v1/usage/summary?"+oneDayUsageRange+tc.suffix)
+			assertRecorderStatus(t, w, http.StatusOK)
+			var response UsageSummaryResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			assert.Equal(t, tc.resultCatchingUp, response.CatchingUp)
+			if !tc.resultCatchingUp {
+				assert.NotContains(t, w.Body.String(), `"catchingUp"`)
+			}
+			require.Len(t, spy.filters, 1)
+			assert.Equal(t, tc.partial, spy.filters[0].Partial)
+		})
 	}
 }

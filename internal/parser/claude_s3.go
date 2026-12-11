@@ -33,20 +33,40 @@ func (p *claudeProvider) S3PostFetchHydrate(
 	return nil
 }
 
+// ClaudeS3SubagentMetaURI returns the sibling .meta.json object URI for a
+// Claude subagent transcript under .../subagents/.../agent-*.jsonl.
+func ClaudeS3SubagentMetaURI(uri string) (string, bool) {
+	sessionPath, ok := strings.CutSuffix(uri, ".jsonl")
+	if !ok || !strings.HasPrefix(pathBase(sessionPath), "agent-") {
+		return "", false
+	}
+	if !strings.Contains(sessionPath, "/subagents/") {
+		return "", false
+	}
+	return sessionPath + ".meta.json", true
+}
+
 // StatClaudeS3Session returns metadata for a Claude transcript plus matching
-// tool-result sidecars that can change parsed content without changing JSONL.
+// tool-result and subagent .meta.json sidecars that can change parsed content
+// without changing JSONL.
 func StatClaudeS3Session(uri string) (S3Object, error) {
 	obj, err := statS3Object(uri)
 	if err != nil {
 		return S3Object{}, err
 	}
-	return foldClaudeS3SidecarMetadata(obj, func(root string) []S3Object {
+	obj = foldClaudeS3SidecarMetadata(obj, func(root string) []S3Object {
 		objects, err := listS3Objects(root)
 		if err != nil {
 			return nil
 		}
 		return objects
-	}), nil
+	})
+	if metaURI, ok := ClaudeS3SubagentMetaURI(obj.URI); ok {
+		if metaObj, metaErr := statS3Object(metaURI); metaErr == nil {
+			obj = foldS3ObjectMetadata(obj, metaObj)
+		}
+	}
+	return obj, nil
 }
 
 func foldClaudeS3SidecarMetadata(
@@ -85,7 +105,7 @@ func claudeS3Scanner() S3SessionScanner {
 		Agent:    AgentClaude,
 		Keep:     keepClaudeS3Session,
 		Project:  func(_ string, segs []string) string { return segs[0] },
-		Sidecars: claudeS3SidecarObjects,
+		Sidecars: claudeS3SidecarMatcher,
 	}
 }
 
@@ -145,20 +165,29 @@ func keepClaudeS3Session(rel string, segs []string) bool {
 		!slices.Contains(segs, "subagents")
 }
 
-// claudeS3SidecarObjects returns the tool-results sidecar objects (under the
-// session's tool-results prefix, plus the parent session's for subagents) whose
-// metadata folds into the transcript's freshness identity. It filters the bulk
-// listing rather than re-listing per prefix, since the scan already holds every
-// object under the root.
-func claudeS3SidecarObjects(uri string, all []S3Object) []S3Object {
-	var matched []S3Object
-	for _, sidecarRoot := range claudeS3SidecarRoots(uri) {
-		prefix := strings.TrimSuffix(sidecarRoot, "/") + "/"
-		for _, candidate := range all {
-			if strings.HasPrefix(candidate.URI, prefix) {
-				matched = append(matched, candidate)
+// claudeS3SidecarMatcher indexes the listing once for all transcripts.
+func claudeS3SidecarMatcher(all []S3Object) func(string) []S3Object {
+	objects := slices.Clone(all)
+	slices.SortStableFunc(objects, func(a, b S3Object) int { return strings.Compare(a.URI, b.URI) })
+	find := func(uri string) int {
+		i, _ := slices.BinarySearchFunc(objects, uri, func(obj S3Object, target string) int {
+			return strings.Compare(obj.URI, target)
+		})
+		return i
+	}
+	return func(uri string) []S3Object {
+		var matched []S3Object
+		for _, root := range claudeS3SidecarRoots(uri) {
+			prefix := strings.TrimSuffix(root, "/") + "/"
+			for i := find(prefix); i < len(objects) && strings.HasPrefix(objects[i].URI, prefix); i++ {
+				matched = append(matched, objects[i])
 			}
 		}
+		if metaURI, ok := ClaudeS3SubagentMetaURI(uri); ok {
+			if i := find(metaURI); i < len(objects) && objects[i].URI == metaURI {
+				matched = append(matched, objects[i])
+			}
+		}
+		return matched
 	}
-	return matched
 }

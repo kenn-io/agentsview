@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -25,6 +25,55 @@ import (
 // reported by Copilot CLI shutdown records.
 const CopilotReportedCostSource = "copilot-reported"
 
+// ReportedCostForPricing returns the reported cost that prices a usage row.
+// It drops a harness-recorded cost (usagefacts.CostStatusRecorded) when
+// usagefacts.ReportedCostIsPrice says the catalog price wins, so the row is
+// charged at catalog rates and the recorded figure stays evidence. Every
+// other status passes through unchanged. catalogPriced reports whether the
+// catalog resolves a rate for the row's model; it runs only for recorded
+// costs. Callers strip Copilot's authoritative session cost first.
+func ReportedCostForPricing(
+	cost sql.NullInt64, status string, catalogPriced func() bool,
+) sql.NullInt64 {
+	if !cost.Valid || status != usagefacts.CostStatusRecorded {
+		return cost
+	}
+	if usagefacts.ReportedCostIsPrice(status, cost.Int64, catalogPriced()) {
+		return cost
+	}
+	return sql.NullInt64{}
+}
+
+// MessageRecordedCost returns a message row's harness-recorded cost and its
+// cost status from the token usage JSON (usagefacts.RecordedCostKey). Usage
+// queries select no cost for message rows, so scanners fill it here.
+func MessageRecordedCost(tokenJSON string) (sql.NullInt64, string) {
+	if !strings.Contains(tokenJSON, usagefacts.RecordedCostKey) {
+		return sql.NullInt64{}, ""
+	}
+	return recordedCost(usagefacts.ParseTokenUsage(tokenJSON))
+}
+
+func recordedCost(parsed usagefacts.ParsedTokenUsage) (sql.NullInt64, string) {
+	cost := parsed.RecordedCostMicrodollars
+	if cost == nil {
+		return sql.NullInt64{}, ""
+	}
+	return sql.NullInt64{Int64: *cost, Valid: true}, usagefacts.CostStatusRecorded
+}
+
+// RecordedRowCost returns a usage row's harness-recorded cost for display,
+// and whether it priced the row. original is the row's cost before
+// ReportedCostForPricing; priced is the cost that function kept.
+func RecordedRowCost(
+	original sql.NullInt64, status string, priced sql.NullInt64,
+) (*money.Money, bool) {
+	if !original.Valid || status != usagefacts.CostStatusRecorded {
+		return nil, false
+	}
+	return &money.Money{Microdollars: original.Int64}, priced.Valid
+}
+
 // aiCreditUSD is the USD value of one AI credit for agents whose cost
 // is denominated in AI credits (the AICreditsDenominated capability).
 const microdollarsPerAICredit = 10_000
@@ -32,7 +81,7 @@ const microdollarsPerAICredit = 10_000
 // AICreditsFromCost converts a USD cost into AI credits when the
 // agent's cost is denominated in AI credits, and returns 0 otherwise.
 // It is the single home of the credit conversion shared by the SQLite,
-// PostgreSQL, and DuckDB usage paths; a per-agent credit rate would
+// PostgreSQL, and ClickHouse usage paths; a per-agent credit rate would
 // slot in here rather than at each accumulation site.
 func AICreditsFromCost(agent string, cost money.Money) float64 {
 	if cost.Microdollars == 0 || !parser.AgentNameUsesAICredits(agent) {
@@ -48,7 +97,7 @@ const microdollarsPerDollar = 1_000_000.0
 // CostUSDFromCost renders cost as float64 dollars for the deprecated
 // SessionUsage.CostUSD compatibility field, or nil when hasCost is
 // false. It is the single place that performs the microdollars-to-
-// dollars conversion, so the SQLite, PostgreSQL, and DuckDB session
+// dollars conversion, so the SQLite, PostgreSQL, and ClickHouse session
 // usage paths and the subagent rollup combiner all report an
 // identical value for the same cost.
 func CostUSDFromCost(hasCost bool, cost money.Money) *float64 {
@@ -75,6 +124,7 @@ func NoTokenData(t UsageTotals) bool {
 // UsageFilter controls the date range, agent, and timezone
 // for daily usage aggregation queries.
 type UsageFilter struct {
+	Partial bool   // permit installed daily totals while the cache catches up
 	From    string // YYYY-MM-DD, inclusive
 	To      string // YYYY-MM-DD, inclusive
 	Agent   string // "" for all; supports comma-separated
@@ -103,6 +153,7 @@ type UsageFilter struct {
 	Termination        string // "", "clean", "unclean", "active", or "stale"
 	Breakdowns         bool   // populate Project/AgentBreakdowns per day
 	BranchBreakdowns   bool   // populate BranchBreakdowns per day
+	PairwiseSides      bool   // request ranking-derived comparison metadata
 	SkipSessionCounts  bool   // skip distinct session counts when callers do not need them
 	TopSessionsByGroup bool   // merge runs by project and group before ranking
 	// TopSessionsSort ranks GetTopSessionsByCost results: ""/"cost"
@@ -252,11 +303,16 @@ func (f UsageFilter) Location() *time.Location {
 // usageLocalLocation resolves the process-local zone once. Tests replace it.
 var usageLocalLocation = sync.OnceValue(timeutil.LocalLocation)
 
-// LoadLocationOr resolves a timezone name once per process and returns
-// fallback for an empty or unknown name.
+// LoadLocationOr caches named timezones and returns fallback for an empty or
+// unknown name. Local follows the current process timezone.
 func LoadLocationOr(name string, fallback *time.Location) *time.Location {
 	if name == "" {
 		return fallback
+	}
+	if name == "Local" {
+		// Tests can replace time.Local between report requests, so a cached
+		// pointer could keep using the previous timezone's date boundaries.
+		return time.Local //nolint:forbidigo // Preserve time.LoadLocation("Local") semantics without caching a mutable global.
 	}
 	if cached, ok := usageLocationCache.Load(name); ok {
 		return cached.(*time.Location)
@@ -279,8 +335,8 @@ func LoadLocationOr(name string, fallback *time.Location) *time.Location {
 // Note: this does NOT filter by s.relationship_type. Duplicate
 // messages across fork/subagent boundaries are handled by the
 // per-query usage dedup in GetDailyUsage, which prefers the
-// Claude message/request pair and falls back to persisted source
-// identity when the pair is incomplete. That is more precise than
+// Claude response identity and falls back to persisted source
+// identity when the message ID is missing. That is more precise than
 // a blanket exclusion: a fork session can legitimately contribute
 // unique-keyed messages that should still be counted (see
 // TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants).
@@ -333,14 +389,13 @@ SELECT
 	m.model,
 	m.provider_id,
 	m.token_usage,
+	m.usage_output_tokens,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
 	0 AS cache_read_input_tokens,
-	CASE
-		WHEN json_valid(m.token_usage) THEN COALESCE(CAST(json_extract(m.token_usage, '$.reasoning_tokens') AS INTEGER), 0)
-		ELSE 0
-	END AS reasoning_tokens,
+	0 AS reasoning_tokens,
 	NULL AS cost_microdollars,
 	'' AS cost_status,
 	'' AS cost_source,
@@ -352,7 +407,7 @@ SELECT
 	s.agent,
 	s.machine,
 	s.user_message_count,
-	COALESCE(s.is_automated, 0) AS is_automated,
+	s.is_automated,
 	COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at) AS session_activity_at,
 	COALESCE(s.termination_status, '') AS termination_status,
 	COALESCE(NULLIF(COALESCE(s.display_name, s.session_name), ''), NULLIF(s.first_message, ''), NULLIF(s.project, ''), s.id) AS display_name,
@@ -372,6 +427,8 @@ SELECT
 	ue.model,
 	ue.provider_id,
 	'' AS token_usage,
+	0 AS usage_output_tokens,
+	0 AS usage_web_search_requests,
 	ue.input_tokens,
 	ue.output_tokens,
 	ue.cache_creation_input_tokens,
@@ -391,7 +448,7 @@ SELECT
 	s.agent,
 	s.machine,
 	s.user_message_count,
-	COALESCE(s.is_automated, 0) AS is_automated,
+	s.is_automated,
 	COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at) AS session_activity_at,
 	COALESCE(s.termination_status, '') AS termination_status,
 	COALESCE(NULLIF(COALESCE(s.display_name, s.session_name), ''), NULLIF(s.first_message, ''), NULLIF(s.project, ''), s.id) AS display_name,
@@ -420,15 +477,15 @@ SELECT
 	m.model,
 	m.provider_id,
 	m.token_usage,
+	m.usage_output_tokens,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
 	0 AS cache_read_input_tokens,
-	CASE
-		WHEN json_valid(m.token_usage) THEN COALESCE(CAST(json_extract(m.token_usage, '$.reasoning_tokens') AS INTEGER), 0)
-		ELSE 0
-	END AS reasoning_tokens,
+	0 AS reasoning_tokens,
 	NULL AS cost_microdollars,
+	'' AS cost_status,
 	'' AS cost_source,
 	m.claude_message_id,
 	m.claude_request_id,
@@ -453,12 +510,15 @@ SELECT
 	ue.model,
 	ue.provider_id,
 	'' AS token_usage,
+	0 AS usage_output_tokens,
+	0 AS usage_web_search_requests,
 	ue.input_tokens,
 	ue.output_tokens,
 	ue.cache_creation_input_tokens,
 	ue.cache_read_input_tokens,
 	ue.reasoning_tokens,
 	ue.cost_microdollars,
+	ue.cost_status,
 	ue.cost_source,
 	'' AS claude_message_id,
 	'' AS claude_request_id,
@@ -485,15 +545,15 @@ SELECT
 	m.model,
 	m.provider_id,
 	m.token_usage,
+	%s,
+	%s,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
 	0 AS cache_read_input_tokens,
-	CASE
-		WHEN json_valid(m.token_usage) THEN COALESCE(CAST(json_extract(m.token_usage, '$.reasoning_tokens') AS INTEGER), 0)
-		ELSE 0
-	END AS reasoning_tokens,
+	0 AS reasoning_tokens,
 	NULL AS cost_microdollars,
+	'' AS cost_status,
 	'' AS cost_source,
 	m.claude_message_id,
 	m.claude_request_id,
@@ -517,12 +577,15 @@ SELECT
 	ue.model,
 	ue.provider_id,
 	'' AS token_usage,
+	0 AS usage_output_tokens,
+	0 AS usage_web_search_requests,
 	ue.input_tokens,
 	ue.output_tokens,
 	ue.cache_creation_input_tokens,
 	ue.cache_read_input_tokens,
 	ue.reasoning_tokens,
 	ue.cost_microdollars,
+	ue.cost_status,
 	ue.cost_source,
 	'' AS claude_message_id,
 	'' AS claude_request_id,
@@ -549,11 +612,37 @@ func dailyUsageRowsSQLWithWhere(
 	)
 }
 
+// usageEventTimestampRowsSelect reads one arm of usage_event_timestamp_rows;
+// each arm appends its own filter.
+const usageEventTimestampRowsSelect = `	SELECT
+		ue.id,
+		ue.session_id,
+		ue.message_ordinal,
+		ue.source,
+		ue.occurred_at,
+		ue.model,
+		ue.provider_id,
+		ue.input_tokens,
+		ue.output_tokens,
+		ue.cache_creation_input_tokens,
+		ue.cache_read_input_tokens,
+		ue.reasoning_tokens,
+		ue.cost_microdollars,
+		ue.cost_status,
+		ue.cost_source,
+		ue.dedup_key
+	FROM usage_events ue
+	WHERE `
+
 func dailyUsageRowsSQLWithTimestampCTEs(
-	messageTimestampWhere, eventTimestampWhere string,
+	messageTimestampWhere string, eventTimestampWheres []string,
 	messageTimestampJoinWhere, eventTimestampJoinWhere string,
 	messageFallbackWhere, eventFallbackWhere string,
 ) string {
+	eventTimestampSelects := make([]string, len(eventTimestampWheres))
+	for i, where := range eventTimestampWheres {
+		eventTimestampSelects[i] = usageEventTimestampRowsSelect + where
+	}
 	return `
 WITH
 message_timestamp_rows AS MATERIALIZED (
@@ -564,6 +653,8 @@ message_timestamp_rows AS MATERIALIZED (
 		m.model,
 		m.provider_id,
 		m.token_usage,
+		m.usage_output_tokens,
+		m.usage_web_search_requests,
 		m.claude_message_id,
 		m.claude_request_id,
 		m.source_uuid
@@ -571,27 +662,11 @@ message_timestamp_rows AS MATERIALIZED (
 	WHERE ` + messageTimestampWhere + `
 ),
 usage_event_timestamp_rows AS MATERIALIZED (
-	SELECT
-		ue.id,
-		ue.session_id,
-		ue.message_ordinal,
-		ue.source,
-		ue.occurred_at,
-		ue.model,
-		ue.provider_id,
-		ue.input_tokens,
-			ue.output_tokens,
-			ue.cache_creation_input_tokens,
-			ue.cache_read_input_tokens,
-			ue.reasoning_tokens,
-			ue.cost_microdollars,
-			ue.cost_source,
-		ue.dedup_key
-	FROM usage_events ue
-	WHERE ` + eventTimestampWhere + `
+` + strings.Join(eventTimestampSelects, "\n\tUNION ALL\n") + `
 )
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"message_timestamp_rows",
 		messageTimestampJoinWhere,
 	) + `
@@ -608,6 +683,7 @@ UNION ALL
 
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"messages",
 		messageFallbackWhere,
 	) + `
@@ -651,6 +727,19 @@ type usageScanRow struct {
 	terminationStatus        string
 	displayName              string
 	startedAt                string
+	// tokens is tokenJSON parsed, when tokensParsed is set. scanUsageRow
+	// fills it so the several readers of one row share one parse.
+	tokens       usagefacts.ParsedTokenUsage
+	tokensParsed bool
+}
+
+// tokenUsage returns the row's parsed token usage JSON. A row from
+// scanUsageRow carries it; a row built another way parses it here.
+func (r usageScanRow) tokenUsage() usagefacts.ParsedTokenUsage {
+	if r.tokensParsed {
+		return r.tokens
+	}
+	return usagefacts.ParseTokenUsage(r.tokenJSON)
 }
 
 func (r usageScanRow) UsageIdentity() activity.UsageIdentity {
@@ -678,6 +767,7 @@ type dailyUsageScanRow struct {
 	cacheReadInputTokens     int
 	reasoningTokens          int
 	cost                     sql.NullInt64
+	costStatus               string
 	costSource               string
 	claudeMessageID          string
 	claudeRequestID          string
@@ -772,16 +862,8 @@ func dailyUsageRowSelectFromRowsWithBreakdowns(
 ) string {
 	return dailyUsageRowSelectFromRowsWithColumns(
 		rowsSQL, includeBreakdowns, includeBranchBreakdowns, dailyUsageRowColumns{
-			session: "u.session_id",
-			webSearch: `CASE
-		WHEN u.usage_source = 'message' THEN MAX(COALESCE(CASE
-			WHEN json_valid(u.token_usage) THEN CAST(json_extract(
-				u.token_usage, '$.server_tool_use.web_search_requests'
-			) AS INTEGER)
-			ELSE agentsview_usage_web_search_requests(u.token_usage)
-		END, 0), 0)
-		ELSE 0
-	END`,
+			session:   "u.session_id",
+			webSearch: "u.usage_web_search_requests",
 			project:   "u.project",
 			agent:     "u.agent",
 			machine:   "u.machine",
@@ -836,6 +918,7 @@ SELECT
 		u.cache_read_input_tokens,
 	u.reasoning_tokens,
 	u.cost_microdollars,
+	u.cost_status,
 	u.cost_source,
 	u.claude_message_id,
 	u.claude_request_id,
@@ -879,6 +962,55 @@ func appendUsageColumnBounds(
 		args = append(args, b.to)
 	}
 	return where, args
+}
+
+// usageEventTimeBranches splits the usage_events rows (alias ue) that match
+// base into one filter per index seek of their own timestamp. Rows whose
+// timestamp parses seek occurred_at_us. Rows whose text does not parse keep
+// the padded text range, so the date-prefix fallback that places them on a
+// day still finds them. A bound that does not parse as a timestamp leaves one
+// filter with the text range over every row.
+func usageEventTimeBranches(
+	base string, baseArgs []any, b usageBounds,
+) ([]string, []any) {
+	parsed, args, ok := appendUsageEventMicroBounds(
+		base+"\n\tAND ue.occurred_at_us IS NOT NULL", b, slices.Clone(baseArgs))
+	if !ok {
+		where, args := appendUsageColumnBounds(base, "ue.occurred_at", b, baseArgs)
+		return []string{where}, args
+	}
+	args = append(args, baseArgs...)
+	unparsed, args := appendUsageColumnBounds(
+		base+"\n\tAND ue.occurred_at_us IS NULL", "ue.occurred_at", b, args)
+	return []string{parsed, unparsed}, args
+}
+
+// appendUsageEventMicroBounds bounds ue.occurred_at_us by the padded RFC3339
+// bounds in b. ok is false, and where is unchanged, when a set bound does not
+// parse as a timestamp.
+func appendUsageEventMicroBounds(
+	where string, b usageBounds, args []any,
+) (string, []any, bool) {
+	var micros [2]int64
+	for i, bound := range []string{b.from, b.to} {
+		if bound == "" {
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, bound)
+		if err != nil {
+			return where, args, false
+		}
+		micros[i] = parsed.UTC().UnixMicro()
+	}
+	if b.from != "" {
+		where += "\n\tAND ue.occurred_at_us >= ?"
+		args = append(args, micros[0])
+	}
+	if b.to != "" {
+		where += "\n\tAND ue.occurred_at_us <= ?"
+		args = append(args, micros[1])
+	}
+	return where, args, true
 }
 
 func usageRowsSQLForBounds(
@@ -927,8 +1059,8 @@ func usageBoundedRowsSQL(
 	var eventTimestampArgs []any
 	eventTimestampSourceWhere, eventTimestampArgs = f.appendUsageSourceFilterClauses(
 		eventTimestampSourceWhere, eventTimestampArgs, "ue.model")
-	eventTimestampSourceWhere, eventTimestampArgs = appendUsageColumnBounds(
-		eventTimestampSourceWhere, "ue.occurred_at", b, eventTimestampArgs)
+	eventTimestampSourceWheres, eventTimestampArgs := usageEventTimeBranches(
+		eventTimestampSourceWhere, eventTimestampArgs, b)
 	var eventTimestampJoinArgs []any
 	eventTimestampJoinWhere, eventTimestampJoinArgs := f.appendUsageSessionFilterClauses(
 		usageSessionEligibility, eventTimestampJoinArgs)
@@ -951,7 +1083,7 @@ func usageBoundedRowsSQL(
 
 	rowsSQL := dailyUsageRowsSQLWithTimestampCTEs(
 		messageTimestampSourceWhere,
-		eventTimestampSourceWhere,
+		eventTimestampSourceWheres,
 		messageTimestampJoinWhere,
 		eventTimestampJoinWhere,
 		messageFallbackWhere,
@@ -1010,25 +1142,28 @@ const dailyCursorUsageRowsSQLTemplate = `
 SELECT
 	'' AS session_id,
 	NULL AS message_ordinal,
-	'cursor' AS usage_source,
+	cu.agent AS usage_source,
 	cu.occurred_at AS ts,
 	cu.occurred_at AS pricing_ts,
-	cu.model,
+	COALESCE(NULLIF(cu.model, ''), '<unknown>') AS model,
 	'' AS provider_id,
 	'' AS token_usage,
+	0 AS usage_output_tokens,
+	0 AS usage_web_search_requests,
 	cu.input_tokens,
 	cu.output_tokens,
 	cu.cache_write_tokens AS cache_creation_input_tokens,
 	cu.cache_read_tokens AS cache_read_input_tokens,
 	0 AS reasoning_tokens,
 	cu.charged_microdollars AS cost_microdollars,
-	'cursor-reported' AS cost_source,
+	'' AS cost_status,
+	cu.agent || '-reported' AS cost_source,
 	'' AS claude_message_id,
 	'' AS claude_request_id,
 	'' AS source_uuid,
 	cu.dedup_key AS usage_dedup_key,
 	'' AS project,
-	'cursor' AS agent,
+	cu.agent AS agent,
 	'' AS machine,
 	'' AS git_branch
 FROM cursor_usage_events cu
@@ -1040,25 +1175,37 @@ func cursorUsageRowsSQLForBounds(
 	// A termination filter only counts when it compiles to a predicate;
 	// unrecognized values are ignored, matching the session-row path.
 	termPred, _ := buildUsageTerminationPredSQLite(f.Termination)
+	// Account usage rows carry no session, so any session-scoped filter
+	// (project, machine, branch) must exclude them entirely rather than let
+	// them leak into totals.
 	if f.RequiresSessionScope() || termPred != "" {
 		return "", nil, false
 	}
-	if vals := CSVFilterValues(f.Agent); len(vals) > 0 && !slices.Contains(vals, "cursor") {
-		return "", nil, false
-	}
-	if vals := CSVFilterValues(f.ExcludeAgent); slices.Contains(vals, "cursor") {
-		return "", nil, false
-	}
-
-	where := "cu.model != ''"
+	where := "1=1"
 	var args []any
 	scope := NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated)
 	if pred := SQLiteQueryDialect().AutomatedScopePredicate(scope, "cu.is_headless"); pred != "" {
 		where += "\n\tAND " + pred
 	}
 	where, args = f.appendUsageSourceFilterClauses(
-		where, args, "cu.model",
+		where, args, "COALESCE(NULLIF(cu.model, ''), '<unknown>')",
 	)
+	var agentClauses []string
+	for _, filter := range []struct{ values, op string }{
+		{f.Agent, "IN"}, {f.ExcludeAgent, "NOT IN"},
+	} {
+		values := CSVFilterValues(filter.values)
+		if len(values) == 0 {
+			continue
+		}
+		placeholders := make([]string, len(values))
+		for i, value := range values {
+			placeholders[i] = "?"
+			args = append(args, value)
+		}
+		agentClauses = append(agentClauses, "\n\tAND cu.agent "+filter.op+" ("+strings.Join(placeholders, ",")+")")
+	}
+	where += strings.Join(agentClauses, "")
 	where, args = appendUsageColumnBounds(where, "cu.occurred_at", b, args)
 	rowsSQL := fmt.Sprintf(dailyCursorUsageRowsSQLTemplate, where)
 	return rowsSQL, args, true
@@ -1103,7 +1250,8 @@ func exactUsageUTCWindow(f UsageFilter) usageBounds {
 // (claude_message_id, claude_request_id) contributes one row: the greatest
 // output snapshot, attributed to the session that streamed the request
 // first, carrying the maximum billed web-search count across its snapshots.
-// Rows without complete Claude request identity bypass the ranking.
+// Rows without a Claude message ID bypass the ranking. The request ID is
+// optional: Claude Agent SDK transcripts omit requestId.
 //
 // Only requests that appear more than once are ranked. usage_snapshot_dups
 // finds them with an index-only pass over messages, usage_snapshot_ranked
@@ -1143,18 +1291,6 @@ func snapshotRankedDailyUsageRowsSQL(
 		WHERE survivor.snapshot_attribution_session_id = ''
 			OR (` + filterWhere + `)`
 	}
-	outputTokens := fmt.Sprintf(`MIN(MAX(COALESCE(CASE
-						WHEN json_valid(u.token_usage) THEN CAST(json_extract(
-							u.token_usage, '$.output_tokens') AS INTEGER)
-						ELSE agentsview_usage_output_tokens(u.token_usage)
-					END, 0), 0), %d)`, MaxPlausibleTokens)
-	webSearchRequests := `MAX(COALESCE(CASE
-					WHEN json_valid(u.token_usage) THEN CAST(json_extract(
-						u.token_usage, '$.server_tool_use.web_search_requests'
-					) AS INTEGER)
-					ELSE agentsview_usage_web_search_requests(u.token_usage)
-				END, 0), 0)`
-
 	args := make([]any, 0,
 		len(dupsArgs)+len(claudeArgs)+2*len(windowArgs)+
 			len(rowsArgs)+len(filterArgs))
@@ -1174,7 +1310,7 @@ func snapshotRankedDailyUsageRowsSQL(
 				FIRST_VALUE(u.agent) OVER attribution AS snapshot_agent,
 				FIRST_VALUE(u.machine) OVER attribution AS snapshot_machine,
 				FIRST_VALUE(u.git_branch) OVER attribution AS snapshot_git_branch,
-				MAX(%[5]s) OVER (
+				MAX(u.usage_web_search_requests) OVER (
 					ranking ROWS BETWEEN UNBOUNDED PRECEDING
 						AND UNBOUNDED FOLLOWING
 				) AS snapshot_web_search_requests,
@@ -1189,7 +1325,7 @@ func snapshotRankedDailyUsageRowsSQL(
 					CASE WHEN julianday(u.ts) IS NULL THEN u.ts ELSE '' END ASC
 			), ranking AS (
 				PARTITION BY u.claude_message_id, u.claude_request_id
-				ORDER BY %[4]s DESC,
+				ORDER BY u.usage_output_tokens DESC,
 					julianday(u.ts) IS NULL ASC, julianday(u.ts) DESC,
 					u.session_id DESC, COALESCE(u.message_ordinal, -1) DESC,
 					CASE WHEN julianday(u.ts) IS NULL THEN u.ts ELSE '' END DESC
@@ -1204,14 +1340,13 @@ func snapshotRankedDailyUsageRowsSQL(
 				u.git_branch AS snapshot_git_branch,
 				NULL AS snapshot_web_search_requests,
 				1 AS snapshot_rank
-			FROM (%[6]s) u
+			FROM (%[4]s) u
 			WHERE %[3]s
 				AND NOT (
 					u.usage_source = 'message'
 					AND u.claude_message_id != ''
-					AND u.claude_request_id != ''
-					AND (%[8]s) IN (
-						SELECT %[9]s FROM usage_snapshot_dups
+					AND (%[6]s) IN (
+						SELECT %[7]s FROM usage_snapshot_dups
 					)
 				)
 			UNION ALL
@@ -1220,9 +1355,8 @@ func snapshotRankedDailyUsageRowsSQL(
 			WHERE r.snapshot_rank = 1
 		)
 		SELECT survivor.*
-		FROM usage_snapshot_survivors survivor%[7]s`,
-		dupsSQL, claudeRowsSQL, windowWhere, outputTokens,
-		webSearchRequests, rowsSQL, survivorFilter,
+		FROM usage_snapshot_survivors survivor%[5]s`,
+		dupsSQL, claudeRowsSQL, windowWhere, rowsSQL, survivorFilter,
 		usageSnapshotRequestKey("u."), usageSnapshotRequestKey("")), args
 }
 
@@ -1264,11 +1398,10 @@ func usageSnapshotWindowWhere(f UsageFilter) (string, []any) {
 	return where, args
 }
 
-// usageSnapshotClaudeIdentity selects the message rows that carry complete
-// Claude request identity and could enter the usage row source.
+// usageSnapshotClaudeIdentity selects the message rows that carry a Claude
+// message ID and could enter the usage row source.
 const usageSnapshotClaudeIdentity = usageMessageSourceEligibility + `
-	AND m.claude_message_id != ''
-	AND m.claude_request_id != ''`
+	AND m.claude_message_id != ''`
 
 // usageSnapshotDuplicateRequestsSQL lists the Claude requests that appear on
 // more than one eligible message. It over-approximates the ranked set (it
@@ -1317,7 +1450,6 @@ func usageSnapshotDuplicateRequestsSQL(b usageBounds) (string, []any) {
 func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 	where := usageMessageEligibility + `
 	AND m.claude_message_id != ''
-	AND m.claude_request_id != ''
 	AND (m.claude_message_id, m.claude_request_id) IN (
 		SELECT claude_message_id, claude_request_id FROM usage_snapshot_dups
 	)`
@@ -1333,7 +1465,9 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		args = append(args, timestampArgs...)
 		args = append(args, fallbackArgs...)
 	}
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "messages", where), args
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate,
+		"agentsview_usage_output_tokens(m.token_usage) AS usage_output_tokens",
+		"agentsview_usage_web_search_requests(m.token_usage) AS usage_web_search_requests", "messages", where), args
 }
 
 func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
@@ -1369,6 +1503,10 @@ func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
 		&r.displayName,
 		&r.startedAt,
 	)
+	if err == nil && r.usageSource == "message" {
+		r.tokens, r.tokensParsed = usagefacts.ParseTokenUsage(r.tokenJSON), true
+		r.cost, r.costStatus = recordedCost(r.tokens)
+	}
 	return r, err
 }
 
@@ -1396,6 +1534,7 @@ func scanDailyUsageRowWithBreakdowns(
 		&r.cacheReadInputTokens,
 		&r.reasoningTokens,
 		&r.cost,
+		&r.costStatus,
 		&r.costSource,
 		&r.claudeMessageID,
 		&r.claudeRequestID,
@@ -1411,6 +1550,9 @@ func scanDailyUsageRowWithBreakdowns(
 		dest = append(dest, &r.gitBranch)
 	}
 	err := rows.Scan(dest...)
+	if err == nil && r.usageSource == "message" {
+		r.cost, r.costStatus = MessageRecordedCost(r.tokenJSON)
+	}
 	return r, err
 }
 
@@ -1422,10 +1564,9 @@ func parseUsageTokenCounters(
 		int(parsed.CacheCreationTokens), int(parsed.CacheReadTokens)
 }
 
-func parseUsageTokenCountersWithReasoning(
-	tokenJSON string,
+func parsedUsageTokenCountersWithReasoning(
+	parsed usagefacts.ParsedTokenUsage,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
-	parsed := usagefacts.ParseTokenUsage(tokenJSON)
 	return int(parsed.InputTokens), int(parsed.OutputTokens),
 		int(parsed.CacheCreationTokens), int(parsed.CacheReadTokens),
 		int(parsed.ReasoningTokens)
@@ -1438,9 +1579,8 @@ func parseUsageWebSearchRequests(tokenJSON string) int {
 // clampedCacheCreation1hTokens returns the clamped 1h-TTL subset of a
 // message row's cache-write tokens. Usage events never carry the nested
 // breakdown, so event rows always price at the base write rate.
-func clampedCacheCreation1hTokens(tokenJSON string) int {
-	return int(usagefacts.ClampPlausibleTokens(
-		usagefacts.ParseTokenUsage(tokenJSON).CacheCreation1hTokens))
+func clampedCacheCreation1hTokens(parsed usagefacts.ParsedTokenUsage) int {
+	return int(usagefacts.ClampPlausibleTokens(parsed.CacheCreation1hTokens))
 }
 
 // usageRowWebSearchRequests returns how many billed Anthropic server-side
@@ -1451,6 +1591,15 @@ func usageRowWebSearchRequests(usageSource, tokenJSON string) int {
 		return 0
 	}
 	return parseUsageWebSearchRequests(tokenJSON)
+}
+
+// scanRowWebSearchRequests is usageRowWebSearchRequests for a scanned row,
+// reusing the row's parsed token usage.
+func scanRowWebSearchRequests(r usageScanRow) int {
+	if r.usageSource != "message" {
+		return 0
+	}
+	return int(r.tokenUsage().WebSearchRequests)
 }
 
 func dailyUsageRowWebSearchRequests(r dailyUsageScanRow) int {
@@ -1489,9 +1638,9 @@ func UsageEventRowTokens(
 }
 
 func clampedUsageTokenCounters(
-	tokenJSON string,
+	parsed usagefacts.ParsedTokenUsage,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok int) {
-	inputTok, outputTok, cacheCrTok, cacheRdTok, _ = parseUsageTokenCountersWithReasoning(tokenJSON)
+	inputTok, outputTok, cacheCrTok, cacheRdTok, _ = parsedUsageTokenCountersWithReasoning(parsed)
 	return ClampPlausibleTokens(int64(inputTok)),
 		ClampPlausibleTokens(int64(outputTok)),
 		ClampPlausibleTokens(int64(cacheCrTok)),
@@ -1499,9 +1648,9 @@ func clampedUsageTokenCounters(
 }
 
 func clampedUsageTokenCountersWithReasoning(
-	tokenJSON string,
+	parsed usagefacts.ParsedTokenUsage,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
-	inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok = parseUsageTokenCountersWithReasoning(tokenJSON)
+	inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok = parsedUsageTokenCountersWithReasoning(parsed)
 	return ClampPlausibleTokens(int64(inputTok)),
 		ClampPlausibleTokens(int64(outputTok)),
 		ClampPlausibleTokens(int64(cacheCrTok)),
@@ -1548,9 +1697,14 @@ func dailyUsageAmounts(
 	}
 	// Record the exact lookup behind the charge, including provider billing
 	// adjustments, rather than resolving the row again for provenance.
-	if priced.Reported > 0 {
+	switch {
+	case priced.Reported > 0:
 		pricing.RecordResolvedReported(r.model, priced.PricedModel, priced.lookup)
-	} else {
+	case priced.ComputedRequest == 0 && priced.ComputedAggregate == 0:
+		// A cost-only row whose recorded cost lost to the catalog is not a
+		// priced request.
+		pricing.RecordResolvedComputed(r.model, priced.PricedModel, priced.lookup)
+	default:
 		RecordComputedUsagePricing(
 			pricing, r.model, priced.PricedModel, priced.lookup, fact.RequestScoped,
 			inputTok, cacheCrTok, cacheRdTok,
@@ -1592,9 +1746,11 @@ func dailyUsageFact(r dailyUsageScanRow) (usagefacts.Fact, bool) {
 		reportedCost = &value
 	}
 	return usagefacts.FromEvent(usagefacts.EventInput{
+		AccountBilling: r.sessionID == "",
 		MessageOrdinal: ordinal, Source: r.usageSource,
 		Timestamp: r.pricingTS, Model: r.model, ProviderID: r.providerID,
-		CostSource: r.costSource, DedupKey: r.usageDedupKey,
+		CostStatus: r.costStatus, CostSource: r.costSource,
+		DedupKey:                 r.usageDedupKey,
 		InputTokens:              int64(r.inputTokens),
 		OutputTokens:             int64(r.outputTokens),
 		ReasoningTokens:          int64(r.reasoningTokens),
@@ -1825,21 +1981,150 @@ type UsageTotals struct {
 	CacheSavings money.Money `json:"cacheSavings"`
 }
 
-// ErrBranchBreakdownsUnsupported reports that a store cannot attribute
-// usage to branches. Returning it keeps Branch grouping from showing all
-// cost as unattributed.
-var ErrBranchBreakdownsUnsupported = errors.New(
-	"branch breakdowns are not supported by this backend",
-)
-
 // DailyUsageResult wraps the daily entries and totals.
 type DailyUsageResult struct {
+	CatchingUp    bool                              `json:"catchingUp,omitempty,omitzero"`
+	Pairwise      *UsagePairwiseSides               `json:"-"`
 	SchemaVersion int                               `json:"schema_version,omitempty"`
 	Pricing       *export.PricingBlock              `json:"pricing,omitempty"`
 	Projects      map[string]export.ProjectMapEntry `json:"projects"`
 	Daily         []DailyUsageEntry                 `json:"daily"`
 	Totals        UsageTotals                       `json:"totals"`
 	SessionCounts UsageSessionCounts                `json:"sessionCounts,omitempty"`
+}
+
+// UsagePairwiseValue contains a ranking value's totals and distinct sessions.
+// Inexact means filtering can select a duplicate omitted by the ranking.
+type UsagePairwiseValue struct {
+	Totals   UsageTotals
+	Sessions []string
+	Inexact  bool
+}
+
+// UsagePairwiseValues accumulates ranking totals and ordered session memberships.
+type UsagePairwiseValues map[string]UsagePairwiseValue
+
+// AddTotals marks overflowing sums inexact so callers use a filtered read.
+func (values UsagePairwiseValues) AddTotals(name string, totals UsageTotals) {
+	value := values[name]
+	value.Totals.InputTokens += totals.InputTokens
+	value.Totals.OutputTokens += totals.OutputTokens
+	value.Totals.CacheCreationTokens += totals.CacheCreationTokens
+	value.Totals.CacheReadTokens += totals.CacheReadTokens
+	var err error
+	value.Totals.TotalCost, err = money.Add(value.Totals.TotalCost, totals.TotalCost)
+	value.Inexact = value.Inexact || err != nil
+	values[name] = value
+}
+
+// AddSession requires session IDs in sorted order, so adjacent repeats suffice.
+func (values UsagePairwiseValues) AddSession(name, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	value := values[name]
+	if n := len(value.Sessions); n == 0 || value.Sessions[n-1] != sessionID {
+		value.Sessions = append(value.Sessions, sessionID)
+		values[name] = value
+	}
+}
+
+// MarkInexact requires a filtered read for this value.
+func (values UsagePairwiseValues) MarkInexact(name string) {
+	value := values[name]
+	value.Inexact = true
+	values[name] = value
+}
+
+// UsagePairwiseSides is immutable once attached to a daily usage result.
+type UsagePairwiseSides struct {
+	Models, Projects UsagePairwiseValues
+}
+
+// NewUsagePairwiseSides creates the side totals and membership maps.
+func NewUsagePairwiseSides() *UsagePairwiseSides {
+	return &UsagePairwiseSides{Models: make(UsagePairwiseValues), Projects: make(UsagePairwiseValues)}
+}
+
+// AddBucket records token totals and allocated project cost.
+func (s *UsagePairwiseSides) AddBucket(model, project string, totals UsageTotals) {
+	cost := totals.TotalCost
+	totals.TotalCost = money.Money{}
+	s.Models.AddTotals(model, totals)
+	if project != "" {
+		totals.TotalCost = cost
+		s.Projects.AddTotals(project, totals)
+	}
+}
+
+// AddEstimate records the cost used by model-filtered reads.
+func (s *UsagePairwiseSides) AddEstimate(model string, cost money.Money) {
+	s.Models.AddTotals(model, UsageTotals{TotalCost: cost})
+}
+
+// AddMembership records a session for each applicable dimension.
+func (s *UsagePairwiseSides) AddMembership(model, project, sessionID string) {
+	s.Models.AddSession(model, sessionID)
+	if project != "" {
+		s.Projects.AddSession(project, sessionID)
+	}
+}
+
+// MarkDifference records losing values whose filtered winner can differ.
+func (s *UsagePairwiseSides) MarkDifference(model, project, winnerModel, winnerProject string) {
+	if model != winnerModel {
+		s.Models.MarkInexact(model)
+	}
+	if project != winnerProject {
+		s.Projects.MarkInexact(project)
+	}
+}
+
+// Side combines raw ranking values, including session unions for model groups.
+// A filtered read must supply values whose totals cannot be derived exactly.
+func (s *UsagePairwiseSides) Side(dimension string, values []string) (DailyUsageResult, bool) {
+	if s == nil {
+		return DailyUsageResult{}, false
+	}
+	entries := s.Models
+	if dimension == "project" {
+		entries = s.Projects
+	}
+	var result DailyUsageResult
+	sessions := make(map[string]struct{})
+	for _, value := range values {
+		entry := entries[value]
+		if entry.Inexact {
+			return DailyUsageResult{}, false
+		}
+		t := &result.Totals
+		t.InputTokens += entry.Totals.InputTokens
+		t.OutputTokens += entry.Totals.OutputTokens
+		t.CacheCreationTokens += entry.Totals.CacheCreationTokens
+		t.CacheReadTokens += entry.Totals.CacheReadTokens
+		var err error
+		t.TotalCost, err = money.Add(t.TotalCost, entry.Totals.TotalCost)
+		if err != nil {
+			return DailyUsageResult{}, false
+		}
+		for _, id := range entry.Sessions {
+			sessions[id] = struct{}{}
+		}
+	}
+	result.SessionCounts.Total = len(sessions)
+	return result, true
+}
+
+// Clone copies the slices and maps that usage response builders mutate.
+func (r DailyUsageResult) Clone() DailyUsageResult {
+	r.Daily = slices.Clone(r.Daily)
+	for i := range r.Daily {
+		r.Daily[i].ProjectBreakdowns = slices.Clone(r.Daily[i].ProjectBreakdowns)
+	}
+	r.Projects = maps.Clone(r.Projects)
+	r.SessionCounts.ByProject = maps.Clone(r.SessionCounts.ByProject)
+	r.SessionCounts.ByAgent = maps.Clone(r.SessionCounts.ByAgent)
+	return r
 }
 
 func SanitizeDailyUsageProjectLabelsWithCatalog(
@@ -1891,9 +2176,6 @@ func (db *DB) loadPricingMapFrom(
 	fallback := FallbackRateMap()
 	out := make(map[string]export.ModelRates)
 	for _, p := range prices {
-		if strings.HasPrefix(p.ModelPattern, "_") {
-			continue
-		}
 		rates := ModelPricingRates(p)
 		rates.Source = ModelPricingSource(p.ModelPattern, rates, fallback)
 		out[p.ModelPattern] = rates
@@ -1906,6 +2188,9 @@ func (db *DB) loadPricingMapFrom(
 		}
 	}
 	for model, cp := range db.customPricing {
+		if cp.PriceAs != "" {
+			continue
+		}
 		rates := export.ModelRates{
 			InputPerMTok: money.Money{
 				Microdollars: cp.InputMicrodollarsPerMTok,
@@ -1945,34 +2230,7 @@ func genAIEffectivePricingRow(
 	if err != nil {
 		return export.EffectivePricingRow{}, err
 	}
-	if stored == nil {
-		embedded := pricingpkg.EmbeddedGenAIDocument()
-		return export.EffectivePricingRow{
-			GenAI: embedded.Prices, GenAIVersion: embedded.Version,
-			GenAISource: export.PricingRowSourceEmbedded,
-		}, nil
-	}
-	document, err := pricingpkg.ParseGenAIDocument(
-		stored.Data, stored.Version, stored.SourceRef,
-	)
-	if err != nil {
-		return export.EffectivePricingRow{}, fmt.Errorf(
-			"parsing stored GenAI pricing document: %w", err,
-		)
-	}
-	var updatedAt *time.Time
-	if parsed, parseErr := time.Parse(time.RFC3339Nano, stored.UpdatedAt); parseErr == nil {
-		utc := parsed.UTC()
-		updatedAt = &utc
-	}
-	source := export.PricingRowSourceFetched
-	if stored.Source == GenAIPricingSourceEmbedded {
-		source = export.PricingRowSourceEmbedded
-	}
-	return export.EffectivePricingRow{
-		GenAI: document.Prices, GenAIVersion: document.Version,
-		GenAISource: source, GenAIUpdatedAt: updatedAt,
-	}, nil
+	return GenAIEffectivePricingRow(stored)
 }
 
 // FallbackRateMap converts the embedded fallback pricing into rates keyed by
@@ -2226,7 +2484,7 @@ func (db *DB) getDailyUsageLegacy(
 			continue
 		}
 
-		if seenSessions != nil && r.usageSource != "cursor" {
+		if seenSessions != nil && r.sessionID != "" {
 			if _, ok := seenSessions[r.sessionID]; !ok {
 				seenSessions[r.sessionID] = UsageSessionInfo{
 					Project: r.project,
@@ -3078,6 +3336,16 @@ type SessionUsage struct {
 	// presentation-time combining in internal/service sets it.
 	SubagentCount int                          `json:"subagent_count,omitzero"`
 	Breakdown     []SessionUsageBreakdownEntry `json:"breakdown"`
+	// RecordedCost compares Cost with the cost the agent recorded, over the
+	// breakdown rows that carry one. Nil without a breakdown or when no row
+	// has a recorded cost; see SummarizeRecordedCost.
+	RecordedCost *SessionRecordedCost `json:"recorded_cost,omitempty"`
+	// SessionTotal is the usage total the agent recorded for the queried
+	// session as a whole, such as Claude Code's cost-state. Its
+	// subagent_scope says whether it covers subagents, so compare it with
+	// a result that includes them only when the scope is "included". It is
+	// never part of Cost or the token totals.
+	SessionTotal *SessionUsageTotal `json:"session_total,omitempty"`
 	// PlanUsage is the session's plan usage and live-capture coverage
 	// row, nil when it has none. Responses carry it as the separate
 	// plan_usage and capture_coverage objects (see
@@ -3108,6 +3376,70 @@ type SessionUsageBreakdownEntry struct {
 	WebSearchRequests int         `json:"web_search_requests,omitzero"`
 	Cost              money.Money `json:"cost"`
 	HasCost           bool        `json:"has_cost"`
+	// RecordedCost is the cost the agent recorded for this row, when it
+	// recorded one. Cost prices the row from the catalog unless the catalog
+	// has no rate for the model and RecordedCost is above zero.
+	RecordedCost *money.Money `json:"recorded_cost,omitempty"`
+	// RecordedCostPriced reports that RecordedCost is the row's Cost
+	// because the catalog has no rate for its model.
+	RecordedCostPriced bool `json:"recorded_cost_priced,omitzero"`
+}
+
+// SessionRecordedCost compares AgentsView's cost with the cost the agent
+// recorded, over the breakdown rows that carry a recorded cost.
+type SessionRecordedCost struct {
+	// Recorded is the sum of the agent's own figures.
+	Recorded money.Money `json:"recorded"`
+	// Computed is AgentsView's cost for the same rows: the catalog price,
+	// or the recorded cost for rows the catalog cannot price.
+	Computed money.Money `json:"computed"`
+	// Difference is Computed minus Recorded.
+	Difference money.Money `json:"difference"`
+	Rows       int         `json:"rows"`
+	// FallbackRows is how many rows the recorded cost priced because the
+	// catalog has no rate for their model.
+	FallbackRows int `json:"fallback_rows"`
+	// UnpricedRows is how many rows neither the catalog nor a recorded cost
+	// above zero could price. Computed still includes their known fees.
+	UnpricedRows int `json:"unpriced_rows"`
+}
+
+// SummarizeRecordedCost compares computed and recorded cost over the
+// breakdown rows that carry a recorded cost. It returns nil when no row
+// does.
+func SummarizeRecordedCost(entries []SessionUsageBreakdownEntry) (*SessionRecordedCost, error) {
+	var out *SessionRecordedCost
+	for _, entry := range entries {
+		if entry.RecordedCost == nil {
+			continue
+		}
+		if out == nil {
+			out = &SessionRecordedCost{}
+		}
+		out.Rows++
+		var err error
+		if out.Recorded, err = money.Add(out.Recorded, *entry.RecordedCost); err != nil {
+			return nil, fmt.Errorf("summing recorded cost: %w", err)
+		}
+		// An unpriced row can still carry a known fee, such as web searches.
+		if out.Computed, err = money.Add(out.Computed, entry.Cost); err != nil {
+			return nil, fmt.Errorf("summing computed cost: %w", err)
+		}
+		if !entry.HasCost {
+			out.UnpricedRows++
+		}
+		if entry.RecordedCostPriced {
+			out.FallbackRows++
+		}
+	}
+	if out != nil {
+		difference, err := money.Sub(out.Computed, out.Recorded)
+		if err != nil {
+			return nil, fmt.Errorf("comparing recorded cost: %w", err)
+		}
+		out.Difference = difference
+	}
+	return out, nil
 }
 
 // SessionUsageBreakdownLabel renders a breakdown row's human label. It is
@@ -3141,75 +3473,18 @@ func SessionUsageBreakdownLabel(messageOrdinal *int, source string) string {
 func sessionRowCost(
 	r usageScanRow, pricing *export.PricingResolver,
 ) (cost money.Money, priced, contributes bool, err error) {
-	return sessionRowCostWithWebSearchRequests(
-		r, usageRowWebSearchRequests(r.usageSource, r.tokenJSON), pricing)
-}
-
-func sessionRowCostWithWebSearchRequests(
-	r usageScanRow, webSearches int, pricing *export.PricingResolver,
-) (cost money.Money, priced, contributes bool, err error) {
-	var inTok, outTok, crTok, cr1hTok, rdTok int
-	reasoningTok := r.reasoningTokens
-	if r.usageSource == "message" {
-		inTok, outTok, crTok, rdTok, reasoningTok = clampedUsageTokenCountersWithReasoning(r.tokenJSON)
-		cr1hTok = clampedCacheCreation1hTokens(r.tokenJSON)
-	} else {
-		inTok, outTok, crTok, rdTok = UsageEventRowTokens(
-			r.usageSource,
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens)
-	}
-	pricedModel, lookup := pricing.ResolveAt(
-		r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS),
+	tokens := extractUsageRowTokens(
+		r.usageSource, r.tokenUsage(),
+		r.inputTokens, r.outputTokens,
+		r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
 	)
-	if r.cost.Valid {
-		pricing.RecordResolvedReported(r.model, pricedModel, lookup)
-		return money.Money{Microdollars: r.cost.Int64}, true, true, nil
-	}
-	if !activity.UsageDataContributes(
-		false, inTok, outTok, reasoningTok, crTok, rdTok, webSearches,
-	) {
-		return money.Money{}, true, false, nil
-	}
-	if !lookup.OK {
-		pricing.RecordResolvedComputed(r.model, pricedModel, lookup)
-		fee, feeErr := export.WebSearchFee(webSearches)
-		if feeErr != nil {
-			return money.Money{}, false, false, feeErr
-		}
-		return fee, false, true, nil
-	}
-	pricedModel, lookup, err = pricing.ResolveBilledAt(
-		r.providerID, r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS))
-	if err != nil {
-		return money.Money{}, false, false, err
-	}
-	requestScoped := UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
-	cost, err = lookup.Rates.CostForTokensScoped(
-		requestScoped,
-		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", r.model, err)
-	}
-	cost, err = export.AddWebSearchFee(cost, webSearches)
-	if err != nil {
-		return money.Money{}, false, false,
-			fmt.Errorf("pricing session usage for model %q: %w", r.model, err)
-	}
-	RecordComputedUsagePricing(
-		pricing,
-		r.model,
-		pricedModel,
-		lookup,
-		requestScoped,
-		inTok,
-		crTok,
-		rdTok,
+	cost, priced, contributes, _, err = priceUsageRowTokens(
+		r.providerID, r.model, r.pricingTS,
+		tokens, scanRowWebSearchRequests(r),
+		UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+		r.cost, r.costStatus, pricing, nil,
 	)
-	return cost, true, true, nil
+	return cost, priced, contributes, err
 }
 
 func sessionUsageBreakdownEntryWithWebSearchRequests(
@@ -3219,25 +3494,21 @@ func sessionUsageBreakdownEntryWithWebSearchRequests(
 	priced bool,
 	webSearches int,
 ) SessionUsageBreakdownEntry {
-	var inTok, outTok, crTok, rdTok int
-	if r.usageSource == "message" {
-		inTok, outTok, crTok, rdTok = clampedUsageTokenCounters(r.tokenJSON)
-	} else {
-		inTok, outTok, crTok, rdTok = UsageEventRowTokens(
-			r.usageSource,
-			r.inputTokens, r.outputTokens,
-			r.cacheCreationInputTokens, r.cacheReadInputTokens)
-	}
+	tokens := extractUsageRowTokens(
+		r.usageSource, r.tokenUsage(),
+		r.inputTokens, r.outputTokens,
+		r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+	)
 	entry := SessionUsageBreakdownEntry{
 		Ordinal:                  ordinal,
 		Source:                   r.usageSource,
 		Label:                    sessionUsageBreakdownLabel(r),
 		Timestamp:                r.ts,
 		Model:                    r.model,
-		InputTokens:              inTok,
-		OutputTokens:             outTok,
-		CacheCreationInputTokens: crTok,
-		CacheReadInputTokens:     rdTok,
+		InputTokens:              tokens.input,
+		OutputTokens:             tokens.output,
+		CacheCreationInputTokens: tokens.cacheCreation,
+		CacheReadInputTokens:     tokens.cacheRead,
 		WebSearchRequests:        webSearches,
 		Cost:                     cost,
 		HasCost:                  priced,
@@ -3278,17 +3549,11 @@ func (db *DB) getSessionUsageLegacy(
 		return nil, nil
 	}
 
-	pricing, err := db.loadPricingMap(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("loading pricing: %w", err)
-	}
-	rateResolver := export.NewPricingResolver(pricing)
-
 	query := usageRowSelect() + ` AND u.session_id = ?
 		ORDER BY u.ts ASC, u.session_id ASC,
 		COALESCE(u.message_ordinal, -1) ASC,
 		u.usage_source ASC,
-		COALESCE(u.usage_dedup_key, '') ASC`
+		u.usage_dedup_key ASC`
 	rows, err := db.getReader().QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying session usage: %w", err)
@@ -3319,6 +3584,15 @@ func (db *DB) getSessionUsageLegacy(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating session usage rows: %w", err)
 	}
+	// A session without usage rows has nothing to price.
+	var rateResolver *export.PricingResolver
+	if len(usageRows) > 0 {
+		pricing, err := db.loadPricingMap(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("loading pricing: %w", err)
+		}
+		rateResolver = export.NewPricingResolver(pricing)
+	}
 	snapshotRows := make([]activity.UsageRow, len(usageRows))
 	for i, r := range usageRows {
 		if err := ctx.Err(); err != nil {
@@ -3326,7 +3600,7 @@ func (db *DB) getSessionUsageLegacy(
 		}
 		var outputTokens int
 		if r.usageSource == "message" {
-			_, outputTokens, _, _ = clampedUsageTokenCounters(r.tokenJSON)
+			_, outputTokens, _, _ = clampedUsageTokenCounters(r.tokenUsage())
 		} else {
 			_, outputTokens, _, _ = UsageEventRowTokens(
 				r.usageSource,
@@ -3334,14 +3608,13 @@ func (db *DB) getSessionUsageLegacy(
 				r.cacheCreationInputTokens, r.cacheReadInputTokens)
 		}
 		snapshotRows[i] = activity.UsageRow{
-			SessionID:      r.sessionID,
-			Timestamp:      r.ts,
-			MessageOrdinal: UsageRowMessageOrdinal(r.messageOrdinal),
-			OutputTokens:   outputTokens,
-			WebSearchRequests: usageRowWebSearchRequests(
-				r.usageSource, r.tokenJSON),
-			ClaudeMessageID: r.claudeMessageID,
-			ClaudeRequestID: r.claudeRequestID,
+			SessionID:         r.sessionID,
+			Timestamp:         r.ts,
+			MessageOrdinal:    UsageRowMessageOrdinal(r.messageOrdinal),
+			OutputTokens:      outputTokens,
+			WebSearchRequests: scanRowWebSearchRequests(r),
+			ClaudeMessageID:   r.claudeMessageID,
+			ClaudeRequestID:   r.claudeRequestID,
 		}
 	}
 	snapshotMask, _, snapshotWebSearchRequests, err := activity.ClaudeSnapshotSurvivorSelectionContext(ctx, snapshotRows)
@@ -3362,15 +3635,22 @@ func (db *DB) getSessionUsageLegacy(
 			continue
 		}
 
-		costRow := r
-		authoritative := r.costSource == CopilotReportedCostSource && r.cost.Valid
+		sessionCost, rowCostInput := extractAuthoritativeSessionCost(r.costSource, r.cost, nil)
+		authoritative := sessionCost != nil
 		if authoritative {
-			v := money.Money{Microdollars: r.cost.Int64}
-			authoritativeCost = &v
-			costRow.cost = sql.NullInt64{}
+			authoritativeCost = sessionCost
 		}
-		c, priced, contributes, priceErr := sessionRowCostWithWebSearchRequests(
-			costRow, snapshotWebSearchRequests[i], rateResolver)
+		tokens := extractUsageRowTokens(
+			r.usageSource, r.tokenUsage(),
+			r.inputTokens, r.outputTokens,
+			r.cacheCreationInputTokens, r.cacheReadInputTokens, r.reasoningTokens,
+		)
+		c, priced, contributes, usedReported, priceErr := priceUsageRowTokens(
+			r.providerID, r.model, r.pricingTS,
+			tokens, snapshotWebSearchRequests[i],
+			UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+			rowCostInput, r.costStatus, rateResolver, nil,
+		)
 		if priceErr != nil {
 			return nil, priceErr
 		}
@@ -3380,7 +3660,7 @@ func (db *DB) getSessionUsageLegacy(
 		contributing = true
 		modelsSet[r.model] = struct{}{}
 		if !authoritative {
-			if r.cost.Valid {
+			if usedReported {
 				hasReportedCost = true
 			} else {
 				hasComputedCost = true
@@ -3397,10 +3677,11 @@ func (db *DB) getSessionUsageLegacy(
 		}
 		breakdownCount++
 		if includeBreakdown {
-			breakdown = append(breakdown,
-				sessionUsageBreakdownEntryWithWebSearchRequests(
-					r, breakdownCount, c, priced,
-					snapshotWebSearchRequests[i]))
+			entry := sessionUsageBreakdownEntryWithWebSearchRequests(
+				r, breakdownCount, c, priced, snapshotWebSearchRequests[i])
+			entry.RecordedCost, entry.RecordedCostPriced = RecordedRowCost(
+				r.cost, r.costStatus, sql.NullInt64{Int64: c.Microdollars, Valid: usedReported})
+			breakdown = append(breakdown, entry)
 		}
 	}
 	if authoritativeCost != nil && len(breakdown) > 0 {
@@ -3454,6 +3735,10 @@ func (db *DB) getSessionUsageLegacy(
 	}
 	out.CostUSD = CostUSDFromCost(out.HasCost, out.Cost)
 	out.PlanUsage, err = sessionPlanUsageWithQuerier(ctx, db.getReader(), sess.ID)
+	if err != nil {
+		return nil, err
+	}
+	out.SessionTotal, err = sessionUsageTotalWithQuerier(ctx, db.getReader(), sess.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -3664,25 +3949,13 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 	return len(seen), nil
 }
 
-// FallbackPricingMap returns FallbackRateMap without metadata entries whose
-// pattern starts with "_".
-func FallbackPricingMap() map[string]export.ModelRates {
-	out := FallbackRateMap()
-	for model := range out {
-		if strings.HasPrefix(model, "_") {
-			delete(out, model)
-		}
-	}
-	return out
-}
-
 // MirrorPricingRows converts a rate map to effective pricing rows, copying
 // bands and deriving a missing source from the fallback table.
 func MirrorPricingRows(
 	in map[string]export.ModelRates,
 ) []export.EffectivePricingRow {
 	out := make([]export.EffectivePricingRow, 0, len(in))
-	fallback := FallbackPricingMap()
+	fallback := FallbackRateMap()
 	for pattern, rates := range in {
 		source := rates.Source
 		if source == "" {

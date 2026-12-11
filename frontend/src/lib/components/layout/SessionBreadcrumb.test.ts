@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
 import { mount as mountComponent, unmount as unmountComponent, tick } from "svelte";
 import { createClassComponent as createLegacyComponent } from "svelte/legacy";
 // @ts-ignore
@@ -340,6 +340,20 @@ async function flushPromises() {
   await tick();
 }
 
+async function submitMenuRename(value: string) {
+  await tick();
+  document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
+  await tick();
+  [...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item")]
+    .find((button) => button.textContent?.trim() === "Rename")!
+    .click();
+  await tick();
+  const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+}
+
 beforeEach(() => {
   generateForSession.mockReset();
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
@@ -351,6 +365,7 @@ beforeEach(() => {
     .mockResolvedValue(makeToolSequences());
   messages.clear();
   sessionTiming.reset();
+  vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(true);
   getTiming.mockReset();
   sessionsService.postApiV1SessionsByIdResume.mockReset();
   sessions.activeSessionId = null;
@@ -388,15 +403,102 @@ const createClassComponent = ((options: Parameters<typeof createLegacyComponent>
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockRestore();
   for (const teardown of live.values()) teardown();
   live.clear();
   setLocale("en");
   document.body.innerHTML = "";
   ui.sidebarOpen = true;
   ui.isMobileViewport = false;
+  ui.alwaysShowYear = false;
 });
 
 describe("SessionBreadcrumb", () => {
+  it("copies the session ID", async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLElement>('.session-id [role="button"]')!.click();
+    await flushPromises();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("123456789abcdef");
+    expect(document.querySelector('.session-id [role="status"]')?.textContent).toContain("Copied!");
+  });
+
+  it("keeps a rejected rename for retry", async () => {
+    const rename = vi
+      .spyOn(sessions, "renameSession")
+      .mockRejectedValueOnce(new Error("retry shortly"))
+      .mockResolvedValueOnce(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await submitMenuRename("My new name");
+    await tick();
+    await tick();
+    expect(document.querySelector<HTMLInputElement>(".rename-input")?.value).toBe("My new name");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly");
+    document
+      .querySelector<HTMLInputElement>(".rename-input")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    await tick();
+    expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
+    expect(document.querySelector(".rename-input")).toBeNull();
+  });
+  it("does not restore a failed rename on another session", async () => {
+    const pending = deferred<void>();
+    const rename = vi.spyOn(sessions, "renameSession").mockReturnValueOnce(pending.promise);
+    onTestFinished(() => rename.mockRestore());
+    const component = createClassComponent({
+      component: SessionBreadcrumb,
+      target: document.body,
+      props: { session: makeSession("claude", { id: "first" }), onBack: () => {} },
+    });
+    await submitMenuRename("First title");
+    component.$set({ session: makeSession("claude", { id: "second" }) });
+    await tick();
+    pending.reject(new Error("retry shortly"));
+    await tick();
+    await tick();
+    expect(document.querySelector(".rename-input")).toBeNull();
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("first", "First title");
+  });
+
+  it("adds the year to the session date when enabled", async () => {
+    const dateSpy = vi
+      .spyOn(Date.prototype, "toLocaleDateString")
+      .mockImplementation(function (_locale, options) {
+        return options?.year ? "20 Feb 2026" : "20 Feb";
+      });
+    onTestFinished(() => {
+      dateSpy.mockRestore();
+    });
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    const time = () =>
+      document.querySelector(".session-time")?.textContent?.replace(/\s+/g, " ").trim();
+    expect(time()).not.toContain("2026");
+    ui.toggleAlwaysShowYear();
+    await tick();
+    expect(time()).toContain("20 Feb 2026");
+  });
+
   it("places the desktop expand control to the left of the relocated filter", async () => {
     ui.sidebarOpen = false;
 
@@ -683,6 +785,40 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("builds the fallback from the session it resumed after another session opens", async () => {
+    vi.mocked(copyToClipboard).mockClear();
+    const resume = deferred<never>();
+    sessionsService.postApiV1SessionsByIdResume.mockReturnValue(resume.promise);
+    const component = createClassComponent({
+      component: SessionBreadcrumb,
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Default terminal"))
+      ?.click();
+    await flushPromises();
+
+    // Another session opens with a model before the first request fails.
+    messages.sessionId = "run:other";
+    messages.messages = [makeAssistantMessage("claude sonnet")];
+    messages.historyComplete = true;
+    component.$set({ session: makeSession("claude", { id: "run:other" }) });
+    await flushPromises();
+    resume.reject(new Error("backend unavailable"));
+
+    await vi.waitFor(() => {
+      expect(copyToClipboard).toHaveBeenCalledWith("claude --resume 'run:123456789abcdef'");
+    });
+
+    component.$destroy();
+    messages.clear();
+  });
+
   it("does not pin a partial-history model when older messages remain unloaded", async () => {
     vi.mocked(copyToClipboard).mockClear();
     messages.sessionId = "run:123456789abcdef";
@@ -914,6 +1050,98 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
+  it("hides Resume when the Antigravity workspace is missing", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent ?? "").not.toContain("Resume");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent ?? "").not.toContain("Copy command");
+    await unmount(component);
+  });
+
+  it("shows failure when an Antigravity workspace has been deleted", async () => {
+    sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
+      new ApiError(409, "workspace unavailable"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:abc",
+          cwd: "/work/deleted",
+        }),
+        onBack: () => {},
+      },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+    await tick();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".open-menu-item"))
+      .find((button) => button.textContent?.includes("Copy command"))
+      ?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector(".resume-btn")?.textContent).toContain("Failed"),
+    );
+    expect(copyToClipboard).not.toHaveBeenCalled();
+    await unmount(component);
+  });
+
+  it("keeps file actions for an implicit Antigravity session without resume actions", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/work/project" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("antigravity-cli", {
+          id: "antigravity-cli:implicit-abc",
+          cwd: "/work/project",
+          file_path: "/work/project/session.jsonl",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn");
+    expect(trigger?.textContent).toContain("Open");
+    trigger?.click();
+    await tick();
+    expect(document.querySelector(".open-menu")?.textContent).toContain("Copy directory path");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Copy command");
+    expect(document.querySelector(".open-menu")?.textContent).not.toContain("Default terminal");
+    await unmount(component);
+  });
+
+  it("omits the open/resume menu for a copied archive", async () => {
+    vi.spyOn(sync, "hostSessionActionsAvailable", "get").mockReturnValue(false);
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("codex", {
+          id: "codex:copied-session",
+        }),
+        onBack: () => {},
+      },
+    });
+    await flushPromises();
+    await tick();
+
+    expect(document.querySelector(".resume-btn")).toBeNull();
+    await unmount(component);
+  });
+
   it("offers a Codex Desktop deep link for a local terminal-created session", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -943,6 +1171,164 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
+  it("shows the transcript controls beside the title only on wide screens", async () => {
+    ui.isMobileViewport = false;
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
+    expect(
+      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
+    ).not.toBeNull();
+
+    ui.isMobileViewport = true;
+    await tick();
+    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
+    ui.isMobileViewport = false;
+    unmount(component);
+  });
+
+  it("keeps the transcript controls when the session details are missing", async () => {
+    ui.isMobileViewport = false;
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: undefined, onBack: () => {} },
+    });
+    await tick();
+    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
+    expect(
+      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
+    ).not.toBeNull();
+    expect(document.querySelector(".session-breadcrumb .grade-badge")).toBeNull();
+    unmount(component);
+  });
+
+  describe("focus order follows the visual rows", () => {
+    const original = window.matchMedia;
+
+    function stubWidth(width: number) {
+      window.matchMedia = ((query: string) => {
+        const min = /min-width:\s*(\d+)px/.exec(query);
+        const max = /max-width:\s*(\d+)px/.exec(query);
+        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+        return {
+          matches,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList;
+      }) as typeof window.matchMedia;
+    }
+
+    afterEach(() => {
+      window.matchMedia = original;
+    });
+
+    // Document order is the Tab order; return each landmark's position in it.
+    function tabOrder(): string[] {
+      const names: Record<string, string> = {
+        ".view-trigger": "view",
+        '[aria-label="Copy link to session"]': "actions",
+        ".grade-badge": "grade",
+        '.session-id [role="button"]': "id",
+      };
+      const all = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.session-breadcrumb button, .session-breadcrumb [role="button"]',
+        ),
+      );
+      return all.flatMap((element) => {
+        const hit = Object.entries(names).find(([selector]) => element.matches(selector));
+        return hit ? [hit[1]] : [];
+      });
+    }
+
+    it("puts the title-row controls before the metadata from 1100px", async () => {
+      stubWidth(1280);
+      mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      });
+      await tick();
+      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
+    });
+
+    it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
+      stubWidth(900);
+      mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      });
+      await tick();
+      expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
+    });
+
+    it("keeps the phone strip order with the actions last", async () => {
+      stubWidth(400);
+      ui.isMobileViewport = true;
+      mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      });
+      await tick();
+      expect(tabOrder()).toEqual(["grade", "id", "actions"]);
+    });
+
+    it("keeps the open menu open when the header moves it to the other row", async () => {
+      let width = 1280;
+      const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
+      const matchesWidth = (query: string) => {
+        const min = /min-width:\s*(\d+)px/.exec(query);
+        const max = /max-width:\s*(\d+)px/.exec(query);
+        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
+      };
+      window.matchMedia = ((query: string) => {
+        const entry = { query, listeners: [] as Array<(event: Event) => void> };
+        lists.push(entry);
+        return {
+          get matches() {
+            return matchesWidth(query);
+          },
+          media: query,
+          addEventListener: (_type: string, listener: (event: Event) => void) =>
+            entry.listeners.push(listener),
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList;
+      }) as typeof window.matchMedia;
+      sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "/tmp/project" });
+
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { file_path: "/tmp/project/session.jsonl" }),
+          onBack: () => {},
+        },
+      });
+      await vi.waitFor(() => {
+        expect(document.querySelector(".resume-btn")).toBeTruthy();
+      });
+      await flushPromises();
+      // From 641px the actions share the title row, ahead of the metadata.
+      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeNull();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+
+      width = 600;
+      for (const entry of lists) {
+        for (const listener of entry.listeners) listener(new Event("change"));
+      }
+      await tick();
+
+      // Below 641px the actions move into the metadata strip.
+      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeTruthy();
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+      unmount(component);
+    });
+  });
+
   it("renders gemini with rose badge color", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
@@ -955,8 +1341,10 @@ describe("SessionBreadcrumb", () => {
     await tick();
     const badge = document.querySelector(".agent-badge");
     expect(badge).toBeTruthy();
-    expect(badge?.getAttribute("style")).toContain("var(--accent-rose)");
-    expect(badge?.getAttribute("style")).toContain("var(--accent-rose-foreground)");
+    // The agent name is written in its agent ink.
+    expect(badge?.getAttribute("style")).toContain(
+      "--agent-ink: var(--accent-rose-ink, var(--accent-rose))",
+    );
 
     unmount(component);
   });
@@ -1041,8 +1429,10 @@ describe("SessionBreadcrumb", () => {
 
     await tick();
     const badge = document.querySelector(".agent-badge");
-    expect(badge?.getAttribute("style")).toContain("var(--accent-blue)");
-    expect(badge?.getAttribute("style")).toContain("var(--accent-blue-foreground)");
+    // The agent name is written in its agent ink.
+    expect(badge?.getAttribute("style")).toContain(
+      "--agent-ink: var(--accent-blue-ink, var(--accent-blue))",
+    );
 
     unmount(component);
   });
@@ -1061,13 +1451,16 @@ describe("SessionBreadcrumb", () => {
 
     await tick();
     const badges = Array.from(document.querySelectorAll(".agent-badge"));
+    expect(badges).toHaveLength(1);
     expect(badges[0]?.textContent?.trim()).toBe("triage");
-    expect(document.querySelector(".entrypoint-badge")?.textContent?.trim()).toBe("sdk-cli");
+    // The entrypoint is detail: it is in the agent's hover text, not a chip.
+    expect(badges[0]?.getAttribute("title")).toBe("triage · sdk-cli");
+    expect(document.querySelector(".breadcrumb-meta")?.textContent).not.toContain("sdk-cli");
 
     unmount(component);
   });
 
-  it("suppresses the default cli entrypoint badge", async () => {
+  it("leaves the default cli entrypoint out of the agent hover text", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
       props: {
@@ -1077,7 +1470,8 @@ describe("SessionBreadcrumb", () => {
     });
 
     await tick();
-    expect(document.querySelector(".entrypoint-badge")).toBeNull();
+    const badge = document.querySelector(".agent-badge");
+    expect(badge?.getAttribute("title")).toBe(badge?.textContent?.trim());
 
     unmount(component);
   });
@@ -1149,7 +1543,7 @@ describe("SessionBreadcrumb", () => {
 
     await tick();
     const tokenBadge = document.querySelector(".token-badge");
-    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4k ctx / 180 out");
+    expect(tokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4K ctx / 180 out");
 
     unmount(component);
   });
@@ -1268,7 +1662,7 @@ describe("SessionBreadcrumb", () => {
     await tick();
 
     const mobileTokenBadge = document.querySelector(".token-badge--mobile");
-    expect(mobileTokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4k ctx / 180 out");
+    expect(mobileTokenBadge?.textContent?.replace(/\s+/g, " ").trim()).toBe("2.4K ctx / 180 out");
 
     unmount(component);
   });
@@ -1874,7 +2268,7 @@ describe("SessionBreadcrumb", () => {
       unmount(component);
     });
 
-    it("renders the cost badge between the token badges and the model badge", async () => {
+    it("groups the metadata as identity, time, usage, then the chips", async () => {
       sessionsService.getApiV1SessionsByIdUsage.mockResolvedValue(
         makeUsage({ has_cost: true, cost: testMoney(4.12) }),
       );
@@ -1885,6 +2279,7 @@ describe("SessionBreadcrumb", () => {
         target: document.body,
         props: {
           session: makeSession("claude", {
+            health_grade: "D",
             peak_context_tokens: 2400,
             total_output_tokens: 180,
             has_peak_context_tokens: true,
@@ -1898,22 +2293,72 @@ describe("SessionBreadcrumb", () => {
         expect(document.querySelector(".cost-badge")).toBeTruthy();
       });
 
-      const meta = document.querySelector(".breadcrumb-meta");
-      expect(meta).toBeTruthy();
-      const children = Array.from(meta!.children);
-      const desktopTokenIdx = children.findIndex((el) =>
-        el.classList.contains("token-badge--desktop"),
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
+      const contents = groups.map((group) =>
+        Array.from(group.children).map((el) => el.classList[0]),
       );
-      const mobileTokenIdx = children.findIndex((el) =>
-        el.classList.contains("token-badge--mobile"),
-      );
-      const costIdx = children.findIndex((el) => el.classList.contains("cost-badge"));
-      const modelIdx = children.findIndex((el) => el.classList.contains("model-badge"));
+      expect(contents).toEqual([
+        ["agent-badge", "model-badge"],
+        ["session-time"],
+        ["token-badge", "token-badge", "cost-badge"],
+        ["grade-badge", "session-id"],
+      ]);
+      expect(groups[2]!.querySelector(".token-badge--desktop")).not.toBeNull();
+      expect(groups[3]!.querySelector(".grade-badge")?.textContent?.trim()).toBe("D");
 
-      expect(desktopTokenIdx).toBeGreaterThanOrEqual(0);
-      expect(mobileTokenIdx).toBeGreaterThan(desktopTokenIdx);
-      expect(costIdx).toBeGreaterThan(mobileTokenIdx);
-      expect(modelIdx).toBeGreaterThan(costIdx);
+      unmount(component);
+    });
+
+    it.each([
+      { grade: undefined, offered: true },
+      { grade: "B", offered: false },
+    ])(
+      "offers the health panel in the actions menu only without a grade chip (grade $grade)",
+      async ({ grade, offered }) => {
+        ui.signalPanelOpen = false;
+        const component = mount(SessionBreadcrumb, {
+          target: document.body,
+          props: {
+            session: makeSession("claude", { health_grade: grade }),
+            onBack: () => {},
+          },
+        });
+        await tick();
+        document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
+        await tick();
+        const item = Array.from(
+          document.querySelectorAll<HTMLButtonElement>(".actions-menu-item"),
+        ).find((el) => el.textContent?.trim() === "Session health and tool sequences");
+        expect(item !== undefined).toBe(offered);
+        if (item) {
+          item.click();
+          await tick();
+          expect(ui.signalPanelOpen).toBe(true);
+          expect(document.querySelector(".actions-menu")).toBeNull();
+        }
+        ui.signalPanelOpen = false;
+        unmount(component);
+      },
+    );
+
+    it("leaves out the grade chip and empty groups when fields are missing", async () => {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { health_grade: undefined }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
+      expect(groups.map((group) => group.classList[1])).toEqual([
+        "meta-identity",
+        "meta-time",
+        "meta-ref",
+      ]);
+      expect(document.querySelector(".grade-badge")).toBeNull();
+      expect(document.querySelector(".breadcrumb-meta")?.textContent).not.toContain("--");
 
       unmount(component);
     });
@@ -2040,7 +2485,7 @@ describe("SessionBreadcrumb", () => {
       const second = renderedRows[1]!;
       expect(first.textContent).toContain("Prompt 1");
       expect(first.textContent).toContain("claude-opus-4-6");
-      expect(first.textContent).toContain("1,500 ctx");
+      expect(first.textContent).toContain("1.5K ctx");
       expect(first.textContent).toContain("500 out");
       expect(second.textContent).toContain("session");
       expect(second.textContent).toContain("gpt-5.4");
@@ -2838,4 +3283,53 @@ describe("SessionBreadcrumb", () => {
       component.$destroy();
     });
   });
+});
+
+describe("diagnostics close action", () => {
+  it.each(["B", undefined])(
+    "closes without toggling and returns focus for grade %s",
+    async (health_grade) => {
+      const session = makeSession("claude", { health_grade, outcome: "unknown" });
+      showMessages(session.id, "revision-1");
+      let pendingSignal: AbortSignal | undefined;
+      sessionsService.getApiV1SessionsByIdToolSequences.mockImplementation((_args, options) => {
+        pendingSignal = options.signal;
+        return new Promise(() => {});
+      });
+      ui.signalPanelOpen = true;
+      mount(SessionBreadcrumb, { target: document.body, props: { session, onBack() {} } });
+      await vi.waitFor(() => expect(pendingSignal).toBeDefined());
+      const close = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "Hide diagnostics",
+      )!;
+      expect(close).toBeDefined();
+      expect(document.querySelector(".signal-panel .friction-findings")).not.toBeNull();
+      // jsdom has no layout; the mounted breadcrumb controls are visible in a browser.
+      const rects = vi
+        .spyOn(HTMLElement.prototype, "getClientRects")
+        .mockReturnValue([{}] as unknown as DOMRectList);
+      onTestFinished(() => rects.mockRestore());
+      close.focus();
+      close.click();
+      close.click();
+      await tick();
+      expect(ui.signalPanelOpen).toBe(false);
+      expect(document.querySelector(".signal-panel")).toBeNull();
+      expect(document.querySelector(".tool-sequences-panel")).toBeNull();
+      expect(pendingSignal!.aborted).toBe(true);
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          document.querySelector(health_grade ? ".grade-badge" : ".actions-btn"),
+        ),
+      );
+      // A stale control cannot reopen the stack after unmount either.
+      close.click();
+      await tick();
+      expect(ui.signalPanelOpen).toBe(false);
+      ui.toggleSignalPanel();
+      await tick();
+      expect(document.querySelector(".signal-panel")).not.toBeNull();
+      expect(sessionsService.getApiV1SessionsByIdToolSequences).toHaveBeenCalledTimes(2);
+    },
+  );
 });

@@ -21,12 +21,17 @@ import (
 
 func newSessionGetCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "get <id>",
-		Short:        "Get session metadata and signals",
+		Use:   "get <id>",
+		Short: "Get session metadata and signals",
+		Long: "Read one session's metadata, outcome, and health signals. " +
+			"Copy its full ID from list or search. " +
+			"Bare provider IDs are retried with known prefixes, while a canonical agent-prefixed or host-prefixed ID is authoritative. " +
+			"Explicit --server and --pg reads do not support bare timestamp lookup; use a canonical stored ID there.",
+		Example:      "  agentsview session get <id> --json",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}
@@ -46,7 +51,7 @@ func newSessionGetCommand() *cobra.Command {
 				return err
 			}
 			if detail == nil {
-				return fmt.Errorf("session %s not found", args[0])
+				return &cliDiagnosticError{err: fmt.Errorf("session %s not found", args[0]), kind: "not_found", hint: sessionLookupHint}
 			}
 			if outputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), detail)
@@ -75,9 +80,8 @@ func newSessionGetCommand() *cobra.Command {
 var errSessionNotFound = errors.New("session not found")
 
 // resolveServiceSessionID returns the canonical session ID matching id,
-// accommodating bare UUIDs by retrying with each registered agent
-// prefix (codex:, copilot:, gemini:, ...) when the exact lookup
-// misses. Stored IDs are prefixed for non-Claude agents, so a user
+// accommodating bare UUIDs with a raw-suffix lookup, or prefix probes
+// on older servers. Stored IDs are prefixed for non-Claude agents, so a user
 // copying a UUID from a session file name would otherwise see a
 // confusing "not found" error. Returns an error whose message
 // begins with "session not found:" when no match exists — callers
@@ -91,6 +95,32 @@ func resolveServiceSessionID(
 	svc service.SessionService,
 	id string,
 ) (string, error) {
+	canonical := isCanonicalServiceSessionID(id)
+	candidates := parser.SessionIDCandidates(id)
+	if !canonical {
+		ids, err := svc.FindSessionIDsByRawSuffix(ctx, id, db.MaxSessionLimit)
+		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) && !errors.Is(err, service.ErrRawLookupAmbiguousEmpty) && !errors.Is(err, db.ErrSessionTrashed) {
+			return "", err
+		}
+		if err == nil && len(ids) < db.MaxSessionLimit && !slices.ContainsFunc(ids, func(match string) bool {
+			return match != id && !strings.HasSuffix(match, ":"+id) && !strings.HasSuffix(match, "~"+id)
+		}) {
+			for _, candidate := range candidates {
+				if slices.ContainsFunc(ids, func(match string) bool { return strings.HasSuffix(match, "~"+candidate) }) {
+					detail, err := svc.Get(ctx, candidate)
+					if err != nil {
+						return "", err
+					}
+					if detail != nil {
+						return candidate, nil
+					}
+				} else if slices.Contains(ids, candidate) {
+					return candidate, nil
+				}
+			}
+			return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
+		}
+	}
 	detail, err := svc.Get(ctx, id)
 	if err != nil {
 		return "", err
@@ -98,20 +128,11 @@ func resolveServiceSessionID(
 	if detail != nil {
 		return id, nil
 	}
-	// If the user already supplied a known agent-prefixed ID or
-	// a host-prefixed remote ID ("host~..."), don't second-guess
-	// them — the exact lookup is authoritative. Some raw IDs
-	// (Kimi/Kimi Code, OpenClaw) contain colons before the agent
-	// prefix is added, so an arbitrary colon is not enough to
-	// classify the input as canonical.
-	if isCanonicalServiceSessionID(id) {
+	// Canonical agent and host IDs are authoritative; some raw IDs also contain colons.
+	if canonical {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
-	for _, def := range parser.Registry {
-		if def.IDPrefix == "" {
-			continue
-		}
-		candidate := def.IDPrefix + id
+	for _, candidate := range candidates[1:] {
 		detail, err := svc.Get(ctx, candidate)
 		if err != nil {
 			return "", err

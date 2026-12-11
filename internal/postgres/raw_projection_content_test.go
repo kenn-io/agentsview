@@ -1,20 +1,132 @@
 package postgres
 
 import (
+	"bytes"
+	"encoding/gob"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
 )
 
 func TestRawProjectionRejectsImageOffload(t *testing.T) {
-	_, err := NewRawProjectionStore(nil, RawProjectionOptions{
+	_, err := NewRawProjectionStore(t.Context(), nil, RawProjectionOptions{
 		Content: ingest.ContentOptions{ToolResultImages: config.ToolResultImagesOffload},
 	})
 	require.ErrorContains(t, err, "tool_result_images = offload is not supported for hosted raw derivation")
+}
+
+func TestRawPayloadKeepsDialogueInDerivedState(t *testing.T) {
+	p := ingest.PreparedSession{Messages: []db.Message{{Ordinal: 0, Role: "assistant", Content: "rendered answer"}}}
+	original, err := encodeRawPayload(p)
+	require.NoError(t, err)
+	for _, dialogue := range []string{"answer", ""} {
+		p.Messages[0].DialogueText = new(dialogue)
+		encoded, err := encodeRawPayload(p)
+		require.NoError(t, err)
+		assert.Equal(t, original, encoded, "dialogue changes preserve the immutable payload")
+		assert.Equal(t, new(dialogue), p.Messages[0].DialogueText, "encoding preserves the caller's derived state")
+	}
+}
+
+func TestRawPayloadPreservesRelationshipProvenance(t *testing.T) {
+	t.Run("automated parentless sdk-cli worker", func(t *testing.T) {
+		p := ingest.PreparedSession{Session: db.Session{
+			ID: "panel-1", Agent: "claude", Entrypoint: "sdk-cli",
+			RelationshipType: "subagent", IsAutomated: true,
+		}}
+		withoutProvenanceRevision, err := rawContentRevision(ingest.PreparedSession{Session: db.Session{
+			ID: "panel-1", Agent: "claude", Entrypoint: "sdk-cli",
+			RelationshipType: "", IsAutomated: true,
+		}})
+		require.NoError(t, err)
+
+		p.Session.RecordParserRelationship()
+		p.Session.RelationshipType = db.SessionRelationship(p.Session)
+		require.Empty(t, p.Session.RelationshipType)
+
+		withProvenanceRevision, err := rawContentRevision(p)
+		require.NoError(t, err)
+		assert.Equal(t, withoutProvenanceRevision, withProvenanceRevision, "private provenance stays out of content revision")
+
+		raw, err := encodeRawPayload(p)
+		require.NoError(t, err)
+		decoded, err := decodeRawPayload(raw)
+		require.NoError(t, err)
+		decoded.Session.ID = "raw-row-abc"
+		assert.Equal(t, "subagent", db.PersistedParserRelationship(decoded.Session))
+		assert.True(t, db.SessionRelationshipInferred(decoded.Session))
+		assert.Empty(t, db.SessionRelationship(decoded.Session))
+
+		decoded.Session.IsAutomated = false
+		assert.Equal(t, "subagent", db.SessionRelationship(decoded.Session))
+	})
+
+	t.Run("native agent child survives raw-row ID rewrite", func(t *testing.T) {
+		p := ingest.PreparedSession{Session: db.Session{
+			ID: "agent-child1", Agent: "claude", Entrypoint: "sdk-cli",
+			RelationshipType: "subagent", IsAutomated: true,
+		}}
+		p.Session.RecordParserRelationship()
+		p.Session.RelationshipType = db.SessionRelationship(p.Session)
+		require.Equal(t, "subagent", p.Session.RelationshipType)
+
+		raw, err := encodeRawPayload(p)
+		require.NoError(t, err)
+		decoded, err := decodeRawPayload(raw)
+		require.NoError(t, err)
+		decoded.Session.ID = "raw-row-xyz"
+		assert.Equal(t, "subagent", db.PersistedParserRelationship(decoded.Session))
+		assert.False(t, db.SessionRelationshipInferred(decoded.Session))
+		assert.Equal(t, "subagent", db.SessionRelationship(decoded.Session))
+	})
+
+	t.Run("legacy gob payload without provenance trailer decodes cleanly", func(t *testing.T) {
+		legacy := ingest.PreparedSession{Session: db.Session{
+			ID: "legacy-1", Agent: "claude", RelationshipType: "subagent",
+		}}
+		var buf bytes.Buffer
+		require.NoError(t, gob.NewEncoder(&buf).Encode(legacy))
+		decoded, err := decodeRawPayload(buf.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, "legacy-1", decoded.Session.ID)
+		assert.Equal(t, "subagent", decoded.Session.RelationshipType)
+	})
+
+	t.Run("legacy automated codex non-interactive gob recovers inferred provenance", func(t *testing.T) {
+		legacy := ingest.PreparedSession{Session: db.Session{
+			ID: "codex:exec-1", SourceSessionID: "exec-1", Agent: "codex",
+			SessionKind: "non-interactive", RelationshipType: "subagent", IsAutomated: true,
+		}}
+		var buf bytes.Buffer
+		require.NoError(t, gob.NewEncoder(&buf).Encode(legacy))
+		decoded, err := decodeRawPayload(buf.Bytes())
+		require.NoError(t, err)
+		assert.Equal(t, "subagent", db.PersistedParserRelationship(decoded.Session))
+		assert.True(t, db.SessionRelationshipInferred(decoded.Session))
+		assert.Empty(t, db.SessionRelationship(decoded.Session))
+	})
+
+	t.Run("legacy explicit grok non-interactive gob stays explicit subagent", func(t *testing.T) {
+		legacy := ingest.PreparedSession{Session: db.Session{
+			ID: "grok:child-1", SourceSessionID: "child-1", Agent: "grok",
+			SessionKind: "non-interactive", RelationshipType: "subagent", IsAutomated: true,
+		}}
+		var buf bytes.Buffer
+		require.NoError(t, gob.NewEncoder(&buf).Encode(legacy))
+		decoded, err := decodeRawPayload(buf.Bytes())
+		require.NoError(t, err)
+		assert.False(t, db.SessionRelationshipInferred(decoded.Session))
+		assert.Equal(t, "subagent", db.SessionRelationship(decoded.Session))
+	})
 }
 
 func TestRawContentRevisionRetainsHiddenSemanticFields(t *testing.T) {
@@ -53,6 +165,13 @@ func TestRawContentRevisionRetainsHiddenSemanticFields(t *testing.T) {
 		p.Session.DataVersion = 123
 		p.Signals.SecretsRulesVersion = "next-rules"
 		p.Signals.QualitySignals.Version = 123
+		got, err := rawContentRevision(p)
+		require.NoError(t, err)
+		assert.Equal(t, digest, got)
+	})
+	t.Run("recorded project metadata", func(t *testing.T) {
+		p := clone()
+		p.Session.RecordedProject = true
 		got, err := rawContentRevision(p)
 		require.NoError(t, err)
 		assert.Equal(t, digest, got)
@@ -189,13 +308,25 @@ func TestRawContentRevisionIgnoresFrictionSubjectIDs(t *testing.T) {
 
 func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	p := ingest.PreparedSession{Messages: []db.Message{{
+		ID:         41,
+		SessionID:  "capture-session",
 		Role:       "assistant",
 		Content:    "<>&\u2028\u2029",
 		TokenUsage: []byte(`{"input_tokens":9007199254740993,"output_tokens":0}`),
-		ToolCalls:  []db.ToolCall{{InputJSON: `{"large":9007199254740993,"fraction":1.2500,"exponent":1e+03,"negative_zero":-0,"text":"<>&\u2028\u2029","duplicate":0,"duplicate":1,"null":null}`}},
+		ToolCalls: []db.ToolCall{{
+			MessageID: 41,
+			SessionID: "capture-session",
+			Rendering: "tool rendering",
+			InputJSON: `{"large":9007199254740993,"fraction":1.2500,"exponent":1e+03,"negative_zero":-0,"text":"<>&\u2028\u2029","duplicate":0,"duplicate":1,"null":null}`,
+		}},
 	}}}
+	before, err := encodeRawPayload(p)
+	require.NoError(t, err)
 	got, err := rawContentRevision(p)
 	require.NoError(t, err)
+	after, err := encodeRawPayload(p)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "hashing preserves the caller's complete content")
 	// The original normalized-content-v1 digest must survive encoder changes.
 	assert.Equal(t, "d5c710716bc7b8a68d60e43d58192489be71935625e141f9eb6c9dae723c3a29", got)
 	key, err := rawMessageKey(p.Messages[0])
@@ -203,10 +334,90 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	p.Signals.ToolObservations = []db.ToolObservation{{Outcome: "empty", Repeat: "exact", SequenceEnding: new("abandoned")}}
 	call := &p.Messages[0].ToolCalls[0]
 	call.ObservedOutcome, call.ObservedRepeat, call.SequenceEnding = new("empty"), new("exact"), new("abandoned")
+	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("a", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}
 	derived, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.Equal(t, got, derived)
+	p.Session.Models = []string{"listing-only-model"}
+	withModels, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, got, withModels, "list-only Models never change content revision")
 	derivedKey, err := rawMessageKey(p.Messages[0])
 	require.NoError(t, err)
 	assert.Equal(t, key, derivedKey)
+	p.Messages[0].DialogueText = new("<>&\u2028\u2029")
+	projected, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, got, projected, "local search projections preserve capture identity")
+	projectedKey, err := rawMessageKey(p.Messages[0])
+	require.NoError(t, err)
+	assert.Equal(t, key, projectedKey)
+}
+
+func TestRawPayloadOmitsStartCwd(t *testing.T) {
+	p := ingest.PreparedSession{Session: db.Session{StartCwd: "/private/start"}}
+	withFolder, err := rawContentRevision(p)
+	require.NoError(t, err)
+	raw, err := encodeRawPayload(p)
+	require.NoError(t, err)
+	decoded, err := decodeRawPayload(raw)
+	require.NoError(t, err)
+	assert.Empty(t, decoded.Session.StartCwd)
+	p.Session.StartCwd = ""
+	withoutFolder, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, withoutFolder, withFolder)
+}
+
+func BenchmarkRawContentRevisionEncoding(b *testing.B) {
+	for _, shape := range []struct {
+		name            string
+		messages, bytes int
+	}{
+		{"small", 4, 256},
+		{"large_scalar", 1, 4 << 20},
+		{"many_messages", 1024, 4 << 10},
+	} {
+		b.Run(shape.name, func(b *testing.B) {
+			p := ingest.PreparedSession{Messages: make([]db.Message, shape.messages)}
+			text := strings.Repeat("output <>&\n", (shape.bytes+10)/11)[:shape.bytes]
+			for i := range p.Messages {
+				p.Messages[i] = db.Message{Ordinal: i, Role: "assistant", Content: text}
+			}
+			structure, err := rawCanonicalValue(reflect.ValueOf(p), "")
+			require.NoError(b, err)
+			want, err := bufferedRawJSONContentRevision(structure)
+			require.NoError(b, err)
+			actual, err := rawContentRevision(p)
+			require.NoError(b, err)
+			require.Equal(b, want, actual)
+			for _, encoder := range []struct {
+				name string
+				run  func(any) (string, error)
+			}{
+				{"buffered", bufferedRawJSONContentRevision},
+				{"direct_bytes", rawJSONContentRevision},
+			} {
+				b.Run(encoder.name, func(b *testing.B) {
+					b.ReportAllocs()
+					b.SetBytes(int64(shape.messages * shape.bytes))
+					var got string
+					for b.Loop() {
+						got, err = encoder.run(structure)
+						require.NoError(b, err)
+					}
+					require.Equal(b, want, got)
+				})
+			}
+		})
+	}
+}
+
+// Keep the previous serialization as a benchmark reference, outside production.
+func bufferedRawJSONContentRevision(structure any) (string, error) {
+	encoded, err := json.Marshal(structure, json.Deterministic(true), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true), jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return "", err
+	}
+	return rawDigest("normalized-content-v1", string(encoded)), nil
 }

@@ -13,10 +13,11 @@ import (
 type pushReason string
 
 const (
-	reasonStartup  pushReason = "startup"
-	reasonChange   pushReason = "change"
-	reasonInterval pushReason = "interval"
-	reasonShutdown pushReason = "shutdown"
+	reasonStartup       pushReason = "startup"
+	reasonChange        pushReason = "change"
+	reasonArchiveChange pushReason = "archive_change"
+	reasonInterval      pushReason = "interval"
+	reasonShutdown      pushReason = "shutdown"
 )
 
 // defaultFlushTimeout bounds the best-effort push performed when the
@@ -32,18 +33,26 @@ const defaultFlushTimeout = 30 * time.Second
 // under test. In production, after is time.After and floor is a
 // time.Ticker channel.
 type pushLoop struct {
-	debounce        time.Duration
-	dirty           chan struct{}
-	floor           <-chan time.Time
-	after           func(time.Duration) <-chan time.Time
-	push            func(ctx context.Context, reason pushReason, batch *syncpkg.WatchBatch) error
-	label           string
+	debounce   time.Duration
+	maxRetry   time.Duration
+	dirty      chan struct{}
+	floor      <-chan time.Time
+	resetFloor func()
+	after      func(time.Duration) <-chan time.Time
+	push       func(ctx context.Context, reason pushReason, batch *syncpkg.WatchBatch) error
+	label      string
+	// retry is the delay before retrying a failed push. Zero means the last
+	// push succeeded and the next change push waits only for debounce.
+	retry           time.Duration
 	pendingMu       sync.Mutex
 	pendingTasks    []queuedPushTask
 	promotionCounts map[syncpkg.WatchBatchPromotionReason]int
 	// flushTimeout bounds the final shutdown-flush push. Zero means
 	// no bound (used in tests that inject a fake pusher).
 	flushTimeout time.Duration
+	// onIdle, when set, is called each time Run starts waiting for work.
+	// Tests use it to act only once no push is running.
+	onIdle func()
 }
 
 // queuedPushTask is one unit of work owned by the push loop. Producers enqueue
@@ -74,8 +83,10 @@ func newPushLoopWithLabel(
 	ticker := time.NewTicker(interval)
 	return &pushLoop{
 		debounce:        debounce,
+		maxRetry:        interval,
 		dirty:           make(chan struct{}, 1),
 		floor:           ticker.C,
+		resetFloor:      func() { ticker.Reset(interval) },
 		after:           time.After,
 		push:            push,
 		label:           label,
@@ -88,6 +99,12 @@ func newPushLoopWithLabel(
 // collapses into a single pending push.
 func (l *pushLoop) NotifyDirty() {
 	l.enqueueUnscoped(reasonChange, nil, true)
+}
+
+// NotifyArchiveChanged requests publication without source ingestion.
+// Earlier source-sync requests take precedence when notifications coalesce.
+func (l *pushLoop) NotifyArchiveChanged() {
+	l.enqueueUnscoped(reasonArchiveChange, nil, true)
 }
 
 // NotifyBatch retains one bounded watcher batch for the next push. Adjacent
@@ -144,6 +161,9 @@ func (l *pushLoop) enqueueUnscoped(
 	l.pendingMu.Lock()
 	task := queuedPushTask{reason: reason, unscoped: true}
 	for i := range l.pendingTasks {
+		if task.reason == reasonArchiveChange && l.pendingTasks[i].reason != reasonArchiveChange {
+			task.reason = l.pendingTasks[i].reason
+		}
 		task.waiters = append(task.waiters, l.pendingTasks[i].waiters...)
 	}
 	if waiter != nil {
@@ -195,23 +215,22 @@ func (l *pushLoop) run(ctx context.Context, wake <-chan struct{}) {
 	var armed bool
 	var fire <-chan time.Time
 	for {
+		if l.onIdle != nil {
+			l.onIdle()
+		}
 		select {
 		case <-ctx.Done():
 			// Final best-effort flush with a fresh context so the
 			// push is not immediately cancelled.
-			flushCtx := context.Background()
-			if l.flushTimeout > 0 {
-				var cancel context.CancelFunc
-				flushCtx, cancel = context.WithTimeout(flushCtx, l.flushTimeout)
-				defer cancel()
-			}
+			flushCtx, cancel := l.flushContext(ctx)
+			defer cancel()
 			l.enqueueShutdownTask()
 			l.runNextTask(flushCtx, true)
 			return
 		case <-l.dirty:
 			if !armed {
 				armed = true
-				fire = l.after(l.debounce)
+				fire = l.after(l.nextDelay())
 			}
 		case _, ok := <-wake:
 			if !ok {
@@ -222,13 +241,38 @@ func (l *pushLoop) run(ctx context.Context, wake <-chan struct{}) {
 		case <-fire:
 			armed = false
 			fire = nil
+			wasInBackoff := l.retry > 0
 			l.runNextTask(ctx, false)
+			if (wasInBackoff || l.retry > 0) && l.resetFloor != nil {
+				// A retry restarts the floor interval, so a retry at the
+				// interval cap and the floor tick do not both push. After a
+				// successful retry the next catch-up push therefore comes one
+				// full interval later; the retry itself copied the archive.
+				// Ticker.Reset leaves an already-buffered tick intact, so drain
+				// a tick that fired at the same instant as the backoff timer.
+				l.resetFloor()
+				select {
+				case <-l.floor:
+				default:
+				}
+			}
 		case <-l.floor:
 			// The timer produces an unscoped task. It covers older queued
 			// watcher work; watcher tasks arriving during it stay queued.
+			l.enqueueUnscoped(reasonInterval, nil, false)
+			if l.retry > 0 {
+				// A failed push owes its retry delay. An overdue tick, such
+				// as one buffered while a slow push was failing, keeps the
+				// periodic work queued but must not bypass that delay or
+				// replace the pending retry timer.
+				if !armed {
+					armed = true
+					fire = l.after(l.nextDelay())
+				}
+				continue
+			}
 			armed = false
 			fire = nil
-			l.enqueueUnscoped(reasonInterval, nil, false)
 			l.runNextTask(ctx, false)
 		}
 	}
@@ -241,20 +285,48 @@ type pushClaim struct {
 	waiters  []chan error
 }
 
+func (l *pushLoop) nextDelay() time.Duration {
+	if l.retry > 0 {
+		return l.retry
+	}
+	return l.debounce
+}
+
+// recordPushFailure starts the retry delay at debounce (capped at a positive
+// maxRetry) and doubles it after each further failure, up to maxRetry.
+func (l *pushLoop) recordPushFailure() {
+	if l.retry == 0 {
+		l.retry = l.debounce
+		if l.maxRetry > 0 && l.retry > l.maxRetry {
+			l.retry = l.maxRetry
+		}
+		return
+	}
+	if l.maxRetry > 0 {
+		l.retry = min(2*l.retry, l.maxRetry)
+	}
+}
+
 func (l *pushLoop) runNextTask(ctx context.Context, final bool) {
 	claim, ok := l.claimPending()
 	if !ok {
 		return
 	}
 	if err := l.push(ctx, claim.reason, claim.batch); err != nil {
-		log.Printf("%s: push (%s) failed: %v", l.label, claim.reason, err)
 		if final {
+			log.Printf("%s: push (%s) failed: %v", l.label, claim.reason, err)
 			completePushWaiters(claim.waiters, err)
 		} else {
+			l.recordPushFailure()
+			log.Printf(
+				"%s: push (%s) failed: %v (next retry in %s)",
+				l.label, claim.reason, err, l.nextDelay(),
+			)
 			l.restorePending(claim)
 		}
 		return
 	}
+	l.retry = 0
 	completePushWaiters(claim.waiters, nil)
 	l.signalPending()
 }
@@ -353,4 +425,15 @@ func completePushWaiters(waiters []chan error, err error) {
 		waiter <- err
 		close(waiter)
 	}
+}
+
+// flushContext returns the context for work after shutdown starts: detached
+// from ctx's cancellation so it is not already cancelled, keeping ctx's
+// values, and bounded by flushTimeout when set.
+func (l *pushLoop) flushContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	detached := context.WithoutCancel(ctx)
+	if l.flushTimeout > 0 {
+		return context.WithTimeout(detached, l.flushTimeout)
+	}
+	return context.WithCancel(detached)
 }

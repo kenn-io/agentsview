@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/pathutil"
 
+	"go.kenn.io/kit/consolewindow"
 	gitenv "go.kenn.io/kit/git/env"
 	gitrepo "go.kenn.io/kit/git/repo"
 	"go.kenn.io/kit/pathresolve"
@@ -81,13 +82,22 @@ func repoIdentity(ctx context.Context, root string) string {
 	return "path:" + root
 }
 
+// gitDiscoveryTimeout bounds subprocess discovery lookups (`git rev-parse` and
+// `git config`). gitrepo.Root may run sequential safe.directory probes (each
+// with its own 2s budget) before launching git rev-parse, and cold or
+// antivirus-scanned git launches on Windows can exceed 5s on their own.
+const gitDiscoveryTimeout = 30 * time.Second
+
+// gitRoot is indirected so tests can exercise gitToplevel's timeout under synctest.
+var gitRoot = gitrepo.Root
+
 // originURL returns the configured `origin` remote URL for root, or "" when
-// there is none or git fails. A 5s timeout guards against hung invocations on
-// broken repos, matching gitToplevel.
+// there is none or git fails. gitDiscoveryTimeout guards against hung
+// invocations on broken repos, matching gitToplevel.
 func originURL(ctx context.Context, root string) string {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, gitDiscoveryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", "remote.origin.url")
+	cmd := consolewindow.CommandContext(ctx, "git", "config", "--get", "remote.origin.url")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
@@ -443,7 +453,7 @@ func repoRootHeadValid(ctx context.Context, path string) bool {
 func repoRootWorktreeInactive(ctx context.Context, gitdir, config string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--no-includes", "--file", config,
+	cmd := consolewindow.CommandContext(ctx, "git", "config", "--no-includes", "--file", config,
 		"--type=bool", "--get", "extensions.worktreeConfig")
 	cmd.Dir = gitdir
 	cmd.Env = gitenv.StripAll(os.Environ())
@@ -643,12 +653,12 @@ func existingAncestor(ctx context.Context, path string) string {
 }
 
 // gitToplevel runs `git rev-parse --show-toplevel` from dir and returns the
-// trimmed result, or "" if git fails or prints nothing. A 5s timeout guards
-// against hung git invocations on broken repos.
+// trimmed result, or "" if git fails or prints nothing. gitDiscoveryTimeout
+// guards against hung git invocations on broken repos.
 func gitToplevel(ctx context.Context, dir string) string {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, gitDiscoveryTimeout)
 	defer cancel()
-	root, err := gitrepo.Root(ctx, dir)
+	root, err := gitRoot(ctx, dir)
 	if err != nil || ctx.Err() != nil {
 		return ""
 	}

@@ -12,6 +12,7 @@ import (
 )
 
 func TestValidateProviderOutcome_FreebuffException(t *testing.T) {
+	t.Parallel()
 	// The Codebuff provider may emit Freebuff sessions based on the
 	// agentType field in run-state.json. Both agents share the same
 	// on-disk layout and are discovered by one provider.
@@ -44,6 +45,7 @@ func TestValidateProviderOutcome_FreebuffException(t *testing.T) {
 }
 
 func TestValidateProviderOutcome_RejectsWrongAgent(t *testing.T) {
+	t.Parallel()
 	// Non-Freebuff agents from the Codebuff provider should be rejected.
 	def := parser.AgentDef{
 		Type:      parser.AgentCodebuff,
@@ -75,6 +77,7 @@ func TestValidateProviderOutcome_RejectsWrongAgent(t *testing.T) {
 }
 
 func TestValidateProviderSessionID_FreebuffPrefix(t *testing.T) {
+	t.Parallel()
 	def := parser.AgentDef{
 		Type:     parser.AgentCodebuff,
 		IDPrefix: "codebuff:",
@@ -131,6 +134,7 @@ func TestProviderResultAdmissionKeepsIdentityOfDroppedMembers(t *testing.T) {
 
 		require.NoError(t, admission.admit(parser.ParseResultOutcome{
 			Result: result, DataVersion: parser.DataVersionNeedsRetry,
+			RetryReason: "parent turns unresolved",
 		}))
 
 		assert.Empty(t, admission.kept, "an unchanged member must not be held for writing")
@@ -138,7 +142,9 @@ func TestProviderResultAdmissionKeepsIdentityOfDroppedMembers(t *testing.T) {
 		assert.Equal(t, parser.ParseResult{Session: parser.ParsedSession{
 			ID: "semantic:member", File: parser.FileInfo{Path: path},
 		}}, admission.emitted[0])
-		assert.Equal(t, []string{"semantic:member"}, admission.retryIDs)
+		assert.Equal(t, []retryCause{{
+			sessionID: "semantic:member", path: path, reason: "parent turns unresolved",
+		}}, admission.retries)
 		assert.Equal(t, storedHash, admission.firstHash)
 		assert.NoError(t, admission.validationErr)
 	})

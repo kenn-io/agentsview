@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -77,6 +78,12 @@ func TestStartupWorkerPathOpensWatcherDispatch(t *testing.T) {
 	}
 }
 
+type startupReconcilerFunc func(context.Context, []string, bool) error
+
+func (f startupReconcilerFunc) ReconcileStartupWatchRoots(ctx context.Context, roots []string, full bool) error {
+	return f(ctx, roots, full)
+}
+
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -103,10 +110,10 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			var recordedErr error
 			completeWorkerStartupReconciliation(
 				t.Context(), tc.roots, syncpkg.SyncStats{}, func(bool) {},
-				func(context.Context, []string, bool) error {
+				startupReconcilerFunc(func(context.Context, []string, bool) error {
 					reconcileCalls++
 					return tc.err
-				},
+				}),
 				func(syncpkg.WatchBatch) { queued = true },
 				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
 			)
@@ -152,7 +159,7 @@ func TestStartupWorkerPathDefersMaintenanceUntilReconciled(t *testing.T) {
 	select {
 	case <-maintenanceRan:
 		require.FailNow(t, "startup maintenance must wait for the deferred gap reconciliation")
-	case <-time.After(150 * time.Millisecond): //nolint:kennlint // absence check; the deferred gap reconciliation keeps maintenance waiting
+	case <-time.After(150 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the deferred gap reconciliation keeps maintenance waiting
 	}
 
 	gapErr := engine.ReconcileWatchRoots(t.Context(), reconcileRootPaths(cfg), true)
@@ -404,6 +411,20 @@ func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
 	}
 }
 
+func TestFormatStartupWorkerIncompleteMessage(t *testing.T) {
+	syncErr := errors.New("startup worker: sync worker emitted 0 terminal results, want exactly 1")
+
+	inPlace := formatStartupWorkerIncompleteMessage(syncErr, false)
+	assert.Contains(t, inPlace, "already committed batches stay saved")
+	assert.Contains(t, inPlace, "skipped on the next sync or restart")
+	assert.Contains(t, inPlace, "not re-syncing in process")
+
+	rebuild := formatStartupWorkerIncompleteMessage(syncErr, true)
+	assert.Contains(t, rebuild, "temporary database")
+	assert.Contains(t, rebuild, "restart from scratch")
+	assert.Contains(t, rebuild, "not re-syncing in process")
+}
+
 // TestStartupWorkerRanFailedSurfacedWithoutResync exercises the Finding 1 daemon
 // path end to end: the worker ran and returned a valid terminal result with a
 // non-spawn error. The daemon must NOT fall back to the in-process initial sync
@@ -447,7 +468,7 @@ func TestStartupWorkerRanFailedSurfacedWithoutResync(t *testing.T) {
 func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	var initial bytes.Buffer
-	require.NoError(t, runSyncWorker(cfg, syncWorkerRequest{Mode: "startup"}, &initial))
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &initial))
 	seeded := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	for _, id := range []string{"startup-parent", "startup-child"} {
 		require.NoError(t, seeded.UpsertSession(t.Context(), db.Session{
@@ -497,7 +518,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	require.NotNil(t, child)
 	require.Nil(t, child.ParentSessionID)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(carried),
-		engine.RetainSubagentLinkRetry, engine.ReconcileWatchRoots, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
+		engine.RetainSubagentLinkRetry, engine, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
 		engine.RecordStartupReconciled)
 	child, err = database.GetSession(t.Context(), "startup-child")
 	require.NoError(t, err)
@@ -526,15 +547,16 @@ func TestStatsFromWorkerResultMapsDiscoveryOntoAborted(t *testing.T) {
 	assert.False(t, incomplete.AuthoritativeDiscoveryComplete())
 }
 
-func TestSyncWorkerChildArgsForwardsServeConfigFlags(t *testing.T) {
+func TestSyncWorkerChildArgsForwardsStartupAndServeConfigFlags(t *testing.T) {
 	parent := []string{
 		"serve", "--host", "0.0.0.0", "--port", "9999",
 		"--background", "--pprof",
 	}
-	args := syncWorkerChildArgs(parent, syncWorkerRequest{Mode: "startup"})
+	args := syncWorkerChildArgs(parent, syncWorkerRequest{Mode: "startup", Startup: true})
 
 	require.Equal(t, "sync-worker", args[0])
 	assert.Equal(t, []string{"--mode", "startup"}, args[1:3])
+	assert.Contains(t, args, "--startup")
 	assert.Contains(t, args, "--host=0.0.0.0", "serve config flag forwarded")
 	assert.Contains(t, args, "--port=9999", "serve config flag forwarded")
 	for _, a := range args {
@@ -573,6 +595,7 @@ func TestSyncWorkerRealSpawnEmitsTerminalResult(t *testing.T) {
 		"AGENTSVIEW_DATA_DIR=" + cfg.DataDir,
 		"CLAUDE_PROJECTS_DIR=" + claudeDir,
 	}
+	cmd.Env = append(cmd.Env, testRuntimeRootEnv()...)
 	// The Go runtime and SQLite need core system variables on Windows;
 	// passing them through keeps the env minimal without breaking the child.
 	for _, key := range []string{"SYSTEMROOT", "TEMP", "TMP"} {
@@ -669,4 +692,42 @@ func TestSyncWorkerMainHelperProcess(t *testing.T) {
 		}
 	}
 	require.FailNow(t, "missing helper args")
+}
+
+func TestStartDeferredArchiveTaskAfterWaitsForStartupWorker(t *testing.T) {
+	t.Run("waits until ready closes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ready := make(chan struct{})
+			started := make(chan struct{}, 1)
+			done := startDeferredArchiveTaskAfter(t.Context(), ready, nil, "test task", func(context.Context) error {
+				started <- struct{}{}
+				return nil
+			})
+			synctest.Wait()
+			select {
+			case <-started:
+				require.FailNow(t, "deferred archive task started before startup worker completed")
+			default:
+			}
+			close(ready)
+			<-started
+			<-done
+		})
+	})
+
+	t.Run("stops cleanly on context cancel before ready", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			ready := make(chan struct{})
+			ran := false
+			done := startDeferredArchiveTaskAfter(ctx, ready, nil, "test task", func(context.Context) error {
+				ran = true
+				return nil
+			})
+			synctest.Wait()
+			cancel()
+			<-done
+			assert.False(t, ran)
+		})
+	})
 }

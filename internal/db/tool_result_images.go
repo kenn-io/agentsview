@@ -2,19 +2,23 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"mime"
+	"os"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/ctxio"
 )
 
 // ToolImageStats describes inline image payloads found by the projection.
@@ -140,6 +144,7 @@ func stripToolResultImageArrayWithInline(
 }
 
 type offloadedImagePlaceholder struct {
+	Version   *int   `json:"version"`
 	Type      string `json:"type"`
 	ImageRef  string `json:"image_ref"`
 	MediaType string `json:"media_type"`
@@ -255,59 +260,52 @@ func stripToolResultSummaryImagesWithInline(
 // parseInlineImageHeader parses a data URI header and returns the parsed
 // media type and base64 payload. It accepts only base64-encoded image/* URIs.
 func parseInlineImageHeader(uri string) (mediaType, payload string, ok bool) {
+	mediaType, payload, ok = parseInlineDataHeader(uri, true)
+	return mediaType, payload, ok && strings.HasPrefix(strings.ToLower(mediaType), "image/")
+}
+
+func parseInlineDataHeader(uri string, strict bool) (mediaType, payload string, ok bool) {
 	if !strings.HasPrefix(strings.ToLower(uri), "data:") {
 		return "", "", false
 	}
 	header, payload, found := strings.Cut(uri, ",")
-	if !found || payload == "" {
+	if !found || (strict && payload == "") {
 		return "", "", false
 	}
-	parts := strings.Split(header, ";")
-	if len(parts) != 2 || !strings.EqualFold(parts[1], "base64") {
+	marker := strings.LastIndexByte(header, ';')
+	if marker < 0 || !strings.EqualFold(header[marker+1:], "base64") || (strict && strings.IndexByte(header, ';') != marker) {
 		return "", "", false
 	}
-	rawType := parts[0][len("data:"):]
-	parsedType, _, err := mime.ParseMediaType(rawType)
-	if err != nil || !strings.HasPrefix(strings.ToLower(parsedType), "image/") {
+	parsedType, _, err := mime.ParseMediaType(header[len("data:"):marker])
+	if err != nil {
 		return "", "", false
 	}
 	return parsedType, payload, true
 }
 
 func decodeInlineImageURL(raw jsontext.Value) (string, int64, int64, bool) {
-	var uri string
-	if err := json.Unmarshal(raw, &uri); err != nil {
-		return "", 0, 0, false
-	}
-	mediaType, payload, ok := parseInlineImageHeader(uri)
-	if !ok {
-		return "", 0, 0, false
-	}
 	var count countingWriter
-	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(payload))
-	if _, err := io.Copy(&count, decoder); err != nil {
-		return "", 0, 0, false
-	}
-	return mediaType, count.n, int64(len(uri)), true
+	return streamInlineData(raw, &count, true)
 }
 
-// decodeInlineImage returns the parsed media type and decoded bytes of a
-// supported inline data URI. Acceptance matches decodeInlineImageURL.
+// decodeInlineImage shares strict streaming acceptance with hashing and offload.
 func decodeInlineImage(raw jsontext.Value) (mediaType string, decoded []byte, ok bool) {
-	var uri string
-	if err := json.Unmarshal(raw, &uri); err != nil {
-		return "", nil, false
-	}
-	mediaType, payload, ok := parseInlineImageHeader(uri)
-	if !ok {
-		return "", nil, false
-	}
 	var buf bytes.Buffer
-	decoder := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(payload))
-	if _, err := io.Copy(&buf, decoder); err != nil {
-		return "", nil, false
+	mediaType, _, _, ok = streamInlineData(raw, &buf, true)
+	return mediaType, buf.Bytes(), ok
+}
+
+func streamInlineData(raw jsontext.Value, dst io.Writer, imageOnly bool) (string, int64, int64, bool) {
+	var uri string
+	if json.Unmarshal(raw, &uri) != nil {
+		return "", 0, 0, false
 	}
-	return mediaType, buf.Bytes(), true
+	mediaType, payload, ok := parseInlineDataHeader(uri, imageOnly)
+	if !ok || (imageOnly && !strings.HasPrefix(strings.ToLower(mediaType), "image/")) {
+		return "", 0, 0, false
+	}
+	size, err := io.Copy(dst, base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(payload)))
+	return mediaType, size, int64(len(uri)), err == nil
 }
 
 // imagePutFunc writes decoded image bytes and returns their asset reference.
@@ -471,6 +469,17 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+type limitedImageWriter struct {
+	buf   *bytes.Buffer
+	limit int64
+}
+
+func (w *limitedImageWriter) Write(p []byte) (int, error) {
+	n := min(int64(len(p)), max(0, w.limit-int64(w.buf.Len())))
+	_, _ = w.buf.Write(p[:n])
+	return len(p), nil
+}
+
 func projectToolResultImages(
 	messages []Message, policy config.ToolResultImages, assetsDir string,
 ) ([]Message, ToolImageStats) {
@@ -525,7 +534,6 @@ func projectToolResultImagesWithPut(
 			)
 			for k := range call.ResultEvents {
 				event := &call.ResultEvents[k]
-				PrepareToolResultEvent(event)
 				event.Content, stats = project(
 					event.Content, event.ContentLength, stats,
 				)
@@ -642,4 +650,366 @@ func (db *DB) ProjectToolResultImagesForComparison(
 		return messages, ToolImageStats{}
 	}
 	return ProjectToolResultImagesWithoutWriting(messages, policy, db.AssetsDir())
+}
+
+// RetainedImage identifies exact bytes still available in the archive or asset store.
+type RetainedImage struct {
+	Index     int    `json:"image_index"`
+	MediaType string `json:"media_type"`
+	Size      *int64 `json:"size"`
+	SHA256    string `json:"sha256"`
+}
+
+// RetainedToolResultImages walks the same sections used by image retention.
+func RetainedToolResultImages(content string) []RetainedImage {
+	var images []RetainedImage
+	scanSummarySections(content, func(_, _ int, raw jsontext.Value) {
+		var blocks []jsontext.Value
+		if json.Unmarshal(raw, &blocks) != nil {
+			return
+		}
+		for _, raw := range blocks {
+			if image, ok := retainedImageBlock(raw, len(images), nil); ok {
+				images = append(images, image)
+			}
+		}
+	})
+	return images
+}
+
+// retainedImageBlock reads one tool-result block as retained image evidence. A
+// placeholder left by the drop policy has no image_ref, so it has no digest.
+func retainedImageBlock(raw jsontext.Value, index int, body io.Writer) (RetainedImage, bool) {
+	if p, ok := parseOffloadedImagePlaceholder(raw); ok {
+		digest, _, ok := assetImageDigest(p.ImageRef)
+		return RetainedImage{Index: index, MediaType: p.MediaType, Size: new(p.ByteSize), SHA256: digest}, ok && (p.Version == nil || *p.Version == 1)
+	}
+	var p offloadedImagePlaceholder
+	if json.Unmarshal(raw, &p, json.MatchCaseInsensitiveNames(true)) == nil && p.Type == "agentsview_image" && p.ImageRef == "" {
+		return RetainedImage{Index: index, MediaType: p.MediaType, Size: new(p.ByteSize)}, p.MediaType != "" && p.ByteSize >= 0 && (p.Version == nil || *p.Version == 1)
+	}
+	return retainedInlineFile(raw, index, body)
+}
+
+func retainedInlineFile(raw jsontext.Value, index int, body io.Writer) (RetainedImage, bool) {
+	var block struct {
+		Type     string         `json:"type"`
+		ImageURL jsontext.Value `json:"image_url"`
+		URI      jsontext.Value `json:"uri"`
+	}
+	if json.Unmarshal(raw, &block, json.MatchCaseInsensitiveNames(true)) != nil {
+		return RetainedImage{}, false
+	}
+	uri := block.ImageURL
+	if block.Type == "file" {
+		uri = block.URI
+	} else if block.Type != "input_image" {
+		return RetainedImage{}, false
+	}
+	hash := sha256.New()
+	out := body
+	if out == nil {
+		out = hash
+	}
+	mediaType, size, _, ok := streamInlineData(uri, out, block.Type == "input_image")
+	image := RetainedImage{Index: index, MediaType: mediaType, Size: new(size)}
+	if body == nil {
+		image.SHA256 = hex.EncodeToString(hash.Sum(nil))
+	}
+	return image, ok
+}
+
+// ErrImageTooLarge identifies an image whose retained size exceeds the limit.
+var ErrImageTooLarge = errors.New("image exceeds size limit")
+
+// ReadRetainedImage reads the indexed retained image with a bounded byte limit.
+func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir string, limit int64) ([]byte, error) {
+	var found jsontext.Value
+	var buf bytes.Buffer
+	count := 0
+	scanSummarySections(content, func(_, _ int, raw jsontext.Value) {
+		if found != nil {
+			return
+		}
+		var blocks []jsontext.Value
+		if json.Unmarshal(raw, &blocks) != nil {
+			return
+		}
+		for _, block := range blocks {
+			if found != nil {
+				break
+			}
+			body := io.Discard
+			if count == index {
+				buf.Reset()
+				body = &limitedImageWriter{buf: &buf, limit: limit + 1}
+			}
+			_, recognized := retainedImageBlock(block, count, body)
+			if recognized {
+				if count == index {
+					found = block
+				}
+				count++
+			}
+		}
+	})
+	if found == nil {
+		return nil, fmt.Errorf("retained image %d missing", index)
+	}
+	body := buf.Bytes()
+	if p, ok := parseOffloadedImagePlaceholder(found); ok {
+		if p.ByteSize > limit {
+			return nil, fmt.Errorf("retained image %d exceeds %d bytes: %w", index, limit, ErrImageTooLarge)
+		}
+		body, media, err := readImageAsset(ctx, p.ImageRef, assetsDir, limit, &p.ByteSize, nil)
+		if err == nil && media != p.MediaType {
+			return nil, errors.New("image asset media type mismatch")
+		}
+		return body, err
+	} else if int64(len(body)) > limit {
+		return nil, fmt.Errorf("retained image %d exceeds %d bytes: %w", index, limit, ErrImageTooLarge)
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("retained image %d exceeds %d bytes", index, limit)
+	}
+	return body, nil
+}
+
+// readImageAsset validates an asset before embedding it in another archive.
+func readImageAsset(ctx context.Context, ref, dir string, limit int64, expected *int64, charge func(int64) error) ([]byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	digest, ext, ok := assetImageDigest(ref)
+	if !ok {
+		return nil, "", errors.New("invalid image reference")
+	}
+	media, _ := assets.MediaTypeForExt(ext)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	// The root refuses links that leave the asset directory; the opened file
+	// must still be a regular file with the expected size and digest.
+	file, err := root.Open(digest + ext)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", errors.New("image asset is not a regular file")
+	}
+	if info.Size() > limit {
+		return nil, "", fmt.Errorf("image asset exceeds %d bytes", limit)
+	}
+	if expected != nil && info.Size() != *expected {
+		return nil, "", errors.New("image asset size mismatch")
+	}
+	if charge != nil {
+		if err := charge(info.Size()); err != nil {
+			return nil, "", err
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(ctxio.Reader{Context: ctx, Reader: file}, info.Size()+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(len(body)) != info.Size() {
+		return nil, "", errors.New("image asset size changed")
+	}
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != digest {
+		return nil, "", errors.New("image asset digest mismatch")
+	}
+	return body, media, nil
+}
+
+// ProjectSessionPushImages embeds the selected transcript's local image assets.
+func ProjectSessionPushImages(ctx context.Context, messages []Message, dir string, limit int64) ([]Message, error) {
+	remaining := limit
+	resolve := func(ref string, expected *int64) (string, error) {
+		body, media, err := readImageAsset(ctx, ref, dir, limit, expected, func(size int64) error {
+			// Charge the encoded body and conservative JSON/URI overhead per occurrence.
+			if size > (remaining-1024)/4*3 || remaining < 1024 {
+				return ErrImageTooLarge
+			}
+			remaining -= int64(base64.StdEncoding.EncodedLen(int(size))) + 1024
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("read transcript image: %w", err)
+		}
+		return "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(body), nil
+	}
+	markdown := func(content string) (string, error) {
+		return projectMarkdownAssetImages(content, func(ref string) (string, error) { return resolve(ref, nil) })
+	}
+	tool := func(content string) (string, error) {
+		var out strings.Builder
+		var resultErr error
+		copied := 0
+		scanSummarySections(content, func(start, end int, raw jsontext.Value) {
+			if resultErr != nil {
+				return
+			}
+			var blocks []jsontext.Value
+			if json.Unmarshal(raw, &blocks) != nil {
+				return
+			}
+			changed := false
+			for i, block := range blocks {
+				p, ok := parseOffloadedImagePlaceholder(block)
+				if !ok {
+					if containsToolImageReference(block) {
+						resultErr = errors.New("invalid image asset reference")
+						return
+					}
+					continue
+				}
+				_, ext, _ := assetImageDigest(p.ImageRef)
+				media, _ := assets.MediaTypeForExt(ext)
+				if media != p.MediaType || (p.Version != nil && *p.Version != 1) {
+					resultErr = errors.New("invalid image asset media type")
+					return
+				}
+				uri, err := resolve(p.ImageRef, &p.ByteSize)
+				if err != nil {
+					resultErr = err
+					return
+				}
+				var fields map[string]jsontext.Value
+				if err := json.Unmarshal(block, &fields); err != nil {
+					resultErr = err
+					return
+				}
+				for key := range fields {
+					n := strings.ReplaceAll(strings.ReplaceAll(key, "_", ""), "-", "")
+					if strings.EqualFold(n, "type") || strings.EqualFold(n, "imageref") || strings.EqualFold(n, "text") || strings.EqualFold(n, "mediatype") || strings.EqualFold(n, "bytesize") || strings.EqualFold(n, "sha256") || strings.EqualFold(n, "version") {
+						delete(fields, key)
+					}
+				}
+				fields["type"] = jsontext.Value(`"input_image"`)
+				fields["image_url"], _ = json.Marshal(uri)
+				blocks[i], resultErr = json.Marshal(fields, json.Deterministic(true))
+				if resultErr != nil {
+					return
+				}
+				changed = true
+			}
+			if changed {
+				projected, err := json.Marshal(blocks)
+				if err != nil {
+					resultErr = err
+					return
+				}
+				out.WriteString(content[copied:start])
+				out.Write(projected)
+				copied = end
+			}
+		})
+		if resultErr != nil {
+			return "", resultErr
+		}
+		out.WriteString(content[copied:])
+		return markdown(out.String())
+	}
+	out := append([]Message(nil), messages...)
+	for i := range out {
+		original := out[i].Content
+		var err error
+		out[i].Content, err = markdown(original)
+		if err != nil {
+			return nil, err
+		}
+		out[i].ContentLength += len(out[i].Content) - len(original)
+		// Dialogue repeats content images; embed them so the receiver keeps
+		// no reference to this archive's asset files.
+		if dialogue := out[i].DialogueText; dialogue != nil {
+			projected := out[i].Content
+			if *dialogue != original {
+				if projected, err = markdown(*dialogue); err != nil {
+					return nil, err
+				}
+			}
+			out[i].DialogueText = &projected
+		}
+		out[i].ThinkingText, err = markdown(out[i].ThinkingText)
+		if err != nil {
+			return nil, err
+		}
+		out[i].ToolCalls = append([]ToolCall(nil), out[i].ToolCalls...)
+		for j := range out[i].ToolCalls {
+			call := &out[i].ToolCalls[j]
+			call.ResultContent, err = tool(call.ResultContent)
+			if err != nil {
+				return nil, err
+			}
+			call.ResultContentLength = ResolveResultContentLength(call.ResultContent, call.ResultContentLength)
+			call.ResultEvents = append([]ToolResultEvent(nil), call.ResultEvents...)
+			for k := range call.ResultEvents {
+				event := &call.ResultEvents[k]
+				event.Content, err = tool(event.Content)
+				if err != nil {
+					return nil, err
+				}
+				event.ContentLength = ResolveResultContentLength(event.Content, event.ContentLength)
+			}
+			// A deduplicated summary's length follows its projected event.
+			if sole, ok := SoleToolResultContent(call.ResultEvents); ok && call.ResultContent == "" && call.ResultContentLength > 0 {
+				call.ResultContentLength = sole.ContentLength
+			}
+		}
+	}
+	return out, nil
+}
+
+// HasSessionPushImageReferences reports unresolved local image dependencies.
+func HasSessionPushImageReferences(messages []Message) bool {
+	markdownHasAsset := func(content string) bool {
+		found := false
+		_ = walkMarkdownImages(nil, content, func(ref string) error {
+			found = found || strings.HasPrefix(ref, "asset://")
+			return nil
+		})
+		return found
+	}
+	toolHasAsset := func(content string) bool {
+		found := false
+		scanSummarySections(content, func(_, _ int, raw jsontext.Value) {
+			var blocks []jsontext.Value
+			if json.Unmarshal(raw, &blocks) == nil {
+				for _, block := range blocks {
+					found = found || containsToolImageReference(block)
+				}
+			}
+		})
+		return found || markdownHasAsset(content)
+	}
+	for _, message := range messages {
+		if markdownHasAsset(message.Content) || markdownHasAsset(message.ThinkingText) ||
+			message.DialogueText != nil && markdownHasAsset(*message.DialogueText) {
+			return true
+		}
+		for _, call := range message.ToolCalls {
+			if toolHasAsset(call.ResultContent) {
+				return true
+			}
+			for _, event := range call.ResultEvents {
+				if toolHasAsset(event.Content) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func containsToolImageReference(raw jsontext.Value) bool {
+	var image offloadedImagePlaceholder
+	return json.Unmarshal(raw, &image, json.MatchCaseInsensitiveNames(true)) == nil && image.Type == "agentsview_image" && strings.HasPrefix(image.ImageRef, "asset://")
 }

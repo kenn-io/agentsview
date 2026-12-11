@@ -49,6 +49,7 @@ export interface ServiceSessionDetail {
   machine: string;
   message_count: number;
   mid_task_compaction_count: number;
+  models?: string[];
   outcome: string;
   outcome_confidence: string;
   parent_session_id?: string;
@@ -64,6 +65,8 @@ export interface ServiceSessionDetail {
   secret_leak_count: number;
   session_kind?: string;
   signals_pending_since?: string;
+  /** Contributing hosted device machine IDs; omitted for sessions without hosted provenance. */
+  source_machines?: string[];
   source_session_id?: string;
   source_version?: string;
   /** @nullable */

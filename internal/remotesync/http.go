@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/spill"
+
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -58,6 +60,7 @@ func (hs RemoteSync) forceFullParseAfterCacheRequested() bool {
 type PreparedCleanupError struct {
 	mu       sync.Mutex
 	cause    error
+	primary  error
 	prepared *PreparedRemote
 }
 
@@ -83,6 +86,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
+	defer func() { hs.recordOutcome(ctx, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -97,21 +101,39 @@ func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
 			return SyncStats{}, prepareErr
 		}
 		return SyncStats{}, &PreparedCleanupError{
-			cause: errors.Join(prepareErr, cleanupErr), prepared: prepared,
+			cause: errors.Join(prepareErr, cleanupErr), primary: prepareErr, prepared: prepared,
 		}
 	}
 	defer func() {
 		if cleanupErr := prepared.Close(); cleanupErr != nil {
 			err = &PreparedCleanupError{
-				cause: errors.Join(err, cleanupErr), prepared: prepared,
+				cause: errors.Join(err, cleanupErr), primary: err, prepared: prepared,
 			}
 		}
 	}()
 	return prepared.ImportActive(ctx)
 }
 
+func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
+	if hs.DB == nil || hs.DB.ReadOnly() || ((errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled)) && len(cleanupRetriers(err)) == 0) {
+		return
+	}
+	summary := ""
+	if err != nil {
+		summary = FailureSummary(err)
+	}
+	// The write turn bounds the lock wait after the pass ends.
+	if recordErr := serialize(context.WithoutCancel(ctx), func() error {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return hs.DB.RecordRemoteSyncOutcome(writeCtx, hs.Host, time.Now(), summary)
+	}); recordErr != nil {
+		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)
+	}
+}
+
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string,
+	ctx context.Context, targets TargetSet, root string, originMetadata syncpkg.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,
@@ -121,6 +143,7 @@ func (hs RemoteSync) importRoot(
 		DB:                      hs.DB,
 		BlockedResultCategories: hs.BlockedResultCategories,
 		Progress:                hs.Progress,
+		OriginMetadata:          originMetadata,
 	}.ImportExtracted(ctx, targets, root)
 	stats.FullReason = hs.FullReason
 	if stats.FullReason == "" {
@@ -144,19 +167,32 @@ func (hs RemoteSync) downloadIntoMirror(
 	fetch []string,
 	full bool,
 	mirrorRoot string,
+) error {
+	return hs.downloadFilesIntoMirror(
+		ctx, targets, fetch, full, mirrorRoot,
+		fmt.Sprintf("%d changed files", len(fetch)),
+	)
+}
+
+// downloadFilesIntoMirror is downloadIntoMirror with files naming the fetched
+// files in its progress labels.
+func (hs RemoteSync) downloadFilesIntoMirror(
+	ctx context.Context,
+	targets TargetSet,
+	fetch []string,
+	full bool,
+	mirrorRoot string,
+	files string,
 ) (err error) {
 	request := ArchiveRequest{TargetSet: targets}
-	downloadLabel := fmt.Sprintf(
-		"Downloading %d changed files from %s", len(fetch), hs.Host,
-	)
-	extractLabel := fmt.Sprintf(
-		"Extracting %d changed files from %s", len(fetch), hs.Host,
-	)
+	downloadLabel := fmt.Sprintf("Downloading %s from %s", files, hs.Host)
+	extractLabel := fmt.Sprintf("Extracting %s from %s", files, hs.Host)
 	if full {
 		downloadLabel = "Downloading session archive from " + hs.Host
 		extractLabel = "Extracting session archive from " + hs.Host
 	} else {
 		request.DeltaFiles = fetch
+		request.DeltaAppends = mirrorDeltaAppends(mirrorRoot, fetch)
 	}
 	downloadStarted := time.Now()
 	stream, err := hs.Source.Archive(ctx, request)
@@ -177,7 +213,11 @@ func (hs RemoteSync) downloadIntoMirror(
 			)
 		}
 	}()
-	if err := RemoveMirrorFetchFiles(mirrorRoot, fetch); err != nil {
+	// A file offered for append keeps its mirror copy: an appended entry
+	// continues it, and a whole-file entry replaces it.
+	if err := RemoveMirrorFetchFiles(
+		mirrorRoot, filesWithoutAppends(fetch, request.DeltaAppends),
+	); err != nil {
 		return err
 	}
 	extractStarted := time.Now()
@@ -194,14 +234,111 @@ func (hs RemoteSync) downloadIntoMirror(
 		extractErr = archive.extractSelected(
 			ctx, mirrorRoot, selected, hs.Progress, extractLabel,
 		)
-	} else {
+	} else if len(request.DeltaAppends) == 0 {
 		extractErr = archive.extract(ctx, mirrorRoot, hs.Progress, extractLabel)
+	} else {
+		// Only a request that offered appends needs the extracted names. Its
+		// archive holds at most the batch of files it asked for, so the set
+		// stays as small as the batch. A full archive never records names.
+		var extracted map[string]struct{}
+		extracted, extractErr = archive.extractRecording(
+			ctx, mirrorRoot, hs.Progress, extractLabel,
+		)
+		if extractErr == nil {
+			// A file that vanished remotely after the manifest has no entry.
+			// Drop its kept copy, as the up-front eviction does for the rest.
+			extractErr = RemoveMirrorFetchFiles(
+				mirrorRoot, omittedAppends(request.DeltaAppends, extracted),
+			)
+		}
 	}
 	hs.logArchiveTransfer(archive, downloadDuration, extractStarted)
 	if extractErr != nil {
 		return fmt.Errorf("extract archive into mirror: %w", extractErr)
 	}
 	return nil
+}
+
+// applyLargeMirrorChange applies a change too large to hold in memory, one
+// batch of paths at a time. Deletions go first so remote file/directory type
+// changes cannot wedge the mirror. Fetches go out as delta archive requests
+// of at most mirrorBatchBytes of paths each. When every manifest file
+// changed, or the remote refuses a delta request, one full archive replaces
+// the fetched files instead. The journal is a full import by then, so
+// extracting the whole archive leaves nothing unrecorded.
+func (hs RemoteSync) applyLargeMirrorChange(
+	ctx context.Context,
+	targets TargetSet,
+	delta MirrorDelta,
+	mirrorRoot string,
+) error {
+	for batch, err := range pathBatches(delta.Deletions, mirrorBatchBytes) {
+		if err != nil {
+			return err
+		}
+		if err := ApplyMirrorDeletions(mirrorRoot, batch); err != nil {
+			return err
+		}
+	}
+	if delta.Fetch.Len() == 0 {
+		return nil
+	}
+	if delta.Fetch.Len() < delta.Total {
+		refused, err := hs.downloadMirrorBatches(ctx, targets, delta.Fetch, mirrorRoot)
+		if err != nil || !refused {
+			return err
+		}
+		hs.reportProgressDetail(hs.Host +
+			" refused a partial download; downloading the full session archive instead")
+	}
+	// The full archive omits a file that vanished after the manifest listed
+	// it, so the old copies go first.
+	for batch, err := range pathBatches(delta.Fetch, mirrorBatchBytes) {
+		if err != nil {
+			return err
+		}
+		if err := RemoveMirrorTypeConflicts(mirrorRoot, batch); err != nil {
+			return err
+		}
+		if err := RemoveMirrorFetchFiles(mirrorRoot, batch); err != nil {
+			return err
+		}
+	}
+	return hs.downloadIntoMirror(ctx, targets, nil, true, mirrorRoot)
+}
+
+// downloadMirrorBatches fetches the listed files as delta archive requests,
+// one batch at a time. It stops and reports refused when the remote refuses
+// a delta request.
+func (hs RemoteSync) downloadMirrorBatches(
+	ctx context.Context,
+	targets TargetSet,
+	fetch *spill.List,
+	mirrorRoot string,
+) (refused bool, err error) {
+	number, done := 0, 0
+	for batch, err := range pathBatches(fetch, mirrorBatchBytes) {
+		if err != nil {
+			return false, err
+		}
+		if err := RemoveMirrorTypeConflicts(mirrorRoot, batch); err != nil {
+			return false, err
+		}
+		number++
+		done += len(batch)
+		files := fmt.Sprintf("%d changed files", len(batch))
+		if number > 1 || done < fetch.Len() {
+			files = fmt.Sprintf("batch %d (%d of %d changed files)", number, done, fetch.Len())
+		}
+		err = hs.downloadFilesIntoMirror(ctx, targets, batch, false, mirrorRoot, files)
+		if isRemoteRefusal(err) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 func (hs RemoteSync) downloadAndExtract(

@@ -3,11 +3,20 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type usageVersion struct {
@@ -224,7 +233,7 @@ func TestSyncMarkerMaintainedByTriggers(t *testing.T) {
 // TestReplaceSessionUsageEventsAdvancesSyncMarker pins the push-visibility
 // contract for usage-only rewrites: ReplaceSessionUsageEvents must bump
 // local_modified_at so the sync_marker trigger fires and both push targets
-// (PostgreSQL and the DuckDB mirror) re-select the session, even when no
+// (PostgreSQL and ClickHouse) re-select the session, even when no
 // session file changed (e.g. a pricing-driven recompute).
 func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
 	database := testDB(t)
@@ -269,7 +278,7 @@ func TestReplaceSessionUsageEventsAdvancesSyncMarker(t *testing.T) {
 // parent_session_id and relationship_type — both mirrored columns, neither
 // a sync_marker signal — so it must bump local_modified_at, or linking an
 // older session after a push target's cutoff would never re-push it
-// (PostgreSQL and the DuckDB mirror alike).
+// (PostgreSQL and ClickHouse alike).
 func TestLinkSubagentSessionsAdvancesSyncMarker(t *testing.T) {
 	database := testDB(t)
 	ctx := t.Context()
@@ -474,4 +483,352 @@ func TestSyncMarkerMalformedCreatedAtIsDropped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, readMarker("sm-malformed"))
 	assert.Equal(t, "2026-07-02T09:30:00.000Z", readMarker("sm-mixed"))
+}
+
+// A push that starts while a sync transaction is open must list that
+// transaction's session. Otherwise the session falls below every later
+// incremental window, whose cutoff is already past its stamp.
+func TestMirrorPushCutoffCoversOpenWriteTransaction(t *testing.T) {
+	database := testDB(t)
+	ctx := t.Context()
+	insertSession(t, database, "written", "proj")
+	_, err := database.getWriter().ExecContext(ctx,
+		`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
+			local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'written'`)
+	require.NoError(t, err)
+	since := "2026-07-02T00:00:00Z"
+	// A stamp taken just before the push reads its cutoff.
+	stamp := time.Now().Add(-time.Minute).UTC().Format("2006-01-02T15:04:05.000Z")
+
+	stamped := make(chan struct{})
+	release := make(chan struct{})
+	committed := make(chan error, 1)
+	go func() {
+		committed <- database.Update(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE sessions SET local_modified_at = ? WHERE id = 'written'`, stamp,
+			); err != nil {
+				return err
+			}
+			close(stamped)
+			<-release
+			return nil
+		})
+	}()
+	<-stamped
+
+	type listing struct {
+		ids []string
+		err error
+	}
+	listed := make(chan listing, 1)
+	go func() {
+		if _, err := database.MirrorPushCutoff(ctx); err != nil {
+			listed <- listing{err: err}
+			return
+		}
+		sessions, err := database.ListSessionsForMirrorWindow(ctx, since, nil, nil)
+		ids := make([]string, 0, len(sessions))
+		for _, s := range sessions {
+			ids = append(ids, s.ID)
+		}
+		listed <- listing{ids, err}
+	}()
+	// Commit only once the push has listed or is waiting for the write
+	// lock, so a push that ignores the open transaction lists first.
+	var got listing
+	received := false
+	for !received && !testutil.GoroutineBlockedOnMutexIn("lockctx.Lock") {
+		select {
+		case got = <-listed:
+			received = true
+		default:
+			runtime.Gosched()
+		}
+	}
+	close(release)
+	if !received {
+		got = <-listed
+	}
+	require.NoError(t, <-committed)
+	require.NoError(t, got.err)
+
+	assert.Contains(t, got.ids, "written",
+		"the push must list the transaction that was open when it started")
+}
+
+// A sync-worker child writes the archive while this process has its writer
+// closed. A push that starts then must list the child's open transaction once
+// it commits, so the cutoff waits for the writer to reopen.
+func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		database := testDB(t)
+		ctx := t.Context()
+		insertSession(t, database, "child-written", "proj")
+		_, err := database.getWriter().ExecContext(ctx,
+			`UPDATE sessions SET created_at = '2026-07-01T10:00:00.000Z',
+				local_modified_at = '2026-07-01T10:00:00.000Z' WHERE id = 'child-written'`)
+		require.NoError(t, err)
+		since := "2026-07-02T00:00:00Z"
+		stamp := "2026-07-03T00:00:00.000Z"
+
+		require.NoError(t, database.CloseWriter())
+		child, err := sql.Open(sqliteArchiveDriverName, makeDSN(database.path, false))
+		require.NoError(t, err)
+		defer child.Close()
+		tx, err := child.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		_, err = tx.ExecContext(ctx,
+			`UPDATE sessions SET local_modified_at = ? WHERE id = 'child-written'`, stamp)
+		require.NoError(t, err)
+
+		type listing struct {
+			ids []string
+			err error
+		}
+		listed := make(chan listing, 1)
+		go func() {
+			if _, err := database.MirrorPushCutoff(ctx); err != nil {
+				listed <- listing{err: err}
+				return
+			}
+			sessions, err := database.ListSessionsForMirrorWindow(ctx, since, nil, nil)
+			ids := make([]string, 0, len(sessions))
+			for _, s := range sessions {
+				ids = append(ids, s.ID)
+			}
+			listed <- listing{ids, err}
+		}()
+		// A push that ignores the handoff lists before the child commits.
+		synctest.Wait()
+		var got listing
+		received := false
+		select {
+		case got = <-listed:
+			received = true
+		default:
+		}
+		require.NoError(t, tx.Commit())
+		require.NoError(t, child.Close())
+		require.NoError(t, database.ReopenWriter())
+		if !received {
+			got = <-listed
+		}
+		require.NoError(t, got.err)
+		assert.Contains(t, got.ids, "child-written",
+			"the push must list the worker write that was open when it started")
+	})
+}
+
+func TestMirrorPushCutoffStopsWaitingWhenContextEnds(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.CloseWriter())
+	t.Cleanup(func() { require.NoError(t, database.ReopenWriter()) })
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := database.MirrorPushCutoff(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// A daemon push tells its client when it waits on a worker handoff long enough
+// to log it. A short handoff stays quiet.
+func TestWaitForWriterReportsALongWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		database := testDB(t)
+		require.NoError(t, database.CloseWriter())
+		var notices atomic.Int32
+		ctx := WithWriterWaitNotice(t.Context(), func() { notices.Add(1) })
+		done := make(chan error, 1)
+		go func() { done <- database.WaitForWriter(ctx) }()
+
+		time.Sleep(writerHandoffNoticeAfter - time.Second)
+		synctest.Wait()
+		assert.Zero(t, notices.Load(), "a short wait must stay quiet")
+		time.Sleep(2 * writerHandoffNoticeAfter)
+		synctest.Wait()
+		assert.Equal(t, int32(1), notices.Load())
+
+		require.NoError(t, database.ReopenWriter())
+		require.NoError(t, <-done)
+	})
+}
+
+func TestRetryAcrossHandoffWaitsForRepeatedHandoffs(t *testing.T) {
+	for _, cancelWrite := range []bool{false, true} {
+		name := "reopen twice"
+		if cancelWrite {
+			name = "cancel during second wait"
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				database := testDB(t)
+				insertSession(t, database, "worker", "proj")
+				require.NoError(t, database.CloseWriter())
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				finished := make(chan struct{})
+				attempts := 0
+				go func() {
+					defer close(finished)
+					_, err := RetryAcrossHandoff(ctx, database, func() (SessionLabels, error) {
+						attempts++
+						// A second handoff starts just as the first retry reaches the writer.
+						if attempts == 2 {
+							if err := database.CloseWriter(); err != nil {
+								return SessionLabels{}, err
+							}
+						}
+						return database.UpdateSessionLabels(ctx, "worker", []string{"queued"}, nil)
+					})
+					done <- err
+				}()
+				t.Cleanup(func() {
+					cancel()
+					<-finished
+				})
+				synctest.Wait()
+				require.NoError(t, database.ReopenWriter())
+				// Let the retry encounter the second handoff and block on its writer.
+				time.Sleep(time.Second)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					require.FailNow(t, "write returned during the second handoff", "error: %v", err)
+				default:
+				}
+				if cancelWrite {
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+					require.NoError(t, database.ReopenWriter())
+				} else {
+					require.NoError(t, database.ReopenWriter())
+					require.NoError(t, <-done)
+				}
+				if cancelWrite {
+					var labels int
+					require.NoError(t, database.getReader().QueryRow(t.Context(),
+						`SELECT COUNT(*) FROM session_labels WHERE session_id = 'worker'`,
+					).Scan(&labels))
+					assert.Zero(t, labels, "canceled edits must stay unwritten after reopen")
+				} else {
+					session, err := database.GetSession(t.Context(), "worker")
+					require.NoError(t, err)
+					require.NotNil(t, session)
+					assert.Equal(t, []string{"queued"}, session.Labels)
+				}
+			})
+		})
+	}
+}
+
+// A push that runs out of time while a local sync holds the writer says it gave
+// up waiting, so the reader knows the push timed out.
+func TestWaitForWriterSaysItGaveUpOnATimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		database := testDB(t)
+		require.NoError(t, database.CloseWriter())
+		t.Cleanup(func() { require.NoError(t, database.ReopenWriter()) })
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := database.WaitForWriter(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.EqualError(t, err,
+			"gave up waiting for the local sync to finish: context deadline exceeded")
+	})
+}
+
+// A canceled push must not wait out a long archive write for its cutoff: it
+// would keep the daemon's push turn and hold up shutdown.
+func TestMirrorPushCutoffStopsWaitingBehindALongWrite(t *testing.T) {
+	database := testDB(t)
+	inWrite := make(chan struct{})
+	release := make(chan struct{})
+	// Release the write before the database closes, even when the test fails.
+	endWrite := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(endWrite)
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- database.Update(t.Context(), func(*sql.Tx) error {
+			close(inWrite)
+			<-release
+			return nil
+		})
+	}()
+	<-inWrite
+	ctx, cancel := context.WithCancel(t.Context())
+	cutoff := make(chan error, 1)
+	go func() {
+		_, err := database.MirrorPushCutoff(ctx)
+		cutoff <- err
+	}()
+	require.Eventually(t, func() bool {
+		return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock")
+	}, 10*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-cutoff:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "the cutoff waited for the write after its request ended")
+	}
+	endWrite()
+	require.NoError(t, <-writeDone)
+	// The abandoned lock request must not keep the lock.
+	_, err := database.MirrorPushCutoff(t.Context())
+	require.NoError(t, err)
+}
+
+// A push saves its progress with a time limit, and a canceled push must stop
+// saving. Both must hold while a long archive write has the lock, or the push
+// keeps the daemon's push turn until the write ends.
+func TestPushStateWritesStopWaitingBehindALongWrite(t *testing.T) {
+	for name, write := range map[string]func(context.Context, *DB) error{
+		"SetSyncState": func(ctx context.Context, d *DB) error {
+			return d.SetSyncState(ctx, "last_push_at", "cutoff")
+		},
+		"GetOrCreateSyncState": func(ctx context.Context, d *DB) error {
+			_, err := d.GetOrCreateSyncState(ctx, "pg_push_marker_id", "marker")
+			return err
+		},
+		"Update": func(ctx context.Context, d *DB) error {
+			return d.Update(ctx, func(*sql.Tx) error { return nil })
+		},
+		"DeleteSyncStateByPrefix": func(ctx context.Context, d *DB) error {
+			return d.DeleteSyncStateByPrefix(ctx, "legacy_")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			database := testDB(t)
+			inWrite := make(chan struct{})
+			release := make(chan struct{})
+			endWrite := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(endWrite)
+			writeDone := make(chan error, 1)
+			go func() {
+				writeDone <- database.Update(t.Context(), func(*sql.Tx) error {
+					close(inWrite)
+					<-release
+					return nil
+				})
+			}()
+			<-inWrite
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			saved := make(chan error, 1)
+			go func() { saved <- write(ctx, database) }()
+			require.Eventually(t, func() bool {
+				return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock")
+			}, 10*time.Second, 5*time.Millisecond)
+			cancel()
+			select {
+			case err := <-saved:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(5 * time.Second):
+				require.Fail(t, "the canceled write kept waiting for the lock")
+			}
+			endWrite()
+			require.NoError(t, <-writeDone)
+			require.NoError(t, write(t.Context(), database))
+		})
+	}
 }

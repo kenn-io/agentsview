@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/docbank"
+	"go.kenn.io/docbank/docbank"
 )
 
 func TestCheckpointFloorBootstrapsFromLiveAndQuarantinedNodes(t *testing.T) {
@@ -80,8 +80,10 @@ func (s *countingCheckpointFloorStore) checkpointFloor(context.Context, string) 
 func TestExportCheckpointBootstrapReadsLargeSessionMap(t *testing.T) {
 	t.Parallel()
 
-	sessions := make(map[string]string, 2000)
-	for i := range 2000 {
+	// The head decoder reads the whole body, so no size boundary applies;
+	// enough sessions that randomized map order differs from sorted order.
+	sessions := make(map[string]string, 50)
+	for i := range 50 {
 		sessions[fmt.Sprintf("%s~session-%04d", contractOrigin, i)] = strings64("a")
 	}
 	body, err := canonicalJSON(checkpoint{

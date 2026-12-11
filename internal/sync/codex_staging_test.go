@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +21,20 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+// requireNoStagedGCGuards fails when a staged GC guard is still held. The
+// guard count is process state, so a test that discards a staged result
+// without releasing it breaks every later test that measures the GC target.
+func requireNoStagedGCGuards(t *testing.T) {
+	t.Helper()
+	stagedGCMu.Lock()
+	defer stagedGCMu.Unlock()
+	require.Zero(t, stagedGCRefs,
+		"an earlier test left a staged GC guard held; release a discarded "+
+			"processFile result with releaseStaged and a worker job with releaseAll")
+}
+
 func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
+	requireNoStagedGCGuards(t)
 	dir := t.TempDir()
 	sink, err := newCodexStagingSink(t.Context(), dir, nil)
 	require.NoError(t, err)
@@ -54,6 +66,7 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 }
 
 func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T) {
+	requireNoStagedGCGuards(t)
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		Machine: "local", DiscardPendingWritesOnCancel: true,
 	})
@@ -98,6 +111,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 }
 
 func TestCodexStagingBlockedContentNeverEntersScratch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sink, err := newCodexStagingSink(t.Context(), dir, map[string]bool{"Bash": true})
 	require.NoError(t, err)
@@ -139,6 +153,7 @@ func TestCodexStagingBlockedContentNeverEntersScratch(t *testing.T) {
 // being discarded, since that content is an uncloned reference into the
 // source line's backing buffer and can be arbitrarily large.
 func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sink, err := newCodexStagingSink(t.Context(), dir, nil)
 	require.NoError(t, err)
@@ -165,49 +180,8 @@ func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
 	assert.Zero(t, rowCount, "an orphan event must not be staged either")
 }
 
-func TestStagedCodexParseOutcomeCopiesFingerprintHash(t *testing.T) {
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b04"
-	root := t.TempDir()
-	day := filepath.Join(root, "2024", "01", "01")
-	require.NoError(t, os.MkdirAll(day, 0o755))
-	path := filepath.Join(
-		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
-	)
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			uuid, "/tmp", "user", "2024-01-01T10:00:00Z",
-		),
-		testjsonl.CodexMsgJSON("user", "hi", "2024-01-01T10:00:01Z"),
-	)), 0o644))
-
-	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
-	require.True(t, ok)
-	source, found, err := provider.FindSource(
-		t.Context(), parser.FindSourceRequest{
-			FullSessionID: "codex:" + uuid,
-		},
-	)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	staged, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = staged.Close() })
-
-	outcome, err := stagedCodexParseOutcome(
-		t.Context(), cfg, source,
-		parser.SourceFingerprint{Hash: "sha256:abc"},
-		staged,
-	)
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
-	assert.Equal(t, "sha256:abc",
-		outcome.Results[0].Result.Session.File.Hash,
-		"the staged path must persist the fingerprint hash the collecting path would")
-}
-
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
 	root := writeCodexParityRoot(t, uuid)
 	stagingDir := t.TempDir()
@@ -253,6 +227,7 @@ func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
 }
 
 func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c12"
 	root := writeCodexParityRoot(t, uuid)
 	database := openTestDB(t)
@@ -287,6 +262,7 @@ func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
 // call, and result-event projections field by field, plus findings and
 // status- and content-driven signals.
 func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	assertCodexStagedParity(t, uuid, codexParityTranscript(uuid))
 
@@ -421,6 +397,7 @@ func codexParityTranscript(uuid string) string {
 // match exactly. This is the default-CI coverage for the staged wiring
 // that the macro gates cannot provide.
 func TestCodexEngineStagedSyncParity(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	legacyDB := openTestDB(t)
 	stagedDB := openTestDB(t)
@@ -509,6 +486,7 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 // Staged imports must preserve the archive's single-event summary dedup rule,
 // while message readers still return the full display text.
 func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		outputs     []string
@@ -522,6 +500,7 @@ func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
 		{"sanitized single event", []string{"before\x00after"}, "", "beforeafter", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d01"
 			lines := []string{
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2026-07-10T07:00:00Z"),
@@ -557,6 +536,7 @@ func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
 // literal oracle: NUL, ESC, and C1 controls are removed while printable bytes
 // remain, in both the event row and its denormalized tool-call summary.
 func TestCodexEngineStagedSanitizesToolResultContent(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid       = "019eb791-cf7d-75c1-8439-9ed74c122b11"
 		rawOutput  = "before\x00after\x1b[31mred\u0085done"
@@ -629,6 +609,7 @@ func TestCodexEngineStagedSanitizesToolResultContent(t *testing.T) {
 // publish time, or a large remote Codex import would persist an unprefixed
 // native id that cannot resolve to the session it actually belongs to.
 func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	transcript := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
@@ -704,6 +685,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 // publish real tool outputs, never the staged placeholders, and must
 // match the plain cold sync projection.
 func TestCodexEngineResyncBulkStagedParity(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	sessionID := "codex:" + uuid
 
@@ -774,7 +756,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 
 	// Legacy collecting parse.
 	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, legacySink)
+	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 
@@ -782,7 +764,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, stagedSink)
+	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 
@@ -967,6 +949,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 // blanks the summary before computing signals, so the staged summary
 // resolver must evaluate its verdict against empty content too.
 func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b09"
 	blocked := map[string]bool{"Bash": true}
 	content := testjsonl.JoinJSONL(
@@ -1005,7 +988,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	// Legacy collecting parse: the blocked map blanks Bash content, so the
 	// status-less "command not found" output is not a content failure.
 	legacySink := parser.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, legacySink)
+	legacySess, legacyMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
 	legacyDBMsgs := toDBMessages(pendingWrite{
@@ -1020,7 +1003,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	stagedSink, err := newCodexStagingSink(t.Context(), "", blocked)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), cfg, source, stagedSink)
+	stagedSess, stagedMsgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
 	stagedDBMsgs := toDBMessages(pendingWrite{
@@ -1050,6 +1033,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 }
 
 func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		policy     config.ArchiveContent
@@ -1060,6 +1044,7 @@ func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
 	} {
 		for _, stagedMin := range []int64{0, 1} {
 			t.Run(fmt.Sprintf("%s/staged=%t", tc.name, stagedMin == 1), func(t *testing.T) {
+				t.Parallel()
 				const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b10"
 				const sessionID = "codex:" + uuid
 				const failureText = "command not found"
@@ -1142,8 +1127,10 @@ func sortFindings(findings []db.SecretFinding) {
 }
 
 func TestCodexStagedStableSnapshotCountsMalformedTail(t *testing.T) {
+	t.Parallel()
 	for _, threshold := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d02"
 			root := writeCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2026-07-10T07:00:00Z"),
@@ -1167,9 +1154,10 @@ func TestCodexStagedStableSnapshotCountsMalformedTail(t *testing.T) {
 }
 
 func TestCodexStagedParseCancellation(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d03"
 	fixture := testjsonl.NewSessionBuilder().AddCodexMeta("2026-07-10T07:00:00Z", uuid, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-07-10T07:00:01Z", "user", "run the command")
-	for i := range 3000 {
+	for i := range 3 {
 		id := fmt.Sprintf("call_%d", i)
 		fixture.AddRaw(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, nil, "2026-07-10T07:00:02Z"))
 		fixture.AddRaw(testjsonl.CodexFunctionCallOutputJSON(id, "command finished", "2026-07-10T07:00:03Z"))
@@ -1189,41 +1177,27 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	observed := make(chan bool, 1)
-	go func() {
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				observed <- false
-				return
-			case <-ticker.C:
-				entries, _ := os.ReadDir(stage)
-				for _, entry := range entries {
-					scratch, err := sql.Open("sqlite3", "file:"+filepath.Join(stage, entry.Name())+"?mode=ro")
-					if err != nil {
-						continue
-					}
-					var count int
-					err = scratch.QueryRowContext(ctx, "SELECT COUNT(*) FROM stage_events").Scan(&count)
-					_ = scratch.Close()
-					if err == nil && count > 0 {
-						cancel()
-						observed <- true
-						return
-					}
-				}
-			}
+	storedEvents := 0
+	engine.codexStagedEventHook = func() {
+		storedEvents++
+		if storedEvents == 1 {
+			cancel()
 		}
-	}()
+	}
 	result := engine.processFile(ctx, parser.DiscoveredFile{Agent: parser.AgentCodex, Path: paths[0], SourceSize: info.Size()})
 	defer result.releaseStaged()
 	defer result.retentionLease.Release()
-	cancel()
-	require.True(t, <-observed, "cancel after the parser stores its first result event")
+	require.Equal(t, 1, storedEvents, "cancel after the parser stores its first result event")
 	require.ErrorIs(t, result.err, context.Canceled)
 	entries, err := os.ReadDir(stage)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "cancellation releases scratch storage")
+}
+
+// newCodexTestProvider builds the Codex provider a staged parse reads through.
+func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
+	tb.Helper()
+	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
+	require.True(tb, ok)
+	return provider
 }

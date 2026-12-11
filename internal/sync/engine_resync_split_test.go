@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	gosync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,8 +105,10 @@ func newResyncFailureEngine(t *testing.T) (
 }
 
 func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
+	t.Parallel()
 	for _, useBuild := range []bool{false, true} {
 		t.Run(map[bool]string{false: "resync-all", true: "resync-build"}[useBuild], func(t *testing.T) {
+			t.Parallel()
 			engine, database, provider, root, path := newResyncFailureEngine(t)
 			provider.parseErr = errors.New("malformed source")
 
@@ -153,6 +156,7 @@ func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
 }
 
 func TestCanceledResyncDoesNotRecordSourceFailure(t *testing.T) {
+	t.Parallel()
 	engine, _, provider, _, path := newResyncFailureEngine(t)
 	provider.parseErr = errors.New("malformed source")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -177,6 +181,7 @@ func TestCanceledResyncDoesNotRecordSourceFailure(t *testing.T) {
 // an orphan session whose source file was deleted, clean up the temp file, and
 // hand off warm skip state so an immediate sync is a no-op.
 func TestResyncBuildThenSwapMatchesResyncAll(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	// Orphaned and trashed sessions are copied, not reparsed, so their stored
 	// tool observations must survive both rebuild paths.
@@ -219,7 +224,7 @@ func TestResyncBuildThenSwapMatchesResyncAll(t *testing.T) {
 	require.False(t, stats.Aborted)
 	require.FileExists(t, tempPath)
 
-	installed, err := e.SwapResyncDatabase(tempPath)
+	installed, err := e.SwapResyncDatabase(t.Context(), tempPath)
 	require.NoError(t, err)
 	assert.True(t, installed)
 	require.NoError(t, e.ResetCachesAfterSwap(t.Context()))
@@ -240,8 +245,10 @@ func TestResyncBuildThenSwapMatchesResyncAll(t *testing.T) {
 }
 
 func TestResyncRecomputesStaleSourceMissingSignals(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{0, db.CurrentQualitySignalVersion - 1} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			t.Parallel()
 			e, database, root := newResyncSplitEngine(t)
 			for _, id := range []string{"orphan", "keep1"} {
 				require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{
@@ -257,7 +264,7 @@ func TestResyncRecomputesStaleSourceMissingSignals(t *testing.T) {
 			tempPath, stats, err := e.ResyncBuild(t.Context(), nil)
 			require.NoError(t, err)
 			require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
-			installed, err := e.SwapResyncDatabase(tempPath)
+			installed, err := e.SwapResyncDatabase(t.Context(), tempPath)
 			require.NoError(t, err)
 			require.True(t, installed)
 			require.NoError(t, e.ResetCachesAfterSwap(t.Context()))
@@ -297,6 +304,7 @@ func TestResyncRecomputesStaleSourceMissingSignals(t *testing.T) {
 // A copied session keeps its termination status, so the resync recompute still
 // treats a trailing failed sequence in a finished session as abandoned.
 func TestResyncKeepsArchivedTerminationForSequenceEndings(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	for _, id := range []string{"orphan", "keep1"} {
 		session, err := database.GetSessionFull(t.Context(), id)
@@ -328,6 +336,7 @@ func TestResyncKeepsArchivedTerminationForSequenceEndings(t *testing.T) {
 }
 
 func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	require.NoError(t, os.Remove(filepath.Join(root, "project", "orphan.jsonl")))
 	require.NoError(t, database.UpdateSessionSignals(t.Context(), "orphan", db.SessionSignalUpdate{}))
@@ -351,6 +360,7 @@ func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
 }
 
 func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 	ctx := t.Context()
 	missingParent := "deleted-parent"
@@ -386,6 +396,7 @@ func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
 
 // TestSwapWindowRejectsDirectWrites proves the write barrier rejects a direct write during the swap.
 func TestSwapWindowRejectsDirectWrites(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 
 	require.NoError(t, database.CloseWriter())
@@ -397,7 +408,7 @@ func TestSwapWindowRejectsDirectWrites(t *testing.T) {
 	// proceeds while the writer is closed. The swap reopens the writer.
 	tempPath, _, err := e.ResyncBuild(t.Context(), nil)
 	require.NoError(t, err)
-	installed, err := e.SwapResyncDatabase(tempPath)
+	installed, err := e.SwapResyncDatabase(t.Context(), tempPath)
 	require.NoError(t, err)
 	assert.True(t, installed)
 	require.NoError(t, e.ResetCachesAfterSwap(t.Context()))
@@ -469,8 +480,10 @@ func TestResyncBarrierCloseFailureRestoresWriter(t *testing.T) {
 }
 
 func TestResyncMappingFailureKeepsOriginalArchive(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"discovery", "apply"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
 			worktreePrefix := filepath.Join(t.TempDir(), "worktrees")
@@ -701,6 +714,7 @@ func requireGhostSyncsAfterFailedSwap(
 // return to its pre-build state. Keeping the replacement build's entries would
 // suppress sources whose data never reached the original.
 func TestResyncSwapRenameFailureRestoresSkipCache(t *testing.T) {
+	t.Parallel()
 	e, database, kimiRoot := newResyncSwapFailureEngine(t)
 	wirePath, sessionID, mtime := writeKimiGhost(t, kimiRoot)
 
@@ -778,6 +792,7 @@ func TestResyncSwapCloseFailureRestoresSkipCache(t *testing.T) {
 // ErrWriterClosed. The progress hook blocks the resync until the write returns,
 // so the write is guaranteed to land inside that window.
 func TestInProcessResyncRejectsConcurrentDirectWrite(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 
 	var starErr error
@@ -869,7 +884,9 @@ func isResyncPublicationDetail(detail string) bool {
 // contract: the swap installs only the replacement's main file, so every
 // committed row must be checkpointed into it before the build returns.
 func TestResyncPublishesCompleteReplacementMainFile(t *testing.T) {
+	t.Parallel()
 	t.Run("worker handoff", func(t *testing.T) {
+		t.Parallel()
 		e, database, want := newResyncPublicationEngine(t)
 		tempPath, stats, err := e.ResyncBuild(t.Context(), nil)
 		require.NoError(t, err)
@@ -887,7 +904,7 @@ func TestResyncPublishesCompleteReplacementMainFile(t *testing.T) {
 		assert.Equal(t, want, readResyncPublicationState(t, copied))
 		require.NoError(t, copied.Close())
 
-		installed, err := e.SwapResyncDatabase(tempPath)
+		installed, err := e.SwapResyncDatabase(t.Context(), tempPath)
 		require.NoError(t, err)
 		require.True(t, installed)
 		require.NoError(t, e.ResetCachesAfterSwap(t.Context()))
@@ -895,6 +912,7 @@ func TestResyncPublishesCompleteReplacementMainFile(t *testing.T) {
 	})
 
 	t.Run("in-process", func(t *testing.T) {
+		t.Parallel()
 		e, database, want := newResyncPublicationEngine(t)
 		var details []string
 		stats := e.ResyncAll(t.Context(), func(p Progress) {
@@ -976,11 +994,13 @@ func TestResyncAbortsWhenReplacementCheckpointFails(t *testing.T) {
 // checkpoint and before the close. Either way the build must abort without
 // publishing the replacement, through both the worker and in-process paths.
 func TestResyncCanceledDuringFinalizationAborts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ detail, warning string }{
 		{"Checkpointing rebuilt database", "replacement checkpoint failed"},
 		{"Closing rebuilt database", "resync canceled before swap"},
 	} {
 		t.Run(tc.detail, func(t *testing.T) {
+			t.Parallel()
 			e, database, _ := newResyncSplitEngine(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -1005,5 +1025,62 @@ func TestResyncCanceledDuringFinalizationAborts(t *testing.T) {
 			requireOriginalArchiveServes(t, e, database)
 			assert.NoFileExists(t, e.ResyncTempPath())
 		})
+	}
+}
+
+func TestSwapResyncDatabaseConcurrentReadsDoNotFail(t *testing.T) {
+	t.Parallel()
+	e, database, _ := newResyncSplitEngine(t)
+	tempPath, stats, err := e.ResyncBuild(t.Context(), nil)
+	require.NoError(t, err)
+	require.False(t, stats.Aborted)
+
+	readCtx, cancelReads := context.WithCancel(t.Context())
+	defer cancelReads()
+
+	errCh := make(chan error, 8)
+	started := make(chan struct{}, 4)
+	var wg gosync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			first := true
+			for readCtx.Err() == nil {
+				msgs, readErr := database.GetMessagesWindow(readCtx, "keep0", db.MessageWindow{Limit: 10, Asc: true})
+				if readErr != nil {
+					if readCtx.Err() == nil {
+						select {
+						case errCh <- readErr:
+						default:
+						}
+					}
+					return
+				}
+				if len(msgs) == 0 {
+					select {
+					case errCh <- errors.New("expected messages for keep0"):
+					default:
+					}
+					return
+				}
+				if first {
+					first = false
+					started <- struct{}{}
+				}
+			}
+		})
+	}
+	for range 4 {
+		<-started
+	}
+
+	installed, err := e.SwapResyncDatabase(t.Context(), tempPath)
+	require.NoError(t, err)
+	require.True(t, installed)
+
+	cancelReads()
+	wg.Wait()
+	close(errCh)
+	for readErr := range errCh {
+		require.NoError(t, readErr, "concurrent read failed during resync database swap")
 	}
 }

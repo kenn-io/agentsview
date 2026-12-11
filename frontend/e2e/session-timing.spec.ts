@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// The served fixture includes measured Bash and closed-child Task execution plus unknown Read calls.
+// The served fixture includes measured Bash and closed-child Task execution plus untimed Read calls.
 
 const SHOWCASE = "test-session-duration-showcase";
 const SHOWCASE_WORKTREE =
@@ -33,6 +33,28 @@ async function gotoShowcase(page: Page) {
 }
 
 test.describe("Session Vital Signs", () => {
+  test("keeps both pane dividers flush with their panes", async ({ page }) => {
+    await gotoShowcase(page);
+
+    const sidebar = page.locator(".layout > aside.sidebar");
+    const vitals = page.locator(".layout > aside.vitals");
+    const handles = page.locator('.layout > [role="separator"]');
+    await expect(handles).toHaveCount(2);
+
+    const lineEdges = (index: number) =>
+      handles.nth(index).evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const line = getComputedStyle(node, "::before");
+        const left = box.left + parseFloat(line.left);
+        return { left, right: left + parseFloat(line.width) };
+      });
+    const sidebarBox = await sidebar.boundingBox();
+    const vitalsBox = await vitals.boundingBox();
+    if (!sidebarBox || !vitalsBox) throw new Error("Session panes are not visible");
+    expect((await lineEdges(0)).left).toBeCloseTo(sidebarBox.x + sidebarBox.width, 1);
+    expect((await lineEdges(1)).right).toBeCloseTo(vitalsBox.x, 1);
+  });
+
   test("renders all five sections", async ({ page }) => {
     await gotoShowcase(page);
 
@@ -51,7 +73,7 @@ test.describe("Session Vital Signs", () => {
     await expect(page.locator(".v-section .v-h", { hasText: "Calls" })).toBeVisible();
   });
 
-  test("shows measured execution and unknown calls with horizontal activity tracks", async ({
+  test("shows measured execution and untimed calls with horizontal activity tracks", async ({
     page,
   }, testInfo) => {
     await gotoShowcase(page);
@@ -88,7 +110,8 @@ test.describe("Session Vital Signs", () => {
     const read = page
       .locator(".calls .call")
       .filter({ has: page.locator(".cn", { hasText: "Read" }) });
-    await expect(read.locator(".cd")).toHaveText(["unknown", "unknown", "unknown"]);
+    // Untimed calls leave the duration cell empty rather than "unknown".
+    await expect(read.locator(".cd")).toHaveText(["", "", ""]);
     const task = page
       .locator(".calls .call")
       .filter({ has: page.locator(".cn", { hasText: "Task" }) });
@@ -155,121 +178,56 @@ test.describe("Session Vital Signs", () => {
     await page.screenshot({ path: testInfo.outputPath("turn-activity.png"), fullPage: true });
   });
 
-  test("keeps an absolute mixed-direction worktree path ordered", async ({ page }) => {
+  test("shows the full mixed-direction worktree path within the panel", async ({ page }) => {
     await gotoShowcase(page);
 
-    const path = page.locator(".context-value--path");
-    // The worktree row renders only once the sidebar hydration delivers
-    // session.cwd, which arrives independently of the timing fetch that
-    // gotoShowcase waits on. On loaded CI runners hydration can trail the
-    // timing data past the 5s expect default, so give it its own budget.
-    await expect(path).toHaveText(SHOWCASE_WORKTREE, {
-      timeout: 15_000,
-    });
-
-    const layout = await path.evaluate((element, expectedPath) => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-      let textNode = walker.nextNode();
-      while (textNode && !textNode.textContent?.includes(expectedPath)) {
-        textNode = walker.nextNode();
+    const path = page.getByRole("button", { name: `Copy worktree: ${SHOWCASE_WORKTREE}` });
+    await expect(path).toBeVisible({ timeout: 15_000 });
+    await expect(path).toHaveAttribute("title", SHOWCASE_WORKTREE);
+    await expect(path.locator(".kit-copy-value__value")).toHaveText(SHOWCASE_WORKTREE);
+    for (const width of [1600, 1000]) {
+      await page.setViewportSize({ width, height: 900 });
+      const layout = await path.locator(".kit-copy-value__value").evaluate((element) => {
+        const panel = element.closest("aside.vitals")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = Array.from(range.getClientRects(), (rect) => ({
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+        }));
+        return { panelLeft: panel.left, panelRight: panel.right, lines };
+      });
+      expect(new Set(layout.lines.map((line) => line.top)).size).toBeGreaterThan(1);
+      for (const line of layout.lines) {
+        expect(line.left).toBeGreaterThanOrEqual(layout.panelLeft);
+        expect(line.right).toBeLessThanOrEqual(layout.panelRight);
       }
-      if (!textNode?.textContent) {
-        throw new Error("worktree path text node not found");
-      }
-
-      const start = textNode.textContent.indexOf(expectedPath);
-      const firstCharacter = document.createRange();
-      firstCharacter.setStart(textNode, start);
-      firstCharacter.setEnd(textNode, start + 1);
-      const lastCharacter = document.createRange();
-      lastCharacter.setStart(textNode, start + expectedPath.length - 1);
-      lastCharacter.setEnd(textNode, start + expectedPath.length);
-
-      const container = element.getBoundingClientRect();
-      const first = firstCharacter.getBoundingClientRect();
-      const last = lastCharacter.getBoundingClientRect();
-      return {
-        overflows: element.scrollWidth > element.clientWidth,
-        containerLeft: container.left,
-        containerRight: container.right,
-        firstRight: first.right,
-        lastLeft: last.left,
-        lastRight: last.right,
-      };
-    }, SHOWCASE_WORKTREE);
-
-    expect(layout.overflows).toBe(true);
-    expect(layout.firstRight).toBeLessThanOrEqual(layout.containerLeft);
-    expect(layout.lastLeft).toBeGreaterThanOrEqual(layout.containerLeft);
-    expect(layout.lastRight).toBeLessThanOrEqual(layout.containerRight);
+    }
   });
 
-  test("uses available viewport width for the worktree tooltip", async ({ page }) => {
+  test("copies the full worktree path", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: (text: string) => {
+            (window as Window & { __copiedWorktree?: string }).__copiedWorktree = text;
+            return Promise.resolve();
+          },
+        },
+        configurable: true,
+      });
+    });
     await gotoShowcase(page);
 
-    const panel = page.locator("aside.vitals");
-    const path = page.locator(".context-value--path");
-    const trigger = page.locator(".context-tooltip .kit-tooltip-trigger");
-    await path.hover();
-
-    const tooltip = page.getByRole("tooltip");
-    await expect(tooltip).toHaveText(SHOWCASE_WORKTREE);
-    const panelLeft = await panel.evaluate((element) => element.getBoundingClientRect().left);
-    const wideLayout = await tooltip.evaluate((element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const lineTops = Array.from(range.getClientRects(), (rect) => Math.round(rect.top));
-      const rect = element.getBoundingClientRect();
-      const arrowStyle = getComputedStyle(element, "::before");
-      const arrowWidth = Number.parseFloat(arrowStyle.width);
-      const arrowCenter =
-        arrowStyle.left === "auto"
-          ? rect.right - Number.parseFloat(arrowStyle.right) - arrowWidth / 2
-          : rect.left + Number.parseFloat(arrowStyle.left) + arrowWidth / 2;
-      return {
-        arrowCenter,
-        left: rect.left,
-        lineCount: new Set(lineTops).size,
-        right: rect.right,
-        viewportWidth: window.innerWidth,
-        width: rect.width,
-      };
-    });
-    const triggerBounds = await trigger.boundingBox();
-    expect(triggerBounds).not.toBeNull();
-
-    expect(wideLayout.width).toBeLessThanOrEqual(wideLayout.viewportWidth * 0.5 + 1);
-    expect(wideLayout.lineCount).toBe(1);
-    expect(wideLayout.left).toBeGreaterThanOrEqual(0);
-    expect(wideLayout.right).toBeLessThanOrEqual(wideLayout.viewportWidth);
-    expect(wideLayout.left).toBeLessThan(panelLeft);
-    expect(wideLayout.arrowCenter).toBeGreaterThanOrEqual(triggerBounds!.x);
-    expect(wideLayout.arrowCenter).toBeLessThanOrEqual(triggerBounds!.x + triggerBounds!.width);
-
-    await page.setViewportSize({ width: 1000, height: 900 });
-    await expect(path).toBeVisible();
-    await path.hover();
-    const narrowLayout = await tooltip.evaluate((element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const lineTops = Array.from(range.getClientRects(), (rect) => Math.round(rect.top));
-      const rect = element.getBoundingClientRect();
-      return {
-        clientWidth: element.clientWidth,
-        left: rect.left,
-        lineCount: new Set(lineTops).size,
-        right: rect.right,
-        scrollWidth: element.scrollWidth,
-        viewportWidth: window.innerWidth,
-        width: rect.width,
-      };
-    });
-
-    expect(narrowLayout.width).toBeLessThanOrEqual(narrowLayout.viewportWidth * 0.5 + 1);
-    expect(narrowLayout.lineCount).toBeGreaterThan(1);
-    expect(narrowLayout.scrollWidth).toBeLessThanOrEqual(narrowLayout.clientWidth + 1);
-    expect(narrowLayout.left).toBeGreaterThanOrEqual(0);
-    expect(narrowLayout.right).toBeLessThanOrEqual(narrowLayout.viewportWidth);
+    const path = page.getByRole("button", { name: `Copy worktree: ${SHOWCASE_WORKTREE}` });
+    await path.click({ timeout: 15_000 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as Window & { __copiedWorktree?: string }).__copiedWorktree),
+      )
+      .toBe(SHOWCASE_WORKTREE);
+    await expect(page.getByRole("status").filter({ hasText: "Copied" })).toBeAttached();
   });
 
   test("slowest-call link scrolls the conversation", async ({ page }) => {
@@ -325,6 +283,19 @@ test.describe("Session Vital Signs", () => {
     await expect(page.locator(".filter-chip")).toHaveCount(0);
     await expect(taskRow).not.toHaveClass(/\bdimmed\b/);
     await expect(bashRow).not.toHaveClass(/\bactive\b/);
+  });
+
+  test("Time spent lists only categories with timing", async ({ page }) => {
+    await gotoShowcase(page);
+
+    // Read has only untimed calls in the showcase: it gets no Time spent
+    // row and no "Not measured" note.
+    const timeSpent = page.locator(".v-section").filter({
+      has: page.locator(".v-h", { hasText: "Time spent" }),
+    });
+    // Rows run longest first: Task measured 2m, Bash 20s.
+    await expect(timeSpent.locator(".agg-name")).toHaveText(["Task", "Bash"]);
+    await expect(timeSpent).not.toContainText("Not measured");
   });
 
   test("clicking a slow call scrolls the conversation", async ({ page }) => {

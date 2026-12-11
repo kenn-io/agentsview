@@ -43,9 +43,24 @@ func TestFailureSummary(t *testing.T) {
 		want string
 	}{
 		{
+			name: "network permission is not a local archive failure",
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EPERM},
+			want: "remote sync failed",
+		},
+		{
+			name: "cleanup preserves protocol failure",
+			err:  &PreparedCleanupError{cause: errors.Join(&StatusError{Code: http.StatusUpgradeRequired}, os.ErrPermission), primary: &StatusError{Code: http.StatusUpgradeRequired}},
+			want: "HTTP remote sync failed: collector and remote daemon use incompatible remote-sync protocol versions; upgrade agentsview on both hosts; remote sync cleanup failed",
+		},
+		{
 			name: "nil error",
 			err:  nil,
 			want: "remote sync failed",
+		},
+		{
+			name: "cleanup failure",
+			err:  &PreparedCleanupError{cause: os.ErrPermission},
+			want: "remote sync cleanup failed",
 		},
 		{
 			name: "pending cleanup takes precedence over retained status",
@@ -163,6 +178,16 @@ func TestFailureSummary(t *testing.T) {
 				"url is correct",
 		},
 		{
+			name: "permission denied",
+			err:  os.ErrPermission,
+			want: "remote sync failed: permission denied writing the local archive",
+		},
+		{
+			name: "disk full",
+			err:  syscall.ENOSPC,
+			want: "remote sync failed: disk is full",
+		},
+		{
 			name: "unknown error stays generic",
 			err: errors.New(
 				"Get \"http://stored.example\": bearer secret-token rejected",
@@ -268,6 +293,20 @@ func TestIsHostUnavailable(t *testing.T) {
 	}
 }
 
+// A remote whose daemon is not listening refuses the connection. Each
+// platform reports that with its own socket error; Windows uses a WSA code.
+func TestIsHostUnavailableWhenRemoteRefusesConnection(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	_, err = (HTTPSource{URL: "http://" + addr}).Targets(t.Context())
+	require.Error(t, err)
+	assert.True(t, IsHostUnavailable(err))
+	assert.Contains(t, FailureSummary(err), "connection refused")
+}
+
 func TestIsHostUnavailableWhenHTTPServerClosesBeforeHeaders(t *testing.T) {
 	serverResult := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(
@@ -328,7 +367,7 @@ func TestIsHostUnavailableWhenHTTPJSONBodyIsTruncated(t *testing.T) {
 		{
 			name: "manifest",
 			fetch: func(ctx context.Context, source HTTPSource) error {
-				_, _, err := source.Manifest(ctx, TargetSet{})
+				_, err := source.Manifest(ctx, TargetSet{}, func(ManifestEntry) error { return nil })
 				return err
 			},
 		},
@@ -354,7 +393,7 @@ func TestIsHostUnavailableWhenHTTPJSONBodyIsTruncated(t *testing.T) {
 	}
 }
 
-func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
+func TestMalformedTargetsRemainActionableAndSummarized(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(
 		writer http.ResponseWriter, _ *http.Request,
 	) {
@@ -368,6 +407,7 @@ func TestIsHostUnavailableKeepsCompleteMalformedJSONActionable(t *testing.T) {
 	)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.False(t, IsHostUnavailable(err))
+	assert.Contains(t, FailureSummary(err), "invalid targets response")
 }
 
 func TestIsHostUnavailableWhenHTTPManifestGzipHeaderIsTruncated(t *testing.T) {
@@ -381,8 +421,8 @@ func TestIsHostUnavailableWhenHTTPManifestGzipHeaderIsTruncated(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, _, err := (HTTPSource{URL: server.URL, Client: server.Client()}).Manifest(
-		t.Context(), TargetSet{},
+	_, err := (HTTPSource{URL: server.URL, Client: server.Client()}).Manifest(
+		t.Context(), TargetSet{}, func(ManifestEntry) error { return nil },
 	)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.True(t, IsHostUnavailable(err))
@@ -444,10 +484,15 @@ func TestTransportErrorHooks(t *testing.T) {
 			wantRefusal: true,
 		},
 		{
-			name:        "http status is a refusal",
+			name:        "http 501 is a refusal",
 			err:         &StatusError{Code: 501},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 501 Not Implemented",
 			wantRefusal: true,
+		},
+		{
+			name:        "http 500",
+			err:         &StatusError{Code: 500},
+			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
 		},
 		{
 			name:        "plain error is not a refusal",

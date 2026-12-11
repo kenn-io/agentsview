@@ -211,21 +211,38 @@ func (s *CodexCollectingSink) SetCallSubagentSessionID(
 
 // ApplyTokenUsageToLastAssistant applies normalized token usage to the
 // last assistant message without usage, scanning back to the current
-// turn's user boundary. Returns false when no target exists.
+// turn's user boundary. It also reports whether an assistant row was seen.
+//
+// System rows such as compaction boundaries are skipped. A reasoning row is
+// a target only while it is the newest assistant row: Codex writes reasoning
+// before the message or call of the same response, which then takes the
+// usage, so an older reasoning row never absorbs a later call's usage. A
+// response that produced only reasoning keeps its usage on that row.
+// Incremental sync supplies candidates from the committed prefix.
 func (s *CodexCollectingSink) ApplyTokenUsageToLastAssistant(
 	raw string,
-) bool {
+) (bool, bool) {
+	newerResponse := false
 	for i := len(s.messages) - 1; i >= 0; i-- {
-		if s.messages[i].Role == RoleUser {
+		msg := &s.messages[i]
+		if msg.Role == RoleUser {
 			break
 		}
-		if s.messages[i].Role == RoleAssistant &&
-			s.messages[i].TokenUsage == nil {
-			applyCodexTokenUsage(&s.messages[i], raw)
-			return true
+		if msg.Role != RoleAssistant || msg.IsSystem {
+			continue
 		}
+		if msg.TokenUsage == nil && (!newerResponse || !codexReasoningOnly(msg)) {
+			applyCodexTokenUsage(msg, raw)
+			return true, true
+		}
+		newerResponse = true
 	}
-	return false
+	return false, newerResponse
+}
+
+// codexReasoningOnly reports a thinking row written for a reasoning item.
+func codexReasoningOnly(msg *ParsedMessage) bool {
+	return msg.HasThinking && !msg.HasToolUse
 }
 
 func (s *CodexCollectingSink) InsertOrphanMessage(
@@ -299,6 +316,11 @@ func applyCodexTokenUsage(msg *ParsedMessage, raw string) {
 		"input_tokens":            uncached,
 		"output_tokens":           output,
 		"cache_read_input_tokens": cached,
+	}
+	// reasoning_output_tokens is a subset of output_tokens, not additional
+	// billable output. Preserve it for usage detail when present.
+	if reasoning := int(usage.Get("reasoning_output_tokens").Int()); reasoning > 0 {
+		normalized["reasoning_tokens"] = reasoning
 	}
 	// Writes sit inside Codex's input count; zero keeps older rows byte-identical.
 	if cacheWrite > 0 {

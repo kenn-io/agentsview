@@ -17,7 +17,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
 // hermesArchiveAggregateFileInfo mirrors the legacy engine helper
@@ -64,6 +66,7 @@ func hermesArchiveAggregateFileInfo(t *testing.T, stateDB string) (int64, int64)
 // living directly under the sessions directory into the state.db's freshness
 // identity, replacing the engine's removed hermesArchiveEffectiveInfo.
 func TestHermesProviderFingerprintAggregatesDirectTranscripts(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
@@ -96,6 +99,7 @@ func TestHermesProviderFingerprintAggregatesDirectTranscripts(t *testing.T) {
 // archive fingerprint shrinks back to the state.db's own size when a direct
 // transcript is removed, replacing the engine's removed effective-info logic.
 func TestHermesProviderFingerprintChangesWhenTranscriptRemoved(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
@@ -127,6 +131,7 @@ func TestHermesProviderFingerprintChangesWhenTranscriptRemoved(t *testing.T) {
 }
 
 func TestHermesArchiveStoresCronGroups(t *testing.T) {
+	t.Parallel()
 	agent := parser.AgentHermes
 	prefix := string(agent) + ":"
 	root := t.TempDir()
@@ -193,6 +198,7 @@ func TestHermesArchiveStoresCronGroups(t *testing.T) {
 }
 
 func TestHermesProfileCreatedAfterEngineInitializationIsDiscovered(t *testing.T) {
+	t.Parallel()
 	profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	require.NoError(t, os.MkdirAll(profilesRoot, 0o755))
 	database := dbtest.OpenTestDB(t)
@@ -221,6 +227,7 @@ func TestHermesProfileCreatedAfterEngineInitializationIsDiscovered(t *testing.T)
 }
 
 func TestReconcileHermesProfilesRootPreservesActiveMembers(t *testing.T) {
+	t.Parallel()
 	profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	profileRoot := filepath.Join(profilesRoot, "research")
 	require.NoError(t, os.MkdirAll(profileRoot, 0o755))
@@ -260,6 +267,7 @@ func TestReconcileHermesProfilesRootPreservesActiveMembers(t *testing.T) {
 // archive mtime (state.db plus direct transcripts), so a cached entry stamped
 // with that mtime short-circuits a reparse.
 func TestProcessFileHermesArchiveSkipCacheUsesAggregateMtime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
@@ -324,6 +332,7 @@ func TestProcessFileHermesArchiveSkipCacheUsesAggregateMtime(t *testing.T) {
 // once the file info is persisted. This replaces the removed
 // processHermes-based assertions.
 func TestProcessFileHermesArchivePersistsAggregateFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
@@ -378,6 +387,7 @@ func TestProcessFileHermesArchivePersistsAggregateFingerprint(t *testing.T) {
 }
 
 func TestSyncPathsHermesArchiveTranscriptKeepsSeparateSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	transcriptPath := filepath.Join(root, "sessions", "extra.jsonl")
@@ -401,6 +411,7 @@ func TestSyncPathsHermesArchiveTranscriptKeepsSeparateSource(t *testing.T) {
 }
 
 func TestSyncPathsHermesArchiveWALCommitRefreshesMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	writer := openHermesArchiveWALWriter(t, stateDB)
@@ -461,6 +472,7 @@ func openHermesArchiveWALWriter(t *testing.T, stateDB string) *sql.DB {
 }
 
 func TestReconcileHermesStateMemberDetectsSameStatTranscriptRewrite(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	sessionsDir := filepath.Join(root, "sessions")
@@ -535,6 +547,7 @@ func TestReconcileHermesStateMemberDetectsSameStatTranscriptRewrite(t *testing.T
 }
 
 func TestReconcileHermesDefaultSessionsRootTombstonesRemovedStateMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	sessionsDir := filepath.Join(root, "sessions")
@@ -586,6 +599,7 @@ func TestReconcileHermesDefaultSessionsRootTombstonesRemovedStateMember(t *testi
 func TestReconcileHermesScopedArchiveTombstonesRemovedStateMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	archiveRoot := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, archiveRoot)
 	sessionsDir := filepath.Join(archiveRoot, "sessions")
@@ -631,6 +645,7 @@ func TestReconcileHermesScopedArchiveTombstonesRemovedStateMember(
 }
 
 func TestReconcileHermesLabeledStateDBRootTombstonesRemovedMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 
@@ -673,6 +688,7 @@ func TestReconcileHermesLabeledStateDBRootTombstonesRemovedMember(t *testing.T) 
 // once per transcript file, which scales reconciliation work with archive
 // size instead of the changed batch.
 func TestReconcileHermesStateDBOpensBoundedPerPass(t *testing.T) {
+	t.Parallel()
 	scansFor := func(t *testing.T, transcripts int) int {
 		t.Helper()
 
@@ -715,6 +731,7 @@ func TestReconcileHermesStateDBOpensBoundedPerPass(t *testing.T) {
 func TestReconcileHermesStateMemberFingerprintOpensBoundedPerPass(
 	t *testing.T,
 ) {
+	t.Parallel()
 	scansFor := func(t *testing.T, members int) int {
 		t.Helper()
 
@@ -774,6 +791,7 @@ func TestReconcileHermesStateMemberFingerprintOpensBoundedPerPass(
 func TestReconcileHermesSiblingMemberChangeBoundsUnchangedMemberWork(
 	t *testing.T,
 ) {
+	t.Parallel()
 	passFor := func(t *testing.T, members int) (synced, scans int) {
 		t.Helper()
 
@@ -866,6 +884,7 @@ func TestReconcileHermesSiblingMemberChangeBoundsUnchangedMemberWork(
 func TestReconcileHermesSyncAllSeededStateMemberRemovalTombstones(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	sessionsDir := filepath.Join(root, "sessions")
@@ -969,6 +988,7 @@ func TestReconcileHermesRelativeSessionsRootTombstonesRemovedStateMember(
 }
 
 func TestReconcileHermesDefaultSessionsRootPreservesMissingStateDBArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	sessionsDir := filepath.Join(root, "sessions")
@@ -999,6 +1019,7 @@ func TestReconcileHermesDefaultSessionsRootPreservesMissingStateDBArchive(t *tes
 func TestReconcileHermesUnreadableStateDBSyncsTranscriptsWithoutTombstones(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	sessionsDir := filepath.Join(root, "sessions")
@@ -1060,40 +1081,69 @@ func TestReconcileHermesUnreadableStateDBSyncsTranscriptsWithoutTombstones(
 }
 
 func TestReconcileHermesScopedRootPreservesStateMemberMovedToAnotherRoot(t *testing.T) {
-	firstRoot := t.TempDir()
-	secondRoot := t.TempDir()
-	firstStateDB := writeHermesArchiveStateDB(t, firstRoot)
-	firstSessions := filepath.Join(firstRoot, "sessions")
-	secondSessions := filepath.Join(secondRoot, "sessions")
-	require.NoError(t, os.MkdirAll(firstSessions, 0o755))
-	require.NoError(t, os.MkdirAll(secondSessions, 0o755))
+	t.Parallel()
+	for _, test := range []struct {
+		name          string
+		profileName   string
+		removeProfile bool
+	}{
+		{name: "existing archive", profileName: "first"},
+		{name: "removed profile", profileName: "first", removeProfile: true},
+		{name: "removed sessions profile", profileName: "sessions", removeProfile: true},
+		{name: "removed state.db profile", profileName: "state.db", removeProfile: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
+			firstRoot := filepath.Join(profilesRoot, test.profileName)
+			require.NoError(t, os.MkdirAll(firstRoot, 0o755))
+			secondRoot := t.TempDir()
+			firstStateDB := writeHermesArchiveStateDB(t, firstRoot)
+			firstSessions := filepath.Join(firstRoot, "sessions")
+			secondSessions := filepath.Join(secondRoot, "sessions")
+			require.NoError(t, os.MkdirAll(firstSessions, 0o755))
+			require.NoError(t, os.MkdirAll(secondSessions, 0o755))
 
-	database := dbtest.OpenTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentHermes: {firstSessions, secondSessions},
-		},
-		Machine: "local",
-	})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), nil, true,
-	))
+			configuredRoot := firstSessions
+			if test.removeProfile {
+				configuredRoot = profilesRoot
+			}
+			database := dbtest.OpenTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentHermes: {configuredRoot, secondSessions},
+				},
+				Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			require.Positive(t, stats.Synced)
 
-	writeHermesArchiveStateDB(t, secondRoot)
-	conn, err := sql.Open("sqlite3", firstStateDB)
-	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), "DELETE FROM sessions WHERE id = 'child'")
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
+			before, err := database.GetSessionFull(t.Context(), "hermes:child")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.Nil(t, before.SourceMissingAt)
 
-	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(
-		t.Context(), []string{firstSessions}, false,
-	))
-	stored, err := database.GetSession(t.Context(), "hermes:child")
-	require.NoError(t, err)
-	assert.NotNil(t, stored,
-		"a scoped pass cannot disprove the same virtual member under another root")
+			writeHermesArchiveStateDB(t, secondRoot)
+			conn, err := sql.Open("sqlite3", firstStateDB)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), "DELETE FROM sessions WHERE id = 'child'")
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+			if test.removeProfile {
+				require.NoError(t, os.Rename(firstRoot, filepath.Join(t.TempDir(), "removed-profile")))
+			}
+
+			require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(
+				t.Context(), []string{firstSessions}, false,
+			))
+			stored, err := database.GetSessionFull(t.Context(), "hermes:child")
+			require.NoError(t, err)
+			assert.Equal(t, before, stored,
+				"a scoped pass must preserve the source-present session while its virtual member exists under another root")
+		})
+	}
 }
 
 func writeHermesArchiveStateDB(t *testing.T, root string) string {
@@ -1173,6 +1223,7 @@ func writeHermesArchiveStateDB(t *testing.T, root string) string {
 // covering it, which is enough to stat the removed profile's stored
 // transcripts and tombstone them while a live sibling's are retained.
 func TestReconcileHermesRemovedProfileTombstonesItsTranscripts(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(t.TempDir(), ".hermes", "profiles")
 	writeHermesProfileTranscript(t, container, "research", "gone")
 	writeHermesProfileTranscript(t, container, "writing", "kept")
@@ -1211,6 +1262,7 @@ func TestReconcileHermesRemovedProfileTombstonesItsTranscripts(t *testing.T) {
 func TestReconcileHermesFlatRootDescendantTombstonesRemovedTranscript(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	writeHermesTranscriptFile(t, root, "gone")
 	writeHermesTranscriptFile(t, root, "kept")
@@ -1497,6 +1549,7 @@ func TestHermesFingerprintCacheRootEligibility(t *testing.T) {
 }
 
 func TestHermesMemberDiscoveryMigratesLegacyArchivePaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	database := dbtest.OpenTestDB(t)
@@ -1538,8 +1591,10 @@ func TestHermesMemberDiscoveryMigratesLegacyArchivePaths(t *testing.T) {
 // reparses and ForceReplaces every session in state.db, undoing any
 // sibling that had already migrated to its own per-session path.
 func TestHermesSingleSessionRefreshDoesNotUnmigrateLegacySibling(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			execHermesState(t, stateDB, `INSERT INTO sessions
@@ -1606,8 +1661,10 @@ func TestHermesSingleSessionRefreshDoesNotUnmigrateLegacySibling(t *testing.T) {
 // TestHermesSingleSessionRefreshDoesNotUnmigrateLegacySibling fixed for the
 // migrated case, reached through a different caller.
 func TestHermesSingleSessionRefreshOfDeletedLegacySessionIsNoOp(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			execHermesState(t, stateDB, `INSERT INTO sessions
@@ -1663,6 +1720,7 @@ func TestHermesSingleSessionRefreshOfDeletedLegacySessionIsNoOp(t *testing.T) {
 }
 
 func TestHermesPartialDiscoverySyncsReadableTranscripts(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		damage string
 		mode   string
@@ -1677,6 +1735,7 @@ func TestHermesPartialDiscoverySyncsReadableTranscripts(t *testing.T) {
 		{damage: "missing messages table", mode: "transcript event"},
 	} {
 		t.Run(test.damage+"/"+test.mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			healthyRoot := t.TempDir()
@@ -1728,6 +1787,7 @@ func TestHermesPartialDiscoverySyncsReadableTranscripts(t *testing.T) {
 }
 
 func TestHermesSyncAllSinceIncludesWALOnlyEdits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	conn, err := sql.Open("sqlite3", stateDB)
@@ -1759,6 +1819,7 @@ func TestHermesSyncAllSinceIncludesWALOnlyEdits(t *testing.T) {
 }
 
 func TestHermesDottedCronIDsSyncAndResolve(t *testing.T) {
+	t.Parallel()
 	const id = "cron_job.daily_20261012_120000"
 	for _, test := range []struct {
 		mode string
@@ -1770,6 +1831,7 @@ func TestHermesDottedCronIDsSyncAndResolve(t *testing.T) {
 		{mode: "transcript only", want: []string{"hello", "Done."}},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			event := filepath.Join(root, "state.db")
 			if test.mode == "transcript only" {
@@ -1806,6 +1868,7 @@ func TestHermesDottedCronIDsSyncAndResolve(t *testing.T) {
 }
 
 func TestHermesTranscriptBesideStateDBReplacesMessages(t *testing.T) {
+	t.Parallel()
 	edited := `{"role":"user","content":"edited prompt","timestamp":"2026-05-14T10:01:00Z"}` + "\n" +
 		`{"role":"assistant","content":"corrected reply","timestamp":"2026-05-14T10:02:00Z"}` + "\n"
 	for _, test := range []struct {
@@ -1871,6 +1934,7 @@ func TestHermesTranscriptBesideStateDBReplacesMessages(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			writeHermesArchiveStateDB(t, root)
 			writeHermesTranscriptFile(t, filepath.Join(root, "sessions"), "standalone")
@@ -1903,6 +1967,7 @@ func TestHermesTranscriptBesideStateDBReplacesMessages(t *testing.T) {
 // both ways the row can disappear: the whole state.db file removed, and
 // just the row deleted from an otherwise intact state.db.
 func TestHermesSingleSessionSyncAfterStateDBDamage(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		damage func(t *testing.T, stateDB string)
@@ -1923,6 +1988,7 @@ func TestHermesSingleSessionSyncAfterStateDBDamage(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			writeHermesTranscriptFile(t, filepath.Join(root, "sessions"), "child")
@@ -1957,6 +2023,7 @@ func TestHermesSingleSessionSyncAfterStateDBDamage(t *testing.T) {
 // the row's own doomed member keeps surfacing its own decode error). An
 // unrelated sibling in the same state.db must stay unaffected.
 func TestHermesMalformedSessionRowFallsBackToReadableTranscript(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		damage string
@@ -1973,8 +2040,13 @@ func TestHermesMalformedSessionRowFallsBackToReadableTranscript(t *testing.T) {
 			name:   "a message that fails to decode",
 			damage: "UPDATE messages SET timestamp = 'not-a-number' WHERE session_id = 'child'",
 		},
+		{
+			name:   "a message with non-integer display_order",
+			damage: "ALTER TABLE messages ADD COLUMN display_order INTEGER; UPDATE messages SET display_order = 'not-a-number' WHERE session_id = 'child'",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			execHermesState(t, stateDB, `INSERT INTO sessions
@@ -2015,6 +2087,7 @@ func TestHermesMalformedSessionRowFallsBackToReadableTranscript(t *testing.T) {
 // fingerprint and trigger a resync, so skipping an unreadable candidate
 // can't leave a stuck, stale fingerprint once the candidate is readable.
 func TestHermesUnreadableJSONSnapshotFallsBackToOtherSources(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod(0) does not prevent reads on Windows")
 	}
@@ -2057,6 +2130,7 @@ func TestHermesUnreadableJSONSnapshotFallsBackToOtherSources(t *testing.T) {
 // unsynced -- stale database-sourced content lingered in the archive --
 // until some later full sync happened to run.
 func TestHermesStateEventSurfacesTranscriptAfterRowRemoved(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	writeHermesTranscriptFile(t, filepath.Join(root, "sessions"), "child")
@@ -2086,6 +2160,7 @@ func TestHermesStateEventSurfacesTranscriptAfterRowRemoved(t *testing.T) {
 // messages, title, and usage/cost get picked back up instead of being stuck
 // on the stale transcript hint.
 func TestHermesSingleSessionSyncSwitchesToNewStateDBRow(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	writeHermesTranscriptFile(t, filepath.Join(root, "sessions"), "late")
@@ -2132,6 +2207,7 @@ func TestHermesSingleSessionSyncSwitchesToNewStateDBRow(t *testing.T) {
 // bypassing the JSONL-preferred-over-JSON selection discovery and
 // changed-path handling already apply through findHermesSourceFile.
 func TestHermesSingleSessionRefreshPrefersNewerJSONLOverStaleJSONSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name        string
 		withArchive bool
@@ -2140,6 +2216,7 @@ func TestHermesSingleSessionRefreshPrefersNewerJSONLOverStaleJSONSnapshot(t *tes
 		{name: "state.db present without this session's row", withArchive: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sessionsDir := filepath.Join(root, "sessions")
 			require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -2175,6 +2252,7 @@ func TestHermesSingleSessionRefreshPrefersNewerJSONLOverStaleJSONSnapshot(t *tes
 }
 
 func TestHermesSingleSessionSyncKeepsTranscriptSource(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name   string
 		change func(t *testing.T, root string)
@@ -2201,6 +2279,7 @@ func TestHermesSingleSessionSyncKeepsTranscriptSource(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			stateDB := writeHermesArchiveStateDB(t, root)
 			writeHermesTranscriptFile(t, filepath.Join(root, "sessions"), "standalone")
@@ -2229,6 +2308,7 @@ func TestHermesSingleSessionSyncKeepsTranscriptSource(t *testing.T) {
 // sibling's virtual path collapsed to the bare state.db path and the
 // --limit sample (or a parse failure) would fan out across both sessions.
 func TestParseDiffHermesLimitScopesPerSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	execHermesState(t, stateDB, `INSERT INTO sessions
@@ -2282,6 +2362,7 @@ func TestParseDiffHermesLimitScopesPerSession(t *testing.T) {
 // row timestamp (stamped onto SourceRef.DiscoveryMTimeNS during discovery)
 // now gives it a real recency to order by.
 func TestParseDiffHermesLimitOrdersByMemberRecency(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeHermesArchiveStateDB(t, root)
 	stateDB := filepath.Join(root, "state.db")
@@ -2338,6 +2419,7 @@ func TestParseDiffHermesLimitOrdersByMemberRecency(t *testing.T) {
 // "state.db", both sessions' virtual paths collapsed to the bare state.db
 // path and the failure would have attributed to the sibling too.
 func TestParseDiffHermesPerSessionParseErrorStaysScoped(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stateDB := writeHermesArchiveStateDB(t, root)
 	database := dbtest.OpenTestDB(t)
@@ -2408,4 +2490,182 @@ func execHermesState(t *testing.T, stateDB, statement string) {
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), statement)
 	require.NoError(t, err)
+}
+
+func TestHermesLedgerResyncReplacesUsageAndPreservesIdentity(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			previousVersion := db.AgentDataVersion(agent) - 1
+			root := t.TempDir()
+			stateDB := writeHermesArchiveStateDB(t, root)
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			hermesfixture.CreateLedger(t, conn)
+			require.NoError(t, conn.Close())
+			execHermesState(t, stateDB, `UPDATE sessions SET input_tokens = 100, estimated_cost_usd = 0.123;
+				INSERT INTO session_model_usage (session_id, model, task, input_tokens, estimated_cost_usd) VALUES ('child', 'gpt-5.4', '', 60, 0), ('child', 'review', 'background_review', 20, 0.02)`)
+			database := dbtest.OpenTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"})
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			id := string(agent) + ":child"
+			before, err := database.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), id, []db.UsageEvent{{
+				Source: "session", Model: "gpt-5.4", InputTokens: 100,
+				Cost: &money.Money{Microdollars: 123000}, OccurredAt: "2026-05-14T14:10:00Z", DedupKey: "session:" + id,
+			}}))
+			// Model a released archive so the declared provider scope must reparse it.
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), id, previousVersion))
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", previousVersion))
+				return err
+			}))
+			engine.Close()
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = db.OpenIsolated(t.Context(), path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			assert.Equal(t, previousVersion, database.GetSessionDataVersion(t.Context(), id))
+			engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local"})
+			t.Cleanup(engine.Close)
+			// The version upgrade must reparse even when the source is unchanged.
+			require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), id))
+			after, err := database.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Equal(t, before.ID, after.ID)
+			assert.Equal(t, before.FilePath, after.FilePath)
+
+			upgraded, err := database.GetUsageEvents(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, upgraded, 3)
+			tokens := map[string]int{}
+			for _, event := range upgraded {
+				tokens[event.Model] += event.InputTokens
+			}
+			assert.Equal(t, map[string]int{"gpt-5.4": 100, "review": 20}, tokens)
+
+			// Known zero on the main ledger prevents an extra catalog charge.
+			usage, err := database.GetDailyUsage(t.Context(), db.UsageFilter{})
+			require.NoError(t, err)
+			assert.Equal(t, int64(143000), usage.Totals.TotalCost.Microdollars)
+		})
+	}
+}
+
+func TestHermesCompactionArchivalClearsImportedMessagesOnResync(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		mutateSQL string
+	}{
+		{
+			name:      "all messages archived active=0",
+			mutateSQL: `UPDATE messages SET active = 0 WHERE session_id = 'compacted'`,
+		},
+		{
+			name: "all remaining messages hidden as inflight restatement",
+			mutateSQL: `
+				UPDATE messages SET display_metadata = '{"compaction_inflight_task_restatement":true}'
+				WHERE session_id = 'compacted'
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			sessionsDir := filepath.Join(root, "sessions")
+			require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+			stateDB := filepath.Join(root, "state.db")
+
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(t.Context(), `
+				CREATE TABLE sessions (
+					id TEXT PRIMARY KEY,
+					source TEXT NOT NULL,
+					model TEXT,
+					parent_session_id TEXT,
+					started_at REAL NOT NULL,
+					ended_at REAL,
+					message_count INTEGER DEFAULT 0,
+					input_tokens INTEGER DEFAULT 0,
+					output_tokens INTEGER DEFAULT 0,
+					cache_read_tokens INTEGER DEFAULT 0,
+					cache_write_tokens INTEGER DEFAULT 0,
+					reasoning_tokens INTEGER DEFAULT 0,
+					estimated_cost_usd REAL,
+					actual_cost_usd REAL,
+					cost_status TEXT,
+					cost_source TEXT,
+					title TEXT,
+					api_call_count INTEGER DEFAULT 0
+				);
+				CREATE TABLE messages (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					session_id TEXT NOT NULL,
+					role TEXT NOT NULL,
+					content TEXT,
+					tool_call_id TEXT,
+					tool_calls TEXT,
+					timestamp REAL NOT NULL,
+					finish_reason TEXT,
+					reasoning TEXT,
+					reasoning_content TEXT,
+					reasoning_details TEXT,
+					codex_reasoning_items TEXT,
+					codex_message_items TEXT,
+					active INTEGER DEFAULT 1,
+					display_order INTEGER,
+					display_metadata TEXT
+				);
+				INSERT INTO sessions (id, source, model, started_at, ended_at, message_count)
+				VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, 1778767205.0, 2);
+				INSERT INTO messages (session_id, role, content, timestamp, active, display_order, display_metadata) VALUES
+					('compacted', 'user', 'initial prompt', 1778767201.0, 1, 1, NULL),
+					('compacted', 'assistant', 'initial reply', 1778767202.0, 1, 2, NULL);
+			`)
+			require.NoError(t, err)
+
+			database := dbtest.OpenTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{
+					parser.AgentHermes: {sessionsDir},
+				},
+				Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			initialMsgs, err := database.GetMessages(t.Context(), "hermes:compacted", 0, 10, true)
+			require.NoError(t, err)
+			require.Len(t, initialMsgs, 2)
+
+			_, err = conn.ExecContext(t.Context(), tc.mutateSQL)
+			require.NoError(t, err)
+			// Advance state.db mtime past the stored file watermark so SyncAll reparses.
+			nextTime := time.Now().Add(2 * time.Second).Truncate(time.Second)
+			require.NoError(t, os.Chtimes(stateDB, nextTime, nextTime))
+
+			res := engine.SyncAll(t.Context(), nil)
+			assert.Equal(t, 1, res.Synced)
+
+			afterMsgs, err := database.GetMessages(t.Context(), "hermes:compacted", 0, 10, true)
+			require.NoError(t, err)
+			assert.Empty(t, afterMsgs)
+
+			sess, err := database.GetSession(t.Context(), "hermes:compacted")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, 0, sess.MessageCount)
+			assert.Equal(t, 0, sess.UserMessageCount)
+		})
+	}
 }

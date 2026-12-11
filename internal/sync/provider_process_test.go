@@ -95,6 +95,7 @@ const processProviderPiebaldSchema = `
 `
 
 func TestProcessFileProviderForgeVirtualSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := writeProcessProviderForgeDB(t, root)
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
@@ -123,6 +124,7 @@ func TestProcessFileProviderForgeVirtualSource(t *testing.T) {
 }
 
 func TestProviderChangedPathUsesSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := writeProcessProviderForgeDB(t, root)
 	database := openTestDB(t)
@@ -156,6 +158,7 @@ func TestProviderChangedPathUsesSourceMachine(t *testing.T) {
 }
 
 func TestProviderPeriodicSyncUsesSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderForgeDB(t, root)
 	database := openTestDB(t)
@@ -179,6 +182,7 @@ func TestProviderPeriodicSyncUsesSourceMachine(t *testing.T) {
 }
 
 func TestProviderPeriodicSyncPreservesFreshDBBackedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderForgeDB(t, root)
 	database := openTestDB(t)
@@ -207,6 +211,7 @@ func TestProviderPeriodicSyncPreservesFreshDBBackedSourceMachine(t *testing.T) {
 }
 
 func TestProviderPeriodicSyncPreservesTrashedDBBackedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderForgeDB(t, root)
 	database := openTestDB(t)
@@ -239,6 +244,7 @@ func TestProviderPeriodicSyncPreservesTrashedDBBackedSourceMachine(t *testing.T)
 }
 
 func TestProviderResyncPreservesTrashedDBBackedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeProcessProviderForgeDB(t, root)
 	database := openTestDB(t)
@@ -267,6 +273,7 @@ func TestProviderResyncPreservesTrashedDBBackedSourceMachine(t *testing.T) {
 }
 
 func TestProcessFileProviderSkipsStoredFreshSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := writeProcessProviderForgeDB(t, root)
 	virtualPath := dbPath + "#conv-001"
@@ -311,6 +318,7 @@ func TestProcessFileProviderSkipsStoredFreshSource(t *testing.T) {
 }
 
 func TestProcessFileProviderPiebaldVirtualSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "app.db")
 	piebaldDB := openProcessProviderPiebaldDB(t, dbPath)
@@ -346,6 +354,7 @@ func TestProcessFileProviderPiebaldVirtualSource(t *testing.T) {
 // the legacy syncPiebald/piebaldPendingSessionIDs skip and the Forge
 // SkipsStoredFreshSource behavior; the in-memory skip cache stays empty.
 func TestProcessFileProviderPiebaldSkipsStoredFreshSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "app.db")
 	piebaldDB := openProcessProviderPiebaldDB(t, dbPath)
@@ -391,6 +400,7 @@ func TestProcessFileProviderPiebaldSkipsStoredFreshSource(t *testing.T) {
 }
 
 func TestProcessFileProviderPiebaldMemoizesStableFailuresByDBIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
@@ -477,6 +487,7 @@ func TestProcessFileProviderPiebaldMemoizesStableFailuresByDBIdentity(t *testing
 }
 
 func TestProcessFileProviderPiebaldFailureMemoTracksWALButIgnoresSHM(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "app.db")
 	database := openProcessProviderPiebaldDB(t, dbPath)
@@ -534,6 +545,7 @@ func TestProcessFileProviderPiebaldFailureMemoTracksWALButIgnoresSHM(t *testing.
 }
 
 func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
@@ -582,6 +594,7 @@ func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *te
 }
 
 func TestProcessFileProviderPiebaldFailureMemoIsSourceScoped(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 	firstPath := dbPath + "#42"
@@ -624,6 +637,7 @@ func TestProcessFileProviderPiebaldFailureMemoIsSourceScoped(t *testing.T) {
 }
 
 func TestProcessFileProviderPiebaldForcePathsBypassFailureMemo(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
@@ -681,8 +695,10 @@ func TestProcessFileProviderPiebaldForcePathsBypassFailureMemo(t *testing.T) {
 }
 
 func TestPiebaldFailureInvalidationRetriesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"reset", "bare-path", "process-key"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 			path := dbPath + "#42"
@@ -710,6 +726,7 @@ func TestPiebaldFailureInvalidationRetriesUnchangedSource(t *testing.T) {
 }
 
 func TestPiebaldForcedTransientFailureAfterRestartRetainsRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "app.db")
 	sourceDB := openProcessProviderPiebaldDB(t, path)
@@ -744,6 +761,7 @@ func TestPiebaldForcedTransientFailureAfterRestartRetainsRetry(t *testing.T) {
 }
 
 func TestParseDiffPiebaldFailureBypassesMemo(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
@@ -797,6 +815,7 @@ func TestParseDiffPiebaldFailureBypassesMemo(t *testing.T) {
 }
 
 func TestPiebaldFailureMemoClearsOnCacheInvalidation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, _ := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
@@ -823,6 +842,7 @@ func TestPiebaldFailureMemoClearsOnCacheInvalidation(t *testing.T) {
 }
 
 func TestPrunePiebaldFailuresAfterAuthoritativeDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	otherRoot := t.TempDir()
 	firstDB, _ := writeProcessProviderSource(t, root, "app.db")
@@ -848,6 +868,7 @@ func TestPrunePiebaldFailuresAfterAuthoritativeDiscovery(t *testing.T) {
 }
 
 func TestPrunePiebaldFailuresDoesNotCrossNestedRoots(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	child := filepath.Join(parent, "child")
 	require.NoError(t, os.Mkdir(child, 0o755))
@@ -863,6 +884,7 @@ func TestPrunePiebaldFailuresDoesNotCrossNestedRoots(t *testing.T) {
 }
 
 func TestPiebaldAuthoritativeRootsSkipUnverifiedStats(t *testing.T) {
+	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "missing")
 	blocked := filepath.Join(t.TempDir(), "blocked")
 	present := filepath.Join(t.TempDir(), "present")
@@ -945,6 +967,7 @@ func collectProcessFixtureResult(
 }
 
 func TestProcessFileProviderWarpVirtualSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "warp.sqlite")
 	warpDB := openProcessProviderWarpDB(t, dbPath)
@@ -972,6 +995,7 @@ func TestProcessFileProviderWarpVirtualSource(t *testing.T) {
 }
 
 func TestProcessFileProviderZCodeVirtualSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := writeProcessProviderZCodeDB(t, filepath.Join(root, ".zcode", "cli"))
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
@@ -1007,6 +1031,7 @@ func TestProcessFileProviderZCodeVirtualSource(t *testing.T) {
 }
 
 func TestProcessFileUsesProviderDBBackedFamily(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{
 		parser.AgentCrush,
 		parser.AgentForge,
@@ -1021,6 +1046,7 @@ func TestProcessFileUsesProviderDBBackedFamily(t *testing.T) {
 }
 
 func TestProcessFileProviderAuthoritativeUsesInjectedProvider(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "owned.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1070,6 +1096,7 @@ func TestProcessFileProviderAuthoritativeUsesInjectedProvider(t *testing.T) {
 }
 
 func TestProcessFileProviderAuthoritativeKeepsRetryStatePerResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "retry.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1116,6 +1143,7 @@ func TestProcessFileProviderAuthoritativeKeepsRetryStatePerResult(t *testing.T) 
 }
 
 func TestSyncSingleSessionKeepsRetryStatePerResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "retry.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1164,6 +1192,7 @@ func TestSyncSingleSessionKeepsRetryStatePerResult(t *testing.T) {
 }
 
 func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		includeLater bool
@@ -1195,6 +1224,7 @@ func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sourcePath, fingerprint := writeProcessProviderSource(
 				t, root, "partial-write.jsonl",
@@ -1279,6 +1309,7 @@ func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 }
 
 func TestSyncSingleSessionPartialFullWriteRepairsAttemptedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(
 		t, root, "partial-parent-write.jsonl",
@@ -1346,6 +1377,7 @@ func TestSyncSingleSessionPartialFullWriteRepairsAttemptedSession(t *testing.T) 
 }
 
 func TestProcessFileProviderAuthoritativeSuppressesUncleanSkipCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "unclean.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1379,6 +1411,7 @@ func TestProcessFileProviderAuthoritativeSuppressesUncleanSkipCache(t *testing.T
 }
 
 func TestProcessFileProviderAuthoritativeUsesSkipReasonCacheKey(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "skip.jsonl")
 	source := processFixtureSource(sourcePath)
@@ -1408,6 +1441,7 @@ func TestProcessFileProviderAuthoritativeUsesSkipReasonCacheKey(t *testing.T) {
 }
 
 func TestProcessFileProviderAuthoritativeForceParseAllowsStaleSourceLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "force.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1443,6 +1477,7 @@ func TestProcessFileProviderAuthoritativeForceParseAllowsStaleSourceLookup(t *te
 }
 
 func TestProcessFileProviderAuthoritativeNotFoundFails(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "missing.jsonl")
 	provider := newProcessFixtureProvider(
@@ -1464,6 +1499,7 @@ func TestProcessFileProviderAuthoritativeNotFoundFails(t *testing.T) {
 }
 
 func TestProcessFileProviderAuthoritativeStreamedValidationFailureCachesFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "mixed.jsonl")
 	// A composite-fingerprint source needs a hash before its failure can cache.
@@ -1513,6 +1549,7 @@ func TestProcessFileProviderAuthoritativeStreamedValidationFailureCachesFailure(
 }
 
 func TestSyncSingleSessionProviderAuthoritativeBypassesProviderSkipCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "single.jsonl")
 	source := processFixtureSource(sourcePath)
@@ -1560,6 +1597,7 @@ func TestSyncSingleSessionProviderAuthoritativeBypassesProviderSkipCache(t *test
 }
 
 func TestProcessFileClaudeCachedSourceWithoutStoredSessionSkipsParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "noninteractive.jsonl")
 	fingerprint.Hash = "unchanged-content"
@@ -1604,8 +1642,10 @@ func TestProcessFileClaudeCachedSourceWithoutStoredSessionSkipsParse(t *testing.
 }
 
 func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sourcePath, fingerprint := writeProcessProviderSource(
 				t, root, "became-interactive.jsonl",
@@ -1665,6 +1705,7 @@ func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
 }
 
 func TestCacheSkipRetainsOnlyLatestSourceHashKey(t *testing.T) {
+	t.Parallel()
 	engine := &Engine{
 		skipCache:        make(map[string]int64),
 		skipFingerprints: make(map[string]string),
@@ -1681,6 +1722,7 @@ func TestCacheSkipRetainsOnlyLatestSourceHashKey(t *testing.T) {
 }
 
 func TestNewEngineNormalizesLegacySourceHashSkipDuplicates(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const (
 		plain     = "/archive/session.jsonl"
@@ -1702,6 +1744,7 @@ func TestNewEngineNormalizesLegacySourceHashSkipDuplicates(t *testing.T) {
 }
 
 func TestProcessFileClaudeCachedStoredSessionChangedHashReparses(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sourcePath, fingerprint := writeProcessProviderSource(t, root, "stored.jsonl")
 	fingerprint.Hash = "new-content"
@@ -1758,6 +1801,7 @@ func TestProcessFileClaudeCachedStoredSessionChangedHashReparses(t *testing.T) {
 }
 
 func TestProcessFileProviderDevinSkipsStoredFreshSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, transcriptPath := writeProcessProviderDevinFixture(
 		t,
@@ -1818,6 +1862,7 @@ func TestProcessFileProviderDevinSkipsStoredFreshSource(t *testing.T) {
 }
 
 func TestProcessFileProviderDevinReparsesTranscriptOnlyChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, transcriptPath := writeProcessProviderDevinFixture(
 		t,
@@ -1875,6 +1920,7 @@ func TestProcessFileProviderDevinReparsesTranscriptOnlyChange(t *testing.T) {
 }
 
 func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		seedCache bool
@@ -1886,6 +1932,7 @@ func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *t
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath, transcriptPath := writeProcessProviderDevinFixture(
 				t,
@@ -1967,6 +2014,7 @@ func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *t
 }
 
 func TestProcessFileProviderDevinRepeatedHashRewriteIgnoresStaleHashedCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, transcriptPath := writeProcessProviderDevinFixture(
 		t,
@@ -2032,6 +2080,7 @@ func TestProcessFileProviderDevinRepeatedHashRewriteIgnoresStaleHashedCache(t *t
 }
 
 func TestSyncAllProviderDevinMissingDBPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, _ := writeProcessProviderDevinFixture(
 		t,

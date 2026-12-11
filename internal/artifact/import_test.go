@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -57,6 +58,59 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 			assert.Equal(t, before, exportHash(), "clearing the annotation must preserve canonical content")
 		})
 	}
+}
+
+func TestArtifactImportReappliesAutomationToHeadlessRuns(t *testing.T) {
+	t.Cleanup(func() { db.SetUserAutomationPrefixes(nil) })
+	// The seeded transcript opens with "hello", so this prefix makes both
+	// headless runs automated on the exporter and, at first, the importer.
+	db.SetUserAutomationPrefixes([]string{"hello"})
+	source := testExportDB(t)
+	seedSession(t, source, "claude-panel", "project", func(s *db.Session) {
+		s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+	})
+	seedSession(t, source, "agent-child", "project", func(s *db.Session) {
+		s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+	})
+	seedSession(t, source, "codex-exec", "project", func(s *db.Session) {
+		s.Agent, s.SessionKind = "codex", "non-interactive"
+	})
+	store := newTestArtifactStore(t)
+	_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
+	require.NoError(t, err)
+
+	path := filepath.Join(t.TempDir(), "importer.db")
+	destination, err := db.Open(t.Context(), path)
+	require.NoError(t, err)
+	coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
+	recordAllImportEntries(t, coordinator, store, contractOrigin)
+	_, err = coordinator.Finalize(t.Context())
+	require.NoError(t, err)
+	assertImported := func(d *db.DB, automated bool, relationship string) {
+		t.Helper()
+		for _, id := range []string{"claude-panel", "codex-exec"} {
+			imported, err := d.GetSessionFull(t.Context(), contractOrigin+"~"+id)
+			require.NoError(t, err)
+			require.NotNil(t, imported, id)
+			assert.Equal(t, automated, imported.IsAutomated, id)
+			assert.Equal(t, relationship, imported.RelationshipType, id)
+		}
+		nativeChild, err := d.GetSessionFull(t.Context(), contractOrigin+"~agent-child")
+		require.NoError(t, err)
+		require.NotNil(t, nativeChild)
+		assert.Equal(t, automated, nativeChild.IsAutomated, "agent-child")
+		assert.Equal(t, "subagent", nativeChild.RelationshipType, "imported native Claude subagent keeps subagent role")
+	}
+	assertImported(destination, true, "")
+
+	// The importer drops the rule, so its next audit counts both runs as
+	// subagents again.
+	db.SetUserAutomationPrefixes(nil)
+	require.NoError(t, destination.Close())
+	destination, err = db.Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { destination.Close() })
+	assertImported(destination, false, "subagent")
 }
 
 func TestArtifactImportPreservesNativeParents(t *testing.T) {
@@ -1055,7 +1109,7 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 			root := t.TempDir()
 			databasePath := filepath.Join(root, "archive.db")
 			storeRoot := filepath.Join(root, "artifacts")
-			store, err := newProtocolTestStore(storeRoot)
+			store, err := newProtocolTestStore(t, storeRoot)
 			require.NoError(t, err)
 			database, err := db.Open(t.Context(), databasePath)
 			require.NoError(t, err)
@@ -1099,7 +1153,7 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 
 			database, err = db.Open(t.Context(), databasePath)
 			require.NoError(t, err)
-			store, err = newProtocolTestStore(storeRoot)
+			store, err = newProtocolTestStore(t, storeRoot)
 			require.NoError(t, err)
 			coordinator = NewStoreImportCoordinator(
 				database, store, importLocalOrigin,
@@ -1146,7 +1200,12 @@ func TestStoreImportCoordinatorCrashWindowsConverge(t *testing.T) {
 func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	t.Parallel()
 
-	const unchangedSessions = 10_000
+	// The drain limit is lowered so 101 checkpoint sessions span 13 drains
+	// (12 full pages of 8, then 5) without seeding a production-sized map.
+	const (
+		drainLimit        = 8
+		unchangedSessions = 100
+	)
 	base := newTestArtifactStore(t)
 	m := importTestManifest("changed")
 	changedHash := createImportTestClosure(t, base, &m, []db.Message{{
@@ -1154,20 +1213,27 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	}})
 	sessionMap := make(map[string]string, unchangedSessions+1)
 	destination := testDB(t)
-	for i := range unchangedSessions {
-		gid := fmt.Sprintf("%s~unchanged-%05d", contractOrigin, i)
-		hash := fmt.Sprintf("%064x", i+1)
-		sessionMap[gid] = hash
-		require.NoError(t, destination.RecordArtifactImportedSession(
-			t.Context(),
-			db.ArtifactImportedSession{
-				Origin:            contractOrigin,
-				GID:               gid,
-				ManifestHash:      hash,
-				ImportedSessionID: gid,
-			},
-		))
-	}
+	// No checkpoint stages exist yet, so there is nothing to mark satisfied.
+	// imported_at uses its column default.
+	require.NoError(t, destination.Update(t.Context(), func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(t.Context(), `INSERT INTO artifact_imported_sessions
+			(origin, gid, manifest_hash, imported_session_id) VALUES (?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = stmt.Close() }()
+		for i := range unchangedSessions {
+			gid := fmt.Sprintf("%s~unchanged-%03d", contractOrigin, i)
+			hash := fmt.Sprintf("%064x", i+1)
+			sessionMap[gid] = hash
+			if _, err := stmt.ExecContext(
+				t.Context(), contractOrigin, gid, hash, gid,
+			); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 	sessionMap[contractOrigin+"~changed"] = changedHash
 	checkpointEntry := createImportTestCheckpoint(
 		t, base, contractOrigin, 1, sessionMap,
@@ -1176,6 +1242,7 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 	coordinator := NewStoreImportCoordinator(
 		destination, store, importLocalOrigin,
 	)
+	coordinator.drainLimit = drainLimit
 	var pendingLimits, pendingCounts, provenancePages, stagePages []int
 	coordinator.hooks = &importCoordinatorHooks{
 		observePending: func(limit, count int) {
@@ -1203,19 +1270,16 @@ func TestStoreImportCoordinatorBoundsUnchangedCheckpointWork(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, totalSessions)
-	require.Len(t, pendingLimits, 79)
-	for _, limit := range pendingLimits {
-		assert.Equal(t, artifactImportDrainLimit, limit)
-	}
-	require.Len(t, pendingCounts, 79)
+	require.Len(t, pendingLimits, 13)
+	require.Len(t, pendingCounts, 13)
 	for _, count := range pendingCounts {
 		assert.Equal(t, 1, count)
 	}
 	for _, size := range append(stagePages, provenancePages...) {
-		assert.LessOrEqual(t, size, artifactImportDrainLimit)
+		assert.LessOrEqual(t, size, drainLimit)
 	}
-	require.Len(t, stagePages, 79)
-	assert.Equal(t, 17, stagePages[len(stagePages)-1])
+	require.Len(t, stagePages, 13)
+	assert.Equal(t, 5, stagePages[len(stagePages)-1])
 	assert.Equal(t, []int{1}, provenancePages)
 	assert.Equal(t, 1, store.opens[KindCheckpoints])
 	assert.Equal(t, 1, store.opens[KindManifests])
@@ -1414,7 +1478,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	root := t.TempDir()
 	databasePath := filepath.Join(root, "archive.db")
 	storeRoot := filepath.Join(root, "artifacts")
-	store, err := newProtocolTestStore(storeRoot)
+	store, err := newProtocolTestStore(t, storeRoot)
 	require.NoError(t, err)
 	destination, err := db.Open(t.Context(), databasePath)
 	require.NoError(t, err)
@@ -1462,7 +1526,7 @@ func TestStoreImportCoordinatorRecoversTerminalCheckpointPage(t *testing.T) {
 	destination, err = db.Open(t.Context(), databasePath)
 	require.NoError(t, err)
 	defer destination.Close()
-	store, err = newProtocolTestStore(storeRoot)
+	store, err = newProtocolTestStore(t, storeRoot)
 	require.NoError(t, err)
 	defer store.Close()
 	restarted := NewStoreImportCoordinator(

@@ -36,9 +36,10 @@ type RecursiveWatchResult struct {
 }
 
 const (
-	// A callback can hold one batch while the event loop accumulates the next.
-	// Bounding each batch keeps watcher backpressure below two bounded path
-	// sets instead of allowing a slow sync to retain an unbounded event storm.
+	// Callbacks hold at most 1+maxLivePathHandoffs batches while the event loop
+	// accumulates the next. Bounding each batch keeps watcher backpressure to
+	// that many bounded path sets plus the pending one, instead of allowing a
+	// slow sync to retain an unbounded event storm.
 	defaultWatchBatchMaxEntries   = 8192
 	defaultWatchBatchMaxPathBytes = 2 << 20
 )
@@ -58,18 +59,33 @@ type WatchRename struct {
 	ItemType WatchItemType `json:"item_type,omitempty"`
 }
 
-// WatchBatch describes one serialized watcher callback. FullSync is an
-// explicit overflow signal: retained strings are empty and the consumer must
-// rescan all configured sources so coalescing never silently drops a change.
+// WatchBatch describes one serialized watcher callback. FullSync requests
+// authoritative discovery across the available configured sources.
 // LostEvents distinguishes overflow recovery from an ordinary authoritative
 // reconciliation so freshness shortcuts can be invalidated only when needed.
 type WatchBatch struct {
-	Paths           []string      `json:"paths,omitempty"`
-	Renames         []WatchRename `json:"renames,omitempty"`
-	ReconcileRoots  []string      `json:"reconcile_roots,omitempty"`
-	FullSync        bool          `json:"full_sync,omitzero"`
-	LostEvents      bool          `json:"lost_events,omitzero"`
+	Paths          []string      `json:"paths,omitempty"`
+	Renames        []WatchRename `json:"renames,omitempty"`
+	ReconcileRoots []string      `json:"reconcile_roots,omitempty"`
+	FullSync       bool          `json:"full_sync,omitzero"`
+	LostEvents     bool          `json:"lost_events,omitzero"`
+	// Reasons are diagnostic and stay in-process; transport drops them.
+	Reasons WatchSyncReasons `json:"-"`
+	// StartupCatchup keeps a registration catch-up retry tied to its completion.
+	StartupCatchup  bool `json:"-"`
 	lifecycleTokens []backendLifecycleToken
+	// Cache invalidation can be reused only by the same engine; transport drops this proof.
+	preparedRecovery *Engine
+}
+
+// Keep nested live handoffs bounded while allowing a later path batch to pass
+// an in-progress handoff.
+const maxLivePathHandoffs = 1
+
+func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
+	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
+		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
+		len(batch.lifecycleTokens) == 0 && batch.preparedRecovery == nil
 }
 
 type WatchCallback func(context.Context, WatchBatch) error
@@ -101,9 +117,30 @@ type PollingObligation struct {
 // WatcherOptions configures runtime ownership handoffs that are not needed by
 // portable watcher backends.
 type WatcherOptions struct {
+	// LivePathHandoffs allows independent path batches to overlap a callback
+	// whose engine can yield to them. Renames, roots, lifecycle work, retries,
+	// and full syncs remain serialized.
+	LivePathHandoffs   bool
 	OnCoverageDegraded func([]string) error
 	OnPollingRequired  func(PollingObligation) error
 	OnPollingReleased  func(string) error
+	// OnNativeEventsLost runs when a native stream lost events for one root
+	// and that root is about to be reconciled on its own. A dropped
+	// notification can hide a change that stat freshness cannot see, so the
+	// consumer revokes freshness trust that only watcher events can revoke.
+	// It runs on the backend's control worker, never on a native callback,
+	// before the reconciliation is queued, and must return promptly.
+	OnNativeEventsLost func()
+	// MinIntervalOverride, when set, can shorten the minimum interval
+	// between callbacks while the watcher runs.
+	MinIntervalOverride *IntervalOverride
+	// LiveInterval, when positive, is the pace for a client that is waiting.
+	// While MinIntervalOverride holds anything, callbacks start at most this
+	// far apart. It is also the first delay before a failed batch is retried,
+	// doubling per further failure; zero uses the minimum interval. A watcher
+	// whose minimum interval is long because nobody is waiting sets it, so the
+	// pace a client gets comes from this watcher's settings.
+	LiveInterval time.Duration
 }
 
 // WatchRetryError carries the authoritative reconciliation scope selected by a
@@ -120,19 +157,23 @@ type WatchRetryError interface {
 // limit. Once either limit would be exceeded, individual paths are discarded
 // in favor of one full-sync marker until Take resets the accumulator.
 type pendingWatchBatch struct {
-	paths          map[string]struct{}
-	renames        map[WatchRename]struct{}
-	backendRenames map[pendingBackendRename]struct{}
-	roots          map[string]struct{}
-	strings        map[string]struct{}
-	lifecycle      map[backendLifecycleToken]struct{}
-	pathBytes      int
-	maxEntries     int
-	maxPathBytes   int
-	fullSync       bool
-	lostEvents     bool
-	immediate      bool // Keep control urgency with the batch it belongs to.
-	onOverflow     func(WatchBatchPromotionReason)
+	paths            map[string]struct{}
+	orderedPaths     map[string]struct{}
+	renames          map[WatchRename]struct{}
+	backendRenames   map[pendingBackendRename]struct{}
+	roots            map[string]struct{}
+	strings          map[string]struct{}
+	lifecycle        map[backendLifecycleToken]struct{}
+	pathBytes        int
+	maxEntries       int
+	maxPathBytes     int
+	fullSync         bool
+	lostEvents       bool
+	startupCatchup   bool
+	reasons          WatchSyncReasons
+	preparedRecovery *Engine
+	immediate        bool // Keep control urgency with the batch it belongs to.
+	onOverflow       func(WatchBatchPromotionReason)
 }
 
 type pendingBackendRename struct {
@@ -144,6 +185,7 @@ type pendingBackendRename struct {
 func newPendingWatchBatch(maxEntries, maxPathBytes int) *pendingWatchBatch {
 	return &pendingWatchBatch{
 		paths:          make(map[string]struct{}),
+		orderedPaths:   make(map[string]struct{}),
 		renames:        make(map[WatchRename]struct{}),
 		backendRenames: make(map[pendingBackendRename]struct{}),
 		roots:          make(map[string]struct{}),
@@ -160,6 +202,7 @@ func (p *pendingWatchBatch) Empty() bool {
 }
 
 func (p *pendingWatchBatch) Add(path string) {
+	p.preparedRecovery = nil
 	if _, exists := p.paths[path]; exists {
 		return
 	}
@@ -190,6 +233,7 @@ func (p *pendingWatchBatch) AddCreatedSubtreePath(path, root string) bool {
 }
 
 func (p *pendingWatchBatch) AddRename(rename WatchRename) {
+	p.preparedRecovery = nil
 	if rename.Path == "" {
 		return
 	}
@@ -207,6 +251,7 @@ func (p *pendingWatchBatch) AddRename(rename WatchRename) {
 }
 
 func (p *pendingWatchBatch) AddReconcileRoot(root string) {
+	p.preparedRecovery = nil
 	if root == "" {
 		return
 	}
@@ -220,6 +265,7 @@ func (p *pendingWatchBatch) AddReconcileRoot(root string) {
 }
 
 func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
+	p.preparedRecovery = nil
 	if event.Op == backendOpUnknown {
 		return !p.fullSync
 	}
@@ -230,7 +276,11 @@ func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
 	if event.Lifecycle.valid() {
 		p.AddLifecycle(event.Lifecycle)
 	}
+	p.reasons |= event.Reasons
 	if event.Op&backendOpFullSync != 0 {
+		if event.Reasons == 0 {
+			p.reasons |= watchReasonBackendEventLoss
+		}
 		p.AddFullSync()
 		return false
 	}
@@ -288,6 +338,7 @@ func (p *pendingWatchBatch) AddFullSync() {
 // retainFullSync adds a retry marker without discarding newer fine-grained
 // work that arrived while the failed authoritative callback was running.
 func (p *pendingWatchBatch) retainFullSync() {
+	p.preparedRecovery = nil
 	p.fullSync = true
 }
 
@@ -298,7 +349,18 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 	if other == nil {
 		return
 	}
+	prepared := other.preparedRecovery
+	if !p.Empty() && p.preparedRecovery != prepared {
+		prepared = nil
+	}
+	defer func() {
+		if !p.fullSync {
+			p.preparedRecovery = prepared
+		}
+	}()
 	p.immediate = p.immediate || other.immediate
+	p.startupCatchup = p.startupCatchup || other.startupCatchup
+	p.reasons |= other.reasons
 	if other.fullSync {
 		p.makeFullSync(other.lostEvents)
 	}
@@ -319,6 +381,11 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 	}
 	for token := range other.lifecycle {
 		p.AddLifecycle(token)
+	}
+	for path := range other.orderedPaths {
+		if _, ok := p.paths[path]; ok {
+			p.orderedPaths[path] = struct{}{}
+		}
 	}
 }
 
@@ -368,6 +435,12 @@ func (p *pendingWatchBatch) retainedStringCost(values ...string) (int, int) {
 }
 
 func (p *pendingWatchBatch) overflow(reason WatchBatchPromotionReason) {
+	switch reason {
+	case WatchBatchPromotionEntryLimit:
+		p.reasons |= watchReasonPendingEntries
+	case WatchBatchPromotionByteLimit:
+		p.reasons |= watchReasonPendingBytes
+	}
 	if !p.fullSync && p.onOverflow != nil {
 		p.onOverflow(reason)
 	}
@@ -375,7 +448,9 @@ func (p *pendingWatchBatch) overflow(reason WatchBatchPromotionReason) {
 }
 
 func (p *pendingWatchBatch) makeFullSync(lostEvents bool) {
+	p.preparedRecovery = nil
 	clear(p.paths)
+	clear(p.orderedPaths)
 	clear(p.renames)
 	clear(p.backendRenames)
 	clear(p.roots)
@@ -396,13 +471,17 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 		return WatchBatch{}, false
 	}
 	p.immediate = false
+	startupCatchup := p.startupCatchup
+	p.startupCatchup = false
 	if p.fullSync {
+		p.preparedRecovery = nil
 		p.fullSync = false
 		lostEvents := p.lostEvents
 		p.lostEvents = false
 		tokens := p.takeLifecycleTokens()
 		return WatchBatch{
-			FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+			FullSync: true, LostEvents: lostEvents, Reasons: p.takeReasons(),
+			StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 		}, true
 	}
 	for rename := range p.backendRenames {
@@ -426,7 +505,8 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 				p.lostEvents = false
 				tokens := p.takeLifecycleTokens()
 				return WatchBatch{
-					FullSync: true, LostEvents: lostEvents, lifecycleTokens: tokens,
+					FullSync: true, LostEvents: lostEvents, Reasons: p.takeReasons(),
+					StartupCatchup: startupCatchup, lifecycleTokens: tokens,
 				}, true
 			}
 		}
@@ -459,6 +539,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	}
 	slices.Sort(roots)
 	clear(p.paths)
+	clear(p.orderedPaths)
 	clear(p.renames)
 	clear(p.backendRenames)
 	clear(p.roots)
@@ -467,9 +548,12 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	p.pathBytes = 0
 	lostEvents := p.lostEvents
 	p.lostEvents = false
+	prepared := p.preparedRecovery
+	p.preparedRecovery = nil
 	return WatchBatch{
 		Paths: paths, Renames: renames, ReconcileRoots: roots,
-		LostEvents: lostEvents, lifecycleTokens: tokens,
+		LostEvents: lostEvents, StartupCatchup: startupCatchup, Reasons: p.takeReasons(),
+		lifecycleTokens: tokens, preparedRecovery: prepared,
 	}, true
 }
 
@@ -494,6 +578,90 @@ type watchEventSink struct {
 	handoff   atomic.Pointer[pendingWatchBatch]
 	overflows boundedCounter
 	wake      chan struct{}
+	// liveWake nudges the pass holding the engine lock to take pending paths.
+	liveWake atomic.Pointer[func()]
+	// liveReleased lets that pass take pending paths once. The watcher sets it
+	// only when the paths are due under its minimum interval, and any take of
+	// pending work clears it, so later paths wait for a new release.
+	liveReleased bool
+	flushLive    *flushLiveWork
+}
+
+// releaseLive lets the pass holding the engine lock take the pending
+// independent paths and wakes it. It reports whether any were pending.
+func (s *watchEventSink) releaseLive() bool {
+	s.mu.Lock()
+	s.absorbHandoff()
+	s.liveReleased = !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
+	released := s.liveReleased
+	s.mu.Unlock()
+	if released {
+		s.signalLive()
+	}
+	return released
+}
+
+// revokeLive withdraws a release the pass did not use.
+func (s *watchEventSink) revokeLive() {
+	s.mu.Lock()
+	s.liveReleased = false
+	s.mu.Unlock()
+}
+
+// takeReleasedPaths takes the pending independent paths if the watcher
+// released them, and consumes the release.
+func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.liveReleased {
+		return WatchBatch{}, false
+	}
+	return s.takePathsOnlyLocked()
+}
+
+type flushLiveWork struct {
+	batch WatchBatch
+	done  chan error
+}
+
+func (s *watchEventSink) offerFlushLive(work *flushLiveWork) {
+	s.mu.Lock()
+	s.flushLive = work
+	s.mu.Unlock()
+	s.signalLive()
+}
+
+func (s *watchEventSink) takeFlushLive() *flushLiveWork {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	work := s.flushLive
+	s.flushLive = nil
+	return work
+}
+
+// splitFlushPaths keeps paths overlapping ordered work in the flush batch.
+func splitFlushPaths(batch *WatchBatch) WatchBatch {
+	if batch.FullSync || batch.LostEvents || batch.StartupCatchup ||
+		batch.preparedRecovery != nil || len(batch.lifecycleTokens) > 0 {
+		return WatchBatch{}
+	}
+	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+	for _, root := range batch.ReconcileRoots {
+		index.add(root)
+	}
+	for _, rename := range batch.Renames {
+		index.add(rename.Path)
+	}
+	var live, ordered []string
+	for _, path := range batch.Paths {
+		if index.overlaps(path) {
+			ordered = append(ordered, path)
+		} else {
+			live = append(live, path)
+		}
+	}
+	batch.Paths = ordered
+	return WatchBatch{Paths: live}
 }
 
 type boundedCounter struct {
@@ -565,9 +733,10 @@ func (s *watchEventSink) AddCreatedSubtreePath(path, root string) bool {
 
 // RetainAuthoritative records a lifecycle-bearing full reconciliation through
 // the same lock-free bounded handoff used by native callbacks.
-func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken) {
+func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken, reasons WatchSyncReasons) {
 	batch := newPendingWatchBatch(s.pending.maxEntries, s.pending.maxPathBytes)
 	batch.AddFullSync()
+	batch.reasons |= reasons
 	batch.AddLifecycle(token)
 	batch.immediate = true
 	s.publishHandoff(batch)
@@ -618,6 +787,7 @@ func (s *watchEventSink) take(
 ) (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.liveReleased = false
 	s.absorbHandoff()
 	if includeRetry && !s.retry.Empty() {
 		retry := s.retry
@@ -635,6 +805,131 @@ func (s *watchEventSink) take(
 	return s.pending.TakeWithRootAgents(agentsForRoot)
 }
 
+// watchPathIndex answers whether a path overlaps an ordered scope without
+// comparing every pending path against every scope.
+type watchPathIndex struct {
+	scopes    map[string]struct{}
+	ancestors map[string]struct{}
+}
+
+func visitWatchPathPrefixes(path string, visit func(string)) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	visit(path)
+	for i := range len(path) {
+		if !changedPathBoundary(path[i]) {
+			continue
+		}
+		prefix := path[:i]
+		if i == 0 && path[i] == byte(filepath.Separator) {
+			prefix = string(filepath.Separator)
+		}
+		if prefix != "" && prefix != "." && filepath.Clean(prefix) == prefix {
+			visit(prefix)
+		}
+	}
+}
+
+func (index *watchPathIndex) add(path string) {
+	path = filepath.Clean(path)
+	if path == "." || path == "" {
+		return
+	}
+	index.scopes[path] = struct{}{}
+	visitWatchPathPrefixes(path, func(prefix string) { index.ancestors[prefix] = struct{}{} })
+}
+
+func (index *watchPathIndex) overlaps(path string) bool {
+	path = filepath.Clean(path)
+	if _, ok := index.ancestors[path]; ok {
+		return true
+	}
+	found := false
+	visitWatchPathPrefixes(path, func(prefix string) {
+		if _, ok := index.scopes[prefix]; ok {
+			found = true
+		}
+	})
+	return found
+}
+
+// independentPaths returns fresh paths outside pending ordered work.
+func (p *pendingWatchBatch) independentPaths() []string {
+	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
+	for path := range p.orderedPaths {
+		index.add(path)
+	}
+	for root := range p.roots {
+		index.add(root)
+	}
+	for rename := range p.renames {
+		index.add(rename.Path)
+	}
+	for rename := range p.backendRenames {
+		index.add(rename.Path)
+	}
+	var paths []string
+	for path := range p.paths {
+		if !index.overlaps(path) {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// PathsOnlyPending reports whether independent fresh paths can run now.
+func (s *watchEventSink) PathsOnlyPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.absorbHandoff()
+	return !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
+}
+
+func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takePathsOnlyLocked()
+}
+
+func (s *watchEventSink) takePathsOnlyLocked() (WatchBatch, bool) {
+	s.liveReleased = false
+	s.absorbHandoff()
+	p := s.pending
+	if p.startupCatchup {
+		return WatchBatch{}, false
+	}
+	paths := p.independentPaths()
+	if len(paths) == 0 {
+		return WatchBatch{}, false
+	}
+	for _, path := range paths {
+		delete(p.paths, path)
+	}
+	// Rebuild the unique-string budget for the ordered work left behind.
+	clear(p.strings)
+	p.pathBytes = 0
+	for path := range p.paths {
+		p.retainStrings(path)
+	}
+	for root := range p.roots {
+		p.retainStrings(root)
+	}
+	for rename := range p.renames {
+		p.retainStrings(rename.Path, rename.Root, rename.Agent)
+	}
+	for rename := range p.backendRenames {
+		p.retainStrings(rename.Path, rename.Root)
+	}
+	if p.Empty() {
+		p.immediate = false
+		p.preparedRecovery = nil
+	}
+	return WatchBatch{Paths: paths}, true
+}
+
 // RetainRetry keeps failed work in the retry slot until its backoff expires.
 func (s *watchEventSink) RetainRetry(retry WatchBatch) {
 	s.mu.Lock()
@@ -647,6 +942,11 @@ func (s *watchEventSink) RetainRetryImmediate(retry WatchBatch) {
 	s.mu.Lock()
 	s.absorbHandoff()
 	retainWatchRetry(s.pending, retry)
+	for _, path := range retry.Paths {
+		if _, ok := s.pending.paths[path]; ok {
+			s.pending.orderedPaths[path] = struct{}{}
+		}
+	}
 	s.pending.immediate = true
 	s.mu.Unlock()
 	s.signal()
@@ -656,6 +956,9 @@ func (s *watchEventSink) MarkImmediate() {
 	s.mu.Lock()
 	s.absorbHandoff()
 	if !s.pending.Empty() {
+		for path := range s.pending.paths {
+			s.pending.orderedPaths[path] = struct{}{}
+		}
 		s.pending.immediate = true
 	}
 	s.mu.Unlock()
@@ -713,6 +1016,7 @@ func (s *watchEventSink) immediatePending() bool {
 // batching and a dispatch floor.
 type Watcher struct {
 	onChange           WatchCallback
+	livePathHandoffs   bool
 	onCoverageDegraded func([]string) error
 	onPollingRequired  func(PollingObligation) error
 	callbackCtx        context.Context
@@ -721,6 +1025,8 @@ type Watcher struct {
 	eventSink          *watchEventSink
 	batchDelay         time.Duration
 	minInterval        time.Duration
+	intervalOverride   *IntervalOverride
+	liveInterval       time.Duration
 	maxEntries         int
 	dispatchEnabled    atomic.Bool
 	dispatchMu         sync.Mutex
@@ -738,6 +1044,7 @@ type Watcher struct {
 	startErr            error
 	stop                chan struct{}
 	done                chan struct{}
+	flushRequests       chan flushRequest
 	backendStopOnce     sync.Once
 	doneOnce            sync.Once
 }
@@ -856,6 +1163,7 @@ func newWatcherWithBackendOptions(
 	callbackCtx, callbackCancel := context.WithCancel(context.Background())
 	w := &Watcher{
 		onChange:           onChange,
+		livePathHandoffs:   options.LivePathHandoffs,
 		onCoverageDegraded: options.OnCoverageDegraded,
 		onPollingRequired:  options.OnPollingRequired,
 		callbackCtx:        callbackCtx,
@@ -864,11 +1172,14 @@ func newWatcherWithBackendOptions(
 		eventSink:          newWatchEventSink(maxEntries, maxPathBytes),
 		batchDelay:         batchDelay,
 		minInterval:        minInterval,
+		intervalOverride:   options.MinIntervalOverride,
+		liveInterval:       options.LiveInterval,
 		maxEntries:         maxEntries,
 		rootAgents:         make(map[string][]string),
 		rootScopes:         make(map[string][]WatchScope),
 		stop:               make(chan struct{}),
 		done:               make(chan struct{}),
+		flushRequests:      make(chan flushRequest),
 	}
 	if direct, ok := backend.(directEventBackend); ok {
 		direct.bindEventSink(w.eventSink)
@@ -880,6 +1191,9 @@ func newWatcherWithBackendOptions(
 		ownership.bindPollingOwnership(
 			options.OnPollingRequired, options.OnPollingReleased,
 		)
+	}
+	if loss, ok := backend.(nativeEventLossBackend); ok {
+		loss.bindNativeEventsLost(options.OnNativeEventsLost)
 	}
 	return w, nil
 }
@@ -1112,6 +1426,66 @@ func (w *Watcher) OpenDispatch() {
 	w.eventSink.signal()
 }
 
+// PauseDispatch returns a dispatching watcher to collecting. Changes keep
+// accumulating under the usual bounds, a callback already running finishes,
+// and nothing new is delivered until OpenDispatch. A paused watcher starts no
+// timers, so it costs nothing beyond receiving events.
+func (w *Watcher) PauseDispatch() {
+	w.lifecycleMu.Lock()
+	defer w.lifecycleMu.Unlock()
+	if w.lifecycle != watcherDispatching {
+		return
+	}
+	w.lifecycle = watcherCollecting
+	w.dispatchEnabled.Store(false)
+}
+
+// flushRequest asks the dispatch loop to sync its fresh work now. With
+// includeRetry, the retained retry goes with it instead of waiting out its
+// backoff.
+type flushRequest struct {
+	result       chan error
+	includeRetry bool
+}
+
+// FlushPending waits for the current callback and a snapshot of fresh work,
+// including backend deliveries already ready when the request is handled.
+// The dispatch loop owns both callbacks; retained retries keep their backoff.
+func (w *Watcher) FlushPending(ctx context.Context) error {
+	return w.flush(ctx, false)
+}
+
+// FlushPendingAndRetry is FlushPending for a caller that asked for a sync
+// now: work that failed and waits for its retry is synced too.
+func (w *Watcher) FlushPendingAndRetry(ctx context.Context) error {
+	return w.flush(ctx, true)
+}
+
+func (w *Watcher) flush(ctx context.Context, includeRetry bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.dispatchEnabled.Load() {
+		return errors.New("watcher dispatch is not open")
+	}
+	result := make(chan error, 1)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.done:
+		return os.ErrClosed
+	case w.flushRequests <- flushRequest{result: result, includeRetry: includeRetry}:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.done:
+		return os.ErrClosed
+	case err := <-result:
+		return err
+	}
+}
+
 // Stop stops the watcher and waits for it to finish.
 func (w *Watcher) Stop() {
 	w.lifecycleMu.Lock()
@@ -1142,8 +1516,10 @@ func (w *Watcher) beginStopping() {
 		return
 	}
 	w.stopping = true
-	w.callbackCancel()
+	// Publish shutdown before cancellation can release the worker and let a
+	// queued flush complete as if the watcher were still running.
 	close(w.stop)
+	w.callbackCancel()
 }
 
 func (w *Watcher) stopBackend() {
@@ -1154,42 +1530,83 @@ func (w *Watcher) finish() {
 	w.doneOnce.Do(func() { close(w.done) })
 }
 
+// liveHandoffOpen reports whether independent paths may pass a running callback.
+func (w *Watcher) liveHandoffOpen(callbackBusy bool) bool {
+	return w.livePathHandoffs && callbackBusy
+}
+
+// liveCtx lets a callback's engine take pending paths when no slot is free.
+func (w *Watcher) liveCtx() context.Context {
+	if !w.livePathHandoffs {
+		return w.callbackCtx
+	}
+	return context.WithValue(w.callbackCtx, liveInboxKey{}, w.eventSink)
+}
+
 func (w *Watcher) loop() {
-	batches := make(chan WatchBatch)
 	type callbackResult struct {
 		batch     WatchBatch
 		startedAt time.Time
 		err       error
+		secondary bool
+		retry     bool
 	}
-	callbackDone := make(chan callbackResult, 1)
+	callbackDone := make(chan callbackResult, 1+maxLivePathHandoffs)
 	var worker sync.WaitGroup
-	worker.Go(func() {
-		for batch := range batches {
+	var lastDispatch time.Time
+	startCallback := func(batch WatchBatch, secondary, retry bool) {
+		startedAt := time.Now()
+		lastDispatch = startedAt
+		worker.Go(func() {
 			if batch.FullSync {
 				log.Printf(
-					"watcher: authoritative full sync requested (pending overflows=%d)",
-					w.eventSink.overflows.Load(),
+					"watcher: authoritative full sync requested (pending overflows=%d lost_events=%t reasons=%s)",
+					w.eventSink.overflows.Load(), batch.LostEvents, batch.reconciliationReasons(),
 				)
 			} else {
 				log.Printf("watcher: %d file(s) changed, triggering sync", len(batch.Paths))
 			}
-			startedAt := time.Now()
-			err := w.onChange(w.callbackCtx, batch)
-			callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err}
-		}
-	})
+			err := w.onChange(w.liveCtx(), batch)
+			select {
+			case callbackDone <- callbackResult{batch: batch, startedAt: startedAt, err: err, secondary: secondary, retry: retry}:
+			case <-w.stop:
+			}
+		})
+	}
 
 	var firstPendingAt time.Time
+	var firstLivePendingAt time.Time
 	pendingDelay := w.batchDelay
-	var lastDispatch time.Time
 	consecutiveFailures := 0
 	var timer *time.Timer
 	var timerC <-chan time.Time
 	callbackBusy := false
-	immediatePending := false
+	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
-	dispatchedRetry := false
+	immediatePending := false
+	var flush chan error
+	var flushDrainDone <-chan error
+	// flushRetry marks a flush batch that carries the retained retry.
+	flushRetry := false
+	minInterval := w.minInterval
+	var intervalChanged <-chan struct{}
+	refreshInterval := func() {
+		if w.intervalOverride == nil {
+			return
+		}
+		var override time.Duration
+		override, intervalChanged = w.intervalOverride.Current()
+		minInterval = effectiveInterval(w.minInterval, override)
+		if override > 0 && w.liveInterval > 0 {
+			minInterval = min(minInterval, w.liveInterval)
+		}
+	}
+	refreshInterval()
+	var flushBatch WatchBatch
+	var flushHasBatch bool
+	var flushErr error
+	flushStarted := false
 
 	stopTimer := func() {
 		if timer != nil {
@@ -1200,28 +1617,43 @@ func (w *Watcher) loop() {
 	}
 	defer func() {
 		stopTimer()
-		close(batches)
 		worker.Wait()
 		w.finish()
 	}()
 
 	schedule := func() {
-		if !w.dispatchEnabled.Load() || callbackBusy || timerC != nil {
+		if !w.dispatchEnabled.Load() || timerC != nil || flush != nil {
 			return
 		}
 		var deadline time.Time
-		if !w.eventSink.PendingEmpty() {
-			deadline = firstPendingAt.Add(pendingDelay)
-		}
-		if !w.eventSink.RetryEmpty() &&
-			(deadline.IsZero() || retryDueAt.Before(deadline)) {
-			deadline = retryDueAt
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) {
+				return
+			}
+			if !w.eventSink.PathsOnlyPending() {
+				firstLivePendingAt = time.Time{}
+				return
+			}
+			if firstLivePendingAt.IsZero() {
+				firstLivePendingAt = time.Now()
+			}
+			deadline = firstLivePendingAt.Add(w.batchDelay)
+		} else {
+			firstLivePendingAt = time.Time{}
+			if !w.eventSink.PendingEmpty() {
+				deadline = firstPendingAt.Add(pendingDelay)
+			}
+			if !w.eventSink.RetryEmpty() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
+				deadline = retryDueAt
+			}
 		}
 		if deadline.IsZero() {
 			return
 		}
+		// Paths handed past a running callback are watcher-triggered syncs
+		// too, so they wait out the same minimum interval.
 		if !lastDispatch.IsZero() {
-			floor := lastDispatch.Add(w.minInterval)
+			floor := lastDispatch.Add(minInterval)
 			if floor.After(deadline) {
 				deadline = floor
 			}
@@ -1231,13 +1663,43 @@ func (w *Watcher) loop() {
 	}
 
 	dispatch := func() bool {
-		if !w.dispatchEnabled.Load() || callbackBusy || w.eventSink.Empty() {
+		if !w.dispatchEnabled.Load() || w.eventSink.Empty() || flush != nil {
 			return true
 		}
 		w.dispatchMu.Lock()
 		defer w.dispatchMu.Unlock()
 		if w.stopping {
 			return false
+		}
+		if callbackBusy || liveBusy > 0 {
+			if !w.liveHandoffOpen(callbackBusy) {
+				firstLivePendingAt = time.Time{}
+				return true
+			}
+			if liveBusy >= maxLivePathHandoffs {
+				// Every callback slot is busy. Let the pass holding the engine
+				// lock take the pending paths once its running reads finish.
+				firstLivePendingAt = time.Time{}
+				if w.eventSink.releaseLive() {
+					lastDispatch = time.Now()
+				}
+				return true
+			}
+			batch, ok := w.eventSink.TakePathsOnly()
+			if !ok {
+				firstLivePendingAt = time.Time{}
+				schedule()
+				return true
+			}
+			firstLivePendingAt = time.Time{}
+			if w.eventSink.PendingEmpty() {
+				firstPendingAt = time.Time{}
+				pendingDelay = w.batchDelay
+				immediatePending = false
+			}
+			liveBusy++
+			startCallback(batch, true, false)
+			return true
 		}
 		// Urgent work carries any retained retry with it, as before the split.
 		includeRetry := !time.Now().Before(retryDueAt) ||
@@ -1252,16 +1714,37 @@ func (w *Watcher) loop() {
 			schedule()
 			return true
 		}
-		dispatchedRetry = includeRetry && retryWaiting
+		dispatchedRetry := includeRetry && retryWaiting
 		firstPendingAt = time.Time{}
 		pendingDelay = w.batchDelay
 		immediatePending = false
 		callbackBusy = true
-		batches <- batch
+		startCallback(batch, false, dispatchedRetry)
 		return true
 	}
 
 	for {
+		if flush != nil && !callbackBusy && liveBusy == 0 && flushDrainDone == nil {
+			if flushStarted || !flushHasBatch {
+				flush <- flushErr
+				flush, flushErr = nil, nil
+				flushStarted = false
+				schedule()
+			} else {
+				w.dispatchMu.Lock()
+				if w.stopping {
+					w.dispatchMu.Unlock()
+					return
+				}
+				callbackBusy, flushStarted = true, true
+				startCallback(flushBatch, false, flushRetry)
+				w.dispatchMu.Unlock()
+			}
+		}
+		requests := w.flushRequests
+		if flush != nil {
+			requests = nil
+		}
 		// Give shutdown priority over ready event and timer channels. Pending
 		// changes are recovered by the next startup sync.
 		select {
@@ -1272,6 +1755,52 @@ func (w *Watcher) loop() {
 		select {
 		case <-w.stop:
 			return
+
+		case request := <-requests:
+			flush = request.result
+			stopTimer()
+			// A ready backend send can lose the select to this request. Include
+			// the buffered snapshot, or one waiting unbuffered sender, before
+			// taking the sink. Later deliveries must not extend the handoff.
+			events := w.backend.Events()
+		drainReady:
+			for range max(1, len(events)) {
+				select {
+				case event, ok := <-events:
+					if !ok {
+						return
+					}
+					if event.Op != backendOpUnknown &&
+						(event.Path != "" || event.Op&backendOpFullSync != 0) {
+						w.accumulateBackendEvent(event)
+					}
+				default:
+					break drainReady
+				}
+			}
+			take := w.eventSink.TakePending
+			flushRetry = request.includeRetry && !w.eventSink.RetryEmpty()
+			if flushRetry {
+				take = w.eventSink.Take
+			}
+			flushBatch, flushHasBatch = take(w.agentsForRoot)
+			if flushHasBatch && !flushRetry && w.livePathHandoffs && callbackBusy {
+				live := splitFlushPaths(&flushBatch)
+				if len(live.Paths) > 0 {
+					flushHasBatch = len(flushBatch.Paths) > 0 || len(flushBatch.Renames) > 0 || len(flushBatch.ReconcileRoots) > 0
+					if liveBusy < maxLivePathHandoffs {
+						liveBusy++
+						startCallback(live, true, false)
+					} else {
+						done := make(chan error, 1)
+						flushDrainDone = done
+						w.eventSink.offerFlushLive(&flushLiveWork{batch: live, done: done})
+					}
+				}
+			}
+			firstPendingAt = time.Time{}
+			pendingDelay = w.batchDelay
+			immediatePending = false
 
 		case event, ok := <-w.backend.Events():
 			if !ok {
@@ -1309,6 +1838,12 @@ func (w *Watcher) loop() {
 			}
 			log.Printf("watcher error: %v", err)
 
+		case <-intervalChanged:
+			// A shorter interval can make a waiting sync due now.
+			refreshInterval()
+			stopTimer()
+			schedule()
+
 		case <-timerC:
 			timer = nil
 			timerC = nil
@@ -1321,28 +1856,92 @@ func (w *Watcher) loop() {
 				return
 			}
 
+		case err := <-flushDrainDone:
+			flushErr = errors.Join(flushErr, err)
+			flushDrainDone = nil
+
 		case result := <-callbackDone:
-			callbackBusy = false
+			if result.secondary {
+				liveBusy--
+			} else {
+				callbackBusy = false
+				// A release the finished pass did not take must not let the
+				// next pass drain paths before they are due.
+				w.eventSink.revokeLive()
+			}
+			if flush != nil {
+				flushErr = errors.Join(flushErr, result.err)
+			}
+			if flushDrainDone != nil {
+				if work := w.eventSink.takeFlushLive(); work != nil {
+					flushDrainDone = nil
+					if callbackBusy && liveBusy < maxLivePathHandoffs {
+						liveBusy++
+						startCallback(work.batch, true, false)
+					} else {
+						flushBatch.Paths = append(flushBatch.Paths, work.batch.Paths...)
+						flushHasBatch = true
+					}
+				}
+			}
 			if result.err != nil {
 				lastDispatch = time.Now()
 				consecutiveFailures++
 				log.Printf("watcher callback: %v", result.err)
 				wasEmpty := w.eventSink.PendingEmpty()
 				olderRetryWaiting := !w.eventSink.RetryEmpty()
+				deferOnly := callbackErrorDeferOnly(result.err)
+				if deferOnly {
+					// Discovery and root reconciliation completed cleanly; only
+					// individual deferred sources remain to retry. Acknowledge
+					// lifecycle tokens so native watch recovery can finish and
+					// release fallback polling.
+					for _, token := range result.batch.lifecycleTokens {
+						token.gate.acknowledgeLifecycle(token.generation)
+					}
+				}
 				retryRetained := false
 				if retry, ok := callbackRetryBatch(result.err); ok {
-					retry.lifecycleTokens = append(
-						[]backendLifecycleToken(nil), result.batch.lifecycleTokens...,
-					)
+					retry.Reasons |= result.batch.Reasons | watchReasonCallbackRetry
+					if !deferOnly {
+						retry.lifecycleTokens = append(
+							[]backendLifecycleToken(nil), result.batch.lifecycleTokens...,
+						)
+					}
+					w.eventSink.RetainRetry(retry)
+					retryRetained = true
+				} else if result.batch.StartupCatchup {
+					retry := WatchBatch{
+						Paths: append([]string(nil), result.batch.Paths...),
+						ReconcileRoots: append(
+							[]string(nil), result.batch.ReconcileRoots...,
+						),
+						LostEvents:     result.batch.LostEvents,
+						Reasons:        result.batch.Reasons | watchReasonCallbackRetry,
+						StartupCatchup: true,
+					}
+					if !deferOnly {
+						retry.lifecycleTokens = result.batch.lifecycleTokens
+					}
+					if result.batch.FullSync || len(result.batch.Renames) > 0 {
+						retry.Paths = nil
+						retry.ReconcileRoots = nil
+						retry.FullSync = true
+					}
 					w.eventSink.RetainRetry(retry)
 					retryRetained = true
 				} else {
+					var lifecycleTokens []backendLifecycleToken
+					if !deferOnly {
+						lifecycleTokens = result.batch.lifecycleTokens
+					}
 					switch {
 					case result.batch.FullSync:
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
 							LostEvents:      result.batch.LostEvents,
-							lifecycleTokens: result.batch.lifecycleTokens,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry,
+							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
 					case renameBatchNeedsFullRetry(result.batch.Renames):
@@ -1351,14 +1950,16 @@ func (w *Watcher) loop() {
 						w.eventSink.RetainRetry(WatchBatch{
 							FullSync:        true,
 							LostEvents:      result.batch.LostEvents,
-							lifecycleTokens: result.batch.lifecycleTokens,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry | watchReasonAmbiguousRename,
+							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
 					case len(result.batch.ReconcileRoots) > 0:
 						w.eventSink.RetainRetry(WatchBatch{
 							ReconcileRoots:  result.batch.ReconcileRoots,
 							LostEvents:      result.batch.LostEvents,
-							lifecycleTokens: result.batch.lifecycleTokens,
+							Reasons:         result.batch.Reasons | watchReasonCallbackRetry,
+							lifecycleTokens: lifecycleTokens,
 						})
 						retryRetained = true
 					}
@@ -1372,8 +1973,12 @@ func (w *Watcher) loop() {
 						w.eventSink.immediatePending()
 					dueAt := time.Now()
 					if !immediatePending {
+						base := w.minInterval
+						if w.liveInterval > 0 {
+							base = w.liveInterval
+						}
 						dueAt = dueAt.Add(watcherRetryDelay(
-							max(w.batchDelay, w.minInterval), consecutiveFailures,
+							max(w.batchDelay, base), consecutiveFailures,
 						))
 					}
 					// A failing fresh batch must not postpone older retained work,
@@ -1386,9 +1991,11 @@ func (w *Watcher) loop() {
 					pendingDelay = 0
 				}
 			} else {
-				lastDispatch = result.startedAt
+				if result.startedAt.After(lastDispatch) {
+					lastDispatch = result.startedAt
+				}
 				// A fresh batch succeeding says nothing about the retry still waiting.
-				if dispatchedRetry || w.eventSink.RetryEmpty() {
+				if result.retry || w.eventSink.RetryEmpty() {
 					consecutiveFailures = 0
 				}
 				for _, token := range result.batch.lifecycleTokens {
@@ -1462,6 +2069,10 @@ func (w *Watcher) accumulateBackendEvent(event backendEvent) {
 	}
 }
 
+func callbackErrorDeferOnly(err error) bool {
+	return watchBatchDeferOnlyError(err)
+}
+
 func callbackRetryBatch(err error) (WatchBatch, bool) {
 	retryErr, hasRetryErr := errors.AsType[WatchRetryError](err)
 	if !hasRetryErr {
@@ -1469,7 +2080,10 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 	}
 	retry := retryErr.WatchRetryBatch()
 	if retry.FullSync {
-		return WatchBatch{FullSync: true, LostEvents: retry.LostEvents}, true
+		return WatchBatch{
+			FullSync: true, LostEvents: retry.LostEvents,
+			StartupCatchup: retry.StartupCatchup, Reasons: retry.Reasons,
+		}, true
 	}
 	if len(retry.Paths) == 0 && len(retry.ReconcileRoots) == 0 {
 		return WatchBatch{}, false
@@ -1477,11 +2091,18 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 	return WatchBatch{
 		Paths:          append([]string(nil), retry.Paths...),
 		ReconcileRoots: append([]string(nil), retry.ReconcileRoots...),
-		LostEvents:     retry.LostEvents,
+		LostEvents:     retry.LostEvents, StartupCatchup: retry.StartupCatchup,
+		Reasons: retry.Reasons, preparedRecovery: retry.preparedRecovery,
 	}, true
 }
 
 func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
+	pending.reasons |= retry.Reasons
+	prepared := retry.preparedRecovery
+	if !pending.Empty() && pending.preparedRecovery != prepared {
+		prepared = nil
+	}
+	pending.startupCatchup = pending.startupCatchup || retry.StartupCatchup
 	if retry.FullSync {
 		pending.retainFullSync()
 	} else {
@@ -1495,6 +2116,9 @@ func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
 	pending.lostEvents = pending.lostEvents || retry.LostEvents
 	for _, token := range retry.lifecycleTokens {
 		pending.AddLifecycle(token)
+	}
+	if !pending.fullSync {
+		pending.preparedRecovery = prepared
 	}
 }
 

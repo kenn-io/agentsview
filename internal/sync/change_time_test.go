@@ -13,6 +13,7 @@ import (
 )
 
 func TestFileChangeTimeDetectsSameStatRewrite(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("before"), 0o600))
 

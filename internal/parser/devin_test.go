@@ -37,7 +37,7 @@ func TestListDevinSessionMeta(t *testing.T) {
 		devinSessionRow{ID: "session-newest", Title: "Newest title", WorkingDirectory: "/cwd/newest", Model: "model-newest", CreatedAt: new(int64(1_700_000_040)), LastActivityAt: new(int64(1_700_000_095))},
 	)
 
-	metas, err := ListDevinSessionMeta(fixture.DBPath)
+	metas, err := ListDevinSessionMeta(t.Context(), fixture.DBPath)
 	require.NoError(t, err)
 	require.Len(t, metas, 3)
 
@@ -63,7 +63,7 @@ func TestListDevinSessionMetaAllowsMissingTimestamps(t *testing.T) {
 		devinSessionRow{ID: "session-missing-times", Title: "Partial row", WorkingDirectory: "/cwd/partial", Model: "model-partial"},
 	)
 
-	metas, err := ListDevinSessionMeta(fixture.DBPath)
+	metas, err := ListDevinSessionMeta(t.Context(), fixture.DBPath)
 	require.NoError(t, err)
 	require.Len(t, metas, 1)
 
@@ -124,7 +124,7 @@ func TestListDevinSessionMetaRejectsImplausibleTimestamps(t *testing.T) {
 				},
 			)
 
-			metas, err := ListDevinSessionMeta(fixture.DBPath)
+			metas, err := ListDevinSessionMeta(t.Context(), fixture.DBPath)
 			require.NoError(t, err)
 			require.Len(t, metas, 1)
 
@@ -137,7 +137,7 @@ func TestListDevinSessionMetaRejectsImplausibleTimestamps(t *testing.T) {
 }
 
 func TestListDevinSessionMetaMissingDB(t *testing.T) {
-	metas, err := ListDevinSessionMeta(filepath.Join(t.TempDir(), "cli", devinDBFilename))
+	metas, err := ListDevinSessionMeta(t.Context(), filepath.Join(t.TempDir(), "cli", devinDBFilename))
 	require.NoError(t, err)
 	assert.Nil(t, metas)
 }
@@ -153,7 +153,7 @@ func TestListDevinSessionMetaMalformedSchema(t *testing.T) {
 	`)
 	execDevinTestSQL(t, dbPath, `INSERT INTO sessions (id, payload) VALUES ('secret-session', 'top-secret-row-content')`)
 
-	metas, err := ListDevinSessionMeta(dbPath)
+	metas, err := ListDevinSessionMeta(t.Context(), dbPath)
 	assert.Nil(t, metas)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "listing devin sessions")
@@ -182,7 +182,7 @@ func TestOpenDevinDBUsesReadOnlyMode(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM sessions`).Scan(&count))
 	assert.Equal(t, 1, count)
 
-	metas, err := ListDevinSessionMeta(fixture.DBPath)
+	metas, err := ListDevinSessionMeta(t.Context(), fixture.DBPath)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"session-readonly"}, devinMetaIDs(metas))
 	assert.NotEmpty(t, journalMode)
@@ -525,6 +525,7 @@ func TestParseDevinSessionMissingTranscriptFallsBackToMessageNodes(t *testing.T)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, ParsedToolCall{ToolUseID: "call-1", ToolName: "read_file", Category: "Read", InputJSON: `{"file_path":"main.go"}`, Rendering: "[Read: main.go]"}, msgs[1].ToolCalls[0])
 	assert.Equal(t, RoleTool, msgs[2].Role)
+	assert.Equal(t, new(""), msgs[2].DialogueText)
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.Equal(t, ParsedToolResult{ToolUseID: "call-1", ContentLength: len("package main\n"), ContentRaw: `"package main\n"`}, msgs[2].ToolResults[0])
 }
@@ -861,77 +862,77 @@ func TestParseDevinSessionTranscriptStillWinsOverMessageNodes(t *testing.T) {
 	assert.Equal(t, "Transcript answer", msgs[1].Content)
 }
 
-func TestParseDevinSessionMissingTranscriptWithoutDBMessagesReturnsRedactedError(t *testing.T) {
-	const sessionID = "session-db-only-empty"
-	fixture := newDevinTestFixture(t, devinSessionRow{
-		ID:               sessionID,
-		Title:            "DB only session",
-		WorkingDirectory: "/tmp/db-only-project",
-		Model:            "db-only-model",
-		CreatedAt:        new(int64(1704103200)),
-		LastActivityAt:   new(int64(1704103209)),
-	})
-
-	sess, msgs, err := parseDevinSession(t.Context(), fixture.DBPath, sessionID, "local")
-	require.Nil(t, sess)
-	assert.Nil(t, msgs)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "missing devin transcript")
-	require.ErrorContains(t, err, devinRedactedTranscriptPath())
-	require.ErrorContains(t, err, devinRedactedSessionID())
-	assert.NotContains(t, err.Error(), sessionID)
-}
-
-func TestParseDevinSessionFallbackErrorsStayRedacted(t *testing.T) {
+func TestParseDevinSessionSourceErrors(t *testing.T) {
 	const (
 		sessionID      = "secret-session"
 		secretSentinel = "oauth-token-SYNTHETIC-SECRET-SENTINEL"
 	)
-	fixture := newDevinTestFixture(t, devinSessionRow{
-		ID:               sessionID,
-		Title:            "DB only session",
-		WorkingDirectory: "/tmp/db-only-project",
-		Model:            "db-only-model",
-		CreatedAt:        new(int64(1704103200)),
-		LastActivityAt:   new(int64(1704103209)),
-	})
-	fixture.insertMessageNodes(t,
-		devinSyntheticMessageNodeRow{SessionID: sessionID, NodeID: 1, ChatMessage: `{"content":"` + secretSentinel, CreatedAt: 1704103201},
-	)
+	tests := []struct {
+		name          string
+		prepare       func(t *testing.T, fixture *devinTestFixture)
+		wantError     string
+		wantPathError bool
+	}{
+		{
+			name: "corrupt transcript",
+			prepare: func(t *testing.T, fixture *devinTestFixture) {
+				t.Helper()
+				fixture.writeTranscript(t, sessionID, `{"content":"`+secretSentinel)
+			},
+			wantError: "invalid devin transcript",
+		},
+		{
+			name: "unreadable transcript",
+			prepare: func(t *testing.T, fixture *devinTestFixture) {
+				t.Helper()
+				path := filepath.Join(fixture.Root, "cli", "transcripts", sessionID+".json")
+				require.NoError(t, os.MkdirAll(path, 0o755))
+			},
+			wantError:     "read devin transcript",
+			wantPathError: true,
+		},
+		{
+			name: "corrupt message node",
+			prepare: func(t *testing.T, fixture *devinTestFixture) {
+				t.Helper()
+				fixture.insertMessageNodes(t, devinSyntheticMessageNodeRow{
+					SessionID: sessionID, NodeID: 1, ChatMessage: `{"content":"` + secretSentinel, CreatedAt: 1_704_103_201,
+				})
+			},
+			wantError: "invalid devin message_nodes chat_message",
+		},
+		{
+			name: "message node query fails",
+			prepare: func(t *testing.T, fixture *devinTestFixture) {
+				t.Helper()
+				execDevinTestSQL(t, fixture.DBPath, `DROP TABLE message_nodes`)
+			},
+			wantError: "querying devin message_nodes: no such table: message_nodes",
+		},
+		{
+			name: "message node column missing",
+			prepare: func(t *testing.T, fixture *devinTestFixture) {
+				t.Helper()
+				execDevinTestSQL(t, fixture.DBPath, `ALTER TABLE message_nodes DROP COLUMN created_at`)
+			},
+			wantError: "querying devin message_nodes: no such column: created_at",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newDevinTestFixture(t, devinSessionRow{ID: sessionID})
+			tc.prepare(t, fixture)
 
-	sess, msgs, err := parseDevinSession(t.Context(), fixture.DBPath, sessionID, "local")
-	require.Nil(t, sess)
-	assert.Nil(t, msgs)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "missing devin transcript")
-	require.ErrorContains(t, err, devinRedactedTranscriptPath())
-	require.ErrorContains(t, err, devinRedactedSessionID())
-	assert.NotContains(t, err.Error(), sessionID)
-	assert.NotContains(t, err.Error(), secretSentinel)
-}
-
-func TestParseDevinSessionCorruptTranscriptReturnsRedactedError(t *testing.T) {
-	const sessionID = "secret-session"
-	dbPath, transcriptPath := newDevinSessionFixture(t, devinSessionRow{
-		ID:               sessionID,
-		Title:            "Corrupt transcript",
-		WorkingDirectory: "/tmp/app",
-		Model:            "db-model",
-		CreatedAt:        new(int64(1704103199)),
-		LastActivityAt:   new(int64(1704103265)),
-	}, `{"steps":[]}`)
-	require.NoError(t, os.WriteFile(transcriptPath, []byte(`{"apiKey":"secret-value","steps":[`), 0o644))
-
-	sess, msgs, err := parseDevinSession(t.Context(), dbPath, sessionID, "local")
-	require.Nil(t, sess)
-	assert.Nil(t, msgs)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "invalid devin transcript")
-	require.ErrorContains(t, err, devinRedactedTranscriptPath())
-	require.ErrorContains(t, err, devinRedactedSessionID())
-	assert.NotContains(t, err.Error(), transcriptPath)
-	assert.NotContains(t, err.Error(), sessionID)
-	assert.NotContains(t, err.Error(), "secret-value")
+			sess, msgs, err := parseDevinSession(t.Context(), fixture.DBPath, sessionID, "local")
+			require.ErrorContains(t, err, tc.wantError)
+			assert.Nil(t, sess)
+			assert.Nil(t, msgs)
+			if tc.wantPathError {
+				require.ErrorAs(t, err, new(*os.PathError))
+			}
+			assertDevinErrorRedacted(t, err, fixture.Root, sessionID, secretSentinel)
+		})
+	}
 }
 
 func TestDevinTranscriptPathErrorStaysRedacted(t *testing.T) {

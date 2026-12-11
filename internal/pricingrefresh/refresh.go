@@ -3,9 +3,9 @@ package pricingrefresh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -56,9 +56,60 @@ func releaseRefreshGateReference(database *db.DB, gate *refreshGate) {
 	}
 }
 
+// Store is the pricing data used by the refresh lifecycle.
+type Store interface {
+	GetPricingMetaContext(context.Context, string) (string, error)
+	SetPricingMetaContext(context.Context, string, string) error
+	ListModelPricing(context.Context) ([]db.ModelPricing, error)
+	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, db.PricingMeta) error
+	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
+	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
+	InsertMissingModelPricing(context.Context, []db.ModelPricing) error
+}
+
+// RefreshStore runs the startup and scheduled refresh against a pricing store.
+func RefreshStore(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
+	_, err := refreshAtWithWriteLock(ctx, store, fetch, time.Now(), func(ctx context.Context) error {
+		return seedHostedFallback(ctx, store)
+	}, runUnlocked)
+	return err
+}
+
+func seedHostedFallback(ctx context.Context, store Store) error {
+	version, err := store.GetPricingMetaContext(ctx, pricingStorageMetaKey)
+	if err != nil {
+		return err
+	}
+	if version != "" && version != "1" && version != pricingStorageVersion {
+		return fmt.Errorf("unsupported pricing storage version %q", version)
+	}
+	if err := seedEmbeddedGenAI(ctx, store); err != nil {
+		return err
+	}
+	seed, err := store.GetPricingMetaContext(ctx, fallbackVersionMetaKey)
+	if err != nil {
+		return err
+	}
+	if seed == pricing.SeedVersion && version == pricingStorageVersion {
+		return nil
+	}
+	if err := store.InsertMissingModelPricing(ctx, dbModelPricing(pricing.FallbackPricing())); err != nil {
+		return err
+	}
+	if err := store.SetPricingMetaContext(ctx, fallbackVersionMetaKey, pricing.SeedVersion); err != nil {
+		return err
+	}
+	return store.SetPricingMetaContext(ctx, pricingStorageMetaKey, pricingStorageVersion)
+}
+
 // RefreshCooldown is the minimum interval between upstream fetch attempts.
 // Attempts are recorded before fetching, so failures observe the same cooldown.
 const RefreshCooldown = time.Hour
+
+// cancelRestoreTimeout bounds the detached write that restores the previous
+// attempt timestamp after cancellation so shutdown or restart cannot hang
+// behind a stalled sync or database writer lock.
+const cancelRestoreTimeout = 5 * time.Second
 
 // SeedFallback installs the embedded catalog (snapshot + supplemental
 // aliases) when pricing.SeedVersion differs from the stored meta.
@@ -125,15 +176,26 @@ func SeedFallbackContext(ctx context.Context, database *db.DB) error {
 
 // RefreshIfStale refreshes when the last attempt is older than cooldown.
 // It can refresh and return an error at once: a fetch that degraded to a
-// LiteLLM-only snapshot (see pricing.FetchCatalog) still stores rows and
+// LiteLLM-only snapshot (see pricing.FetchCatalogContext) still stores rows and
 // reports true, and the error describes the degradation.
 func RefreshIfStale(
+	ctx context.Context,
 	database *db.DB,
-	fetch func() (pricing.Catalog, error),
+	fetch func(context.Context) (pricing.Catalog, error),
 	cooldown time.Duration,
 	now time.Time,
 ) (bool, error) {
-	stored, err := database.GetPricingMeta(refreshAttemptMetaKey)
+	return refreshIfStale(ctx, database, fetch, cooldown, now)
+}
+
+func refreshIfStale(
+	ctx context.Context,
+	database *db.DB,
+	fetch func(context.Context) (pricing.Catalog, error),
+	cooldown time.Duration,
+	now time.Time,
+) (bool, error) {
+	stored, err := database.GetPricingMetaContext(ctx, refreshAttemptMetaKey)
 	if err != nil {
 		return false, fmt.Errorf("reading pricing refresh meta: %w", err)
 	}
@@ -143,26 +205,106 @@ func RefreshIfStale(
 			return false, nil
 		}
 	}
-	return refreshAt(database, fetch, now)
+	return refreshAt(ctx, database, fetch, now)
 }
 
+// refreshAt records the attempt time before fetching, so a failed fetch
+// waits out the cooldown. A canceled refresh puts the previous time back:
+// the fetch did not fail, so the next refresh should retry at once.
 func refreshAt(
+	ctx context.Context,
 	database *db.DB,
-	fetch func() (pricing.Catalog, error),
+	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) (bool, error) {
-	if err := database.SetPricingMeta(
-		refreshAttemptMetaKey, now.UTC().Format(time.RFC3339),
-	); err != nil {
-		return false, fmt.Errorf(
-			"recording pricing refresh attempt: %w", err,
-		)
+	return refreshAtWithWriteLock(ctx, database, fetch, now, nil, runUnlocked)
+}
+
+func runUnlocked(_ context.Context, work func() error) error {
+	return work()
+}
+
+func refreshAtWithWriteLock(
+	ctx context.Context,
+	database Store,
+	fetch func(context.Context) (pricing.Catalog, error),
+	now time.Time,
+	seedFallback func(context.Context) error,
+	withWriteLock func(context.Context, func() error) error,
+) (bool, error) {
+	attempt := now.UTC().Format(time.RFC3339)
+	var previousAttempt string
+	if err := withWriteLock(ctx, func() error {
+		if seedFallback != nil {
+			if err := seedFallback(ctx); err != nil {
+				return err
+			}
+		}
+		var err error
+		previousAttempt, err = database.GetPricingMetaContext(ctx, refreshAttemptMetaKey)
+		if err != nil {
+			return fmt.Errorf("reading pricing refresh meta: %w", err)
+		}
+		if err := database.SetPricingMetaContext(ctx, refreshAttemptMetaKey, attempt); err != nil {
+			return fmt.Errorf(
+				"recording pricing refresh attempt: %w", err,
+			)
+		}
+		return nil
+	}); err != nil {
+		return false, err
 	}
-	catalog, fetchErr := fetch()
+
+	catalog, fetchErr := fetch(ctx)
+	restoreAttempt := func(cause error) (bool, error) {
+		// Bound detached cleanup so daemon shutdown or restart cannot hang
+		// behind a stalled sync or database writer lock.
+		restoreCtx, cancel := context.WithTimeout(
+			context.WithoutCancel(ctx), cancelRestoreTimeout,
+		)
+		defer cancel()
+		if restoreErr := withWriteLock(restoreCtx, func() error {
+			return database.SetPricingMetaContext(
+				restoreCtx, refreshAttemptMetaKey, previousAttempt,
+			)
+		}); restoreErr != nil {
+			if errors.Is(restoreErr, context.DeadlineExceeded) {
+				return false, cause
+			}
+			return false, fmt.Errorf(
+				"restoring pricing refresh attempt after cancellation: %w: %w",
+				restoreErr, cause,
+			)
+		}
+		return false, cause
+	}
 	if fetchErr != nil && catalog.GenAI == nil && len(catalog.LiteLLM) == 0 {
+		if ctx.Err() != nil {
+			return restoreAttempt(fetchErr)
+		}
 		return false, fetchErr
 	}
-	if err := storeCatalog(database, catalog); err != nil {
+	if err := withWriteLock(ctx, func() error {
+		if seedFallback != nil {
+			if err := seedFallback(ctx); err != nil {
+				return err
+			}
+		}
+		if err := storeCatalog(ctx, database, catalog); err != nil {
+			return err
+		}
+		// Re-record the attempt in case a resync swapped the database while
+		// the network fetch ran without the write lock.
+		if err := database.SetPricingMetaContext(ctx, refreshAttemptMetaKey, attempt); err != nil {
+			return fmt.Errorf(
+				"recording pricing refresh attempt: %w", err,
+			)
+		}
+		return nil
+	}); err != nil {
+		if ctx.Err() != nil {
+			return restoreAttempt(err)
+		}
 		return false, err
 	}
 	return true, fetchErr
@@ -170,21 +312,32 @@ func refreshAt(
 
 // Ensure seeds fallback pricing and refreshes online catalogs when due.
 func Ensure(
+	ctx context.Context,
 	database *db.DB,
 	offline bool,
-	fetch func() (pricing.Catalog, error),
+	fetch func(context.Context) (pricing.Catalog, error),
+	now time.Time,
+) (bool, error) {
+	return ensure(ctx, database, offline, fetch, now)
+}
+
+func ensure(
+	ctx context.Context,
+	database *db.DB,
+	offline bool,
+	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) (bool, error) {
 	if offline {
-		if err := seedEmbeddedGenAI(context.Background(), database); err != nil {
+		if err := seedEmbeddedGenAI(ctx, database); err != nil {
 			return false, err
 		}
-		return false, storeFallback(database)
+		return false, storeFallbackContext(ctx, database)
 	}
-	if err := SeedFallback(database); err != nil {
+	if err := SeedFallbackContext(ctx, database); err != nil {
 		return false, err
 	}
-	return RefreshIfStale(database, fetch, RefreshCooldown, now)
+	return refreshIfStale(ctx, database, fetch, RefreshCooldown, now)
 }
 
 // EnsureCurrent applies the standard online pricing lifecycle.
@@ -195,10 +348,16 @@ func EnsureCurrent(ctx context.Context, database *db.DB) error {
 }
 
 // RefreshCurrent applies the online pricing lifecycle immediately, regardless
-// of the most recent refresh attempt.
-func RefreshCurrent(ctx context.Context, database *db.DB) error {
+// of the most recent refresh attempt. When withWriteLock is non-nil, it wraps
+// each database read/write phase while leaving upstream network fetches
+// unlocked so local syncs do not block behind slow catalog downloads.
+func RefreshCurrent(
+	ctx context.Context,
+	database *db.DB,
+	withWriteLock func(context.Context, func() error) error,
+) error {
 	return refreshCurrent(
-		ctx, database, pricing.FetchCatalogContext, time.Now(),
+		ctx, database, pricing.FetchCatalogContext, time.Now(), withWriteLock,
 	)
 }
 
@@ -207,8 +366,9 @@ func refreshCurrent(
 	database *db.DB,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
+	withWriteLock func(context.Context, func() error) error,
 ) error {
-	return runCurrent(ctx, database, fetch, now, true)
+	return runCurrent(ctx, database, fetch, now, true, withWriteLock)
 }
 
 func ensureCurrent(
@@ -217,7 +377,7 @@ func ensureCurrent(
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) error {
-	return runCurrent(ctx, database, fetch, now, false)
+	return runCurrent(ctx, database, fetch, now, false, nil)
 }
 
 func runCurrent(
@@ -226,7 +386,11 @@ func runCurrent(
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 	force bool,
+	withWriteLock func(context.Context, func() error) error,
 ) error {
+	if withWriteLock == nil {
+		withWriteLock = runUnlocked
+	}
 	gate := retainRefreshGate(database)
 	if force {
 		select {
@@ -248,90 +412,70 @@ func runCurrent(
 		releaseRefreshGateReference(database, gate)
 	}()
 
-	previousAttempt, err := database.GetPricingMeta(refreshAttemptMetaKey)
-	if err != nil {
-		return fmt.Errorf("reading pricing refresh meta: %w", err)
-	}
-	fetchCurrent := func() (pricing.Catalog, error) {
-		return fetch(ctx)
-	}
 	if force {
-		if err = SeedFallback(database); err == nil {
-			_, err = refreshAt(database, fetchCurrent, now)
-		}
-	} else {
-		_, err = Ensure(database, false, fetchCurrent, now)
-	}
-	if err == nil || ctx.Err() == nil {
+		_, err := refreshAtWithWriteLock(
+			ctx, database, fetch, now, func(ctx context.Context) error { return SeedFallbackContext(ctx, database) }, withWriteLock,
+		)
 		return err
 	}
-	if restoreErr := database.SetPricingMeta(
-		refreshAttemptMetaKey, previousAttempt,
-	); restoreErr != nil {
-		return fmt.Errorf(
-			"restoring pricing refresh attempt after cancellation: %w: %w",
-			restoreErr, err,
-		)
-	}
+	_, err := ensure(ctx, database, false, fetch, now)
 	return err
 }
 
-// storeCatalog reconciles a fetched catalog with the stored table (see
-// pricing.Catalog.Reconcile) and writes rows, retirements, and the
-// OpenRouter ownership sentinel in one transaction, so a crash or a
-// concurrent push never sees rows without the metadata that retires them.
-//
-// The sentinel and stored patterns are read before that transaction, and
-// the in-process refresh gate does not cover a second process on the
-// same archive (server loop beside a CLI refresh), so racing refreshes
-// can commit a plan built from a one-snapshot-stale read. The next
-// refresh recomputes ownership from the stored table and converges:
-// retiring an already-deleted row is a no-op and a re-listed pattern is
-// re-adopted.
-func storeCatalog(database *db.DB, catalog pricing.Catalog) error {
-	if catalog.GenAI != nil {
-		if err := database.UpsertGenAIPricing(
-			context.Background(), db.GenAIPricingDocument{
-				Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
-				Source: db.GenAIPricingSourceFetched,
-				Data:   catalog.GenAI.RawJSON(),
-			},
-		); err != nil {
-			return err
-		}
+// storeCatalog writes a fetched catalog, using the store's transaction when available.
+func storeCatalog(ctx context.Context, database Store, catalog pricing.Catalog) error {
+	if err := storeCatalogGenAI(ctx, database, catalog); err != nil {
+		return err
 	}
 	if len(catalog.LiteLLM) == 0 && len(catalog.OpenRouter) == 0 {
 		return nil
 	}
-	value, err := database.GetPricingMeta(pricing.OpenRouterModelsMetaKey)
+	if atomic, ok := database.(interface {
+		ReconcilePricingCatalog(context.Context, pricing.Catalog) error
+	}); ok {
+		return atomic.ReconcilePricingCatalog(ctx, catalog)
+	}
+	// Local archive processes retain their existing snapshot-before-write behavior.
+	value, err := database.GetPricingMetaContext(ctx, pricing.OpenRouterModelsMetaKey)
 	if err != nil {
 		return err
 	}
-	previous, err := pricing.DecodeOpenRouterModels(value)
-	if err != nil {
-		return err
-	}
-	existing, err := database.ListModelPricing(context.Background())
+	existing, err := database.ListModelPricing(ctx)
 	if err != nil {
 		return fmt.Errorf("listing stored pricing: %w", err)
 	}
-	stored := make([]string, 0, len(existing))
-	for _, row := range existing {
-		if !strings.HasPrefix(row.ModelPattern, "_") {
-			stored = append(stored, row.ModelPattern)
-		}
+	prices, retired, meta, err := PlanCatalog(catalog, existing, value)
+	if err != nil {
+		return err
 	}
-	prices, owned, retired := catalog.Reconcile(stored, previous)
-	return database.ReconcileModelPricing(
-		dbModelPricing(prices), retired,
-		db.PricingMeta{
-			Key:   pricing.OpenRouterModelsMetaKey,
-			Value: pricing.EncodeOpenRouterModels(owned),
-		},
-	)
+	return database.ReconcileModelPricingContext(ctx, prices, retired, meta)
 }
 
-func seedEmbeddedGenAI(ctx context.Context, database *db.DB) error {
+func storeCatalogGenAI(ctx context.Context, database Store, catalog pricing.Catalog) error {
+	if catalog.GenAI == nil {
+		return nil
+	}
+	return database.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
+		Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
+		Source: db.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
+	})
+}
+
+// PlanCatalog reconciles a fetched catalog against stored prices and ownership.
+func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, db.PricingMeta, error) {
+	previous, err := pricing.DecodeOpenRouterModels(value)
+	if err != nil {
+		return nil, nil, db.PricingMeta{}, err
+	}
+	stored := make([]string, len(existing))
+	for i, row := range existing {
+		stored[i] = row.ModelPattern
+	}
+	prices, owned, retired := catalog.Reconcile(stored, previous)
+	return dbModelPricing(prices), retired, db.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
+}
+
+func seedEmbeddedGenAI(ctx context.Context, database Store) error {
 	embedded := pricing.EmbeddedGenAIDocument()
 	return database.InsertMissingGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: embedded.Version, SourceRef: embedded.SourceRef,
@@ -339,17 +483,13 @@ func seedEmbeddedGenAI(ctx context.Context, database *db.DB) error {
 	})
 }
 
-// storeFallback writes the embedded catalog over the stored table. Like
+// storeFallbackContext writes the embedded catalog over the stored table. Like
 // any non-OpenRouter source it outranks OpenRouter, so OpenRouter-owned
 // rows it covers under another spelling are retired and rows it lists
 // exactly pass to its ownership, in the same transaction, so a reseed
 // never leaves an OpenRouter row beside or under an embedded one while
-// the sentinel still claims it. Databases that never stored the sentinel
-// keep none.
-func storeFallback(database *db.DB) error {
-	return storeFallbackContext(context.Background(), database)
-}
-
+// the ownership list still claims it. Databases that never stored the
+// list keep none.
 func storeFallbackContext(ctx context.Context, database *db.DB) error {
 	value, err := database.GetPricingMetaContext(
 		ctx, pricing.OpenRouterModelsMetaKey,

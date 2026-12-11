@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -19,27 +20,30 @@ import (
 
 var projectsHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
-func runProjects(ctx context.Context, jsonOutput bool) {
+func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, err
+	}
+	ctx := cmd.Context()
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if server != "" {
+		return fetchHTTPProjects(ctx, transport{URL: server}, token, false, false)
+	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		log.Fatalf("loading config: %v", err)
+		return nil, fmt.Errorf("loading config: %w", err)
 	}
-
-	tr, err := ensureTransport(&appCfg, transportIntentRead, 0)
+	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentRead, 0)
 	if err != nil {
-		fatal("resolving transport: %v", err)
+		return nil, err
 	}
 	if tr.Mode != transportHTTP {
-		fatal("resolving transport: expected daemon transport")
+		return nil, errors.New("resolving transport: expected daemon transport")
 	}
-	projects, err := fetchHTTPProjects(
-		ctx, tr, appCfg.AuthToken, false, false,
-	)
-	if err != nil {
-		fatal("listing projects: %v", err)
-	}
-
-	writeProjects(projects, jsonOutput)
+	return fetchHTTPProjects(ctx, tr, appCfg.AuthToken, false, false)
 }
 
 func fetchHTTPProjects(

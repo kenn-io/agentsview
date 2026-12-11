@@ -14,28 +14,42 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-type deadlineOnSecondErrContext struct {
+// deadlineAfterChecksContext reports DeadlineExceeded from its Nth Err call,
+// so a test can place the deadline at an exact point in the lookup loop.
+type deadlineAfterChecksContext struct {
 	context.Context
-	checks int
+	deadlineAt int
+	checks     int
 }
 
-func (c *deadlineOnSecondErrContext) Err() error {
+func (c *deadlineAfterChecksContext) Err() error {
 	c.checks++
-	if c.checks >= 2 {
+	if c.checks >= c.deadlineAt {
 		return context.DeadlineExceeded
 	}
 	return nil
 }
 
 func TestAwaitQuiescentSourcesClassifiesDeadlineDuringLookup(t *testing.T) {
+	// Each pass of the lookup loop checks Err at the top of the loop and
+	// again inside locateRoot. A deadline on check 2 interrupts the first
+	// lookup; a deadline on check 3 follows one completed lookup.
 	tests := []struct {
 		name           string
 		sourceObserved bool
+		deadlineAt     int
 		wantReason     ReasonCode
 	}{
-		{name: "no source", wantReason: ReasonNoSession},
 		{
-			name: "source observed", sourceObserved: true,
+			name: "deadline before any lookup completes", deadlineAt: 2,
+			wantReason: ReasonFinalizationTimeout,
+		},
+		{
+			name: "no source after a completed lookup", deadlineAt: 3,
+			wantReason: ReasonNoSession,
+		},
+		{
+			name: "source observed", sourceObserved: true, deadlineAt: 2,
 			wantReason: ReasonFinalizationTimeout,
 		},
 	}
@@ -49,7 +63,9 @@ func TestAwaitQuiescentSourcesClassifiesDeadlineDuringLookup(t *testing.T) {
 				SourceObserved:    test.sourceObserved,
 				Limits:            testLimits(),
 			}}
-			ctx := &deadlineOnSecondErrContext{Context: t.Context()}
+			ctx := &deadlineAfterChecksContext{
+				Context: t.Context(), deadlineAt: test.deadlineAt,
+			}
 
 			_, err := awaitQuiescentSources(
 				ctx, state, time.Now().Add(time.Minute))
@@ -61,6 +77,27 @@ func TestAwaitQuiescentSourcesClassifiesDeadlineDuringLookup(t *testing.T) {
 			)
 		})
 	}
+}
+
+func TestFinalizeClassifiesDeadlineBeforeSourceLookup(t *testing.T) {
+	completedAt := time.Now()
+	state := &captureState{dir: t.TempDir(), manifest: manifest{
+		OccurrenceID:      "early-deadline",
+		Provider:          string(ProviderClaude),
+		ProviderRoot:      t.TempDir(),
+		ProviderWorkDir:   t.TempDir(),
+		ProviderSessionID: "11111111-1111-4111-8111-111111111111",
+		Execution:         ExecutionOutcome{CompletedAt: &completedAt},
+		Limits:            testLimits(),
+	}}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	result, err := finalize(ctx, state, nil, "test")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, ReportingFailed, result.Reporting.Outcome)
+	assert.Equal(t, ReasonFinalizationTimeout, result.Reporting.Reason)
 }
 
 func TestOversizedResultWritesBoundedFailureAndKeepsPriorFailure(t *testing.T) {
@@ -256,7 +293,9 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
 	require.NoError(t, err)
 	require.True(t, rows.Next())
-	restoreTimeout := db.SetCloseDrainTimeoutForTest(2 * time.Second)
+	// An unbounded close would wait out this drain bound while the open rows
+	// hold their connection, far past the hang guard below.
+	restoreTimeout := db.SetCloseDrainTimeoutForTest(time.Hour)
 	t.Cleanup(restoreTimeout)
 	t.Cleanup(func() {
 		require.NoError(t, rows.Close())
@@ -268,25 +307,33 @@ func TestFinishIngestedResultBoundsArchiveCloseByFinalizationDeadline(
 		Provider:          string(ProviderClaude),
 		ProviderSessionID: "11111111-1111-4111-8111-111111111111",
 	}}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond) //nolint:kennlint // the deadline is the expected result; the open rows hold the archive close until the finalization deadline
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond) //nolint:kennlint // deadlinetest: the deadline is the expected result; the open rows hold the archive close until the finalization deadline
 	defer cancel()
-	started := time.Now()
-	result, err := finishIngestedResult(
-		ctx,
-		state,
-		&ingestedCapture{
-			Database: database,
-			Root: &db.Session{
-				ID: "11111111-1111-4111-8111-111111111111",
+	var result Result
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result, err = finishIngestedResult(
+			ctx,
+			state,
+			&ingestedCapture{
+				Database: database,
+				Root: &db.Session{
+					ID: "11111111-1111-4111-8111-111111111111",
+				},
+				Usage: &db.SessionUsage{},
 			},
-			Usage: &db.SessionUsage{},
-		},
-		"test",
-	)
+			"test",
+		)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		require.FailNow(t, "archive close ignored the finalization deadline")
+	}
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), 500*time.Millisecond)
 	assert.Equal(t, ReportingFailed, result.Reporting.Outcome)
 	assert.Equal(t, ReasonFinalizationTimeout, result.Reporting.Reason)
 }

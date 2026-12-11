@@ -1,3 +1,5 @@
+@layer kit.tokens, kit.app, kit.host;
+
 /* Reset */
 *,
 *::before,
@@ -14,6 +16,7 @@
 .kit-filter-dropdown__panel,
 .kit-date-range-picker__panel,
 .kit-mention__menu,
+.kit-menu__content,
 .context-menu,
 .tooltip {
   zoom: var(--agentsview-zoom-compensation, 1);
@@ -30,127 +33,297 @@
  * shadows, radii, fonts, type scale, spacing ladder, chrome heights, and the
  * high-contrast overrides) come from @kenn-io/kit-ui/theme.css, imported in
  * main.ts before this file. Only agentsview-specific tokens and deliberate
- * overrides live here.
+ * overrides live here. Base-token retuning lives in @layer kit.app so a host
+ * page's @layer kit.host theme can override it cleanly while unlayered rules
+ * (named themes, high contrast, user appearance settings) still win.
  */
 
-/* Light theme (default) — app-specific tokens */
-:root {
-  /* Deliberate override: kit-ui's --accent-teal is cyan-leaning,
-     which would collide with --accent-cyan below. agentsview uses teal and
-     cyan as distinct agent-identity hues, so keep the greener teal. */
-  --accent-teal: #0d9488; /* kit-ui-check-ignore: app token definition */
-  /* Extra identity accents beyond kit-ui's core set */
-  --accent-rose: #e11d48; /* kit-ui-check-ignore: app token definition */
-  --accent-coral: #f34e3f; /* kit-ui-check-ignore: app token definition */
-  --accent-black: #2d2d2d; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo: #6366f1; /* kit-ui-check-ignore: app token definition */
-  --accent-orange: #e09040; /* kit-ui-check-ignore: app token definition */
-  --accent-sky: #0284c7; /* kit-ui-check-ignore: app token definition */
-  --accent-pink: #ec4899; /* kit-ui-check-ignore: app token definition */
-  --accent-lime: #65a30d; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan: #0891b2; /* kit-ui-check-ignore: app token definition */
-  --accent-violet: #7c3aed; /* kit-ui-check-ignore: app token definition */
-  /* ALL --accent-*-foreground pairs are agentsview-owned, including the
-     ones for kit-ui's core accents (blue/purple/amber/green/red/teal):
-     kit-ui defines no foreground tokens, and these inks are tuned for the
-     agent-identity badge fills. Anyone changing a kit-ui core accent must
-     re-check the matching foreground here for contrast. */
-  --accent-blue-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  --accent-rose-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  --accent-purple-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  --accent-amber-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-green-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-coral-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-black-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  --accent-teal-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-red-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo-foreground: #000000; /* kit-ui-check-ignore: app token definition */
-  --accent-orange-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-sky-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-pink-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-lime-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-violet-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
-  /* Tool-category color map (see internal/parser/taxonomy.go for normalized values) */
-  --cat-read: #4a7ba8; /* Read, Grep, Glob */ /* kit-ui-check-ignore: app token definition */
-  --cat-edit: #5a8b3a; /* Edit, Write */ /* kit-ui-check-ignore: app token definition */
-  --cat-bash: #d4a35a; /* Bash */ /* kit-ui-check-ignore: app token definition */
-  --cat-task: #c45a5a; /* Task / sub-agents */ /* kit-ui-check-ignore: app token definition */
-  --cat-tool: #7a5fa8; /* Tool: Skills, MCP, misc */ /* kit-ui-check-ignore: app token definition */
-  --cat-other: #888888; /* Other */ /* kit-ui-check-ignore: app token definition */
-  --cat-mixed: #4a4a4a; /* Mixed: parallel-group rail, no-dominant */ /* kit-ui-check-ignore: app token definition */
-  /* Categorical chart series (skill trend and similar stacked charts).
-     Fixed slot order, validated as a set for CVD separation and contrast
-     against the light surface. "other" is the deliberate de-emphasis gray
-     for the folded tail, not a series hue. */
-  --chart-series-1: #2a78d6; /* kit-ui-check-ignore: app token definition */
-  --chart-series-2: #1baf7a; /* kit-ui-check-ignore: app token definition */
-  --chart-series-3: #eda100; /* kit-ui-check-ignore: app token definition */
-  --chart-series-4: #008300; /* kit-ui-check-ignore: app token definition */
-  --chart-series-5: #4a3aa7; /* kit-ui-check-ignore: app token definition */
-  --chart-series-6: #e34948; /* kit-ui-check-ignore: app token definition */
-  --chart-series-other: #898781; /* kit-ui-check-ignore: app token definition */
-  /* Duration UX state colors */
-  --slow-fg: #f29070; /* kit-ui-check-ignore: app token definition */
-  --slow-bg: rgba(242, 144, 112, 0.12); /* kit-ui-check-ignore: app token definition */
-  --slow-ring: rgba(242, 144, 112, 0.2); /* kit-ui-check-ignore: app token definition */
-  --running-fg: #6ad0a8; /* kit-ui-check-ignore: app token definition */
-  --running-bg: rgba(106, 208, 168, 0.12); /* kit-ui-check-ignore: app token definition */
-  --running-ring: rgba(106, 208, 168, 0.22); /* kit-ui-check-ignore: app token definition */
-  --user-bg: #eef2ff; /* kit-ui-check-ignore: app token definition */
-  --assistant-bg: #faf9ff; /* kit-ui-check-ignore: app token definition */
-  --thinking-bg: #f5f3ff; /* kit-ui-check-ignore: app token definition */
-  --tool-bg: #fffbf0; /* kit-ui-check-ignore: app token definition */
-  --code-bg: #1e1e2e; /* kit-ui-check-ignore: app token definition */
-  --code-text: #cdd6f4; /* kit-ui-check-ignore: app token definition */
-  --viewport-indicator: rgba(0, 0, 0, 0.08); /* kit-ui-check-ignore: app token definition */
+@layer kit.app {
+  /* Light theme (default) — mode-dependent app tokens and base-token retuning */
+  :root:not(.dark) {
+    /* Deliberate override: kit-ui's --accent-teal is cyan-leaning,
+       which would collide with --accent-cyan below. agentsview uses teal and
+       cyan as distinct agent-identity hues, so keep the greener teal. */
+    --accent-teal: #0d9488; /* kit-ui-check-ignore: app token definition */
+    /* Usage charts calm their series colors, which leaves teal and green
+       hard to tell apart in light theme; Usage paints teal a step lighter
+       and bluer (oklch 0.68 0.11 200). */
+    --usage-series-teal: #20acb3; /* kit-ui-check-ignore: app token definition */
+    /* Light amber (#d97706) is within a few degrees of hue of orange, and the
+       treemap deepens both to the same brown; Usage paints amber as a darker
+       mustard gold (oklch 0.64 0.13 96), apart from orange in hue and
+       lightness, so neighbouring tiles and areas stay distinct. */
+    --usage-series-amber: #a48b08; /* kit-ui-check-ignore: app token definition */
+    /* Extra identity accents beyond kit-ui's core set */
+    --accent-rose: #e11d48; /* kit-ui-check-ignore: app token definition */
+    --accent-coral: #f34e3f; /* kit-ui-check-ignore: app token definition */
+    --accent-black: #2d2d2d; /* kit-ui-check-ignore: app token definition */
+    --accent-indigo: #6366f1; /* kit-ui-check-ignore: app token definition */
+    --accent-orange: #e09040; /* kit-ui-check-ignore: app token definition */
+    --accent-sky: #0284c7; /* kit-ui-check-ignore: app token definition */
+    --accent-pink: #ec4899; /* kit-ui-check-ignore: app token definition */
+    --accent-lime: #65a30d; /* kit-ui-check-ignore: app token definition */
+    --accent-cyan: #0891b2; /* kit-ui-check-ignore: app token definition */
+    --accent-violet: #7c3aed; /* kit-ui-check-ignore: app token definition */
+    /* ALL --accent-*-foreground pairs are agentsview-owned, including the
+       ones for kit-ui's core accents (blue/purple/amber/green/red/teal):
+       kit-ui defines no foreground tokens, and these inks are tuned for the
+       agent-identity badge fills. Anyone changing a kit-ui core accent must
+       re-check the matching foreground here for contrast. */
+    --accent-blue-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    --accent-rose-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    --accent-purple-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    --accent-amber-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-green-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-coral-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-black-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    --accent-teal-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-red-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    --accent-indigo-foreground: #000000; /* kit-ui-check-ignore: app token definition */
+    --accent-orange-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-sky-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-pink-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-lime-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-violet-foreground: #ffffff; /* kit-ui-check-ignore: app token definition */
+    /* Agent-name inks: the shade an agent's name is written in (agentInk()
+       in utils/agents.ts). Names mix 82% ink into the text color and sit on
+       surfaces down to the selected sidebar row, a blue tint over the hover
+       fill. Several light accents fall to about 2.7:1 there, so each of those
+       keeps its OKLCH hue and chroma and lowers its lightness until the name
+       reaches 4.6:1 on that row. Accents that already clear it are their own
+       ink (see mode-independent :root below). Dark theme names use the accents
+       unchanged (see :root.dark). */
+    --accent-rose-ink: #d51b44; /* kit-ui-check-ignore: app token definition */
+    --accent-amber-ink: #a65a00; /* kit-ui-check-ignore: app token definition */
+    --accent-green-ink: #027c56; /* kit-ui-check-ignore: app token definition */
+    --accent-teal-ink: #027a70; /* kit-ui-check-ignore: app token definition */
+    --accent-coral-ink: #ce3227; /* kit-ui-check-ignore: app token definition */
+    --accent-indigo-ink: #595cde; /* kit-ui-check-ignore: app token definition */
+    --accent-orange-ink: #a25c03; /* kit-ui-check-ignore: app token definition */
+    --accent-sky-ink: #0273ae; /* kit-ui-check-ignore: app token definition */
+    --accent-pink-ink: #c72c7d; /* kit-ui-check-ignore: app token definition */
+    --accent-lime-ink: #497903; /* kit-ui-check-ignore: app token definition */
+    --accent-cyan-ink: #017692; /* kit-ui-check-ignore: app token definition */
+    /* Categorical chart series (skill trend and similar stacked charts).
+       Fixed slot order, validated as a set for CVD separation and contrast
+       against the light surface. */
+    --chart-series-1: #2a78d6; /* kit-ui-check-ignore: app token definition */
+    --chart-series-2: #1baf7a; /* kit-ui-check-ignore: app token definition */
+    --chart-series-3: #eda100; /* kit-ui-check-ignore: app token definition */
+    --chart-series-4: #008300; /* kit-ui-check-ignore: app token definition */
+    --chart-series-5: #4a3aa7; /* kit-ui-check-ignore: app token definition */
+    --chart-series-6: #e34948; /* kit-ui-check-ignore: app token definition */
+    /* The folded "Other" tail in Usage's stacked cost chart: a quiet light
+       grey that recedes behind the named series in both themes. */
+    --usage-series-other: color-mix(in srgb, var(--text-muted) 32%, var(--bg-surface));
+    /* Role surfaces stay near-neutral so transcript prose carries the
+       hierarchy: the user turn gets a calm blue wash, assistant turns sit on
+       the plain surface, and tool runs read as a quiet inset. Light needs a
+       little more blue than dark: at 5% the wash matched the grey page and the
+       prompt read weaker than the white assistant cards. */
+    --user-bg: color-mix(in srgb, var(--accent-blue) 9%, var(--bg-surface));
+    --thinking-bg: color-mix(in srgb, var(--accent-purple) 4%, var(--bg-surface));
+    /* Light tool runs are a neutral inset just under the page tone, so they
+       weigh less than prose; the amber stays on the rail, icon, and names. */
+    --tool-bg: color-mix(in srgb, var(--text-primary) 3.5%, var(--bg-surface));
+    --code-bg: #1e1e2e; /* kit-ui-check-ignore: app token definition */
+    --viewport-indicator: rgba(0, 0, 0, 0.08); /* kit-ui-check-ignore: app token definition */
+    /* How much a custom role color tints its message background. Mirrored
+       as ROLE_TINT in utils/messageColors.ts, which checks contrast. */
+    --message-role-tint: 8%;
+  }
+
+  /* Dark theme — mode-dependent app tokens and base-token retuning */
+  :root.dark {
+    --accent-teal: #2dd4bf; /* kit-ui-check-ignore: app token definition */
+    --usage-series-teal: var(--accent-teal); /* kit-ui-check-ignore: app token definition */
+    --usage-series-amber: var(--accent-amber); /* kit-ui-check-ignore: app token definition */
+    --accent-rose: #fb7185; /* kit-ui-check-ignore: app token definition */
+    --accent-coral: #ff6f61; /* kit-ui-check-ignore: app token definition */
+    --accent-black: #b0b0b0; /* kit-ui-check-ignore: app token definition */
+    --accent-indigo: #818cf8; /* kit-ui-check-ignore: app token definition */
+    --accent-orange: #f0a050; /* kit-ui-check-ignore: app token definition */
+    --accent-sky: #38bdf8; /* kit-ui-check-ignore: app token definition */
+    --accent-pink: #f472b6; /* kit-ui-check-ignore: app token definition */
+    --accent-lime: #a3e635; /* kit-ui-check-ignore: app token definition */
+    --accent-cyan: #22d3ee; /* kit-ui-check-ignore: app token definition */
+    --accent-violet: #a78bfa; /* kit-ui-check-ignore: app token definition */
+    --accent-blue-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-rose-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-purple-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-amber-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-green-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-coral-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-black-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-teal-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-red-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-indigo-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-orange-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-sky-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-pink-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-lime-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-violet-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
+    --accent-amber-ink: var(--accent-amber);
+    --accent-rose-ink: var(--accent-rose);
+    --accent-green-ink: var(--accent-green);
+    --accent-teal-ink: var(--accent-teal);
+    --accent-coral-ink: var(--accent-coral);
+    --accent-indigo-ink: var(--accent-indigo);
+    --accent-orange-ink: var(--accent-orange);
+    --accent-sky-ink: var(--accent-sky);
+    --accent-pink-ink: var(--accent-pink);
+    --accent-lime-ink: var(--accent-lime);
+    --accent-cyan-ink: var(--accent-cyan);
+    /* Same series hues stepped for the dark surface, not an automatic flip;
+       validated as a set against the dark surface. */
+    --chart-series-1: #3987e5; /* kit-ui-check-ignore: app token definition */
+    --chart-series-2: #199e70; /* kit-ui-check-ignore: app token definition */
+    --chart-series-3: #c98500; /* kit-ui-check-ignore: app token definition */
+    --chart-series-4: #008300; /* kit-ui-check-ignore: app token definition */
+    --chart-series-5: #9085e9; /* kit-ui-check-ignore: app token definition */
+    --chart-series-6: #e66767; /* kit-ui-check-ignore: app token definition */
+    --usage-series-other: color-mix(in srgb, var(--text-muted) 42%, var(--bg-surface));
+    --user-bg: color-mix(in srgb, var(--accent-blue) 8%, var(--bg-surface));
+    /* Mix role surfaces from --bg-surface (matching light mode) so cards stay
+       distinct above the canvas, while tool groups step slightly above
+       assistant prose and code blocks recess below cards. */
+    --thinking-bg: color-mix(in srgb, var(--accent-purple) 10%, var(--bg-surface));
+    --tool-bg: color-mix(in srgb, var(--text-primary) 3%, var(--bg-surface));
+    --code-bg: #08090c; /* kit-ui-check-ignore: app token definition */
+    --viewport-indicator: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: app token definition */
+    --message-role-tint: 14%;
+  }
+
+  /* Mode-independent app tokens */
+  :root {
+    --accent-blue-ink: var(--accent-blue);
+    --accent-purple-ink: var(--accent-purple);
+    --accent-red-ink: var(--accent-red);
+    --accent-black-ink: var(--accent-black);
+    --accent-violet-ink: var(--accent-violet);
+    /* Tool-category color map (see internal/parser/taxonomy.go for normalized values) */
+    --cat-read: #4a7ba8; /* Read, Grep, Glob */ /* kit-ui-check-ignore: app token definition */
+    --cat-edit: #5a8b3a; /* Edit, Write */ /* kit-ui-check-ignore: app token definition */
+    --cat-bash: #d4a35a; /* Bash */ /* kit-ui-check-ignore: app token definition */
+    --cat-task: #c45a5a; /* Task / sub-agents */ /* kit-ui-check-ignore: app token definition */
+    --cat-tool: #7a5fa8; /* Tool: Skills, MCP, misc */ /* kit-ui-check-ignore: app token definition */
+    --cat-other: #888888; /* Other */ /* kit-ui-check-ignore: app token definition */
+    --cat-mixed: #4a4a4a; /* Mixed: parallel-group rail, no-dominant */ /* kit-ui-check-ignore: app token definition */
+    /* "other" is the deliberate de-emphasis gray for the folded tail, not a series hue. */
+    --chart-series-other: #898781; /* kit-ui-check-ignore: app token definition */
+    /* Duration UX state colors */
+    --slow-fg: #f29070; /* kit-ui-check-ignore: app token definition */
+    --slow-bg: rgba(242, 144, 112, 0.12); /* kit-ui-check-ignore: app token definition */
+    --slow-ring: rgba(242, 144, 112, 0.2); /* kit-ui-check-ignore: app token definition */
+    --running-fg: #6ad0a8; /* kit-ui-check-ignore: app token definition */
+    --running-bg: rgba(106, 208, 168, 0.12); /* kit-ui-check-ignore: app token definition */
+    --running-ring: rgba(106, 208, 168, 0.22); /* kit-ui-check-ignore: app token definition */
+    --assistant-bg: var(--bg-surface);
+    --code-text: #cdd6f4; /* kit-ui-check-ignore: app token definition */
+    /* The transcript reading column. Cards, prose, tool rows, the find bar,
+       and the session panels share both of its edges. Prose fills the card,
+       so this width also sets the line length (about 110 characters). */
+    --reading-column: 880px;
+    /* Analytics filter chips ("Project: All"), both the multi-select
+       FilterDropdown and single-choice Typeahead (shared/FilterChip). */
+    --filter-chip-height: 26px;
+    /* Message role colors. Each role has an accent (bar, icon fill), an
+       accent foreground (icon letter), and an ink (label text). Defaults follow
+       the theme accents in every mode. Settings > Appearance can override a
+       role; stores/messageColors.svelte.ts then writes the role's tokens and its
+       background token (--user-bg and so on) on the root element. */
+    --role-user-accent: var(--accent-blue);
+    --role-user-accent-foreground: var(--accent-blue-foreground);
+    /* Labels mix the role color toward the text color, the same recipe
+       custom role colors use, so the role reads without shouting. */
+    --role-user-ink: color-mix(in srgb, var(--role-user-accent) 72%, var(--text-primary));
+    --role-assistant-accent: var(--accent-purple);
+    --role-assistant-accent-foreground: var(--accent-purple-foreground);
+    --role-assistant-ink: color-mix(in srgb, var(--role-assistant-accent) 72%, var(--text-primary));
+    --role-thinking-accent: var(--accent-purple);
+    --role-thinking-ink: color-mix(in srgb, var(--role-thinking-accent) 72%, var(--text-primary));
+    --role-tool-accent: var(--accent-amber);
+    /* Tool names stay mostly neutral; the rail carries the tool color. */
+    --role-tool-ink: color-mix(in srgb, var(--role-tool-accent) 45%, var(--text-secondary));
+    --role-code-accent: var(--code-bg);
+    --role-code-frame-width: 0px;
+    /* Bar line styles and widths. Pattern mode gives every role its own line
+       so the roles differ by shape as well as color. */
+    --role-user-bar-style: solid;
+    --role-user-bar-width: 2px;
+    --role-assistant-bar-style: solid;
+    --role-assistant-bar-width: 2px;
+    --role-thinking-bar-style: solid;
+    --role-thinking-bar-width: 2px;
+    --role-tool-bar-style: solid;
+    --role-tool-bar-width: 2px;
+    /* Parallel tool calls share one rail. It stays neutral until the reader
+       picks a tool color or turns on patterns. */
+    --role-tool-group-rail: var(--cat-mixed);
+    --role-code-frame-style: solid;
+  }
 }
 
-/* Dark theme — app-specific tokens */
-:root.dark {
+/* kit-ui's named themes (themes.css, active under data-kit-theme) set their
+   own --accent-teal unlayered. Repeat the app's teal unlayered after
+   themes.css so teal stays apart from --accent-cyan under every theme. */
+:root[data-kit-theme]:not(.dark) {
+  --accent-teal: #0d9488; /* kit-ui-check-ignore: app token definition */
+}
+
+:root.dark[data-kit-theme] {
   --accent-teal: #2dd4bf; /* kit-ui-check-ignore: app token definition */
-  --accent-rose: #fb7185; /* kit-ui-check-ignore: app token definition */
-  --accent-coral: #f34e3f; /* kit-ui-check-ignore: app token definition */
-  --accent-black: #b0b0b0; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo: #818cf8; /* kit-ui-check-ignore: app token definition */
-  --accent-orange: #f0a050; /* kit-ui-check-ignore: app token definition */
-  --accent-sky: #38bdf8; /* kit-ui-check-ignore: app token definition */
-  --accent-pink: #f472b6; /* kit-ui-check-ignore: app token definition */
-  --accent-lime: #a3e635; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan: #22d3ee; /* kit-ui-check-ignore: app token definition */
-  --accent-violet: #a78bfa; /* kit-ui-check-ignore: app token definition */
-  --accent-blue-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-rose-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-purple-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-amber-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-green-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-coral-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-black-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-teal-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-red-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-orange-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-sky-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-pink-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-lime-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  --accent-violet-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
-  /* Same series hues stepped for the dark surface, not an automatic flip;
-     validated as a set against the dark surface. */
-  --chart-series-1: #3987e5; /* kit-ui-check-ignore: app token definition */
-  --chart-series-2: #199e70; /* kit-ui-check-ignore: app token definition */
-  --chart-series-3: #c98500; /* kit-ui-check-ignore: app token definition */
-  --chart-series-4: #008300; /* kit-ui-check-ignore: app token definition */
-  --chart-series-5: #9085e9; /* kit-ui-check-ignore: app token definition */
-  --chart-series-6: #e66767; /* kit-ui-check-ignore: app token definition */
-  --chart-series-other: #898781; /* kit-ui-check-ignore: app token definition */
-  --user-bg: #111827; /* kit-ui-check-ignore: app token definition */
-  --assistant-bg: #141220; /* kit-ui-check-ignore: app token definition */
-  --thinking-bg: #1a1530; /* kit-ui-check-ignore: app token definition */
-  --tool-bg: #1a1508; /* kit-ui-check-ignore: app token definition */
-  --code-bg: #0d0d14; /* kit-ui-check-ignore: app token definition */
-  --code-text: #cdd6f4; /* kit-ui-check-ignore: app token definition */
-  --viewport-indicator: rgba(255, 255, 255, 0.08); /* kit-ui-check-ignore: app token definition */
+}
+
+/* The workspace themes swap in OS system faces. Keep the bundled Inter and
+   JetBrains Mono (fonts.css), which body's font-feature-settings target. */
+:root:is(
+  [data-kit-theme="quiet"],
+  [data-kit-theme="slate"],
+  [data-kit-theme="manila"],
+  [data-kit-theme="evergreen"]
+) {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* High contrast: the folded "Other" tail stays quieter than the named
+   series but still reads as a 3:1 mark against the surface. */
+:root.high-contrast {
+  --usage-series-other: var(--text-muted);
+}
+
+/* Settings > Appearance > Reading width widens the shared column. Full uses
+   100%, which each consumer resolves against its own box, so the column
+   fills the pane up to that consumer's normal gutters. */
+:root[data-reading-width="wider"] {
+  --reading-column: 1120px;
+}
+
+:root[data-reading-width="full"] {
+  --reading-column: 100%;
+}
+
+:root[data-message-role-patterns] {
+  --role-user-bar-width: 4px;
+  --role-assistant-bar-style: double;
+  --role-assistant-bar-width: 6px;
+  --role-thinking-bar-style: dotted;
+  --role-thinking-bar-width: 3px;
+  --role-tool-bar-style: dashed;
+  --role-tool-bar-width: 3px;
+  --role-tool-group-rail: var(--role-tool-accent);
+  --role-code-frame-style: dashed;
+}
+
+/* kit-ui paints an unclean StatusDot in --accent-orange. The app's light
+   orange is an agent identity hue, too pale for a 3:1 status mark on white
+   (about 2.6:1), so in light theme the dot steps toward primary ink,
+   keeping the hue. */
+:root:not(.dark) .kit-status-dot.kit-status-dot--unclean {
+  background: color-mix(in srgb, var(--accent-orange) 72%, var(--text-primary));
 }
 
 html,
@@ -177,27 +350,9 @@ body {
   flex-direction: column;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--border-default);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
-/* Selection */
-::selection {
+/* Selection. Named themes tint the selection with a translucent accent and
+   keep the text color, which white foreground ink would wash out. */
+:root:not([data-kit-theme]) ::selection {
   background: var(--accent-blue);
   color: var(--accent-blue-foreground);
 }

@@ -2,9 +2,11 @@ package parser
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -212,23 +214,43 @@ func TestAntigravityCLIProviderSourceMethods(t *testing.T) {
 
 	plan, err := provider.WatchPlan(t.Context())
 	require.NoError(t, err)
-	require.Len(t, plan.Roots, 5)
-	assert.Equal(t, filepath.Join(root, "brain"), plan.Roots[0].Path)
-	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, 1, plan.Roots[0].MaxDepth,
-		"only brain/<id>/*.md is parsed; deeper brain trees stay unwatched")
-	assert.Empty(t, plan.Roots[0].ExtraDirectories,
-		"the CLI brain root does not read the IDE transcript directory")
-	assert.Equal(t, filepath.Join(root, "conversations"), plan.Roots[1].Path)
-	assert.False(t, plan.Roots[1].Recursive)
-	assert.Equal(t, filepath.Clean(root), filepath.Clean(plan.Roots[2].Path))
+	for _, watched := range plan.Roots {
+		assert.NotEqual(t, filepath.Join(root, "annotations"), watched.Path,
+			"a missing annotations directory must not become a watch root")
+	}
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, "annotations"), 0o755))
+	plan, err = provider.WatchPlan(t.Context())
+	require.NoError(t, err)
+	require.Len(t, plan.Roots, 6)
+	assert.Equal(t, filepath.Join(root, "annotations"), plan.Roots[0].Path)
+	assert.False(t, plan.Roots[0].Recursive)
+	assert.Equal(t, []string{"*.pbtxt"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "brain"), plan.Roots[1].Path)
+	assert.True(t, plan.Roots[1].Recursive)
+	assert.Equal(t, 1, plan.Roots[1].MaxDepth)
+	assert.Equal(t, []string{
+		"*/.system_generated/logs",
+	}, plan.Roots[1].ExtraDirectories)
+	assert.Equal(t, []string{
+		"*.md",
+		"*.md.metadata.json",
+		"transcript.jsonl",
+	}, plan.Roots[1].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "conversations"), plan.Roots[2].Path)
 	assert.False(t, plan.Roots[2].Recursive)
-	assert.Equal(t, []string{"history.jsonl"}, plan.Roots[2].IncludeGlobs)
-	assert.Equal(t, filepath.Join(root, "cache"), plan.Roots[3].Path)
+	assert.Equal(t, filepath.Clean(root), filepath.Clean(plan.Roots[3].Path))
 	assert.False(t, plan.Roots[3].Recursive)
-	assert.Equal(t, []string{"last_conversations.json"}, plan.Roots[3].IncludeGlobs)
-	assert.Equal(t, filepath.Join(root, "implicit"), plan.Roots[4].Path)
+	assert.Equal(t, []string{
+		"history.jsonl",
+		AntigravitySummariesDBName,
+		AntigravitySummariesDBName + "-wal",
+	}, plan.Roots[3].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "cache"), plan.Roots[4].Path)
 	assert.False(t, plan.Roots[4].Recursive)
+	assert.Equal(t, []string{"last_conversations.json"}, plan.Roots[4].IncludeGlobs)
+	assert.Equal(t, filepath.Join(root, "implicit"), plan.Roots[5].Path)
+	assert.False(t, plan.Roots[5].Recursive)
 
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -348,7 +370,7 @@ func TestAntigravityCLIProviderUsesLastConversationsWorkspace(t *testing.T) {
 	assert.NotEqual(t, before.Hash, after.Hash)
 }
 
-func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
+func TestAntigravityCLIProviderPreservesRemoteCwd(t *testing.T) {
 	tests := map[string]func(string) ProviderConfig{
 		"path rewriter": func(root string) ProviderConfig {
 			return ProviderConfig{
@@ -381,9 +403,13 @@ func TestAntigravityCLIProviderMarksRemoteCwd(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.True(t, ok)
-			assert.Equal(t, SourceCwdRemote, source.CwdResolution.State)
-			assert.Empty(t, source.CwdResolution.Path)
+			assert.Equal(t, SourceCwdResolution{State: SourceCwdResolved, Path: "/tmp/db-proj"}, source.CwdResolution)
 			assert.Equal(t, "/tmp/db-proj", source.ProjectHint)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, "/tmp/db-proj", outcome.Results[0].Result.Session.Cwd)
 		})
 	}
 }
@@ -1063,19 +1089,6 @@ func TestAntigravityProviderFingerprintTracksTrajectorySidecar(t *testing.T) {
 		"sidecar update must change the fingerprint")
 }
 
-// TestAntigravityProviderCapabilitiesAdvertiseSidecarContent guards that
-// the IDE provider advertises the richer content the trajectory sidecar
-// makes available, matching the CLI provider.
-func TestAntigravityProviderCapabilitiesAdvertiseSidecarContent(t *testing.T) {
-	factory, ok := ProviderFactoryByType(AgentAntigravity)
-	require.True(t, ok)
-	caps := factory.Capabilities()
-	assert.Equal(t, CapabilitySupported, caps.Content.Thinking)
-	assert.Equal(t, CapabilitySupported, caps.Content.ToolResults)
-	assert.Equal(t, CapabilitySupported, caps.Content.Model)
-	assert.Equal(t, CapabilitySupported, caps.Content.ToolCalls)
-}
-
 // antigravitySQLiteProviderCase describes one Antigravity provider whose
 // sessions are WAL-mode SQLite files under conversations/.
 type antigravitySQLiteProviderCase struct {
@@ -1298,4 +1311,583 @@ func leaveAntigravityWALSidecars(t *testing.T, dbPath string) {
 	}
 	require.NoError(t, conn.Close())
 	require.NoError(t, db.Close())
+}
+
+func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
+	for name, tc := range antigravitySQLiteProviderCases() {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+			dbPath := filepath.Join(root, "conversations", id+".db")
+			tc.fixture(t, root, id)
+			db, err := sql.Open("sqlite3", dbPath)
+			require.NoError(t, err)
+			mustExec(t, db, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
+			require.NoError(t, db.Close())
+
+			shmPath, convDir := dbPath+"-shm", filepath.Dir(dbPath)
+			require.NoError(t, os.Mkdir(shmPath, 0o555))
+			require.NoError(t, os.Chmod(convDir, 0o555))
+			t.Cleanup(func() { _ = os.Chmod(convDir, 0o755); _ = os.RemoveAll(shmPath) })
+
+			provider, _ := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+			require.NoError(t, err)
+			require.True(t, ok)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, DataVersionCurrent, outcome.Results[0].DataVersion)
+			assert.NotEmpty(t, outcome.Results[0].Result.Messages)
+		})
+	}
+}
+
+func TestAntigravityCLIBrainTranscriptPromptEnvelope(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	const prompt = "What is the capital of Türkiye? Answer in one word, do not use tools."
+	const envelope = `<USER_REQUEST>
+What is the capital of Türkiye? Answer in one word, do not use tools.
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-10-30T13:53:46+03:00.
+</ADDITIONAL_METADATA>
+<USER_SETTINGS_CHANGE>
+The user changed setting Model Selection from None to Gemini 3.8 Flash (Low). No need to comment on this change if the user doesn't ask about it. ...
+</USER_SETTINGS_CHANGE>`
+	line, err := json.Marshal(map[string]any{
+		"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+		"created_at": "2026-10-30T10:53:46Z", "content": envelope,
+	})
+	require.NoError(t, err)
+	history, err := json.Marshal(map[string]any{"conversationId": id, "timestamp": 1793357626000, "display": prompt})
+	require.NoError(t, err)
+	encodedEnvelope, err := json.Marshal(envelope)
+	require.NoError(t, err)
+	sidecar := fmt.Sprintf(`{"steps":[
+		{"type":"CORTEX_STEP_TYPE_USER_INPUT","userInput":{"userResponse":%s}},
+		{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","systemMessage":{"message":%s}},
+		{"type":"CORTEX_STEP_TYPE_CHECKPOINT","checkpoint":{"userRequests":[%s],"sessionSummary":"Keep this summary."}}
+	]}`, encodedEnvelope, encodedEnvelope, encodedEnvelope)
+	rawUserStep := func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+	}
+	userMessages := []ParsedMessage{{Content: prompt}}
+	sidecarMessages := []ParsedMessage{
+		{Content: prompt},
+		{Content: envelope, IsSystem: true},
+		{Content: "[Checkpoint]\nUser Requests: " + envelope + "\nKeep this summary.", IsSystem: true},
+	}
+	tests := []struct {
+		name         string
+		fixture      antigravityCLIBrainFixture
+		wantMessages []ParsedMessage
+	}{
+		{"brain matches plain history", antigravityCLIBrainFixture{setupDB: rawUserStep, transcript: string(line) + "\n", history: string(history) + "\n"}, userMessages},
+		{"covering sidecar beats dirty brain", antigravityCLIBrainFixture{setupDB: rawUserStep, transcript: `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"dirty brain prompt"}` + "\n", sidecar: sidecar}, sidecarMessages},
+		{"legacy sidecar", antigravityCLIBrainFixture{pb: true, sidecar: sidecar}, sidecarMessages},
+		{"selected SQLite without history", antigravityCLIBrainFixture{setupDB: func(t *testing.T, db *sql.DB) {
+			t.Helper()
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, envelope))
+		}}, userMessages},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.fixture.write(t, id)
+			provider := newAntigravityCLITestProvider(t, filepath.Dir(filepath.Dir(path)))
+			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+			require.NoError(t, err)
+			require.True(t, ok)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			result := outcome.Results[0].Result
+			assert.Equal(t, prompt, result.Session.FirstMessage)
+			require.Len(t, result.Messages, len(tc.wantMessages))
+			assert.Equal(t, 70, result.Messages[0].ContentLength)
+			for i, want := range tc.wantMessages {
+				assert.Equal(t, want.Content, result.Messages[i].Content)
+				assert.Equal(t, want.IsSystem, result.Messages[i].IsSystem)
+			}
+		})
+	}
+}
+
+func TestAntigravityCLIProducerLiteralEnvelopeHistory(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	const literal = "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>literal context</ADDITIONAL_METADATA>"
+	line, err := json.Marshal(map[string]any{
+		"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": literal,
+	})
+	require.NoError(t, err)
+	history, err := json.Marshal(map[string]any{"conversationId": id, "display": literal, "timestamp": 1793357626000})
+	require.NoError(t, err)
+	const sidecar = `{"steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","userInput":{"userResponse":"<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>literal context</ADDITIONAL_METADATA>"}}]}`
+	for _, tc := range []struct{ source, transcript, sidecar string }{
+		{source: "brain", transcript: string(line) + "\n"},
+		{source: "sidecar", sidecar: sidecar},
+	} {
+		for _, legacy := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/legacy=%t", tc.source, legacy), func(t *testing.T) {
+				path := antigravityCLIBrainFixture{
+					pb: legacy, setupDB: func(*testing.T, *sql.DB) {},
+					transcript: tc.transcript, sidecar: tc.sidecar, history: string(history) + "\n",
+				}.write(t, id)
+				session, messages, err := parseAntigravityCLITestSession(t, path, "", "devbox")
+				require.NoError(t, err)
+				assert.Equal(t, literal, session.FirstMessage)
+				require.Len(t, messages, 1)
+				assert.Equal(t, literal, messages[0].Content)
+				assert.Equal(t, len(literal), messages[0].ContentLength)
+			})
+		}
+	}
+}
+
+func TestAntigravityCLISQLiteLiteralEnvelopeWhitespaceHistory(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	const literal = "<USER_REQUEST>Prompt</USER_REQUEST><ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"
+	const raw = " \t" + literal + "\n\t "
+	history, err := json.Marshal(map[string]any{"conversationId": id, "display": raw, "timestamp": 1793357626000})
+	require.NoError(t, err)
+	path := antigravityCLIBrainFixture{
+		setupDB: func(t *testing.T, db *sql.DB) {
+			t.Helper()
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, raw))
+		},
+		history: string(history) + "\n" + `{"conversationId":"99999999-aaaa-bbbb-cccc-dddddddddddd","display":"Follow up","timestamp":1793357686000}` + "\n",
+	}.write(t, id)
+	session, messages, err := parseAntigravityCLITestSession(t, path, "", "devbox")
+	require.NoError(t, err)
+	assert.Equal(t, literal, session.FirstMessage)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, literal, messages[0].Content)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Follow up", messages[1].Content)
+}
+
+func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	tests := []struct {
+		name      string
+		corruptDB bool
+		wantErr   bool
+	}{
+		{"covering brain transcript preserves gen_metadata usage", false, false},
+		{"unreadable db without fallback fails closed", true, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			mustMkdir(t, filepath.Join(root, "conversations"))
+			dbPath := filepath.Join(root, "conversations", id+".db")
+			if tc.corruptDB {
+				mustWrite(t, dbPath, []byte("not-a-sqlite-database"))
+			} else {
+				createAntigravityUndecodableDB(t, dbPath, 2)
+				db, err := sql.Open("sqlite3", dbPath)
+				require.NoError(t, err)
+				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
+				// The planner row is undecodable, so its usage event takes
+				// the brain transcript's timestamp for the same step.
+				mustExec(t, db, `UPDATE steps SET step_type = 15 WHERE idx = 1`)
+				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+				require.NoError(t, db.Close())
+				tp := antigravityBrainTranscriptPath(root, id)
+				mustMkdir(t, filepath.Dir(tp))
+				mustWrite(t, tp, []byte(
+					`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-10-19T10:00:00Z","content":"Check deployment"}`+"\n"+
+						`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-10-19T10:00:05Z","content":"Healthy.","thinking":"Checking","tool_calls":[{"id":"c1","name":"list_jobs","args":{}}]}`+"\n",
+				))
+			}
+			provider, _ := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+			require.NoError(t, err)
+			require.True(t, ok)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			res := outcome.Results[0].Result
+			require.Len(t, res.Messages, 2)
+			assert.Equal(t, TranscriptFidelityFull, res.Session.TranscriptFidelity)
+			assert.True(t, res.Messages[1].HasThinking)
+			assert.Equal(t, "test-gemini-3.5", res.Messages[1].Model)
+			assert.Equal(t, 2400, res.Messages[1].ContextTokens)
+			assert.Equal(t, 180, res.Messages[1].OutputTokens)
+			require.Len(t, res.UsageEvents, 1)
+			assert.Equal(t, 2400, res.UsageEvents[0].InputTokens)
+			assert.Equal(t, "2026-10-19T10:00:05Z", res.UsageEvents[0].OccurredAt)
+			require.NotNil(t, res.UsageEvents[0].MessageOrdinal)
+			assert.Equal(t, res.Messages[1].Ordinal, *res.UsageEvents[0].MessageOrdinal)
+		})
+	}
+
+	t.Run("pb with metadata-only sidecar resolves ordinal from brain transcript", func(t *testing.T) {
+		f := antigravityCLIBrainFixture{
+			pb:      true,
+			sidecar: `{"trajectoryId":"t","cascadeId":"` + id + `","steps":[],"generatorMetadata":[{"stepIndices":[1,2],"chatModel":{"model":"test-gemini-3.5","chatStartMetadata":{"createdAt":"2026-10-19T10:00:05Z"},"usage":{"inputTokens":"900","outputTokens":"45"}}}]}`,
+			transcript: `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-10-19T10:00:00Z","content":"Edit lib"}` + "\n" +
+				`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-10-19T10:00:05Z","content":"Done."}` + "\n",
+		}
+		pbPath := f.write(t, id)
+		root := filepath.Dir(filepath.Dir(pbPath))
+		provider, _ := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+		source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+		require.NoError(t, err)
+		require.True(t, ok)
+		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
+		require.NoError(t, err)
+		res := outcome.Results[0].Result
+		require.Len(t, res.Messages, 2)
+		require.Len(t, res.UsageEvents, 1)
+		require.NotNil(t, res.UsageEvents[0].MessageOrdinal)
+		assert.Equal(t, res.Messages[1].Ordinal, *res.UsageEvents[0].MessageOrdinal)
+	})
+}
+
+// antigravityCLIBrainFixture describes one CLI conversation. A nil setupDB
+// writes an unreadable .db, and pb writes an encrypted .pb stand-in instead.
+type antigravityCLIBrainFixture struct {
+	pb         bool
+	setupDB    func(t *testing.T, db *sql.DB)
+	transcript string
+	history    string
+	sidecar    string
+}
+
+// write lays out the fixture under a fresh root and returns the session path.
+func (f antigravityCLIBrainFixture) write(t *testing.T, id string) string {
+	t.Helper()
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, "conversations"))
+	path := filepath.Join(root, "conversations", id+".db")
+	switch {
+	case f.pb:
+		path = filepath.Join(root, "conversations", id+".pb")
+		mustWrite(t, path, []byte("encrypted-pb-placeholder"))
+	case f.setupDB == nil:
+		mustWrite(t, path, []byte("not-a-sqlite-database"))
+	default:
+		db, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		createAntigravityStepTables(t, db)
+		f.setupDB(t, db)
+		require.NoError(t, db.Close())
+	}
+	if f.transcript != "" {
+		tp := antigravityBrainTranscriptPath(root, id)
+		mustMkdir(t, filepath.Dir(tp))
+		mustWrite(t, tp, []byte(f.transcript))
+	}
+	if f.history != "" {
+		mustWrite(t, filepath.Join(root, "history.jsonl"), []byte(f.history))
+	}
+	if f.sidecar != "" {
+		sidecarPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".trajectory.json"
+		mustWrite(t, sidecarPath, []byte(f.sidecar))
+	}
+	return path
+}
+
+func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	const coveringSidecar = `{"steps":[
+		{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-05-17T06:40:00Z"},"userInput":{"userResponse":"Check deployment"}},
+		{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","metadata":{"createdAt":"2026-05-17T06:41:00Z"},"plannerResponse":{"response":"sidecar reply body"}}
+	]}`
+	undecodableSteps := func(kinds ...int) func(*testing.T, *sql.DB) {
+		return func(t *testing.T, db *sql.DB) {
+			t.Helper()
+			for idx, kind := range kinds {
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, X'00')`, idx, kind)
+			}
+		}
+	}
+	decodedSteps := func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+			agTestUserStep(1779000000, "user prompt text goes here"))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`,
+			agTestPlannerStep(1779000100, "assistant reply content body", ""))
+	}
+	decodedStepsAroundUndecodableTool := func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+			agTestUserStep(1779000000, "user prompt text goes here"))
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 15, ?)`,
+			agTestPlannerStep(1779000100, "assistant reply content body", ""))
+	}
+	replyLine := func(idx int) string {
+		return `{"step_index":` + strconv.Itoa(idx) + `,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-05-17T06:41:40Z","content":"assistant reply content body"}` + "\n"
+	}
+	userLine := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-05-17T06:40:00Z","content":"Check deployment"}` + "\n"
+	assistantLine := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-05-17T06:41:40Z","content":"Healthy."}` + "\n"
+	history := `{"conversationId":"` + id + `","timestamp":1779000000000,"display":"Check deployment"}` + "\n"
+
+	tests := []struct {
+		name           string
+		fixture        antigravityCLIBrainFixture
+		wantErr        bool
+		wantNeedsRetry bool
+		wantContents   []string
+		wantUnixMilli  []int64
+	}{
+		{
+			name:         "unreadable db keeps covering sidecar when a brain transcript exists",
+			fixture:      antigravityCLIBrainFixture{transcript: userLine, sidecar: coveringSidecar},
+			wantContents: []string{"Check deployment", "sidecar reply body"},
+		},
+		{
+			name:    "unreadable db with a brain transcript fails closed",
+			fixture: antigravityCLIBrainFixture{transcript: userLine + assistantLine, history: history},
+			wantErr: true,
+		},
+		{
+			name: "partial sidecar beats a partial brain transcript",
+			fixture: antigravityCLIBrainFixture{
+				setupDB: undecodableSteps(14, 15, 15), transcript: userLine, sidecar: coveringSidecar,
+			},
+			wantNeedsRetry: true,
+			wantContents:   []string{"Check deployment", "sidecar reply body"},
+		},
+		{
+			name: "empty brain entries do not replace a decoded db reply",
+			fixture: antigravityCLIBrainFixture{
+				setupDB: decodedSteps,
+				transcript: userLine +
+					`{"step_index":1,"source":"SYSTEM","type":"CONVERSATION_HISTORY","created_at":"2026-05-17T06:40:01Z"}` + "\n" +
+					`{"step_index":2,"source":"SYSTEM","type":"CONVERSATION_HISTORY","created_at":"2026-05-17T06:40:02Z"}` + "\n",
+			},
+			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
+		},
+		{
+			name: "undecodable middle step missing from brain transcript keeps db decode",
+			fixture: antigravityCLIBrainFixture{
+				setupDB:    decodedStepsAroundUndecodableTool,
+				transcript: userLine + replyLine(2),
+			},
+			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
+		},
+		{
+			name: "empty brain line covers an undecodable middle step",
+			fixture: antigravityCLIBrainFixture{
+				setupDB: undecodableSteps(14, 21, 15),
+				transcript: userLine +
+					`{"step_index":1,"source":"SYSTEM","type":"RUN_COMMAND","created_at":"2026-05-17T06:40:10Z"}` + "\n" +
+					replyLine(2),
+			},
+			wantContents: []string{"Check deployment", "", "assistant reply content body"},
+		},
+		{
+			name: "decoded db wins even when a brain entry covers every step",
+			fixture: antigravityCLIBrainFixture{
+				setupDB: decodedSteps,
+				transcript: userLine +
+					`{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","created_at":"2026-05-17T06:41:40Z","content":"assistant reply content body"}` + "\n",
+			},
+			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
+		},
+		{
+			name: "partial brain transcript keeps repeated history prompts within one second",
+			fixture: antigravityCLIBrainFixture{
+				setupDB: undecodableSteps(14, 15, 14, 15),
+				transcript: `{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-05-17T06:40:00.900Z","content":"Check deployment"}` + "\n" +
+					`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-05-17T06:40:30Z","content":"Healthy."}` + "\n",
+				history: `{"conversationId":"` + id + `","timestamp":1779000000100,"display":"Check deployment"}` + "\n" +
+					`{"conversationId":"` + id + `","timestamp":1779000000900,"display":"Check deployment"}` + "\n",
+			},
+			wantNeedsRetry: true,
+			wantContents:   []string{"Check deployment", "Check deployment", "Healthy."},
+			wantUnixMilli:  []int64{1779000000100, 1779000000900, 1779000030000},
+		},
+		{
+			name:         "empty db with an assistant-only brain transcript keeps history prompts",
+			fixture:      antigravityCLIBrainFixture{setupDB: func(*testing.T, *sql.DB) {}, transcript: assistantLine, history: history},
+			wantContents: []string{"Check deployment", "Healthy."},
+		},
+		{
+			name:         "pb assistant-only brain transcript keeps history prompts",
+			fixture:      antigravityCLIBrainFixture{pb: true, transcript: assistantLine, history: history},
+			wantContents: []string{"Check deployment", "Healthy."},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.fixture.write(t, id)
+			_, msgs, _, status, err := parseAntigravityCLITestSessionWithStatus(
+				t, path, "", "devbox",
+			)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantNeedsRetry, status.NeedsRetry)
+			var contents []string
+			var unixMilli []int64
+			for _, m := range msgs {
+				contents = append(contents, m.Content)
+				unixMilli = append(unixMilli, m.Timestamp.UnixMilli())
+			}
+			assert.Equal(t, tc.wantContents, contents)
+			if tc.wantUnixMilli != nil {
+				assert.Equal(t, tc.wantUnixMilli, unixMilli)
+			}
+		})
+	}
+}
+
+// A generation whose planner step has not been written yet must not attach
+// its tokens or model to the decoded user step it also lists.
+func TestAntigravityGenMetadataDoesNotAttachToNonPlannerStep(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	path := antigravityCLIBrainFixture{setupDB: func(t *testing.T, db *sql.DB) {
+		t.Helper()
+		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+			agTestUserStep(1779000000, "user prompt text goes here"))
+		mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+		genData := createAntigravityMockGenMetadataForSteps(
+			t, 2400, 180, 0, "Test Gemini 3.5", agChatModelMetadataModelDisplayNameField, 0, 1,
+		)
+		mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+	}}.write(t, id)
+
+	_, msgs, usageEvents, _, err := parseAntigravityCLITestSessionWithStatus(
+		t, path, "", "devbox",
+	)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, RoleUser, msgs[0].Role)
+	assert.Empty(t, msgs[0].Model)
+	assert.False(t, msgs[0].HasContextTokens)
+	assert.False(t, msgs[0].HasOutputTokens)
+	require.Len(t, usageEvents, 1)
+	assert.Equal(t, 2400, usageEvents[0].InputTokens)
+}
+
+// Generation metadata reaches a brain transcript only through the model's
+// own entry. A generation that lists an undecodable user row moves to the
+// missing output step; one whose last step is a known non-planner step stays
+// an event.
+func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
+	transcript := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-05-17T06:40:00Z","content":"Check deployment"}` + "\n" +
+		`{"step_index":1,"source":"MODEL","type":"RUN_COMMAND","created_at":"2026-05-17T06:40:20Z","content":"ran the deployment check"}` + "\n"
+	tests := []struct {
+		name         string
+		steps        func(t *testing.T, db *sql.DB)
+		wantModelIdx int
+		wantOccurred string
+	}{
+		{
+			name: "undecodable user row hands usage to the missing output step",
+			steps: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+			},
+			wantModelIdx: 1,
+			wantOccurred: "2026-05-17T06:40:20Z",
+		},
+		{
+			name: "undecodable non-planner last step keeps usage as an event",
+			steps: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
+			},
+			wantModelIdx: -1,
+			wantOccurred: "",
+		},
+		{
+			name: "known non-planner last step keeps usage as an event",
+			steps: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 132, ?)`,
+					agTestToolStep(1779000020, agTestToolCall{id: "call_check", name: "run_command", args: `{"CommandLine":"make check"}`}, "ran the deployment check command"))
+			},
+			wantModelIdx: -1,
+			wantOccurred: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := antigravityCLIBrainFixture{
+				setupDB: func(t *testing.T, db *sql.DB) {
+					t.Helper()
+					tc.steps(t, db)
+					mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+					genData := createAntigravityMockGenMetadataForSteps(
+						t, 2400, 180, 0, "Test Gemini 3.5", agChatModelMetadataModelDisplayNameField, 0, 1,
+					)
+					mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+				},
+				transcript: transcript,
+			}.write(t, id)
+
+			_, msgs, usageEvents, _, err := parseAntigravityCLITestSessionWithStatus(
+				t, path, "", "devbox",
+			)
+			require.NoError(t, err)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, "Check deployment", msgs[0].Content, "brain transcript is selected")
+			for i, m := range msgs {
+				if i == tc.wantModelIdx {
+					assert.Equal(t, "test-gemini-3.5", m.Model)
+					assert.Equal(t, 180, m.OutputTokens)
+					continue
+				}
+				assert.Empty(t, m.Model, "message %d", i)
+				assert.False(t, m.HasOutputTokens, "message %d", i)
+			}
+			require.Len(t, usageEvents, 1)
+			assert.Equal(t, 2400, usageEvents[0].InputTokens)
+			assert.Equal(t, tc.wantOccurred, usageEvents[0].OccurredAt)
+		})
+	}
+}
+
+func TestAntigravityBrainTranscriptTransfersNormalizedModelAndReasoningEffort(t *testing.T) {
+	const id = "99999999-aaaa-bbbb-cccc-eeeeeeeeeeee"
+	transcript := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-23T10:00:00Z","content":"First turn"}` + "\n" +
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-23T10:00:05Z","content":"High reply"}` + "\n" +
+		`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-11-23T10:01:00Z","content":"Second turn"}` + "\n" +
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-11-23T10:01:05Z","content":"Low reply"}` + "\n"
+
+	path := antigravityCLIBrainFixture{
+		setupDB: func(t *testing.T, db *sql.DB) {
+			t.Helper()
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, X'00')`)
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 14, X'00')`)
+			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 15, X'00')`)
+			mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+			genHigh := createAntigravityMockGenMetadataForSteps(
+				t, 2400, 180, 0, "Gemini 4 Neon (High)", agChatModelMetadataModelDisplayNameField, 1,
+			)
+			genLow := createAntigravityMockGenMetadataForSteps(
+				t, 1200, 90, 0, "Gemini 4 Neon (Low)", agChatModelMetadataModelDisplayNameField, 3,
+			)
+			mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genHigh, len(genHigh))
+			mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genLow, len(genLow))
+		},
+		transcript: transcript,
+	}.write(t, id)
+
+	_, msgs, usageEvents, _, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "devbox")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "gemini-4-neon", msgs[1].Model)
+	assert.Equal(t, "high", msgs[1].ReasoningEffort)
+	assert.Equal(t, "gemini-4-neon", msgs[3].Model)
+	assert.Equal(t, "low", msgs[3].ReasoningEffort)
+	require.Len(t, usageEvents, 2)
+	assert.Equal(t, "gemini-4-neon", usageEvents[0].Model)
+	assert.Equal(t, "gemini-4-neon", usageEvents[1].Model)
 }

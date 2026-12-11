@@ -62,14 +62,15 @@ func (s *watchBatchTestSyncer) ReconcileWatchRootsAfterLostEvents(context.Contex
 }
 
 func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	rootCause := errors.New("typed root")
 	pathPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: pathCause, paths: []string{"path", "path"}, deferOnly: true,
-	}, []string{"fallback"}, nil, false, false)
+	}, []string{"fallback"}, nil, false, false, 0)
 	rootPhase := watchBatchReconciliationError(&watchBatchTestError{
 		cause: rootCause, roots: []string{"failed", "failed"},
-	}, nil, []string{"successful", "failed"}, false, true)
+	}, nil, []string{"successful", "failed"}, false, true, 0)
 	err := composeWatchBatchErrors(pathPhase, rootPhase)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
@@ -80,7 +81,7 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 	}, retry.WatchRetryBatch())
 	untyped := watchBatchReconciliationError(
 		errors.New("untyped root"), nil,
-		[]string{"successful", "failed"}, false, false,
+		[]string{"successful", "failed"}, false, false, 0,
 	)
 	require.ErrorAs(t, untyped, &retry)
 	assert.Equal(t, []string{"successful", "failed"}, retry.WatchRetryBatch().ReconcileRoots)
@@ -94,10 +95,11 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 }
 
 func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("deferred path")
 	err := watchBatchReconciliationError(&watchBatchTestError{
 		cause: cause, paths: []string{"deferred"}, roots: []string{},
-	}, []string{"fallback"}, []string{"original-root"}, false, false)
+	}, []string{"fallback"}, []string{"original-root"}, false, false, 0)
 
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
@@ -105,6 +107,7 @@ func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
 }
 
 func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	root := t.TempDir()
 	syncer := &watchBatchTestSyncer{pathErr: &watchBatchTestError{
@@ -135,6 +138,7 @@ func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
 }
 
 func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
+	t.Parallel()
 	pathCause := errors.New("deferred path")
 	rootCause := errors.New("root failure")
 	root := filepath.Join(t.TempDir(), "root")
@@ -159,6 +163,7 @@ func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
 }
 
 func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	child := filepath.Join(root, "nested")
 	tests := []struct {
@@ -186,6 +191,7 @@ func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Error(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}
@@ -222,6 +228,7 @@ func seedWatchBatchUnrelatedSessions(
 }
 
 func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	seedWatchBatchUnrelatedSessions(t, database, 3, "candidate-")
 	referencePath := filepath.Join(t.TempDir(), "reference.jsonl")
@@ -270,6 +277,10 @@ func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
 				require.True(t, ok, "%s must be text", column)
 				_, err := time.Parse(time.RFC3339Nano, value)
 				require.NoError(t, err, "%s must be RFC3339Nano", column)
+			case "trends_generation", "tools_generation":
+				value, ok := values[i].(string)
+				require.True(t, ok, "%s must be text", column)
+				require.NotEmpty(t, value)
 			default:
 				result[column] = values[i]
 			}
@@ -361,7 +372,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 			select {
 			case err := <-secondDone:
 				require.Failf(t, "concurrent sync entered callback critical section", "%v", err)
-			case <-time.After(25 * time.Millisecond): //nolint:kennlint // absence check; the held callback keeps the second sync out
+			case <-time.After(25 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held callback keeps the second sync out
 			}
 			close(releaseCallback)
 			require.NoError(t, <-firstDone)
@@ -429,6 +440,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-discovery"
 		root := t.TempDir()
@@ -493,6 +505,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-changed-path"
 		root := t.TempDir()
@@ -563,6 +576,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 }
 
 func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "watch-batch-post-sync-work"
 	_, engine, _, _, path := newChangedPathOutcomeEngine(
 		t, agent, func(string) parser.ParseOutcome {
@@ -589,6 +603,7 @@ func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
 func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 	t *testing.T,
 ) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "watch-batch-blocked-rename-plan"
 		_, engine, _, _, path := newChangedPathOutcomeEngine(
@@ -647,6 +662,7 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 }
 
 func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	other := t.TempDir()
 	tests := []struct {
@@ -663,6 +679,7 @@ func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.NoError(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}

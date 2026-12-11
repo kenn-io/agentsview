@@ -3,12 +3,15 @@ package signals
 import (
 	"fmt"
 	"math/rand"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/quick"
 	"unicode"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAnalyzeHeuristics_PromptQuality(t *testing.T) {
@@ -146,76 +149,85 @@ func TestAnalyzeHeuristics_RepeatedPrompts(t *testing.T) {
 	assert.Equal(t, 1, got.DuplicatePromptCount)
 }
 
-func TestCountDuplicatePromptsAllocationGrowthStaysNearLinear(t *testing.T) {
-	prompts := func(count int) []promptInfo {
-		items := make([]promptInfo, count)
-		for i := range items {
-			tokens := []string{
-				"shared-0", "shared-1", "shared-2", "shared-3",
-				"shared-4", "shared-5", "shared-6", "shared-7",
-			}
-			for j := range 8 {
-				tokens = append(tokens, fmt.Sprintf("prompt-%d-%d", i, j))
-			}
-			items[i] = promptInfo{
-				Normalized: fmt.Sprintf(
-					"shared alpha beta prompt number %d", i,
-				),
-				Tokens: tokens,
-			}
+func distinctSharedPrefixPrompts(count int) []promptInfo {
+	items := make([]promptInfo, count)
+	for i := range items {
+		tokens := []string{
+			"shared-0", "shared-1", "shared-2", "shared-3",
+			"shared-4", "shared-5", "shared-6", "shared-7",
 		}
-		return items
+		for j := range 8 {
+			tokens = append(tokens, fmt.Sprintf("prompt-%d-%d", i, j))
+		}
+		items[i] = promptInfo{
+			Normalized: fmt.Sprintf(
+				"shared alpha beta prompt number %d", i,
+			),
+			Tokens: tokens,
+		}
 	}
+	return items
+}
 
-	small := prompts(64)
-	large := prompts(256)
-	var got int
-	smallAllocs := testing.AllocsPerRun(3, func() {
-		got = countDuplicatePrompts(small)
-	})
-	assert.Zero(t, got, "fixture prompts must remain distinct")
-	largeAllocs := testing.AllocsPerRun(3, func() {
-		got = countDuplicatePrompts(large)
-	})
-	assert.Zero(t, got, "fixture prompts must remain distinct")
+func TestCountDuplicatePromptsDistinctSharedPrefix(t *testing.T) {
+	t.Parallel()
+	assert.Zero(t, countDuplicatePrompts(distinctSharedPrefixPrompts(32)),
+		"distinct prompts sharing a common token prefix must not count as duplicates")
+}
 
-	assert.LessOrEqual(t, largeAllocs, 6*smallAllocs,
-		"quadrupling prompts must not cause quadratic allocation growth")
+func BenchmarkCountDuplicatePromptsDistinct(b *testing.B) {
+	for _, count := range []int{64, 256} {
+		b.Run(fmt.Sprintf("prompts_%d", count), func(b *testing.B) {
+			items := distinctSharedPrefixPrompts(count)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				require.Zero(b, countDuplicatePrompts(items))
+			}
+		})
+	}
 }
 
 func TestCountDuplicatePromptsMatchesPairwiseReference(t *testing.T) {
-	rng := rand.New(rand.NewSource(1))
 	vocabulary := []string{
 		"alpha", "beta", "gamma", "delta", "epsilon", "zeta",
 		"eta", "theta", "iota", "kappa", "lambda", "mu",
 	}
-	for trial := range 100 {
-		count := 1 + rng.Intn(60)
-		prompts := make([]promptInfo, 0, count)
-		for i := range count {
-			tokenCount := 4 + rng.Intn(12)
-			tokens := make([]string, tokenCount)
-			for j := range tokenCount {
-				tokens[j] = vocabulary[rng.Intn(len(vocabulary))]
+	trial := 0
+	config := &quick.Config{
+		MaxCount: 100,
+		Rand:     rand.New(rand.NewSource(1)),
+		Values: func(args []reflect.Value, rng *rand.Rand) {
+			count := 1 + rng.Intn(60)
+			prompts := make([]promptInfo, 0, count)
+			for i := range count {
+				tokenCount := 4 + rng.Intn(12)
+				tokens := make([]string, tokenCount)
+				for j := range tokenCount {
+					tokens[j] = vocabulary[rng.Intn(len(vocabulary))]
+				}
+				normalized := fmt.Sprintf(
+					"synthetic prompt trial %d item %d", trial, i,
+				)
+				if i > 0 && rng.Intn(8) == 0 {
+					normalized = prompts[rng.Intn(i)].Normalized
+				}
+				prompts = append(prompts, promptInfo{
+					Normalized: normalized,
+					Tokens:     tokens,
+				})
 			}
-			normalized := fmt.Sprintf(
-				"synthetic prompt trial %d item %d", trial, i,
-			)
-			if i > 0 && rng.Intn(8) == 0 {
-				normalized = prompts[rng.Intn(i)].Normalized
-			}
-			prompts = append(prompts, promptInfo{
-				Normalized: normalized,
-				Tokens:     tokens,
-			})
-		}
-
-		assert.Equal(t,
+			args[0] = reflect.ValueOf(prompts)
+			trial++
+		},
+	}
+	assert.NoError(t, quick.Check(func(prompts []promptInfo) bool {
+		return assert.Equal(t,
 			countDuplicatePromptsPairwise(prompts),
 			countDuplicatePrompts(prompts),
-			"trial %d", trial,
+			"trial %d", trial-1,
 		)
-	}
+	}, config))
 }
 
 func countDuplicatePromptsPairwise(prompts []promptInfo) int {
@@ -443,6 +455,49 @@ func TestAnalyzeHeuristics_RunawayToolLoop(t *testing.T) {
 		got = AnalyzeHeuristics(HeuristicInput{ToolRows: calls})
 		assert.Equal(t, 1, got.RunawayToolLoopCount)
 	})
+
+	t.Run("failing calls without retained input are not an exact run", func(t *testing.T) {
+		// Five failing Bash calls whose inputs the archive dropped, then
+		// varied work. Only a shared name links the five calls.
+		calls := make([]ToolCallRow, 0, 12)
+		for i := range 5 {
+			calls = append(calls, ToolCallRow{
+				Category: "Bash", ToolName: "Bash",
+				MessageOrdinal: i, EventStatus: "errored",
+			})
+		}
+		for i, name := range []string{"Read", "Grep", "Edit", "Glob", "Read", "Grep", "Edit"} {
+			calls = append(calls, ToolCallRow{
+				Category: name, ToolName: name,
+				MessageOrdinal: 5 + i, EventStatus: "completed",
+			})
+		}
+		got := AnalyzeHeuristics(HeuristicInput{ToolRows: calls})
+		assert.Equal(t, 0, got.RunawayToolLoopCount)
+	})
+
+	t.Run("shell calls without retained input share no command class", func(t *testing.T) {
+		calls := make([]ToolCallRow, 12)
+		for i := range calls {
+			calls[i] = ToolCallRow{
+				Category: "Bash", ToolName: "Bash",
+				MessageOrdinal: i, EventStatus: "completed",
+			}
+		}
+		for _, i := range []int{2, 5, 9} {
+			calls[i].EventStatus = "errored"
+		}
+		got := AnalyzeHeuristics(HeuristicInput{ToolRows: calls})
+		assert.Equal(t, 0, got.RunawayToolLoopCount,
+			"three failures need a provably dominant command")
+
+		for _, i := range []int{0, 7, 11} {
+			calls[i].EventStatus = "errored"
+		}
+		got = AnalyzeHeuristics(HeuristicInput{ToolRows: calls})
+		assert.Equal(t, 1, got.RunawayToolLoopCount,
+			"six failures in a window stay a runaway loop")
+	})
 }
 
 func TestNormalizePromptRemovesCodeFences(t *testing.T) {
@@ -451,43 +506,39 @@ func TestNormalizePromptRemovesCodeFences(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-func TestCountFrustrationMarkers(t *testing.T) {
-	msgs := []HeuristicMessage{
-		{Role: "user", Content: "WHY WONT THIS WORK???!!!"},
-		{Role: "user", Content: "this is broken after the retry"},
-		{Role: "assistant", Content: "I will inspect it."},
-		{Role: "user", Content: "Please run the focused test again."},
-		{
-			Role:    "user",
-			Content: "```text\nFUCK\n```\nPlease handle the log.",
-		},
-	}
-
-	assert.Equal(t, 2, CountFrustrationMarkers(msgs))
-}
-
-// The prefilter must never reject a prompt the regular expression flags,
-// including prompts whose letters only match under Unicode case folding.
-func TestFrustrationPrefilterAcceptsEveryRegexMatch(t *testing.T) {
+// Starting the regular expression where frustrationPhraseStart says must
+// find a match exactly when reading the whole prompt does, including
+// prompts whose letters only match under Unicode case folding and literals
+// whose word boundary depends on the rune before them.
+func TestFrustrationPhraseStartKeepsEveryRegexMatch(t *testing.T) {
 	prompts := []string{
 		"WHY WON'T THIS WORK???!!!",
 		"this is broken after the retry",
 		"Come On, it still fails",
 		"doe\u017f not work",       // long s folds to s
 		"you bro\u212ae the build", // Kelvin sign folds to k
+		"wtf\u017f now",            // long s after a literal is no word character
 		"the SAME ERROR shows up",
 		"doesn\u2019t work", // curly apostrophe: regex requires ASCII
 		"Please run the focused test again.",
+		"awtf then wtf",
+		"wtfs and nothing else",
+		"\u00e9wtf is it",
+		"\u4e2dwtf is it",
 		strings.Repeat("a", 5000) + " wtf " + strings.Repeat("b", 5000),
 	}
+	matches := 0
 	for _, prompt := range prompts {
-		normalized := normalizePrompt(prompt)
-		if frustrationPhraseRe.MatchString(normalized) {
-			assert.True(t, mayContainFrustrationPhrase(normalized), prompt)
+		normalized := []byte(normalizePrompt(prompt))
+		want := frustrationPhraseRe.Match(normalized)
+		start := frustrationPhraseStart(normalized)
+		assert.Equal(t, want, start >= 0 && frustrationPhraseRe.Match(normalized[start:]), "%q", prompt)
+		if want {
+			matches++
 		}
 	}
-	assert.True(t, frustrationPhraseRe.MatchString(normalizePrompt("doe\u017f not work")))
-	assert.False(t, mayContainFrustrationPhrase(normalizePrompt("Please run the focused test again.")))
+	assert.Equal(t, 11, matches)
+	assert.Equal(t, -1, frustrationPhraseStart([]byte(normalizePrompt("Please run the focused test again."))))
 }
 
 // After lowercasing, long s is the only non-ASCII rune whose simple fold

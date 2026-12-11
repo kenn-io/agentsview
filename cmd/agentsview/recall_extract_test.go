@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,16 +47,16 @@ func extractModelStub(t *testing.T) *httptest.Server {
 }
 
 // writeExtractConfig writes a config.toml enabling extraction against url.
-func writeExtractConfig(t *testing.T, dataDir, url string) {
+func writeExtractConfig(t *testing.T, dataDir, url string, settings ...string) {
 	t.Helper()
 	content := fmt.Sprintf(`[recall.extract]
 enabled = true
 model = "test-model"
 quiet_period = "0s"
-
+%s
 [recall.extract.servers.local]
 endpoint = %q
-`, url)
+`, strings.Join(settings, "\n"), url)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dataDir, "config.toml"), []byte(content), 0o644))
 }
@@ -147,6 +148,44 @@ func TestRecallExtractRunAndStatusEndToEnd(t *testing.T) {
 	assert.NotEmpty(t, status.Fingerprint)
 }
 
+func TestRecallExtractProjectFilterCommands(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	model := extractModelStub(t)
+	writeExtractConfig(t, dataDir, model.URL)
+	seedExtractCLISession(t, dataDir)
+
+	readStatus := func() extract.Status {
+		t.Helper()
+		out, err := executeCommand(newRootCommand(), "recall", "extract", "status", "--format", "json")
+		require.NoError(t, err)
+		var status extract.Status
+		require.NoError(t, json.Unmarshal([]byte(out), &status))
+		return status
+	}
+	before := readStatus()
+	assert.Equal(t, 1, before.EligibleBacklog)
+	assert.Zero(t, before.ProjectExcludedSessions)
+
+	writeExtractConfig(t, dataDir, model.URL, `exclude_projects = ["proj"]`)
+	after := readStatus()
+	assert.Equal(t, before.Fingerprint, after.Fingerprint)
+	assert.Zero(t, after.EligibleBacklog)
+	assert.Equal(t, 1, after.ProjectExcludedSessions)
+
+	out, err := executeCommand(newRootCommand(), "recall", "extract", "status")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Sessions excluded by project filter: 1")
+	out, err = executeCommand(newRootCommand(), "recall", "extract", "doctor")
+	require.NoError(t, err)
+	assert.Contains(t, out, "projects: []")
+	assert.Contains(t, out, `exclude_projects: ["proj"]`)
+	assert.Contains(t, out, "probe: ok")
+
+	_, err = executeCommand(newRootCommand(), "recall", "extract", "run", "--session", "extract-session")
+	require.ErrorContains(t, err, "excluded by the project filter")
+}
+
 // TestSetupExtractReconcileOnlyWhenDisabled pins that retraction runs even
 // with extraction disabled: a generation activated while it was enabled
 // keeps serving, so setup returns a reconcile-only scheduler when a
@@ -158,7 +197,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
-		sched, err := setupRecallExtraction(config.Config{}, d, nil)
+		sched, err := setupRecallExtraction(t.Context(), config.Config{}, d, nil)
 		require.NoError(t, err)
 		assert.Nil(t, sched,
 			"a disabled daemon with no generation starts no scheduler")
@@ -184,7 +223,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, d.SoftDeleteSession(ctx, "sess-gone"))
 
-		sched, err := setupRecallExtraction(config.Config{}, d, nil)
+		sched, err := setupRecallExtraction(t.Context(), config.Config{}, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched,
 			"a disabled daemon with a generation runs reconciliation")
@@ -198,6 +237,39 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 			"the startup reconcile pass must retract the ineligible entry")
 		cancel()
 		sched.Stop()
+	})
+
+	t.Run("retracts project-excluded entries when configured", func(t *testing.T) {
+		d, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = d.Close() })
+		_, err = d.EnsureExtractGeneration(ctx, db.ExtractGeneration{
+			Fingerprint: "fp-a", Model: "m", Segmenter: "turns-v1",
+		})
+		require.NoError(t, err)
+		require.NoError(t, d.UpsertSession(ctx, db.Session{
+			ID: "sess-scratch", Project: "scratch", Machine: "m", Agent: "claude",
+		}))
+		_, err = d.InsertExtractedRecallEntries(ctx, []db.RecallEntry{{
+			ID: "e-scratch", Type: "fact", ReviewState: "unreviewed_auto",
+			Status: "accepted", Title: "t", Body: "b",
+			SourceSessionID: "sess-scratch", SourceRunID: "fp-a",
+			ProvenanceOK: true,
+		}})
+		require.NoError(t, err)
+
+		cfg := config.Config{Recall: config.RecallConfig{Extract: config.RecallExtractConfig{
+			ExcludeProjects: []string{"scratch"},
+		}}}
+		sched, err := setupRecallExtraction(ctx, cfg, d, nil)
+		require.NoError(t, err)
+		require.NotNil(t, sched)
+		started, _, err := sched.mgr.TryPass(ctx, extract.PassOptions{})
+		require.NoError(t, err)
+		require.True(t, started)
+		entry, err := d.GetRecallEntry(ctx, "e-scratch")
+		require.NoError(t, err)
+		assert.Nil(t, entry)
 	})
 
 	t.Run("keeps candidate-only entries when configured", func(t *testing.T) {
@@ -226,7 +298,7 @@ func TestSetupExtractReconcileOnlyWhenDisabled(t *testing.T) {
 
 		cfg := config.Config{}
 		cfg.Recall.Extract.CandidateFindings = config.RecallCandidateFindingsAllow
-		sched, err := setupRecallExtraction(cfg, d, nil)
+		sched, err := setupRecallExtraction(t.Context(), cfg, d, nil)
 		require.NoError(t, err)
 		require.NotNil(t, sched)
 		started, _, err := sched.mgr.TryPass(ctx, extract.PassOptions{})
@@ -413,6 +485,11 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 	require.Error(t, err, "disabled extraction cannot resolve")
 
 	cfg.Enabled = true
+	cfg.BackstopInterval = "off"
+	dist, err = resolveExtractDistillation(cfg)
+	require.NoError(t, err)
+	assert.Zero(t, dist.Backstop, "backstop_interval = \"off\" disables periodic full scans")
+
 	cfg.Prompts.Profile = "nonexistent"
 	_, err = resolveExtractDistillation(cfg)
 	require.Error(t, err, "unknown profile must surface")

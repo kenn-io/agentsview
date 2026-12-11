@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -37,11 +38,11 @@ func newSessionLabelCommand() *cobra.Command {
 			id, labels := args[0], args[1:]
 			switch {
 			case clearAll && (replace || len(labels) > 0 || len(remove) > 0):
-				return errors.New("--clear cannot be combined with labels, --replace, or --remove")
+				return cliUsageError(errors.New("--clear cannot be combined with labels, --replace, or --remove"), commandHelpHint(cmd))
 			case replace && len(remove) > 0:
-				return errors.New("--replace cannot be combined with --remove")
+				return cliUsageError(errors.New("--replace cannot be combined with --remove"), commandHelpHint(cmd))
 			case !clearAll && !replace && len(labels) == 0 && len(remove) == 0:
-				return errors.New("give labels to add, --remove, --replace, or --clear")
+				return cliUsageError(errors.New("give labels to add, --remove, --replace, or --clear"), commandHelpHint(cmd))
 			}
 			annotator, cleanup, err := resolveSessionAnnotator(cmd)
 			if err != nil {
@@ -93,7 +94,7 @@ func newSessionParentCommand() *cobra.Command {
 				parentID = strings.TrimSpace(args[1])
 			}
 			if clearAll == (parentID != "") {
-				return errors.New("give either a parent session id or --clear")
+				return cliUsageError(errors.New("give either a parent session id or --clear"), commandHelpHint(cmd))
 			}
 			annotator, cleanup, err := resolveSessionAnnotator(cmd)
 			if err != nil {
@@ -119,7 +120,13 @@ func newSessionParentCommand() *cobra.Command {
 func resolveSessionAnnotator(
 	cmd *cobra.Command,
 ) (service.SessionAnnotator, func(), error) {
-	svc, cleanup, err := resolveWritableService(cmd)
+	return resolveSessionAnnotatorContext(cmd.Context(), cmd, false)
+}
+
+func resolveSessionAnnotatorContext(
+	ctx context.Context, cmd *cobra.Command, fresh bool,
+) (service.SessionAnnotator, func(), error) {
+	svc, cleanup, err := resolveWritableServiceWithIntent(ctx, cmd, fresh)
 	if err != nil {
 		return nil, nil, err
 	}

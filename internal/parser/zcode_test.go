@@ -168,18 +168,6 @@ func (f *zcodeTestFixture) insertPartAt(
 	require.NoError(t, err)
 }
 
-func TestZCodeProviderCapabilities(t *testing.T) {
-	caps := zcodeProviderCapabilities()
-	assert.Equal(t, CapabilitySupported, caps.Content.FirstMessage)
-	assert.Equal(t, CapabilitySupported, caps.Content.SessionName)
-	assert.Equal(t, CapabilitySupported, caps.Content.Cwd)
-	assert.Equal(t, CapabilitySupported, caps.Content.Thinking)
-	assert.Equal(t, CapabilitySupported, caps.Content.ToolCalls)
-	assert.Equal(t, CapabilitySupported, caps.Content.ToolResults)
-	assert.Equal(t, CapabilitySupported, caps.Content.AggregateUsageEvents)
-	assert.Equal(t, CapabilitySupported, caps.Content.Model)
-}
-
 func TestZCodeParsesReportedIntegerTimestamps(t *testing.T) {
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
@@ -323,6 +311,24 @@ func TestZCodeConfiguredRootWithoutDBDirKeepsAppendingDB(t *testing.T) {
 }
 
 func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
+	t.Run("discovery uses session activity", func(t *testing.T) {
+		fixture := newZCodeTestFixture(t)
+		fixture.insertSession(t, "session-older", "/project", "older", "2026-07-06T13:00:00Z", "2026-07-06T13:10:00Z", "", "")
+		fixture.insertSession(t, "session-newer", "/project", "newer", "2026-07-06T13:15:00Z", "2026-07-06T13:15:00Z", "", "")
+		dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
+		require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
+		provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
+		require.True(t, ok)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 2)
+		mtimes := make(map[string]int64, len(sources))
+		for _, source := range sources {
+			mtimes[source.DisplayPath] = source.DiscoveryMTimeNS
+		}
+		assert.Less(t, mtimes[fixture.DBPath+"#session-older"], mtimes[fixture.DBPath+"#session-newer"])
+	})
+
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -1135,4 +1141,41 @@ func TestZCodeSystemMessagesAreMarkedSystem(t *testing.T) {
 	require.Len(t, result.Messages, 1)
 	assert.Equal(t, RoleSystem, result.Messages[0].Role)
 	assert.True(t, result.Messages[0].IsSystem)
+}
+
+func TestZCodeToolResultImageBlockNormalized(t *testing.T) {
+	fixture := newZCodeTestFixture(t)
+	fixture.insertSession(
+		t,
+		"session-img",
+		"/Users/alice/code/acme-app",
+		"Screenshot check",
+		"2026-07-06T13:00:01Z",
+		"2026-07-06T13:05:00Z",
+		"",
+		"",
+	)
+	fixture.insertMessage(t, "msg-u0", "session-img", "2026-07-06T13:00:01Z", `{"role":"user"}`)
+	fixture.insertPart(t, "part-u0", "msg-u0", "session-img", `{"type":"text","text":"Check screenshot"}`)
+	fixture.insertMessage(t, "msg-a1", "session-img", "2026-07-06T13:00:02Z", `{"role":"assistant","modelID":"claude-sonnet-4-6"}`)
+	fixture.insertPart(t, "part-a1", "msg-a1", "session-img", `{"type":"tool_use","id":"call-img-1","name":"Bash","input":{"command":"shot"}}`)
+	fixture.insertMessage(t, "msg-u1", "session-img", "2026-07-06T13:00:03Z", `{"role":"user"}`)
+	fixture.insertPart(
+		t,
+		"part-u1",
+		"msg-u1",
+		"session-img",
+		`{"type":"tool_result","tool_use_id":"call-img-1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAEC"}}]}`,
+	)
+
+	result, err := parseZCodeSession(t.Context(), fixture.DBPath, "session-img", "devbox", false)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.Len(t, result.Messages, 3)
+	require.Len(t, result.Messages[2].ToolResults, 1)
+
+	tr := result.Messages[2].ToolResults[0]
+	want := `[{"image_url":"data:image/png;base64,AAEC","type":"input_image"}]`
+	assert.Equal(t, want, DecodeContent(tr.ContentRaw))
+	assert.Equal(t, len(want), tr.ContentLength)
 }

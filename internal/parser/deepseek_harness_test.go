@@ -106,7 +106,7 @@ func TestDeepSeekHarnessLineReaderReturnsBlankLine(t *testing.T) {
 func TestDeepSeekHarnessPlainAndMultiframeZstdNormalizeTheSameSession(t *testing.T) {
 	records := deepSeekHarnessCompleteFixture("session:one", nil)
 
-	for _, compression := range []string{"plain", "zstd"} {
+	for _, compression := range []string{"plain", "zstd", "zstd-unchecked"} {
 		t.Run(compression, func(t *testing.T) {
 			root := t.TempDir()
 			path := writeDeepSeekHarnessFixture(
@@ -700,7 +700,7 @@ func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
 	for _, eventType := range []string{
 		"model/selection", "session-log-deepseek/delivery-accepted",
 		"subagent/model-selection-policy", "team/member",
-		"team/message/delivered", "team/message/queued", "team/task",
+		"team/message/delivered", "team/message/queued", "team/mode", "team/task",
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			records := []any{
@@ -1032,32 +1032,21 @@ func TestDeepSeekHarnessFormatErrorsAndCrashTails(t *testing.T) {
 		assert.Equal(t, 1, result.Session.UserMessageCount)
 	})
 
-	t.Run("zstd torn frame", func(t *testing.T) {
-		records := deepSeekHarnessCompleteFixture("zstd-torn", nil)
-		path := writeDeepSeekHarnessFixture(t, t.TempDir(), "zstd-torn", deepSeekHarnessFixtureCwd, "zstd", records)
-		content, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Greater(t, len(content), 16)
-		for removed := 1; removed <= 12; removed++ {
-			require.NoError(t, os.WriteFile(path, content[:len(content)-removed], 0o600))
-			result, parseErr := parseDeepSeekHarnessSession(t.Context(), path, "")
-			require.NoError(t, parseErr, "removed %d trailing bytes", removed)
-			assert.True(t, result.Session.IsTruncated)
-		}
-	})
-
-	t.Run("zstd frame without checksum", func(t *testing.T) {
-		records := deepSeekHarnessCompleteFixture("zstd-no-crc", nil)
-		path := writeDeepSeekHarnessFixture(t, t.TempDir(), "zstd-no-crc", deepSeekHarnessFixtureCwd, "zstd", records)
-		encoder, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(false))
-		require.NoError(t, err)
-		encoded := encoder.EncodeAll(deepSeekHarnessFixtureBytes(t, records), nil)
-		encoder.Close()
-		require.NoError(t, os.WriteFile(path, encoded, 0o600))
-		_, err = parseDeepSeekHarnessSession(t.Context(), path, "")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "without checksum")
-	})
+	for _, compression := range []string{"zstd", "zstd-unchecked"} {
+		t.Run(compression+" torn frame", func(t *testing.T) {
+			records := deepSeekHarnessCompleteFixture("zstd-torn", nil)
+			path := writeDeepSeekHarnessFixture(t, t.TempDir(), "zstd-torn", deepSeekHarnessFixtureCwd, compression, records)
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Greater(t, len(content), 16)
+			for removed := 1; removed <= 12; removed++ {
+				require.NoError(t, os.WriteFile(path, content[:len(content)-removed], 0o600))
+				result, parseErr := parseDeepSeekHarnessSession(t.Context(), path, "")
+				require.NoError(t, parseErr, "removed %d trailing bytes", removed)
+				assert.True(t, result.Session.IsTruncated)
+			}
+		})
+	}
 
 	t.Run("zstd header frame has an event", func(t *testing.T) {
 		records := deepSeekHarnessCompleteFixture("zstd-header-frame", nil)
@@ -1441,8 +1430,10 @@ func writeDeepSeekHarnessFixture(
 	encodedID := encodeDeepSeekHarnessSegment(id)
 	dir := filepath.Join(root, "--workspace-example--", encodedID)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
+	// "zstd-unchecked" writes frames without content checksums, which
+	// Harness builds may emit.
 	name := "session.jsonl"
-	if compression == "zstd" {
+	if strings.HasPrefix(compression, "zstd") {
 		name += ".zstd"
 	}
 	path := filepath.Join(dir, name)
@@ -1456,7 +1447,7 @@ func writeDeepSeekHarnessFixture(
 		require.NoError(t, os.WriteFile(path, bytes.Join(lines, nil), 0o600))
 		return path
 	}
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(true))
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderCRC(compression == "zstd"))
 	require.NoError(t, err)
 	defer encoder.Close()
 	var encoded []byte
@@ -1694,6 +1685,42 @@ func TestDeepSeekHarnessV4SessionParses(t *testing.T) {
 	assert.True(t, developer.IsSystem)
 	assert.Equal(t, "tool-registry", developer.SourceType)
 	assert.Equal(t, "Use the read-only connection\nTool added: read\nTool removed: write", developer.Content)
+	sourceIDs := make([]string, 0, len(result.Messages))
+	for _, message := range result.Messages {
+		sourceIDs = append(sourceIDs, message.SourceUUID)
+	}
+	assert.Equal(t, []string{"sys-1", "u1", "a1", "tr1", "dev-1"}, sourceIDs,
+		"every transcript row keeps its native Harness message id")
+}
+
+func TestDeepSeekHarnessV4SessionWithJobEventsParses(t *testing.T) {
+	records := deepSeekHarnessV4Fixture("v4-jobs")
+	job := map[string]any{
+		"jobId": "pwsh-c76209594049476e", "owner": "session-v4-jobs",
+		"kind": "pwsh", "label": "Get-ChildItem", "startedAt": 1700000000013,
+		"toolCall": map[string]any{"callId": "call-1", "rootCallId": "call-1"},
+	}
+	settledJob := maps.Clone(job)
+	maps.Copy(settledJob, map[string]any{
+		"finishedAt": 1700000000014, "status": "completed", "cause": "producer",
+		"producerReported": true, "detail": "exit code: 0",
+	})
+	registered := deepSeekHarnessFixtureEvent(0, "job/registered", job, nil)
+	settled := deepSeekHarnessFixtureEvent(0, "job/settled", settledJob, nil)
+	// Producers write the job pair after the tool call and before its result.
+	records = append(records[:13], append([]any{registered, settled}, records[13:]...)...)
+	for index, record := range records[1:] {
+		record.(map[string]any)["seq"] = index
+		record.(map[string]any)["time"] = 1700000000001 + index
+	}
+	path := writeDeepSeekHarnessVersionedFixture(
+		t, t.TempDir(), "v4-jobs", deepSeekHarnessFixtureCwd, "zstd", 4, records,
+	)
+	result, err := parseDeepSeekHarnessSession(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 5)
+	require.Len(t, result.Messages[3].ToolResults, 1)
+	assert.Equal(t, "call-1", result.Messages[3].ToolResults[0].ToolUseID)
 }
 
 func TestDeepSeekHarnessV4ToolResultValidation(t *testing.T) {
@@ -1940,6 +1967,40 @@ func deepSeekHarnessV3Fixture(id string) []any {
 	}
 	records[len(records)-1].(map[string]any)["sourceEventSeqs"] = []int{3}
 	return records
+}
+
+func TestDeepSeekHarnessJobEventsAreLogOnly(t *testing.T) {
+	baseline := deepSeekHarnessV4Fixture("jobs")
+	baselinePath := writeDeepSeekHarnessVersionedFixture(
+		t, t.TempDir(), "jobs", deepSeekHarnessFixtureCwd, "plain", 4, baseline,
+	)
+	baselineResult, err := parseDeepSeekHarnessSession(t.Context(), baselinePath, "")
+	require.NoError(t, err)
+
+	label := "go test ./internal/parser"
+	withJobs := deepSeekHarnessV4Fixture("jobs")
+	withJobs = append(
+		withJobs,
+		deepSeekHarnessFixtureEvent(0, "job/registered", map[string]any{
+			"jobId": "pwsh-1", "owner": "jobs", "kind": "pwsh",
+			"label": label, "startedAt": 1700000000000,
+		}, nil),
+		deepSeekHarnessFixtureEvent(0, "job/settled", map[string]any{
+			"jobId": "pwsh-1", "owner": "jobs", "kind": "pwsh",
+			"label": label, "startedAt": 1700000000000, "finishedAt": 1700000000002,
+			"status": "completed", "cause": "producer", "producerReported": true,
+		}, nil),
+	)
+	for index, record := range withJobs[1:] {
+		record.(map[string]any)["seq"] = index
+		record.(map[string]any)["time"] = 1700000000001 + index
+	}
+	path := writeDeepSeekHarnessVersionedFixture(
+		t, t.TempDir(), "jobs", deepSeekHarnessFixtureCwd, "plain", 4, withJobs,
+	)
+	result, err := parseDeepSeekHarnessSession(t.Context(), path, "")
+	require.NoError(t, err)
+	require.Len(t, result.Messages, len(baselineResult.Messages))
 }
 
 func writeDeepSeekHarnessVersionedFixture(

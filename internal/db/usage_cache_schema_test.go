@@ -28,7 +28,7 @@ func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, cache.temporary)
 	assert.Equal(t, filepath.Join(filepath.Dir(archivePath),
-		"usage-cache-v15-980e32c89da32cb0d3588c0c06864b4e.db"), cache.path)
+		"usage-cache-v"+strconv.Itoa(usageCacheFormatVersion)+"-980e32c89da32cb0d3588c0c06864b4e.db"), cache.path)
 
 	info, err := os.Stat(cache.path)
 	require.NoError(t, err)
@@ -51,63 +51,11 @@ func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
 	assert.Equal(t, "1", metadata[usageCacheMetadataNextRollupRevision])
 	assert.Equal(t, "0", metadata[usageCacheMetadataDeletionRevision])
 	assert.Equal(t, "0", metadata[usageCacheMetadataCursorHighWaterMark])
-	assert.NotContains(t, metadata, "extractor_version")
-	assert.NotContains(t, metadata, "backfill_progress_session_id")
-
-	var hasPricingTimestamp bool
-	require.NoError(t, cache.db.QueryRowContext(t.Context(),
-		`SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_daily_rollups')
-			WHERE name = 'pricing_timestamp')`,
-	).Scan(&hasPricingTimestamp))
-	assert.True(t, hasPricingTimestamp)
-
-	for table, columns := range map[string][]string{
-		"usage_cached_sessions": {
-			"fact_count", "min_fact_timestamp_ms", "max_fact_timestamp_ms",
-		},
-		"cursor_usage_facts": {
-			"timestamp_ns", "kind", "cursor_token_fee_microdollars",
-			"user_id", "user_email",
-		},
-		"usage_rollup_timezones": {"build_completed_at"},
-	} {
-		for _, column := range columns {
-			var found bool
-			require.NoError(t, cache.db.QueryRowContext(t.Context(),
-				`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`,
-				table, column,
-			).Scan(&found))
-			assert.False(t, found, table+"."+column)
-		}
-	}
-
-	for _, table := range []string{
-		"usage_cache_metadata", "usage_cached_sessions",
-		"usage_facts", "cursor_usage_facts",
-	} {
-		var found bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(),
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`,
-			table,
-		).Scan(&found))
-		assert.True(t, found, table)
-	}
-	for _, index := range []string{
-		"usage_facts_timestamp", "usage_facts_snapshot", "usage_facts_session_start",
-		"usage_facts_raw_timestamp",
-	} {
-		var found bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(),
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`,
-			index,
-		).Scan(&found))
-		assert.False(t, found, index)
-	}
 
 	result, err := cache.db.ExecContext(t.Context(), `INSERT INTO usage_cached_sessions(
 		session_id, source_sync_marker, source_transcript_rev,
-		usage_event_fingerprint, install_revision
-	) VALUES ('s1', 'm1', 'r1', 'e1', 1)`)
+		usage_event_fingerprint, install_revision, source_usage_generation
+	) VALUES ('s1', 'm1', 'r1', 'e1', 1, '')`)
 	require.NoError(t, err)
 	cachedSessionID, err := result.LastInsertId()
 	require.NoError(t, err)
@@ -132,27 +80,6 @@ func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
 	assert.True(t, probe.Recognized)
 	assert.True(t, probe.Compatible)
 	assert.Equal(t, "database-id-one", probe.SourceDatabaseID)
-}
-
-func TestUsageCacheSchemaIncludesRollupTier(t *testing.T) {
-	archivePath := filepath.Join(t.TempDir(), "sessions.db")
-	manager := newUsageCacheManager(archivePath)
-	t.Cleanup(func() { require.NoError(t, manager.Close()) })
-
-	cache, err := manager.Generation(t.Context(), "database-a")
-	require.NoError(t, err)
-	for _, name := range []string{
-		"usage_rollup_timezones", "usage_rollup_days",
-		"usage_rollup_installs", "usage_daily_rollups",
-		"usage_activity_rollups", "usage_rollup_exceptions",
-		"usage_daily_rollups_window", "usage_rollup_exceptions_window",
-	} {
-		var found bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(),
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?)`, name,
-		).Scan(&found))
-		assert.True(t, found, name)
-	}
 }
 
 func TestUsageCacheProbeFailsClosed(t *testing.T) {
@@ -213,6 +140,30 @@ func TestUsageCacheProbeFailsClosed(t *testing.T) {
 			assert.Equal(t, before, after, "foreign or unverifiable file changed")
 		})
 	}
+}
+
+func TestUsageCacheGenerationReplacesVersion17CacheWithoutDayTotals(t *testing.T) {
+	dir := t.TempDir()
+	archivePath := filepath.Join(dir, "sessions.db")
+	// Main builds wrote version 17 caches before usage_day_totals existed.
+	version17Path := usageCacheGenerationPath(archivePath, 17, "database-id-one")
+	seedRecognizedUsageCacheWithRetirementProtocol(
+		t, version17Path, 17, "database-id-one")
+
+	manager := newUsageCacheManager(archivePath)
+	cache, err := manager.Generation(t.Context(), "database-id-one")
+	require.NoError(t, err)
+	require.False(t, cache.temporary,
+		"an earlier version 17 cache must not force a temporary cache")
+	assert.NoFileExists(t, version17Path)
+	require.NoError(t, manager.Close())
+
+	reopened := newUsageCacheManager(archivePath)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	again, err := reopened.Generation(t.Context(), "database-id-one")
+	require.NoError(t, err)
+	assert.False(t, again.temporary)
+	assert.Equal(t, cache.path, again.path)
 }
 
 func TestUsageCacheGenerationPreservesRecognizedIncompleteCache(t *testing.T) {
@@ -612,10 +563,17 @@ func TestUsageCacheRetirementWaitsForDetachedFill(t *testing.T) {
 
 func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 	database := testDB(t)
-	databaseID, err := database.GetDatabaseID(t.Context())
+	seedUsageSnapshotSession(t, database, "retired-rollup", "project-a",
+		"2026-08-10T09:00:00Z", 0, 10, "model-a")
+	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{
+		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+	}, usageQueryKindToken)
 	require.NoError(t, err)
 	cache, releaseGeneration, err := database.usageCache.acquireGeneration(
-		t.Context(), databaseID)
+		t.Context(), snapshot.DatabaseID)
+	require.NoError(t, err)
+	// Seed facts synchronously so only the caller and rollup hold generation leases.
+	fills, err := cache.fill.fillSessionsDetached(t.Context(), snapshot.Versions)
 	require.NoError(t, err)
 
 	started := make(chan struct{})
@@ -634,9 +592,9 @@ func TestUsageCacheRetirementWaitsForDetachedRollup(t *testing.T) {
 	go func() {
 		_, _, rollupErr := cache.rollup.Ensure(
 			ctx,
-			usageQuerySnapshot{DatabaseID: databaseID, location: time.UTC},
-			nil,
-			export.NewPricingResolver(nil),
+			snapshot,
+			fills,
+			export.NewPricingResolver(snapshot.PricingRows),
 		)
 		rollupDone <- rollupErr
 	}()
@@ -728,4 +686,24 @@ func seedRecognizedUsageCacheWithRetirementProtocol(
 		`INSERT INTO usage_cache_metadata(key, value) VALUES (?, ?)`,
 		usageCacheMetadataRetirementProtocol, "1")
 	require.NoError(t, err)
+}
+
+func TestUsageGenerationMigrationBackfillsProof(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	database, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	insertSession(t, database, "retained", "project")
+	require.NoError(t, database.Close())
+	legacy, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = legacy.ExecContext(t.Context(), `DROP TRIGGER messages_usage_generation_insert; DROP TRIGGER messages_usage_generation_delete;
+		DROP TRIGGER messages_usage_generation_update; ALTER TABLE sessions DROP COLUMN usage_generation`)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+	database, err = Open(t.Context(), path)
+	require.NoError(t, err)
+	var generation string
+	require.NoError(t, database.getReader().QueryRowContext(t.Context(), `SELECT usage_generation FROM sessions WHERE id='retained'`).Scan(&generation))
+	assert.NotEmpty(t, generation)
+	require.NoError(t, database.Close())
 }

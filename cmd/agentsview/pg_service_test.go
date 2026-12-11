@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -333,6 +334,7 @@ func TestLaunchdRender_ClickHouseKind(t *testing.T) {
 	}
 	got := m.render(spec)
 	assert.Contains(t, got, `<string>agentsview.clickhouse-watch</string>`)
+	assert.Contains(t, got, `<string>replica</string>`)
 	assert.Contains(t, got, `<string>clickhouse</string>`)
 	assert.Contains(t, got, `<string>push</string>`)
 	assert.Contains(t, got, `<string>--watch</string>`)
@@ -349,8 +351,14 @@ func TestSystemdRender_ClickHouseKind(t *testing.T) {
 	}
 	got := m.render(spec)
 	assert.Contains(t, got, "Description=agentsview ClickHouse auto-push")
-	assert.Contains(t, got, `ExecStart="/usr/local/bin/agentsview" clickhouse push --watch`)
+	assert.Contains(t, got, `ExecStart="/usr/local/bin/agentsview" replica clickhouse push --watch`)
 	assert.Contains(t, got, "clickhouse-watch.log")
+
+	kind := withNoStartDaemon(clickHouseServiceKind)
+	m.kind = kind
+	spec.Kind = kind
+	got = m.render(spec)
+	assert.Contains(t, got, `ExecStart="/usr/local/bin/agentsview" replica clickhouse push --watch --no-start-daemon`)
 }
 
 func TestLaunchdRender(t *testing.T) {
@@ -366,6 +374,7 @@ func TestLaunchdRender(t *testing.T) {
 	wants := []string{
 		`<string>agentsview.pg-watch</string>`,
 		`<string>/usr/local/bin/agentsview</string>`,
+		`<string>replica</string>`,
 		`<string>pg</string>`,
 		`<string>push</string>`,
 		`<string>--watch</string>`,
@@ -450,7 +459,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart="/usr/local/bin/agentsview" pg push --watch
+ExecStart="/usr/local/bin/agentsview" replica pg push --watch
 Environment=AGENTSVIEW_DATA_DIR="/home/me/.agentsview"
 StandardOutput=append:/home/me/.agentsview/pg-watch.log
 StandardError=append:/home/me/.agentsview/pg-watch.log
@@ -484,7 +493,7 @@ func TestSystemdLingerDetection(t *testing.T) {
 	assert.False(t, m2.lingerEnabled(t.Context()))
 }
 
-func TestSystemdInstall_ReloadsAndEnables(t *testing.T) {
+func TestSystemdInstall_ReloadsEnablesAndRestarts(t *testing.T) {
 	home := t.TempDir()
 	rr := &recordingRunner{}
 	m := &systemdManager{kind: pgServiceKind, user: "me", home: home, run: rr.run}
@@ -496,8 +505,11 @@ func TestSystemdInstall_ReloadsAndEnables(t *testing.T) {
 	require.NoError(t, m.install(t.Context(), spec), "install")
 	_, err := os.Stat(m.unitPath())
 	require.NoError(t, err, "unit written")
-	assert.True(t, rr.sawContains("systemctl --user daemon-reload"))
-	assert.True(t, rr.sawContains("systemctl --user enable --now agentsview-pg-watch.service"))
+	assert.Equal(t, [][]string{
+		{"systemctl", "--user", "daemon-reload"},
+		{"systemctl", "--user", "enable", "agentsview-pg-watch.service"},
+		{"systemctl", "--user", "restart", "agentsview-pg-watch.service"},
+	}, rr.calls)
 }
 
 func TestSystemdStart_CallsStart(t *testing.T) {
@@ -552,12 +564,6 @@ func TestTailFile_ReadsContent(t *testing.T) {
 	assert.Equal(t, "hello\nworld\n", buf.String())
 }
 
-func TestTailFile_MissingFileErrors(t *testing.T) {
-	var buf strings.Builder
-	err := tailFile(&buf, filepath.Join(t.TempDir(), "nope.log"), false)
-	assert.Error(t, err)
-}
-
 func TestPromptYesNo(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -575,4 +581,243 @@ func TestPromptYesNo(t *testing.T) {
 		got := promptYesNo(strings.NewReader(c.in), "Continue?")
 		assert.Equal(t, c.want, got, "promptYesNo(%q)", c.in)
 	}
+}
+
+func writeFakeExecutable(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755))
+}
+
+func requireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable on windows: %v", err)
+		}
+		require.NoError(t, err)
+	}
+}
+
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return dir
+}
+
+func TestResolveServiceBinPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, root string) (exe string, want string)
+	}{
+		{
+			name: "apple_silicon_homebrew_symlink",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "opt", "homebrew")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				stable := filepath.Join(prefix, "bin", "agentsview")
+				writeFakeExecutable(t, cellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+				return stable, stable
+			},
+		},
+		{
+			name: "apple_silicon_homebrew_direct_cellar_path",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "opt", "homebrew")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				stable := filepath.Join(prefix, "bin", "agentsview")
+				writeFakeExecutable(t, cellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+				return cellar, stable
+			},
+		},
+		{
+			name: "intel_macos_homebrew_symlink",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "usr", "local")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				stable := filepath.Join(prefix, "bin", "agentsview")
+				writeFakeExecutable(t, cellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+				return stable, stable
+			},
+		},
+		{
+			name: "linuxbrew_dereferenced_cellar_path",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "home", "linuxbrew", ".linuxbrew")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				stable := filepath.Join(prefix, "bin", "agentsview")
+				writeFakeExecutable(t, cellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+				// On Linux, os.Executable reads /proc/self/exe which already
+				// dereferences the symlink to the Cellar binary.
+				return cellar, stable
+			},
+		},
+		{
+			name: "homebrew_keg_only_uses_opt_symlink",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "opt", "homebrew")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview@0.50", "0.50.1", "bin", "agentsview")
+				optDir := filepath.Join(prefix, "opt", "agentsview@0.50")
+				writeFakeExecutable(t, cellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview@0.50", "0.50.1"), optDir)
+				want := filepath.Join(optDir, "bin", "agentsview")
+				return want, want
+			},
+		},
+		{
+			name: "homebrew_bin_regular_file_falls_back_to_opt_symlink",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "usr", "local")
+				cellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				unrelatedBin := filepath.Join(prefix, "bin", "agentsview")
+				optDir := filepath.Join(prefix, "opt", "agentsview")
+				writeFakeExecutable(t, cellar)
+				writeFakeExecutable(t, unrelatedBin)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0"), optDir)
+				return cellar, filepath.Join(optDir, "bin", "agentsview")
+			},
+		},
+		{
+			name: "homebrew_unlinked_older_version_keeps_running_cellar",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				prefix := filepath.Join(root, "opt", "homebrew")
+				oldCellar := filepath.Join(prefix, "Cellar", "agentsview", "0.49.0", "bin", "agentsview")
+				newCellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				stable := filepath.Join(prefix, "bin", "agentsview")
+				optDir := filepath.Join(prefix, "opt", "agentsview")
+				writeFakeExecutable(t, oldCellar)
+				writeFakeExecutable(t, newCellar)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+				requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0"), optDir)
+				return oldCellar, oldCellar
+			},
+		},
+		{
+			name: "cellar_without_stable_symlinks_keeps_resolved",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				cellar := filepath.Join(root, "custom", "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+				writeFakeExecutable(t, cellar)
+				return cellar, cellar
+			},
+		},
+		{
+			name: "regular_symlink_resolves_to_target",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				realBin := filepath.Join(root, "opt", "custom", "agentsview")
+				link := filepath.Join(root, "usr", "local", "bin", "agentsview")
+				writeFakeExecutable(t, realBin)
+				requireSymlink(t, realBin, link)
+				return link, realBin
+			},
+		},
+		{
+			name: "non_homebrew_regular_binary_unchanged",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				bin := filepath.Join(root, "usr", "local", "bin", "agentsview")
+				writeFakeExecutable(t, bin)
+				return bin, bin
+			},
+		},
+		{
+			name: "missing_path_returns_original",
+			setup: func(t *testing.T, root string) (string, string) {
+				t.Helper()
+				missing := filepath.Join(root, "missing", "agentsview")
+				return missing, missing
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := canonicalTempDir(t)
+			exe, want := tt.setup(t, root)
+			got := resolveServiceBinPath(exe)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func TestBuildServiceSpec_PreservesStableHomebrewPathAcrossUpgrade(t *testing.T) {
+	t.Setenv("AGENTSVIEW_PG_URL", "")
+	t.Setenv("AGENTSVIEW_CLICKHOUSE_URL", "")
+
+	root := canonicalTempDir(t)
+	prefix := filepath.Join(root, "opt", "homebrew")
+	oldCellar := filepath.Join(prefix, "Cellar", "agentsview", "0.50.0", "bin", "agentsview")
+	stable := filepath.Join(prefix, "bin", "agentsview")
+	writeFakeExecutable(t, oldCellar)
+	requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.50.0", "bin", "agentsview"), stable)
+
+	dataDir := t.TempDir()
+	appCfg := config.Config{
+		DataDir: dataDir,
+		PG: config.PGConfig{
+			URL: "postgres://u:p@localhost/db?sslmode=disable",
+		},
+		ClickHouse: config.ClickHouseConfig{
+			URL: "clickhouse://localhost:9000/agentsview",
+		},
+	}
+
+	// Cover both symlink invocation (macOS) and dereferenced Cellar path
+	// (Linux /proc/self/exe), across both PostgreSQL and ClickHouse services.
+	cases := []struct {
+		name string
+		kind serviceKind
+		exe  string
+	}{
+		{"pg_from_symlink", pgServiceKind, stable},
+		{"pg_from_cellar", pgServiceKind, oldCellar},
+		{"clickhouse_from_cellar", clickHouseServiceKind, oldCellar},
+	}
+	var recordedBin string
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := buildServiceSpecWithExecutable(
+				appCfg, tc.kind, func() (string, error) { return tc.exe, nil },
+			)
+			require.NoError(t, err)
+			assert.Equal(t, stable, spec.BinPath)
+			assert.NotContains(t, spec.BinPath, "Cellar")
+			recordedBin = spec.BinPath
+
+			launchdPlist := (&launchdManager{kind: tc.kind, uid: 501, home: root}).render(spec)
+			assert.Contains(t, launchdPlist, "<string>"+stable+"</string>")
+			assert.NotContains(t, launchdPlist, "Cellar")
+
+			systemdUnit := (&systemdManager{kind: tc.kind, user: "me", home: root}).render(spec)
+			assert.Contains(t, systemdUnit, `ExecStart="`+stable+`"`)
+			assert.NotContains(t, systemdUnit, "Cellar")
+		})
+	}
+
+	// Simulate brew upgrade + cleanup: point the stable link at 0.51.0 and
+	// remove the 0.50.0 Cellar directory. The recorded service BinPath must
+	// still resolve to the upgraded binary.
+	newCellar := filepath.Join(prefix, "Cellar", "agentsview", "0.51.0", "bin", "agentsview")
+	writeFakeExecutable(t, newCellar)
+	require.NoError(t, os.Remove(stable))
+	requireSymlink(t, filepath.Join("..", "Cellar", "agentsview", "0.51.0", "bin", "agentsview"), stable)
+	require.NoError(t, os.RemoveAll(filepath.Join(prefix, "Cellar", "agentsview", "0.50.0")))
+
+	resolvedAfterUpgrade, err := filepath.EvalSymlinks(recordedBin)
+	require.NoError(t, err)
+	assert.Equal(t, newCellar, resolvedAfterUpgrade)
 }

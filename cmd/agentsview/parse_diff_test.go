@@ -25,7 +25,9 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-const geminiAppsCLIHTML = `<html><head><title>My Activity History</title></head><body><div class="outer-cell"><div class="header-cell"><h3>Gemini Apps</h3><p>Prompted</p><p>Jan 2, 2025, 3:04:05 PM EDT</p></div><div class="content-cell"><p>cli prompt</p><p>cli answer</p></div></div></body></html>`
+// geminiAppsCLIHTML is one Prompted record in the cell layout Google Takeout
+// writes.
+const geminiAppsCLIHTML = `<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM EDT<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`
 
 func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
@@ -68,7 +70,7 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
 		nonPrompt,
-		[]byte(strings.Replace(geminiAppsCLIHTML, "<p>Prompted</p>", "<p>Canvas</p>", 1)),
+		[]byte(strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
 		0o644,
 	))
 	stats, err = runImportDispatch(
@@ -96,8 +98,8 @@ func claudeAIExportFile(t *testing.T, n int) string {
 
 func TestImportSessionsReplace(t *testing.T) {
 	testDataDir(t)
-	require.NoError(t, importSessions(ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
-	require.NoError(t, importSessions(ImportConfig{
+	require.NoError(t, importSessions(t.Context(), ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
+	require.NoError(t, importSessions(t.Context(), ImportConfig{
 		Type: "claude-ai", Path: claudeAIExportFile(t, 1), Replace: []string{"claude-ai:replace-001"},
 	}))
 
@@ -117,7 +119,7 @@ func TestImportSessionsReplace(t *testing.T) {
 
 func TestImportSessionsRejectsReplaceForGeminiApps(t *testing.T) {
 	dataDir := testDataDir(t)
-	err := importSessions(ImportConfig{
+	err := importSessions(t.Context(), ImportConfig{
 		Type: "gemini-apps", Path: filepath.Join(t.TempDir(), "missing.html"),
 		Replace: []string{"x"},
 	})
@@ -140,18 +142,11 @@ func isolateParseDiffEnv(t *testing.T) {
 	}
 }
 
-func TestParseDiff_RegisteredInRootHelp(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "--help")
-	require.NoError(t, err, "Execute")
-	assert.Contains(t, help, "parse-diff",
-		"root help should list the parse-diff command")
-}
-
 func TestParseDiff_UnknownAgentListsSupported(t *testing.T) {
 	testDataDir(t)
 
 	_, err := executeCommand(newRootCommand(),
-		"parse-diff", "--agent", "definitely-not-an-agent")
+		"archive", "diff", "--agent", "definitely-not-an-agent")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(),
 		`unknown agent "definitely-not-an-agent"`)
@@ -188,7 +183,7 @@ func TestParseDiff_RejectsAgentsWithoutOnDiskSource(t *testing.T) {
 			testDataDir(t)
 
 			_, err := executeCommand(newRootCommand(),
-				"parse-diff", "--agent", tc.agent)
+				"archive", "diff", "--agent", tc.agent)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), fmt.Sprintf(
 				"agent %q is not supported by parse-diff", tc.agent))
@@ -200,7 +195,7 @@ func TestParseDiff_RejectsNegativeLimit(t *testing.T) {
 	testDataDir(t)
 
 	_, err := executeCommand(newRootCommand(),
-		"parse-diff", "--limit", "-1")
+		"archive", "diff", "--limit", "-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--limit must be >= 0")
 }
@@ -331,7 +326,7 @@ func TestParseDiffSupportedAgentsIncludesProviderAuthoritativeAgents(t *testing.
 func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
 	isolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "parse-diff")
+	out, err := executeCommand(newRootCommand(), "archive", "diff")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Parse diff: 0 files re-parsed (all agents)")
 	assert.Contains(t, out, "Summary")
@@ -344,7 +339,7 @@ func TestParseDiff_EmptyArchiveRunsClean(t *testing.T) {
 func TestParseDiff_JSONShape(t *testing.T) {
 	isolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "parse-diff", "--json")
+	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]any
@@ -949,7 +944,7 @@ func TestRenderParseDiffReport_PendingResyncVerbose(t *testing.T) {
 func TestParseDiff_JSONSessionsAndDBPath(t *testing.T) {
 	isolateParseDiffEnv(t)
 
-	out, err := executeCommand(newRootCommand(), "parse-diff", "--json")
+	out, err := executeCommand(newRootCommand(), "archive", "diff", "--json")
 	require.NoError(t, err)
 
 	var got map[string]jsontext.Value

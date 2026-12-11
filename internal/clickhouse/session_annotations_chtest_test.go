@@ -8,11 +8,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 func TestClickHouseSessionAnnotationParity(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	dbtest.SeedSessionAnnotations(t, local)
@@ -28,6 +30,7 @@ func TestClickHouseSessionAnnotationParity(t *testing.T) {
 // A mirror pushed before the annotation columns existed gains them in
 // place, and its existing rows read back as unlabeled and unlinked.
 func TestEnsureSchemaAddsAnnotationColumnsToOlderMirror(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _, _ := newPushedStore(t)
 	conn := store.DB()
@@ -47,4 +50,36 @@ func TestEnsureSchemaAddsAnnotationColumnsToOlderMirror(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Nil(t, got.Labels)
 	assert.Nil(t, got.PRLinks)
+}
+
+func TestSessionExclusionCounts(t *testing.T) {
+	t.Parallel()
+	local, target := seedFixture(t)
+	dbtest.SeedSessionExclusions(t, local)
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	dbtest.AssertSessionExclusionCounts(t, store)
+}
+
+func TestClickHousePushResolvedBranchPRLink(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	dbtest.SeedPushPRSession(t, local)
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	dbtest.ResolvePushPRSession(t, local)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	page, err := store.ListSessions(ctx, db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
 }

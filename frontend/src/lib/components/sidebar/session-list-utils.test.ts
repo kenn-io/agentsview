@@ -1,16 +1,15 @@
 import { describe, it, expect } from "vite-plus/test";
 import type { Session } from "../../api/types.js";
-import { buildSessionGroups, type SessionGroup } from "../../stores/sessions.svelte.js";
+import { buildSessionGroups, type SessionGroup } from "../../stores/sessionGroups.js";
 import {
   ITEM_HEIGHT,
   HEADER_HEIGHT,
-  STORAGE_KEY,
   adjacentVisibleSessionId,
   buildGroupSections,
   buildDisplayItems,
   computeTotalSize,
   findStart,
-  isSubagentDescendant,
+  subagentDescendantMatcher,
   selectPrimaryId,
 } from "./session-list-utils.js";
 import type { DisplayItem } from "./session-list-utils.js";
@@ -68,7 +67,6 @@ function makeGroup(agent: string, sessionCount = 1, idPrefix?: string): SessionG
     sessions,
     primarySessionId: sessions[0]!.id,
     totalMessages: sessions.reduce((s, x) => s + x.message_count, 0),
-    firstMessage: sessions[0]!.first_message,
     startedAt: sessions[0]!.started_at,
     endedAt: sessions[sessions.length - 1]!.ended_at,
   };
@@ -126,7 +124,6 @@ describe("buildGroupSections", () => {
       sessions: [session],
       primarySessionId: "primary-1",
       totalMessages: 10,
-      firstMessage: "hi",
       startedAt: "2025-01-01T00:00:00Z",
       endedAt: "2025-01-01T01:00:00Z",
     };
@@ -143,7 +140,6 @@ describe("buildGroupSections", () => {
       sessions: [],
       primarySessionId: "nonexistent",
       totalMessages: 0,
-      firstMessage: null,
       startedAt: null,
       endedAt: null,
     };
@@ -191,6 +187,17 @@ describe("buildDisplayItems (ungrouped)", () => {
     }
   });
 
+  it("reserves room for timestamps when years are shown", () => {
+    const groups = [makeGroup("claude", 2, "a"), makeGroup("gpt", 1, "b")];
+    const expanded = new Set(["a-session-0"]);
+    const items = buildDisplayItems(groups, [], "none", new Set(), expanded, true);
+    expect(items.map((item) => [item.top, item.height])).toEqual([
+      [0, 56],
+      [56, 50],
+      [106, 56],
+    ]);
+  });
+
   it("attaches correct group reference", () => {
     const groups = [makeGroup("claude", 2, "a")];
     const items = buildDisplayItems(groups, [], "none", new Set(), new Set());
@@ -202,17 +209,6 @@ describe("buildDisplayItems (ungrouped)", () => {
   it("returns empty array for no groups", () => {
     const items = buildDisplayItems([], [], "none", new Set(), new Set());
     expect(items).toEqual([]);
-  });
-
-  it("all ids are unique", () => {
-    const groups = [
-      makeGroup("claude", 1, "a"),
-      makeGroup("claude", 1, "b"),
-      makeGroup("gpt", 1, "c"),
-    ];
-    const items = buildDisplayItems(groups, [], "none", new Set(), new Set());
-    const ids = items.map((i) => i.id);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 });
 
@@ -365,7 +361,6 @@ describe("adjacentVisibleSessionId", () => {
       sessions: [root, child],
       primarySessionId: root.id,
       totalMessages: root.message_count + child.message_count,
-      firstMessage: root.first_message,
       startedAt: root.started_at,
       endedAt: child.ended_at,
     };
@@ -405,7 +400,6 @@ describe("adjacentVisibleSessionId", () => {
       sessions: [root, continuation, hidden],
       primarySessionId: root.id,
       totalMessages: 30,
-      firstMessage: root.first_message,
       startedAt: root.started_at,
       endedAt: hidden.ended_at,
     };
@@ -549,29 +543,10 @@ describe("findStart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// STORAGE_KEY constant
-// ---------------------------------------------------------------------------
-
-describe("STORAGE_KEY", () => {
-  it("has the expected value for localStorage persistence", () => {
-    expect(STORAGE_KEY).toBe("agentsview-group-by-agent");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Unique id stability
 // ---------------------------------------------------------------------------
 
 describe("DisplayItem id stability", () => {
-  it("produces identical ids for the same input", () => {
-    const groups = [makeGroup("claude", 1, "c1"), makeGroup("gpt", 1, "g1")];
-    const sections = buildGroupSections(groups, "agent");
-    const items1 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-    const items2 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-
-    expect(items1.map((i) => i.id)).toEqual(items2.map((i) => i.id));
-  });
-
   it("ungrouped ids are deterministic from primarySessionId", () => {
     const groups = [makeGroup("claude", 1, "x"), makeGroup("gpt", 1, "y")];
     const items = buildDisplayItems(groups, [], "none", new Set(), new Set());
@@ -595,57 +570,6 @@ describe("DisplayItem id stability", () => {
 // ---------------------------------------------------------------------------
 
 describe("starred-only session count", () => {
-  function filterGroupsForStarred(groups: SessionGroup[], starredIds: Set<string>): SessionGroup[] {
-    return groups
-      .map((g) => {
-        const filtered = g.sessions.filter((s) => starredIds.has(s.id));
-        const primaryStillPresent = filtered.some((s) => s.id === g.primarySessionId);
-        return {
-          ...g,
-          sessions: filtered,
-          primarySessionId: primaryStillPresent
-            ? g.primarySessionId
-            : selectPrimaryId(filtered, g.key),
-        };
-      })
-      .filter((g) => g.sessions.length > 0);
-  }
-
-  it("counts individual sessions, not groups", () => {
-    const g1 = makeGroup("claude", 3, "c");
-    const g2 = makeGroup("gpt", 3, "g");
-    const groups = [g1, g2];
-
-    const starred = new Set(["c-session-0", "c-session-2", "g-session-1"]);
-    const filtered = filterGroupsForStarred(groups, starred);
-
-    const count = filtered.reduce((n, g) => n + g.sessions.length, 0);
-    expect(count).toBe(3);
-    expect(filtered).toHaveLength(2);
-  });
-
-  it("excludes groups with no starred sessions", () => {
-    const g1 = makeGroup("claude", 2, "c");
-    const g2 = makeGroup("gpt", 2, "g");
-    const groups = [g1, g2];
-
-    const starred = new Set(["c-session-0"]);
-    const filtered = filterGroupsForStarred(groups, starred);
-
-    const count = filtered.reduce((n, g) => n + g.sessions.length, 0);
-    expect(count).toBe(1);
-    expect(filtered).toHaveLength(1);
-  });
-
-  it("returns zero when nothing is starred", () => {
-    const groups = [makeGroup("claude", 3, "c")];
-    const filtered = filterGroupsForStarred(groups, new Set());
-
-    const count = filtered.reduce((n, g) => n + g.sessions.length, 0);
-    expect(count).toBe(0);
-    expect(filtered).toHaveLength(0);
-  });
-
   it("preserves ancestry classification via allSessions when parent is unstarred", () => {
     // root -> teammate (unstarred) -> continuation (starred)
     // The continuation should still be classified as a teammate
@@ -674,7 +598,6 @@ describe("starred-only session count", () => {
       allSessions: fullSessions, // full list for ancestry
       primarySessionId: "root",
       totalMessages: 30,
-      firstMessage: "hi",
       startedAt: "2025-01-01T00:00:00Z",
       endedAt: "2025-01-01T01:00:00Z",
     };
@@ -694,42 +617,63 @@ describe("starred-only session count", () => {
     expect(contItem).toBeDefined();
     expect(contItem!.depth).toBe(2);
   });
+});
 
-  it("recomputes primarySessionId using recency when original primary is unstarred", () => {
-    // Root session s0 is the primary, children s1 and s2 are starred.
-    // s2 is more recent so it should become the new primary.
-    const root = makeSession({ id: "s0", agent: "claude" });
-    const child1 = makeSession({
-      id: "s1",
-      agent: "claude",
-      parent_session_id: "s0",
-      ended_at: "2025-01-01T01:00:00Z",
+describe("ancestry classification across a group", () => {
+  it("keeps continuations, subagent descendants, and teammate descendants in their sections", () => {
+    const chain = Array.from({ length: 100 }, (_, i) =>
+      makeSession({
+        id: `session-${i}`,
+        parent_session_id: i ? `session-${i - 1}` : undefined,
+        relationship_type: i === 50 ? "subagent" : i ? "continuation" : undefined,
+      }),
+    );
+    const teammate = makeSession({
+      id: "teammate",
+      parent_session_id: "session-0",
+      first_message: "<teammate-message>hello</teammate-message>",
     });
-    const child2 = makeSession({
-      id: "s2",
-      agent: "claude",
-      parent_session_id: "s0",
-      ended_at: "2025-01-02T01:00:00Z",
+    const continuation = makeSession({
+      id: "team-continuation",
+      parent_session_id: "teammate",
+      relationship_type: "continuation",
     });
-    const group: SessionGroup = {
-      key: "s0",
-      project: "test",
-      sessions: [root, child1, child2],
-      primarySessionId: "s0",
-      totalMessages: 30,
-      firstMessage: "hi",
-      startedAt: "2025-01-01T00:00:00Z",
-      endedAt: "2025-01-02T01:00:00Z",
-    };
+    const groups = buildSessionGroups([...chain, teammate, continuation]);
+    const items = buildDisplayItems(groups, [], "none", new Set(), new Set(["session-0"]));
+    expect(items.filter((item) => item.isChild).map((item) => item.session?.id)).toEqual(
+      chain.slice(1, 50).map((session) => session.id),
+    );
+    expect(items.filter((item) => item.isChild).every((item) => item.depth === 1)).toBe(true);
+    expect(items.find((item) => item.type === "subagent-group")?.memberSessionIds).toEqual(
+      chain.slice(50).map((session) => session.id),
+    );
+    expect(items.find((item) => item.type === "team-group")?.memberSessionIds).toEqual([
+      "teammate",
+      "team-continuation",
+    ]);
+  });
 
-    // Only children are starred, not the root.
-    const starred = new Set(["s1", "s2"]);
-    const filtered = filterGroupsForStarred([group], starred);
-
-    expect(filtered).toHaveLength(1);
-    // primarySessionId must be the most recent surviving session.
-    expect(filtered[0]!.primarySessionId).toBe("s2");
-    expect(filtered[0]!.sessions.some((s) => s.id === filtered[0]!.primarySessionId)).toBe(true);
+  it("classifies a shared child using each group's own ancestry pool", () => {
+    const a = makeSession({ id: "a", relationship_type: "subagent" });
+    const b = makeSession({ id: "b" });
+    const child = makeSession({ id: "shared", parent_session_ids: ["a", "b"] });
+    const groups = [a, b].map((root) => ({
+      ...makeGroup("claude"),
+      key: root.id,
+      primarySessionId: root.id,
+      sessions: [root, child],
+    }));
+    const items = buildDisplayItems(groups, [], "none", new Set(), new Set(["a", "b"]));
+    expect(
+      items
+        .filter((item) => item.type === "subagent-group")
+        .map((item) => [item.group?.key, item.memberSessionIds]),
+    ).toEqual([["a", ["shared"]]]);
+    expect(
+      items
+        .filter((item) => item.isChild)
+        .map((item) => [item.group?.key, item.session?.id, item.depth]),
+    ).toEqual([["b", "shared", 1]]);
   });
 });
 
@@ -792,7 +736,6 @@ describe("child classification precedence", () => {
       sessions: [root, teammate, subagent],
       primarySessionId: "root",
       totalMessages: 30,
-      firstMessage: "hi",
       startedAt: "2025-01-01T00:00:00Z",
       endedAt: "2025-01-01T01:00:00Z",
     };
@@ -851,7 +794,6 @@ describe("child classification precedence", () => {
       sessions: [root, sub1, sub2, sub3],
       primarySessionId: "root",
       totalMessages: 40,
-      firstMessage: "hi",
       startedAt: "2025-01-01T00:00:00Z",
       endedAt: "2025-01-03T01:00:00Z",
     };
@@ -867,7 +809,7 @@ describe("child classification precedence", () => {
     expect(childItems[2]!.session!.id).toBe("sub-old");
   });
 
-  it("isSubagentDescendant returns true for child of subagent", () => {
+  it("subagentDescendantMatcher returns true for child of subagent", () => {
     const subagent = makeSession({
       id: "sub",
       relationship_type: "subagent",
@@ -876,7 +818,7 @@ describe("child classification precedence", () => {
       id: "child",
       parent_session_id: "sub",
     });
-    expect(isSubagentDescendant(child, [subagent, child])).toBe(true);
+    expect(subagentDescendantMatcher([subagent, child])(child)).toBe(true);
   });
 });
 
@@ -941,5 +883,96 @@ describe("selectPrimaryId", () => {
       ended_at: undefined,
     });
     expect(selectPrimaryId([a, b], "key")).toBe("b");
+  });
+});
+
+describe("nested subagent rows", () => {
+  // A launches B and D; B launches C. D is the most recent sibling.
+  function launchedTree(): Session[] {
+    const sub = (id: string, parent: string, ended: string) =>
+      makeSession({
+        id,
+        parent_session_id: parent,
+        relationship_type: "subagent",
+        ended_at: ended,
+      });
+    return [
+      makeSession({ id: "a" }),
+      sub("b", "a", "2025-01-02T00:00:00Z"),
+      sub("c", "b", "2025-01-02T01:00:00Z"),
+      sub("d", "a", "2025-01-03T00:00:00Z"),
+    ];
+  }
+
+  function rows(group: SessionGroup) {
+    const expanded = new Set(["a", "subagent:a"]);
+    return buildDisplayItems([group], [], "none", new Set(), expanded)
+      .filter((item) => item.isChild)
+      .map((item) => [item.session!.id, item.depth, item.isLastChild]);
+  }
+
+  it.each([
+    {
+      name: "each run under its launcher at its depth",
+      run: () => {
+        const [group] = buildSessionGroups(launchedTree());
+        return rows(group!);
+      },
+      expected: [
+        ["d", 2, false],
+        ["b", 2, true],
+        ["c", 3, true],
+      ],
+    },
+    {
+      name: "a shared run under the launcher each group shows",
+      run: () => {
+        const sub = (id: string, parents: string[]) =>
+          makeSession({ id, parent_session_ids: parents, relationship_type: "subagent" });
+        const groups = buildSessionGroups([
+          makeSession({ id: "a1" }),
+          makeSession({ id: "a2" }),
+          sub("b1", ["a1"]),
+          sub("b3", ["a1"]),
+          sub("b2", ["a2"]),
+          sub("c", ["b1", "b3", "b2"]),
+        ]);
+        return ["a1", "a2"].map((key) => {
+          const group = groups.find((g) => g.key === key)!;
+          const expanded = new Set([key, `subagent:${key}`]);
+          return buildDisplayItems([group], [], "none", new Set(), expanded)
+            .filter((item) => item.isChild)
+            .map((item) => [item.session!.id, item.depth]);
+        });
+      },
+      expected: [
+        [
+          ["b1", 2],
+          ["b3", 2],
+          ["c", 3],
+        ],
+        [
+          ["b2", 2],
+          ["c", 3],
+        ],
+      ],
+    },
+    {
+      name: "a run at the root when a filter hides its launcher",
+      run: () => {
+        const [full] = buildSessionGroups(launchedTree());
+        return rows({
+          ...full!,
+          sessions: full!.sessions.filter((s) => s.id !== "b"),
+          allSessions: full!.sessions,
+        });
+      },
+      expected: [
+        ["d", 2, false],
+        ["c", 2, true],
+      ],
+    },
+  ])("renders $name", ({ run, expected }) => {
+    expect(run()).toEqual(expected);
   });
 });

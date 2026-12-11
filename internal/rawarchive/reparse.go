@@ -93,6 +93,7 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 	defer func() { retErr = errors.Join(retErr, scratch.Close()) }()
 	scratch.SetToolResultImages(a.database.ToolResultImages())
 	scratch.SetAssetsDir(a.database.AssetsDir())
+	scratch.UseConfiguredWorktreeMappingsFrom(a.database)
 	suppressed := make(map[string]bool)
 	policies := make(map[string]map[string]db.RawArchiveSuppression)
 	for i, source := range selected {
@@ -121,7 +122,7 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 			return report, err
 		}
 	}
-	if err := scratch.CopySessionMetadataFrom(a.database.Path()); err != nil {
+	if err := scratch.CopySessionMetadataFrom(ctx, a.database.Path()); err != nil {
 		return report, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -136,7 +137,7 @@ func (a *Archive) Reparse(ctx context.Context, opts ReparseOptions) (report Repo
 	engine := syncer.NewEngine(ctx, a.database, syncer.EngineConfig{Ephemeral: true})
 	defer engine.Close()
 	a.report("Installing reparsed archive")
-	installed, err := engine.SwapResyncDatabase(scratchPath)
+	installed, err := engine.SwapResyncDatabase(ctx, scratchPath)
 	if installed {
 		report.Parsed = len(selected)
 		report.Suppressed = len(suppressed)
@@ -182,13 +183,12 @@ func (a *Archive) reparseSource(ctx context.Context, scratch *db.DB, scratchDir 
 		if err != nil {
 			return err
 		}
-		sourcePaths = equivalentSourcePaths(prepared.SourcePaths, root.OriginalPath, rootAliases)
+		sourcePaths = EquivalentSourcePaths(prepared.SourcePaths, root.OriginalPath, rootAliases)
 	}
 	// The owner may have stored a session under an older machine key that
 	// now resolves to this installation.
 	ownedBy := func(machine string) bool {
-		return machine == root.DeviceID ||
-			(root.DeviceID == owner && (machine == "" || machine == "local" || aliases[machine] == owner))
+		return MachineOwnedBy(machine, root.DeviceID, owner, aliases)
 	}
 	active := make(map[string]bool)
 	for _, path := range sourcePaths {
@@ -233,7 +233,7 @@ func (a *Archive) reparseSource(ctx context.Context, scratch *db.DB, scratchDir 
 		}
 		s.Machine = root.DeviceID
 		seen[s.ID] = true
-		if d, ok := suppressionFor(policy, native); root.DeviceID != owner && ok && (d.Provider == "" || d.Provider == root.Provider) {
+		if d, ok := rawderive.SuppressionFor(policy, native); root.DeviceID != owner && ok && (d.Provider == "" || d.Provider == root.Provider) {
 			suppressed[s.ID] = true
 			return false, nil
 		}
@@ -334,9 +334,15 @@ func (a *Archive) reparseSource(ctx context.Context, scratch *db.DB, scratchDir 
 	return nil
 }
 
-// equivalentSourcePaths adds each recorded alias spelling of paths beneath the
+// MachineOwnedBy reports whether a machine key belongs to the captured root owner.
+func MachineOwnedBy(machine, rootDevice, owner string, aliases map[string]string) bool {
+	return machine == rootDevice ||
+		(rootDevice == owner && (machine == "" || machine == "local" || aliases[machine] == owner))
+}
+
+// EquivalentSourcePaths adds each recorded alias spelling of paths beneath the
 // root's original path. Paths keep the source machine's separator.
-func equivalentSourcePaths(paths []string, original string, aliases []string) []string {
+func EquivalentSourcePaths(paths []string, original string, aliases []string) []string {
 	out := slices.Clone(paths)
 	for _, path := range paths {
 		rest, ok := strings.CutPrefix(path, original)
@@ -350,22 +356,4 @@ func equivalentSourcePaths(paths []string, original string, aliases []string) []
 		}
 	}
 	return out
-}
-
-// suppressionFor finds the suppression recorded for a parser identity. Captures
-// made before data version 134 key a Codex revert page by its bare rollout id,
-// while the parser now emits "<thread>_<rollout>", so that spelling also
-// matches the page's rollout.
-func suppressionFor(policy map[string]db.RawArchiveSuppression, native string) (db.RawArchiveSuppression, bool) {
-	if d, ok := policy[native]; ok {
-		return d, true
-	}
-	prefixEnd := strings.LastIndex(native, ":") + 1
-	raw := native[prefixEnd:]
-	// "<thread>_<rollout>" with two UUIDs.
-	if len(raw) != 73 || raw[36] != '_' {
-		return db.RawArchiveSuppression{}, false
-	}
-	d, ok := policy[native[:prefixEnd]+raw[37:]]
-	return d, ok
 }

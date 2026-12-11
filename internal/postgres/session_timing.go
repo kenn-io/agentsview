@@ -58,16 +58,17 @@ func (s *Store) queryTurnRows(
 		    m.session_id, m.ordinal, m.timestamp, m.has_tool_use,
 		    m.role, m.is_system,
 		    CASE WHEN `+db.PostgresSystemPrefixSQL("m.content", "m.role")+` THEN FALSE ELSE TRUE END AS is_system_prefixed,
-		    COALESCE(m.source_subtype, '') AS source_subtype, m.content_length,
-		    (round(EXTRACT(EPOCH FROM (
+		    m.source_subtype, m.content_length,
+		    (EXTRACT(EPOCH FROM (
 		      COALESCE(
 		        LEAD(m.timestamp) OVER (ORDER BY m.ordinal),
 		        s.ended_at
 		      ) - m.timestamp
-		    )) * 1000))::bigint AS delta_ms
+		    )) * 1000)::bigint AS delta_ms
 		  FROM messages m
 		  LEFT JOIN sessions s ON s.id = m.session_id
 		  WHERE m.session_id = $1
+		    AND `+db.ExcludeClaudeHooksSQL("m.source_subtype")+`
 		) m2
 		ORDER BY m2.ordinal
 	`, sessionID)
@@ -120,6 +121,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT
 		  tc.message_ordinal,
+		  tc.call_index,
 		  tc.tool_use_id,
 		  tc.tool_name,
 		  tc.category,
@@ -155,7 +157,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		FROM tool_calls tc
 		`+subagentJoin+`
 		WHERE tc.session_id = $1
-		ORDER BY tc.message_ordinal, tc.id
+		ORDER BY tc.message_ordinal, tc.call_index, tc.id
 	`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("querying timing calls: %w", err)
@@ -164,12 +166,12 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 
 	var out []db.CallRow
 	for rows.Next() {
-		var msgOrdinal int
+		var msgOrdinal, callIndex int
 		var toolUseID, inputJSON, skill, sub sql.NullString
 		var executionStarted, executionCompleted, subagentStarted, subagentEnded *time.Time
 		var toolName, category string
 		if err := rows.Scan(
-			&msgOrdinal, &toolUseID, &toolName, &category,
+			&msgOrdinal, &callIndex, &toolUseID, &toolName, &category,
 			&skill, &sub, &inputJSON, &executionStarted, &executionCompleted,
 			&subagentStarted, &subagentEnded,
 		); err != nil {
@@ -177,6 +179,7 @@ func (s *Store) queryCallRowsWithJoin(ctx context.Context, sessionID, subagentJo
 		}
 		r := db.CallRow{
 			MessageID: int64(msgOrdinal),
+			CallIndex: callIndex,
 			ToolName:  toolName,
 			Category:  category,
 		}

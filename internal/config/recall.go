@@ -49,13 +49,17 @@ type RecallExtractConfig struct {
 	// extracted, so sessions that resume shortly after ending settle
 	// first. Default "30m".
 	QuietPeriod string `toml:"quiet_period" json:"quiet_period"`
-	// BackstopInterval is a parseable duration string for the daemon's
-	// periodic catch-up scan. Default "1h"; a negative duration disables
-	// it (event-driven passes still run).
+	// BackstopInterval is how often the daemon's periodic full scan runs,
+	// read via ParseBackstopInterval. Default "1h"; "off" disables it
+	// (startup, sync-triggered, and periodic incremental passes still run).
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
 	// FailureBackoff is how long a failed session waits before being
 	// retried. Default "1h".
 	FailureBackoff string `toml:"failure_backoff" json:"failure_backoff"`
+	// Projects and ExcludeProjects restrict extraction to or away from exact
+	// project names. They are mutually exclusive and outside corpus identity.
+	Projects        []string `toml:"projects" json:"projects,omitempty"`
+	ExcludeProjects []string `toml:"exclude_projects" json:"exclude_projects,omitempty"`
 	// CandidateFindings selects how candidate-confidence secret findings
 	// (high-entropy assignments, JWT-shaped tokens, basic-auth URLs — the
 	// heuristics `secrets list` hides by default) gate extraction: "block"
@@ -76,6 +80,9 @@ type RecallExtractServerConfig struct {
 	// APIKeyEnv names the environment variable holding the API key.
 	// Empty means anonymous access.
 	APIKeyEnv string `toml:"api_key_env" json:"api_key_env,omitempty"`
+	// APIKeyFile names a private file holding the API key, read when the
+	// [recall.extract] section loads. It is the alternative to APIKeyEnv.
+	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
 	// Timeout is a parseable duration string applied to each model call.
 	// Distillation calls on local models are slow; default "120s".
 	Timeout string `toml:"timeout" json:"timeout"`
@@ -89,15 +96,26 @@ type RecallExtractServerConfig struct {
 	// between parallel requests, while hosted endpoints and servers that
 	// batch concurrent requests finish a backlog faster with more.
 	Concurrency int `toml:"concurrency" json:"concurrency"`
+
+	// apiKey holds the key read from APIKeyFile.
+	apiKey string
 }
 
-// APIKey reads the API key from the environment variable named by
-// APIKeyEnv. Returns "" when APIKeyEnv is unset.
-func (s RecallExtractServerConfig) APIKey() string {
-	if s.APIKeyEnv == "" {
-		return ""
+// APIKey returns the key read when the config loaded. Otherwise it reads
+// APIKeyFile, which a command that loaded the config without the
+// [recall.extract] scope has not read yet, or the environment variable
+// APIKeyEnv names. It returns "" when no key is set.
+func (s RecallExtractServerConfig) APIKey() (string, error) {
+	if s.apiKey != "" {
+		return s.apiKey, nil
 	}
-	return os.Getenv(s.APIKeyEnv)
+	if strings.TrimSpace(s.APIKeyFile) != "" {
+		return readSettingSecretFile("api_key_file", s.APIKeyFile)
+	}
+	if s.APIKeyEnv == "" {
+		return "", nil
+	}
+	return os.Getenv(s.APIKeyEnv), nil
 }
 
 // RecallExtractPromptsConfig selects the prompt profile and optional
@@ -155,10 +173,38 @@ func (c RecallExtractConfig) AllowCandidateFindings() bool {
 	return c.CandidateFindings == RecallCandidateFindingsAllow
 }
 
-// Validate checks the extraction config for internal consistency. When the
-// section is disabled, it validates only CandidateFindings because the
-// reconcile-only daemon path still applies that policy to a serving corpus.
+// resolveRecallExtractSecrets validates the section and, when extraction is
+// enabled, reads each server's api_key_file.
+func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if !c.Enabled {
+		return nil
+	}
+	for _, name := range sortedRecallServerNames(c.Servers) {
+		server := c.Servers[name]
+		if strings.TrimSpace(server.APIKeyFile) == "" {
+			continue
+		}
+		key, err := readSettingSecretFile(
+			fmt.Sprintf("[recall.extract.servers.%s] api_key_file", name),
+			server.APIKeyFile)
+		if err != nil {
+			return err
+		}
+		server.apiKey = key
+		c.Servers[name] = server
+	}
+	return nil
+}
+
+// Validate checks the extraction config for internal consistency. Even
+// when disabled, the daemon applies the eligibility policy to its corpus.
 func (c RecallExtractConfig) Validate() error {
+	if err := ValidateProjectFilters(c.Projects, c.ExcludeProjects); err != nil {
+		return fmt.Errorf("[recall.extract] %w", err)
+	}
 	switch c.CandidateFindings {
 	case "", RecallCandidateFindingsBlock, RecallCandidateFindingsAllow:
 	default:
@@ -216,15 +262,10 @@ func (c RecallExtractConfig) Validate() error {
 			"[recall.extract] quiet_period must not be negative, got %q",
 			c.QuietPeriod)
 	}
-	backstop, err := time.ParseDuration(c.BackstopInterval)
-	if err != nil {
+	if _, err := ParseBackstopInterval(c.BackstopInterval); err != nil {
 		return fmt.Errorf(
 			"[recall.extract] invalid backstop_interval %q: %w",
 			c.BackstopInterval, err)
-	}
-	if backstop == 0 {
-		return errors.New("[recall.extract] backstop_interval must not be zero; " +
-			"use a negative value to disable or omit for the 1h default")
 	}
 	backoff, err := time.ParseDuration(c.FailureBackoff)
 	if err != nil {
@@ -258,6 +299,10 @@ func (s RecallExtractServerConfig) validate(name string) error {
 	}
 	if err := ValidateExtractTransport(u, s.AllowHTTP); err != nil {
 		return fmt.Errorf("[recall.extract.servers.%s] %w", name, err)
+	}
+	if err := oneSecretSource(fmt.Sprintf("[recall.extract.servers.%s]", name),
+		"api_key_env", s.APIKeyEnv, "api_key_file", s.APIKeyFile); err != nil {
+		return err
 	}
 	timeout, err := time.ParseDuration(s.Timeout)
 	if err != nil {
@@ -452,6 +497,12 @@ func (c *Config) mergeRecallExtractTOML(file RecallConfig, meta toml.MetaData) {
 	}
 	if file.Extract.FailureBackoff != "" {
 		extract.FailureBackoff = file.Extract.FailureBackoff
+	}
+	if file.Extract.Projects != nil {
+		extract.Projects = file.Extract.Projects
+	}
+	if file.Extract.ExcludeProjects != nil {
+		extract.ExcludeProjects = file.Extract.ExcludeProjects
 	}
 	if file.Extract.CandidateFindings != "" {
 		extract.CandidateFindings = file.Extract.CandidateFindings

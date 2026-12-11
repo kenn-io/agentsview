@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"mime"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -13,22 +14,33 @@ import (
 // content can be a string or a JSON array of blocks.
 // Returns: flattened text (with inline [Thinking] markers for UI
 // compatibility), concatenated thinking-block text (no markers),
-// hasThinking, hasToolUse, tool calls, and tool results.
+// dialogue text, hasThinking, hasToolUse, tool calls, and tool results.
 // Thinking blocks are joined with "\n\n" to give an unambiguous
 // block boundary in the concatenated thinking text.
 func ExtractTextContent(
 	ctx context.Context, content gjson.Result,
-) (string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
+) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
+	return extractTextContent(ctx, content, parseToolResult)
+}
+
+// extractTextContent is ExtractTextContent with the caller's reader for
+// tool_result blocks.
+func extractTextContent(
+	ctx context.Context, content gjson.Result,
+	toolResult func(gjson.Result) (ParsedToolResult, bool),
+) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
 	if content.Type == gjson.String {
-		return content.Str, "", false, false, nil, nil
+		s := strings.Clone(content.Str)
+		return s, "", s, false, false, nil, nil
 	}
 
 	if !content.IsArray() {
-		return "", "", false, false, nil, nil
+		return "", "", "", false, false, nil, nil
 	}
 
 	var (
 		parts         []string
+		dialogueParts []string
 		thinkingParts []string
 		toolCalls     []ParsedToolCall
 		toolResults   []ParsedToolResult
@@ -41,6 +53,7 @@ func ExtractTextContent(
 			text := block.Get("text").Str
 			if text != "" {
 				parts = append(parts, text)
+				dialogueParts = append(dialogueParts, text)
 			}
 		case "thinking":
 			thinking := block.Get("thinking").Str
@@ -64,16 +77,27 @@ func ExtractTextContent(
 			}
 			parts = append(parts, rendering)
 		case "tool_result":
-			if tr, ok := parseToolResult(block); ok {
+			if tr, ok := toolResult(block); ok {
 				toolResults = append(toolResults, tr)
 			}
 		}
 		return true
 	})
 
-	return strings.Join(parts, "\n"),
-		strings.Join(thinkingParts, "\n\n"),
+	return joinCloned(parts, "\n"),
+		joinCloned(thinkingParts, "\n\n"), joinCloned(dialogueParts, "\n"),
 		hasThinking, hasToolUse, toolCalls, toolResults
+}
+
+func joinCloned(parts []string, sep string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return strings.Clone(parts[0])
+	default:
+		return strings.Join(parts, sep)
+	}
 }
 
 func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, bool) {
@@ -83,21 +107,21 @@ func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, boo
 	}
 	input := toolCallInput(block)
 	tc := ParsedToolCall{
-		ToolUseID: block.Get("id").Str,
-		ToolName:  name,
+		ToolUseID: strings.Clone(block.Get("id").Str),
+		ToolName:  strings.Clone(name),
 		Category:  NormalizeToolCategory(name),
-		InputJSON: input.Raw,
+		InputJSON: strings.Clone(input.Raw),
 	}
 	switch name {
 	case "Skill":
-		tc.SkillName = input.Get("skill").Str
+		tc.SkillName = strings.Clone(input.Get("skill").Str)
 	case "skill":
-		tc.SkillName = input.Get("skill").Str
+		tc.SkillName = strings.Clone(input.Get("skill").Str)
 		if tc.SkillName == "" {
-			tc.SkillName = input.Get("name").Str
+			tc.SkillName = strings.Clone(input.Get("name").Str)
 		}
 	default:
-		tc.SkillName = inferToolSkillName(ctx, name, tc.InputJSON)
+		tc.SkillName = strings.Clone(inferToolSkillName(ctx, name, tc.InputJSON))
 	}
 	return tc, true
 }
@@ -117,19 +141,33 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 	if tuid == "" {
 		return ParsedToolResult{}, false
 	}
-	rc := block.Get("content")
+	contentRaw, ok := objectMemberRaw(block.Raw, "content")
+	if !ok {
+		contentRaw = block.Get("content").Raw
+	}
 	status := ""
 	if block.Get("is_error").Type == gjson.True {
 		status = "errored"
 	}
 	return ParsedToolResult{
-		ToolUseID:                 tuid,
+		ToolUseID:                 strings.Clone(tuid),
 		Source:                    "tool_result",
 		Status:                    status,
-		ContentLength:             toolResultContentLength(rc),
-		ContentRaw:                rc.Raw,
+		ContentLength:             rawToolResultContentLength(contentRaw),
+		ContentRaw:                contentRaw,
 		PersistedOutputUnresolved: block.Get(persistedOutputUnresolvedKey).Bool(),
 	}, true
+}
+
+// rawToolResultContentLength is toolResultContentLength for a raw content
+// value. It measures a string without decoding it.
+func rawToolResultContentLength(raw string) int {
+	if body, ok := jsonStringBody(raw); ok {
+		if n, ok := decodeJSONStringBody(body, nil); ok {
+			return n
+		}
+	}
+	return toolResultContentLength(gjson.Parse(raw))
 }
 
 func toolResultContentLength(content gjson.Result) int {
@@ -137,6 +175,9 @@ func toolResultContentLength(content gjson.Result) int {
 		return len(content.Str)
 	}
 	if content.IsArray() {
+		if normalized, ok := decodeImageBearingContentArray(content); ok {
+			return len(normalized)
+		}
 		total := 0
 		content.ForEach(func(_, block gjson.Result) bool {
 			if t := block.Get("text").Str; t != "" {
@@ -158,10 +199,15 @@ func toolResultContentLength(content gjson.Result) int {
 	return 0
 }
 
-// DecodeContent extracts the text from a raw JSON tool result content
-// value (the ContentRaw field of ParsedToolResult). It handles both
-// plain string and array-of-blocks formats.
+// DecodeContent extracts the display payload from a raw JSON tool result
+// content value (the ContentRaw field of ParsedToolResult). It handles plain
+// strings, text arrays, Anthropic base64 image-bearing arrays (normalizing
+// image blocks into canonical input_image blocks alongside text), and iFlow
+// nested response objects.
 func DecodeContent(raw string) string {
+	if decoded, ok := decodeJSONString(raw); ok {
+		return decoded
+	}
 	return decodeContent(gjson.Parse(raw))
 }
 
@@ -170,6 +216,9 @@ func decodeContent(content gjson.Result) string {
 		return content.Str
 	}
 	if content.IsArray() {
+		if normalized, ok := decodeImageBearingContentArray(content); ok {
+			return normalized
+		}
 		var parts []string
 		content.ForEach(func(_, block gjson.Result) bool {
 			if t := block.Get("text").Str; t != "" {
@@ -188,6 +237,60 @@ func decodeContent(content gjson.Result) string {
 		).Str
 	}
 	return ""
+}
+
+func toolResultBlockImageURL(block gjson.Result) (string, bool) {
+	if block.Get("type").Str != "image" {
+		return "", false
+	}
+	source := block.Get("source")
+	if source.Get("type").Str != "base64" {
+		return "", false
+	}
+	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(source.Get("media_type").Str))
+	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "image/") {
+		return "", false
+	}
+	data := strings.TrimSpace(source.Get("data").Str)
+	if data == "" {
+		return "", false
+	}
+	return "data:" + strings.ToLower(mediaType) + ";base64," + data, true
+}
+
+func decodeImageBearingContentArray(content gjson.Result) (string, bool) {
+	hasImages := false
+	var blocks []map[string]string
+	content.ForEach(func(_, block gjson.Result) bool {
+		if imageURL, ok := toolResultBlockImageURL(block); ok {
+			hasImages = true
+			blocks = append(blocks, map[string]string{
+				"type":      "input_image",
+				"image_url": imageURL,
+			})
+			return true
+		}
+		if t := block.Get("text").Str; t != "" {
+			blocks = append(blocks, map[string]string{
+				"type": "text",
+				"text": t,
+			})
+		} else if r := block.Get("result").Str; r != "" {
+			blocks = append(blocks, map[string]string{
+				"type": "text",
+				"text": r,
+			})
+		}
+		return true
+	})
+	if !hasImages {
+		return "", false
+	}
+	encoded, err := json.Marshal(blocks, json.Deterministic(true))
+	if err != nil {
+		return "", false
+	}
+	return string(encoded), true
 }
 
 var todoIcons = map[string]string{
@@ -514,7 +617,7 @@ func ToolUseRenderingCandidates(
 	// These archives identify their renderer. Rebuilding unrelated providers'
 	// renderings repeatedly parses and copies arguments that may be megabytes.
 	switch agent {
-	case AgentClaude, AgentOpenClaude, AgentCowork:
+	case AgentClaude, AgentOpenClaude, AgentCowork, AgentClaudeAI:
 		return []ToolUseRenderingPair{{
 			Full:     ToolUseRendering(name, inputJSON),
 			Redacted: RedactedToolUseRendering(name, inputJSON),
@@ -716,7 +819,9 @@ func grokToolUseRendering(name, inputJSON string) string {
 		}
 		payload = gjson.Parse(input)
 	default:
-		return ""
+		// Native Grok Build tools render from their own arguments.
+		rendering, _ := grokNativeToolRendering(name, input)
+		return rendering
 	}
 	return grokBackendToolSummary(name, payload)
 }

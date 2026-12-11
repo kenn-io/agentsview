@@ -13,6 +13,7 @@ import (
 )
 
 func TestSyncZCodeTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := writeProcessProviderZCodeDB(t, filepath.Join(root, ".zcode", "cli"))
 	database := openTestDB(t)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	_ "embed"
 	"encoding/hex"
 	"errors"
@@ -23,7 +24,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 const projectIdentityRemoteScrubCompletedKey = "project_identity_remote_scrub_v1"
@@ -278,14 +281,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 //
 // (59: Ingest sanitization now covers tool_calls.input_json, which v58
 // left raw. Existing live rows need re-parsing so NUL/control bytes in
-// stored inputs are stripped before they can poison PostgreSQL/DuckDB
+// stored inputs are stripped before they can poison replica
 // pushes; orphaned/trashed rows are cleaned by the copy-time input pass
 // during the same resync.)
 //
 // (58: Persisted message/result content sanitization now covers
 // tool_calls.result_content and tool_result_events.content. Existing rows
 // need re-parsing so NUL/control bytes accepted by SQLite are stripped before
-// they can poison DuckDB mirrors.)
+// they can poison replicas.)
 //
 // (57: Antigravity-CLI transcript fidelity classification. Re-parsing
 // populates transcript_fidelity ("full"/"summary") on existing
@@ -305,8 +308,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (53: Recent Edits tool-call file_path extraction. Re-parsing
 // populates tool_calls.file_path for edit/write calls -- including
 // Kiro raw-diff inputs the JSON-only SQL backfill cannot recover --
-// and the resync's fresh created_at re-pushes affected sessions to the
-// PostgreSQL and DuckDB mirrors.)
+// and the resync's fresh created_at re-pushes affected sessions to
+// replicas.)
 // (52: Pi source lineage reparse.)
 // (51: Gemini cumulative-to-delta token reparse.)
 // (17: Codex <skill> template filtering.)
@@ -592,13 +595,215 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (139: a Codex cloud session with no token records and no plan usage
 // records gets an empty plan usage row, so usage reports count it as
 // billed as plan usage. Re-parse unchanged Codex cloud sources in place.)
-const dataVersion = 139
+// (140: strip gptme provider-routing suffixes from stored model IDs so catalog
+// pricing resolves. Re-parse unchanged gptme sources in place; source and
+// session identities are unchanged.)
+// (141: import provider-reported gptme costs as exact usage events. Re-parse
+// unchanged gptme sources in place; source and session identities are unchanged.)
+// (142: reparse classified dialogue in place.)
+// (143: keep each repeated antigravity-cli history.jsonl prompt as its own
+// turn when the SQLite decode missed it. Re-parse unchanged antigravity-cli
+// sources in place; source and session identities are unchanged.)
+// (144: reconcile Hermes and Augure Desktop model usage in place.)
+// (145: restore Claude-format channel messages in place, retaining retry identities.)
+// (146: retain explicit dialogue classification for visible conversation exports.)
+// (147: keep one tool call per VS Code toolCallId so transcripts render. Re-parse
+// VS Code-format sources in place; source and session identities are unchanged.)
+// (148: link ordinary Codex forks to the thread named by forked_from_id. Re-parse
+// Codex-format sources in place; source and session identities are unchanged.)
+// (149: reparse Command Code v3 transcripts, token usage, and fork links in place.)
+// (150: keep token usage on Claude assistant records that render no text, such
+// as blank thinking. Re-parse Claude-format sources in place; source and
+// session identities are unchanged.)
+// (151: record kiro-cli subagent spawns as Task calls linked to the subagent
+// sessions. Re-parse Kiro sources in place; source and session identities are
+// unchanged.)
+// (152: Codex cloud tool calls no longer copy the call into message text,
+// and each file of a change carries its own path and diff as input. Re-parse
+// Codex cloud sources in place; source and session identities are unchanged.)
+// (153: show images Codex generates, in local rollouts and Codex Cloud, as
+// tool-result images. Re-parse Codex-format and Codex Cloud sources in place;
+// source and session identities are unchanged.)
+// (154: repair growing VS Code-format replies. Re-parse VS Code Copilot and
+// Positron sources in place; source and session identities are unchanged.)
+// (155: add the Fast billing identity to Codex-format messages. Re-parse Codex
+// sources in place; source and session identities are unchanged.)
+// (156: type pi-subagents runs whose header records parentSession as
+// subagents instead of forks, and stop a nested run from resolving to itself.
+// Re-parse Pi-format sources in place; source and session identities are
+// unchanged.)
+// (157: capture Pi thinking level as reasoning effort. Re-parse Pi-format
+// sources in place; source and session identities are unchanged.)
+// (158: repair OMP path-based parent links and structural subagent classification.
+// Re-parse OMP sources in place; source and session identities are unchanged.)
+// (159: declare the contiguous Antigravity CLI scope for prompt-envelope
+// repair; source and session identities are unchanged.)
+// (160: remove injected Antigravity CLI prompt envelopes from stored user
+// messages and titles. Re-parse unchanged CLI sources in place.)
+// (161: record Posit Assistant per-message thinking effort as reasoning
+// effort. Re-parse Posit Assistant sources in place; source and session
+// identities are unchanged.)
+// (162: repair Codex-format forks that missed a parent page in their cached
+// directory inventory. Re-parse sources in place, preserving source and
+// session identities.)
+// (163: count Copilot CLI usage receipts. Re-parse Copilot sources in place;
+// source and session identities are unchanged.)
+// (164: restore code-mode wait output in Codex-format sessions. Re-parse
+// sources in place; source and session identities are unchanged.)
+// (165: show slash commands whose arguments contain "<" as "/name args"
+// prompts. Re-parse Claude-format, Grok and iFlow sources in place; source
+// and session identities are unchanged.)
+// (166: retain inbound Claude peer user records as system messages. Re-parse
+// Claude-format sources in place; source and session identities are unchanged.)
+// (167: retain Claude-format hook output as non-dialogue system rows.
+// Re-parse unchanged sources in place; source and session identities are
+// unchanged.)
+// (168: fill Antigravity working directories, projects, and sub-agent parents
+// from conversation_summaries.db. Re-parse unchanged antigravity and
+// antigravity-cli sources in place, so remote mirrors that are otherwise
+// unchanged catch up; source and session identities are unchanged.)
+// (169: keep DeepSeek Harness native message ids as message source ids.
+// Re-parse DeepSeek Harness sources in place; source and session identities
+// are unchanged.)
+// (170: reparse Codex sources for recovered commit links.)
+// (171: credit every record of a Claude response split by a tool result with
+// the response's web-search total. Re-parse Claude-format sources in place;
+// source and session identities are unchanged.)
+// (172: import Cursor IDE chunked conversation headers.)
+// (173: prevent older binaries from writing archives with an image-text index.)
+// (174: keep Codex reasoning summaries as thinking rows and compaction records
+// as compact boundaries, dedupe token_count by its whole info object, and stop
+// Codex Cloud compaction rows from repeating the divider label. Re-parse
+// Codex, TraeX, Augure Code, Open Interpreter, and Codex Cloud sources in
+// place; source and session identities are unchanged.)
+// (175: keep the token usage of assistant records that have no text or tool
+// call as hidden usage-only rows. Re-parse OpenCode-format, OpenClaw, QClaw,
+// Forge, Cline, Codex-format, and Gemini sources in place; source and session
+// identities are unchanged.)
+// (176: keep the cost Pi, OpenClaw, Shelley, fx, and OpenCode-format agents
+// record for their requests, as a recorded cost.)
+// (177: keep Claude Code's cost-state session total.)
+// (178: rebuild Grok history before each compaction from updates.jsonl, mark
+// compactions as compact boundaries, and render Grok tool calls in assistant
+// rows. Re-parse Grok sources in place; source and session identities are
+// unchanged.)
+// (179: count OpenCode-family reasoning tokens in output when the writer
+// stored output without them, and record reasoning_tokens. Re-parse OpenCode,
+// Kilo, MiMo Code and ICodeMate sources in place; source and session
+// identities are unchanged.)
+// (180: prevent older binaries from writing usage events without
+// occurred_at_us or querying the index it replaced.)
+// (181: prevent older binaries from reading or writing pricing metadata as
+// model_pricing rows after it moved to pricing_meta.)
+// (182: distinguish empty Evener compaction labels from source text. Re-parse
+// Evener sources in place; source and session identities are unchanged.)
+// (183: prefer structured Antigravity user prompts over skill expansions.)
+// (184: prevent older binaries from overwriting prompt-derived PR links.)
+// (185: prevent older binaries from clearing Cursor account usage stamps on reparse.)
+// (186: normalize Antigravity model display names and effort suffixes into base
+// model slugs plus messages.reasoning_effort. Re-parse Antigravity and
+// Antigravity CLI sources in place; source and session identities are unchanged.)
+// (187: re-parse compacted Hermes state.db sessions to exclude archived/hidden
+// rows and preserve display_order without losing companion suppression.)
+// (188: split Pi /skill: expansions into a skill row and the typed prompt.)
+// (189: normalize inline base64 tool-result image blocks in DecodeContent into
+// canonical input_image blocks so image retention, offload, and image_text
+// indexing see them. Re-parse toolResultContentLength and raw tool-result array
+// providers in place; source and session identities are unchanged.)
+// (190: include retained tool calls in pull request links.)
+// (191: import Antigravity CLI session titles from conversation_summaries.db;
+// native title reconciliation backfills stored sessions without reparsing.)
+// (192: use recorded labels for retained Codex runs.)
+// (193: classify Muse Personal runs from the source of their first user item.
+// Scheduled and upkeep runs are stored as session_kind muse-background;
+// delegated browser and subagent runs as non-interactive workers, with
+// subagent runs linked to the session named by their requester field.
+// Re-parse Muse Personal sources in place; source and session identities are
+// unchanged.)
+// (194: link Claude Code forks to the session their derived-from record
+// names and trim the replayed prefix. Re-parse Claude sources in place;
+// source and session identities are unchanged.)
+// (195: derive push links from retained tool calls.)
+// (196: read Claude Code subagent titles from sibling agent-*.meta.json
+// description fields when the transcript has no title of its own. Re-parse
+// Claude sources in place; source and session identities are unchanged.)
+// (197: capture repository touches for Claude and Codex sessions.)
+// (198: record the codex exec and claude -p runs a transcript's shell calls
+// started, so archived runs link to their launcher. Re-parse the Claude and
+// Codex parsers' providers in place; identities are unchanged.)
+// (199: read Antigravity conversation databases by the gemini_coder.Step
+// schema instead of guessing from the strings in each step. The database is
+// the transcript whenever it decodes; steps it left empty, such as cleared
+// tool output, are filled from the brain transcript, and tool output is
+// stored as the result of the call that produced it. Re-parse Antigravity
+// sources in place; source and session identities are unchanged.)
+// (200: drop skill names that came from unexpanded shell variables, version
+// folders, and Nix store hashes. Re-parse every provider that infers skills
+// from SKILL.md reads in place; source and session identities are unchanged.)
+// (201: reparse Codex-format sessions to count unmirrored usage records and
+// retain reasoning tokens.)
+// (202: record the first starting folder for Claude and Codex.)
+// (203: populate DialogueText for Antigravity user prompts and visible
+// assistant replies so visible conversation exports include Antigravity
+// dialogue without leaking thinking, tool renderings, or system rows.
+// Re-parse Antigravity sources in place; source and session identities are
+// unchanged.)
+// (204: restore Codex usage-only row classifications.)
+// (205: protect escaped conversation usage keys from older writers.)
+// (206: retain recorded workspace cwd for remote and foreign-machine
+// Antigravity and Antigravity CLI sources while keeping local filesystem
+// project discovery disabled for remote roots. Re-parse Antigravity sources
+// in place; source and session identities are unchanged.)
+// (207: preserve Cursor conversation keys when exporting usage.)
+// (208: prevent older binaries from writing archives with pushed sessions.)
+// (209: keep matching Codex token_count mirrors after foreground remote
+// compaction or legacy-session resume when thread_token_usage and
+// token_count.total_token_usage diverge. Re-parse Codex-format sessions whose
+// transcripts contain token_usage_record in place; source and session
+// identities are unchanged.)
+// (210: remove leading control wrappers and injected text from imported Codex
+// session titles.
+// Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
+// source and session identities are unchanged.)
+// (212: skip empty Antigravity CLI implicit/*.pb placeholders that have no
+// messages or usage events. Re-parse zero-message antigravity-cli implicit
+// rows in place so existing placeholders are removed while non-empty sessions
+// keep their identities unchanged.)
+// (213: observe repository touches for Antigravity CLI tool calls and Codex
+// code-mode exec tool calls. Re-parse Codex and Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (214: mark the Antigravity CLI no-tool-call runner nudge as a system row so
+// it no longer counts as a user turn. Re-parse Antigravity CLI sources in
+// place; source and session identities are unchanged.)
+// (215: keep the cost OpenCode v2 assistant rows record and the usage of
+// completed v2 compactions. Re-parse OpenCode-family sources in place; source
+// and session identities are unchanged.)
+// (216: decode URI escapes in VS Code workspace folder names so a folder
+// like "My Project" no longer shows as "My%20Project". Re-parse VS Code
+// Copilot, Positron, Windsurf, and Trae sources in place; source and session
+// identities are unchanged.)
+// (217: populate thinking_text on OpenCode v1 and v2 reasoning parts while
+// keeping inline [Thinking] markers unchanged. Re-parse OpenCode-family
+// sources in place; source and session identities are unchanged.)
+// (218: resolve stored parent paths through StoredPathResolver in Pi-family
+// parsers so legacy remote imports link cross-directory parents by header ID.
+// Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
+// and session identities are unchanged.)
+// (219: drop a marked Claude fork's copied lead-in and link subprocess
+// launchers; reparse Claude in place.)
+const (
+	codexUsageClassificationDataVersion = 204
+	dataVersion                         = 219
+)
 
 const archiveOnlyVersionBase = 1 << 20
 
 const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
+
+// Bump this key when new work is added to deferred archive maintenance.
+const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 
 const (
 	walJournalSizeLimitBytes = 256 * 1024 * 1024
@@ -607,8 +812,12 @@ const (
 	walCheckpointAttempts    = 3
 	walCheckpointRetryDelay  = 250 * time.Millisecond
 	sqliteCacheSizeKiB       = -8 * 1024
-	readerMaxOpenConns       = 4
-	bulkReadSlots            = readerMaxOpenConns - 1 // Keep one reader connection for quick reads.
+	bulkReadSlots            = 3
+	quickReadReserve         = 2
+	ftsSearchSlots           = 3
+	contentScanSlots         = 3
+	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve
+	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
 
@@ -652,15 +861,21 @@ const ClassifierHashKey = "is_automated_classifier_hash"
 var schemaSQL string
 
 // messagesADTriggerDDL is the AFTER DELETE trigger that mirrors row
-// removals into the FTS5 shadow tables. ReplaceSessionMessages drops
-// this trigger inside its transaction (replacing N per-row FTS deletes
-// with a single bulk INSERT...SELECT) and then re-runs this DDL to
-// restore it before commit. Keeping the statement in one place keeps
-// the two installation sites byte-identical.
+// removals into the FTS5 shadow tables.
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content)
-        VALUES('delete', old.id, old.content);
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
+        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+END;
+`
+
+const messagesAUTriggerDDL = `
+CREATE TRIGGER IF NOT EXISTS messages_au
+AFTER UPDATE OF content, dialogue_text ON messages
+WHEN old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
+        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
 END;
 `
 
@@ -674,52 +889,79 @@ const messagesCJKADTriggerDDL = `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, content)
-        VALUES('delete', old.id, old.content);
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
+        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
 END;
 `
 
-const schemaFTS = `
+// Each row indexes its full transcript in rendered and its dialogue in content.
+const schemaMessageSearchView = `
+CREATE VIEW IF NOT EXISTS message_search_content AS
+SELECT id, session_id, content AS rendered,
+    COALESCE(dialogue_text, content) AS content FROM messages
+UNION ALL SELECT id, NULL, text, '' FROM image_text_cache;
+`
+
+const schemaFTS = schemaMessageSearchView + `
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    content,
-    content='messages',
+    content, rendered,
+    content='message_search_content',
     content_rowid='id',
     tokenize='porter unicode61'
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
 END;
-` + messagesADTriggerDDL + `
-CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content)
-        VALUES('delete', old.id, old.content);
-    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+` + messagesADTriggerDDL + messagesAUTriggerDDL + `
+CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+END;
+CREATE TRIGGER IF NOT EXISTS image_text_ad AFTER DELETE ON image_text_cache BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+END;
+CREATE TRIGGER IF NOT EXISTS image_text_au AFTER UPDATE ON image_text_cache BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
 END;
 `
 
 const schemaCJKFTS = `
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_cjk_fts USING fts5(
-    content,
-    content='messages',
+    content, rendered,
+    content='message_search_content',
     content_rowid='id',
     tokenize='simple 0'
 );
 `
 
 const schemaCJKFTSTriggers = `
+CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ai AFTER INSERT ON main.image_text_cache
+WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ad AFTER DELETE ON main.image_text_cache
+WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_au AFTER UPDATE ON main.image_text_cache
+WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, content) VALUES (new.id, new.content);
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
-AFTER UPDATE ON main.messages
-WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, content)
-        VALUES('delete', old.id, old.content);
-    INSERT INTO messages_cjk_fts(rowid, content) VALUES (new.id, new.content);
+AFTER UPDATE OF content, dialogue_text ON main.messages
+WHEN (old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
+ AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
+        VALUES('delete', old.id, old.content, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, new.content, COALESCE(new.dialogue_text, new.content));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -807,8 +1049,26 @@ type DB struct {
 	path                 string
 	writer               atomic.Pointer[sql.DB]
 	reader               atomic.Pointer[sql.DB]
+	reads                readRegistry
 	usageCache           *usageCacheManager
 	activityMemo         activityCandidateMemo
+	activityKept         kept.Memo[activityKept]
+	analyticsKept        kept.Reads[any]
+	searchKept           kept.Reads[SearchPage]
+	afterSearchRead      func()
+	conversationTestHook func()
+	repairBatchHook      func()
+	trendsDisk           kept.Disk
+	trendsDiskOnce       sync.Once
+	dashboardFlights     kept.Flights[dashboardPartsResult]
+	dashboardMemo        dashboardPartsMemo
+	usageKept            kept.Memo[DailyUsageResult]
+	usageFlights         kept.Flights[DailyUsageResult]
+	sessionStatsFacts    *sessionStatsFactsMemo
+	frustrationMemo      FrustrationMarkerMemo
+	usageRollupMu        sync.Mutex
+	usageRollupReaders   int
+	usageRollupIdle      chan struct{}
 	usageBackfillMu      sync.Mutex
 	usageBackfillCancel  context.CancelFunc
 	usageBackfillDone    chan struct{}
@@ -823,18 +1083,38 @@ type DB struct {
 	mu                   sync.Mutex // serializes writes
 	compactMu            sync.Mutex // serializes staged archive compactions
 	connMu               sync.RWMutex
-	retired              []*sql.DB // old pools kept open for in-flight reads
+	readPause            atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
+	retired              []*sql.DB                     // old pools kept open for in-flight reads
 	// undrainedPools holds closed pools whose connections had not drained
 	// when CloseWriter or CloseConnections gave up. They must drain before
 	// a later close reports success, or write ownership could be released
 	// (or the database file replaced) while a connection still holds the
 	// file. Guarded by connMu.
-	undrainedPools   []*sql.DB
-	readOnly         bool
-	toolResultImages config.ToolResultImages
-	assetsDir        string
+	undrainedPools        []*sql.DB
+	readOnly              bool
+	scopedUpgradeReadable bool
+	toolResultImages      config.ToolResultImages
+	blockedResultFilter   func([]Message) []Message
+	importedSignals       func(Session, []Message) SessionSignalUpdate
+	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
+	// The immutable configuration snapshot is separate from archive rules.
+	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
+	// Rebuilds reserve attached IDs before their session rows are restored.
+	archiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
+	messageFTSRepairPending    atomic.Bool
+	searchIndexRepairPending   atomic.Bool
+	toolSubstringRepairPending atomic.Bool
+	recallFTSRepairPending     atomic.Bool
+	deferredMaintenancePending atomic.Bool
+	deferredRepositoryProjects atomic.Bool
+	deferToolIndex             bool
+	searchRepairQueued         chan struct{}
+	prLinksBackfillPending     atomic.Bool
+	// scopedRepairOwed is set once a scoped upgrade clears its marker and
+	// stays set until the repair it started finishes.
+	scopedRepairOwed atomic.Bool
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.
@@ -846,6 +1126,7 @@ type DB struct {
 	// finding blocks) until then, so read-only tools and archives without
 	// extraction keep the strict boundary.
 	extractAllowCandidateFindings atomic.Bool
+	extractProjects               atomic.Pointer[extractProjectScope]
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte
@@ -853,14 +1134,22 @@ type DB struct {
 	customPricing       map[string]config.CustomModelRate
 	effectivePricing    map[string]export.ModelRates
 	emptyCatalogPricing map[string]export.ModelRates
+	// reportingMachine overrides the installation identity that per-machine
+	// reporting exports name as local. See SetReportingMachine.
+	reportingMachine string
+	// pricingConfigGen advances whenever the in-memory pricing above
+	// changes, so usagePricing never serves rows built from older inputs.
+	pricingConfigGen atomic.Uint64
+	usagePricing     atomic.Pointer[usagePricingEntry]
 
 	checkpointMu   sync.Mutex
 	checkpointStop chan struct{}
 	checkpointDone chan struct{}
 
-	vectorMu       sync.RWMutex
-	vectorSearcher VectorSearcher
-	recallSearcher RecallVectorSearcher
+	vectorMu             sync.RWMutex
+	vectorSearcher       VectorSearcher
+	recallSearcher       RecallVectorSearcher
+	vectorUnavailableErr error
 
 	// messagesLoadCount counts GetAllMessages calls. Tests use it to gate
 	// the incremental signal path: a maintained delta must not load
@@ -869,13 +1158,20 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads struct {
-		once         sync.Once
-		slots        chan struct{}
-		waitMu       sync.Mutex
-		waitCount    int64
-		waitDuration time.Duration
-	}
+	bulkReads    readerLane
+	ftsSearches  readerLane
+	contentScans readerLane
+
+	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
+	// calls so tests can pin how many pages a sync pass reads. Serving readers
+	// reuse prepared statements, so a SQLite authorizer sees one compilation
+	// per query shape rather than one per page.
+	memberFreshnessPages atomic.Int64
+
+	usageSource           UsageCacheSource
+	usageSourceIdentityMu sync.Mutex
+	// usageSourceDatabaseID holds the external source identity from the latest capture.
+	usageSourceDatabaseID atomic.Pointer[string]
 }
 
 // MessagesLoadCount returns the total number of GetAllMessages calls the
@@ -899,6 +1195,12 @@ type Reader interface {
 	) *sql.Row
 }
 
+// BeginReadTx borrows a guarded reader connection for a coherent read.
+// The caller must close the transaction before the database is reopened.
+func (db *DB) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	return db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+}
+
 type readerHandle struct {
 	owner *DB
 }
@@ -917,60 +1219,105 @@ func (r *readerHandle) current() *sql.DB {
 	return r.owner.reader.Load()
 }
 
+// acquirePool waits while a live database swap has paused new readers, then
+// returns the active reader pool alongside a once-wrapped connMu.RUnlock.
+func (r *readerHandle) acquirePool(ctx context.Context) (*sql.DB, func(), error) {
+	for {
+		r.owner.connMu.RLock()
+		if ch := r.owner.readPause.Load(); ch != nil {
+			r.owner.connMu.RUnlock()
+			select {
+			case <-*ch:
+				continue
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		}
+		return r.current(), sync.OnceFunc(r.owner.connMu.RUnlock), nil
+	}
+}
+
 func (r *readerHandle) Exec(ctx context.Context,
 	query string, args ...any,
 ) (sql.Result, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	return r.current().ExecContext(ctx, query, args...)
+	pool, unlock, err := r.acquirePool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return pool.ExecContext(ctx, query, args...)
 }
 
 func (r *readerHandle) Query(ctx context.Context,
 	query string, args ...any,
 ) (*sql.Rows, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	rows, err := r.current().QueryContext(ctx, query, args...)
-	return rows, err
+	pool, unlock, err := r.acquirePool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	ctx = context.WithValue(ctx, readerQueryUnlockKey{}, unlock)
+	return pool.QueryContext(ctx, query, args...)
 }
 
 func (r *readerHandle) QueryContext(
 	ctx context.Context, query string, args ...any,
 ) (*sql.Rows, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	rows, err := r.current().QueryContext(ctx, query, args...)
-	return rows, err
+	return r.Query(ctx, query, args...)
+}
+
+type errConnector struct {
+	err error
+}
+
+func (c errConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, c.err
+}
+
+func (errConnector) Driver() driver.Driver { return nil }
+
+func errorSQLRow(ctx context.Context, err error) *sql.Row {
+	tmp := sql.OpenDB(errConnector{err: err})
+	defer func() { _ = tmp.Close() }()
+	return tmp.QueryRowContext(ctx, "")
 }
 
 func (r *readerHandle) QueryRow(ctx context.Context,
 	query string, args ...any,
 ) *sql.Row {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	return r.current().QueryRowContext(ctx, query, args...)
+	pool, unlock, err := r.acquirePool(ctx)
+	if err != nil {
+		return errorSQLRow(ctx, err)
+	}
+	defer unlock()
+	ctx = context.WithValue(ctx, readerQueryUnlockKey{}, unlock)
+	return pool.QueryRowContext(ctx, query, args...)
 }
 
 func (r *readerHandle) QueryRowContext(
 	ctx context.Context, query string, args ...any,
 ) *sql.Row {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	return r.current().QueryRowContext(ctx, query, args...)
+	return r.QueryRow(ctx, query, args...)
 }
 
 func (r *readerHandle) BeginTx(
 	ctx context.Context, opts *sql.TxOptions,
 ) (*sql.Tx, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	return r.current().BeginTx(ctx, opts)
+	pool, unlock, err := r.acquirePool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return pool.BeginTx(ctx, opts)
 }
 
 func (r *readerHandle) Conn(ctx context.Context) (*sql.Conn, error) {
-	r.owner.connMu.RLock()
-	defer r.owner.connMu.RUnlock()
-	return r.current().Conn(ctx)
+	pool, unlock, err := r.acquirePool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return pool.Conn(ctx)
 }
 
 func (w *writerHandle) current() (*sql.DB, error) {
@@ -1133,6 +1480,9 @@ func (db *DB) requireWritable() error {
 func (db *DB) SetCustomPricing(p map[string]config.CustomModelRate) {
 	db.customPricing = p
 	db.effectivePricing = nil
+	db.invalidateSessionStatsFacts()
+	db.usageKept.DeleteSlots(func(string) bool { return true })
+	db.pricingConfigGen.Add(1)
 }
 
 // SetEffectivePricing installs in-memory pricing rows with explicit provenance
@@ -1146,6 +1496,9 @@ func (db *DB) SetEffectivePricing(
 		rates.Bands = append([]export.PricingBand(nil), rates.Bands...)
 		db.effectivePricing[model] = rates
 	}
+	db.invalidateSessionStatsFacts()
+	db.usageKept.DeleteSlots(func(string) bool { return true })
+	db.pricingConfigGen.Add(1)
 }
 
 // SetEmptyCatalogPricing installs in-memory rates that are used only when the
@@ -1158,6 +1511,18 @@ func (db *DB) SetEmptyCatalogPricing(
 		rates.Bands = append([]export.PricingBand(nil), rates.Bands...)
 		db.emptyCatalogPricing[model] = rates
 	}
+	db.invalidateSessionStatsFacts()
+	db.usageKept.DeleteSlots(func(string) bool { return true })
+	db.pricingConfigGen.Add(1)
+}
+
+// SetReportingMachine names the machine identity that per-machine reporting
+// exports report as this host. An archive restored on another computer keeps
+// the installation identity of the computer it came from, and its history stays
+// attributed there; the new host's own sessions carry the identity named here.
+// Empty keeps the installation identity.
+func (db *DB) SetReportingMachine(machine string) {
+	db.reportingMachine = machine
 }
 
 // SetCursorSecret updates the secret key used for cursor signing.
@@ -1191,6 +1556,8 @@ func makeDSN(path string, readOnly bool) string {
 	if readOnly {
 		params.Set("mode", "ro")
 	} else {
+		// Imports repeatedly execute the same SQL, including project attribution.
+		params.Set("_stmt_cache_size", "64")
 		params.Set("_journal_mode", "WAL")
 		params.Set("_synchronous", "NORMAL")
 	}
@@ -1207,32 +1574,110 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
-func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
+// holdUsageRollup lets the counter fill yield between batches while reads run.
+func (db *DB) holdUsageRollup() func() {
+	db.usageRollupMu.Lock()
+	if db.usageRollupReaders == 0 {
+		db.usageRollupIdle = make(chan struct{})
+	}
+	db.usageRollupReaders++
+	db.usageRollupMu.Unlock()
+	return func() {
+		db.usageRollupMu.Lock()
+		db.usageRollupReaders--
+		if db.usageRollupReaders == 0 {
+			close(db.usageRollupIdle)
+		}
+		db.usageRollupMu.Unlock()
+	}
+}
+
+func (db *DB) waitForUsageRollups(ctx context.Context) error {
+	for {
+		db.usageRollupMu.Lock()
+		if db.usageRollupReaders == 0 {
+			db.usageRollupMu.Unlock()
+			return nil
+		}
+		idle := db.usageRollupIdle
+		db.usageRollupMu.Unlock()
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+type readerLane struct {
+	once         sync.Once
+	slots        chan struct{}
+	waitMu       sync.Mutex
+	waitCount    int64
+	waitDuration time.Duration
+}
+
+func (lane *readerLane) tryAcquire(size int) (func(), bool) {
+	lane.once.Do(func() {
+		lane.slots = make(chan struct{}, size)
+	})
+	select {
+	case lane.slots <- struct{}{}:
+		return func() { <-lane.slots }, true
+	default:
+		return nil, false
+	}
+}
+
+func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	db.bulkReads.once.Do(func() {
-		db.bulkReads.slots = make(chan struct{}, bulkReadSlots)
-	})
-	select {
-	case db.bulkReads.slots <- struct{}{}:
-		return func() { <-db.bulkReads.slots }, nil
-	default:
+	if release, ok := lane.tryAcquire(size); ok {
+		return release, nil
 	}
 	started := time.Now()
 	defer func() {
 		waited := time.Since(started)
-		db.bulkReads.waitMu.Lock()
-		db.bulkReads.waitCount++
-		db.bulkReads.waitDuration += waited
-		db.bulkReads.waitMu.Unlock()
+		if budget, ok := ctx.Value(contentScanBudgetKey{}).(*contentScanBudget); ok && budget != nil {
+			budget.mu.Lock()
+			budget.wait += waited
+			budget.mu.Unlock()
+		}
+		if recordWait {
+			lane.waitMu.Lock()
+			lane.waitCount++
+			lane.waitDuration += waited
+			lane.waitMu.Unlock()
+		}
 	}()
 	select {
-	case db.bulkReads.slots <- struct{}{}:
-		return func() { <-db.bulkReads.slots }, nil
+	case lane.slots <- struct{}{}:
+		return func() { <-lane.slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func (db *DB) tryAcquireBulkRead() (func(), bool) {
+	return db.bulkReads.tryAcquire(bulkReadSlots)
+}
+
+func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
+	return db.bulkReads.acquire(ctx, bulkReadSlots, true)
+}
+
+func (db *DB) acquireFTSLane(ctx context.Context) (func(), error) {
+	return db.ftsSearches.acquire(ctx, ftsSearchSlots, false)
+}
+
+func (db *DB) acquireContentScanLane(ctx context.Context) (func(), error) {
+	return db.contentScans.acquire(ctx, contentScanSlots, true)
+}
+
+// TryHoldContentScanSlotForTest holds a content scan slot until released.
+func (db *DB) TryHoldContentScanSlotForTest() (func(), bool) {
+	return db.contentScans.tryAcquire(contentScanSlots)
 }
 
 // Open creates or opens a SQLite database at the given path.
@@ -1246,7 +1691,7 @@ func (db *DB) acquireBulkRead(ctx context.Context) (func(), error) {
 // If the schema is current but the data version is stale, the database
 // is also preserved and marked for a re-sync on the next cycle.
 func Open(ctx context.Context, path string) (*DB, error) {
-	return open(ctx, path, true, config.ArchiveContentFull, nil)
+	return OpenWithArchiveContent(ctx, path, config.ArchiveContentFull)
 }
 
 // OpenWithArchiveContent opens an archive under a storage policy. The policy
@@ -1264,7 +1709,7 @@ type OpenProgress struct {
 	ResyncRequired bool
 }
 
-// OpenProgressFunc reports a database startup stage before its work begins.
+// OpenProgressFunc reports database startup stages and completed work.
 // Callbacks run synchronously and must not write to the archive.
 type OpenProgressFunc func(OpenProgress)
 
@@ -1277,21 +1722,37 @@ func (progress OpenProgressFunc) report(detail string) {
 // OpenWithProgress opens an archive under a storage policy and reports schema,
 // index, and migration work. A nil callback disables progress reporting.
 func OpenWithProgress(
-	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc,
+	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, true, policy, progress)
+	return open(ctx, path, openOptions{backgroundMaintenance: true}, policy, progress, opts...)
+}
+
+// OpenDaemonWithProgress defers search index repair, pull request link
+// backfill, and archive-scale index/backfill maintenance until the daemon
+// listens.
+func OpenDaemonWithProgress(
+	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
+) (*DB, error) {
+	return open(ctx, path, openOptions{
+		backgroundMaintenance:        true,
+		deferMessageFTSRepair:        true,
+		deferToolIndex:               true,
+		deferPRLinksBackfill:         true,
+		deferMaintenance:             true,
+		deferRepositoryProjectRepair: true,
+	}, policy, progress, opts...)
 }
 
 // OpenIsolated opens an archive without starting long-running database
 // maintenance. Short-lived, isolated workflows must close the returned DB.
 func OpenIsolated(ctx context.Context, path string) (*DB, error) {
-	return open(ctx, path, false, config.ArchiveContentFull, nil)
+	return open(ctx, path, openOptions{}, config.ArchiveContentFull, nil)
 }
 
 // OpenIsolatedContext is OpenIsolated with cooperative cancellation between
 // database initialization phases. The returned database must be closed.
 func OpenIsolatedContext(ctx context.Context, path string) (*DB, error) {
-	return open(ctx, path, false, config.ArchiveContentFull, nil)
+	return open(ctx, path, openOptions{}, config.ArchiveContentFull, nil)
 }
 
 // OpenIsolatedWithArchiveContent is OpenIsolatedContext under a storage
@@ -1300,7 +1761,18 @@ func OpenIsolatedContext(ctx context.Context, path string) (*DB, error) {
 func OpenIsolatedWithArchiveContent(
 	ctx context.Context, path string, policy config.ArchiveContent,
 ) (*DB, error) {
-	return open(ctx, path, false, policy, nil)
+	return open(ctx, path, openOptions{}, policy, nil)
+}
+
+// OpenForRepositoryProjectRepair opens an archive for an explicit, possibly
+// scoped repair. Other migrations still run, but automatic repository repair
+// waits for the next normal writable open so it cannot exceed the caller's
+// scope or consume changes before RepairRepositoryProjects reports them.
+// The caller must hold exclusive archive ownership and close the returned DB.
+func OpenForRepositoryProjectRepair(
+	ctx context.Context, path string, policy config.ArchiveContent, opts ...OpenOption,
+) (*DB, error) {
+	return open(ctx, path, openOptions{deferRepositoryProjectRepair: true}, policy, nil, opts...)
 }
 
 // OpenFreshIsolatedContext initializes a current-schema archive in an empty,
@@ -1318,7 +1790,11 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	if !info.Mode().IsRegular() || info.Size() != 0 {
 		return nil, errors.New("fresh database file must be an empty regular file")
 	}
-	d, err := openAndInit(ctx, path, false, false, nil)
+	return openFreshIsolated(ctx, path, "", "")
+}
+
+func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (*DB, error) {
+	d, err := openAndInitDSN(ctx, path, false, openOptions{}, nil, writerDSN, readerDSN)
 	if err != nil {
 		return nil, err
 	}
@@ -1326,13 +1802,46 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.Join(err, d.CloseContext(ctx))
 	}
 	d.mu.Lock()
-	_, err = d.getWriter().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
+	_, err = d.getWriter().ExecContext(ctx, "ALTER TABLE sessions ADD COLUMN tools_generation TEXT")
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, "ALTER TABLE sessions ADD COLUMN trends_generation TEXT")
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, trendsGenerationSchemaSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, usageGenerationSchemaSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, toolsGenerationSchemaSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sessionPRLinksTriggersSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, usageChangeJournalTriggerSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, dashboardGenerationTriggerSQL)
+	}
 	if err == nil {
 		err = ensureConversationSchemaLocked(ctx, d.getWriter())
 	}
+	if err == nil {
+		// Date-bounded usage reads name these indexes, and a read-only open
+		// requires them. schema.sql cannot create them, because it runs
+		// before older archives gain the columns they cover.
+		err = ensureUsageIndexesLocked(ctx, d.getWriter())
+	}
+	if err == nil {
+		err = d.ensureUsageEventsSchemaLocked(ctx, d.getWriter())
+	}
 	d.mu.Unlock()
 	if err != nil {
-		return closeOnError(fmt.Errorf("initializing fresh archive triggers and export state: %w", err))
+		return closeOnError(fmt.Errorf("initializing fresh archive triggers, indexes, and export state: %w", err))
 	}
 	if _, err := d.GetOrCreateDatabaseID(ctx); err != nil {
 		return closeOnError(fmt.Errorf("initializing database id: %w", err))
@@ -1352,11 +1861,74 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	return d, nil
 }
 
+// OpenEmptyReadOnly creates an ephemeral, read-only empty archive in memory
+// without touching disk. Hosted mode uses it when no local sessions.db exists.
+func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
+	name := fmt.Sprintf("hosted-empty-%d", emptyArchiveSequence.Add(1))
+	writerDSN := "file:/" + name + "?vfs=memdb&_foreign_keys=on"
+	readerDSN := "file:/" + name + "?vfs=memdb&mode=ro&_foreign_keys=on&_stmt_cache_size=64"
+	d, err := openFreshIsolated(ctx, name, writerDSN, readerDSN)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.RebuildBulkImportIndexes(ctx); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if _, err := d.getWriter().ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	d.readOnly = true
+	d.UseTemporaryUsageCache()
+	return d, nil
+}
+
+// UseTemporaryUsageCache directs derived usage caches into a temporary file
+// instead of creating cache databases or leases beside the archive. Call it
+// before the first usage query; generations already opened keep their storage.
+func (db *DB) UseTemporaryUsageCache() {
+	db.usageCache.mu.Lock()
+	defer db.usageCache.mu.Unlock()
+	db.usageCache.temporaryOnly = true
+}
+
+var emptyArchiveSequence atomic.Uint64
+
+// OpenOption configures writable archive initialization and startup migrations.
+type OpenOption func(*openOptions)
+
+type openOptions struct {
+	backgroundMaintenance        bool
+	deferRepositoryProjectRepair bool
+	deferMessageFTSRepair        bool
+	deferToolIndex               bool
+	deferPRLinksBackfill         bool
+	deferMaintenance             bool
+	configuredWorktreeRules      []worktree.Rule
+	adoptArchiveOwnership        func(context.Context, *DB) error
+}
+
+// WithDeferredToolIndex leaves tool index building to a background owner.
+func WithDeferredToolIndex() OpenOption {
+	return func(options *openOptions) { options.deferToolIndex = true }
+}
+
+// WithEagerRepositoryProjectRepair runs repository project repair during open
+// even when using OpenDaemonWithProgress (used by background sync workers that
+// already run off the daemon's HTTP readiness path).
+func WithEagerRepositoryProjectRepair() OpenOption {
+	return func(options *openOptions) { options.deferRepositoryProjectRepair = false }
+}
+
 func open(
 	ctx context.Context, path string,
-	backgroundMaintenance bool, policy config.ArchiveContent,
-	progress OpenProgressFunc,
+	options openOptions, policy config.ArchiveContent,
+	progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
+	for _, opt := range opts {
+		opt(&options)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1385,7 +1957,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	d, err := openAndInit(ctx, path, schemaRepairNeeded, backgroundMaintenance, progress)
+	d, err := openAndInit(ctx, path, schemaRepairNeeded, options, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -1400,7 +1972,7 @@ func open(
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
-	if err := d.migrateColumns(ctx, progress); err != nil {
+	if err := d.migrateColumns(ctx, progress, options.deferMessageFTSRepair, options.deferMaintenance); err != nil {
 		return closeOnError(fmt.Errorf("migrating columns: %w", err))
 	}
 	progress.report("Finalizing database setup")
@@ -1429,7 +2001,35 @@ func open(
 		return closeOnError(fmt.Errorf("queueing project identity backfill: %w", err))
 	}
 
+	if options.adoptArchiveOwnership != nil {
+		if err := options.adoptArchiveOwnership(ctx, d); err != nil {
+			return closeOnError(err)
+		}
+	}
+	if err := d.BindConfiguredWorktreeMappings(ctx, options.configuredWorktreeRules); err != nil {
+		return closeOnError(err)
+	}
+	// Repairing without the config rules could rename the sessions they
+	// label, so wait for an open that knows the archive's local machine.
+	unboundRules := len(options.configuredWorktreeRules) > 0 && !d.ConfiguredWorktreeMappingsBound()
+	if !unboundRules {
+		if options.deferRepositoryProjectRepair {
+			if options.deferMaintenance {
+				d.deferredRepositoryProjects.Store(true)
+			}
+		} else if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
+			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
+		}
+	}
+
 	if dataStale || schemaRepairNeeded {
+		// The old archive stays readable during a full rebuild, so its PR
+		// index must be ready even while its data version remains unchanged.
+		if err := d.Update(ctx, func(tx *sql.Tx) error {
+			return backfillSessionPRLinksTx(ctx, tx)
+		}); err != nil {
+			return closeOnError(fmt.Errorf("backfilling session PR links: %w", err))
+		}
 		d.dataStale.Store(true)
 		log.Printf(
 			"database upgrade requires full resync",
@@ -1439,15 +2039,72 @@ func open(
 		if err := ctx.Err(); err != nil {
 			return closeOnError(err)
 		}
-		if err := d.setDataVersion(ctx); err != nil {
+		if err := d.setDataVersionWithOptions(ctx, options.deferPRLinksBackfill); err != nil {
 			return closeOnError(fmt.Errorf("setting data version: %w", err))
+		}
+		if err := d.preparePRLinksBackfill(ctx, progress, options.deferPRLinksBackfill); err != nil {
+			return closeOnError(fmt.Errorf("backfilling pull request links: %w", err))
 		}
 	}
 
+	if err := d.prepareToolIndexLocked(ctx, progress, options.deferToolIndex); err != nil {
+		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
+	}
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
 	return d, nil
+}
+
+func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressFunc, deferBuild bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	w := db.getWriter()
+	pending, err := prepareToolSubstringIndex(ctx, w)
+	if err != nil || !pending {
+		return err
+	}
+	if !deferBuild {
+		progress.report("Building tool search index")
+		log.Print("building SQLite tool search index; scanning tool text")
+		builder := newToolSubstringBuilder()
+		for {
+			done, err := buildToolSubstringBatch(ctx, w, builder)
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+		}
+	}
+	db.queueToolIndexRepair()
+	return nil
+}
+
+func (db *DB) queueToolIndexRepair() {
+	db.toolSubstringRepairPending.Store(true)
+	select {
+	case db.searchRepairQueued <- struct{}{}:
+	default:
+	}
+}
+
+// SearchRepairQueued signals that background search repair has work.
+func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueued }
+
+// QueueToolIndexRepair discovers tool index work left by a worker.
+func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
+	return db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+}
+
+// retryToolIndexRepairOnError hands failed discovery to the repair loop, which
+// retries it with backoff.
+func (db *DB) retryToolIndexRepairOnError(err error) error {
+	if err != nil {
+		db.queueToolIndexRepair()
+	}
+	return err
 }
 
 const projectIdentityRevisionSchemaSQL = `
@@ -1480,7 +2137,7 @@ DROP TRIGGER IF EXISTS trg_session_project_identity_snapshots_revision_delete;
 CREATE TRIGGER IF NOT EXISTS trg_project_identity_observations_revision_insert
 AFTER INSERT ON project_identity_observations BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO project_identity_observation_changes (
         project, machine, root_path, git_remote, revision, deleted
@@ -1494,7 +2151,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_project_identity_observations_revision_update
 AFTER UPDATE ON project_identity_observations BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO project_identity_observation_changes (
         project, machine, root_path, git_remote, revision, deleted
@@ -1516,7 +2173,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_project_identity_observations_revision_delete
 AFTER DELETE ON project_identity_observations BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO project_identity_observation_changes (
         project, machine, root_path, git_remote, revision, deleted
@@ -1530,7 +2187,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_session_project_identity_snapshots_revision_insert
 AFTER INSERT ON session_project_identity_snapshots BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO session_project_identity_snapshot_changes (
         session_id, project, revision, deleted
@@ -1544,7 +2201,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_session_project_identity_snapshots_revision_update
 AFTER UPDATE ON session_project_identity_snapshots BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO session_project_identity_snapshot_changes (
         session_id, project, revision, deleted
@@ -1566,7 +2223,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_session_project_identity_snapshots_revision_delete
 AFTER DELETE ON session_project_identity_snapshots BEGIN
     INSERT INTO archive_metadata (key, value) VALUES ('project_identity_publication_revision', '1')
-    ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT),
+    ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now');
     INSERT INTO session_project_identity_snapshot_changes (
         session_id, project, revision, deleted
@@ -1655,6 +2312,14 @@ CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
     ON session_project_identity_snapshots(
         machine, root_path, git_remote, observed_at DESC, session_id
     );
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+    ON session_project_identity_snapshots(
+        machine, root_path, observed_at DESC
+    ) WHERE root_path != '';
+CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+    ON session_project_identity_snapshots(
+        machine, repository_path, observed_at DESC
+    ) WHERE repository_path != '';
 
 CREATE TABLE IF NOT EXISTS background_migrations (
     name            TEXT PRIMARY KEY,
@@ -1665,9 +2330,17 @@ CREATE TABLE IF NOT EXISTS background_migrations (
     started_at      TEXT,
     updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     completed_at    TEXT
-);` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL
+);` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
+CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
+
+const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
 
 var exportIdentityColumnMigrations = []schemaColumnMigration{
+	{"sessions", "start_cwd", sessionStartCwdMigrationSQL},
+	{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
+	{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
+	{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
+	{"cursor_usage_events", "cache_source_id", "ALTER TABLE cursor_usage_events ADD COLUMN cache_source_id INTEGER"},
 	{"project_identity_observations", "session_id", "ALTER TABLE project_identity_observations ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"},
 	{"project_identity_observations", "source_archive_id", "ALTER TABLE project_identity_observations ADD COLUMN source_archive_id TEXT NOT NULL DEFAULT ''"},
 	{"project_identity_observations", "source_archive_salt", "ALTER TABLE project_identity_observations ADD COLUMN source_archive_salt TEXT NOT NULL DEFAULT ''"},
@@ -1681,6 +2354,9 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
+	"sessions":                           {},
+	"cursor_usage_events":                {},
+	"cursor_account_polls":               {},
 	"archive_metadata":                   {},
 	"background_migrations":              {},
 	"project_identity_observations":      {},
@@ -1864,7 +2540,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		reader.Close()
 		return nil, err
 	}
-	schemaStale, dataStale, _, err := probeDatabaseConn(ctx, reader, true)
+	schemaStale, dataStale, fullRebuild, pending, err := probeDatabaseConn(ctx, reader, true)
 	if err != nil {
 		reader.Close()
 		return nil, fmt.Errorf(
@@ -1876,8 +2552,9 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.New("opening read-only database: schema is stale or incomplete")
 	}
 	db := &DB{
-		path: path, readOnly: true,
+		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
 		usageCache: newUsageCacheManager(path),
+		usageKept:  newDailyUsageMemo(),
 	}
 	db.dataStale.Store(dataStale)
 	db.usageCache.attachArchive(db)
@@ -1893,13 +2570,21 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 }
 
 var readOnlyRequiredTables = []string{
+	"branch_pushes",
+	"cursor_account_polls",
+	"commit_trailers",
+	"commit_links",
 	"sessions",
 	"messages",
 	"stats",
 	"usage_events",
 	"session_plan_usage",
+	"session_usage_totals",
+	"codex_cloud_accounts",
 	"tool_calls",
 	"tool_result_events",
+	"image_text_cache",
+	"image_text_occurrences",
 	"insights",
 	"pinned_messages",
 	"starred_sessions",
@@ -1907,7 +2592,9 @@ var readOnlyRequiredTables = []string{
 	"worktree_project_mappings",
 	"session_project_assignments",
 	"session_labels",
+	"session_pr_links",
 	"session_external_parents",
+	"session_push_receipts",
 	"archive_metadata",
 	"background_migrations",
 	"project_identity_observations",
@@ -1916,7 +2603,13 @@ var readOnlyRequiredTables = []string{
 	"model_pricing",
 	"model_pricing_bands",
 	"genai_pricing",
+	"pricing_meta",
 	"secret_findings",
+	"friction_digests",
+	"friction_digest_sessions",
+	"friction_patterns",
+	"friction_issue_links",
+	"friction_filing_state",
 	"recall_entries",
 	"recall_evidence",
 	"recall_query_events",
@@ -2019,20 +2712,24 @@ func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[strin
 }
 
 // SchemaUpgradeRequiredError reports that a read-only open failed because the
-// on-disk archive is missing a column the current binary's schema defines. The
+// on-disk archive needs a schema or data upgrade. The
 // file is not corrupt: it was written by an older agentsview version and has
 // not been migrated yet. Read-only opens never run migrations, so the archive
 // can only be upgraded by a writable process (the daemon). Callers can detect
 // this with IsSchemaUpgradeRequired and point the user at restarting the daemon
-// so the migration runs. The Error text preserves the historical
-// "schema missing <table>.<column>" wording so existing diagnostics still match.
+// so the migration runs. Missing columns keep the historical
+// "schema missing <table>.<column>" wording.
 type SchemaUpgradeRequiredError struct {
-	Table  string
-	Column string
-	Index  string
+	Table       string
+	Column      string
+	Index       string
+	DataVersion int
 }
 
 func (e *SchemaUpgradeRequiredError) Error() string {
+	if e.DataVersion != 0 {
+		return fmt.Sprintf("opening read-only database: archive needs data version %d", e.DataVersion)
+	}
 	if e.Index != "" {
 		return "opening read-only database: schema missing index " + e.Index
 	}
@@ -2073,10 +2770,21 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 			}
 		}
 	}
+	for _, column := range []string{"agent", "account_user_id", "account_polled_at", "conversation_id", "cache_source_id"} {
+		var missing bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cursor_usage_events') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('cursor_usage_events') WHERE name = ?)`, column).Scan(&missing); err != nil {
+			return fmt.Errorf("checking account usage schema: %w", err)
+		}
+		if missing {
+			return &SchemaUpgradeRequiredError{Table: "cursor_usage_events", Column: column}
+		}
+	}
 	for _, index := range []string{
 		"idx_messages_usage_timestamp",
 		"idx_messages_usage_session_covering",
 		"idx_messages_activity_timestamp",
+		"idx_usage_events_occurred_us",
+		"idx_usage_events_occurred_unparsed",
 	} {
 		var present bool
 		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master
@@ -2086,6 +2794,13 @@ func checkReadOnlySchemaCompatibility(ctx context.Context, conn *sql.DB) error {
 		if !present {
 			return &SchemaUpgradeRequiredError{Index: index}
 		}
+	}
+	ready, err := sessionPRLinksIndexReady(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("checking session PR link index: %w", err)
+	}
+	if !ready {
+		return &SchemaUpgradeRequiredError{DataVersion: sessionPRLinksDataVersion}
 	}
 	return nil
 }
@@ -2106,10 +2821,10 @@ func CheckDataVersion(ctx context.Context, path string) error {
 	return err
 }
 
-// ArchiveResyncState reads both startup decisions from one archive probe.
-func ArchiveResyncState(ctx context.Context, path string) (needsResync, fullRebuild bool, err error) {
+// ArchiveResyncState reads startup decisions from one archive probe.
+func ArchiveResyncState(ctx context.Context, path string) (needsResync, fullRebuild, schemaRepairNeeded bool, err error) {
 	schema, stale, full, err := probeDatabase(ctx, path, true)
-	return schema || stale, full, err
+	return schema || stale, full, schema, err
 }
 
 // probeDatabase checks schema repairs, scoped upgrades, and full rebuilds together.
@@ -2129,18 +2844,19 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 		)
 	}
 	defer conn.Close()
-	return probeDatabaseConn(ctx, conn, includeScoped)
+	schema, stale, full, _, err := probeDatabaseConn(ctx, conn, includeScoped)
+	return schema, stale, full, err
 }
 
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
-) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
+) (schemaRepairNeeded, dataStale, fullRebuild, pendingScoped bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if version > dataVersion {
-		return false, false, false, &DataVersionTooNewError{
+		return false, false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
 			BinaryVersion:   dataVersion,
 		}
@@ -2148,28 +2864,30 @@ func probeDatabaseConn(ctx context.Context,
 
 	schema, err := needsSchemaRepair(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if schema {
-		return true, false, false, nil
+		return true, false, false, false, nil
 	}
-	fullRebuild = archiveOnly || version < dataVersion && len(ScopedDataVersionProviders(version, dataVersion)) == 0
+	fullRebuild = archiveOnly || version < fullRebuildDataVersion()
 	// Archive-only archives cannot reparse sources, so any stale version
 	// needs their preservation rebuild.
 	countScoped := includeScoped || archiveOnly
 	if countScoped {
-		var pending bool
-		if err := conn.QueryRowContext(ctx,
-			"SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value > 0)",
-			scopedUpgradePendingKey,
-		).Scan(&pending); err != nil || pending {
-			return false, pending, pending && fullRebuild, err
+		if pending, err := scopedUpgradePending(ctx, conn); err != nil || pending {
+			return false, pending, pending && fullRebuild, pending, err
 		}
 	}
 	if version >= dataVersion {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
-	return false, countScoped || fullRebuild, fullRebuild, nil
+	if !archiveOnly && !fullRebuild {
+		providers := ScopedDataVersionProviders(version, dataVersion)
+		if providers != nil && len(providers) == 0 {
+			return false, false, false, false, nil
+		}
+	}
+	return false, countScoped || fullRebuild, fullRebuild, false, nil
 }
 
 // needsSchemaRepair probes for required legacy columns that may be missing in
@@ -2213,8 +2931,20 @@ func readUserVersion(ctx context.Context, conn interface {
 	return version, archiveOnly, nil
 }
 
+// Reserve two small ranges outside normal parser versions for pending fills.
+const usageCounterFillVersionBase = 1 << 30
+
+func isUsageCounterFillVersion(version int) bool {
+	version -= usageCounterFillVersionBase
+	return (version >= 0 && version <= dataVersion) ||
+		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+dataVersion)
+}
+
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
 func DecodeUserVersion(version int) (int, bool) {
+	if isUsageCounterFillVersion(version) {
+		version -= usageCounterFillVersionBase
+	}
 	if version >= archiveOnlyVersionBase {
 		return version - archiveOnlyVersionBase, true
 	}
@@ -2222,6 +2952,13 @@ func DecodeUserVersion(version int) (int, bool) {
 }
 
 func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
+	var current int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
+		return err
+	}
+	if isUsageCounterFillVersion(current) {
+		version += usageCounterFillVersionBase
+	}
 	var metadataExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')`).Scan(&metadataExists); err != nil {
 		return err
@@ -2294,9 +3031,27 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
+		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
+		{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
+		{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
+		{"cursor_usage_events", "cache_source_id", "ALTER TABLE cursor_usage_events ADD COLUMN cache_source_id INTEGER"},
+		{"sessions", "usage_generation", "ALTER TABLE sessions ADD COLUMN usage_generation TEXT;" +
+			" UPDATE sessions SET usage_generation=lower(hex(randomblob(8)))"},
+		{"sessions", "trends_generation", "ALTER TABLE sessions ADD COLUMN trends_generation TEXT"},
+		{"sessions", "tools_generation", "ALTER TABLE sessions ADD COLUMN tools_generation TEXT;" +
+			" UPDATE sessions SET tools_generation=lower(hex(randomblob(16)))"},
+		{
+			"sessions", "automation_audit",
+			"ALTER TABLE sessions ADD COLUMN automation_audit INTEGER NOT NULL DEFAULT 1",
+		},
 		{
 			"sessions", "pr_links",
 			"ALTER TABLE sessions ADD COLUMN pr_links TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"sessions", "structured_pr_links",
+			"ALTER TABLE sessions ADD COLUMN structured_pr_links TEXT NOT NULL DEFAULT ''; UPDATE sessions SET structured_pr_links=pr_links WHERE structured_pr_links IS NOT pr_links",
 		},
 		{"excluded_sessions", "file_path", "ALTER TABLE excluded_sessions ADD COLUMN file_path TEXT"},
 		{
@@ -2306,6 +3061,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"excluded_sessions", "include_codex_pages",
 			"ALTER TABLE excluded_sessions ADD COLUMN include_codex_pages INTEGER NOT NULL DEFAULT 0",
+		},
+		{
+			"cursor_usage_events", "agent",
+			"ALTER TABLE cursor_usage_events ADD COLUMN agent TEXT NOT NULL DEFAULT 'cursor'",
 		},
 		{
 			"session_project_assignments", "original_project",
@@ -2593,6 +3352,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN mid_task_compaction_count INTEGER NOT NULL DEFAULT 0",
 		},
 		{
+			"sessions", "start_cwd",
+			sessionStartCwdMigrationSQL,
+		},
+		{
 			"sessions", "cwd",
 			"ALTER TABLE sessions ADD COLUMN cwd TEXT NOT NULL DEFAULT ''",
 		},
@@ -2703,6 +3466,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN friction_hash TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"friction_findings", "error_group_key",
+			"ALTER TABLE friction_findings ADD COLUMN error_group_key TEXT",
+		},
+		{
 			"recall_extract_progress", "content_stamped_at",
 			"ALTER TABLE recall_extract_progress ADD COLUMN content_stamped_at TEXT NOT NULL DEFAULT ''",
 		},
@@ -2771,12 +3538,20 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
 		},
 		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
+		},
+		{
 			"worktree_project_mappings", "layout",
 			"ALTER TABLE worktree_project_mappings ADD COLUMN layout TEXT NOT NULL DEFAULT 'explicit'",
 		},
 		{
 			"worktree_project_mappings", "original_project",
 			"ALTER TABLE worktree_project_mappings ADD COLUMN original_project TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"worktree_project_mappings", "pattern",
+			"ALTER TABLE worktree_project_mappings ADD COLUMN pattern TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"project_identity_observations", "session_id",
@@ -2822,8 +3597,119 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"session_project_identity_snapshots", "recorded_git_remote",
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
+		{
+			// These follow the columns their backfills read. Backfill once
+			// when the column is added; later writes compute it.
+			"sessions", "relationship_inferred",
+			"ALTER TABLE sessions ADD COLUMN relationship_inferred INTEGER NOT NULL DEFAULT 0;" +
+				" UPDATE sessions SET relationship_inferred = 1 WHERE " + legacyRelationshipInferredSQL,
+		},
+		{
+			// Backfill once from current links; later linking sets it.
+			"sessions", "spawn_linked",
+			"ALTER TABLE sessions ADD COLUMN spawn_linked INTEGER NOT NULL DEFAULT 0;" +
+				" UPDATE sessions SET spawn_linked = 1 WHERE " + legacySpawnLinkedSQL,
+		},
 	}
 }
+
+// A random generation distinguishes transcript histories after restoring a backup.
+const trendsGenerationSchemaSQL = `
+CREATE TRIGGER IF NOT EXISTS sessions_trends_generation_insert AFTER INSERT ON sessions BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS sessions_trends_generation_update AFTER UPDATE OF transcript_revision ON sessions
+WHEN OLD.transcript_revision IS NOT NEW.transcript_revision BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_dashboard_generation_insert AFTER INSERT ON messages BEGIN
+    UPDATE sessions SET tools_generation=NULL WHERE id=NEW.session_id AND tools_generation IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_dashboard_generation_update AFTER UPDATE OF content_length ON messages
+WHEN OLD.content_length IS NOT NEW.content_length BEGIN
+    UPDATE sessions SET tools_generation=NULL WHERE id=NEW.session_id AND tools_generation IS NOT NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_messages_insert AFTER INSERT ON messages BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=NEW.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_messages_delete AFTER DELETE ON messages BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_messages_update AFTER UPDATE OF session_id, ordinal, role, timestamp, content_length, source_subtype, is_system, has_thinking ON messages BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id IN (OLD.session_id, NEW.session_id);
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_tools_insert AFTER INSERT ON tool_calls BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=NEW.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_tools_delete AFTER DELETE ON tool_calls BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id=OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS trends_parts_tools_update AFTER UPDATE OF session_id ON tool_calls BEGIN
+    UPDATE sessions SET trends_generation=lower(hex(randomblob(16))) WHERE id IN (OLD.session_id, NEW.session_id);
+END;
+`
+
+const toolsGenerationSchemaSQL = `
+DROP TRIGGER IF EXISTS sessions_tools_generation_insert;
+DROP TRIGGER IF EXISTS tool_calls_tools_generation_insert;
+DROP TRIGGER IF EXISTS tool_calls_tools_generation_delete;
+DROP TRIGGER IF EXISTS tool_calls_tools_generation_update;
+CREATE TRIGGER sessions_tools_generation_insert AFTER INSERT ON sessions
+WHEN NEW.tools_generation IS NULL BEGIN
+    UPDATE sessions SET tools_generation=lower(hex(randomblob(16))) WHERE id=NEW.id AND tools_generation IS NULL;
+END;
+CREATE TRIGGER tool_calls_tools_generation_insert AFTER INSERT ON tool_calls BEGIN
+    UPDATE sessions SET tools_generation=NULL WHERE id=NEW.session_id AND tools_generation IS NOT NULL;
+END;
+CREATE TRIGGER tool_calls_tools_generation_delete AFTER DELETE ON tool_calls BEGIN
+    UPDATE sessions SET tools_generation=NULL WHERE id=OLD.session_id AND tools_generation IS NOT NULL;
+END;
+CREATE TRIGGER tool_calls_tools_generation_update
+AFTER UPDATE OF message_id, session_id, category, tool_name, observed_outcome, observed_repeat, sequence_ending ON tool_calls
+WHEN NEW.message_id IS NOT OLD.message_id OR NEW.session_id IS NOT OLD.session_id OR
+     NEW.category IS NOT OLD.category OR NEW.tool_name IS NOT OLD.tool_name OR
+     NEW.observed_outcome IS NOT OLD.observed_outcome OR NEW.observed_repeat IS NOT OLD.observed_repeat OR
+     NEW.sequence_ending IS NOT OLD.sequence_ending
+BEGIN
+    UPDATE sessions SET tools_generation=NULL WHERE id IN (OLD.session_id, NEW.session_id) AND tools_generation IS NOT NULL;
+END;
+`
+
+// A tail append preserves the generation. Every change to an existing usage
+// input invalidates the prefix retained by incremental usage-cache fills.
+const usageGenerationSchemaSQL = `
+CREATE TRIGGER IF NOT EXISTS messages_usage_generation_delete AFTER DELETE ON messages BEGIN
+    UPDATE sessions SET usage_generation=lower(hex(randomblob(8))) WHERE id=OLD.session_id;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_usage_generation_update
+AFTER UPDATE OF session_id, ordinal, role, timestamp, model, provider_id, token_usage, claude_message_id, claude_request_id, source_uuid ON messages
+WHEN NEW.session_id IS NOT OLD.session_id OR
+     NEW.ordinal IS NOT OLD.ordinal OR
+     NEW.role IS NOT OLD.role OR
+     NEW.timestamp IS NOT OLD.timestamp OR
+     NEW.model IS NOT OLD.model OR
+     NEW.provider_id IS NOT OLD.provider_id OR
+     NEW.token_usage IS NOT OLD.token_usage OR
+     NEW.claude_message_id IS NOT OLD.claude_message_id OR
+     NEW.claude_request_id IS NOT OLD.claude_request_id OR
+     NEW.source_uuid IS NOT OLD.source_uuid
+BEGIN
+    UPDATE sessions SET usage_generation=lower(hex(randomblob(8))) WHERE id IN (OLD.session_id, NEW.session_id);
+END;
+` + messagesUsageGenerationInsertTriggerSQL
+
+// messagesUsageGenerationInsertTriggerSQL gives a session its first generation
+// and replaces it when an insert lands at or before an existing ordinal.
+// DropBulkImportIndexes suspends it during a resync bulk load and
+// RebuildBulkImportIndexes reinstalls it.
+const messagesUsageGenerationInsertTriggerSQL = `
+CREATE TRIGGER IF NOT EXISTS messages_usage_generation_insert BEFORE INSERT ON messages
+WHEN (SELECT usage_generation FROM sessions WHERE id=NEW.session_id) IS NULL
+  OR EXISTS (SELECT 1 FROM messages WHERE session_id=NEW.session_id AND ordinal>=NEW.ordinal)
+BEGIN
+    UPDATE sessions SET usage_generation=lower(hex(randomblob(8))) WHERE id=NEW.session_id;
+END;
+`
 
 func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
@@ -2832,6 +3718,9 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.ExecContext(ctx, usageChangeJournalTriggerDropsSQL); err != nil {
+		return fmt.Errorf("dropping usage change journal triggers: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, provider_freshnessDDL); err != nil {
 		return fmt.Errorf(
 			"creating provider_freshness side-table: %w", err)
@@ -2847,8 +3736,26 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	); err != nil {
 		return err
 	}
+	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
+		return fmt.Errorf("installing trends generation triggers: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, toolsGenerationSchemaSQL); err != nil {
+		return fmt.Errorf("installing tools generation triggers: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, usageGenerationSchemaSQL); err != nil {
+		return fmt.Errorf("installing usage generation triggers: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, sessionClassificationJournalTriggerSQL); err != nil {
 		return fmt.Errorf("installing classification journal trigger: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, usageChangeJournalTriggerSQL); err != nil {
+		return fmt.Errorf("installing usage change journal triggers: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, dashboardGenerationTriggerSQL); err != nil {
+		return fmt.Errorf("installing dashboard generation triggers: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing column migrations: %w", err)
@@ -3045,7 +3952,7 @@ WHEN (
     OLD.data_version IS NOT NEW.data_version OR
     OLD.cwd IS NOT NEW.cwd OR
     OLD.git_branch IS NOT NEW.git_branch OR
-    OLD.pr_links IS NOT NEW.pr_links OR
+    OLD.structured_pr_links IS NOT NEW.structured_pr_links OR
     OLD.source_session_id IS NOT NEW.source_session_id OR
     OLD.source_version IS NOT NEW.source_version OR
     OLD.group_key IS NOT NEW.group_key OR
@@ -3091,8 +3998,11 @@ END;
 
 // migrateColumns adds columns introduced by this branch to databases created
 // by older releases, then runs the data repairs required by a normal writable
-// startup. Schema-only callers use applySchemaColumnMigrations directly.
-func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) error {
+// startup. When deferMaintenance is true on a populated archive, secondary
+// index builds, index widenings, statistics optimization, and O(N) backfills
+// are deferred to RunDeferredMaintenance so daemon HTTP startup stays O(1).
+// Schema-only callers use applySchemaColumnMigrations directly.
+func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair, deferMaintenance bool) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	w := db.getWriter()
@@ -3109,6 +4019,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	if _, err := w.ExecContext(ctx, genAIPricingSchemaSQL); err != nil {
 		return fmt.Errorf("creating GenAI pricing storage: %w", err)
 	}
+	if err := movePricingMetaLocked(ctx, w); err != nil {
+		return err
+	}
 	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerDropsSQL); err != nil {
 		return fmt.Errorf("dropping artifact session queue triggers: %w", err)
 	}
@@ -3117,6 +4030,30 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	}
 	if err := applySchemaColumnMigrations(ctx, w, progress); err != nil {
 		return err
+	}
+	deferWork := false
+	if deferMaintenance {
+		populated, err := hasArchiveRowsLocked(ctx, w)
+		if err != nil {
+			return fmt.Errorf("checking archive rows for deferred maintenance: %w", err)
+		}
+		deferWork = populated
+	}
+	if err := addDialogueIsContent(ctx, w, progress, deferWork); err != nil {
+		return err
+	}
+	if err := addMessageUsageCounters(ctx, w, progress); err != nil {
+		return err
+	}
+	pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
+	if err != nil {
+		return err
+	}
+	if !deferMessageFTSRepair && pending {
+		progress.report("Filling message usage counters")
+		if err := fillMessageUsageCounters(ctx, w); err != nil {
+			return fmt.Errorf("filling message usage counters: %w", err)
+		}
 	}
 	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerCreatesSQL); err != nil {
 		return fmt.Errorf("installing artifact session queue triggers: %w", err)
@@ -3131,79 +4068,68 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.createPartialIndexesLocked(ctx, w); err != nil {
-		return err
+	if deferWork {
+		// Required by INDEXED BY and OpenReadOnly; secondary indexes and
+		// widenings run in RunDeferredMaintenance after HTTP readiness.
+		if _, err := w.Exec(ctx, `CREATE INDEX IF NOT EXISTS idx_messages_assistant_model
+			ON messages(session_id, ordinal) WHERE role = 'assistant' AND model != ''`); err != nil {
+			return fmt.Errorf("creating idx_messages_assistant_model: %w", err)
+		}
+		if err := ensureUsageIndexesLocked(ctx, w); err != nil {
+			return err
+		}
+	} else {
+		if err := db.createPartialIndexesLocked(ctx, w); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	progress.report("Backfilling database metadata")
-	if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
+	deferred, err := ensureSubstringIndex(ctx, w, progress, deferMessageFTSRepair)
+	if err != nil {
 		return err
+	}
+	if deferred {
+		db.searchIndexRepairPending.Store(true)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
-		return err
+	if !deferWork {
+		progress.report("Backfilling database metadata")
+		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := db.backfillToolCallFieldsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	// Normalize legacy Devin message IDs synchronously before any background
+	// rebuild copies pinned messages and recall evidence from this archive.
+	// This is a no-op once user_version >= devinSourceUUIDScopeVersion.
 	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
-	if err := ensureConversationSchemaLocked(ctx, w); err != nil {
+	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
 		return err
 	}
 
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
-		 ON tool_calls(file_path)
-		 WHERE file_path IS NOT NULL`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_tool_calls_file_path: %w", err,
-		)
-	}
-	if _, err := w.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_tool_calls_session_tool_use
-		 ON tool_calls(session_id, tool_use_id)
-		 WHERE tool_use_id IS NOT NULL`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_tool_calls_session_tool_use: %w", err,
-		)
-	}
-
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_termination_status
-		 ON sessions(termination_status)`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_sessions_termination_status: %w", err,
-		)
-	}
-	// Lets watermarked extraction scans discover recently written sessions
-	// without walking the whole table. Created here rather than in
-	// schema.sql because local_modified_at is a migrated column that legacy
-	// archives gain just above.
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_local_modified
-		 ON sessions(local_modified_at)`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_sessions_local_modified: %w", err,
-		)
-	}
-	if _, err := w.ExecContext(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_insights_cache
-		 ON insights(cache_key, created_at DESC)
-		 WHERE cache_key != ''`,
-	); err != nil {
-		return fmt.Errorf(
-			"creating idx_insights_cache: %w", err,
-		)
+	if !deferWork {
+		for _, spec := range deferredMigrationIndexSpecs {
+			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+				return fmt.Errorf("creating %s: %w", spec.name, err)
+			}
+		}
 	}
 
 	if _, err := w.ExecContext(ctx, `
@@ -3226,6 +4152,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 			path_prefix TEXT NOT NULL,
 			layout      TEXT NOT NULL DEFAULT 'explicit',
 			project     TEXT NOT NULL,
+			pattern     TEXT NOT NULL DEFAULT '',
 			original_project TEXT NOT NULL DEFAULT '',
 			enabled     INTEGER NOT NULL DEFAULT 1,
 			created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -3331,6 +4258,14 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 			ON session_project_identity_snapshots(
 				machine, root_path, git_remote, observed_at DESC, session_id
 			);
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_root_obs
+			ON session_project_identity_snapshots(
+				machine, root_path, observed_at DESC
+			) WHERE root_path != '';
+		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_repo
+			ON session_project_identity_snapshots(
+				machine, repository_path, observed_at DESC
+			) WHERE repository_path != '';
 	`); err != nil {
 		return fmt.Errorf(
 			"creating project identity metadata: %w", err,
@@ -3345,8 +4280,10 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
-		return err
+	if !deferWork {
+		if err := db.scrubProjectIdentityGitRemoteCredentialsLocked(ctx, w); err != nil {
+			return err
+		}
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -3358,11 +4295,19 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := db.ensureCursorUsageEventsSchemaLocked(ctx, w); err != nil {
+	if err := db.ensureCursorUsageEventsSchemaLocked(ctx, w, deferWork); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if deferWork {
+		needed, err := db.deferredMaintenanceNeededLocked(ctx, w)
+		if err != nil {
+			return err
+		}
+		db.deferredMaintenancePending.Store(needed)
+		return nil
 	}
 	if err := requeueInvalidArtifactPublicationsLocked(ctx, w); err != nil {
 		return err
@@ -3372,16 +4317,15 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc) err
 	if err != nil {
 		return err
 	}
-	if !runRepair {
-		return nil
+	if runRepair {
+		if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
+			return err
+		}
+		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
+			return err
+		}
 	}
-	if err := db.backfillTokenCoverageFlagsLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
-		return err
-	}
-	return nil
+	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
 
 const modelPricingBandsSchemaSQL = `
@@ -3624,9 +4568,9 @@ AFTER INSERT ON sessions
 BEGIN
     UPDATE sessions SET sync_marker = MAX(
         COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.local_modified_at, '')), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.ended_at, '')), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.started_at, '')), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.local_modified_at), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.ended_at), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.started_at), ''),
         COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.file_mtime / 1000000000.0, 'unixepoch'), '')
     ) WHERE id = NEW.id;
 END;
@@ -3637,11 +4581,27 @@ AFTER UPDATE OF created_at, local_modified_at, ended_at, started_at, file_mtime 
 BEGIN
     UPDATE sessions SET sync_marker = MAX(
         COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.created_at), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.local_modified_at, '')), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.ended_at, '')), ''),
-        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(NEW.started_at, '')), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.local_modified_at), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.ended_at), ''),
+        COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.started_at), ''),
         COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NEW.file_mtime / 1000000000.0, 'unixepoch'), '')
     ) WHERE id = NEW.id;
+END;
+`
+
+const automationAuditSchemaSQL = `
+DROP TRIGGER IF EXISTS trg_sessions_automation_audit;
+CREATE TRIGGER IF NOT EXISTS trg_sessions_automation_audit
+AFTER UPDATE OF session_kind, entrypoint, first_message, user_message_count, is_automated, transcript_revision ON sessions
+WHEN NEW.session_kind IS NOT OLD.session_kind
+  OR NEW.entrypoint IS NOT OLD.entrypoint
+  OR NEW.first_message IS NOT OLD.first_message
+  OR NEW.user_message_count IS NOT OLD.user_message_count
+  OR NEW.is_automated IS NOT OLD.is_automated
+  OR NEW.transcript_revision IS NOT OLD.transcript_revision
+BEGIN
+    UPDATE sessions SET automation_audit = 1
+    WHERE id = NEW.id AND automation_audit <> 1;
 END;
 `
 
@@ -3649,7 +4609,7 @@ END;
 // the column existed. It is the SQL twin of the trigger bodies above:
 // the max of created_at, local_modified_at, ended_at, started_at, and
 // file_mtime, normalized to ms-precision UTC text; both the PostgreSQL and
-// DuckDB pushes select their candidates against it (see
+// ClickHouse pushes select their candidates against it (see
 // ListSessionsForMirrorWindow).
 // Every field, including created_at, falls back to the empty string
 // when missing or unparseable; see syncMarkerSchemaSQL for why created_at
@@ -3659,9 +4619,9 @@ END;
 // marker.
 const backfillSyncMarkerSQL = `UPDATE sessions SET sync_marker = MAX(
     COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', created_at), ''),
-    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(local_modified_at, '')), ''),
-    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(ended_at, '')), ''),
-    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', NULLIF(started_at, '')), ''),
+    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', local_modified_at), ''),
+    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', ended_at), ''),
+    COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', started_at), ''),
     COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', file_mtime / 1000000000.0, 'unixepoch'), '')
 ) WHERE sync_marker IS NULL`
 
@@ -3685,6 +4645,10 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 	if _, err := tx.ExecContext(ctx, syncMarkerSchemaSQL); err != nil {
 		return fmt.Errorf("creating sync_marker index and triggers: %w", err)
 	}
+	// Install column-dependent triggers after migrations in the same transaction.
+	if _, err := tx.ExecContext(ctx, automationAuditSchemaSQL); err != nil {
+		return fmt.Errorf("creating automation audit trigger: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, backfillSyncMarkerSQL); err != nil {
 		return fmt.Errorf("backfilling sync_marker: %w", err)
 	}
@@ -3699,13 +4663,35 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 // triggers to propagate trigger-body updates on upgrade; without a
 // transaction, another process's session delete could land in the window
 // where a trigger is absent, skipping the journal row that incremental
-// mirror consumers (PG tombstones, the DuckDB deletion delta) rely on.
+// replica consumers (PG tombstones) rely on.
 func execSchemaScriptLocked(ctx context.Context, w *writerHandle) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("beginning schema script transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	var legacyImageText bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='image_text_cache') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('image_text_cache') WHERE name='id')`).Scan(&legacyImageText); err != nil {
+		return fmt.Errorf("checking legacy image text schema: %w", err)
+	}
+	if legacyImageText {
+		// Unreleased builds stored image text in a separate, rebuildable index.
+		if err := markImageTextSessionsModifiedTx(ctx, tx); err != nil {
+			return fmt.Errorf("marking legacy image text sessions modified: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, imageTextBackfillKey); err != nil {
+			return fmt.Errorf("resetting legacy image text backfill: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			DROP TRIGGER IF EXISTS image_text_session_delete;
+			DROP TABLE IF EXISTS image_text_fts;
+			DROP TABLE IF EXISTS image_text_cjk_fts;
+			DROP TABLE IF EXISTS image_text_occurrences;
+			DROP TABLE image_text_cache;
+		`); err != nil {
+			return fmt.Errorf("removing legacy image text schema: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
 		return err
 	}
@@ -3775,130 +4761,44 @@ func (db *DB) createPartialIndexesLocked(ctx context.Context, w *writerHandle) e
 	if !terminalIndexExists {
 		log.Print("building SQLite activity index; startup waits for the tool-result scan to finish")
 	}
-	indexes := []string{
-		// Activity checks terminal events even for sessions whose ended_at
-		// predates the report. Avoid reading historical result payloads for
-		// every session just to find a recent tool completion.
-		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_terminal
-		 ON tool_result_events(session_id, timestamp)
-		 WHERE source = 'tool_execution'
-		   AND status IN ('completed', 'errored')
-		   AND timestamp IS NOT NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_cwd
-		 ON sessions(cwd) WHERE cwd != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_source_activity
-		 ON sessions(agent, machine, julianday(ended_at) DESC, id)
-		 WHERE file_path IS NOT NULL AND file_path != ''
-		   AND file_path NOT LIKE 's3://%'
-		   AND deleted_at IS NULL AND source_missing_at IS NULL`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_project_git_branch
-		 ON sessions(project, git_branch) WHERE git_branch != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
-		 ON messages(session_id, ordinal) WHERE is_compact_boundary = 1`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_sidechain
-		 ON messages(session_id) WHERE is_sidechain = 1`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_source_uuid
-		 ON messages(source_uuid) WHERE source_uuid != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_messages_claude_snapshot
-		 ON messages(claude_message_id, claude_request_id,
-		             timestamp, session_id, ordinal)
-		 WHERE token_usage != ''
-		   AND model != ''
-		   AND model != '<synthetic>'
-		   AND claude_message_id != ''
-		   AND claude_request_id != ''`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_has_secret
-		 ON sessions(secret_leak_count) WHERE secret_leak_count > 0`,
-		`CREATE INDEX IF NOT EXISTS idx_sessions_friction_rules_version
-		 ON sessions(friction_rules_version)`,
+	if err := dropLegacyClaudeSnapshotIndexLocked(ctx, w); err != nil {
+		return err
 	}
-	for _, ddl := range indexes {
-		if _, err := w.Exec(ctx, ddl); err != nil {
-			return fmt.Errorf("creating index: %w", err)
+	for _, spec := range deferredPartialIndexSpecs {
+		if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
+			return fmt.Errorf("creating index %s: %w", spec.name, err)
 		}
+	}
+	if _, err := w.ExecContext(ctx, assistantModelIndexSQL); err != nil {
+		return fmt.Errorf("creating idx_messages_assistant_model: %w", err)
 	}
 	if err := ensureUsageIndexesLocked(ctx, w); err != nil {
 		return err
 	}
-	// Widened here, after column migrations, since legacy archives lack is_automated.
-	if err := ensureIndexColumnsLocked(ctx,
-		w, "idx_sessions_parent", []string{"parent_session_id", "is_automated"},
-		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
-		 ON sessions(parent_session_id, is_automated)
-		 WHERE parent_session_id IS NOT NULL`,
-	); err != nil {
-		return err
+	for _, spec := range widenedArchiveIndexSpecs {
+		if err := ensureIndexColumnsLocked(ctx, w, spec.name, spec.columns, spec.ddl); err != nil {
+			return err
+		}
 	}
 	if err := ensureAnalyticsIndexLocked(ctx, w); err != nil {
 		return err
 	}
-	var sourceIndexColumns sql.NullString
-	if err := w.QueryRow(ctx, `
-		SELECT group_concat(name, ',')
-		FROM (
-			SELECT name
-			FROM pragma_index_info('idx_sessions_agent_file_path_active')
-			ORDER BY seqno
-		)`).Scan(&sourceIndexColumns); err != nil {
-		return fmt.Errorf("probing active session source index: %w", err)
-	}
-	var sourceIndexSQL sql.NullString
-	if err := w.QueryRow(ctx, `
-		SELECT sql FROM sqlite_master
-		WHERE type = 'index' AND name = 'idx_sessions_agent_file_path_active'
-	`).Scan(&sourceIndexSQL); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("reading active session source index: %w", err)
-	}
-	normalizedSourceIndexSQL := strings.ToLower(
-		strings.Join(strings.Fields(sourceIndexSQL.String), " "),
-	)
-	if sourceIndexColumns.String != "agent,file_path,id" ||
-		!strings.Contains(normalizedSourceIndexSQL,
-			"where file_path is not null and deleted_at is null") {
-		if _, err := w.Exec(ctx,
-			`DROP INDEX IF EXISTS idx_sessions_agent_file_path_active`,
-		); err != nil {
-			return fmt.Errorf("dropping legacy active session source index: %w", err)
-		}
-	}
-	if _, err := w.Exec(ctx, `
-		CREATE INDEX IF NOT EXISTS idx_sessions_agent_file_path_active
-		ON sessions(agent, file_path, id)
-		WHERE file_path IS NOT NULL AND deleted_at IS NULL`); err != nil {
-		return fmt.Errorf("creating active session source index: %w", err)
-	}
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_artifact_checkpoint_stage_pending`,
-	); err != nil {
-		return fmt.Errorf("dropping superseded artifact stage index: %w", err)
-	}
-	// Superseded by idx_recall_extract_progress_retry (schema.sql), whose
-	// trailing updated_at column serves the same prefix.
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_recall_extract_progress_state`,
-	); err != nil {
-		return fmt.Errorf("dropping legacy extract progress index: %w", err)
-	}
-	// Rebuild the insight lookup index so it covers date_to (added for
-	// range-aware lookups). DROP/CREATE only touches the index, never the
-	// insights rows, so this is non-destructive.
-	if _, err := w.Exec(ctx,
-		`DROP INDEX IF EXISTS idx_insights_lookup`,
-	); err != nil {
-		return fmt.Errorf("recreating idx_insights_lookup: %w", err)
-	}
-	if _, err := w.Exec(ctx,
-		`CREATE INDEX IF NOT EXISTS idx_insights_lookup
-		 ON insights(type, date_from, date_to, project)`,
-	); err != nil {
-		return fmt.Errorf("recreating idx_insights_lookup: %w", err)
-	}
-	return nil
+	return ensureActiveSessionSourceAndInsightIndexesLocked(ctx, w)
+}
+
+var messageSessionRoleIndexColumns = []string{
+	"session_id", "role", "is_system", "has_thinking", "has_tool_use", "source_subtype",
+}
+
+var messageVelocityIndexColumns = []string{
+	"session_id", "ordinal", "role", "timestamp", "content_length",
+	"model", "is_system", "source_subtype",
 }
 
 var usageSessionCoveringIndexColumns = []string{
 	"session_id", "ordinal", "timestamp", "role", "model",
 	"provider_id", "claude_message_id", "claude_request_id", "token_usage", "source_uuid",
+	"usage_output_tokens", "usage_web_search_requests",
 }
 
 func ensureUsageIndexesLocked(ctx context.Context, w *writerHandle) error {
@@ -3928,7 +4828,8 @@ func ensureUsageIndexesLocked(ctx context.Context, w *writerHandle) error {
 		w, "idx_messages_usage_session_covering", usageSessionCoveringIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_messages_usage_session_covering
 		 ON messages(session_id, ordinal, timestamp, role, model, provider_id,
-		             claude_message_id, claude_request_id, token_usage, source_uuid)
+		             claude_message_id, claude_request_id, token_usage, source_uuid,
+		             usage_output_tokens, usage_web_search_requests)
 		 WHERE token_usage != '' AND model != '' AND model != '<synthetic>'`,
 	); err != nil {
 		return err
@@ -3945,8 +4846,47 @@ func ensureUsageIndexesLocked(ctx context.Context, w *writerHandle) error {
 	return nil
 }
 
+// dropLegacyClaudeSnapshotIndexLocked drops the older Claude snapshot index
+// that also required a request ID. Claude Agent SDK transcripts omit
+// requestId, so snapshot lookups now match on the message ID alone and the
+// older predicate no longer covers them. The caller recreates the index.
+func dropLegacyClaudeSnapshotIndexLocked(ctx context.Context, w *writerHandle) error {
+	var ddl sql.NullString
+	if err := w.QueryRow(ctx, `
+		SELECT sql FROM sqlite_master
+		WHERE type = 'index' AND name = 'idx_messages_claude_snapshot'
+	`).Scan(&ddl); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("probing Claude snapshot index: %w", err)
+	}
+	normalized := strings.Join(strings.Fields(ddl.String), " ")
+	if !strings.Contains(normalized, "claude_request_id != ''") {
+		return nil
+	}
+	populated, err := tableHasRowsLocked(ctx, w, "messages")
+	if err != nil {
+		return fmt.Errorf("checking rows for Claude snapshot index: %w", err)
+	}
+	if populated {
+		log.Printf("rebuilding stale SQLite index idx_messages_claude_snapshot; " +
+			"startup continues after the archive index migration completes")
+	}
+	if _, err := w.Exec(ctx, `DROP INDEX IF EXISTS idx_messages_claude_snapshot`); err != nil {
+		return fmt.Errorf("dropping stale Claude snapshot index: %w", err)
+	}
+	return nil
+}
+
 func ensureIndexColumnsLocked(ctx context.Context,
 	w *writerHandle, name string, want []string, ddl string,
+) error {
+	return ensureIndexColumnsWithHookLocked(ctx, w, name, want, ddl, nil)
+}
+
+func ensureIndexColumnsWithHookLocked(ctx context.Context,
+	w *writerHandle, name string, want []string, ddl string, afterDrop func(),
 ) error {
 	// Read the columns and table together so a concurrent rebuild cannot
 	// drop the index between the two reads.
@@ -3978,13 +4918,26 @@ func ensureIndexColumnsLocked(ctx context.Context,
 				name,
 			)
 		}
-		if _, err := w.Exec(ctx,
+		// Run DROP and CREATE in one transaction so concurrent WAL readers
+		// using INDEXED BY never observe a window where the index is absent.
+		tx, err := w.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("starting index %s rebuild: %w", name, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx,
 			`DROP INDEX IF EXISTS `+name,
 		); err != nil {
 			return fmt.Errorf("dropping stale index %s: %w", name, err)
 		}
-		if _, err := w.Exec(ctx, ddl); err != nil {
+		if afterDrop != nil {
+			afterDrop()
+		}
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("creating index %s: %w", name, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing index %s rebuild: %w", name, err)
 		}
 	}
 	return nil
@@ -4000,19 +4953,34 @@ func tableHasRowsLocked(ctx context.Context, w *writerHandle, table string) (boo
 	return populated, nil
 }
 
-// backfillIsAutomatedLocked verifies is_automated for all
-// sessions, correcting both false negatives (new patterns or
-// stale imported rows) and stale false positives (patterns
-// tightened since last run). The stored classifier hash records
-// which classifier wrote the current audit, but it is not a
-// complete integrity marker: rows can be copied from older DBs
-// or stale remote machines after the hash was stamped.
+const clearAutomationAuditSQL = `UPDATE sessions SET automation_audit = 0 WHERE automation_audit = 1`
+
+// backfillIsAutomatedLocked audits stale sessions, or all sessions when the
+// classifier changes. The writer is exclusively owned during the audit, and
+// interrupted audits leave stale rows for retry.
 func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *writerHandle) error {
-	if err := repairParentlessWorkers(ctx, w); err != nil {
-		return err
-	}
 	current := ClassifierHash()
+	var stored string
+	err := w.QueryRow(ctx,
+		`SELECT value FROM stats WHERE key = ?`,
+		ClassifierHashKey,
+	).Scan(&stored)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf(
+			"probing classifier hash: %w", err,
+		)
+	}
+	matchingHash := stored == current
 	if db.usageOnlyStorage() {
+		if err := applyUsageOnlyMetadataAutomation(ctx, w, matchingHash); err != nil {
+			return err
+		}
+		if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
+			return err
+		}
+		if _, err := w.Exec(ctx, clearAutomationAuditSQL); err != nil {
+			return fmt.Errorf("marking automation audit rows fresh: %w", err)
+		}
 		// Usage-only archives deliberately discard the text this migration
 		// audits. Session writes classify while raw parser/importer data is
 		// still available, so the stored flag is the durable authority here.
@@ -4026,20 +4994,10 @@ func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *writerHandle) er
 		}
 		return nil
 	}
-	var stored string
-	err := w.QueryRow(ctx,
-		`SELECT value FROM stats WHERE key = ?`,
-		ClassifierHashKey,
-	).Scan(&stored)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf(
-			"probing classifier hash: %w", err,
-		)
-	}
 
 	patterns := snapshotAutomationPatterns()
 	var setIDs, clearIDs []string
-	if stored == current {
+	if matchingHash {
 		setIDs, clearIDs, err = auditAutomatedMatchingHash(ctx, w, patterns)
 	} else {
 		setIDs, clearIDs, err = auditAutomatedFull(ctx, w, patterns)
@@ -4057,6 +5015,14 @@ func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *writerHandle) er
 		w, clearIDs, 0,
 	); err != nil {
 		return err
+	}
+	if err := reconcileParentlessWorkers(ctx, w, matchingHash); err != nil {
+		return err
+	}
+	if _, err := w.Exec(ctx,
+		clearAutomationAuditSQL,
+	); err != nil {
+		return fmt.Errorf("marking automation audit rows fresh: %w", err)
 	}
 
 	if len(setIDs) > 0 || len(clearIDs) > 0 {
@@ -4186,30 +5152,194 @@ func batchUpdateAutomated(ctx context.Context,
 	w *writerHandle, ids []string, val int,
 ) error {
 	const batchSize = 500
+	now := time.Now().UTC()
 	for i := 0; i < len(ids); i += batchSize {
-		end := min(i+batchSize, len(ids))
-		batch := ids[i:end]
-		args := make([]any, len(batch)+1)
-		phs := make([]string, len(batch))
-		args[0] = val
-		for j, id := range batch {
-			args[j+1] = id
-			phs[j] = "?"
+		batch := ids[i:min(i+batchSize, len(ids))]
+		if err := applyAutomatedBatchLocked(ctx, w, batch, val, now); err != nil {
+			return err
 		}
-		_, err := w.Exec(ctx,
-			"UPDATE sessions"+
-				" SET is_automated = ?,"+
-				"     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"+
-				" WHERE id IN ("+
-				strings.Join(phs, ",")+
-				")",
-			args...,
+	}
+	return nil
+}
+
+type automatedSignalRefresh struct {
+	id  string
+	res SessionSignalRefreshResult
+}
+
+func applyAutomatedBatchLocked(
+	ctx context.Context, w *writerHandle, batch []string, val int, now time.Time,
+) error {
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting automation update transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	args := make([]any, len(batch)+1)
+	phs := make([]string, len(batch))
+	args[0] = val
+	for j, id := range batch {
+		args[j+1] = id
+		phs[j] = "?"
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE sessions"+
+			" SET is_automated = ?,"+
+			"     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"+
+			" WHERE id IN ("+
+			strings.Join(phs, ",")+
+			")",
+		args...,
+	); err != nil {
+		return fmt.Errorf("updating is_automated: %w", err)
+	}
+
+	updates, err := loadAutomatedSignalRefreshesTx(ctx, tx, batch, now)
+	if err != nil {
+		return err
+	}
+	for _, u := range updates {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions
+			 SET outcome = ?,
+			     outcome_confidence = ?,
+			     signals_pending_since = ?,
+			     health_score = ?,
+			     health_grade = ?,
+			     local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			 WHERE id = ?`,
+			u.res.Outcome, u.res.OutcomeConfidence,
+			u.res.SignalsPendingSince, u.res.HealthScore,
+			u.res.HealthGrade, u.id,
+		); err != nil {
+			return fmt.Errorf("refreshing signals for automated session %s: %w", u.id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing automation update batch: %w", err)
+	}
+	return nil
+}
+
+func loadAutomatedSignalRefreshesTx(
+	ctx context.Context, tx *sql.Tx, batch []string, now time.Time,
+) ([]automatedSignalRefresh, error) {
+	args := make([]any, len(batch))
+	phs := make([]string, len(batch))
+	for j, id := range batch {
+		args[j] = id
+		phs[j] = "?"
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT s.id, s.is_automated, s.message_count, s.ended_at,
+		        s.ended_with_role, s.final_failure_streak,
+		        s.signals_pending_since, s.has_tool_calls,
+		        s.tool_failure_signal_count, s.tool_retry_count,
+		        s.edit_churn_count, s.consecutive_failure_max,
+		        s.has_context_data, s.compaction_count,
+		        s.mid_task_compaction_count, s.context_pressure_max,
+		        s.short_prompt_count, s.unstructured_start,
+		        s.missing_success_criteria_count,
+		        s.missing_verification_count, s.duplicate_prompt_count,
+		        s.no_code_context_count, s.runaway_tool_loop_count,
+		        s.outcome, s.outcome_confidence,
+		        s.health_score, s.health_grade,
+		        COALESCE((
+		            SELECT m.role FROM messages m
+		            WHERE m.session_id = s.id
+		              AND m.is_system = 0
+		              AND m.source_subtype <> 'tool_result'
+		            ORDER BY m.ordinal DESC
+		            LIMIT 1
+		        ), '') AS last_role,
+		        COALESCE((
+		            SELECT m.content FROM messages m
+		            WHERE m.session_id = s.id
+		              AND m.is_system = 0
+		              AND m.source_subtype <> 'tool_result'
+		            ORDER BY m.ordinal DESC
+		            LIMIT 1
+		        ), '') AS last_content
+		 FROM sessions s
+		 WHERE s.id IN (`+strings.Join(phs, ",")+`)
+		   AND NOT (
+		       s.outcome = '' AND s.outcome_confidence = ''
+		       AND s.health_score IS NULL AND s.health_grade IS NULL
+		       AND s.signals_pending_since IS NULL
+		   )
+		   AND (
+		       s.quality_signal_version > 0
+		       OR s.outcome <> 'unknown'
+		       OR s.outcome_confidence <> 'low'
+		       OR s.health_score IS NOT NULL
+		       OR s.health_grade IS NOT NULL
+		       OR s.signals_pending_since IS NOT NULL
+		   )`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("loading changed sessions for signal refresh: %w", err)
+	}
+	defer rows.Close()
+	var updates []automatedSignalRefresh
+	for rows.Next() {
+		var (
+			id, curOutcome, curConfidence string
+			lastRole, lastContent         string
+			isAutomated, hasToolCalls     int
+			hasContextData, unstructured  int
+			curScore                      *int
+			curGrade                      *string
+			in                            SessionSignalRefreshInput
 		)
-		if err != nil {
-			return fmt.Errorf(
-				"updating is_automated: %w", err,
-			)
+		if err := rows.Scan(
+			&id, &isAutomated, &in.MessageCount, &in.EndedAt,
+			&in.EndedWithRole, &in.FinalFailureStreak,
+			&in.SignalsPendingSince, &hasToolCalls,
+			&in.ToolFailureSignalCount, &in.ToolRetryCount,
+			&in.EditChurnCount, &in.ConsecutiveFailureMax,
+			&hasContextData, &in.CompactionCount,
+			&in.MidTaskCompactionCount, &in.ContextPressureMax,
+			&in.ShortPromptCount, &unstructured,
+			&in.MissingSuccessCriteriaCount,
+			&in.MissingVerificationCount, &in.DuplicatePromptCount,
+			&in.NoCodeContextCount, &in.RunawayToolLoopCount,
+			&curOutcome, &curConfidence,
+			&curScore, &curGrade,
+			&lastRole, &lastContent,
+		); err != nil {
+			return nil, fmt.Errorf("scanning changed session for signal refresh: %w", err)
 		}
+		in.IsAutomated = isAutomated != 0
+		in.HasToolCalls = hasToolCalls != 0
+		in.HasContextData = hasContextData != 0
+		in.UnstructuredStart = unstructured != 0
+		if next, changed := in.RefreshIfChanged(
+			lastRole, lastContent, curOutcome, curConfidence, curScore, curGrade, now,
+		); changed {
+			updates = append(updates, automatedSignalRefresh{id: id, res: next})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading changed sessions for signal refresh: %w", err)
+	}
+	return updates, nil
+}
+
+func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
+	var needed bool
+	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
+		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+		return false, fmt.Errorf("probing deferred maintenance: %w", err)
+	}
+	return needed, nil
+}
+
+func (db *DB) markDeferredMaintenanceDoneLocked(ctx context.Context, w *writerHandle) error {
+	if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, deferredMaintenanceStatsKey); err != nil {
+		return fmt.Errorf("storing deferred maintenance marker: %w", err)
 	}
 	return nil
 }
@@ -4530,7 +5660,7 @@ func (db *DB) applySessionCoverageUpdates(ctx context.Context,
 	defer func() { _ = tx.Rollback() }()
 
 	// local_modified_at is bumped so the sync_marker trigger fires and push
-	// targets (PostgreSQL and the DuckDB mirror) re-select the repaired
+	// targets (PostgreSQL and ClickHouse) re-select the repaired
 	// sessions: both has_* columns are mirrored, but neither is a
 	// sync_marker signal, so this one-time repair would otherwise leave
 	// already-pushed rows stale until an unrelated change re-selected them
@@ -4577,6 +5707,12 @@ func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
 }
 
+// ScopedUpgradeReadable reports the read-only open's scoped-upgrade decision.
+// It stays stable if the pending marker clears after the open.
+func (db *DB) ScopedUpgradeReadable() bool {
+	return db.scopedUpgradeReadable
+}
+
 // MarkDataCurrent records that a successful full resync has rebuilt the
 // archive at the current parser data version.
 func (db *DB) MarkDataCurrent() {
@@ -4606,30 +5742,49 @@ func (db *DB) Vacuum(ctx context.Context) error {
 func openAndInit(
 	ctx context.Context,
 	path string,
-	schemaRepairNeeded, backgroundMaintenance bool,
+	schemaRepairNeeded bool,
+	options openOptions,
 	progress OpenProgressFunc,
+) (*DB, error) {
+	return openAndInitDSN(ctx, path, schemaRepairNeeded, options, progress, "", "")
+}
+
+func openAndInitDSN(
+	ctx context.Context,
+	path string,
+	schemaRepairNeeded bool,
+	options openOptions,
+	progress OpenProgressFunc,
+	writerDSN, readerDSN string,
 ) (*DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, false))
-	if err != nil {
-		return nil, fmt.Errorf("opening writer: %w", err)
+	var writer *sql.DB
+	if writerDSN != "" {
+		writer = openArchiveWriterDSN(writerDSN)
+	} else {
+		writer = openArchiveWriter(path)
 	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWALContext(ctx, writer); err != nil {
+	if err := writer.PingContext(ctx); err != nil {
 		writer.Close()
 		return nil, fmt.Errorf("configuring wal: %w", err)
 	}
 
-	reader, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, true))
-	if err != nil {
-		writer.Close()
-		return nil, fmt.Errorf("opening reader: %w", err)
+	db := &DB{
+		path: path, usageCache: newUsageCacheManager(path),
+		deferToolIndex:     options.deferToolIndex,
+		searchRepairQueued: make(chan struct{}, 1),
+		usageKept:          newDailyUsageMemo(),
+		activityKept:       newActivityKeptMemo(),
+		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
-	configureReaderPool(reader)
-
-	db := &DB{path: path, usageCache: newUsageCacheManager(path)}
+	var reader *sql.DB
+	if readerDSN != "" {
+		reader = db.openReaderDSN(readerDSN)
+	} else {
+		reader = db.openReader(path)
+	}
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
@@ -4642,6 +5797,7 @@ func openAndInit(
 			"generating cursor secret: %w", err,
 		)
 	}
+	var err error
 	if schemaRepairNeeded {
 		progress.report("Repairing database schema")
 		if err := ctx.Err(); err != nil {
@@ -4673,31 +5829,14 @@ func openAndInit(
 		)
 	}
 
-	if err := db.init(ctx, progress); err != nil {
+	if err := db.init(ctx, progress, options.deferMessageFTSRepair); err != nil {
 		_ = db.CloseContext(ctx)
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
-	if backgroundMaintenance {
+	if options.backgroundMaintenance {
 		db.startWALCheckpointLoop()
 	}
 	return db, nil
-}
-
-func configureWAL(conn *sql.DB) error {
-	return configureWALContext(context.Background(), conn)
-}
-
-func configureWALContext(ctx context.Context, conn *sql.DB) error {
-	var limit int64
-	if err := conn.QueryRowContext(ctx,
-		fmt.Sprintf(
-			"PRAGMA journal_size_limit = %d",
-			walJournalSizeLimitBytes,
-		),
-	).Scan(&limit); err != nil {
-		return fmt.Errorf("setting journal_size_limit: %w", err)
-	}
-	return nil
 }
 
 // CheckpointWALTruncate runs a best-effort truncate checkpoint on the writer
@@ -4777,6 +5916,7 @@ func (db *DB) startWALCheckpointLoop() {
 		for {
 			select {
 			case <-ticker.C:
+				// Ticks have no caller; stopWALCheckpointLoop ends the loop.
 				db.walMaintenanceTick(context.Background(), &diag)
 			case <-stop:
 				return
@@ -4800,13 +5940,14 @@ func (db *DB) stopWALCheckpointLoop() {
 	<-done
 }
 
-// DropFTS drops the FTS table and its triggers. This makes
+// DropFTS drops the FTS tables and their triggers. This makes
 // bulk message delete+reinsert fast by avoiding per-row FTS
 // index updates. Call RebuildFTS after to restore search.
 func (db *DB) DropFTS(ctx context.Context) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	stmts := []string{
+		"DROP TRIGGER IF EXISTS image_text_cjk_ai", "DROP TRIGGER IF EXISTS image_text_cjk_ad", "DROP TRIGGER IF EXISTS image_text_cjk_au",
 		"DROP TRIGGER IF EXISTS messages_cjk_ai",
 		"DROP TRIGGER IF EXISTS messages_cjk_ad",
 		"DROP TRIGGER IF EXISTS messages_cjk_au",
@@ -4814,43 +5955,64 @@ func (db *DB) DropFTS(ctx context.Context) error {
 		"DROP TRIGGER IF EXISTS sessions_cjk_pending_au",
 		"DROP TRIGGER IF EXISTS sessions_cjk_pending_ad",
 		"DROP TABLE IF EXISTS messages_cjk_fts",
-		"DROP TRIGGER IF EXISTS messages_ai",
-		"DROP TRIGGER IF EXISTS messages_ad",
-		"DROP TRIGGER IF EXISTS messages_au",
-		"DROP TABLE IF EXISTS messages_fts",
 	}
-	w := db.getWriter()
+	stmts = append(stmts, messageFTSDrops...)
+	stmts = append(stmts, dropSubstringIndexSQL...)
+	stmts = append(stmts, dropToolSubstringSQL()...)
+	// One transaction, so an interrupted drop cannot leave the index without
+	// its triggers while the corpus marker still says it is current.
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("drop fts: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	for _, s := range stmts {
-		if _, err := w.Exec(ctx, s); err != nil {
+		if _, err := tx.ExecContext(ctx, s); err != nil {
 			return fmt.Errorf("drop fts (%s): %w", s, err)
 		}
 	}
-	if _, err := w.Exec(ctx,
-		"DELETE FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey,
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM stats WHERE key IN (?, ?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey, toolSubstringStateKey,
 	); err != nil {
-		return fmt.Errorf("clearing CJK fts fingerprint: %w", err)
+		return fmt.Errorf("clearing FTS versions: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.toolSubstringRepairPending.Store(false)
 	return nil
 }
 
-// RebuildFTS recreates the FTS table, triggers, and
-// repopulates the index from the messages table.
+// RebuildFTS recreates the FTS tables, triggers, and
+// repopulates the indexes from the messages table.
 func (db *DB) RebuildFTS(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	w := db.getWriter()
-	if _, err := w.Exec(ctx, schemaFTS); err != nil {
-		return fmt.Errorf("recreate fts: %w", err)
-	}
-	_, err := w.Exec(ctx,
-		"INSERT INTO messages_fts(messages_fts)"+
-			" VALUES('rebuild')",
-	)
+	pending, err := func() (bool, error) {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		w := db.getWriter()
+		if err := rebuildMessageFTS(ctx, w, nil, false); err != nil {
+			return false, err
+		}
+		db.messageFTSRepairPending.Store(false)
+		if err := rebuildSubstringIndex(ctx, w); err != nil {
+			return false, err
+		}
+		pending, err := prepareToolSubstringIndex(ctx, w)
+		if err != nil {
+			return false, err
+		}
+		db.toolSubstringRepairPending.Store(pending)
+		if _, err := ensureCJKFTS(ctx, w, true, false); err != nil {
+			return false, fmt.Errorf("rebuild CJK fts index: %w", err)
+		}
+		db.searchIndexRepairPending.Store(false)
+		return pending, nil
+	}()
 	if err != nil {
-		return fmt.Errorf("rebuild fts index: %w", err)
+		return err
 	}
-	if err := ensureCJKFTS(ctx, w, true); err != nil {
-		return fmt.Errorf("rebuild CJK fts index: %w", err)
+	if pending {
+		return db.RepairMessageFTS(ctx)
 	}
 	return nil
 }
@@ -4864,7 +6026,10 @@ func bulkImportWALAutocheckpointPages(pageSize int) int {
 }
 
 // DropBulkImportIndexes omits derived index maintenance in a disposable
-// full-resync archive and defers its automatic WAL checkpoints.
+// full-resync archive and defers its automatic WAL checkpoints. It also drops
+// the usage generation insert trigger: any row trigger makes SQLite stage each
+// multi-row message INSERT through a temporary table, and with the search
+// triggers already dropped this one carried that cost alone.
 // RebuildBulkImportIndexes and CheckpointWALTruncate must succeed before the swap.
 func (db *DB) DropBulkImportIndexes(ctx context.Context) error {
 	db.mu.Lock()
@@ -4892,6 +6057,10 @@ func (db *DB) DropBulkImportIndexes(ctx context.Context) error {
 			return fmt.Errorf("dropping bulk import index %s: %w", name, err)
 		}
 	}
+	if _, err := w.Exec(ctx,
+		`DROP TRIGGER IF EXISTS messages_usage_generation_insert`); err != nil {
+		return fmt.Errorf("dropping usage generation insert trigger: %w", err)
+	}
 	return nil
 }
 
@@ -4900,6 +6069,9 @@ func (db *DB) DropBulkImportIndexes(ctx context.Context) error {
 func (db *DB) RebuildBulkImportIndexes(ctx context.Context) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	if err := restoreUsageGenerationsLocked(ctx, db.getWriter()); err != nil {
+		return err
+	}
 	if err := ensureUsageIndexesLocked(ctx, db.getWriter()); err != nil {
 		return err
 	}
@@ -4921,6 +6093,33 @@ func (db *DB) RebuildBulkImportIndexes(ctx context.Context) error {
 	return ensureAnalyticsIndexLocked(ctx, db.getWriter())
 }
 
+// restoreUsageGenerationsLocked reinstalls the usage generation insert trigger
+// and gives every session a new generation. Inserts made while the trigger was
+// dropped may have landed before an existing ordinal, so no generation from
+// that window may vouch for a cached usage prefix. The replacement has a new
+// database ID and starts with an empty usage cache, so the only prefixes this
+// discards were filled from the replacement during the load.
+func restoreUsageGenerationsLocked(ctx context.Context, w *writerHandle) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("starting usage generation restore: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, messagesUsageGenerationInsertTriggerSQL); err != nil {
+		return fmt.Errorf("reinstalling usage generation insert trigger: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sessions SET usage_generation=lower(hex(randomblob(8)))`); err != nil {
+		return fmt.Errorf("renewing usage generations: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing usage generation restore: %w", err)
+	}
+	return nil
+}
+
+const messageFTSProbe = "SELECT 1 FROM messages_fts WHERE messages_fts MATCH 'agentsviewprobe' LIMIT 1"
+
 // checkFTSModuleLoads fails when messages_fts is in the schema but this
 // executable's SQLite cannot load its virtual table module. Writes to
 // messages fire triggers into messages_fts, so such an archive is
@@ -4928,7 +6127,7 @@ func (db *DB) RebuildBulkImportIndexes(ctx context.Context) error {
 func (db *DB) checkFTSModuleLoads(
 	ctx context.Context, w *writerHandle,
 ) error {
-	_, err := w.ExecContext(ctx, "SELECT 1 FROM messages_fts LIMIT 1")
+	_, err := w.ExecContext(ctx, messageFTSProbe)
 	if err == nil {
 		return nil
 	}
@@ -4949,12 +6148,14 @@ func (db *DB) checkFTSModuleLoads(
 
 // HasFTS checks if Full Text Search is available.
 func (db *DB) HasFTS(ctx context.Context) bool {
-	// We need to actually try to access the table, because it might exist
-	// in sqlite_master but fail to load if the fts5 module is missing
-	// in the current runtime.
-	_, err := db.getReader().Exec(ctx,
-		"SELECT 1 FROM messages_fts LIMIT 1",
-	)
+	if db.messageFTSRepairPending.Load() {
+		return false
+	}
+	// We need to actually query the table, because it might exist in
+	// sqlite_master but fail to load if the fts5 module is missing in the
+	// current runtime. A MATCH reads the index instead of scanning rows, and
+	// succeeds whether or not any row matches.
+	_, err := db.getReader().Exec(ctx, messageFTSProbe)
 	return err == nil
 }
 
@@ -4967,7 +6168,7 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 	defer func() {
 		if !available {
 			db.cjkFTSUnavailableLog.Do(func() {
-				log.Print("CJK FTS unavailable or stale; using standard FTS5 until the archive is reopened")
+				log.Print("CJK FTS unavailable or stale; using standard FTS5 unless index repair is pending")
 			})
 		}
 	}()
@@ -4994,12 +6195,22 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 }
 
 func (db *DB) setDataVersion(ctx context.Context) error {
+	return db.setDataVersionWithOptions(ctx, false)
+}
+
+func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfill bool) error {
 	return db.Update(ctx, func(tx *sql.Tx) error {
-		return advanceDataVersion(ctx, tx, dataVersion)
+		if err := db.upgradePRLinksOptionsTx(ctx, tx, deferPRLinksBackfill); err != nil {
+			return err
+		}
+		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
+			return err
+		}
+		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.usageOnlyStorage())
 	})
 }
 
-func (db *DB) init(ctx context.Context, progress OpenProgressFunc) error {
+func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageFTSRepair bool) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	w := db.getWriter()
@@ -5025,6 +6236,16 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc) error {
 		}
 	}
 
+	// This additive search column requires no schema-repair rebuild.
+	if err := applyColumnMigrations(
+		[]schemaColumnMigration{{"messages", "dialogue_text", "ALTER TABLE messages ADD COLUMN dialogue_text TEXT"}},
+		func(query string, args ...any) rowScanner { return w.QueryRowContext(ctx, query, args...) },
+		func(query string, args ...any) (sql.Result, error) { return w.ExecContext(ctx, query, args...) },
+		progress,
+	); err != nil {
+		return err
+	}
+
 	progress.report("Initializing full-text search")
 	var fts5Available bool
 	if err := w.QueryRowContext(ctx,
@@ -5042,72 +6263,45 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc) error {
 		return fmt.Errorf("checking fts table: %w", err)
 	}
 	hadFTS := ftsCount > 0
-
-	// Attempt to initialize FTS. Failure is non-fatal
-	// (might be missing module).
-	if _, err := w.ExecContext(ctx, schemaFTS); err != nil {
-		if fts5Available {
-			return fmt.Errorf("initializing FTS: %w", err)
-		}
-	} else if hadFTS {
-		// IF NOT EXISTS skips the module lookup for an existing
-		// table, so an archive indexed by an fts5 build opens on an
-		// executable without fts5 and every message write then fails
-		// inside the messages triggers. Refuse the open instead.
+	if hadFTS {
 		if err := db.checkFTSModuleLoads(ctx, w); err != nil {
 			return err
 		}
-	} else {
-		// Schema init succeeded and we didn't have FTS
-		// before. Populate the index for existing messages.
-		if _, err := w.ExecContext(ctx,
-			"INSERT INTO messages_fts(messages_fts)"+
-				" VALUES('rebuild')",
-		); err != nil {
-			return fmt.Errorf("backfilling FTS: %w", err)
+	}
+	if fts5Available {
+		needsRepair := !hadFTS
+		if hadFTS {
+			var err error
+			if needsRepair, err = refreshDialogueFTS(ctx, w); err != nil {
+				return err
+			}
+		}
+		if needsRepair {
+			if deferMessageFTSRepair {
+				if err := prepareMessageFTSRepair(ctx, w); err != nil {
+					return err
+				}
+				db.messageFTSRepairPending.Store(true)
+			} else if err := rebuildMessageFTS(ctx, w, progress, false); err != nil {
+				return err
+			}
 		}
 	}
 
-	if err := ensureCJKFTS(ctx, w, false); err != nil {
+	deferred, err := ensureCJKFTS(ctx, w, false, deferMessageFTSRepair)
+	if err != nil {
 		return fmt.Errorf("initializing CJK FTS: %w", err)
 	}
-
-	var recallFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_entries_fts'",
-	).Scan(&recallFTSCount); err != nil {
-		return fmt.Errorf("checking recall entries fts table: %w", err)
-	}
-	hadRecallFTS := recallFTSCount > 0
-	if _, err := w.ExecContext(ctx, recallEntriesFTS); err != nil {
-		return fmt.Errorf("initializing recall entries FTS5 (build with -tags fts5): %w", err)
-	} else if !hadRecallFTS {
-		if _, err := w.ExecContext(ctx,
-			"INSERT INTO recall_entries_fts(recall_entries_fts)"+
-				" VALUES('rebuild')",
-		); err != nil {
-			return fmt.Errorf("backfilling recall entries FTS: %w", err)
-		}
+	if deferred {
+		db.searchIndexRepairPending.Store(true)
 	}
 
-	var recallEvidenceFTSCount int
-	if err := w.QueryRowContext(ctx,
-		"SELECT count(*) FROM sqlite_master"+
-			" WHERE type='table' AND name='recall_evidence_fts'",
-	).Scan(&recallEvidenceFTSCount); err != nil {
-		return fmt.Errorf("checking recall evidence fts table: %w", err)
+	deferredRecall, err := ensureRecallFTSLocked(ctx, w, deferMessageFTSRepair)
+	if err != nil {
+		return err
 	}
-	hadRecallEvidenceFTS := recallEvidenceFTSCount > 0
-	if _, err := w.ExecContext(ctx, recallEvidenceFTS); err != nil {
-		return fmt.Errorf("initializing recall evidence FTS5 (build with -tags fts5): %w", err)
-	} else if !hadRecallEvidenceFTS {
-		if _, err := w.ExecContext(ctx,
-			"INSERT INTO recall_evidence_fts(recall_evidence_fts)"+
-				" VALUES('rebuild')",
-		); err != nil {
-			return fmt.Errorf("backfilling recall evidence FTS: %w", err)
-		}
+	if deferredRecall {
+		db.recallFTSRepairPending.Store(true)
 	}
 
 	return nil
@@ -5203,6 +6397,90 @@ func SetCloseDrainTimeoutForTest(d time.Duration) (restore func()) {
 	prev := closeDrainTimeout
 	closeDrainTimeout = d
 	return func() { closeDrainTimeout = prev }
+}
+
+// pauseReadsLocked holds new readerHandle queries until reopenLockedWithBarrier
+// installs a fresh reader pool or the returned resume function runs. The caller
+// must hold db.mu for the entire paused interval so no other db.mu-holding
+// method can block on paused reads and deadlock Reopen. In-flight queries that
+// already leased a connection keep running and drain in closeConnectionsLocked.
+func (db *DB) pauseReadsLocked() func() {
+	ch := make(chan struct{})
+	db.connMu.Lock()
+	if prev := db.readPause.Swap(&ch); prev != nil {
+		close(*prev)
+	}
+	db.connMu.Unlock()
+	return sync.OnceFunc(func() {
+		db.connMu.Lock()
+		if db.readPause.CompareAndSwap(&ch, nil) {
+			close(ch)
+		}
+		db.connMu.Unlock()
+	})
+}
+
+func (db *DB) clearReadPause() {
+	db.connMu.Lock()
+	if prev := db.readPause.Swap(nil); prev != nil {
+		close(*prev)
+	}
+	db.connMu.Unlock()
+}
+
+// ArchiveSwap exposes locked close and reopen operations inside
+// WithArchiveSwap.
+type ArchiveSwap struct {
+	db       *DB
+	reopened bool
+}
+
+// Close closes and drains both connection pools while db.mu is held.
+func (s *ArchiveSwap) Close(ctx context.Context) error {
+	return s.db.closeConnectionsLocked(ctx)
+}
+
+// Reopen reopens both connection pools and wakes paused readers while db.mu is
+// held.
+func (s *ArchiveSwap) Reopen() error {
+	if err := s.db.reopenLocked(); err != nil {
+		return err
+	}
+	s.db.startWALCheckpointLoop()
+	s.reopened = true
+	return nil
+}
+
+// WithArchiveSwap pauses new readerHandle queries while holding db.mu across
+// fn's close, file replacement, and reopen sequence. Holding db.mu for the
+// entire paused interval guarantees no db.mu-holding caller can block on
+// paused reads and deadlock Reopen. If fn reopened the pools, post-reopen
+// cache retirement and backfill restart run after db.mu is released.
+func (db *DB) WithArchiveSwap(
+	_ context.Context,
+	fn func(*ArchiveSwap) error,
+) error {
+	if db.readOnly {
+		return ErrReadOnly
+	}
+	db.StopUsageCacheBackfill()
+	db.stopWALCheckpointLoop()
+	db.mu.Lock()
+	resumeReads := db.pauseReadsLocked()
+	swap := &ArchiveSwap{db: db}
+	err := func() error {
+		defer db.mu.Unlock()
+		defer resumeReads()
+		return fn(swap)
+	}()
+	if !swap.reopened {
+		return err
+	}
+	finishErr := db.finishReopen()
+	if err != nil {
+		return errors.Join(err, finishErr)
+	}
+	return finishErr
 }
 
 // CloseConnections closes both connections without reopening,
@@ -5328,6 +6606,8 @@ func checkpointWALWithoutWriter(ctx context.Context, path string) error {
 // file can be renamed on every platform. Gives up after closeDrainTimeout
 // and returns the pools that still had connections checked out.
 func drainPools(pools []*sql.DB) []*sql.DB {
+	// The drain ignores caller cancellation: callers may rename the file only
+	// after every closed pool has drained, so only the bound ends the wait.
 	ctx, cancel := context.WithTimeout(context.Background(), closeDrainTimeout)
 	defer cancel()
 	return drainPoolsContext(ctx, pools)
@@ -5369,6 +6649,10 @@ func (db *DB) Reopen() error {
 	}
 	db.startWALCheckpointLoop()
 	db.mu.Unlock()
+	return db.finishReopen()
+}
+
+func (db *DB) finishReopen() error {
 	// Reopen can follow a full archive replacement. Retire cache generations
 	// tied to the old database ID so their notification workers do not keep
 	// querying the replacement archive or retain SQLite pools indefinitely.
@@ -5394,41 +6678,35 @@ func (db *DB) reopenLocked() error {
 // barrier kept up so no write can land before the replacement commits; every
 // other caller clears the barrier.
 func (db *DB) reopenLockedWithBarrier(keepWriterBarrier bool) error {
-	writer, err := sql.Open(
-		sqliteArchiveDriverName, makeDSN(db.path, false),
-	)
-	if err != nil {
-		return fmt.Errorf("reopening writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWAL(writer); err != nil {
-		writer.Close()
-		return fmt.Errorf("configuring reopened wal: %w", err)
-	}
-	if err := installCJKFTSTriggers(writer); err != nil {
+	writer := openArchiveWriter(db.path)
+	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
 
-	reader, err := sql.Open(
-		sqliteArchiveDriverName, makeDSN(db.path, true),
-	)
-	if err != nil {
-		writer.Close()
-		return fmt.Errorf("reopening reader: %w", err)
-	}
-	configureReaderPool(reader)
+	reader := db.openReader(db.path)
 
 	db.connMu.Lock()
 	retired := append([]*sql.DB(nil), db.retired...)
 	oldWriter := db.writer.Swap(writer)
 	var oldReader *sql.DB
-	db.activityMemo.swap(func() { oldReader = db.reader.Swap(reader) })
+	db.activityKept.DeleteSlots(func(string) bool { return true })
+	db.analyticsKept.Clear()
+	db.searchKept.Clear()
+	db.usageKept.DeleteSlots(func(string) bool { return true })
+	db.activityMemo.swap(func() {
+		db.frustrationMemo.Swap(func() { db.sessionStatsFacts.Swap(func() { oldReader = db.reader.Swap(reader) }) })
+	})
 	// Reopen fully restores the writer pool, so clear any writer-closed barrier
 	// a prior CloseWriter set unless the caller keeps it. Without the clear a
 	// resync swap that ran behind the worker write barrier would reopen the
 	// pool yet keep rejecting writes.
 	db.writerClosed.Store(keepWriterBarrier)
+	// Resume readers paused for a live swap now that the replacement reader
+	// pool is installed.
+	if paused := db.readPause.Swap(nil); paused != nil {
+		close(*paused)
+	}
 
 	// Retire the just-swapped pools. Concurrent readers that
 	// loaded the old pointer before the swap may still have
@@ -5523,7 +6801,7 @@ func (db *DB) retainUndrainedPools(pools []*sql.DB) {
 
 // ReopenWriter reopens the writer pool after a worker maintenance pass. It
 // re-runs the writer-open half of Reopen (writable DSN, single connection,
-// configureWAL) and restarts the WAL checkpoint loop. The reader pool is left
+// connection setup) and restarts the WAL checkpoint loop. The reader pool is left
 // untouched.
 func (db *DB) ReopenWriter() error {
 	if db.readOnly {
@@ -5532,16 +6810,8 @@ func (db *DB) ReopenWriter() error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(db.path, false))
-	if err != nil {
-		return fmt.Errorf("reopening writer: %w", err)
-	}
-	writer.SetMaxOpenConns(1)
-	if err := configureWAL(writer); err != nil {
-		writer.Close()
-		return fmt.Errorf("configuring reopened wal: %w", err)
-	}
-	if err := installCJKFTSTriggers(writer); err != nil {
+	writer := openArchiveWriter(db.path)
+	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
 		writer.Close()
 		return fmt.Errorf("configuring reopened writer: %w", err)
 	}
@@ -5569,9 +6839,11 @@ func (db *DB) WriterClosed() bool {
 
 // Update executes fn within a write lock and transaction.
 // The transaction is committed if fn returns nil, rolled back
-// otherwise.
+// otherwise. It stops waiting for the lock when ctx ends.
 func (db *DB) Update(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	db.mu.Lock()
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
 	defer db.mu.Unlock()
 
 	// Fail fast before handing out a raw *sql.Tx: while the writer is closed
@@ -5620,7 +6892,9 @@ func scanSyncState(row *sql.Row) (string, error) {
 
 // SetSyncState writes a value to the pg_sync_state table.
 func (db *DB) SetSyncState(ctx context.Context, key, value string) error {
-	db.mu.Lock()
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
 	defer db.mu.Unlock()
 	_, err := db.getWriter().Exec(ctx,
 		setSyncStateQuery,
@@ -5629,13 +6903,44 @@ func (db *DB) SetSyncState(ctx context.Context, key, value string) error {
 	return err
 }
 
+// ErrDatabaseReplaced reports that the archive was rebuilt since the caller
+// read its database ID.
+var ErrDatabaseReplaced = errors.New("the local archive was rebuilt")
+
+// SetSyncStatesForDatabase writes values to the pg_sync_state table in one
+// transaction, and only while the archive's database ID is still databaseID.
+// An archive swap cannot land between the writes, and a caller whose archive
+// was rebuilt gets ErrDatabaseReplaced instead of writing into the
+// replacement.
+func (db *DB) SetSyncStatesForDatabase(
+	ctx context.Context, databaseID string, values map[string]string,
+) error {
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		var current string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT value FROM archive_metadata WHERE key = ?`,
+			archiveMetadataDatabaseIDKey,
+		).Scan(&current); err != nil {
+			return fmt.Errorf("reading database id: %w", err)
+		}
+		if strings.TrimSpace(current) != databaseID {
+			return ErrDatabaseReplaced
+		}
+		for key, value := range values {
+			if _, err := tx.ExecContext(ctx, setSyncStateQuery, key, value); err != nil {
+				return fmt.Errorf("writing sync state %s: %w", key, err)
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteSyncStateByPrefix removes every pg_sync_state row whose key starts
-// with prefix. Used to clean up state left behind by superseded sync
-// designs (e.g. the pre-schema-v3 DuckDB push watermarks, now tracked in
-// the mirror's own sync_metadata table instead of local pg_sync_state).
-// prefix is escaped so LIKE metacharacters in it (%, _) match literally.
+// with prefix. prefix is escaped so LIKE metacharacters in it (%, _) match literally.
 func (db *DB) DeleteSyncStateByPrefix(ctx context.Context, prefix string) error {
-	db.mu.Lock()
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
 	defer db.mu.Unlock()
 	escaped := escapeSyncStatePrefix(prefix)
 	_, err := db.getWriter().Exec(ctx,
@@ -5697,7 +7002,9 @@ func escapeSyncStatePrefix(prefix string) string {
 // GetOrCreateSyncState returns a sync-state value, atomically creating it
 // with defaultValue when absent.
 func (db *DB) GetOrCreateSyncState(ctx context.Context, key, defaultValue string) (string, error) {
-	db.mu.Lock()
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return "", err
+	}
 	defer db.mu.Unlock()
 	w := db.getWriter()
 	var value string

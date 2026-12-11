@@ -10,6 +10,9 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/docbank/document/ocr"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -85,7 +88,9 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
-	d := testDB(t)
+	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	seedSearchSession(t, d, "chinese", "proj", [][2]string{
 		{"user", "请验证这段长句中的中文搜索功能，并检查 SQLite 集成。"},
 		{"assistant", "发现一个错误，随后修复。"},
@@ -108,7 +113,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 
 	var pinyinMatch string
 	simpleFTSJiebaMu.Lock()
-	err := d.getReader().QueryRow(t.Context(),
+	err = d.getReader().QueryRow(t.Context(),
 		"SELECT jieba_query(?, 0)", "zhong",
 	).Scan(&pinyinMatch)
 	simpleFTSJiebaMu.Unlock()
@@ -216,6 +221,20 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 	).Scan(&storedFingerprint))
 	assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, storedFingerprint)
 
+	seedSearchSession(t, d, "before", "proj", [][2]string{{"user", "数据库迁移"}})
+	cancelWriterTransaction(t, d)
+	seedSearchSession(t, d, "after", "proj", [][2]string{{"user", "数据库迁移"}})
+	require.True(t, d.HasCJKFTS(t.Context()))
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "迁移", Mode: "fts", Sources: []string{"messages"}, Limit: 20,
+	})
+	require.NoError(t, err)
+	var ids []string
+	for _, match := range page.Matches {
+		ids = append(ids, match.SessionID)
+	}
+	assert.ElementsMatch(t, []string{"before", "after"}, ids)
+
 	// Simulate a pre-fix partial build: the table exists without the atomic
 	// completion fingerprint. Reopen must replace and backfill it.
 	_, err = d.getWriter().Exec(t.Context(), `
@@ -229,6 +248,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 			content_rowid='id',
 			tokenize='simple'
 		);
+		INSERT INTO messages_cjk_fts(messages_cjk_fts) VALUES('rebuild');
 		DELETE FROM stats WHERE key = '`+cjkFTSFingerprintStatsKey+`'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Reopen())
@@ -381,7 +401,7 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previousWriter) })
 	require.NoError(t, d.Reopen())
-	assert.Contains(t, output.String(), "rebuilding CJK FTS index; startup waits")
+	assert.Contains(t, output.String(), "rebuilding CJK FTS index; scanning all messages")
 	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
 		Pattern: "旧版本写入",
 		Mode:    "fts",
@@ -597,4 +617,110 @@ func TestCJKFTSSurvivesCompaction(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Matches, "Chinese search still returns after compaction")
 	assert.Equal(t, "compact-cn", page.Matches[0].SessionID)
+}
+
+func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
+	if !simpleFTSRuntimeConfig.available() {
+		t.Skip("simple FTS5 runtime is not installed for this test process")
+	}
+	for _, state := range []string{"fingerprint", "ledger"} {
+		t.Run(state, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "archive.db")
+			d := testDBAtPath(t, path, "source")
+			seedSearchSession(t, d, "chinese", "project", [][2]string{{"user", "请验证中文搜索功能 needle"}})
+			var imageContent string
+			if state == "fingerprint" {
+				require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
+				imageContent = testInlineImageContent()
+				require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chinese", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: imageContent}}}}))
+			}
+			filter := ContentSearchFilter{Pattern: "中文搜索", Mode: "fts", Sources: []string{"messages"}, Limit: 20}
+			want, err := d.SearchContent(t.Context(), filter)
+			require.NoError(t, err)
+			require.NotEmpty(t, want.Matches)
+			if state == "fingerprint" {
+				_, err = d.getWriter().Exec(t.Context(), "UPDATE stats SET value = 'foreign' WHERE key = ?", cjkFTSFingerprintStatsKey)
+			} else {
+				_, err = d.getWriter().Exec(t.Context(), "INSERT INTO messages_cjk_fts_pending_sessions(session_id, generation) VALUES ('chinese', 1)")
+			}
+			require.NoError(t, err)
+			require.NoError(t, d.Close())
+			d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, d.Close()) })
+			assert.False(t, d.HasCJKFTS(t.Context()))
+			var stored string
+			err = d.getReader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored)
+			require.ErrorIs(t, err, sql.ErrNoRows)
+			if state == "fingerprint" {
+				identity, err := ocr.NewIdentity("test", "model", "revision")
+				require.NoError(t, err)
+				require.NoError(t, d.SaveImageText(t.Context(), RetainedToolResultImages(imageContent)[0].SHA256, identity, "独特文本", false))
+				require.NoError(t, d.Close())
+				d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+				require.NoError(t, err)
+				assert.False(t, d.HasCJKFTS(t.Context()))
+				_, err = d.SearchContent(t.Context(), filter)
+				require.ErrorIs(t, err, errFTSUnavailable)
+				substring := filter
+				substring.Mode = "substring"
+				content, err := d.SearchContent(t.Context(), substring)
+				require.NoError(t, err)
+				assert.Len(t, content.Matches, 1)
+				page, err := d.Search(t.Context(), SearchFilter{Query: "needle"})
+				require.NoError(t, err)
+				assert.Len(t, page.Results, 1)
+			}
+			require.NoError(t, d.CloseWriter())
+			require.NoError(t, d.ReopenWriter())
+			assert.False(t, d.HasCJKFTS(t.Context()))
+			require.NoError(t, d.RepairMessageFTS(t.Context()))
+			assert.True(t, d.HasCJKFTS(t.Context()))
+			require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored))
+			assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, stored)
+			got, err := d.SearchContent(t.Context(), filter)
+			require.NoError(t, err)
+			assert.Equal(t, want.Matches, got.Matches)
+			if state == "fingerprint" {
+				var matches int
+				require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "独特文本").Scan(&matches))
+				require.Equal(t, 1, matches)
+			}
+		})
+	}
+	t.Run("image text only", func(t *testing.T) {
+		ctx := t.Context()
+		path := filepath.Join(t.TempDir(), "archive.db")
+		d, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			if d != nil {
+				_ = d.Close()
+			}
+		})
+		require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+		insertSession(t, d, "image", "project")
+		content := testInlineImageContent()
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "image", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+		identity, err := ocr.NewIdentity("test", "model", "revision")
+		require.NoError(t, err)
+		require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(content)[0].SHA256, identity, "中文搜索", false))
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "image", nil))
+		var messages, cachedText int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM messages").Scan(&messages))
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM image_text_cache WHERE text = ?", "中文搜索").Scan(&cachedText))
+		require.Zero(t, messages)
+		require.Equal(t, 1, cachedText)
+		require.NoError(t, d.DropFTS(ctx))
+		require.NoError(t, d.Close())
+		d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		require.False(t, d.HasCJKFTS(ctx))
+		require.True(t, d.searchIndexRepairPending.Load())
+		require.NoError(t, d.RepairMessageFTS(ctx))
+		require.True(t, d.HasCJKFTS(ctx))
+		var matches int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM messages_cjk_fts WHERE messages_cjk_fts MATCH ?", "中文搜索").Scan(&matches))
+		require.Equal(t, 1, matches)
+	})
 }

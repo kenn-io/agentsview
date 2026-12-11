@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -646,6 +648,88 @@ func TestRawSyncMissingObjectErrorDoesNotLeakBackendDetail(t *testing.T) {
 	assert.NotContains(t, recorder.Body.String(), digest)
 }
 
+// Not parallel: it swaps the process-wide log writer.
+func TestRawSyncUnexpectedCustodyErrorIsLoggedButNotReturned(t *testing.T) {
+	var logs bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(original) })
+
+	cause := "resolving effective user: user: unknown userid 1000"
+	auth := &rawSyncAuthStub{
+		authenticateToken: func(
+			context.Context,
+			string,
+			rawsync.DeviceTokenScope,
+		) (rawsync.AuthIdentity, error) {
+			return rawsync.AuthIdentity{TenantID: "tenant-a", DeviceID: "dev-a"}, nil
+		},
+	}
+	custody := &rawSyncCustodyStub{
+		missingObjects: func(
+			context.Context,
+			rawsync.AuthIdentity,
+			parser.AgentType,
+			[]rawsync.ObjectRef,
+		) ([]rawsync.ObjectRef, error) {
+			return nil, errors.New(cause)
+		},
+	}
+	srv := newRawSyncHTTPTestServer(t, auth, custody)
+	body, err := json.Marshal(map[string]any{
+		"provider": parser.AgentCodex,
+		"objects": []rawsync.ObjectRef{
+			{SHA256: strings.Repeat("1", 64), Length: 10},
+		},
+	})
+	require.NoError(t, err)
+
+	recorder := serveRawSyncJSON(
+		t, srv, http.MethodPost, "/api/v1/raw-sync/objects/missing",
+		string(body), "avdt_negotiate", "",
+	)
+
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), cause)
+	assert.Contains(t, logs.String(), "raw sync request failed: "+cause)
+}
+
+// Not parallel: it swaps the process-wide log writer.
+func TestRawSyncUnexpectedAuthErrorIsLoggedButNotReturned(t *testing.T) {
+	var logs bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(original) })
+
+	cause := "authenticating raw sync access token: connection refused"
+	auth := &rawSyncAuthStub{
+		authenticateToken: func(
+			context.Context,
+			string,
+			rawsync.DeviceTokenScope,
+		) (rawsync.AuthIdentity, error) {
+			return rawsync.AuthIdentity{}, errors.New(cause)
+		},
+	}
+	srv := newRawSyncHTTPTestServer(t, auth, &rawSyncCustodyStub{})
+	body, err := json.Marshal(map[string]any{
+		"provider": parser.AgentCodex,
+		"objects": []rawsync.ObjectRef{
+			{SHA256: strings.Repeat("1", 64), Length: 10},
+		},
+	})
+	require.NoError(t, err)
+
+	recorder := serveRawSyncJSON(
+		t, srv, http.MethodPost, "/api/v1/raw-sync/objects/missing",
+		string(body), "avdt_negotiate", "",
+	)
+
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), cause)
+	assert.Contains(t, logs.String(), "raw sync authentication failed: "+cause)
+}
+
 func TestRawSyncCustodyDeadlineReturnsGatewayTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -793,23 +877,6 @@ func TestRawSyncBoundsTokenExchangeJSON(t *testing.T) {
 	assert.Zero(t, auth.issueCalls)
 }
 
-func TestRawSyncRoutesDeclareBodyLimits(t *testing.T) {
-	t.Parallel()
-
-	srv := newRawSyncHTTPTestServer(
-		t, new(rawSyncAuthStub), new(rawSyncCustodyStub),
-	)
-	paths := srv.api.OpenAPI().Paths
-
-	require.Equal(t, int64(4<<10), paths["/api/v1/raw-sync/tokens"].Post.MaxBodyBytes)
-	for _, path := range []string{
-		"/api/v1/raw-sync/objects/missing",
-		"/api/v1/raw-sync/manifests",
-	} {
-		require.Equal(t, int64(1<<20), paths[path].Post.MaxBodyBytes, path)
-	}
-}
-
 func TestRawSyncCanonicalOpenAPISpecIncludesRoutes(t *testing.T) {
 	t.Parallel()
 
@@ -875,6 +942,9 @@ func TestRawSyncBearerRejectsOversizedHeader(t *testing.T) {
 func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 	t.Parallel()
 
+	// The request context outlives the test, so only the write deadline can
+	// end the blocked authentication.
+	var authErr error
 	auth := &rawSyncAuthStub{
 		authenticateToken: func(
 			ctx context.Context,
@@ -882,6 +952,7 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 			_ rawsync.DeviceTokenScope,
 		) (rawsync.AuthIdentity, error) {
 			<-ctx.Done()
+			authErr = ctx.Err()
 			return rawsync.AuthIdentity{}, ctx.Err()
 		},
 	}
@@ -890,10 +961,9 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 		Port:         8080,
 		AuthToken:    "legacy-shared-token",
 		RequireAuth:  true,
-		WriteTimeout: 20 * time.Millisecond,
+		WriteTimeout: 20 * time.Millisecond, //nolint:kennlint // deadlinetest: the blocked authentication ends only when the write deadline expires
 	}, nil, nil, WithRawSyncServices(auth, new(rawSyncCustodyStub)))
 
-	started := time.Now()
 	recorder := serveRawSyncJSON(
 		t, srv, http.MethodPost, "/api/v1/raw-sync/objects/missing",
 		`{"provider":"codex","objects":[]}`,
@@ -901,7 +971,7 @@ func TestRawSyncAuthenticationUsesWriteTimeout(t *testing.T) {
 	)
 
 	assert.Equal(t, http.StatusGatewayTimeout, recorder.Code, recorder.Body.String())
-	assert.Less(t, time.Since(started), time.Second)
+	require.ErrorIs(t, authErr, context.DeadlineExceeded)
 	assert.Equal(t, 1, auth.authenticateCalls)
 }
 

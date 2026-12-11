@@ -16,45 +16,45 @@ The Markdown pages are canonical for machine readers; the HTML routes drop the
 - [Documentation overview](https://agentsview.io/docs/index.md): Mental model and documentation map.
 - [Quick Start](https://agentsview.io/docs/quickstart.md): Get AgentsView running in under a minute.
 - [Configuration](https://agentsview.io/docs/configuration.md): Config file, default paths, and runtime settings.
-- [Usage Guide](https://agentsview.io/docs/usage.md): Browse and resume sessions, search by project and date, open sessions by ID, and inspect session timing.
-- [CLI Reference](https://agentsview.io/docs/commands.md): All AgentsView commands, flags, and environment variables.
+- [Usage Guide](https://agentsview.io/docs/usage.md): Browse and resume sessions, filter by label or linked pull request, search transcripts, and inspect tool-rate evidence.
+- [CLI Reference](https://agentsview.io/docs/commands.md): Commands, flags, environment variables, recovery hints, JSON stderr diagnostics, and command-specific exit codes.
 
 ## Monitor and Account
 
 - [Activity](https://agentsview.io/docs/activity.md): Activity, concurrency, and session-time reporting.
-- [Token Usage & Costs](https://agentsview.io/docs/token-usage.md): Fast token usage and cost reports from the local database.
+- [Token Usage & Costs](https://agentsview.io/docs/token-usage.md): Token and cost reports, model aliases, selectable cost breakdowns, Hermes cron jobs, and cloud plan usage.
 - [One-shot CI Capture](https://agentsview.io/docs/one-shot-capture.md): Capture exact usage from one supported non-interactive agent execution.
-- [Stats](https://agentsview.io/docs/stats.md): Experimental workspace analytics via agentsview stats.
+- [Stats](https://agentsview.io/docs/stats.md): Experimental workspace analytics via agentsview report stats.
 - [Reporting Export](https://agentsview.io/docs/reporting-export.md): Canonical hourly activity and usage exports for reporting integrations.
 
 ## Understand
 
 - [Session Intelligence](https://agentsview.io/docs/session-intelligence.md): Health scores, outcomes, and session-quality analytics.
-- [Quality](https://agentsview.io/docs/quality.md): Deterministic quality signals and recommendations computed from session data.
+- [Quality](https://agentsview.io/docs/quality.md): Deterministic quality signals and recommendations computed from session data, plus the daily Friction Log.
 - [Semantic Search](https://agentsview.io/docs/semantic-search.md): Vector search over session messages, plus hybrid search and cursor-based context retrieval.
 - [Semantic Search Internals](https://agentsview.io/docs/semantic-search-internals.md): Architecture and invariants behind the vector index.
-- [Recall](https://agentsview.io/docs/recall.md): Experimental, provenance-linked durable knowledge over the local session archive.
+- [Recall](https://agentsview.io/docs/recall.md): Experimental durable knowledge, generated insights, and session tool-effectiveness reports with cited calls.
 - [Recent Edits](https://agentsview.io/docs/recent-edits.md): Browse the files your agents edited most recently across every session.
 - [Data](https://agentsview.io/docs/data.md): Project mapping rules and an opt-in workspace for folder suggestions, session previews, and bulk corrections.
 
 ## Automate and Integrate
 
 - [MCP Server](https://agentsview.io/docs/mcp.md): Connect assistant clients to your session history with MCP.
+- [Kata](https://agentsview.io/docs/kata.md): Connect to a Kata issue tracker and file Friction Log patterns as issues, by hand or automatically.
 - [Session API](https://agentsview.io/docs/session-api.md): Programmatic access to session data via the CLI and REST endpoints.
 - [Session Export](https://agentsview.io/docs/session-export.md): Content-free session summary exports for scripting and analytics.
 - [Conversation Export](https://agentsview.io/docs/conversation-export.md): Visible user and assistant prose with incremental changes and revision-pinned reads.
-- [Chat Import](https://agentsview.io/docs/chat-import.md): Import Claude.ai, ChatGPT, and Gemini Apps conversations.
+- [Chat Import](https://agentsview.io/docs/chat-import.md): Sync Claude.ai, ChatGPT, Gemini Apps, and Grok web chats through Chrome, or import Claude.ai, ChatGPT, and Gemini Apps exports.
 
 ## Sync and Share
 
 - [PostgreSQL Sync](https://agentsview.io/docs/pg-sync.md): Push sync, an auto-push service, and a read-only server for teams.
-- [DuckDB Mirror](https://agentsview.io/docs/duckdb.md): Mirror the SQLite archive into DuckDB, locally or over the Quack remote protocol.
 - [ClickHouse Sync](https://agentsview.io/docs/clickhouse-sync.md): Push the SQLite archive into ClickHouse and serve a read-only web UI from it.
 - [Filesystem Session Sync](https://agentsview.io/docs/filesystem-sync.md): View sessions from multiple machines by transporting native session directories.
 - [Artifact Folder Sync](https://agentsview.io/docs/artifact-sync.md): Exchange normalized sessions between archives through a trusted folder.
 - [Local Session Archive](https://agentsview.io/docs/commands.md#agentsview-archive): Capture, import, and recover original session files in an archive-only database.
 - [Hosted Raw Sync](https://agentsview.io/docs/hosted-raw-sync.md): Keep original provider files from several devices in one hosted archive with authenticated, resumable uploads.
-- [Remote Access](https://agentsview.io/docs/remote-access.md): Access AgentsView from other devices on your network.
+- [Remote Access](https://agentsview.io/docs/remote-access.md): Access AgentsView from other devices and sync remote Linux or macOS machines over SSH.
 
 ## Project
 

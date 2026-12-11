@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -41,11 +42,11 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "list", "--server", ts.URL, "--json"}, &stdout, &stderr))
 			decodeCLIJSON[cliSessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), apiclient.ArchiveStaleWarning)
-			wantWarnings := 0
+			wantWarning := ""
 			if stale {
-				wantWarnings = 1
+				wantWarning = "Archive results may be stale.\n"
 			}
-			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.ArchiveStaleWarning))
+			assert.Equal(t, wantWarning, stderr.String())
 		})
 	}
 }
@@ -75,10 +76,10 @@ func TestRootHelpShowsKeySectionsAndCommands(t *testing.T) {
 		"Usage Commands:",
 		"Other Commands:",
 		"serve                  Start the web UI and sync server",
-		"duckdb status          Show DuckDB sync status",
-		"pg push                Push local data to PostgreSQL",
-		"duckdb quack           Quack remote protocol commands",
-		"usage daily            Daily cost summary",
+		"replica                Sync and serve database replicas",
+		"source                 Discover and ingest session sources",
+		"report                 Report activity, usage, and workspace statistics",
+		"index                  Build and manage derived search indexes",
 		"completion             Generate the autocompletion script for the specified shell",
 		"Flags:",
 		"--version",
@@ -133,62 +134,6 @@ func TestPruneCommandRejectsEmptyAgent(t *testing.T) {
 	}
 }
 
-func TestRootHelpShowsDuckDBEnvironment(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "--help")
-	require.NoError(t, err, "Execute")
-	for _, want := range []string{
-		"AGENTSVIEW_DUCKDB_PATH",
-		"AGENTSVIEW_DUCKDB_URL",
-		"AGENTSVIEW_DUCKDB_TOKEN",
-		"AGENTSVIEW_DUCKDB_MACHINE",
-	} {
-		assert.Contains(t, help, want, "help missing %q", want)
-	}
-	assert.NotContains(t, help, "env-token")
-}
-
-func TestRootHelpShowsQuackEnvironment(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "--help")
-	require.NoError(t, err, "Execute")
-	assert.NotContains(t, help, "AGENTSVIEW_QUACK_URL")
-	assert.NotContains(t, help, "AGENTSVIEW_QUACK_TOKEN")
-}
-
-func TestRootHelpDocumentsCopilotExportDir(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "--help")
-	require.NoError(t, err, "Execute")
-	assert.Contains(t, help,
-		"COPILOT_DIR             Copilot sessions or exported JetBrains Copilot directory")
-}
-
-func TestDuckDBPushHelpShowsProjectFlags(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "duckdb", "push", "--help")
-	require.NoError(t, err, "Execute")
-	for _, want := range []string{
-		"--full",
-		"--projects",
-		"--exclude-projects",
-		"--all-projects",
-		"--watch",
-		"--debounce",
-		"--interval",
-	} {
-		assert.Contains(t, help, want)
-	}
-}
-
-func TestPGStatusHelpShowsProjectFlags(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "pg", "status", "--help")
-	require.NoError(t, err, "Execute")
-	for _, want := range []string{
-		"--projects",
-		"--exclude-projects",
-		"--all-projects",
-	} {
-		assert.Contains(t, help, want)
-	}
-}
-
 func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
 	help, err := executeCommand(newRootCommand(), "raw-sync", "watch", "--help")
 	require.NoError(t, err)
@@ -208,21 +153,6 @@ func TestRawSyncCommandsKeepCredentialOutOfArguments(t *testing.T) {
 	status, err := executeCommand(newRootCommand(), "raw-sync", "status", "--help")
 	require.NoError(t, err)
 	assert.Contains(t, status, "Show durable laptop raw-sync status")
-}
-
-func TestDuckDBQuackServeHelpShowsSafetyFlags(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "duckdb", "quack", "serve", "--help")
-	require.NoError(t, err, "Execute")
-	for _, want := range []string{
-		"--bind",
-		"--path",
-		"--token",
-		"required",
-		"--allow-insecure",
-	} {
-		assert.Contains(t, help, want)
-	}
-	assert.NotContains(t, help, "generated if omitted")
 }
 
 func TestOpenAPICommandEmitsSpec(t *testing.T) {
@@ -451,30 +381,84 @@ func TestExecuteCLIWithLegacyFlagCompatWarnsOnce(t *testing.T) {
 	assert.Equal(t, want, stderr.String())
 }
 
-func TestBranchFilterToken(t *testing.T) {
-	tests := []struct {
-		name    string
-		project string
-		branch  string
-		wantErr bool
-		want    string
-	}{
-		{name: "empty branch yields no token", project: "proj", branch: ""},
-		{name: "branch without project errors", project: "", branch: "main", wantErr: true},
-		{
-			name: "project and branch encode a token", project: "proj", branch: "main",
-			want: db.EncodeBranchFilterToken("proj", "main"),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tok, err := branchFilterToken(tt.project, tt.branch)
-			if tt.wantErr {
-				assert.Error(t, err)
-				return
-			}
+// Deployments pass --pprof to whichever serve command they run, so every
+// command that serves the web UI must accept it, or the service fails to start
+// on an unknown flag. The deprecated top-level aliases are separate command
+// instances and are covered too.
+func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
+	for _, path := range []string{
+		"serve",
+		"replica clickhouse serve", "clickhouse serve",
+		"replica pg serve", "pg serve",
+	} {
+		t.Run(path, func(t *testing.T) {
+			cmd, rest, err := newRootCommand().Find(strings.Fields(path))
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, tok)
+			require.Empty(t, rest)
+			require.NoError(t, cmd.ParseFlags([]string{"--pprof"}))
+			enabled, err := cmd.Flags().GetBool("pprof")
+			require.NoError(t, err)
+			assert.True(t, enabled)
+			assert.True(t, cmd.Flags().Lookup("pprof").Hidden,
+				"--pprof is a developer flag and stays out of help")
 		})
+	}
+}
+
+func TestCLICollectionOffMissing(t *testing.T) {
+	newAgentDataDir(t)
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(apiclient.NotCollectingHeader, "true")
+		http.NotFound(w, r)
+	})
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, &stdout, &stderr)
+	require.Error(t, err)
+	writeCLIDiagnostic(&stderr, err)
+	lines := strings.SplitN(strings.TrimSpace(stderr.String()), "\n", 2)
+	require.Len(t, lines, 2)
+	assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
+	var diagnostic map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
+}
+
+func TestCLICollectionOffWatchLookupWarnsBeforeEnd(t *testing.T) {
+	newAgentDataDir(t)
+	release := make(chan struct{})
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/codex:watch":
+			w.Header().Set(apiclient.NotCollectingHeader, "true")
+			writeJSONResponse(w, `{"id":"codex:watch"}`)
+		case "/api/v1/sessions/codex:watch/watch":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-release
+		default:
+			assert.Fail(t, "unexpected request", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	started := make(chan string, 1)
+	var stdout, stderr bytes.Buffer
+	previous := sessionWatchStarted
+	sessionWatchStarted = func() { started <- stderr.String() }
+	t.Cleanup(func() { sessionWatchStarted = previous })
+	done := make(chan error, 1)
+	go func() {
+		done <- executeCLIWithLegacyFlagCompat([]string{"session", "watch", "codex:watch", "--server", ts.URL}, &stdout, &stderr)
+	}()
+	select {
+	case warning := <-started:
+		assert.Equal(t, 1, strings.Count(warning, "Warning: "+apiclient.NotCollectingWarning))
+	case <-time.After(10 * time.Second):
+		assert.Fail(t, "watch did not start")
+	}
+	close(release)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "watch did not stop")
 	}
 }

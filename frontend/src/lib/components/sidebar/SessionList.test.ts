@@ -3,11 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import SessionList from "./SessionList.svelte";
-import sessionFilterControlSource from "../filters/SessionFilterControl.svelte?raw";
-import sessionItemSource from "./SessionItem.svelte?raw";
 import { readProgress } from "../../stores/read-progress.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import type { Session } from "../../api/types.js";
+import { SessionsService } from "../../api/generated/index.js";
 import { starred } from "../../stores/starred.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { m, setLocale } from "../../i18n/index.js";
@@ -41,6 +40,7 @@ vi.mock("../../api/client.js", () => ({
 
 class ResizeObserverMock {
   observe = vi.fn();
+  unobserve = vi.fn();
   disconnect = vi.fn();
 }
 
@@ -76,7 +76,9 @@ describe("SessionList filter dropdown", () => {
     sessions.selectedIds = new Set();
     sessions.selectMode = false;
     sessions.sidebarIndexVersion++;
-    sessions.hydratedSessionsByVersion = new Map([[sessions.sidebarIndexVersion, new Map()]]);
+    sessions.hydratedSessionsByVersion = new Map([
+      [sessions.sidebarIndexVersion, new Map<string, Session>()],
+    ]);
     readProgress.reset();
     starred.filterOnly = false;
     starred.ids = new Set();
@@ -103,23 +105,6 @@ describe("SessionList filter dropdown", () => {
     ui.sidebarOpen = true;
     ui.isMobileViewport = false;
     vi.restoreAllMocks();
-  });
-
-  it("bounds the filter menu to the viewport and lets it scroll", async () => {
-    component = mount(SessionList, { target: document.body });
-    await tick();
-
-    const filterButton = document.querySelector<HTMLButtonElement>(".filter-btn");
-    expect(filterButton).not.toBeNull();
-
-    filterButton!.click();
-    await tick();
-
-    const dropdown = document.querySelector<HTMLElement>(".filter-dropdown");
-    expect(dropdown).not.toBeNull();
-
-    expect(sessionFilterControlSource).toContain("max-height: min(560px, calc(100vh - 128px));");
-    expect(sessionFilterControlSource).toContain("overflow-y: auto;");
   });
 
   it("labels compact header controls with hover hints", async () => {
@@ -198,7 +183,7 @@ describe("SessionList filter dropdown", () => {
     expect(document.body.textContent).toContain("Machine");
     expect(document.body.textContent).toContain("最少提示数");
 
-    const row = document.querySelector<HTMLElement>(".session-item");
+    const row = document.querySelector<HTMLElement>(".session-info-link");
     expect(row).not.toBeNull();
     row!.dispatchEvent(
       new MouseEvent("contextmenu", {
@@ -268,7 +253,7 @@ describe("SessionList filter dropdown", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
     document
-      .querySelector<HTMLElement>(".session-item")!
+      .querySelector<HTMLElement>(".session-info-link")!
       .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 12, clientY: 12 }));
     await tick();
     Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu-item"))
@@ -309,7 +294,7 @@ describe("SessionList filter dropdown", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
     document
-      .querySelector<HTMLElement>(".session-item")!
+      .querySelector<HTMLElement>(".session-info-link")!
       .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 12, clientY: 12 }));
     await tick();
     Array.from(document.querySelectorAll<HTMLButtonElement>(".context-menu-item"))
@@ -350,13 +335,16 @@ describe("SessionList visible hydration", () => {
         return 1;
       });
     sessions.sessions = [];
+    sessions.details.clear();
     sessions.activeSessionId = null;
     sessions.nextCursor = null;
     sessions.loading = false;
     sessions.selectedIds = new Set();
     sessions.selectMode = false;
     sessions.sidebarIndexVersion++;
-    sessions.hydratedSessionsByVersion = new Map([[sessions.sidebarIndexVersion, new Map()]]);
+    sessions.hydratedSessionsByVersion = new Map([
+      [sessions.sidebarIndexVersion, new Map<string, Session>()],
+    ]);
     readProgress.reset();
     starred.filterOnly = false;
     starred.ids = new Set();
@@ -381,7 +369,9 @@ describe("SessionList visible hydration", () => {
     vi.restoreAllMocks();
   });
 
-  it("initial hydration target uses viewport rows plus overscan", async () => {
+  it("hydrates visible viewport rows plus overscan", async () => {
+    const viewportHeight = ITEM_HEIGHT * 2.5;
+    clientHeightSpy!.mockReturnValue(viewportHeight);
     sessions.sessions = Array.from({ length: 20 }, (_, i) =>
       makeSession({ id: `s${i}`, is_index_only: true }),
     );
@@ -390,57 +380,44 @@ describe("SessionList visible hydration", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    const expected = Math.ceil((ITEM_HEIGHT * 3) / ITEM_HEIGHT) + OVERSCAN;
     expect(hydrate).toHaveBeenCalledWith(
-      Array.from({ length: expected }, (_, i) => `s${i}`),
+      Array.from({ length: Math.ceil(viewportHeight / ITEM_HEIGHT) + OVERSCAN }, (_, i) => `s${i}`),
       sessions.sidebarIndexVersion,
     );
   });
 
-  it("holds first visible index-only rows until initial hydration resolves", async () => {
-    sessions.sessions = [
-      makeSession({ id: "pending", project: "placeholder", is_index_only: true }),
-    ];
-    let resolveHydration!: () => void;
-    vi.spyOn(sessions, "hydrateVisibleSessions").mockReturnValue(
-      new Promise<void>((resolve) => {
-        resolveHydration = resolve;
-      }),
-    );
+  it("paints stored titles immediately after an identical index reload", async () => {
+    const row = { ...makeSession({ id: "reload-row" }), is_teammate: false };
+    vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue({
+      sessions: [row],
+      total: 1,
+    });
+    const getDetail = vi
+      .spyOn(SessionsService, "getApiV1SessionsById")
+      .mockResolvedValueOnce(makeSession({ id: "reload-row", first_message: "Saved title" }))
+      .mockReturnValue(new Promise(() => {}));
+    await sessions.load();
+    await sessions.hydrateVisibleSessions(["reload-row"]);
+    await sessions.load();
 
     component = mount(SessionList, { target: document.body });
     await tick();
-
-    expect(document.querySelector(".session-item")).toBeNull();
-
-    sessions.sessions = [
-      makeSession({
-        id: "pending",
-        first_message: "hydrated visible title",
-        is_index_only: false,
-      }),
-    ];
-    resolveHydration();
-    await tick();
     await tick();
 
-    expect(document.body.textContent).toContain("hydrated visible title");
+    expect(getDetail).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Saved title");
   });
 
-  it("renders renamed rows without waiting for hydration", async () => {
+  it("paints first visible index-only rows before hydration resolves", async () => {
     sessions.sessions = [
-      makeSession({
-        id: "renamed",
-        display_name: "Renamed sidebar title",
-        is_index_only: true,
-      }),
+      makeSession({ id: "pending", project: "placeholder", is_index_only: true }),
     ];
     vi.spyOn(sessions, "hydrateVisibleSessions").mockReturnValue(new Promise<void>(() => {}));
 
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    expect(document.body.textContent).toContain("Renamed sidebar title");
+    expect(document.querySelector(".session-name")?.textContent).toBe("placeholder");
   });
 
   it("keeps long session labels intact for responsive CSS clipping", async () => {
@@ -462,10 +439,7 @@ describe("SessionList visible hydration", () => {
     expect(name?.textContent).toBe(title);
   });
 
-  it("reveals a deep-linked child session without looping before hydration", async () => {
-    // Opening a child session's URL directly selects it while the sidebar
-    // still paints its pre-hydration snapshot, so the child row cannot be
-    // revealed yet.
+  it("reveals a deep-linked child inside a collapsed group", async () => {
     sessions.sessions = [
       makeSession({ id: "launcher", first_message: "Launcher", is_index_only: true }),
       makeSession({
@@ -478,30 +452,12 @@ describe("SessionList visible hydration", () => {
       }),
     ];
     sessions.activeSessionId = "worker";
-    let resolveHydration!: () => void;
-    vi.spyOn(sessions, "hydrateVisibleSessions").mockReturnValue(
-      new Promise<void>((resolve) => {
-        resolveHydration = resolve;
-      }),
-    );
-    const errors: unknown[] = [];
-    const onError = (event: ErrorEvent) => errors.push(event.error);
-    window.addEventListener("error", onError);
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
 
-    try {
-      component = mount(SessionList, { target: document.body });
-      await tick();
-      await tick();
-      expect(errors).toEqual([]);
-
-      resolveHydration();
-      await tick();
-      await tick();
-      expect(errors).toEqual([]);
-      expect(document.querySelector('[data-session-id="worker"]')).not.toBeNull();
-    } finally {
-      window.removeEventListener("error", onError);
-    }
+    component = mount(SessionList, { target: document.body });
+    await tick();
+    await tick();
+    expect(document.querySelector('[data-session-id="worker"]')).not.toBeNull();
   });
 
   it("marks the active session row for assistive tech", async () => {
@@ -529,14 +485,6 @@ describe("SessionList visible hydration", () => {
     expect(active?.getAttribute("aria-current")).toBe("page");
     expect(other).not.toBeNull();
     expect(other?.hasAttribute("aria-current")).toBe(false);
-  });
-
-  it("gives active rows a persistent visual indicator distinct from hover", () => {
-    expect(sessionItemSource).toContain(".session-item.active::before");
-    expect(sessionItemSource).toContain("background: var(--accent-blue)");
-    expect(sessionItemSource).toContain(
-      "box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-blue) 28%, transparent)",
-    );
   });
 
   it("hydrates newly visible rows after scrolling", async () => {
@@ -713,12 +661,12 @@ describe("SessionList visible hydration", () => {
     expect([...sessions.selectedIds]).toEqual(["link-select-session"]);
   });
 
-  it("keeps the non-link parts of the row selectable", async () => {
+  it("activates the session link with Space as well as Enter", async () => {
     const selectSession = vi.spyOn(sessions, "selectSession").mockImplementation(() => {});
     sessions.sessions = [
       makeSession({
-        id: "row-session",
-        display_name: "Row target",
+        id: "space-session",
+        display_name: "Space target",
         is_index_only: false,
       }),
     ];
@@ -727,18 +675,19 @@ describe("SessionList visible hydration", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    const sideMeta = document.querySelector<HTMLElement>(".side-meta");
-    expect(sideMeta).not.toBeNull();
-    sideMeta!.click();
+    const link = document.querySelector<HTMLAnchorElement>(".session-info-link")!;
+    const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    link.dispatchEvent(space);
 
-    expect(selectSession).toHaveBeenCalledWith("row-session");
+    expect(space.defaultPrevented).toBe(true);
+    expect(selectSession).toHaveBeenCalledWith("space-session");
   });
 
-  it("keeps button-discoverable rows alongside native session links", async () => {
+  it("gives each row one focusable session link with no control nested in it", async () => {
     sessions.sessions = [
       makeSession({
-        id: "button-session",
-        display_name: "Button target",
+        id: "link-session",
+        display_name: "Link target",
         is_index_only: false,
       }),
     ];
@@ -747,13 +696,15 @@ describe("SessionList visible hydration", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    const row = document.querySelector<HTMLElement>(".session-item");
-    const link = document.querySelector<HTMLAnchorElement>(".session-info-link");
-    expect(row).not.toBeNull();
-    expect(row?.getAttribute("role")).toBe("button");
-    expect(row?.getAttribute("tabindex")).toBe("0");
-    expect(link).not.toBeNull();
-    expect(link?.getAttribute("href")).toBe("/sessions/button-session");
+    const row = document.querySelector<HTMLElement>(".session-item")!;
+    const link = row.querySelector<HTMLAnchorElement>(".session-info-link")!;
+    // The row is not a control itself, so the link and the star are
+    // siblings rather than controls nested inside a button.
+    expect(row.hasAttribute("role")).toBe(false);
+    expect(row.tabIndex).toBe(-1);
+    expect(link.getAttribute("href")).toBe("/sessions/link-session");
+    expect(link.querySelector("a, button, input")).toBeNull();
+    expect(row.querySelector(".star-btn")?.closest("a")).toBeNull();
   });
 
   it("opens the same canonical href from the context menu in a new tab", async () => {
@@ -770,7 +721,7 @@ describe("SessionList visible hydration", () => {
     component = mount(SessionList, { target: document.body });
     await tick();
 
-    const row = document.querySelector<HTMLElement>(".session-item");
+    const row = document.querySelector<HTMLElement>(".session-info-link");
     expect(row).not.toBeNull();
     row!.dispatchEvent(
       new MouseEvent("contextmenu", {

@@ -28,6 +28,7 @@ func linkChildOutcome() rawderive.ParsedManifest {
 // The fallback is bounded to the immutable capture scope, and counts content
 // cohorts rather than duplicate proofs. Public reads must not choose a variant.
 func TestHostedCrossSourceRelationshipScope(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"unique", "equal_cohort", "ambiguous", "other_device", "other_root", "other_provider"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newProjectionFixture(t)
@@ -60,7 +61,7 @@ func TestHostedCrossSourceRelationshipScope(t *testing.T) {
 				}
 				require.NoError(t, f.sink.Project(t.Context(), f.lease(t, second), second, projectionOutcome(text)))
 			}
-			h, err := newHostedAdapter(f.runtime, f.tenant)
+			h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 			require.NoError(t, err)
 			got, err := h.GetSessionFull(t.Context(), "codex:child")
 			require.NoError(t, err)
@@ -95,11 +96,20 @@ func TestHostedCrossSourceRelationshipScope(t *testing.T) {
 				assert.Nil(t, got.ParentSessionID)
 				assert.Empty(t, got.ParentSessionIDs)
 			}
+			h.SetCursorSecret([]byte("synthetic scoped sidebar cursor"))
+			roots := 2
+			if mode == "unique" || mode == "equal_cohort" {
+				roots = 1
+			} else if mode == "ambiguous" {
+				roots = 3
+			}
+			checkHostedSidebarPages(t, h, db.SessionFilter{}, roots, nil)
 		})
 	}
 }
 
 func TestHostedCrossSourceHistoricalExactAuthority(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"removed", "excluded"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newProjectionFixture(t)
@@ -124,7 +134,7 @@ func TestHostedCrossSourceHistoricalExactAuthority(t *testing.T) {
 			p.Outcome.Results[0].Result.Session.SourceSessionID = "alternate-key"
 			p.Outcome.Results[0].Result.Session.StartedAt = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, alternate), alternate, p))
-			h, err := newHostedAdapter(f.runtime, f.tenant)
+			h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 			require.NoError(t, err)
 			got, err := h.GetSessionFull(t.Context(), "codex:child")
 			require.NoError(t, err)
@@ -136,6 +146,7 @@ func TestHostedCrossSourceHistoricalExactAuthority(t *testing.T) {
 }
 
 func TestHostedCrossSourceAliasAnchorLimitsHistoricalAuthority(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	own, accepted := f.acceptScoped(t, "device-a", "own", "", parser.AgentCodex, "root-a", "own.jsonl")
 	combined := projectionOutcome("historical parent")
@@ -148,7 +159,7 @@ func TestHostedCrossSourceAliasAnchorLimitsHistoricalAuthority(t *testing.T) {
 	child.Outcome.Results[0].Result.Session.ParentSessionID = anchor
 	next, _ := f.acceptScoped(t, "device-a", "removed", accepted.Receipt, parser.AgentCodex, "root-a", "own.jsonl")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, child))
-	h, err := newHostedAdapter(f.runtime, f.tenant)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
 	got, err := h.GetSessionFull(t.Context(), "codex:child")
 	require.NoError(t, err)
@@ -161,6 +172,7 @@ func TestHostedCrossSourceAliasAnchorLimitsHistoricalAuthority(t *testing.T) {
 }
 
 func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, linkChildOutcome()))
@@ -168,7 +180,9 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, projectionOutcome("parent")))
 	identity, err := f.sink.Resolve(t.Context(), "codex:child")
 	require.NoError(t, err)
-	for _, size := range []int{32, 8192} {
+	parentIdentity, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	for _, size := range []int{smallProofFixtureSize, largeProofFixtureSize} {
 		seedRawUnrelatedProof(t, f, rawSourceID(child), identity.SessionID, size)
 		_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_session_public_aliases(alias_id,group_id) SELECT base_alias,group_id FROM raw_session_groups WHERE group_id LIKE 'filler-group-%' ON CONFLICT DO NOTHING;
  INSERT INTO raw_session_links(branch_id,kind,ordinal,call_index,event_index,target_alias) SELECT branch_id,'parent',-1,-1,-1,'filler-alias-'||substr(branch_id,15) FROM raw_session_branches WHERE branch_id LIKE 'filler-branch-%' ON CONFLICT DO NOTHING`)
@@ -177,8 +191,12 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 		require.NoError(t, err)
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			t.Run(fmt.Sprintf("%d/%s", size, mode), func(t *testing.T) {
-				plan := rawLookupPlan(t, f.runtime, mode, `SELECT DISTINCT target.session_id `+hostedLinkFromSQL+` AND owner.session_id=$1`, identity.SessionID, size == 32)
+				// Include a new database session whose system catalog cache is cold.
+				f.runtime.SetMaxIdleConns(0)
+				query := `SELECT DISTINCT target.session_id ` + hostedLinkFromSQL + ` AND owner.session_id=$1`
+				plan := rawLookupPlan(t, f.runtime, mode, query, identity.SessionID)
 				assert.Equal(t, float64(1), plan["Actual Rows"])
+				assert.Equal(t, [][]string{{parentIdentity.SessionID}}, rawLookupRows(t, f.runtime, query, identity.SessionID))
 				buffers := plan["Shared Hit Blocks"].(float64) + plan["Shared Read Blocks"].(float64)
 				assert.Less(t, buffers, float64(200), "targeted relation touches unrelated pages: %v", plan)
 				indexedAlias := false
@@ -196,8 +214,11 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 						}
 					}
 				}
-				visit(plan)
-				assert.True(t, indexedAlias, "alias must constrain candidate search")
+				// The small fixture checks results and pages; the large fixture checks selective indexes.
+				if size == largeProofFixtureSize {
+					visit(plan)
+					assert.True(t, indexedAlias, "alias must constrain candidate search")
+				}
 				t.Logf("size=%d %s shared buffers=%.0f", size, mode, buffers)
 			})
 		}
@@ -205,6 +226,7 @@ func TestHostedCrossSourceLinkLookupsStayBounded(t *testing.T) {
 }
 
 func TestHostedCrossSourcePluralOwnersRemainContextual(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	for _, device := range []string{"device-a", "device-b"} {
 		child, _ := f.acceptScoped(t, device, "child", "", parser.AgentCodex, "root-a", "child.jsonl")
@@ -212,7 +234,7 @@ func TestHostedCrossSourcePluralOwnersRemainContextual(t *testing.T) {
 		parent, _ := f.acceptScoped(t, device, "parent", "", parser.AgentCodex, "root-a", "parent.jsonl")
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, projectionOutcome(device)))
 	}
-	h, err := newHostedAdapter(f.runtime, f.tenant)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
 	_, err = h.GetSessionFull(t.Context(), "codex:portable")
 	var conflict *db.SessionIdentityError
@@ -235,13 +257,14 @@ func TestHostedCrossSourcePluralOwnersRemainContextual(t *testing.T) {
 // The owner is published once. Only its separately captured target changes,
 // including a target revision between physical reads and public edge mapping.
 func TestHostedCrossSourceTargetLifecycleAndReadRevision(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	own, _ := f.acceptScoped(t, "device-a", "owner", "", parser.AgentCodex, "root-a", "child.jsonl")
 	child := linkChildOutcome()
 	child.Outcome.Results[0].Result.Messages[1].HasToolUse = true
 	child.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:portable"
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, own), own, child))
-	h, err := newHostedAdapter(f.runtime, f.tenant)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
 	ownerIdentity, err := f.sink.Resolve(t.Context(), "codex:child")
 	require.NoError(t, err)
@@ -322,7 +345,7 @@ func TestHostedCrossSourceTargetLifecycleAndReadRevision(t *testing.T) {
 		duration int64
 	}
 	reads := 0
-	result, err := hostedRead(t.Context(), h, func(_ hostedRevision) (snapshot, error) {
+	result, err := hostedRead(t.Context(), h, func(h *HostedStore, _ hostedRevision) (snapshot, error) {
 		reads++
 		physical, err := h.physical.GetSessionFull(t.Context(), ownerIdentity.SessionID)
 		if err != nil {
@@ -344,8 +367,8 @@ func TestHostedCrossSourceTargetLifecycleAndReadRevision(t *testing.T) {
 		return snapshot{physical, duration}, err
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 2, reads)
-	assert.Equal(t, int64(13000), result.duration)
+	assert.Equal(t, 1, reads)
+	assert.Equal(t, int64(7000), result.duration)
 	require.NotNil(t, result.session.ParentSessionID)
 	assert.Equal(t, "codex:portable", *result.session.ParentSessionID)
 	check(true, 13)
@@ -354,6 +377,7 @@ func TestHostedCrossSourceTargetLifecycleAndReadRevision(t *testing.T) {
 // A hosted raw child links to its parent through raw_session_links, so the
 // PR filter must walk that relation to keep the parent's tree.
 func TestHostedSidebarPRFilterKeepsRawChildTree(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
 	childOutcome := linkChildOutcome()
@@ -369,7 +393,7 @@ func TestHostedSidebarPRFilterKeepsRawChildTree(t *testing.T) {
 	call.ResultEvents = []parser.ParsedToolResultEvent{{ToolUseID: "call-1", SubagentSessionID: "codex:child", Source: "tool_result", Status: "completed", Content: "child complete"}}
 	p.Outcome.Results[0].Result.Messages[1].HasToolUse = true
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parent), parent, p))
-	h, err := newHostedAdapter(f.runtime, f.tenant)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
 
 	pr, err := db.ParsePRFilter("acme/widgets#42")
@@ -386,4 +410,94 @@ func TestHostedSidebarPRFilterKeepsRawChildTree(t *testing.T) {
 			assert.Contains(t, ids, "codex:portable")
 		})
 	}
+}
+
+func TestHostedRawSpawnLinkReconcilesAutomatedWorker(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	ctx := t.Context()
+
+	workerManifest, _ := f.acceptScoped(t, "device-a", "worker", "", parser.AgentCodex, "root-a", "worker.jsonl")
+	workerOutcome := projectionOutcome("You are a code reviewer. Review this change.")
+	workerOutcome.Outcome.Results[0].Result.Session.ID = "codex:worker"
+	workerOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "worker"
+	workerOutcome.Outcome.Results[0].Result.Session.SessionKind = parser.SessionKindNonInteractive
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, workerManifest), workerManifest, workerOutcome))
+
+	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+	require.NoError(t, err)
+	got, err := h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.IsAutomated)
+	assert.Empty(t, got.RelationshipType, "unlinked automated worker starts as Automated")
+
+	// A launcher on another device referencing the same alias ID must not
+	// turn this device's automated worker into a subagent.
+	otherLauncher, _ := f.acceptScoped(t, "device-b", "other-launcher", "", parser.AgentCodex, "root-a", "launcher.jsonl")
+	otherOutcome := projectionOutcome("other launcher")
+	otherOutcome.Outcome.Results[0].Result.Session.ID = "codex:other-launcher"
+	otherOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "other-launcher"
+	otherOutcome.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:worker"
+	otherOutcome.Outcome.Results[0].Result.Messages[1].HasToolUse = true
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, otherLauncher), otherLauncher, otherOutcome))
+
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Empty(t, got.RelationshipType, "cross-device alias collision must not mark worker as subagent")
+
+	// Upgrade backfill must also respect source-aware link resolution.
+	_, err = f.admin.ExecContext(ctx, `DELETE FROM sync_metadata WHERE key = $1`, db.ClassifierHashKey)
+	require.NoError(t, err)
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Empty(t, got.RelationshipType, "hosted upgrade spawn guard ignores cross-device alias collision")
+
+	// A later-arriving launcher in the same capture scope moves the worker to
+	// Subagents immediately during projection.
+	realLauncher, _ := f.acceptScoped(t, "device-a", "real-launcher", "", parser.AgentCodex, "root-a", "launcher.jsonl")
+	realOutcome := projectionOutcome("real launcher")
+	realOutcome.Outcome.Results[0].Result.Session.ID = "codex:real-launcher"
+	realOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "real-launcher"
+	realOutcome.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:worker"
+	realOutcome.Outcome.Results[0].Result.Messages[1].HasToolUse = true
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, realLauncher), realLauncher, realOutcome))
+
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Equal(t, "subagent", got.RelationshipType, "same-scope launcher moves worker to Subagents during projection")
+
+	// Permanently deleting the launcher through trash must return the worker
+	// to Automated immediately without waiting for another projection.
+	require.NoError(t, f.sink.SetCuration(ctx, "codex:real-launcher", "trashed", true))
+	excluded, err := f.sink.ExcludeTrashedSession(ctx, "codex:real-launcher")
+	require.NoError(t, err)
+	assert.True(t, excluded)
+
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Empty(t, got.RelationshipType, "permanently deleting launcher via ExcludeTrashedSession returns worker to Automated")
+
+	// EmptyTrash must also reconcile worker roles when it removes a launcher.
+	secondLauncher, _ := f.acceptScoped(t, "device-a", "second-launcher", "", parser.AgentCodex, "root-a", "launcher-2.jsonl")
+	secondOutcome := projectionOutcome("second launcher")
+	secondOutcome.Outcome.Results[0].Result.Session.ID = "codex:second-launcher"
+	secondOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "second-launcher"
+	secondOutcome.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:worker"
+	secondOutcome.Outcome.Results[0].Result.Messages[1].HasToolUse = true
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, secondLauncher), secondLauncher, secondOutcome))
+
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Equal(t, "subagent", got.RelationshipType)
+
+	require.NoError(t, f.sink.SetCuration(ctx, "codex:second-launcher", "trashed", true))
+	removed, err := f.sink.EmptyTrash(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, removed)
+
+	got, err = h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	assert.Empty(t, got.RelationshipType, "permanently deleting launcher via EmptyTrash returns worker to Automated")
 }

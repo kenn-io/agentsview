@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -392,6 +394,73 @@ func TestExtractProjectFromCwd_DeletedNestedWorktree(t *testing.T) {
 
 	assert.Equal(t, "my_project", ExtractProjectFromCwd(deleted),
 		"ExtractProjectFromCwd(%q)", deleted)
+}
+
+// newWorktreeContainer builds a worktree container holding one linked
+// worktree of my-project, the layout a deleted worktree's siblings reveal.
+func newWorktreeContainer(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	mainRepo := filepath.Join(root, "my-project")
+	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "other-branch")
+	mustMkdirAll(t, worktreeGitDir)
+	container := filepath.Join(root, "worktrees", "my-project")
+	sibling := filepath.Join(container, "other-branch")
+	mustMkdirAll(t, sibling)
+	mustWriteFile(t, filepath.Join(sibling, ".git"), "gitdir: "+worktreeGitDir+"\n")
+	mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
+	return container
+}
+
+// countSiblingProbes counts the entries of dir that a deleted cwd's sibling
+// scan vets before it stats their .git entries.
+func countSiblingProbes(t *testing.T, dir string) *atomic.Int64 {
+	t.Helper()
+	var probes atomic.Int64
+	orig := probeGitfileTarget
+	t.Cleanup(func() { probeGitfileTarget = orig })
+	probeGitfileTarget = func(cleaned string) bool {
+		if filepath.Base(cleaned) == ".git" &&
+			filepath.Dir(filepath.Dir(cleaned)) == dir {
+			probes.Add(1)
+		}
+		return orig(cleaned)
+	}
+	return &probes
+}
+
+// A deleted cwd under a directory far larger than any worktree container,
+// such as a busy temp directory, must not vet and stat every entry. The cap
+// is lowered so a few entries cross it; a container exactly at the cap is
+// still scanned.
+func TestExtractProjectFromCwd_DeletedPathUnderCrowdedDirectory(t *testing.T) {
+	orig := maxSiblingScanEntries
+	t.Cleanup(func() { maxSiblingScanEntries = orig })
+	maxSiblingScanEntries = 8
+
+	for _, tc := range []struct {
+		name     string
+		scratch  int
+		want     string
+		scanned  bool
+		describe string
+	}{
+		{"at cap", 7, "my_project", true, "a container at the cap is scanned"},
+		{"over cap", 8, "tauri_packaging", false, "a crowded directory is not a worktree container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The container already holds one linked worktree.
+			container := newWorktreeContainer(t)
+			for i := range tc.scratch {
+				mustMkdirAll(t, filepath.Join(container, fmt.Sprintf("scratch-%04d", i)))
+			}
+			probes := countSiblingProbes(t, container)
+
+			deleted := filepath.Join(container, "tauri-packaging")
+			assert.Equal(t, tc.want, ExtractProjectFromCwd(deleted), tc.describe)
+			assert.Equal(t, tc.scanned, probes.Load() > 0, tc.describe)
+		})
+	}
 }
 
 func TestExtractProjectFromCwd_DeletedNestedWorktreeNoCommondir(
@@ -826,6 +895,32 @@ func TestExtractProjectFromCwdWithBranch(t *testing.T) {
 			cwd:    filepath.FromSlash("/Users/user-a/code/project-main"),
 			branch: "main",
 			want:   "project_main",
+		},
+		{
+			// worktrunk's default layout: "<repo>.<sanitized branch>" next
+			// to the main checkout.
+			name:   "DotSeparatedSiblingWorktree",
+			cwd:    filepath.FromSlash("/Users/user-a/code/sample-app.feat-https-proxy"),
+			branch: "feat/https-proxy",
+			want:   "sample_app",
+		},
+		{
+			name:   "DotSeparatedSiblingWorktreeFlatBranch",
+			cwd:    filepath.FromSlash("/Users/user-a/code/sample-app.rc-12-install-dir"),
+			branch: "rc-12-install-dir",
+			want:   "sample_app",
+		},
+		{
+			name:   "DotInRepoNameDefaultBranchNoTrim",
+			cwd:    filepath.FromSlash("/Users/user-a/code/example.site"),
+			branch: "main",
+			want:   "example.site",
+		},
+		{
+			name:   "DotInRepoNameMismatchNoTrim",
+			cwd:    filepath.FromSlash("/Users/user-a/code/example.site"),
+			branch: "feature/other",
+			want:   "example.site",
 		},
 		{
 			name:   "SupersetWorktreeFlat",

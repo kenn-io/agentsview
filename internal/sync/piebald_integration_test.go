@@ -309,6 +309,7 @@ func TestSyncPiebaldSingleBulkAndIncremental(t *testing.T) {
 }
 
 func TestSyncPiebaldLegacySchema(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
 	piebald := createLegacyPiebaldDB(t, env.piebaldDir)
 	piebald.addLegacyChat(
@@ -435,8 +436,10 @@ func TestSyncPiebaldFullSyncSuppressesStableParseFailure(t *testing.T) {
 }
 
 func TestPiebaldFailureRepairAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"full-sync", "changed-path"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
 			piebald := createPiebaldDB(t, env.piebaldDir)
 			piebald.addChat(t, 42, "Repair", "A prompt.", "An answer.", "2026-05-01T10:05:00Z")

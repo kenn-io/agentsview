@@ -125,8 +125,15 @@ func (p *cursorProvider) Parse(
 		cwd = req.Source.CwdResolution.Path
 	}
 	sess, msgs, err := p.parseSession(
-		path, req.Source.ProjectHint, cwd, machine,
+		ctx, path, req.Source.ProjectHint, cwd, machine,
 	)
+	if errors.Is(err, errCursorTranscriptTooLarge) {
+		log.Printf("warning: %v", err)
+		return ParseOutcome{
+			ResultSetComplete: true,
+			SkipReason:        SkipOversized,
+		}, nil
+	}
 	if err != nil {
 		return ParseOutcome{}, err
 	}
@@ -924,12 +931,24 @@ func (s cursorSourceSet) Fingerprint(
 	if info.IsDir() {
 		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	hash := ""
-	if info.Size() <= maxCursorTranscriptSize {
-		hash, err = hashJSONLSourceFile(path)
-		if err != nil {
-			return SourceFingerprint{}, err
-		}
+	key := firstNonEmptyJSONLString(source.FingerprintKey, source.Key, path)
+	if info.Size() > CursorMaxTranscriptBytes() {
+		// Parse skips an oversized transcript without reading its companion
+		// store, so the store must not change this fingerprint. A store hash
+		// here would never match the hash stored for a session archived
+		// before the transcript grew, which invalidates the skip-cache entry
+		// and rereads the file on every pass. Raising the cap above the
+		// file's size switches it back to a content-hash fingerprint, which
+		// changes its skip-cache key, so the next pass parses it.
+		return SourceFingerprint{
+			Key:     key,
+			Size:    info.Size(),
+			MTimeNS: info.ModTime().UnixNano(),
+		}, nil
+	}
+	hash, err := hashJSONLSourceFileContext(ctx, path)
+	if err != nil {
+		return SourceFingerprint{}, err
 	}
 	mtime := info.ModTime().UnixNano()
 	storePath, _, err := s.storePathForSource(source, path)
@@ -953,7 +972,7 @@ func (s cursorSourceSet) Fingerprint(
 		}
 	}
 	return SourceFingerprint{
-		Key:     firstNonEmptyJSONLString(source.FingerprintKey, source.Key, path),
+		Key:     key,
 		Size:    info.Size(),
 		MTimeNS: mtime,
 		Hash:    hash,

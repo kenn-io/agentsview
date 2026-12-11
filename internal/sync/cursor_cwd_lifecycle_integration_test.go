@@ -117,6 +117,7 @@ func cursorProviderFactoryForTest(
 }
 
 func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspace := t.TempDir()
 	sessionID := "cccccccc-dddd-4eee-8fff-000000000000"
@@ -176,6 +177,7 @@ func TestSyncEngineCursorUnavailableChangedTranscriptPreservesCwd(t *testing.T) 
 }
 
 func TestResyncCursorUnavailablePreservesArchiveCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -215,6 +217,7 @@ func TestResyncCursorUnavailablePreservesArchiveCwd(t *testing.T) {
 }
 
 func TestResyncCursorFilteredCwdSurvivesOrphanCopy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	oldWorkspace := filepath.Join(workspaceRoot, "Code", "old")
@@ -262,6 +265,7 @@ func TestResyncCursorFilteredCwdSurvivesOrphanCopy(t *testing.T) {
 }
 
 func TestParseDiffCursorCwdDoesNotWriteOnParseError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -320,6 +324,7 @@ func TestParseDiffCursorCwdDoesNotWriteOnParseError(t *testing.T) {
 }
 
 func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	oldWorkspace := filepath.Join(workspaceRoot, "Code", "old")
@@ -385,6 +390,7 @@ func TestSyncEngineCursorResolvedFilteredCwdIsReconciled(t *testing.T) {
 }
 
 func TestSyncEngineCursorOversizedTranscriptReconcilesWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -437,6 +443,7 @@ func TestSyncEngineCursorOversizedTranscriptReconcilesWorkspace(t *testing.T) {
 }
 
 func TestSyncEngineCursorNoneSingleSessionClearsFilteredCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -481,6 +488,7 @@ func TestSyncEngineCursorNoneSingleSessionClearsFilteredCwd(t *testing.T) {
 }
 
 func TestSyncEngineCursorRemoteClearsStoredCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -525,6 +533,7 @@ func TestSyncEngineCursorRemoteClearsStoredCwd(t *testing.T) {
 }
 
 func TestSyncEngineCursorSourceMissingRevivalPreservesCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -574,6 +583,7 @@ func TestSyncEngineCursorSourceMissingRevivalPreservesCwd(t *testing.T) {
 }
 
 func TestSyncEngineCursorUnchangedTranscriptFollowsWorkspaceLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")
@@ -634,6 +644,7 @@ func TestSyncEngineCursorUnchangedTranscriptFollowsWorkspaceLifecycle(t *testing
 }
 
 func TestSyncEngineCursorCompleteNoneAndAmbiguousClearStoredCwd(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")

@@ -20,6 +20,55 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
+func TestCaptureFollowsKennConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		granted bool
+	}{
+		{"unanswered", false},
+		{"granted", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv(EnabledEnv, "")
+			t.Setenv(GenericEnabledEnv, "")
+			if tc.granted {
+				require.NoError(t, kittelemetry.RecordConsent(true))
+			}
+			clearTelemetryVetoes(t)
+			assert.Equal(t, tc.granted, EnabledFromEnv())
+			productionReporter, err := NewReporter(Options{ScreenClaimsPath: filepath.Join(t.TempDir(), "screens")})
+			if tc.granted {
+				require.EqualError(t, err, "installation ID is required")
+			} else {
+				require.NoError(t, err)
+				assert.False(t, productionReporter.Enabled())
+				require.NoError(t, productionReporter.Close())
+			}
+			endpoint, captured := captureCollector(t)
+			reporter := captureReporter(t, endpoint, Options{})
+			assert.Equal(t, tc.granted, reporter.Enabled())
+			require.NoError(t, reporter.CaptureDaemonActive(t.Context()))
+			postCapture(t, reporter.CaptureHandler(), `{"event":"app_opened"}`, http.StatusAccepted)
+			require.NoError(t, reporter.Close())
+			sent := captured()
+			if !tc.granted {
+				assert.Empty(t, sent)
+				return
+			}
+			require.Len(t, sent, 2)
+			assert.Equal(t, EventDaemonActive, sent[0].Event)
+			assert.Equal(t, EventAppOpened, sent[1].Event)
+			for _, event := range sent {
+				assert.Equal(t, "agentsview", event.Properties["application"])
+				assert.Equal(t, true, event.Properties["telemetry_consent"])
+			}
+		})
+	}
+}
+
 func TestCoreActionAllowlist(t *testing.T) {
 	t.Setenv(EnabledEnv, "1")
 	t.Setenv(GenericEnabledEnv, "1")
@@ -50,6 +99,7 @@ func TestCoreActionAllowlist(t *testing.T) {
 		{EventScreenViewed, "screen", "pinned", true},
 		{EventScreenViewed, "screen", "trash", true},
 		{EventScreenViewed, "screen", "recent-edits", true},
+		{EventScreenViewed, "screen", "friction", true},
 		{EventScreenViewed, "screen", "data", true},
 		{EventScreenViewed, "screen", "settings", true},
 		{EventScreenViewed, "screen", "unknown", false},
@@ -164,6 +214,7 @@ func TestScreenViewWithoutScreenLeavesValidRetry(t *testing.T) {
 }
 
 func TestScreenViewDisabled(t *testing.T) {
+	clearTelemetryVetoes(t)
 	t.Setenv(EnabledEnv, "0")
 	t.Setenv(GenericEnabledEnv, "1")
 	path := filepath.Join(t.TempDir(), "screens")
@@ -228,13 +279,16 @@ func captureCollector(t *testing.T) (string, func() []capturedEvent) {
 
 func captureReporter(t *testing.T, endpoint string, opts Options) *Reporter {
 	t.Helper()
+	clearTelemetryVetoes(t)
 	if opts.ScreenClaimsPath == "" {
 		opts.ScreenClaimsPath = filepath.Join(t.TempDir(), "screens")
 	}
-	client, err := kittelemetry.NewReporter(kittelemetry.Options{
-		APIKey: "phc_test", Application: application, EnvPrefix: envPrefix,
-		DistinctID: "install-id", Source: "daemon", Endpoint: endpoint,
-	}, allowedEventOptions(opts)...)
+	opts.InstallationID = "install-id"
+	opts.Version = "v1.2.3"
+	kitOpts := kitOptions(opts)
+	kitOpts.APIKey = "phc_test"
+	kitOpts.Endpoint = endpoint
+	client, err := kittelemetry.NewReporter(kitOpts, allowedEventOptions(opts)...)
 	require.NoError(t, err)
 	return &Reporter{client: client}
 }

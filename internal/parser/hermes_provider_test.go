@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
 func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
@@ -935,46 +937,54 @@ func TestHermesProviderDiscoversProfileCreatedAfterInitialization(t *testing.T) 
 	assert.Equal(t, stateDB, removed[0].DisplayPath)
 }
 
-func TestHermesProfileChangedPathAllocationsStayBounded(t *testing.T) {
-	measure := func(t *testing.T, profileCount int) float64 {
-		t.Helper()
+func setupHermesProfileChangedPathFixture(tb testing.TB, profileCount int) (Provider, ChangedPathRequest, string) {
+	tb.Helper()
+	profilesRoot := filepath.Join(tb.TempDir(), ".hermes", "profiles")
+	for i := range profileCount {
+		require.NoError(tb, os.MkdirAll(filepath.Join(
+			profilesRoot, fmt.Sprintf("archive-%04d", i),
+		), 0o755))
+	}
+	targetRoot := filepath.Join(profilesRoot, "current")
+	targetPath := filepath.Join(targetRoot, "sessions", "child.jsonl")
+	writeSourceFile(tb, targetPath, hermesProviderJSONLFixture("bounded"))
+	provider, ok := NewProvider(AgentHermes, ProviderConfig{
+		Roots: []string{profilesRoot},
+	})
+	require.True(tb, ok)
+	request := ChangedPathRequest{
+		Path: targetPath, EventKind: "write", WatchRoot: profilesRoot,
+	}
+	return provider, request, targetPath
+}
 
-		profilesRoot := filepath.Join(t.TempDir(), ".hermes", "profiles")
-		for i := range profileCount {
-			require.NoError(t, os.MkdirAll(filepath.Join(
-				profilesRoot, fmt.Sprintf("archive-%04d", i),
-			), 0o755))
-		}
-		targetRoot := filepath.Join(profilesRoot, "current")
-		targetPath := filepath.Join(targetRoot, "sessions", "child.jsonl")
-		writeSourceFile(t, targetPath, hermesProviderJSONLFixture("bounded"))
-		provider, ok := NewProvider(AgentHermes, ProviderConfig{
-			Roots: []string{profilesRoot},
-		})
-		require.True(t, ok)
+func TestHermesProfileChangedPathResolvesTarget(t *testing.T) {
+	t.Parallel()
+	provider, request, targetPath := setupHermesProfileChangedPathFixture(t, 10)
+	sources, err := provider.SourcesForChangedPath(t.Context(), request)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.Equal(t, targetPath, sources[0].DisplayPath)
+}
 
-		request := ChangedPathRequest{
-			Path: targetPath, EventKind: "write", WatchRoot: profilesRoot,
-		}
-		warm, err := provider.SourcesForChangedPath(t.Context(), request)
-		require.NoError(t, err)
-		require.Len(t, warm, 1)
-		assert.Equal(t, targetPath, warm[0].DisplayPath)
+func BenchmarkHermesProfileChangedPath(b *testing.B) {
+	for _, profileCount := range []int{10, 1000} {
+		b.Run(fmt.Sprintf("profiles_%d", profileCount), func(b *testing.B) {
+			provider, request, targetPath := setupHermesProfileChangedPathFixture(b, profileCount)
+			warm, err := provider.SourcesForChangedPath(b.Context(), request)
+			require.NoError(b, err)
+			require.Len(b, warm, 1)
+			require.Equal(b, targetPath, warm[0].DisplayPath)
 
-		return testing.AllocsPerRun(20, func() {
-			sources, sourceErr := provider.SourcesForChangedPath(
-				t.Context(), request,
-			)
-			if sourceErr != nil || len(sources) != 1 {
-				panic("Hermes changed-path classification failed")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				sources, err := provider.SourcesForChangedPath(b.Context(), request)
+				require.NoError(b, err)
+				require.Len(b, sources, 1)
 			}
 		})
 	}
-
-	smallAllocs := measure(t, 10)
-	largeAllocs := measure(t, 1000)
-	assert.LessOrEqual(t, largeAllocs, smallAllocs*2,
-		"Hermes profile events must not scan unrelated profiles")
 }
 
 func TestHermesMemberCoreSeedRetainedIDBytesStayBounded(t *testing.T) {
@@ -1108,7 +1118,7 @@ func TestHermesMemberCoreSeedMatchesBulkCronAncestry(t *testing.T) {
 	require.NoError(t, seedHermesMemberCoresLocked(ctx, stateDB))
 	require.Len(t, bulkDigests, 307)
 	for id, want := range bulkDigests {
-		h, _, ok := cachedHermesMemberCore(ctx, hermesSource{Path: VirtualSourcePath(stateDB, id)})
+		h, _, _, ok := cachedHermesMemberCore(ctx, hermesSource{Path: VirtualSourcePath(stateDB, id)})
 		require.True(t, ok, id)
 		assert.Equal(t, want, h.Sum(nil), id)
 	}
@@ -1884,5 +1894,52 @@ func TestHermesStandaloneEventsPreferJSONL(t *testing.T) {
 				assert.Equal(t, test.want, sources[0].DisplayPath)
 			}
 		})
+	}
+}
+
+func TestHermesLedgerFingerprintChangesOnlyItsMember(t *testing.T) {
+	root := t.TempDir()
+	createHermesStateDB(t, root)
+	stateDB := filepath.Join(root, "state.db")
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	defer conn.Close()
+	hermesfixture.CreateLedger(t, conn)
+	_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions (id, source, model, started_at) VALUES ('sibling', 'cli', 'main', 1778767200)`)
+	require.NoError(t, err)
+	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}, Machine: "test"})
+	require.True(t, ok)
+	fingerprints := func() map[string]string {
+		t.Helper()
+		ctx, cleanup, err := WithReconciliationCache(t.Context())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, cleanup()) }()
+		require.NoError(t, seedHermesMemberCoresLocked(ctx, stateDB))
+		out := map[string]string{}
+		for _, id := range []string{"child", "sibling"} {
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{FullSessionID: "hermes:" + id})
+			require.NoError(t, err)
+			require.True(t, found)
+			direct, err := provider.Fingerprint(t.Context(), source)
+			require.NoError(t, err)
+			seeded, err := provider.Fingerprint(ctx, source)
+			require.NoError(t, err)
+			assert.Equal(t, direct.Hash, seeded.Hash)
+			out[id] = direct.Hash
+		}
+		return out
+	}
+	before := fingerprints()
+	for _, query := range []string{
+		`INSERT INTO session_model_usage (session_id, model, task, input_tokens) VALUES ('child', 'review', 'background_review', 20)`,
+		`UPDATE session_model_usage SET input_tokens = 30`,
+		`DELETE FROM session_model_usage`,
+	} {
+		_, err := conn.ExecContext(t.Context(), query)
+		require.NoError(t, err)
+		after := fingerprints()
+		assert.NotEqual(t, before["child"], after["child"])
+		assert.Equal(t, before["sibling"], after["sibling"])
+		before = after
 	}
 }

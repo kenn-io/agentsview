@@ -80,6 +80,7 @@ type UnsupportedUsage struct {
 // GET /api/v1/usage/summary while the handler delegates assembly to
 // the transport-neutral service layer.
 type UsageSummaryResponse struct {
+	CatchingUp       bool                              `json:"catchingUp,omitempty,omitzero"`
 	SchemaVersion    int                               `json:"schema_version,omitempty,omitzero"`
 	Pricing          *export.PricingBlock              `json:"pricing,omitempty"`
 	Projects         map[string]export.ProjectMapEntry `json:"projects"`
@@ -108,6 +109,7 @@ func usageSummaryResponseFromService(
 	res *service.UsageSummaryResult,
 ) UsageSummaryResponse {
 	return UsageSummaryResponse{
+		CatchingUp:             res.CatchingUp,
 		ModelAliases:           res.ModelAliases,
 		SchemaVersion:          res.SchemaVersion,
 		Pricing:                res.Pricing,

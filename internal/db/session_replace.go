@@ -21,7 +21,11 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	write.ReplaceMessages = true
 	write.RejectMessageCountDecrease = false
-	write = db.storageSessionBatchWrite(sanitizeSessionBatchWrite(write))
+	sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
+	if err != nil {
+		return "", err
+	}
+	write = db.storageSessionBatchWrite(sanitized)
 	id := write.Session.ID
 
 	// Writers hold db.mu, so the row read here matches the messages the transaction reads.
@@ -60,7 +64,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil {
 		return "", err
 	}
-	if transcriptMessagesEqual(stored, write.Messages) {
+	if transcriptMessagesEqual(stored, write.Messages) && (!db.usageOnlyStorage() || write.Session.MessageCount >= src.MessageCount) {
 		return "", ErrReplaceUnchanged
 	}
 
@@ -85,7 +89,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		return "", err
 	}
 	var pins []savedPin
-	if _, err := writeOneSessionBatchTx(
+	if _, err := db.writeOneSessionBatchTx(
 		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &pins,
 	); err != nil {
 		return "", err
@@ -101,39 +105,8 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	copyID := ""
 	if keepCopy {
-		copyID = replacedSessionCopyID(id, time.Now())
-		copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(*src, copyID, stored))
-		copyWrite.UsageEvents = make([]UsageEvent, len(events))
-		for i, ev := range events {
-			ev.ID, ev.SessionID = 0, copyID
-			copyWrite.UsageEvents[i] = ev
-		}
-		copyWrite.PlanUsage = planUsage
-		if _, err := writeOneSessionBatchTx(
-			ctx, tx, ctxTx, copyWrite, &pending, db.usageOnlyStorage(), nil,
-		); err != nil {
-			return "", fmt.Errorf("writing replaced session copy: %w", err)
-		}
-		if externalParent.SessionID != "" {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO session_external_parents (
-					session_id, parent_session_id, created_at, updated_at
-				) VALUES (?, ?, ?, ?)`, copyID, externalParent.ParentSessionID,
-				externalParent.CreatedAt, externalParent.UpdatedAt,
-			); err != nil {
-				return "", fmt.Errorf("copying replaced session parent: %w", err)
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `
-		UPDATE sessions
-		SET display_name = ?,
-		    deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?`, src.DisplayName, copyID,
-		); err != nil {
-			return "", fmt.Errorf("trashing replaced session copy: %w", err)
-		}
-		if err := copySessionPinsTx(ctx, tx, pins, copyID); err != nil {
+		copyID, err = db.writeTrashedSessionCopyTx(ctx, tx, ctxTx, *src, stored, events, planUsage, pins, externalParent, &pending)
+		if err != nil {
 			return "", err
 		}
 	}
@@ -150,6 +123,32 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	}
 	db.notifyUsageSessions(changed)
 	pending.flush()
+	return copyID, nil
+}
+
+func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, src Session, stored []Message, events []UsageEvent, planUsage *SessionPlanUsage, pins []savedPin, externalParent SessionExternalParent, pending *recallEvidenceRevocationEvents) (string, error) {
+	copyID := replacedSessionCopyID(src.ID, time.Now())
+	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, stored))
+	copyWrite.UsageEvents = make([]UsageEvent, len(events))
+	for i, ev := range events {
+		ev.ID, ev.SessionID = 0, copyID
+		copyWrite.UsageEvents[i] = ev
+	}
+	copyWrite.PlanUsage = planUsage
+	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.usageOnlyStorage(), nil); err != nil {
+		return "", fmt.Errorf("writing replaced session copy: %w", err)
+	}
+	if externalParent.SessionID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_external_parents (session_id, parent_session_id, created_at, updated_at) VALUES (?, ?, ?, ?)`, copyID, externalParent.ParentSessionID, externalParent.CreatedAt, externalParent.UpdatedAt); err != nil {
+			return "", fmt.Errorf("copying replaced session parent: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET display_name = ?, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`, src.DisplayName, copyID); err != nil {
+		return "", fmt.Errorf("trashing replaced session copy: %w", err)
+	}
+	if err := copySessionPinsTx(ctx, tx, pins, copyID); err != nil {
+		return "", err
+	}
 	return copyID, nil
 }
 
@@ -177,6 +176,7 @@ func sessionCopyWrite(src Session, copyID string, msgs []Message) SessionBatchWr
 		Session:           sess,
 		Messages:          rows,
 		SkipSignalUpdates: true,
+		ResultsFiltered:   true,
 	}
 }
 

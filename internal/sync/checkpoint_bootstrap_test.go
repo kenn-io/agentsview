@@ -105,7 +105,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	require.True(t, found)
 	collecting := parser.NewCodexCollectingSink(0)
 	_, msgs, _, _, _, _, err := parser.ParseCodexSessionStreaming(
-		t.Context(), cfg, source, collecting,
+		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
 	)
 	require.NoError(t, err)
 	stored, err := database.GetAllMessages(t.Context(), sessionID)
@@ -120,11 +120,10 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 		require.Equal(t, new(fact.Repeat), call.ObservedRepeat)
 		require.Equal(t, fact.SequenceEnding, call.SequenceEnding)
 	}
+	clearGeneratedMessageIDs(stored)
 	for i := range stored {
-		stored[i].ID = 0
 		stored[i].SessionID = ""
 		for j := range stored[i].ToolCalls {
-			stored[i].ToolCalls[j].MessageID = 0
 			stored[i].ToolCalls[j].SessionID = ""
 			stored[i].ToolCalls[j].ObservedOutcome, stored[i].ToolCalls[j].ObservedRepeat, stored[i].ToolCalls[j].SequenceEnding = nil, nil, nil
 		}
@@ -139,6 +138,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 }
 
 func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c07"
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
@@ -188,6 +188,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 }
 
 func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		changed     bool
@@ -198,6 +199,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 		{name: "changed without stored hash", changed: true, missingHash: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
 			root := writeCodexParityRoot(t, uuid)
 			path := filepath.Join(root, "2024", "01", "01",
@@ -254,6 +256,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 }
 
 func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c08"
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
@@ -306,6 +309,7 @@ func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 }
 
 func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c09"
 	root := writeCodexParityRoot(t, uuid)
 
@@ -331,6 +335,7 @@ func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
 }
 
 func TestCodexCheckpointAuditRepairsPrefixRewriteBeforeAppend(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c10"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")

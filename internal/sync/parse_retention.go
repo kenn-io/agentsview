@@ -7,6 +7,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"golang.org/x/sync/semaphore"
 )
@@ -22,6 +23,8 @@ const (
 	defaultBulkPendingRetentionBytes = int64(128 << 20)
 	parseRetentionFixedBytes         = int64(64 << 10)
 	parseRetentionMultiplier         = int64(4)
+	parsedPayloadRetentionMultiplier = int64(2)
+	defaultBulkWriteBatchBytesLimit  = defaultBulkPendingRetentionBytes / parsedPayloadRetentionMultiplier
 	parseRetentionScavengeThreshold  = int64(16 << 20)
 	// Bound pending daemon writes by source bytes as well as session count.
 	parseBatchBytesLimit = defaultParseRetentionBytes
@@ -98,6 +101,24 @@ func (budget *parseRetentionBudget) acquire(
 	}, nil
 }
 
+// tryAcquire reserves sourceBytes only when capacity is free right now. It
+// never waits, so a caller already holding a lease cannot deadlock against
+// other holders doing the same.
+func (budget *parseRetentionBudget) tryAcquire(
+	sourceBytes int64,
+) *parseRetentionLease {
+	weight := budget.weight(sourceBytes)
+	if !budget.weighted.TryAcquire(weight) {
+		return nil
+	}
+	budget.noteKnownLargeSource(sourceBytes)
+	budget.acquired.Add(1)
+	return &parseRetentionLease{
+		budget: budget, weight: weight,
+		retainedBytes: budget.retainedBytes(sourceBytes),
+	}
+}
+
 func (budget *parseRetentionBudget) noteKnownLargeSource(sourceBytes int64) {
 	if budget.scavengeEveryAcquire || sourceBytes >= parseRetentionScavengeThreshold {
 		budget.scavengePending.Store(true)
@@ -137,6 +158,73 @@ func (budget *parseRetentionBudget) retainedBytes(sourceBytes int64) int64 {
 	return parseRetentionFixedBytes + sourceBytes*parseRetentionMultiplier
 }
 
+func (budget *parseRetentionBudget) payloadRetainedBytes(payloadBytes int64) int64 {
+	if payloadBytes <= 0 {
+		return 0
+	}
+	limit := max(budget.capacity, budget.pendingCapacity)
+	if payloadBytes >= (limit-parseRetentionFixedBytes)/parsedPayloadRetentionMultiplier {
+		return limit
+	}
+	return parseRetentionFixedBytes + payloadBytes*parsedPayloadRetentionMultiplier
+}
+
+func (budget *parseRetentionBudget) writeBatchBytesLimit() int64 {
+	if budget != nil && budget.pendingCapacity > 0 {
+		return max(budget.pendingCapacity/parsedPayloadRetentionMultiplier, 1)
+	}
+	return defaultBulkWriteBatchBytesLimit
+}
+
+func parseResultPayloadBytes(pr parser.ParseResult) int64 {
+	var total int64
+	for i := range pr.Messages {
+		m := &pr.Messages[i]
+		total += int64(len(m.Content) + len(m.ThinkingText) + len(m.TokenUsage))
+		if m.DialogueText != nil {
+			total += int64(len(*m.DialogueText))
+		}
+		for j := range m.ToolCalls {
+			tc := &m.ToolCalls[j]
+			total += int64(len(tc.InputJSON) + len(tc.Rendering))
+			for k := range tc.ResultEvents {
+				total += int64(len(tc.ResultEvents[k].Content))
+			}
+		}
+		for j := range m.ToolResults {
+			total += int64(len(m.ToolResults[j].ContentRaw) + len(m.ToolResults[j].ContentText))
+		}
+	}
+	return total
+}
+
+func parsedResultsPayloadBytes(results []parser.ParseResult) int64 {
+	var total int64
+	for i := range results {
+		total += parseResultPayloadBytes(results[i])
+	}
+	return total
+}
+
+func preparedSessionPayloadBytes(msgs []db.Message) int64 {
+	var total int64
+	for i := range msgs {
+		m := &msgs[i]
+		total += int64(len(m.Content) + len(m.ThinkingText) + len(m.TokenUsage))
+		if m.DialogueText != nil {
+			total += int64(len(*m.DialogueText))
+		}
+		for j := range m.ToolCalls {
+			tc := &m.ToolCalls[j]
+			total += int64(len(tc.InputJSON) + len(tc.ResultContent))
+			for k := range tc.ResultEvents {
+				total += int64(len(tc.ResultEvents[k].Content))
+			}
+		}
+	}
+	return total
+}
+
 type parseRetentionLease struct {
 	budget *parseRetentionBudget
 	weight int64
@@ -155,6 +243,13 @@ func (lease *parseRetentionLease) Release() {
 	lease.once.Do(func() {
 		lease.budget.weighted.Release(lease.weight)
 	})
+}
+
+// absorb moves extra's reservation into lease, so one Release frees both.
+func (lease *parseRetentionLease) absorb(extra *parseRetentionLease) {
+	lease.weight += extra.weight
+	lease.retainedBytes += extra.retainedBytes
+	extra.once.Do(func() {})
 }
 
 func releaseParseRetentionLeases(leases []*parseRetentionLease) {

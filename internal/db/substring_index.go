@@ -1,0 +1,889 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+)
+
+// The substring index lists, for each three-character sequence, the messages
+// whose text contains it. A LIKE '%pattern%' search intersects the lists for
+// the pattern's sequences instead of reading every message body. detail=none
+// keeps only message IDs, about a fifth of the indexed text, and the search
+// still applies its LIKE to each candidate, so the index only has to return
+// a superset: it folds case for every script, while LIKE folds only ASCII.
+// Dialogue text and thinking text get separate tables because a detail=none
+// table cannot tell which column a sequence came from.
+const schemaSubstringIndex = `
+CREATE VIEW IF NOT EXISTS message_trigram_source AS
+SELECT id, session_id, COALESCE(dialogue_text, content) AS content,
+    thinking_text AS thinking FROM messages;
+CREATE VIRTUAL TABLE IF NOT EXISTS message_trigram_fts USING fts5(
+    content,
+    content='message_trigram_source', content_rowid='id',
+    tokenize='trigram', detail='none', columnsize=0
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS thinking_trigram_fts USING fts5(
+    thinking,
+    content='message_trigram_source', content_rowid='id',
+    tokenize='trigram', detail='none', columnsize=0
+);
+CREATE TRIGGER IF NOT EXISTS messages_trigram_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO message_trigram_fts(rowid, content)
+        VALUES (new.id, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO thinking_trigram_fts(rowid, thinking) VALUES (new.id, new.thinking_text);
+END;
+` + messagesTrigramADTriggerDDL + `
+CREATE TRIGGER IF NOT EXISTS messages_trigram_au
+AFTER UPDATE OF content, dialogue_text, thinking_text ON messages BEGIN
+    INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
+        SELECT 'delete', old.id, COALESCE(old.dialogue_text, old.content)
+        WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
+    INSERT INTO message_trigram_fts(rowid, content)
+        SELECT new.id, COALESCE(new.dialogue_text, new.content)
+        WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
+    INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
+        SELECT 'delete', old.id, old.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
+    INSERT INTO thinking_trigram_fts(rowid, thinking)
+        SELECT new.id, new.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
+END;
+`
+
+// messagesTrigramADTriggerDDL mirrors message row removals into the trigram
+// substring FTS tables.
+const messagesTrigramADTriggerDDL = `
+CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
+        VALUES ('delete', old.id, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
+        VALUES ('delete', old.id, old.thinking_text);
+END;
+`
+
+var dropSubstringIndexSQL = []string{
+	"DROP TRIGGER IF EXISTS messages_trigram_ai",
+	"DROP TRIGGER IF EXISTS messages_trigram_ad",
+	"DROP TRIGGER IF EXISTS messages_trigram_au",
+	"DROP TABLE IF EXISTS message_trigram_fts",
+	"DROP TABLE IF EXISTS thinking_trigram_fts",
+	"DROP VIEW IF EXISTS message_trigram_source",
+}
+
+const (
+	toolSubstringStateKey         = "tool_substring_index_ready"
+	toolSubstringVersion          = "1"
+	toolSubstringReady            = toolSubstringVersion + ":ready"
+	toolSubstringSmallBatchBytes  = 1 << 20
+	toolSubstringPackedBatchBytes = toolSubstringSmallBatchBytes
+	toolSubstringPackMinBytes     = 8 << 10
+	toolSubstringLargeHashTrigger = 64 << 10
+	toolSubstringBuildHashSize    = 12 << 20
+	toolSubstringDefaultHashSize  = 1 << 20
+	toolSubstringBuildAutomerge   = 8
+	toolSubstringDefaultAutomerge = 4
+)
+
+// toolSubstringBatchRows and toolSubstringLargeBatchBytes bound rows and raw
+// bytes of large (>= 8 KiB) rows per build batch. Packing then ends the batch
+// once it has queued toolSubstringPackedBatchBytes for SQLite. Serial unit
+// tests shrink them and must not call t.Parallel().
+var (
+	toolSubstringBatchRows             = 1024
+	toolSubstringLargeBatchBytes int64 = 64 << 20
+)
+
+// SetToolSubstringBatchRowsForTest overrides toolSubstringBatchRows so tests
+// outside this package can cross a batch boundary with a few rows. It returns
+// a func restoring the previous value. Callers must not run in parallel.
+func SetToolSubstringBatchRowsForTest(rows int) (restore func()) {
+	prev := toolSubstringBatchRows
+	toolSubstringBatchRows = rows
+	return func() { toolSubstringBatchRows = prev }
+}
+
+type toolSubstringField struct{ index, source, column string }
+
+var toolSubstringFields = []toolSubstringField{
+	{"tool_input_trigram_fts", "tool_calls", "input_json"},
+	{"tool_result_trigram_fts", "tool_calls", "result_content"},
+	{"tool_event_trigram_fts", "tool_result_events", "content"},
+}
+
+func toolSubstringDDL(f toolSubstringField) string {
+	return fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS %[1]s USING fts5(%[3]s, content='', contentless_delete=1, tokenize='trigram', detail='none');
+CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s BEGIN
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;
+CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s BEGIN
+ DELETE FROM %[1]s WHERE rowid=old.id; END;
+CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s BEGIN
+ DELETE FROM %[1]s WHERE rowid=old.id;
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column)
+}
+
+func dropToolSubstringSQL() []string {
+	var stmts []string
+	for _, f := range toolSubstringFields {
+		for _, suffix := range []string{"_ai", "_ad", "_au"} {
+			stmts = append(stmts, "DROP TRIGGER IF EXISTS "+f.index+suffix)
+		}
+		stmts = append(stmts, "DROP TABLE IF EXISTS "+f.index)
+	}
+	return stmts
+}
+
+func hasToolSubstringIndex(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+},
+) bool {
+	var ready bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", toolSubstringStateKey, toolSubstringReady).Scan(&ready); err != nil || !ready {
+		return false
+	}
+	var input, result, event sql.NullInt64
+	err := q.QueryRowContext(ctx, "SELECT (SELECT 1 FROM tool_input_trigram_fts LIMIT 1), (SELECT 1 FROM tool_result_trigram_fts LIMIT 1), (SELECT 1 FROM tool_event_trigram_fts LIMIT 1)").Scan(&input, &result, &event)
+	return err == nil
+}
+
+// prepareToolSubstringIndex creates missing tables and resumes incomplete builds.
+func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, error) {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	pending, err := prepareToolSubstringIndexTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	return pending, tx.Commit()
+}
+
+func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
+	// Lock before reading state so concurrent builders cannot stale the snapshot.
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+		return false, err
+	}
+	var available bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&available); err != nil {
+		return false, err
+	}
+	if !available {
+		return false, nil
+	}
+	pending, err := scopedUpgradePending(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, nil
+	}
+	var count int
+	var state sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
+		return false, err
+	}
+	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		return false, nil
+	}
+	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
+		return false, nil
+	}
+	if count != len(toolSubstringFields) {
+		for _, stmt := range dropToolSubstringSQL() {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return false, err
+			}
+		}
+		for _, f := range toolSubstringFields {
+			if _, err := tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
+				return false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key,value) VALUES(?, ?)", toolSubstringStateKey, toolSubstringVersion+":0:0"); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// discoverToolSubstringBuilder runs discovery for a repair that has no builder,
+// because a queued repair can follow a discovery that failed before it created
+// the index. It sets the builder only when discovery succeeds with work pending.
+func discoverToolSubstringBuilder(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) error {
+	if *builder != nil {
+		return nil
+	}
+	pending, err := prepareToolSubstringIndex(ctx, w)
+	if err == nil && pending {
+		*builder = newToolSubstringBuilder()
+	}
+	return err
+}
+
+// repairToolSubstringBatch builds one batch, reusing an earlier discovery.
+func repairToolSubstringBatch(ctx context.Context, w *writerHandle, builder **toolSubstringBuilder) (bool, error) {
+	if err := discoverToolSubstringBuilder(ctx, w, builder); err != nil || *builder == nil {
+		return err == nil, err
+	}
+	return buildToolSubstringBatch(ctx, w, *builder)
+}
+
+type toolSubstringCursor struct {
+	field int
+	id    int64
+}
+
+// buildToolSubstringBatch bounds each transaction by source rows and bytes.
+// The builder carries packing scratch space and FTS5 config state across the
+// batches of one build.
+func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *toolSubstringBuilder) (bool, error) {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Acquire the write lock before reading the cursor, so concurrent builders
+	// wait for the latest committed state instead of upgrading a stale snapshot.
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+		return false, err
+	}
+	var state sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
+		return false, err
+	}
+	if !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		return false, fmt.Errorf("unknown tool substring index version %q", state.String)
+	}
+	if state.String == toolSubstringReady {
+		return true, tx.Commit()
+	}
+	var next toolSubstringCursor
+	if _, err := fmt.Sscanf(state.String, toolSubstringVersion+":%d:%d", &next.field, &next.id); err != nil {
+		return false, fmt.Errorf("invalid tool substring cursor %q", state.String)
+	}
+	for next.field < len(toolSubstringFields) {
+		f := toolSubstringFields[next.field]
+		last, hasSmall, hasLarge, err := selectToolSubstringBatchTx(ctx, tx, f, next.id)
+		if err != nil {
+			return false, err
+		}
+		if last == 0 {
+			next.field++
+			next.id = 0
+			continue
+		}
+		var large []packedToolRow
+		if hasLarge {
+			if large, last, err = packLargeToolSubstringRowsTx(ctx, tx, f, next.id, last, builder); err != nil {
+				return false, err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM "+f.index+" WHERE rowid > ? AND rowid <= ?", next.id, last); err != nil {
+			return false, err
+		}
+		if hasSmall {
+			if _, err = tx.ExecContext(ctx,
+				"INSERT INTO "+f.index+"(rowid, "+f.column+") SELECT id, "+f.column+" FROM "+f.source+" WHERE id > ? AND id <= ? AND octet_length("+f.column+") >= 3 AND octet_length("+f.column+") < ?",
+				next.id, last, toolSubstringPackMinBytes,
+			); err != nil {
+				return false, err
+			}
+		}
+		if err := insertPackedToolSubstringRowsTx(ctx, tx, next.field, f, large, builder); err != nil {
+			return false, err
+		}
+		next.id = last
+		if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", fmt.Sprintf("%s:%d:%d", toolSubstringVersion, next.field, next.id), toolSubstringStateKey); err != nil {
+			return false, err
+		}
+		return false, tx.Commit()
+	}
+	if err := restoreToolSubstringFTSConfigTx(ctx, tx); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", toolSubstringReady, toolSubstringStateKey); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func selectToolSubstringBatchTx(
+	ctx context.Context, tx *sql.Tx, f toolSubstringField, afterID int64,
+) (last int64, hasSmall, hasLarge bool, err error) {
+	// octet_length reads the record header without loading overflow pages.
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, octet_length("+f.column+") FROM "+f.source+" WHERE id > ? ORDER BY id LIMIT ?",
+		afterID, toolSubstringBatchRows,
+	)
+	if err != nil {
+		return 0, false, false, err
+	}
+	defer rows.Close()
+	var smallBytes, largeBytes int64
+	count := 0
+	for rows.Next() {
+		var id int64
+		var n sql.NullInt64
+		if err = rows.Scan(&id, &n); err != nil {
+			return 0, false, false, err
+		}
+		rowBytes := n.Int64
+		if last != 0 {
+			if rowBytes >= toolSubstringPackMinBytes {
+				if largeBytes+rowBytes > toolSubstringLargeBatchBytes {
+					break
+				}
+			} else if rowBytes >= 3 {
+				if smallBytes+rowBytes > toolSubstringSmallBatchBytes {
+					break
+				}
+			}
+		}
+		last = id
+		count++
+		if rowBytes >= toolSubstringPackMinBytes {
+			largeBytes += rowBytes
+			hasLarge = true
+		} else if rowBytes >= 3 {
+			smallBytes += rowBytes
+			hasSmall = true
+		}
+		if count >= toolSubstringBatchRows || smallBytes >= toolSubstringSmallBatchBytes || largeBytes >= toolSubstringLargeBatchBytes {
+			break
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return 0, false, false, err
+	}
+	return last, hasSmall, hasLarge, rows.Close()
+}
+
+// packedToolRow is one large row's packed text, ready to insert.
+type packedToolRow struct {
+	id   int64
+	text string
+}
+
+// packLargeToolSubstringRowsTx reads the large rows in (afterID, lastID] in
+// id order and packs them in parallel groups. It keeps rows until their packed
+// text reaches toolSubstringPackedBatchBytes and returns the id of the last
+// row it kept as the batch's new end; otherwise it returns lastID. A group
+// packed past that row is read and packed again by the next batch.
+func packLargeToolSubstringRowsTx(
+	ctx context.Context, tx *sql.Tx, f toolSubstringField, afterID, lastID int64,
+	builder *toolSubstringBuilder,
+) (kept []packedToolRow, end int64, err error) {
+	rows, err := tx.QueryContext(ctx,
+		"SELECT id, "+f.column+" FROM "+f.source+" WHERE id > ? AND id <= ? AND octet_length("+f.column+") >= ? ORDER BY id",
+		afterID, lastID, toolSubstringPackMinBytes,
+	)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	packedBytes := 0
+	full := false
+	// keep appends packed rows in order and stops once they reach the budget.
+	// It runs only while the budget is unspent, so a batch's first row is
+	// always kept and one oversized row still makes progress.
+	keep := func(group []toolSubstringRow) {
+		for i, text := range builder.packRows(group) {
+			kept = append(kept, packedToolRow{id: group[i].id, text: text})
+			packedBytes += len(text)
+			end = group[i].id
+			if full = packedBytes >= toolSubstringPackedBatchBytes; full {
+				return
+			}
+		}
+	}
+	group := make([]toolSubstringRow, 0, trigramPackMaxWorkers)
+	for !full && rows.Next() {
+		var r toolSubstringRow
+		if err = rows.Scan(&r.id, &r.content); err != nil {
+			return nil, 0, err
+		}
+		if group = append(group, r); len(group) == trigramPackMaxWorkers {
+			keep(group)
+			group = group[:0]
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if !full && len(group) > 0 {
+		keep(group)
+	}
+	if !full {
+		end = lastID
+	}
+	return kept, end, rows.Close()
+}
+
+func insertPackedToolSubstringRowsTx(
+	ctx context.Context, tx *sql.Tx, fieldIdx int, f toolSubstringField,
+	kept []packedToolRow, builder *toolSubstringBuilder,
+) error {
+	if len(kept) == 0 {
+		return nil
+	}
+	// Raise FTS5 hashsize and automerge only when a packed document is large
+	// enough to overflow FTS5's 1 MiB default hash table mid-row. Small-row
+	// batches keep the 1 MiB default because SQLite's fts5HashKey2 saturates
+	// ~15 bits for 3-byte ASCII trigrams.
+	if !builder.raisedConfig[fieldIdx] && slices.ContainsFunc(kept, func(r packedToolRow) bool {
+		return len(r.text) >= toolSubstringLargeHashTrigger
+	}) {
+		if err := setToolSubstringFTSConfigTx(ctx, tx, f.index, toolSubstringBuildHashSize, toolSubstringBuildAutomerge); err != nil {
+			return err
+		}
+		builder.raisedConfig[fieldIdx] = true
+	}
+	stmt, err := tx.PrepareContext(ctx, "INSERT INTO "+f.index+"(rowid, "+f.column+") VALUES(?, ?)")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range kept {
+		if len(r.text) < 3 {
+			continue
+		}
+		if _, err := stmt.ExecContext(ctx, r.id, r.text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func restoreToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx) error {
+	for _, f := range toolSubstringFields {
+		if err := setToolSubstringFTSConfigTx(ctx, tx, f.index, toolSubstringDefaultHashSize, toolSubstringDefaultAutomerge); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func setToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx, index string, hashsize, automerge int) error {
+	if _, err := tx.ExecContext(ctx,
+		fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('hashsize', %d)", index, hashsize),
+	); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx,
+		fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('automerge', %d)", index, automerge),
+	)
+	return err
+}
+
+// ensureSubstringIndex builds the substring index once for an archive that
+// lacks it, after column migrations have added thinking_text. The build reads
+// every message body, so a large archive waits for it on the first writable
+// open after an upgrade. Builds without FTS5 keep scanning bodies.
+func ensureSubstringIndex(ctx context.Context, w *writerHandle, progress OpenProgressFunc, deferBuild bool) (bool, error) {
+	var available, exists bool
+	if err := w.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name = 'fts5'),
+			EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_trigram_fts')`,
+	).Scan(&available, &exists); err != nil {
+		return false, fmt.Errorf("checking substring index: %w", err)
+	}
+	if !available || exists {
+		return false, nil
+	}
+	if deferBuild {
+		var hasMessages bool
+		if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages)`).Scan(&hasMessages); err != nil {
+			return false, fmt.Errorf("checking messages for substring index: %w", err)
+		}
+		if hasMessages {
+			return true, nil
+		}
+	}
+	progress.report("Building substring search index")
+	log.Print("building SQLite substring search index; scanning all messages")
+	return false, rebuildSubstringIndex(ctx, w)
+}
+
+// rebuildSubstringIndex replaces the index, its triggers, and its contents in
+// one transaction, so readers see either no index or a complete one.
+func rebuildSubstringIndex(ctx context.Context, w *writerHandle) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmts := append(append([]string{}, dropSubstringIndexSQL...),
+		schemaSubstringIndex,
+		"INSERT INTO message_trigram_fts(message_trigram_fts) VALUES('rebuild')",
+		"INSERT INTO thinking_trigram_fts(thinking_trigram_fts) VALUES('rebuild')",
+	)
+	for _, stmt := range stmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("building substring index: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// hasSubstringIndex reports whether both index tables exist and load on this
+// connection. Archives that a writable open has not upgraded yet, and bulk
+// imports that dropped the index, fall back to scanning bodies.
+func (db *DB) hasSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+	var message, thinking sql.NullInt64
+	err := q.QueryRowContext(ctx,
+		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1)").Scan(&message, &thinking)
+	return err == nil
+}
+
+// substringIndexDropped reports whether err came from a query that named a
+// substring index table after DropFTS removed it.
+func substringIndexDropped(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "no such table: message_trigram_fts") ||
+		strings.Contains(msg, "no such table: thinking_trigram_fts") ||
+		strings.Contains(msg, "no such table: tool_input_trigram_fts") ||
+		strings.Contains(msg, "no such table: tool_result_trigram_fts") ||
+		strings.Contains(msg, "no such table: tool_event_trigram_fts")
+}
+
+// searchWithSubstringCandidates chooses index filters for literals and runs
+// search with them in the same snapshot. A missing index is retried as a scan.
+func searchWithSubstringCandidates[T any](
+	ctx context.Context, db *DB, f ContentSearchFilter, literals []string,
+	search func(*sql.Tx, substringCandidateFilters) (T, error),
+) (T, error) {
+	attempt := func() (T, error) {
+		snapshot, err := db.BeginMessageSnapshot(ctx)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		defer func() { _ = snapshot.Close() }()
+		candidates, err := db.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		return search(snapshot.tx, candidates)
+	}
+	return retryWhenSubstringIndexDropped(attempt)
+}
+
+// retryWhenSubstringIndexDropped runs attempt, and runs it once more when it
+// named a substring index table an archive import dropped after the attempt
+// chose to use the index. The second attempt finds no index and scans.
+func retryWhenSubstringIndexDropped[T any](attempt func() (T, error)) (T, error) {
+	out, err := attempt()
+	if substringIndexDropped(err) {
+		return attempt()
+	}
+	return out, err
+}
+
+// maxSubstringIndexTrigrams bounds the lists one lookup intersects. Fewer
+// sequences only widen the candidate set, which the LIKE check then narrows.
+const maxSubstringIndexTrigrams = 32
+
+// substringIndexQuery returns a case-insensitive FTS5 query for the literals.
+// It reports false when none has a trigram the index can look up.
+func substringIndexQuery(literals ...string) (string, bool) {
+	seen := make(map[string]struct{})
+	var terms []string
+	var runs [][]rune
+	for _, literal := range literals {
+		runes := []rune(literal)
+		if len(runes) >= 3 && !strings.ContainsRune(literal, 0) {
+			runs = append(runs, runes)
+		}
+	}
+	for offset := 0; len(runs) > 0 && len(terms) < maxSubstringIndexTrigrams; offset++ {
+		remaining := runs[:0]
+		for _, run := range runs {
+			if offset+3 > len(run) {
+				continue
+			}
+			remaining = append(remaining, run)
+			trigram := string(run[offset : offset+3])
+			if _, ok := seen[trigram]; ok {
+				continue
+			}
+			seen[trigram] = struct{}{}
+			terms = append(terms, `"`+strings.ReplaceAll(trigram, `"`, `""`)+`"`)
+			if len(terms) == maxSubstringIndexTrigrams {
+				break
+			}
+		}
+		runs = remaining
+	}
+	return strings.Join(terms, " AND "), len(terms) > 0
+}
+
+// substringFilter is an optional SQL condition and its arguments.
+type substringFilter struct {
+	sql   string
+	args  []any
+	empty bool
+}
+
+// substringCandidateFilters limit content search branches to indexed candidates.
+type substringCandidateFilters struct {
+	message, thinking, toolInput, toolResult, toolEvent substringFilter
+	sessions                                            []contentSession
+}
+
+// substringIndexMaxShare is the largest fraction, as 1/n, of source rows in
+// a search's scope that the index may list before the branch scans instead.
+const substringIndexMaxShare = 4
+
+// toolSubstringCandidateLimit bounds cached tool IDs independently of archive
+// size, with one extra ID to detect overflow.
+const toolSubstringCandidateLimit = 4_000_000
+
+const toolSubstringInitialLimit = 1024
+
+const toolSubstringGrowthFactor = 16
+
+// substringCandidates returns conditions for rows that may contain the
+// literals, ignoring case. A branch scans when its index is unavailable, the
+// literal is too short, candidates exceed a quarter of its scoped rows, or a
+// tool candidate list exceeds toolLimit (4 million in production).
+// Candidate counts use the whole index; tool thresholds use the session scope.
+// The limits are parameters so tests can exercise sizing with small fixtures.
+func (db *DB) substringCandidates(
+	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
+) (substringCandidateFilters, error) {
+	var out substringCandidateFilters
+	sessions, err := listContentSessions(ctx, tx, f)
+	if err != nil {
+		return out, err
+	}
+	out.sessions = sessions
+	if f.SessionID != "" {
+		return out, nil
+	}
+	query, ok := substringIndexQuery(literals...)
+	if !ok {
+		return out, nil
+	}
+	ids := make([]string, 0, len(sessions))
+	var scopeMessages int64
+	for _, session := range sessions {
+		ids = append(ids, session.id)
+		scopeMessages += int64(session.messages)
+	}
+	sessionScope, sessionArgs, err := contentSessionScope(ids)
+	if err != nil {
+		return out, err
+	}
+	messageIndex := (hasSource(f, "messages") || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
+	for _, branch := range []struct {
+		table  string
+		temp   string
+		source string
+		filter *substringFilter
+	}{
+		{"message_trigram_fts", "content_sub_cands_msg", "messages", &out.message},
+		{"thinking_trigram_fts", "content_sub_cands_think", "thinking", &out.thinking},
+	} {
+		if !messageIndex || !hasSource(f, branch.source) {
+			continue
+		}
+		branchLimit := min(limit, scopeMessages/substringIndexMaxShare)
+		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
+		if err != nil {
+			return out, err
+		}
+		if n == 0 {
+			branch.filter.empty = true
+			continue
+		}
+		if n > branchLimit && branchLimit < scopeMessages/substringIndexMaxShare {
+			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
+			if err != nil {
+				return out, err
+			}
+			if selective {
+				*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+			}
+			continue
+		}
+		if n <= branchLimit {
+			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+		}
+	}
+	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
+		initialLimit := min(initialToolLimit, toolLimit)
+		branches := []struct {
+			field               toolSubstringField
+			source, alias, temp string
+			filter              *substringFilter
+		}{
+			{toolSubstringFields[0], "tool_input", "tc", "content_sub_cands_ti", &out.toolInput},
+			{toolSubstringFields[1], "tool_result", "tc", "content_sub_cands_tr", &out.toolResult},
+			{toolSubstringFields[2], "tool_result", "tre", "content_sub_cands_te", &out.toolEvent},
+		}
+		// Reuse either an exact count or a known lower bound across fields.
+		type scopeCount struct {
+			rows     int64
+			complete bool
+		}
+		counts := make(map[string]scopeCount)
+		for _, branch := range branches {
+			if !hasSource(f, branch.source) {
+				continue
+			}
+			n, err := materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, initialLimit)
+			if err != nil {
+				return out, err
+			}
+			if n == 0 {
+				branch.filter.empty = true
+				continue
+			}
+			candidateLimit := initialLimit
+			// Each fill returns at most candidateLimit+1 IDs; the extra ID signals overflow.
+			// count.rows is exact when complete and a lower bound otherwise.
+			// Larger fills share the snapshot and cannot lose the first candidate.
+			for n <= toolLimit {
+				required := n * substringIndexMaxShare
+				count := counts[branch.field.source]
+				if count.complete && count.rows < required {
+					break
+				}
+				growing := n > candidateLimit
+				if growing {
+					candidateLimit = min(candidateLimit*toolSubstringGrowthFactor, toolLimit)
+					if !count.complete && count.rows < (candidateLimit+1)*substringIndexMaxShare {
+						var listed int64
+						err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+branch.field.index+` WHERE `+branch.field.index+` MATCH ? LIMIT ?)`, query, candidateLimit+1).Scan(&listed)
+						if err != nil {
+							return out, fmt.Errorf("counting substring candidates: %w", err)
+						}
+						required = listed * substringIndexMaxShare
+					}
+				}
+				if count.rows < required && !count.complete {
+					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE ` + sessionScope + ` LIMIT ?`
+					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, append(sessionArgs, required)...).Scan(&count.rows)
+					if err != nil {
+						return out, fmt.Errorf("sizing tool substring scope: %w", err)
+					}
+					count.complete = count.rows < required
+					counts[branch.field.source] = count
+				}
+				if count.rows < n*substringIndexMaxShare {
+					break
+				}
+				if !growing {
+					prefix := ""
+					if n > limit {
+						// Read each session batch first when the candidate list is large.
+						prefix = "+"
+					}
+					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
+					break
+				}
+				if count.complete {
+					candidateLimit = min(candidateLimit, count.rows/substringIndexMaxShare)
+				}
+				n, err = materializeSubstringCandidates(ctx, tx, branch.field.index, branch.temp, query, candidateLimit)
+				if err != nil {
+					return out, err
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// materializeSubstringCandidates writes a bounded candidate set into the search snapshot.
+func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp, query string, limit int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS `+temp+` (id INTEGER PRIMARY KEY)`); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM `+temp); err != nil {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO `+temp+`(id) SELECT rowid FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?`, query, limit+1)
+	if err != nil {
+		return 0, fmt.Errorf("content search: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+func candidateFilter(table, temp, alias, query string, n, limit int64) substringFilter {
+	if n <= limit {
+		return substringFilter{sql: " AND " + alias + ".id IN (SELECT id FROM " + temp + ")"}
+	}
+	return substringFilter{sql: " AND " + alias + ".id IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?)", args: []any{query}}
+}
+
+// substringScopeMessages sums message_count over the sessions that from,
+// a FROM clause with its WHERE, selects.
+func (db *DB) substringScopeMessages(ctx context.Context, q recallQueryRower, from string, args []any) (int64, error) {
+	var scopeMessages int64
+	if err := q.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(message_count), 0) FROM `+from, args...,
+	).Scan(&scopeMessages); err != nil {
+		return 0, fmt.Errorf("sizing substring search scope: %w", err)
+	}
+	return scopeMessages, nil
+}
+
+// substringIndexSelective reports whether table lists at most a
+// substringIndexMaxShare share of scopeRows for query. The capped count stops
+// as soon as it passes that share.
+func (db *DB) substringIndexSelective(
+	ctx context.Context, q recallQueryRower, table, query string, scopeRows int64,
+) (bool, error) {
+	limit := scopeRows / substringIndexMaxShare
+	var listed int64
+	if err := q.QueryRowContext(ctx,
+		`SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`,
+		query, limit+1,
+	).Scan(&listed); err != nil {
+		return false, fmt.Errorf("counting substring candidates: %w", err)
+	}
+	return listed <= limit, nil
+}
+
+// termsIndexQueries returns the substring index query for each term the
+// index lists selectively within a terms search's scope. Terms it cannot
+// look up, or lists for more than a quarter of the scope's messages, keep
+// the session prefilter's scan.
+func (db *DB) termsIndexQueries(
+	ctx context.Context, f ContentSearchFilter, terms []string,
+) (map[string]string, error) {
+	if f.SessionID != "" || !db.hasSubstringIndex(ctx, db.getReader()) {
+		return nil, nil
+	}
+	where, args := termsScopeSQL(f, SQLiteQueryDialect())
+	scopeMessages, err := db.substringScopeMessages(ctx, db.getReader(), "sessions WHERE "+where, args)
+	if err != nil {
+		return nil, err
+	}
+	indexed := make(map[string]string, len(terms))
+	for _, term := range terms {
+		query, ok := substringIndexQuery(term)
+		if !ok {
+			continue
+		}
+		selective, err := db.substringIndexSelective(ctx, db.getReader(), "message_trigram_fts", query, scopeMessages)
+		if err != nil {
+			return nil, err
+		}
+		if selective {
+			indexed[term] = query
+		}
+	}
+	return indexed, nil
+}

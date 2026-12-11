@@ -1,8 +1,6 @@
 package parser
 
 import (
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +15,7 @@ func parseIflowSessionForTest(
 	t *testing.T, path, project, machine string,
 ) ([]ParseResult, error) {
 	t.Helper()
-	return parseIflowSession(path, project, machine)
+	return parseIflowSession(t.Context(), path, project, machine)
 }
 
 func TestParseIflowSession(t *testing.T) {
@@ -322,33 +320,5 @@ func TestIflowTimestampParsing(t *testing.T) {
 			assert.Falsef(t, msg.Timestamp.After(session.EndedAt),
 				"message timestamp after session end: %v > %v", msg.Timestamp, session.EndedAt)
 		}
-	}
-}
-
-func TestIflowSessionIDExtraction(t *testing.T) {
-	tests := []struct {
-		filename string
-		expectID string
-	}{
-		{
-			filename: "session-96e6d875-92eb-40b9-b193-a9ba99f0f709.jsonl",
-			expectID: "96e6d875-92eb-40b9-b193-a9ba99f0f709",
-		},
-		{
-			filename: "session-abc123-def456.jsonl",
-			expectID: "abc123-def456",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.filename, func(t *testing.T) {
-			sessionID := filepath.Base(tt.filename)
-			sessionID = strings.TrimSuffix(sessionID, ".jsonl")
-			if trimmed, ok := strings.CutPrefix(sessionID, "session-"); ok {
-				sessionID = trimmed
-			}
-
-			assert.Equal(t, tt.expectID, sessionID, "ID")
-		})
 	}
 }

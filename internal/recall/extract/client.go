@@ -535,7 +535,7 @@ func (c *Client) distill(
 		statusErr := fmt.Errorf(
 			"distill request failed with HTTP %d", response.StatusCode,
 		)
-		if isTransientStatus(response.StatusCode) {
+		if httputil.IsTransientStatus(response.StatusCode) {
 			return nil, Usage{}, &transientError{
 				err: statusErr,
 				retryAfter: httputil.ParseRetryAfter(
@@ -918,21 +918,6 @@ func strictString(data jsontext.Value, name string) (string, error) {
 // maps, slices, and strings instead of reporting a type mismatch.
 func isJSONNull(data jsontext.Value) bool {
 	return string(bytes.TrimSpace(data)) == "null"
-}
-
-// isTransientStatus reports whether an HTTP status is worth retrying:
-// timeouts, rate limits, and server-side errors. Other non-200 statuses
-// (auth failures, missing routes, validation rejections) are deterministic
-// for the same request and fail fast.
-func isTransientStatus(status int) bool {
-	if status == http.StatusNotImplemented {
-		// 501 is deterministic: the route itself is unimplemented, and
-		// retrying the identical request cannot implement it.
-		return false
-	}
-	return status == http.StatusRequestTimeout ||
-		status == http.StatusTooManyRequests ||
-		status >= 500
 }
 
 // isContextOverflowDetail reports whether a 400 body identifies an

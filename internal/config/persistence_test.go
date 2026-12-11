@@ -94,7 +94,7 @@ func TestSaveSettingsRejectsInvalidChartPaletteWithoutChangingSelection(t *testi
 		"chart_palette": ChartPalette("neon"),
 	})
 	require.EqualError(t, err,
-		`chart_palette must be "agentsview" or "matplotlib" (got "neon")`)
+		`chart_palette must be "agentsview", "matplotlib", or "colorblind" (got "neon")`)
 	assert.Equal(t, ChartPaletteMatplotlib, cfg.ChartPalette)
 	fileCfg := readConfigFile(t, dir)
 	assert.Equal(t, ChartPaletteMatplotlib, fileCfg.ChartPalette)
@@ -181,4 +181,19 @@ func TestCursorSecret_PreservesOtherFields(t *testing.T) {
 
 	assert.NotEmpty(t, fileCfg.CursorSecret, "cursor_secret missing in file")
 	assert.Equal(t, "my-token", fileCfg.GithubToken, "github_token lost/changed in file")
+}
+
+func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
+	dir := setupTestEnv(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, configFileName), []byte("[friction]\nenabled = false\ntimezone = \"UTC\"\nseat_patterns = [\"sessions/{seat}/*\"]\n[friction.kata]\nauto_file = true\n"), 0o600))
+	cfg, err := Default()
+	require.NoError(t, err)
+	cfg.DataDir = dir
+	require.NoError(t, cfg.SaveSettings(map[string]any{"friction_enabled": true}))
+	assert.True(t, cfg.Friction.Enabled)
+	fileCfg := readConfigFile(t, dir)
+	assert.True(t, fileCfg.Friction.Enabled)
+	assert.Equal(t, "UTC", fileCfg.Friction.Timezone)
+	assert.Equal(t, []string{"sessions/{seat}/*"}, fileCfg.Friction.SeatPatterns)
+	assert.True(t, fileCfg.Friction.Kata.AutoFile)
 }

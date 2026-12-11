@@ -1,12 +1,46 @@
 package db
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Every branch must start with plan usage so an empty plan table avoids
+// scanning the archive's sessions, messages, and usage events.
+func TestPlanUsageCountQueryStartsFromPlanUsage(t *testing.T) {
+	d := testDB(t)
+	for _, tc := range []struct {
+		name     string
+		filter   UsageFilter
+		branches int
+	}{
+		{name: "unfiltered", branches: 3},
+		{name: "date window", filter: UsageFilter{From: "2026-09-10", To: "2026-09-12", Timezone: "UTC"}, branches: 3},
+		{name: "model", filter: UsageFilter{Model: "gpt-5-codex"}, branches: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query, args := planUsageCountSQL(tc.filter)
+			plan := explainQueryPlan(t, d, query, args...)
+			var starts []string
+			for i, detail := range plan {
+				if detail == "LEFT-MOST SUBQUERY" || detail == "UNION ALL" {
+					require.Less(t, i+1, len(plan))
+					starts = append(starts, plan[i+1])
+				}
+			}
+			require.Len(t, starts, tc.branches, strings.Join(plan, "\n"))
+			for _, start := range starts {
+				assert.Regexp(t, `^(SCAN|SEARCH) p\b`, start, strings.Join(plan, "\n"))
+			}
+		})
+	}
+}
 
 // seedPlanUsageCountSessions writes sessions that cover each plan usage
 // count rule:
@@ -262,8 +296,8 @@ func TestExportPlanOnlyEmptyCost(t *testing.T) {
 // The plan usage count scans message and usage rows for every report, so it
 // waits for a bulk-read slot and leaves a reader for quick reads.
 func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
-	d := testDB(t)
 	synctest.Test(t, func(t *testing.T) {
+		d := testDB(t)
 		var releases []func()
 		for range bulkReadSlots {
 			release, err := d.acquireBulkRead(t.Context())
@@ -290,4 +324,101 @@ func TestPlanUsageCountsWaitForBulkReadSlot(t *testing.T) {
 		releases = releases[1:]
 		require.NoError(t, <-done)
 	})
+}
+
+func TestPlanUsageCountTallyCountsFor(t *testing.T) {
+	aliases := map[string]string{"model-a": "group", "model-b": "group"}
+	tally := NewPlanUsageCountTally(UsageFilter{ModelAliases: aliases})
+	for _, row := range [][3]string{
+		{PlanUsageCountKindPlanOnly, "session-a", "model-a"},
+		{PlanUsageCountKindPlanOnly, "session-a", "model-b"},
+		{PlanUsageCountKindPlanOnly, "session-a", "model-a"},
+		{PlanUsageCountKindPlanOnly, "session-b", "model-b"},
+		{PlanUsageCountKindPartlyCaptured, "session-c", "model-a"},
+	} {
+		require.NoError(t, tally.Add(row[0], row[1], row[2], "2026-01-01"))
+	}
+	require.Equal(t, PlanUsageSessionCounts{PlanOnly: 2, PlanOnlyByModel: map[string]int{"group": 2}, PartlyCaptured: 1}, tally.CountsFor(aliases))
+	require.Equal(t, tally.CountsFor(aliases), tally.Counts())
+	require.Equal(t, PlanUsageSessionCounts{PlanOnly: 2, PlanOnlyByModel: map[string]int{"model-a": 1, "model-b": 2}, PartlyCaptured: 1}, tally.CountsFor(nil))
+	compact := tally.Compact()
+	require.Equal(t, tally.Counts(), compact.CountsFor(aliases))
+	require.Equal(t, tally.CountsFor(nil), compact.CountsFor(nil))
+}
+
+func TestPlanUsageCountSummaryModelSets(t *testing.T) {
+	tally := NewPlanUsageCountTally(UsageFilter{From: "2026-01-01", To: "2026-01-01"})
+	for _, row := range [][4]string{
+		{PlanUsageCountKindPlanOnly, "a", "model-a", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "a", "model-b", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "b", "model-b", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "b", "model-a", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "b", "model-a", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "empty", "", "2026-01-01"},
+		{PlanUsageCountKindPlanOnly, "outside", "model-c", "2026-01-02"},
+		{PlanUsageCountKindPartlyCaptured, "partial", "model-a", "2026-01-01"},
+		{PlanUsageCountKindPartlyCaptured, "partial", "model-b", "2026-01-01"},
+	} {
+		require.NoError(t, tally.Add(row[0], row[1], row[2], row[3]))
+	}
+	compact := tally.Compact()
+	for _, tc := range []struct {
+		name    string
+		aliases map[string]string
+		want    map[string]int
+	}{
+		{"raw", nil, map[string]int{"model-a": 2, "model-b": 2}},
+		{"merged", map[string]string{"model-a": "group", "model-b": "group"}, map[string]int{"group": 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := PlanUsageSessionCounts{PlanOnly: 3, PartlyCaptured: 1, PlanOnlyByModel: tc.want}
+			require.Equal(t, want, tally.CountsFor(tc.aliases))
+			require.Equal(t, want, compact.CountsFor(tc.aliases))
+		})
+	}
+}
+
+func TestPlanUsageCountSummaryCompactDeduplicatesModelSets(t *testing.T) {
+	t.Parallel()
+	tally := NewPlanUsageCountTally(UsageFilter{})
+	backing := "model-a" + strings.Repeat("x", 1024)
+	model := backing[:len("model-a")]
+	const sessions = 500
+	for i := range sessions {
+		require.NoError(t, tally.Add(PlanUsageCountKindPlanOnly, fmt.Sprintf("session-%036d", i), model, ""))
+	}
+	compact := tally.Compact()
+	require.Len(t, compact.sets, 1)
+	require.Len(t, compact.sets[0].models, 1)
+	assert.NotEqual(t,
+		uintptr(unsafe.Pointer(unsafe.StringData(backing))),
+		uintptr(unsafe.Pointer(unsafe.StringData(compact.sets[0].models[0]))),
+		"compacted model names must not pin a larger backing buffer")
+	require.Less(t, compact.Bytes(), int64(1024))
+	require.Equal(t, PlanUsageSessionCounts{
+		PlanOnly:        sessions,
+		PlanOnlyByModel: map[string]int{"model-a": sessions},
+	}, compact.CountsFor(nil))
+}
+
+func BenchmarkPlanUsageCountSummaryCompact(b *testing.B) {
+	tally := NewPlanUsageCountTally(UsageFilter{})
+	model := ("model-a" + strings.Repeat("x", 8<<20))[:len("model-a")]
+	const sessions = 10_000
+	for i := range sessions {
+		require.NoError(b, tally.Add(PlanUsageCountKindPlanOnly, fmt.Sprintf("session-%036d", i), model, ""))
+	}
+	var compact *PlanUsageCountSummary
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		compact = tally.Compact()
+	}
+	b.StopTimer()
+	require.Less(b, compact.Bytes(), int64(1024))
+	require.Equal(b, PlanUsageSessionCounts{
+		PlanOnly:        sessions,
+		PlanOnlyByModel: map[string]int{"model-a": sessions},
+	}, compact.CountsFor(nil))
+	b.ReportMetric(float64(compact.Bytes()), "summary-B/op")
 }

@@ -5,15 +5,18 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/rawderive"
-	"go.kenn.io/agentsview/internal/rawsync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawderive"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
 
 func TestRawProjectionCurationResolvesMembershipAfterConcurrentSplit(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	a, ar := f.accept(t, "device-a", "race-a", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, a), a, projectionOutcome("equal")))
@@ -152,6 +155,7 @@ func (f projectionFixture) projectSession(t *testing.T, device, session string) 
 }
 
 func TestRawProjectionRowWritesDoNotHoldCorpusRevisionAgainstOtherSources(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	slow, _ := f.accept(t, "device-a", "slow-a", "")
 	lease := f.lease(t, slow)
@@ -174,6 +178,7 @@ func TestRawProjectionRowWritesDoNotHoldCorpusRevisionAgainstOtherSources(t *tes
 // Projections of different groups share no rows, so one can publish while
 // another is still writing.
 func TestRawProjectionsOfDifferentGroupsPublishIndependently(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	slow, _ := f.accept(t, "device-a", "slow-a", "")
 	slowLease := f.lease(t, slow)
@@ -219,6 +224,7 @@ func TestRawProjectionsOfDifferentGroupsPublishIndependently(t *testing.T) {
 }
 
 func TestRawCurationRowWritesDoNotHoldCorpusRevisionAgainstOtherSources(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	f.projectSession(t, "device-a", "starred")
 	other, _ := f.accept(t, "device-b", "other-b", "")
@@ -240,6 +246,7 @@ func TestRawCurationRowWritesDoNotHoldCorpusRevisionAgainstOtherSources(t *testi
 // Excluding trashed sessions removes their physical rows. Emptying the trash
 // removes every selected group's rows before it publishes any of them.
 func TestRawExclusionRowRemovalDoesNotHoldCorpusRevisionAgainstOtherSources(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		exclude func(context.Context, *RawProjectionStore) (int, error)
@@ -319,6 +326,7 @@ func TestRawExclusionRowRemovalDoesNotHoldCorpusRevisionAgainstOtherSources(t *t
 }
 
 func TestRawProjectionCurationSQLFailureRollsBackOverlayAndMaterialization(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device-a", "curation-failure", "")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, projectionOutcome("hello")))
@@ -341,24 +349,39 @@ func TestRawProjectionCurationSQLFailureRollsBackOverlayAndMaterialization(t *te
 }
 
 func TestRawProjectionRollsBackWhenLeaseExpiresDuringWrites(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device-a", "expires-during-write", "")
-	_, err := f.sink.SelectSourceGeneration(t.Context(), m, "parser-1")
+	lease := f.lease(t, m)
+
+	// Expire the lease after the first message is inserted. Changing its
+	// deadline here guarantees expiry during writes, even on a slow runner.
+	_, err := f.admin.ExecContext(t.Context(), fmt.Sprintf(`CREATE FUNCTION expire_projection_lease() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.ordinal=0 THEN
+  UPDATE raw_ingest_jobs SET lease_expires_at=clock_timestamp()-interval '1 second'
+   WHERE id=%d AND state='leased' AND lease_expires_at>clock_timestamp();
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'fixture lease expired before writes';
+  END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER expire_projection_lease AFTER INSERT ON messages
+ FOR EACH ROW EXECUTE FUNCTION expire_projection_lease()`, lease.ID))
 	require.NoError(t, err)
-	_, err = f.admin.ExecContext(t.Context(), `CREATE FUNCTION delay_projection_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.ordinal=0 THEN IF NOT EXISTS(SELECT 1 FROM raw_ingest_jobs WHERE state='leased' AND lease_expires_at>clock_timestamp()) THEN RAISE EXCEPTION 'fixture lease expired before writes'; END IF; PERFORM pg_sleep(0.4); END IF; RETURN NEW; END $$; CREATE TRIGGER delay_projection_message BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION delay_projection_message()`)
-	require.NoError(t, err)
-	leases, err := f.jobs.ClaimRawParseJobs(t.Context(), "expiry-worker", 1, 250*time.Millisecond)
-	require.NoError(t, err)
-	require.Len(t, leases, 1)
-	require.ErrorIs(t, f.sink.Project(t.Context(), leases[0], m, projectionOutcome("expired write")), rawderive.ErrLeaseLost)
+	require.ErrorIs(t, f.sink.Project(t.Context(), lease, m, projectionOutcome("expired write")), rawderive.ErrLeaseLost)
 	var count int
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`).Scan(&count))
+	assert.Zero(t, count)
+	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM messages`).Scan(&count))
 	assert.Zero(t, count)
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_source_contributions`).Scan(&count))
 	assert.Zero(t, count)
 }
 
 func TestRawProjectionRollsBackWhenLeaseExpiresWaitingForCorpusRevision(t *testing.T) {
+	t.Parallel()
 	f := newProjectionFixture(t)
 	m, _ := f.accept(t, "device-a", "expires-waiting", "")
 	_, err := f.sink.SelectSourceGeneration(t.Context(), m, "parser-1")
@@ -388,4 +411,166 @@ func TestRawProjectionRollsBackWhenLeaseExpiresWaitingForCorpusRevision(t *testi
 	var count int
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions`).Scan(&count))
 	assert.Zero(t, count)
+}
+
+func TestRawProjectionConcurrentLauncherDeletionAndFirstWorkerImport(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"exclude", "exclude_merged_short_variant", "empty_trash"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newProjectionFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+
+			deleteAlias := "codex:launcher"
+			if mode == "exclude_merged_short_variant" {
+				shortManifest, _ := f.acceptScoped(t, "device-short", "launcher-short", "", parser.AgentCodex, "root-a", "launcher.jsonl")
+				shortOutcome := projectionOutcome("launcher prompt")
+				shortOutcome.Outcome.Results[0].Result.Session.ID = "codex:launcher"
+				shortOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "launcher"
+				shortOutcome.Outcome.Results[0].Result.Messages = shortOutcome.Outcome.Results[0].Result.Messages[:1]
+				require.NoError(t, f.sink.Project(ctx, f.lease(t, shortManifest), shortManifest, shortOutcome))
+				deleteAlias = f.alias(t, shortManifest)
+			}
+
+			launcherManifest, _ := f.acceptScoped(t, "device-a", "launcher", "", parser.AgentCodex, "root-a", "launcher.jsonl")
+			launcherOutcome := projectionOutcome("launcher prompt")
+			launcherOutcome.Outcome.Results[0].Result.Session.ID = "codex:launcher"
+			launcherOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "launcher"
+			launcherOutcome.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:worker"
+			launcherOutcome.Outcome.Results[0].Result.Messages[1].HasToolUse = true
+			require.NoError(t, f.sink.Project(ctx, f.lease(t, launcherManifest), launcherManifest, launcherOutcome))
+			require.NoError(t, f.sink.SetCuration(ctx, "codex:launcher", "trashed", true))
+
+			workerManifest, _ := f.acceptScoped(t, "device-a", "worker", "", parser.AgentCodex, "root-a", "worker.jsonl")
+			workerOutcome := projectionOutcome("You are a code reviewer. Review this change.")
+			workerOutcome.Outcome.Results[0].Result.Session.ID = "codex:worker"
+			workerOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "worker"
+			workerOutcome.Outcome.Results[0].Result.Session.SessionKind = parser.SessionKindNonInteractive
+			workerLease := f.lease(t, workerManifest)
+
+			f.parkOn(t, "INSERT", "sessions", "NEW.is_automated")
+			gate, err := f.admin.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = gate.Rollback() }()
+			_, err = gate.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, f.schema)
+			require.NoError(t, err)
+
+			advisoryWaiters := func(want int) func() bool {
+				return func() bool {
+					var parked int
+					err := f.admin.QueryRowContext(ctx,
+						`SELECT count(*) FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock' AND wait_event='advisory'`,
+						f.role,
+					).Scan(&parked)
+					return err == nil && parked == want
+				}
+			}
+
+			projected := make(chan error, 1)
+			go func() {
+				projected <- f.sink.Project(ctx, workerLease, workerManifest, workerOutcome)
+			}()
+			require.Eventually(t, advisoryWaiters(1), 3*time.Second, 10*time.Millisecond)
+
+			deleted := make(chan error, 1)
+			go func() {
+				if mode != "empty_trash" {
+					ok, err := f.sink.ExcludeTrashedSession(ctx, deleteAlias)
+					if err == nil && !ok {
+						err = fmt.Errorf("expected ExcludeTrashedSession to exclude %s", deleteAlias)
+					}
+					deleted <- err
+					return
+				}
+				n, err := f.sink.EmptyTrash(ctx)
+				if err == nil && n != 1 {
+					err = fmt.Errorf("expected EmptyTrash to remove 1 session, got %d", n)
+				}
+				deleted <- err
+			}()
+
+			// Permanent deletion must wait on the spawned worker's alias lock
+			// instead of racing ahead of Project and missing the new worker row.
+			require.Eventually(t, advisoryWaiters(2), 3*time.Second, 10*time.Millisecond)
+
+			require.NoError(t, gate.Commit())
+			require.NoError(t, <-projected)
+			require.NoError(t, <-deleted)
+
+			h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+			require.NoError(t, err)
+			got, err := h.GetSessionFull(ctx, "codex:worker")
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.True(t, got.IsAutomated)
+			assert.Empty(t, got.RelationshipType, "worker must be Automated once concurrent launcher deletion finishes")
+		})
+	}
+}
+
+func TestRawProjectionConcurrentFirstLauncherAndWorkerImport(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	launcherManifest, _ := f.acceptScoped(t, "device-a", "launcher-first", "", parser.AgentCodex, "root-a", "launcher.jsonl")
+	launcherOutcome := projectionOutcome("launcher prompt")
+	launcherOutcome.Outcome.Results[0].Result.Session.ID = "codex:launcher"
+	launcherOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "launcher"
+	launcherOutcome.Outcome.Results[0].Result.Messages[1].ToolCalls[0].SubagentSessionID = "codex:worker"
+	launcherOutcome.Outcome.Results[0].Result.Messages[1].HasToolUse = true
+	launcherLease := f.lease(t, launcherManifest)
+
+	workerManifest, _ := f.acceptScoped(t, "device-a", "worker-first", "", parser.AgentCodex, "root-a", "worker.jsonl")
+	workerOutcome := projectionOutcome("You are a code reviewer. Review this change.")
+	workerOutcome.Outcome.Results[0].Result.Session.ID = "codex:worker"
+	workerOutcome.Outcome.Results[0].Result.Session.SourceSessionID = "worker"
+	workerOutcome.Outcome.Results[0].Result.Session.SessionKind = parser.SessionKindNonInteractive
+	workerLease := f.lease(t, workerManifest)
+
+	f.parkOn(t, "INSERT", "sessions", "NEW.is_automated")
+	gate, err := f.admin.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = gate.Rollback() }()
+	_, err = gate.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, f.schema)
+	require.NoError(t, err)
+
+	advisoryWaiters := func(want int) func() bool {
+		return func() bool {
+			var parked int
+			err := f.admin.QueryRowContext(ctx,
+				`SELECT count(*) FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock' AND wait_event='advisory'`,
+				f.role,
+			).Scan(&parked)
+			return err == nil && parked == want
+		}
+	}
+
+	workerDone := make(chan error, 1)
+	go func() {
+		workerDone <- f.sink.Project(ctx, workerLease, workerManifest, workerOutcome)
+	}()
+	require.Eventually(t, advisoryWaiters(1), 3*time.Second, 10*time.Millisecond)
+
+	launcherDone := make(chan error, 1)
+	go func() {
+		launcherDone <- f.sink.Project(ctx, launcherLease, launcherManifest, launcherOutcome)
+	}()
+	// Launcher import must wait on its outgoing spawn target alias lock so the
+	// two first imports cannot miss each other's uncommitted rows.
+	require.Eventually(t, advisoryWaiters(2), 3*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, gate.Commit())
+	require.NoError(t, <-workerDone)
+	require.NoError(t, <-launcherDone)
+
+	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+	require.NoError(t, err)
+	got, err := h.GetSessionFull(ctx, "codex:worker")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.IsAutomated)
+	assert.Equal(t, "subagent", got.RelationshipType, "spawned worker must stay Subagents when imported concurrently with its launcher")
 }

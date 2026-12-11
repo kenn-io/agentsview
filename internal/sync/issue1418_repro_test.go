@@ -14,6 +14,7 @@ import (
 )
 
 func TestIssue1418WorkspaceAppearsWithoutTranscriptChange(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaceRoot := cursorWorkspaceTempDir(t)
 	workspace := filepath.Join(workspaceRoot, "Code", "app")

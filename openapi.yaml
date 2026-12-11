@@ -571,6 +571,42 @@ components:
       required:
         - target
       type: object
+    ArtifactSessionPushEnvelope:
+      additionalProperties: false
+      properties:
+        external_parent_session_id:
+          type: string
+        manifest:
+          additionalProperties: true
+          type: object
+        segments:
+          items:
+            additionalProperties: false
+            properties:
+              ndjson:
+                type: string
+              sha256:
+                pattern: ^[0-9a-f]{64}$
+                type: string
+            required:
+              - sha256
+              - ndjson
+            type: object
+          maxItems: 16
+          type: array
+        session_id:
+          type: string
+        session_total:
+          $ref: "#/components/schemas/DbSessionUsageTotal"
+        v:
+          format: int64
+          type: integer
+      required:
+        - v
+        - session_id
+        - manifest
+        - segments
+      type: object
     ArtifactSyncResult:
       additionalProperties: false
       properties:
@@ -664,6 +700,24 @@ components:
       required:
         - branches
       type: object
+    BrowserSyncResultInputBody:
+      additionalProperties: false
+      properties:
+        body:
+          type: string
+        error:
+          type: string
+        retry_after:
+          type: string
+        status:
+          format: int64
+          maximum: 599
+          minimum: 0
+          type: integer
+      required:
+        - status
+        - body
+      type: object
     BulkStarInputBody:
       additionalProperties: false
       properties:
@@ -725,31 +779,70 @@ components:
         timezone:
           type: string
       type: object
-    ClaudeAIChromeOutputBody:
+    ChatGPTProjectConfig:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+      required:
+        - id
+        - url
+        - name
+      type: object
+    ChatGPTProjectSaveInputBody:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 80
+          type: string
+        url:
+          maxLength: 2048
+          type: string
+      required:
+        - url
+      type: object
+    ChatGPTProjectSelectionInputBody:
+      additionalProperties: false
+      properties:
+        include_regular:
+          type: boolean
+        project_ids:
+          items:
+            type: string
+          type: array
+      required:
+        - project_ids
+        - include_regular
+      type: object
+    ChatGPTProjectState:
+      additionalProperties: false
+      properties:
+        include_regular:
+          type: boolean
+        projects:
+          items:
+            $ref: "#/components/schemas/ChatGPTProjectConfig"
+          type: array
+        selected_project_ids:
+          items:
+            type: string
+          type: array
+      required:
+        - projects
+        - selected_project_ids
+        - include_regular
+      type: object
+    ChromeStatusOutputBody:
       additionalProperties: false
       properties:
         connected:
           type: boolean
       required:
         - connected
-      type: object
-    ClaudeAISyncResultInputBody:
-      additionalProperties: false
-      properties:
-        body:
-          type: string
-        error:
-          type: string
-        retry_after:
-          type: string
-        status:
-          format: int64
-          maximum: 599
-          minimum: 0
-          type: integer
-      required:
-        - status
-        - body
       type: object
     CodexcloudHomeStatus:
       additionalProperties: false
@@ -797,6 +890,20 @@ components:
         - homes
         - state
       type: object
+    CommitSessionsInputBody:
+      additionalProperties: false
+      properties:
+        origin:
+          type: string
+        shas:
+          items:
+            type: string
+          maxItems: 200
+          minItems: 1
+          type: array
+      required:
+        - shas
+      type: object
     Comparison:
       additionalProperties: false
       properties:
@@ -815,36 +922,6 @@ components:
         - priorTotalCost
         - deltaPct
       type: object
-    ConfigDuckDBConfig:
-      additionalProperties: false
-      properties:
-        allow_insecure:
-          type: boolean
-        attach_timeout:
-          format: int64
-          type: integer
-        exclude_projects:
-          items:
-            type: string
-          type: array
-        machine_name:
-          type: string
-        path:
-          type: string
-        projects:
-          items:
-            type: string
-          type: array
-        token:
-          type: string
-        url:
-          type: string
-      required:
-        - path
-        - url
-        - machine_name
-        - allow_insecure
-      type: object
     ConfigRemoteHost:
       additionalProperties: false
       properties:
@@ -862,6 +939,19 @@ components:
       required:
         - host
       type: object
+    ConfigSessionSource:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        dir:
+          type: string
+        machine:
+          type: string
+      required:
+        - agent
+        - dir
+      type: object
     ConversationExportInitializeResponse:
       additionalProperties: false
       properties:
@@ -878,10 +968,6 @@ components:
     DaemonPushRequest:
       additionalProperties: false
       properties:
-        automatic:
-          type: boolean
-        duckdb:
-          $ref: "#/components/schemas/ConfigDuckDBConfig"
         exclude_projects:
           items:
             type: string
@@ -892,6 +978,9 @@ components:
           format: int64
           type: integer
         migrate_legacy_sync_state:
+          type: boolean
+        no_source_sync:
+          description: Copy committed archive changes without scanning source files. Full pushes and stale archives still synchronise sources.
           type: boolean
         no_vectors:
           type: boolean
@@ -1194,6 +1283,9 @@ components:
     DbCallTiming:
       additionalProperties: false
       properties:
+        call_index:
+          format: int64
+          type: integer
         category:
           type: string
         duration_ms:
@@ -1214,6 +1306,7 @@ components:
         tool_use_id:
           type: string
       required:
+        - call_index
         - tool_use_id
         - tool_name
         - category
@@ -1287,6 +1380,91 @@ components:
         - scope
         - status
       type: object
+    DbCommitLink:
+      additionalProperties: false
+      properties:
+        ambiguous:
+          type: boolean
+        branch:
+          type: string
+        call_index:
+          format: int64
+          type: integer
+        committed_at:
+          type: string
+        message_ordinal:
+          format: int64
+          type: integer
+        missing:
+          type: boolean
+        origin:
+          type: string
+        repository:
+          type: string
+        session_id:
+          type: string
+        sha:
+          type: string
+        source:
+          type: string
+        subject:
+          type: string
+        tool_use_id:
+          type: string
+        turn:
+          $ref: "#/components/schemas/DbCommitTurn"
+      required:
+        - session_id
+        - sha
+        - branch
+        - subject
+        - repository
+        - message_ordinal
+        - call_index
+        - tool_use_id
+        - committed_at
+        - source
+        - missing
+        - ambiguous
+      type: object
+    DbCommitSessionList:
+      additionalProperties: false
+      properties:
+        commits:
+          items:
+            $ref: "#/components/schemas/DbCommitSessionMatch"
+          type: array
+      required:
+        - commits
+      type: object
+    DbCommitSessionMatch:
+      additionalProperties: false
+      properties:
+        links:
+          items:
+            $ref: "#/components/schemas/DbCommitLink"
+          type: array
+        sha:
+          type: string
+      required:
+        - sha
+        - links
+      type: object
+    DbCommitTurn:
+      additionalProperties: false
+      properties:
+        heuristic:
+          type: boolean
+        ordinal:
+          format: int64
+          type: integer
+        text:
+          type: string
+      required:
+        - heuristic
+        - ordinal
+        - text
+      type: object
     DbCompactEstimate:
       additionalProperties: false
       properties:
@@ -1357,11 +1535,44 @@ components:
         - reclaimed_bytes
         - duration_millis
       type: object
+    DbConceptEvidence:
+      additionalProperties: false
+      properties:
+        concept:
+          type: string
+        ordinal:
+          format: int64
+          type: integer
+        ordinal_range:
+          items:
+            format: int64
+            type: integer
+          maxItems: 2
+          minItems: 2
+          type: array
+        score:
+          format: double
+          type: number
+        snippet:
+          type: string
+        transcript_revision:
+          type: string
+      required:
+        - concept
+        - ordinal
+        - ordinal_range
+        - snippet
+        - score
+      type: object
     DbContentMatch:
       additionalProperties: false
       properties:
         agent:
           type: string
+        concept_evidence:
+          items:
+            $ref: "#/components/schemas/DbConceptEvidence"
+          type: array
         context_after:
           items:
             $ref: "#/components/schemas/DbMessage"
@@ -1376,10 +1587,17 @@ components:
             - "null"
         is_sidechain:
           type: boolean
+        is_system:
+          type: boolean
         location:
+          description: "Where the match occurred: message, thinking, tool_input, or tool_result."
           type: string
         machine:
           type: string
+        matched_words:
+          description: Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+          format: int64
+          type: integer
         ordinal:
           format: int64
           type: integer
@@ -1405,6 +1623,11 @@ components:
           type: string
         snippet:
           type: string
+        source_machines:
+          description: Contributing hosted device machine IDs; omitted for sessions without hosted provenance.
+          items:
+            type: string
+          type: array
         subordinate:
           type: boolean
         timestamp:
@@ -1426,6 +1649,7 @@ components:
         - ordinal
         - timestamp
         - snippet
+        - matched_words
         - ordinal_range
       type: object
     DbCursorAttributionMetrics:
@@ -1556,6 +1780,28 @@ components:
         - agentBreakdowns
         - machineBreakdowns
         - branchBreakdowns
+      type: object
+    DbDiagnosticEvent:
+      additionalProperties: false
+      properties:
+        accepted_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+        occurred_at:
+          format: date-time
+          type: string
+        source:
+          type: string
+      required:
+        - id
+        - source
+        - message
+        - occurred_at
+        - accepted_at
       type: object
     DbDistributionBucket:
       additionalProperties: false
@@ -2159,6 +2405,8 @@ components:
           type: string
         enabled:
           type: boolean
+        from_config:
+          type: boolean
         governed_sessions:
           format: int64
           type: integer
@@ -2172,6 +2420,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string
@@ -2187,6 +2437,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -2580,6 +2831,46 @@ components:
         - files
         - has_more
       type: object
+    DbRemoteOriginSessionIdentity:
+      additionalProperties: false
+      properties:
+        checkout_state:
+          type: string
+        file_path:
+          type: string
+        git_branch:
+          type: string
+        git_remote:
+          type: string
+        git_remote_name:
+          type: string
+        observed_at:
+          type: string
+        project:
+          type: string
+        recorded_git_remote:
+          type: string
+        remote_candidate_count:
+          format: int64
+          type: integer
+        remote_resolution:
+          type: string
+        repository_path:
+          type: string
+        root_path:
+          type: string
+        session_id:
+          type: string
+        worktree_name:
+          type: string
+        worktree_relationship:
+          type: string
+        worktree_root_path:
+          type: string
+      required:
+        - session_id
+        - project
+      type: object
     DbScopedDistribution:
       additionalProperties: false
       properties:
@@ -2628,6 +2919,11 @@ components:
           type: string
         snippet:
           type: string
+        source_machines:
+          description: Contributing hosted device machine IDs; omitted for sessions without hosted provenance.
+          items:
+            type: string
+          type: array
         web_url:
           type: string
       required:
@@ -2783,6 +3079,10 @@ components:
         mid_task_compaction_count:
           format: int64
           type: integer
+        models:
+          items:
+            type: string
+          type: array
         outcome:
           type: string
         outcome_confidence:
@@ -2818,6 +3118,11 @@ components:
           type: string
         signals_pending_since:
           type: string
+        source_machines:
+          description: Contributing hosted device machine IDs; omitted for sessions without hosted provenance.
+          items:
+            type: string
+          type: array
         source_session_id:
           type: string
         source_version:
@@ -2917,6 +3222,36 @@ components:
         - interval_seconds
         - total_messages
       type: object
+    DbSessionCommitList:
+      additionalProperties: false
+      properties:
+        commits:
+          items:
+            $ref: "#/components/schemas/DbCommitLink"
+          type: array
+      required:
+        - commits
+      type: object
+    DbSessionExclusionCounts:
+      additionalProperties: false
+      properties:
+        automated:
+          format: int64
+          type: integer
+        children:
+          format: int64
+          type: integer
+        children_lower_bound:
+          type: boolean
+        one_shot:
+          format: int64
+          type: integer
+      required:
+        - one_shot
+        - automated
+        - children
+        - children_lower_bound
+      type: object
     DbSessionExternalParent:
       additionalProperties: false
       properties:
@@ -2962,6 +3297,8 @@ components:
     DbSessionPage:
       additionalProperties: false
       properties:
+        exclusion_counts:
+          $ref: "#/components/schemas/DbSessionExclusionCounts"
         next_cursor:
           type: string
         sessions:
@@ -3028,6 +3365,32 @@ components:
         - original_project
         - created_at
         - updated_at
+      type: object
+    DbSessionRecordedCost:
+      additionalProperties: false
+      properties:
+        computed:
+          $ref: "#/components/schemas/MoneyMoney"
+        difference:
+          $ref: "#/components/schemas/MoneyMoney"
+        fallback_rows:
+          format: int64
+          type: integer
+        recorded:
+          $ref: "#/components/schemas/MoneyMoney"
+        rows:
+          format: int64
+          type: integer
+        unpriced_rows:
+          format: int64
+          type: integer
+      required:
+        - recorded
+        - computed
+        - difference
+        - rows
+        - fallback_rows
+        - unpriced_rows
       type: object
     DbSessionShapeResponse:
       additionalProperties: false
@@ -3159,6 +3522,57 @@ components:
         - activity
         - activity_totals
       type: object
+    DbSessionUsageTotal:
+      additionalProperties: false
+      properties:
+        cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        incomplete:
+          type: boolean
+        models:
+          items:
+            $ref: "#/components/schemas/DbSessionUsageTotalModel"
+          type: array
+        source:
+          type: string
+        subagent_scope:
+          type: string
+      required:
+        - source
+        - models
+      type: object
+    DbSessionUsageTotalModel:
+      additionalProperties: false
+      properties:
+        cache_creation_input_tokens:
+          format: int64
+          type: integer
+        cache_read_input_tokens:
+          format: int64
+          type: integer
+        cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        input_tokens:
+          format: int64
+          type: integer
+        model:
+          type: string
+        output_tokens:
+          format: int64
+          type: integer
+        reasoning_tokens:
+          format: int64
+          type: integer
+        web_search_requests:
+          format: int64
+          type: integer
+      required:
+        - model
+        - input_tokens
+        - output_tokens
+        - cache_creation_input_tokens
+        - cache_read_input_tokens
+      type: object
     DbSidebarSessionIndex:
       additionalProperties: false
       properties:
@@ -3217,6 +3631,11 @@ components:
           type: string
         session_kind:
           type: string
+        source_machines:
+          description: Contributing hosted device machine IDs; omitted for sessions without hosted provenance.
+          items:
+            type: string
+          type: array
         started_at:
           type:
             - string
@@ -3675,6 +4094,8 @@ components:
     DbStats:
       additionalProperties: false
       properties:
+        earliest_account_usage:
+          type: string
         earliest_session:
           type:
             - string
@@ -4146,6 +4567,9 @@ components:
     DbToolCall:
       additionalProperties: false
       properties:
+        call_index:
+          format: int64
+          type: integer
         category:
           type: string
         input_json:
@@ -4170,6 +4594,7 @@ components:
       required:
         - tool_name
         - category
+        - call_index
       type: object
     DbToolCategoryCount:
       additionalProperties: false
@@ -4710,6 +5135,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
         updated_at:
@@ -4720,6 +5147,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -4848,6 +5276,28 @@ components:
         - next_project
         - cwd
       type: object
+    DiagnosticAppendInputBody:
+      additionalProperties: false
+      properties:
+        id:
+          format: uuid
+          type: string
+        message:
+          maxLength: 500
+          minLength: 1
+          type: string
+        occurred_at:
+          format: date-time
+          type: string
+        source:
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+        - id
+        - source
+        - message
+      type: object
     EmbeddingsBuildRequest:
       additionalProperties: false
       properties:
@@ -4887,6 +5337,15 @@ components:
           type: array
       required:
         - generations
+      type: object
+    EmbeddingsSetupInputBody:
+      additionalProperties: false
+      properties:
+        approved_bytes:
+          description: Download size the user saw; a larger download is declined
+          format: int64
+          minimum: 0
+          type: integer
       type: object
     EmptyTrashResponse:
       additionalProperties: false
@@ -5108,6 +5567,537 @@ components:
         - Skipped
         - Stale
       type: object
+    FrictionDiagnosticGroup:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        message:
+          type: string
+        source:
+          type: string
+      required:
+        - source
+        - message
+        - count
+      type: object
+    FrictionDigestItem:
+      additionalProperties: false
+      properties:
+        built_at:
+          format: date-time
+          type: string
+        date:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        rules_version:
+          type: string
+        sessions_scanned:
+          format: int64
+          type: integer
+        timezone:
+          type: string
+      required:
+        - date
+        - timezone
+        - rules_version
+        - built_at
+        - revision
+        - sessions_scanned
+      type: object
+    FrictionDigestResponse:
+      additionalProperties: false
+      properties:
+        built_at:
+          format: date-time
+          type: string
+        date:
+          type: string
+        diagnostics:
+          items:
+            $ref: "#/components/schemas/FrictionDiagnosticGroup"
+          type: array
+        markdown_sha256:
+          type: string
+        p0_alerts:
+          items:
+            $ref: "#/components/schemas/FrictionP0Alert"
+          type: array
+        patterns:
+          items:
+            $ref: "#/components/schemas/FrictionPatternItem"
+          type: array
+        revision:
+          format: int64
+          type: integer
+        rules_version:
+          type: string
+        sessions:
+          additionalProperties:
+            $ref: "#/components/schemas/FrictionSession"
+          type: object
+        sessions_scanned:
+          format: int64
+          type: integer
+        signals:
+          items:
+            $ref: "#/components/schemas/FrictionSignal"
+          type: array
+        summary:
+          $ref: "#/components/schemas/FrictionSummary"
+        timezone:
+          type: string
+        web_url:
+          description: Friction Log page for this digest when public_url is set
+          type: string
+      required:
+        - date
+        - timezone
+        - rules_version
+        - built_at
+        - revision
+        - sessions_scanned
+        - markdown_sha256
+        - summary
+        - signals
+        - p0_alerts
+        - diagnostics
+        - patterns
+        - sessions
+      type: object
+    FrictionDigestsResponse:
+      additionalProperties: false
+      properties:
+        digests:
+          items:
+            $ref: "#/components/schemas/FrictionDigestItem"
+          type: array
+      required:
+        - digests
+      type: object
+    FrictionFileInputBody:
+      additionalProperties: false
+      properties:
+        dry_run:
+          description: Return the issue that would be filed without contacting Kata
+          type: boolean
+      type: object
+    FrictionFileResponse:
+      additionalProperties: false
+      properties:
+        created:
+          type: boolean
+        issue:
+          $ref: "#/components/schemas/FrictionIssueItem"
+        preview:
+          $ref: "#/components/schemas/FrictionIssuePreview"
+      required:
+        - created
+      type: object
+    FrictionFilingItem:
+      additionalProperties: false
+      properties:
+        attempts:
+          format: int64
+          type: integer
+        last_error:
+          type: string
+        next_attempt_at:
+          format: date-time
+          type: string
+        state:
+          description: "retry: waiting for the next attempt; needs_person: file or link it by hand; paused: a person removed its link"
+          enum:
+            - retry
+            - needs_person
+            - paused
+          type: string
+      required:
+        - state
+        - attempts
+      type: object
+    FrictionFindingItem:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type:
+            - integer
+            - "null"
+        detector:
+          type: string
+        evidence:
+          type: string
+        fingerprint:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        message_ordinal:
+          format: int64
+          type:
+            - integer
+            - "null"
+        occurred_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        rules_version:
+          type: string
+        seq:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        text:
+          type: string
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - session_id
+        - kind
+        - detector
+        - message_ordinal
+        - call_index
+        - tool_name
+        - label
+        - text
+        - evidence
+        - title
+        - fingerprint
+        - occurred_at
+        - seq
+        - rules_version
+      type: object
+    FrictionFindingsResponse:
+      additionalProperties: false
+      properties:
+        findings:
+          items:
+            $ref: "#/components/schemas/FrictionFindingItem"
+          type: array
+        next_cursor:
+          type: string
+      required:
+        - findings
+        - next_cursor
+      type: object
+    FrictionIssueItem:
+      additionalProperties: false
+      properties:
+        issue_uid:
+          type: string
+        linked_at:
+          format: date-time
+          type: string
+        qualified_id:
+          description: Kata issue reference, such as agentsview#f001
+          type: string
+        source:
+          description: created, found (Kata already held it) or manual
+          type: string
+        web_url:
+          description: Kata issue page, when Kata reports one
+          type: string
+      required:
+        - qualified_id
+        - issue_uid
+        - source
+        - linked_at
+      type: object
+    FrictionIssuePreview:
+      additionalProperties: false
+      properties:
+        body:
+          type: string
+        labels:
+          items:
+            type: string
+          type: array
+        metadata:
+          additionalProperties: {}
+          type: object
+        priority:
+          format: int64
+          type: integer
+        title:
+          type: string
+      required:
+        - title
+        - body
+        - priority
+        - labels
+        - metadata
+      type: object
+    FrictionLinkInputBody:
+      additionalProperties: false
+      properties:
+        issue:
+          description: "Kata issue: qualified ID (agentsview#f001), short ID (f001) or UID"
+          minLength: 1
+          type: string
+      required:
+        - issue
+      type: object
+    FrictionLinkResponse:
+      additionalProperties: false
+      properties:
+        issue:
+          $ref: "#/components/schemas/FrictionIssueItem"
+      required:
+        - issue
+      type: object
+    FrictionP0Alert:
+      additionalProperties: false
+      properties:
+        subject_ids:
+          items:
+            type: string
+          type: array
+        tool:
+          type: string
+      required:
+        - tool
+        - subject_ids
+      type: object
+    FrictionPatternItem:
+      additionalProperties: false
+      properties:
+        filing:
+          $ref: "#/components/schemas/FrictionFilingItem"
+        fingerprint:
+          type: string
+        first_seen_date:
+          type: string
+        issue:
+          $ref: "#/components/schemas/FrictionIssueItem"
+        kind:
+          type: string
+        last_ordinal:
+          format: int64
+          type:
+            - integer
+            - "null"
+        last_seen_date:
+          type: string
+        last_subject_id:
+          type: string
+        occurrence_count:
+          format: int64
+          type: integer
+        session_count:
+          format: int64
+          type: integer
+        title:
+          type: string
+      required:
+        - fingerprint
+        - kind
+        - title
+        - first_seen_date
+        - last_seen_date
+        - occurrence_count
+        - session_count
+        - last_subject_id
+        - last_ordinal
+      type: object
+    FrictionPatternsResponse:
+      additionalProperties: false
+      properties:
+        next_cursor:
+          type: string
+        patterns:
+          items:
+            $ref: "#/components/schemas/FrictionPatternItem"
+          type: array
+      required:
+        - patterns
+        - next_cursor
+      type: object
+    FrictionRunReport:
+      additionalProperties: false
+      properties:
+        date:
+          type: string
+        summary:
+          $ref: "#/components/schemas/FrictionSummary"
+        written:
+          type: boolean
+      required:
+        - date
+        - written
+        - summary
+      type: object
+    FrictionRunRequest:
+      additionalProperties: false
+      properties:
+        date:
+          description: Digest date (YYYY-MM-DD); omit to catch up every missing complete date
+          type: string
+        dry_run:
+          description: Compute and render without writing
+          type: boolean
+        rebuild:
+          description: Rebuild an existing digest, keeping its membership
+          type: boolean
+      type: object
+    FrictionRunResponse:
+      additionalProperties: false
+      properties:
+        reports:
+          items:
+            $ref: "#/components/schemas/FrictionRunReport"
+          type: array
+      required:
+        - reports
+      type: object
+    FrictionSession:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        display_name:
+          type: string
+        first_message:
+          type: string
+        project:
+          type: string
+      required:
+        - agent
+        - project
+      type: object
+    FrictionSignal:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        call_index:
+          format: int64
+          type:
+            - integer
+            - "null"
+        channel:
+          type: string
+        detector:
+          type: string
+        evidence:
+          type: string
+        fingerprint:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        machine:
+          type: string
+        message_ordinal:
+          format: int64
+          type:
+            - integer
+            - "null"
+        occurred_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        persona:
+          type: string
+        seat:
+          type: string
+        session_url:
+          type: string
+        subject_id:
+          type: string
+        subject_kind:
+          type: string
+        text:
+          type: string
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - kind
+        - detector
+        - subject_id
+        - subject_kind
+        - title
+        - fingerprint
+        - text
+        - tool_name
+        - label
+        - evidence
+        - message_ordinal
+        - call_index
+        - occurred_at
+        - seat
+        - agent
+        - machine
+        - persona
+        - channel
+        - session_url
+      type: object
+    FrictionSummary:
+      additionalProperties: false
+      properties:
+        corrections:
+          format: int64
+          type: integer
+        date:
+          type: string
+        deferrals:
+          format: int64
+          type: integer
+        diagnostics:
+          format: int64
+          type: integer
+        errors:
+          format: int64
+          type: integer
+        frustrations:
+          format: int64
+          type: integer
+        interruptions:
+          format: int64
+          type: integer
+        p0_alerts:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+        patterns:
+          format: int64
+          type: integer
+        schema_version:
+          format: int64
+          type: integer
+        sessions_scanned:
+          format: int64
+          type: integer
+        workarounds:
+          format: int64
+          type: integer
+      required:
+        - date
+        - schema_version
+        - sessions_scanned
+        - corrections
+        - errors
+        - workarounds
+        - deferrals
+        - patterns
+        - frustrations
+        - interruptions
+        - p0_alerts
+      type: object
     GenerateInsightRequest:
       additionalProperties: false
       properties:
@@ -5200,6 +6190,43 @@ components:
           type: array
       required:
         - insights
+      type: object
+    IntegrationsdocbankMatch:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        open_url:
+          type: string
+        path:
+          type: string
+        state:
+          enum:
+            - current
+            - prior
+            - trash
+          type: string
+      required:
+        - state
+        - name
+        - path
+      type: object
+    KataStatus:
+      additionalProperties: false
+      properties:
+        api_schema_version:
+          type: string
+        instance_uid:
+          type: string
+        message:
+          type: string
+        project:
+          type: string
+        state:
+          type: string
+      required:
+        - state
+        - project
       type: object
     MachinesResponse:
       additionalProperties: false
@@ -5364,11 +6391,16 @@ components:
       properties:
         healthy:
           type: boolean
+        instance_id:
+          format: uuid
+          type: string
         ok:
           type: boolean
         pid:
           format: int64
           type: integer
+        project_identity_backfill_error:
+          type: string
         service:
           type: string
         sync:
@@ -5376,6 +6408,7 @@ components:
         version:
           type: string
       required:
+        - instance_id
         - ok
         - healthy
       type: object
@@ -5550,6 +6583,23 @@ components:
       required:
         - provider
         - object
+      type: object
+    RawcheckpointOutboxUsage:
+      additionalProperties: false
+      properties:
+        limit_bytes:
+          format: int64
+          type: integer
+        reserved_bytes:
+          format: int64
+          type: integer
+        used_bytes:
+          format: int64
+          type: integer
+      required:
+        - used_bytes
+        - reserved_bytes
+        - limit_bytes
       type: object
     RawsyncDeviceStatus:
       additionalProperties: false
@@ -5981,6 +7031,52 @@ components:
         - pending_bytes
         - oldest_open_session
       type: object
+    RawwatchUploadStatus:
+      additionalProperties: false
+      properties:
+        device_id:
+          type: string
+        enabled:
+          type: boolean
+        last_accepted_at:
+          format: date-time
+          type: string
+        last_capture_at:
+          format: date-time
+          type: string
+        last_error:
+          type: string
+        last_error_at:
+          format: date-time
+          type: string
+        message:
+          type: string
+        outbox:
+          $ref: "#/components/schemas/RawcheckpointOutboxUsage"
+        pending_generations:
+          format: int64
+          type: integer
+        permanent_failures:
+          format: int64
+          type: integer
+        retry_at:
+          format: date-time
+          type: string
+        stalled:
+          type: boolean
+        stalled_hours:
+          format: int64
+          type: integer
+        state:
+          type: string
+      required:
+        - enabled
+        - state
+        - pending_generations
+        - outbox
+        - permanent_failures
+        - stalled
+      type: object
     RecallEntriesResponse:
       additionalProperties: false
       properties:
@@ -6159,6 +7255,20 @@ components:
         - base_score
         - total
       type: object
+    RemoteHostStatus:
+      additionalProperties: false
+      properties:
+        host:
+          type: string
+        last_error:
+          type: string
+        last_sync:
+          type: string
+      required:
+        - host
+        - last_sync
+        - last_error
+      type: object
     RemoteSyncFailure:
       additionalProperties: false
       properties:
@@ -6180,6 +7290,8 @@ components:
             $ref: "#/components/schemas/ConfigRemoteHost"
           type: array
         include_local:
+          type: boolean
+        local_changes_only:
           type: boolean
       required:
         - full
@@ -6209,6 +7321,10 @@ components:
               type: string
             type: array
           type: object
+        delta_appends:
+          items:
+            $ref: "#/components/schemas/RemotesyncDeltaAppend"
+          type: array
         delta_files:
           items:
             type: string
@@ -6234,6 +7350,10 @@ components:
           items:
             type: string
           type: array
+        installation_id:
+          type: string
+        origin_metadata_supported:
+          type: boolean
         provider_extra_files:
           additionalProperties:
             items:
@@ -6242,6 +7362,21 @@ components:
           type: object
       required:
         - dirs
+      type: object
+    RemotesyncDeltaAppend:
+      additionalProperties: false
+      properties:
+        offset:
+          format: int64
+          type: integer
+        path:
+          type: string
+        tail_sha256:
+          type: string
+      required:
+        - path
+        - offset
+        - tail_sha256
       type: object
     RemotesyncManifest:
       additionalProperties: false
@@ -6268,6 +7403,35 @@ components:
         - path
         - size
         - mtime_ns
+      type: object
+    RemotesyncOriginMetadataRequest:
+      additionalProperties: false
+      properties:
+        after_revision:
+          format: int64
+          type: integer
+        database_id:
+          type: string
+      type: object
+    RemotesyncOriginMetadataResponse:
+      additionalProperties: false
+      properties:
+        available:
+          type: boolean
+        database_id:
+          type: string
+        full:
+          type: boolean
+        revision:
+          format: int64
+          type: integer
+        sessions:
+          items:
+            $ref: "#/components/schemas/DbRemoteOriginSessionIdentity"
+          type: array
+      required:
+        - available
+        - revision
       type: object
     RemotesyncTargetSet:
       additionalProperties: false
@@ -6298,6 +7462,10 @@ components:
           items:
             type: string
           type: array
+        installation_id:
+          type: string
+        origin_metadata_supported:
+          type: boolean
         provider_extra_files:
           additionalProperties:
             items:
@@ -6325,6 +7493,8 @@ components:
             type: string
           type: array
         raw_suffix:
+          type: boolean
+        trashed:
           type: boolean
       required:
         - ids
@@ -6398,8 +7568,12 @@ components:
       properties:
         active_filter_applied:
           type: boolean
+        candidate_truncated:
+          type: boolean
         coverage:
           $ref: "#/components/schemas/ServiceMemoryCoverage"
+        effective_mode:
+          type: string
         matches:
           items:
             $ref: "#/components/schemas/DbContentMatch"
@@ -6407,6 +7581,8 @@ components:
         next_cursor:
           format: int64
           type: integer
+        note:
+          type: string
         revision_bound:
           type: boolean
       required:
@@ -6414,6 +7590,93 @@ components:
         - matches
         - revision_bound
         - coverage
+      type: object
+    ServiceFileReferenceOccurrence:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type:
+            - integer
+            - "null"
+        event_index:
+          format: int64
+          type:
+            - integer
+            - "null"
+        image_index:
+          format: int64
+          type: integer
+        match_total:
+          format: int64
+          type: integer
+        matches:
+          items:
+            $ref: "#/components/schemas/IntegrationsdocbankMatch"
+          type: array
+        media_type:
+          type: string
+        message_ordinal:
+          format: int64
+          type: integer
+        sha256:
+          type: string
+        size:
+          format: int64
+          type:
+            - integer
+            - "null"
+        state:
+          enum:
+            - found
+            - not_found
+            - unavailable
+            - limit_exceeded
+            - bytes_not_kept
+          type: string
+        tool_name:
+          type:
+            - string
+            - "null"
+        tool_use_id:
+          type:
+            - string
+            - "null"
+      required:
+        - message_ordinal
+        - call_index
+        - tool_use_id
+        - tool_name
+        - event_index
+        - image_index
+        - media_type
+        - size
+        - sha256
+        - state
+        - matches
+        - match_total
+      type: object
+    ServiceFileReferencesResult:
+      additionalProperties: false
+      properties:
+        integration:
+          enum:
+            - disabled
+            - enabled
+          type: string
+        lookup_failed:
+          description: At least one Docbank lookup failed; retry may resolve unavailable occurrences.
+          type: boolean
+        occurrences:
+          items:
+            $ref: "#/components/schemas/ServiceFileReferenceOccurrence"
+          type: array
+        transcript_revision:
+          type: string
+      required:
+        - transcript_revision
+        - integration
+        - occurrences
       type: object
     ServiceMemoryArchiveStatus:
       additionalProperties: false
@@ -6927,6 +8190,10 @@ components:
         mid_task_compaction_count:
           format: int64
           type: integer
+        models:
+          items:
+            type: string
+          type: array
         outcome:
           type: string
         outcome_confidence:
@@ -6964,6 +8231,11 @@ components:
           type: string
         signals_pending_since:
           type: string
+        source_machines:
+          description: Contributing hosted device machine IDs; omitted for sessions without hosted provenance.
+          items:
+            type: string
+          type: array
         source_session_id:
           type: string
         source_version:
@@ -7023,6 +8295,10 @@ components:
     ServiceSessionList:
       additionalProperties: false
       properties:
+        exclusion_counts:
+          $ref: "#/components/schemas/DbSessionExclusionCounts"
+        models_available:
+          type: boolean
         next_cursor:
           type: string
         sessions:
@@ -7271,6 +8547,10 @@ components:
           type: array
         display_name:
           type: string
+        found_dirs:
+          items:
+            type: string
+          type: array
         homes:
           items:
             type: string
@@ -7281,12 +8561,43 @@ components:
           type: string
         post_answer_tool_work:
           type: boolean
+        scan_dirs:
+          items:
+            type: string
+          type: array
+        scan_dirs_state:
+          enum:
+            - default
+            - saved
+            - env
+          type: string
+        session_sources:
+          items:
+            $ref: "#/components/schemas/ConfigSessionSource"
+          type: array
       required:
+        - scan_dirs
+        - scan_dirs_state
         - id
         - display_name
         - dirs
+        - found_dirs
         - homes_supported
         - homes
+      type: object
+    SessionPushResponse:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        session_id:
+          type: string
+        status:
+          type: string
+      required:
+        - session_id
+        - agent
+        - status
       type: object
     SessionToolSequence:
       additionalProperties: false
@@ -7458,6 +8769,10 @@ components:
         output_tokens:
           format: int64
           type: integer
+        recorded_cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        recorded_cost_priced:
+          type: boolean
         source:
           type: string
         subagent_session_id:
@@ -7510,6 +8825,10 @@ components:
           type: boolean
         has_token_data:
           type: boolean
+        model_aliases:
+          additionalProperties:
+            type: string
+          type: object
         models:
           items:
             type: string
@@ -7521,6 +8840,8 @@ components:
           $ref: "#/components/schemas/DbPlanUsageView"
         project:
           type: string
+        recorded_cost:
+          $ref: "#/components/schemas/DbSessionRecordedCost"
         rollup_cost:
           $ref: "#/components/schemas/MoneyMoney"
         rollup_cost_source:
@@ -7532,6 +8853,8 @@ components:
           type: boolean
         session_id:
           type: string
+        session_total:
+          $ref: "#/components/schemas/DbSessionUsageTotal"
         subagent_count:
           format: int64
           type: integer
@@ -7594,7 +8917,15 @@ components:
               type: string
             type: array
           type: object
+        archive_content:
+          enum:
+            - full
+            - transcripts
+            - usage
+          type: string
         auth_token:
+          type: string
+        background_sync_interval:
           type: string
         chart_palette:
           type: string
@@ -7616,10 +8947,26 @@ components:
           type: boolean
         require_auth:
           type: boolean
+        restart_required:
+          type: boolean
+        restart_supported:
+          type: boolean
+        result_content_blocked_categories:
+          items:
+            type: string
+          type: array
         session_providers:
           items:
             $ref: "#/components/schemas/SessionProviderResponse"
           type: array
+        sync_idle_after:
+          type: string
+        sync_include_cwd_prefixes:
+          items:
+            type: string
+          type: array
+        sync_interval:
+          type: string
         terminal:
           $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:
@@ -7645,6 +8992,9 @@ components:
             - 200
           type: integer
       required:
+        - sync_interval
+        - background_sync_interval
+        - sync_idle_after
         - agent_dirs
         - session_providers
         - disabled_agents
@@ -7653,10 +9003,15 @@ components:
         - host
         - port
         - chart_palette
+        - archive_content
+        - sync_include_cwd_prefixes
+        - result_content_blocked_categories
         - tool_result_images
         - insight_default_agent
         - require_auth
         - read_only
+        - restart_supported
+        - restart_required
       type: object
     SettingsUpdateRequest:
       additionalProperties: false
@@ -7667,7 +9022,15 @@ components:
               type: string
             type: array
           type: object
+        archive_content:
+          enum:
+            - full
+            - transcripts
+            - usage
+          type: string
         auth_token:
+          type: string
+        background_sync_interval:
           type: string
         chart_palette:
           type: string
@@ -7675,8 +9038,32 @@ components:
           items:
             type: string
           type: array
+        friction_enabled:
+          enum:
+            - true
+          type: boolean
         require_auth:
           type: boolean
+        reset_scan_dirs:
+          items:
+            type: string
+          type: array
+        result_content_blocked_categories:
+          items:
+            type: string
+          type: array
+        scan_dirs:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+        sync_include_cwd_prefixes:
+          items:
+            type: string
+          type: array
+        sync_interval:
+          type: string
         terminal:
           $ref: "#/components/schemas/TerminalResponse"
         tool_result_images:
@@ -7863,17 +9250,38 @@ components:
         archive_stale:
           description: Results may reflect the archive before a required parser rebuild
           type: boolean
+        collection_off:
+          description: Local session collection is off
+          type: boolean
         last_sync:
           type: string
         progress:
           $ref: "#/components/schemas/SyncProgress"
+        remote_hosts:
+          items:
+            $ref: "#/components/schemas/RemoteHostStatus"
+          type: array
         startup_pending:
           description: Startup ingestion has not completed successfully
           type: boolean
         stats:
           $ref: "#/components/schemas/SyncSyncStats"
+        sync_pending:
+          description: Local ingestion is catching up after an idle period
+          type: boolean
+        upgrade_pending:
+          description: Some session results may be out of date after a scoped parser upgrade
+          type: boolean
+        writes_paused:
+          description: Archive changes are paused during a maintenance pass
+          type: boolean
       required:
+        - remote_hosts
+        - collection_off
+        - sync_pending
         - archive_stale
+        - upgrade_pending
+        - writes_paused
         - startup_pending
         - last_sync
         - stats
@@ -7885,6 +9293,8 @@ components:
           type: boolean
         anomalies:
           $ref: "#/components/schemas/SyncAnomalyStats"
+        changes_only:
+          type: boolean
         cwd_updated:
           format: int64
           type: integer
@@ -7967,6 +9377,7 @@ components:
           type: string
         item_type:
           format: int32
+          maximum: 255
           minimum: 0
           type: integer
         path:
@@ -8092,6 +9503,8 @@ components:
           type: array
         cacheStats:
           $ref: "#/components/schemas/CacheStats"
+        catchingUp:
+          type: boolean
         comparison:
           $ref: "#/components/schemas/Comparison"
         daily:
@@ -8198,6 +9611,8 @@ components:
           type: number
         running:
           type: boolean
+        setup:
+          $ref: "#/components/schemas/VectorSetupStatus"
         started_at:
           type: string
         total:
@@ -8227,6 +9642,8 @@ components:
           format: int64
           type: integer
         model:
+          type: string
+        search_endpoint:
           type: string
         state:
           type: string
@@ -8288,6 +9705,42 @@ components:
         - remaining
         - remaining_known
       type: object
+    VectorSetupStatus:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+        busy:
+          type: boolean
+        downloaded_bytes:
+          format: int64
+          type: integer
+        enabled:
+          type: boolean
+        error:
+          type: string
+        installing:
+          type: boolean
+        missing_bytes:
+          format: int64
+          type: integer
+        provider:
+          type: string
+        server:
+          type: string
+        total_bytes:
+          format: int64
+          type: integer
+      required:
+        - enabled
+        - provider
+        - action
+        - missing_bytes
+        - installing
+        - busy
+        - downloaded_bytes
+        - total_bytes
+      type: object
     VersionInfo:
       additionalProperties: false
       properties:
@@ -8303,7 +9756,23 @@ components:
         data_version:
           format: int64
           type: integer
+        docbank_enabled:
+          type: boolean
+        friction_auto_file:
+          type: boolean
+        friction_available:
+          type: boolean
+        friction_build_allowed:
+          type: boolean
+        friction_can_enable:
+          type: boolean
+        friction_readable:
+          type: boolean
+        host_paths_detached:
+          type: boolean
         insight_generation_available:
+          type: boolean
+        kata_available:
           type: boolean
         read_only:
           type: boolean
@@ -8317,6 +9786,9 @@ components:
         - build_date
         - insight_generation_available
         - session_stats_available
+        - friction_available
+        - friction_build_allowed
+        - kata_available
         - api_version
         - data_version
       type: object
@@ -8332,6 +9804,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string
@@ -8372,6 +9846,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       required:
@@ -8404,6 +9880,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       required:
@@ -8412,7 +9890,7 @@ components:
         - project
       type: object
 info:
-  description: "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is pending; GET /api/v1/sync/status reports its state."
+  description: "HTTP API for browsing, searching, syncing, and managing local agent sessions. Responses carry X-Agentsview-Archive-Stale: true while a required archive rebuild is incomplete, or when a catch-up of changes held back by the background sync interval or an idle pause did not finish within the read's wait. A read within two minutes of another read starts no catch-up, because the watcher keeps syncing at sync_interval; it shares the remaining wait of a catch-up already running and is otherwise not marked. Responses carry X-Agentsview-Not-Collecting: true when local collection is off. GET /api/v1/sync/status reports its state."
   title: AgentsView API
   version: dev
 openapi: 3.1.0
@@ -8515,6 +9993,13 @@ paths:
     get:
       operationId: get-api-v1-activity-report
       parameters:
+        - description: Return all sessions without pagination
+          explode: false
+          in: query
+          name: all_sessions
+          schema:
+            description: Return all sessions without pagination
+            type: boolean
         - description: Range preset
           explode: false
           in: query
@@ -11926,6 +13411,94 @@ paths:
       summary: List branches
       tags:
         - Metadata
+  /api/v1/changes/stream:
+    get:
+      description: Streams content-free session and message changes. ready names the archive, its newest cursor, and this installation's machine identity; each session and message carries the identity of the machine it originated on. changes carries every change from `from` to `to`; each event's `from` equals the previous event's `to`, and reset is true when the stream restarted from the beginning of the archive. heartbeat keeps the connection open. error reports a failed read before the stream closes; reconnect with the last `to` received.
+      operationId: get-api-v1-changes-stream
+      parameters:
+        - description: Cursor from the last changes event's to field. Empty, foreign, or invalid cursors restart from the beginning of the archive.
+          explode: false
+          in: query
+          name: after
+          schema:
+            description: Cursor from the last changes event's to field. Empty, foreign, or invalid cursors restart from the beginning of the archive.
+            type: string
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Follow archive changes
+      tags:
+        - Changes
   /api/v1/codex-cloud/status:
     get:
       operationId: get-api-v1-codex-cloud-status
@@ -12001,6 +13574,91 @@ paths:
       summary: Read codex-cloud import status
       tags:
         - CodexCloud
+  /api/v1/commits/sessions:
+    post:
+      operationId: post-api-v1-commits-sessions
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitSessionsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbCommitSessionList"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Find sessions by commit
+      tags:
+        - Commits
   /api/v1/config/github:
     get:
       operationId: get-api-v1-config-github
@@ -12315,9 +13973,239 @@ paths:
       summary: Set terminal config
       tags:
         - Config
+  /api/v1/daemon/persist:
+    post:
+      operationId: post-api-v1-daemon-persist
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: boolean
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Keep the daemon running until stopped
+      tags:
+        - Daemon
+  /api/v1/daemon/raw-sync:
+    get:
+      operationId: get-api-v1-daemon-raw-sync
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawwatchUploadStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Read daemon raw-sync upload status
+      tags:
+        - Daemon
+  /api/v1/daemon/restart:
+    post:
+      operationId: post-api-v1-daemon-restart
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: boolean
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Restart the daemon with saved settings
+      tags:
+        - Daemon
   /api/v1/data/compact:
     post:
       operationId: post-api-v1-data-compact
+      parameters:
+        - description: Use text/event-stream to stream progress
+          in: header
+          name: Accept
+          schema:
+            description: Use text/event-stream to stream progress
+            type: string
       requestBody:
         content:
           application/json:
@@ -12330,6 +14218,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DbCompactResult"
+            text/event-stream:
+              schema:
+                type: string
           description: OK
         "400":
           content:
@@ -12398,6 +14289,176 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Compact local archive
+      tags:
+        - Data
+  /api/v1/data/migrate-images:
+    post:
+      operationId: post-api-v1-data-migrate-images
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataStripImagesApplyRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbStripImagesReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Move retained inline tool-result images to files
+      tags:
+        - Data
+  /api/v1/data/migrate-images/preview:
+    post:
+      operationId: post-api-v1-data-migrate-images-preview
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DataStripImagesRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbStripImagesReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Preview inline tool-result image migration
       tags:
         - Data
   /api/v1/data/project-reclassification/candidates:
@@ -13011,6 +15072,91 @@ paths:
       summary: Preview inline tool-result image removal
       tags:
         - Data
+  /api/v1/diagnostics:
+    post:
+      operationId: post-api-v1-diagnostics
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DiagnosticAppendInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbDiagnosticEvent"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Append a diagnostic
+      tags:
+        - Friction
   /api/v1/embeddings/build:
     post:
       operationId: post-api-v1-embeddings-build
@@ -13105,6 +15251,13 @@ paths:
           name: store
           schema:
             type: string
+        - description: Skip resolving the search endpoint
+          explode: false
+          in: query
+          name: omit_search_endpoint
+          schema:
+            description: Skip resolving the search endpoint
+            type: boolean
       responses:
         "200":
           content:
@@ -13371,6 +15524,91 @@ paths:
       summary: Retire an embedding generation
       tags:
         - Embeddings
+  /api/v1/embeddings/setup:
+    post:
+      operationId: post-api-v1-embeddings-setup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmbeddingsSetupInputBody"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmbeddingsBuildResponse"
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Set up search by meaning
+      tags:
+        - Embeddings
   /api/v1/embeddings/status:
     get:
       operationId: get-api-v1-embeddings-status
@@ -13456,9 +15694,9 @@ paths:
       summary: Embeddings build status
       tags:
         - Embeddings
-  /api/v1/events:
-    get:
-      operationId: get-api-v1-events
+  /api/v1/embeddings/switch-drain:
+    post:
+      operationId: post-api-v1-embeddings-switch-drain
       responses:
         "200":
           content:
@@ -13496,6 +15734,95 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Wait for embeddings builds before switching
+      tags:
+        - Embeddings
+  /api/v1/events:
+    get:
+      operationId: get-api-v1-events
+      parameters:
+        - description: Session IDs to watch; repeat for each session
+          explode: true
+          in: query
+          name: session
+          schema:
+            description: Session IDs to watch; repeat for each session
+            items:
+              type: string
+            type: array
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
         "500":
           content:
             application/json:
@@ -13602,6 +15929,873 @@ paths:
       summary: Initialize conversation export
       tags:
         - Export
+  /api/v1/friction/digests:
+    get:
+      operationId: get-api-v1-friction-digests
+      parameters:
+        - description: First digest date (YYYY-MM-DD)
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: First digest date (YYYY-MM-DD)
+            type: string
+        - description: Last digest date (YYYY-MM-DD)
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Last digest date (YYYY-MM-DD)
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionDigestsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction digests
+      tags:
+        - Friction
+  /api/v1/friction/digests/{date}:
+    get:
+      operationId: get-api-v1-friction-digests-date
+      parameters:
+        - description: Digest date (YYYY-MM-DD)
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Digest date (YYYY-MM-DD)
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionDigestResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Get friction digest
+      tags:
+        - Friction
+  /api/v1/friction/digests/{date}/md:
+    get:
+      operationId: get-api-v1-friction-digests-date-md
+      parameters:
+        - description: Digest date (YYYY-MM-DD)
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Digest date (YYYY-MM-DD)
+            type: string
+      responses:
+        "200":
+          content:
+            text/markdown:
+              schema:
+                contentMediaType: application/octet-stream
+                format: binary
+                type: string
+          description: OK
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+            Content-Disposition:
+              schema:
+                type: string
+            Content-Type:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Get friction digest as Markdown
+      tags:
+        - Friction
+  /api/v1/friction/findings:
+    get:
+      operationId: get-api-v1-friction-findings
+      parameters:
+        - description: Only findings from sessions in this digest (YYYY-MM-DD)
+          explode: false
+          in: query
+          name: date
+          schema:
+            description: Only findings from sessions in this digest (YYYY-MM-DD)
+            type: string
+        - description: correction, error, workaround, deferral, pattern, frustration or interruption
+          explode: false
+          in: query
+          name: kind
+          schema:
+            description: correction, error, workaround, deferral, pattern, frustration or interruption
+            type: string
+        - description: Session ID
+          explode: false
+          in: query
+          name: session_id
+          schema:
+            description: Session ID
+            type: string
+        - description: Pattern fingerprint (fl1:<sha256>)
+          explode: false
+          in: query
+          name: fingerprint
+          schema:
+            description: Pattern fingerprint (fl1:<sha256>)
+            type: string
+        - description: Page size, 1-1000 (default 100)
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Page size, 1-1000 (default 100)
+            format: int64
+            type: integer
+        - description: Cursor from next_cursor
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Cursor from next_cursor
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionFindingsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction findings
+      tags:
+        - Friction
+  /api/v1/friction/patterns:
+    get:
+      operationId: get-api-v1-friction-patterns
+      parameters:
+        - description: correction, error, workaround, deferral, pattern, frustration or interruption
+          explode: false
+          in: query
+          name: kind
+          schema:
+            description: correction, error, workaround, deferral, pattern, frustration or interruption
+            type: string
+        - description: Only patterns last seen on or after this date (YYYY-MM-DD)
+          explode: false
+          in: query
+          name: since
+          schema:
+            description: Only patterns last seen on or after this date (YYYY-MM-DD)
+            type: string
+        - description: Page size, 1-1000 (default 100)
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Page size, 1-1000 (default 100)
+            format: int64
+            type: integer
+        - description: Cursor from next_cursor
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Cursor from next_cursor
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionPatternsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction patterns
+      tags:
+        - Friction
+  /api/v1/friction/patterns/{fingerprint}/issue:
+    delete:
+      operationId: delete-api-v1-friction-patterns-fingerprint-issue
+      parameters:
+        - description: Pattern fingerprint (fl1:<sha256>)
+          in: path
+          name: fingerprint
+          required: true
+          schema:
+            description: Pattern fingerprint (fl1:<sha256>)
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Remove a friction pattern's Kata issue link
+      tags:
+        - Friction
+    post:
+      operationId: post-api-v1-friction-patterns-fingerprint-issue
+      parameters:
+        - description: Pattern fingerprint (fl1:<sha256>)
+          in: path
+          name: fingerprint
+          required: true
+          schema:
+            description: Pattern fingerprint (fl1:<sha256>)
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FrictionFileInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionFileResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: File a friction pattern to Kata
+      tags:
+        - Friction
+    put:
+      operationId: put-api-v1-friction-patterns-fingerprint-issue
+      parameters:
+        - description: Pattern fingerprint (fl1:<sha256>)
+          in: path
+          name: fingerprint
+          required: true
+          schema:
+            description: Pattern fingerprint (fl1:<sha256>)
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FrictionLinkInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionLinkResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Link a friction pattern to a Kata issue
+      tags:
+        - Friction
+  /api/v1/friction/run:
+    post:
+      operationId: post-api-v1-friction-run
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FrictionRunRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionRunResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Run friction review
+      tags:
+        - Friction
   /api/v1/import/chatgpt:
     post:
       operationId: post-api-v1-import-chatgpt
@@ -13714,6 +16908,327 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Import ChatGPT archive
+      tags:
+        - Import
+  /api/v1/import/chatgpt/projects:
+    get:
+      operationId: get-api-v1-import-chatgpt-projects
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatGPTProjectState"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List saved ChatGPT Projects
+      tags:
+        - Import
+    post:
+      operationId: post-api-v1-import-chatgpt-projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatGPTProjectSaveInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatGPTProjectConfig"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Save a ChatGPT Project
+      tags:
+        - Import
+  /api/v1/import/chatgpt/projects/selection:
+    put:
+      operationId: put-api-v1-import-chatgpt-projects-selection
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatGPTProjectSelectionInputBody"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Save the selected ChatGPT Projects
+      tags:
+        - Import
+  /api/v1/import/chatgpt/projects/{id}:
+    delete:
+      operationId: delete-api-v1-import-chatgpt-projects-id
+      parameters:
+        - description: Saved ChatGPT Project ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Saved ChatGPT Project ID
+            type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Remove a saved ChatGPT Project
       tags:
         - Import
   /api/v1/import/claude-ai:
@@ -13838,7 +17353,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClaudeAIChromeOutputBody"
+                $ref: "#/components/schemas/ChromeStatusOutputBody"
           description: OK
         "400":
           content:
@@ -13900,95 +17415,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: Get Claude.ai Chrome status
-      tags:
-        - Import
-  /api/v1/import/claude-ai/sync:
-    post:
-      operationId: post-api-v1-import-claude-ai-sync
-      parameters:
-        - explode: false
-          in: query
-          name: browser
-          schema:
-            enum:
-              - chrome
-            type: string
-      responses:
-        "200":
-          content:
-            text/event-stream:
-              schema:
-                description: "Server-sent events: fetch requests a browser response with id and path; progress reports import counts; done returns the final counts; error reports a failed sync with English error text and an optional code: claude_ai_auth_required, claude_ai_chrome_host_update_required."
-                type: string
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Before streaming, code claude_ai_chrome_host_required reports a disconnected Chrome host; claude_ai_sync_running reports that Chrome Sync is already running.
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Sync Claude.ai conversations
+      summary: Get Chrome Sync status
       tags:
         - Import
   /api/v1/import/claude-ai/sync/results/{id}:
@@ -14004,7 +17431,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ClaudeAISyncResultInputBody"
+              $ref: "#/components/schemas/BrowserSyncResultInputBody"
         required: true
       responses:
         "204":
@@ -14076,6 +17503,103 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Answer Claude.ai browser fetch
+      tags:
+        - Import
+  /api/v1/import/{platform}/sync:
+    post:
+      operationId: post-api-v1-import-platform-sync
+      parameters:
+        - description: Platform to sync, named by its agent type, such as claude-ai
+          in: path
+          name: platform
+          required: true
+          schema:
+            description: Platform to sync, named by its agent type, such as claude-ai
+            type: string
+        - description: Fetch through the Chrome extension. Required except for claude-ai, which a client can relay
+          explode: false
+          in: query
+          name: browser
+          schema:
+            description: Fetch through the Chrome extension. Required except for claude-ai, which a client can relay
+            enum:
+              - chrome
+            type: string
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                description: "Server-sent events: fetch asks a relay client (claude-ai without browser=chrome) for a browser response with id and path; progress reports import counts; done returns the final counts; error reports a failed sync with English error text and an optional code: browser_sync_auth_required, chrome_host_update_required."
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Before streaming, code chrome_host_required reports a disconnected Chrome host; chrome_sync_running reports that a Chrome Sync is already running; claude_ai_config_invalid reports an invalid [agents.claude-ai] table in config.toml when syncing claude-ai.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Sync browser conversations
       tags:
         - Import
   /api/v1/insights:
@@ -14750,6 +18274,79 @@ paths:
       summary: Publish insight
       tags:
         - Insights
+  /api/v1/kata/status:
+    get:
+      operationId: get-api-v1-kata-status
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KataStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Get Kata connection status
+      tags:
+        - Kata
   /api/v1/machines:
     get:
       operationId: get-api-v1-machines
@@ -15264,94 +18861,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Push to ClickHouse
-      tags:
-        - Push
-  /api/v1/push/duckdb:
-    post:
-      operationId: post-api-v1-push-duckdb
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DaemonPushRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                type: object
-            text/event-stream:
-              schema:
-                type: string
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Conflict
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Unprocessable Entity
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Not Implemented
-        "502":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Bad Gateway
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Service Unavailable
-        "504":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-          description: Gateway Timeout
-      summary: Push to DuckDB
       tags:
         - Push
   /api/v1/push/pg:
@@ -16118,7 +19627,6 @@ paths:
               contentMediaType: application/octet-stream
               format: binary
               type: string
-        required: true
       responses:
         "200":
           content:
@@ -16273,6 +19781,14 @@ paths:
             type: string
         - in: query
           name: cursor
+          schema:
+            type: string
+        - in: query
+          name: updated_since
+          schema:
+            type: string
+        - in: query
+          name: created_since
           schema:
             type: string
         - in: query
@@ -17254,6 +20770,101 @@ paths:
       summary: Read remote source manifest
       tags:
         - RemoteSync
+  /api/v1/remote-sync/origin-metadata:
+    post:
+      operationId: post-api-v1-remote-sync-origin-metadata
+      parameters:
+        - in: header
+          name: X-AgentsView-Remote-Sync-Version
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemotesyncOriginMetadataRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemotesyncOriginMetadataResponse"
+          description: OK
+          headers:
+            X-AgentsView-Remote-Sync-Version:
+              schema:
+                type: string
+        "400":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "401":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "403":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "404":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "405":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "413":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "426":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "500":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "501":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "502":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+        "503":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Request failed
+      summary: Read originating-machine project metadata
+      tags:
+        - RemoteSync
   /api/v1/remote-sync/targets:
     get:
       operationId: get-api-v1-remote-sync-targets
@@ -17346,7 +20957,7 @@ paths:
         - RemoteSync
   /api/v1/resync:
     post:
-      description: Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running. Other errors omit code.
+      description: Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running, or archive_busy when another connection holds a read transaction on the archive. Other errors omit code.
       operationId: post-api-v1-resync
       responses:
         "200":
@@ -17562,14 +21173,22 @@ paths:
     get:
       operationId: get-api-v1-search-content
       parameters:
-        - description: Pattern to search for
+        - description: Pattern to search for; mutually exclusive with concepts
           explode: false
           in: query
           name: pattern
-          required: true
           schema:
-            description: Pattern to search for
+            description: Pattern to search for; mutually exclusive with concepts
             type: string
+        - description: Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern
+          explode: true
+          in: query
+          name: concepts
+          schema:
+            description: Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern
+            items:
+              type: string
+            type: array
         - description: Search mode
           explode: false
           in: query
@@ -17584,12 +21203,19 @@ paths:
               - semantic
               - hybrid
             type: string
-        - description: "Semantic/hybrid/terms result scope: top, all, or subordinate (default all)"
+        - description: Return hybrid keyword matches when semantic search is unavailable
+          explode: false
+          in: query
+          name: allow_keyword_fallback
+          schema:
+            description: Return hybrid keyword matches when semantic search is unavailable
+            type: boolean
+        - description: "Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"
           explode: false
           in: query
           name: scope
           schema:
-            description: "Semantic/hybrid/terms result scope: top, all, or subordinate (default all)"
+            description: "Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)"
             enum:
               - top
               - all
@@ -17615,6 +21241,20 @@ paths:
           schema:
             description: Exclude system messages
             type: boolean
+        - description: Search only tool results recorded as failed
+          explode: false
+          in: query
+          name: failed_only
+          schema:
+            description: Search only tool results recorded as failed
+            type: boolean
+        - description: Search only tool inputs and results of calls with this exact tool name
+          explode: false
+          in: query
+          name: tool
+          schema:
+            description: Search only tool inputs and results of calls with this exact tool name
+            type: string
         - description: Return unredacted secret matches for localhost callers
           explode: false
           in: query
@@ -17781,6 +21421,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/ServiceContentSearchResult"
           description: OK
+          headers:
+            X-AgentsView-Content-Scan-Deadline:
+              schema:
+                type: string
         "400":
           content:
             application/json:
@@ -18285,6 +21929,13 @@ paths:
           schema:
             description: IANA timezone name
             type: string
+        - description: Compute only outcome_stats; other sections are zero-valued
+          explode: false
+          in: query
+          name: outcomes_only
+          schema:
+            description: Compute only outcome_stats; other sections are zero-valued
+            type: boolean
         - description: Include git-derived outcome stats
           explode: false
           in: query
@@ -18379,6 +22030,20 @@ paths:
     get:
       operationId: get-api-v1-sessions
       parameters:
+        - description: Match child sessions individually when include_children is true
+          explode: false
+          in: query
+          name: flat
+          schema:
+            description: Match child sessions individually when include_children is true
+            type: boolean
+        - description: Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only.
+          explode: false
+          in: query
+          name: exclusion_counts
+          schema:
+            description: Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only.
+            type: boolean
         - description: Filter by project
           explode: false
           in: query
@@ -18577,12 +22242,12 @@ paths:
             items:
               type: string
             type: array
-        - description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123"
+        - description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"
           explode: false
           in: query
           name: pr
           schema:
-            description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123"
+            description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"
             type: string
         - description: "Sort order: a comma-separated list of keys, each optionally suffixed :asc or :desc (e.g. messages:desc,started:asc). A key with no suffix uses the descending param, then its natural direction. Valid keys: recent, started, messages, user-messages, output-tokens, peak-context, failures, retries, edit-churn, compactions, context-pressure, health, secrets, id."
           explode: false
@@ -18599,6 +22264,13 @@ paths:
           schema:
             description: Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
             type: boolean
+        - description: Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
+          explode: false
+          in: query
+          name: model
+          schema:
+            description: Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
+            type: string
         - description: Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply.
           explode: false
           in: query
@@ -18761,6 +22433,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Batch delete sessions
+      tags:
+        - Sessions
+  /api/v1/sessions/ingest:
+    post:
+      operationId: post-api-v1-sessions-ingest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArtifactSessionPushEnvelope"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionPushResponse"
+          description: Created or identical retry
+        "400":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "401":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "403":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "404":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "405":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "409":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "413":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "415":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "500":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "501":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+        "503":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Push rejected
+      summary: Ingest one explicitly pushed normalized session
       tags:
         - Sessions
   /api/v1/sessions/sidebar-index:
@@ -18965,12 +22722,12 @@ paths:
             items:
               type: string
             type: array
-        - description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123"
+        - description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"
           explode: false
           in: query
           name: pr
           schema:
-            description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123"
+            description: "Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"
             type: string
         - description: "Sort order: a comma-separated list of keys, each optionally suffixed :asc or :desc (e.g. messages:desc,started:asc). A key with no suffix uses the descending param, then its natural direction. Valid keys: recent, started, messages, user-messages, output-tokens, peak-context, failures, retries, edit-churn, compactions, context-pressure, health, secrets, id."
           explode: false
@@ -19065,6 +22822,7 @@ paths:
         - Sessions
   /api/v1/sessions/sync:
     post:
+      description: A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. Other conflicts do not carry this code.
       operationId: post-api-v1-sessions-sync
       requestBody:
         content:
@@ -19612,6 +23370,93 @@ paths:
       summary: List child sessions
       tags:
         - Sessions
+  /api/v1/sessions/{id}/commits:
+    get:
+      operationId: get-api-v1-sessions-id-commits
+      parameters:
+        - description: Session ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Session ID
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbSessionCommitList"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List session commits
+      tags:
+        - Sessions
   /api/v1/sessions/{id}/directory:
     get:
       operationId: get-api-v1-sessions-id-directory
@@ -19710,6 +23555,13 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Export unredacted secret values; localhost callers only
+          explode: false
+          in: query
+          name: reveal
+          schema:
+            description: Export unredacted secret values; localhost callers only
+            type: boolean
       responses:
         "200":
           content:
@@ -19799,6 +23651,93 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Export session as HTML
+      tags:
+        - Sessions
+  /api/v1/sessions/{id}/file-references:
+    get:
+      operationId: get-api-v1-sessions-id-file-references
+      parameters:
+        - description: Session ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Session ID
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceFileReferencesResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Find session images in Docbank
       tags:
         - Sessions
   /api/v1/sessions/{id}/labels:
@@ -19915,6 +23854,13 @@ paths:
               - "1"
               - all
             type: string
+        - description: Export unredacted secret values; localhost callers only
+          explode: false
+          in: query
+          name: reveal
+          schema:
+            description: Export unredacted secret values; localhost callers only
+            type: boolean
       responses:
         "200":
           content:
@@ -20010,6 +23956,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-messages
       parameters:
+        - description: Only compact boundary messages
+          explode: false
+          in: query
+          name: compact_boundary
+          schema:
+            description: Only compact boundary messages
+            type: boolean
         - description: Session ID
           in: path
           name: id
@@ -20464,6 +24417,12 @@ paths:
           schema:
             description: Session ID
             type: string
+        - description: Start time of the launcher hook in RFC3339 format
+          in: header
+          name: X-Launcher-Started-At
+          schema:
+            description: Start time of the launcher hook in RFC3339 format
+            type: string
       requestBody:
         content:
           application/json:
@@ -20819,6 +24778,13 @@ paths:
           name: secret
           schema:
             description: Create a secret gist instead of a public one
+            type: boolean
+        - description: Publish unredacted secret values; localhost callers only
+          explode: false
+          in: query
+          name: reveal
+          schema:
+            description: Publish unredacted secret values; localhost callers only
             type: boolean
       responses:
         "200":
@@ -23067,7 +27033,7 @@ paths:
         - Metadata
   /api/v1/sync:
     post:
-      description: Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running. Other errors omit code.
+      description: Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running, or archive_busy when another connection holds a read transaction on the archive. Other errors omit code.
       operationId: post-api-v1-sync
       parameters:
         - description: Wait for an active sync or maintenance pass before starting this sync
@@ -23085,6 +27051,14 @@ paths:
           schema:
             default: false
             description: Complete deferred startup ingestion without repeating a completed startup sync
+            type: boolean
+        - description: Sync only the changes the daemon's file watchers collected. The daemon runs a full discovery pass instead when its watchers cannot cover the archive, such as before its startup sync.
+          explode: false
+          in: query
+          name: changes_only
+          schema:
+            default: false
+            description: Sync only the changes the daemon's file watchers collected. The daemon runs a full discovery pass instead when its watchers cannot cover the archive, such as before its startup sync.
             type: boolean
       responses:
         "200":
@@ -24522,6 +28496,13 @@ paths:
           schema:
             default: true
             description: Include distinct session counts
+            type: boolean
+        - description: Allow installed totals while usage catches up
+          explode: false
+          in: query
+          name: partial
+          schema:
+            description: Allow installed totals while usage catches up
             type: boolean
       responses:
         "200":

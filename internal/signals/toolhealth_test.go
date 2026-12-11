@@ -1,6 +1,7 @@
 package signals
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -302,6 +303,28 @@ func TestRetryCount(t *testing.T) {
 			},
 			5, // 2 + 3
 		},
+		{
+			// archive_content = "transcripts" drops tool inputs, so stored
+			// rows cannot show that calls with the same name repeated input.
+			"missing inputs are not retries",
+			[]ToolCallRow{
+				{ToolName: "Bash"},
+				{ToolName: "Bash"},
+				{ToolName: "Bash"},
+				{ToolName: "Bash"},
+			},
+			0,
+		},
+		{
+			"missing input breaks streak",
+			[]ToolCallRow{
+				{ToolName: "Bash", InputJSON: `{"cmd":"ls"}`},
+				{ToolName: "Bash", InputJSON: `{"cmd":"ls"}`},
+				{ToolName: "Bash"},
+				{ToolName: "Bash", InputJSON: `{"cmd":"ls"}`},
+			},
+			0,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -589,4 +612,66 @@ func TestProviderFailureStatuses_FullAndIncremental(t *testing.T) {
 	assert.Equal(t, 2, got.FailureCount)
 	assert.Equal(t, 2, got.ConsecutiveFailureMax)
 	assert.Equal(t, 2, got.FinalFailureStreak)
+}
+
+func TestIsUnknownResultContent_ImageOnlyAndFastReject(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"plain text", "build succeeded in 1.2s", false},
+		{"plain text with embedded image marker", "header\n[image]\nfooter", false},
+		{"image markers only", "  [image]\n[image]  ", true},
+		{"binary placeholder", "[binary content]", true},
+		{"single image object", `{"type":"image","source":{"type":"base64"}}`, true},
+		{"single agentsview_image object", `{"type":"agentsview_image","text":"![Image: png](asset://abc.png)"}`, true},
+		{"image array with blank text", `[{"type":"input_image"},{"type":"text","text":"   "}]`, true},
+		{"image array with readable text", `[{"type":"input_image"},{"type":"text","text":"caption"}]`, false},
+		{"empty array", `[]`, false},
+		{"non-image object", `{"status":"ok"}`, false},
+		{"trailing tokens after image object", `{"type":"image"} trailing`, false},
+		{"trailing tokens after image array", `[{"type":"image"}] trailing`, false},
+		{"unclosed bracket text", `[INFO] server listening on :8080`, false},
+		{"offloaded image markdown", `![Image: image/png, 10 bytes](asset://deadbeef.png)`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsUnknownResultContent(tc.content))
+		})
+	}
+
+	largePlain := strings.Repeat("build output line /src/pkg/file.go:42\n", 100)
+	assert.False(t, IsUnknownResultContent(largePlain))
+
+	largeWithMarker := "prefix " + strings.Repeat("log line [image] detail\n", 100)
+	assert.False(t, IsUnknownResultContent(largeWithMarker))
+}
+
+func BenchmarkIsUnknownResultContentFastReject(b *testing.B) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "plain",
+			content: strings.Repeat("build output line /src/pkg/file.go:42\n", 26000),
+		},
+		{
+			name:    "with_marker",
+			content: "prefix " + strings.Repeat("log line [image] detail\n", 10000),
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var anyUnknown bool
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				anyUnknown = anyUnknown || IsUnknownResultContent(tc.content)
+			}
+			b.StopTimer()
+			require.False(b, anyUnknown)
+		})
+	}
 }

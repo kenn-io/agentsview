@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -69,7 +70,7 @@ func inPlaceholders(keys []string) (string, []any) {
 // *db.DB): the stream of embedding-unit documents — individual user
 // messages and runs of contiguous assistant messages.
 type UnitSource interface {
-	ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool,
+	ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int,
 		fn func(db.EmbeddableUnit) error) (string, error)
 }
 
@@ -80,7 +81,7 @@ type sessionJournalSource interface {
 	GetDatabaseID(context.Context) (string, error)
 	SessionDeletionPublicationRevision(context.Context) (int64, error)
 	LoadSessionDeletionChanges(context.Context, int64, int64) ([]string, error)
-	ScanEmbeddableUnitsForSession(context.Context, string, bool, func(db.EmbeddableUnit) error) error
+	ScanEmbeddableUnitsForSession(context.Context, string, bool, []string, int, func(db.EmbeddableUnit) error) error
 }
 
 const (
@@ -124,9 +125,9 @@ type RefreshStats struct {
 // source_uuid "dup#2" at its first occurrence would otherwise collide with
 // source_uuid "dup" at its second occurrence.
 func DocKey(kind, sessionID, sourceUUID string, ordinal, occurrence int) string {
-	uuidPrefix, ordinalPrefix := "u:", "o:"
+	uuidPrefix, ordinalPrefix := userUUIDKeyPrefix, userOrdinalKeyPrefix
 	if kind == "run" {
-		uuidPrefix, ordinalPrefix = "r:", "ro:"
+		uuidPrefix, ordinalPrefix = runUUIDKeyPrefix, runOrdinalKeyPrefix
 	}
 	session := escapeDocKeyComponent(sessionID)
 	if sourceUUID != "" {
@@ -137,6 +138,27 @@ func DocKey(kind, sessionID, sourceUUID string, ordinal, occurrence int) string 
 		return uuidPrefix + session + ":" + uuid
 	}
 	return ordinalPrefix + session + ":" + strconv.Itoa(ordinal)
+}
+
+// The kind prefixes DocKey starts every key with.
+const (
+	userUUIDKeyPrefix    = "u:"
+	userOrdinalKeyPrefix = "o:"
+	runUUIDKeyPrefix     = "r:"
+	runOrdinalKeyPrefix  = "ro:"
+)
+
+// DocKeySessionPrefixes returns the prefixes of every key DocKey builds for
+// sessionID, one per kind prefix. A key starts with one of them exactly when
+// DocKey built it for sessionID: the escaped session holds no ':', so the
+// ':' after it ends the session component. Stores sorted by doc key use
+// them to read only one session's key ranges.
+func DocKeySessionPrefixes(sessionID string) [4]string {
+	session := escapeDocKeyComponent(sessionID) + ":"
+	return [4]string{
+		userUUIDKeyPrefix + session, userOrdinalKeyPrefix + session,
+		runUUIDKeyPrefix + session, runOrdinalKeyPrefix + session,
+	}
 }
 
 // escapeDocKeyComponent percent-encodes the characters DocKey uses as
@@ -172,8 +194,10 @@ func contentHash(content string) string {
 // archive (since="") and additionally deletes mirror rows (and their
 // vectors, via store.DeleteVectors) whose identity was not seen in the
 // scan; full=false scans only sessions newer than the stored watermark
-// (metadata-table key "refresh_watermark") and only upserts, leaving that
-// reconciliation to a subsequent full refresh. includeAutomated
+// (metadata-table key "refresh_watermark"), each one whole. For sessions
+// that emit a non-deleted unit, it deletes mirror rows the scan did not see,
+// so run pieces whose boundaries moved drop out; other sessions wait for a
+// subsequent full refresh or journal reconciliation. includeAutomated
 // is passed through to src.ScanEmbeddableUnits: false excludes automated
 // sessions from the scan entirely, so their mirror rows are absent (and, in
 // full mode, reconciled away) rather than merely unembedded. Either mode
@@ -186,17 +210,24 @@ func contentHash(content string) string {
 // rows and vectors immediately.
 //
 // When src also exposes the archive's session deletion journal
-// (sessionJournalSource), an incremental refresh reconciles every session
-// journaled since the stored revision: it rescans each one whole, whatever
-// its ended_at, and deletes that session's mirror rows the scan did not
-// observe, so permanently deleted sessions drop out and reinserted ones are
-// republished. It runs as a full refresh instead when the stored revision is
+// (sessionJournalSource), an incremental refresh also reconciles every
+// session journaled since the stored revision: it rescans each one whole,
+// whatever its ended_at, and deletes that session's mirror rows the scan did
+// not observe, so permanently deleted sessions drop out and reinserted ones
+// are republished. It runs as a full refresh instead when the stored revision is
 // missing, belongs to another archive, or is ahead of the journal. After a
 // successful refresh it stores the journal revision and archive id captured
 // before the scan. The watermark advances to the opaque value returned by
 // the source after a successful scan.
+// Refresh includes both user and assistant roles; Build applies role scope.
 func (ix *Index) Refresh(
-	ctx context.Context, src UnitSource, full, includeAutomated bool,
+	ctx context.Context, src UnitSource, full, includeAutomated bool, agents []string,
+) (RefreshStats, error) {
+	return ix.refresh(ctx, src, full, includeAutomated, agents, nil, nil)
+}
+
+func (ix *Index) refresh(
+	ctx context.Context, src UnitSource, full, includeAutomated bool, agents, roles []string, seed *reuseGeneration,
 ) (RefreshStats, error) {
 	if err := ix.requireWritable(); err != nil {
 		return RefreshStats{}, err
@@ -268,15 +299,9 @@ func (ix *Index) Refresh(
 		return RefreshStats{}, err
 	}
 	visitUnit := func(u db.EmbeddableUnit) error {
-		occurrence := 1
-		if u.SourceUUID != "" {
-			occKey := u.SessionID + "\x00" + u.SourceUUID
-			occurrences[occKey]++
-			occurrence = occurrences[occKey]
-		}
-		key := DocKey(u.Kind, u.SessionID, u.SourceUUID, u.Ordinal, occurrence)
+		key := unitDocKey(u, occurrences)
 		if u.Deleted {
-			deleted, err := ix.deleteMirrorDocument(ctx, key)
+			deleted, err := ix.deleteMirrorDocument(ctx, key, nil)
 			if err != nil {
 				return fmt.Errorf("deleting tombstoned mirror row %s: %w", key, err)
 			}
@@ -285,7 +310,11 @@ func (ix *Index) Refresh(
 			}
 			return nil
 		}
-		unchanged, evictedKeys, err := ix.upsertMirrorRow(ctx, key, u, &sentinel)
+		visited[u.SessionID] = struct{}{}
+		if !UnitKindIncluded(roles, u.Kind) {
+			return nil
+		}
+		unchanged, evictedKeys, err := ix.upsertMirrorRow(ctx, key, u, &sentinel, seed)
 		if err != nil {
 			return fmt.Errorf("upserting mirror row %s: %w", key, err)
 		}
@@ -298,10 +327,10 @@ func (ix *Index) Refresh(
 			stats.Upserted++
 		}
 		seen[key] = struct{}{}
-		visited[u.SessionID] = struct{}{}
 		return nil
 	}
-	nextWatermark, err := src.ScanEmbeddableUnits(ctx, since, includeAutomated, visitUnit)
+	runCap := RunMaxRunes(ix.split.MaxRunes)
+	nextWatermark, err := src.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, runCap, visitUnit)
 	if err != nil {
 		return RefreshStats{}, fmt.Errorf("scanning embeddable units: %w", err)
 	}
@@ -313,7 +342,7 @@ func (ix *Index) Refresh(
 		if _, ok := visited[id]; ok {
 			continue
 		}
-		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, visitUnit); err != nil {
+		if err := journal.ScanEmbeddableUnitsForSession(ctx, id, includeAutomated, agents, runCap, visitUnit); err != nil {
 			return RefreshStats{}, fmt.Errorf("rescanning journaled session %s: %w", id, err)
 		}
 	}
@@ -328,28 +357,33 @@ func (ix *Index) Refresh(
 	// already-absent key on its own (see its doc comment), so this ordering
 	// and that guard together make Refresh's accounting robust regardless
 	// of which pass would otherwise see the row first.
-	finalized, err := ix.finalizeEvictions(ctx, evicted)
+	finalized, err := ix.finalizeEvictions(ctx, evicted, seed)
 	if err != nil {
 		return RefreshStats{}, err
 	}
 	stats.Deleted += finalized
 
-	// Journaled sessions were scanned whole above, so their mirror rows the
-	// scan did not see belong to a deleted session or a vanished identity.
+	// Every visited session was scanned whole, so its unseen keys are
+	// obsolete: a deleted session, a vanished identity, or a run piece whose
+	// boundaries moved when an earlier message changed length. Journaled
+	// sessions that emitted no units still need their old rows removed.
 	for _, id := range changed {
-		deleted, err := ix.reconcileDeletions(ctx, seen, id)
-		if err != nil {
-			return RefreshStats{}, err
-		}
-		stats.Deleted += deleted
+		visited[id] = struct{}{}
 	}
-
 	if full {
 		deleted, err := ix.reconcileDeletions(ctx, seen, "")
 		if err != nil {
 			return RefreshStats{}, err
 		}
 		stats.Deleted += deleted
+	} else {
+		for id := range visited {
+			deleted, err := ix.reconcileDeletions(ctx, seen, id)
+			if err != nil {
+				return RefreshStats{}, err
+			}
+			stats.Deleted += deleted
+		}
 	}
 
 	// The watermark is settled before the journal cursor, so a failed write
@@ -378,7 +412,28 @@ func (ix *Index) Refresh(
 	return stats, nil
 }
 
-func (ix *Index) deleteMirrorDocument(ctx context.Context, key string) (bool, error) {
+func (ix *Index) deleteMirrorDocument(ctx context.Context, key string, seed *reuseGeneration) (bool, error) {
+	if ix.spec.Name == "messages" {
+		query := `DELETE FROM ` + ix.spec.reuseTable() + ` WHERE doc_key = ?`
+		args := []any{key}
+		if seed != nil {
+			var content, hash string
+			if err := ix.db.QueryRowContext(ctx, `SELECT content, content_hash FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key).Scan(&content, &hash); err != nil {
+				return false, err
+			}
+			if err := ix.seedReuse(ctx, *seed, key, content, hash); err != nil {
+				return false, err
+			}
+			query += ` AND ordinal != ?`
+			args = append(args, seed.ordinal)
+		}
+		if _, err := ix.db.ExecContext(ctx, query, args...); err != nil {
+			return false, fmt.Errorf("deleting reusable chunks for %s: %w", key, err)
+		}
+		if _, err := ix.db.ExecContext(ctx, `DELETE FROM `+ix.spec.chunkTextTable()+` WHERE doc_key = ?`, key); err != nil {
+			return false, err
+		}
+	}
 	if err := ix.store.DeleteVectors(ctx, key); err != nil {
 		return false, fmt.Errorf("deleting vectors for %s: %w", key, err)
 	}
@@ -406,7 +461,7 @@ func (ix *Index) deleteMirrorDocument(ctx context.Context, key string) (bool, er
 // is a per-Refresh-call counter evictSlotOccupant uses to park a displaced
 // row at a unique negative ordinal; see evictSlotOccupant.
 func (ix *Index) upsertMirrorRow(
-	ctx context.Context, key string, u db.EmbeddableUnit, sentinel *int,
+	ctx context.Context, key string, u db.EmbeddableUnit, sentinel *int, seed *reuseGeneration,
 ) (unchanged bool, evicted []string, err error) {
 	evicted, err = ix.evictSlotOccupant(ctx, key, u.SessionID, u.Ordinal, sentinel)
 	if err != nil {
@@ -414,15 +469,21 @@ func (ix *Index) upsertMirrorRow(
 	}
 
 	var existingHash sql.NullString
+	var oldContent sql.NullString
+	hash := contentHash(u.Content)
 	err = ix.db.QueryRowContext(ctx,
-		`SELECT content_hash FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-	).Scan(&existingHash)
+		`SELECT content_hash, CASE WHEN ? AND content_hash != ? THEN content END FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, seed != nil, hash, key,
+	).Scan(&existingHash, &oldContent)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, evicted, fmt.Errorf("reading existing content hash: %w", err)
 	}
 
-	hash := contentHash(u.Content)
 	unchanged = existingHash.Valid && existingHash.String == hash
+	if seed != nil && existingHash.Valid && !unchanged {
+		if err := ix.seedReuse(ctx, *seed, key, oldContent.String, existingHash.String); err != nil {
+			return false, evicted, err
+		}
+	}
 
 	offsets, err := marshalOffsets(u.Offsets)
 	if err != nil {
@@ -562,7 +623,7 @@ func (ix *Index) evictSlotOccupant(
 // call order — an evicted key that never reappears in the scan is also
 // absent from seen, so without this guard reconcileDeletions would delete
 // the row once and finalizeEvictions would count deleting it again.
-func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struct{}) (int, error) {
+func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struct{}, seed *reuseGeneration) (int, error) {
 	if len(evicted) == 0 {
 		return 0, nil
 	}
@@ -584,16 +645,8 @@ func (ix *Index) finalizeEvictions(ctx context.Context, evicted map[string]struc
 		if ordinal >= 0 {
 			continue // reinserted under its own doc_key later in the same scan
 		}
-		if err := ix.store.DeleteVectors(ctx, key); err != nil {
-			return deleted, fmt.Errorf("deleting evicted vectors for %s: %w", key, err)
-		}
-		if err := ix.deleteRepairTargets(ctx, key); err != nil {
+		if _, err := ix.deleteMirrorDocument(ctx, key, seed); err != nil {
 			return deleted, err
-		}
-		if _, err := ix.db.ExecContext(ctx,
-			`DELETE FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-		); err != nil {
-			return deleted, fmt.Errorf("deleting evicted mirror row %s: %w", key, err)
 		}
 		deleted++
 	}
@@ -669,16 +722,8 @@ func (ix *Index) reconcileDeletions(
 	rows.Close()
 
 	for _, key := range vanished {
-		if err := ix.store.DeleteVectors(ctx, key); err != nil {
-			return 0, fmt.Errorf("deleting vectors for %s: %w", key, err)
-		}
-		if err := ix.deleteRepairTargets(ctx, key); err != nil {
+		if _, err := ix.deleteMirrorDocument(ctx, key, nil); err != nil {
 			return 0, err
-		}
-		if _, err := ix.db.ExecContext(ctx,
-			`DELETE FROM `+ix.spec.DocsTable+` WHERE doc_key = ?`, key,
-		); err != nil {
-			return 0, fmt.Errorf("deleting mirror row %s: %w", key, err)
 		}
 	}
 	return len(vanished), nil
@@ -738,5 +783,43 @@ func (ix *Index) Clear(ctx context.Context) error {
 	if _, err := ix.reconcileDeletions(ctx, nil, ""); err != nil {
 		return err
 	}
+	if ix.spec.Name == "messages" {
+		if _, err := ix.db.ExecContext(ctx, `DELETE FROM `+ix.spec.reuseTable()); err != nil {
+			return fmt.Errorf("clearing reusable chunks: %w", err)
+		}
+	}
 	return ix.metaDelete(ctx, refreshWatermarkKey)
+}
+
+const scopeAgentsKey = "scope_agents"
+
+func normalizedAgents(agents []string) []string {
+	return slices.Compact(db.SortedCopy(agents))
+}
+
+func normalizedRoles(roles []string) []string {
+	roles = slices.Compact(db.SortedCopy(roles))
+	if slices.Contains(roles, "user") && slices.Contains(roles, "assistant") {
+		return nil
+	}
+	return roles
+}
+
+// scopeValue is the stored scope_agents value. Restricted roles append a
+// ";roles=" suffix, so with roles unset the value matches older writers and an
+// older writer that sees the suffix reconciles back to both roles.
+func scopeValue(agents, roles []string) string {
+	value := strings.Join(agents, ",")
+	if len(roles) > 0 {
+		value += ";roles=" + strings.Join(roles, ",")
+	}
+	return value
+}
+
+// UnitKindIncluded reports whether the selected roles include an embedding unit.
+func UnitKindIncluded(roles []string, kind string) bool {
+	if len(roles) == 0 {
+		return true
+	}
+	return kind == "user" && slices.Contains(roles, "user") || kind == "run" && slices.Contains(roles, "assistant")
 }

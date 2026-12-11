@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -53,7 +52,7 @@ func PrepareLocalSource(
 			if err != nil || !filepath.IsLocal(rel) {
 				return LocalSource{}, errors.New("continuation source is outside materialization")
 			}
-			original := clientRoot + separator + strings.ReplaceAll(filepath.ToSlash(rel), "/", separator)
+			original := joinClientSourcePath(clientRoot, separator, filepath.ToSlash(rel))
 			paths.bindSource(member, original)
 			sourcePaths = append(sourcePaths, original)
 		}

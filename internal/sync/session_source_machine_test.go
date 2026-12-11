@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncAllAttributesFilesystemSessionsPerRoot(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	archiveRoot := t.TempDir()
 	writeSessionSourceClaudeFile(t, localRoot, "local-session.jsonl")
@@ -51,6 +52,7 @@ func TestSyncAllAttributesFilesystemSessionsPerRoot(t *testing.T) {
 }
 
 func TestSyncPathsAttributesFilesystemSessionFromChangedRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "watched-session.jsonl")
 	database := openTestDB(t)
@@ -73,6 +75,7 @@ func TestSyncPathsAttributesFilesystemSessionFromChangedRoot(t *testing.T) {
 }
 
 func TestMachineForPathUsesNormalizedRootSpecificity(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	nested := filepath.Join(parent, "nested")
 	var legacyParent strings.Builder
@@ -101,6 +104,7 @@ func TestMachineForPathUsesNormalizedRootSpecificity(t *testing.T) {
 }
 
 func TestMachineForPathMatchesAbsolutePathToRelativeRoot(t *testing.T) {
+	t.Parallel()
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	relativeRoot := filepath.Join("testdata", "relative-session-source")
@@ -121,6 +125,7 @@ func TestMachineForPathMatchesAbsolutePathToRelativeRoot(t *testing.T) {
 func TestReconcileWatchRootsTombstonesMissingLabeledFilesystemSession(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "missing-session.jsonl")
 	database := openTestDB(t)
@@ -150,6 +155,7 @@ func TestReconcileWatchRootsTombstonesMissingLabeledFilesystemSession(
 }
 
 func TestSyncAllSincePreservesIngestedFilesystemMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSessionSourceClaudeFile(t, root, "ingested-machine.jsonl")
 	database := openTestDB(t)
@@ -195,6 +201,7 @@ func TestSyncAllSincePreservesIngestedFilesystemMachine(t *testing.T) {
 }
 
 func TestSyncAllSincePreservesTrashedSessionMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSessionSourceClaudeFile(t, root, "trashed-machine.jsonl")
 	database := openTestDB(t)
@@ -231,6 +238,7 @@ func TestSyncAllSincePreservesTrashedSessionMachine(t *testing.T) {
 }
 
 func TestResyncAllPreservesSourceMachineIdentityAttribution(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSessionSourceClaudeFile(t, root, "resynced-identity.jsonl")
 	database := openTestDB(t)
@@ -267,6 +275,7 @@ func TestResyncAllPreservesSourceMachineIdentityAttribution(t *testing.T) {
 }
 
 func TestResyncAllPreservesTrashedSessionMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeSessionSourceClaudeFile(t, root, "resynced-trash.jsonl")
 	database := openTestDB(t)
@@ -298,6 +307,7 @@ func TestResyncAllPreservesTrashedSessionMachine(t *testing.T) {
 }
 
 func TestIncrementalAppendPreservesIngestedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "incremental-machine.jsonl")
 	database := openTestDB(t)
@@ -339,6 +349,7 @@ func TestIncrementalAppendPreservesIngestedSourceMachine(t *testing.T) {
 }
 
 func TestFullReparsePreservesIngestedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "reparsed-machine.jsonl")
 	database := openTestDB(t)
@@ -372,6 +383,7 @@ func TestFullReparsePreservesIngestedSourceMachine(t *testing.T) {
 }
 
 func TestIncompleteIncrementalAppendPreservesIngestedSourceMachine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "partial-machine.jsonl")
 	database := openTestDB(t)
@@ -432,6 +444,7 @@ func TestIncompleteIncrementalAppendPreservesIngestedSourceMachine(t *testing.T)
 }
 
 func TestCopiedFilesystemSessionKeepsNativeIDDeduplication(t *testing.T) {
+	t.Parallel()
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	firstPath := writeSessionSourceClaudeFile(t, firstRoot, "copied-session.jsonl")
@@ -483,6 +496,7 @@ func writeSessionSourceClaudeFile(t *testing.T, root, name string) string {
 // old label keeps it; reconciliation must therefore query stored attribution
 // rather than the currently configured label, or the delete is never noticed.
 func TestReconcileTombstonesAfterSourceLabelChange(t *testing.T) {
+	t.Parallel()
 	archiveRoot := t.TempDir()
 	archivePath := writeSessionSourceClaudeFile(t, archiveRoot, "archive-session.jsonl")
 	database := openTestDB(t)
@@ -546,6 +560,7 @@ func TestReconcileTombstonesAfterSourceLabelChange(t *testing.T) {
 }
 
 func TestReconcileTombstonesLegacyEmptyMachineSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := writeSessionSourceClaudeFile(t, root, "legacy-empty-machine.jsonl")
 	database := openTestDB(t)
@@ -628,6 +643,7 @@ func activeSessionMachines(t *testing.T, database *db.DB) map[string]string {
 // (configured) machine strands it under a machine no session row holds, and the
 // source can never be tombstoned once it disappears.
 func TestBaselineFollowsPersistedMachineAfterRelabel(t *testing.T) {
+	t.Parallel()
 	archiveRoot := t.TempDir()
 	archivePath := writeSessionSourceClaudeFile(t, archiveRoot, "archive-session.jsonl")
 	database := openTestDB(t)

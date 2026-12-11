@@ -8,7 +8,8 @@ const ESTIMATE_PX = 120;
 const LOC = {
   sessionItem: ".session-item",
   sessionProject: ".session-project",
-  sessionCount: ".session-count",
+  // The visible number; the row also carries a screen-reader sentence.
+  sessionCount: ".session-count > span[aria-hidden]",
   listScroll: ".message-list-scroll",
   row: ".virtual-row",
 } as const;
@@ -20,19 +21,25 @@ const SESSIONS = {
   DELTA_5500: { project: "project-delta", count: 2750 },
 };
 
-function getSessionItem(page: Page, project: string, count: number) {
+async function getSessionItem(page: Page, project: string, count: number) {
+  // The prompt count is written in full with the app language's digit
+  // grouping: the saved choice, else the browser's.
+  const shown = await page.evaluate((n) => {
+    const locale = localStorage.getItem("agentsview-locale") ?? navigator.language;
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(n);
+  }, count);
   return page
     .locator(LOC.sessionItem)
     .filter({
       has: page.locator(`${LOC.sessionProject}:text-is("${project}")`),
     })
     .filter({
-      has: page.locator(`${LOC.sessionCount}:text-is("${count}")`),
+      has: page.locator(`${LOC.sessionCount}:text-is("${shown}")`),
     });
 }
 
 async function selectSession(page: Page, project: string, count: number): Promise<string> {
-  const item = getSessionItem(page, project, count);
+  const item = await getSessionItem(page, project, count);
   const sessionId = await item.getAttribute("data-session-id");
   expect(sessionId).toBeTruthy();
   await item.click();

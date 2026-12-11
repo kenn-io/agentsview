@@ -120,9 +120,10 @@ func (p *devinProvider) Parse(
 		return ParseOutcome{}, err
 	}
 	if sess == nil {
+		// An empty message-node fallback leaves the source row present.
+		// Skip it without treating any archived transcript as missing.
 		return ParseOutcome{
 			ResultSetComplete: true,
-			ForceReplace:      true,
 			SkipReason:        SkipNoSession,
 		}, nil
 	}
@@ -164,7 +165,7 @@ func (s devinSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 		if dbPath == "" {
 			continue
 		}
-		metas, err := ListDevinSessionMeta(dbPath)
+		metas, err := ListDevinSessionMeta(ctx, dbPath)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +232,7 @@ func (s devinSourceSet) SourcesForChangedPath(
 			return []SourceRef{ref}, nil
 		}
 		if dbPath, ok := s.dbPathForEvent(root, req.Path); ok {
-			metas, err := ListDevinSessionMeta(dbPath)
+			metas, err := ListDevinSessionMeta(ctx, dbPath)
 			if err != nil {
 				return nil, err
 			}

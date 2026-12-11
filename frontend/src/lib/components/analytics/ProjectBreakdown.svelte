@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { formatCount } from "../../utils/format.js";
   import { analytics } from "../../stores/analytics.svelte.js";
+  import PanelStatus from "./PanelStatus.svelte";
   import type { DbProjectAnalytics as ProjectAnalytics } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
 
@@ -50,7 +52,7 @@
   }
 
   function handleClick(project: ProjectAnalytics) {
-    if (project.name.startsWith("Other (")) return;
+    if (isOther(project)) return;
     analytics.setProject(project.name);
   }
 
@@ -60,13 +62,11 @@
     text: string;
   } | null>(null);
 
-  function handleHover(
-    e: MouseEvent,
-    project: ProjectAnalytics,
-  ) {
-    const rect = (
-      e.currentTarget as HTMLElement
-    ).getBoundingClientRect();
+  function isOther(project: ProjectAnalytics): boolean {
+    return project.name.startsWith("Other (");
+  }
+
+  function detailParts(project: ProjectAnalytics): string[] {
     const agents = Object.entries(project.agents)
       .sort(([, a], [, b]) => b - a)
       .map(([name, count]) => `${name}: ${count}`)
@@ -74,18 +74,25 @@
     const parts: string[] = [
       m.analytics_project_messages({
         count: project.messages,
-        countLabel: project.messages.toLocaleString(),
+        countLabel: formatCount(project.messages),
       }),
       m.analytics_project_sessions({
         count: project.sessions,
-        countLabel: project.sessions.toLocaleString(),
+        countLabel: formatCount(project.sessions),
       }),
     ];
     if (agents) parts.push(agents);
+    return parts;
+  }
+
+  // Hover and keyboard focus show the same details; screen readers get
+  // them from the row text.
+  function showTip(el: EventTarget | null, project: ProjectAnalytics) {
+    const rect = (el as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
-      text: parts.join(" | "),
+      text: detailParts(project).join(" | "),
     };
   }
 
@@ -94,54 +101,69 @@
   }
 </script>
 
+{#snippet rowContent(project: ProjectAnalytics)}
+  <span class="project-name" title={project.name} aria-hidden="true">
+    {truncateName(project.name, 24)}
+  </span>
+  <span class="bar-track" aria-hidden="true">
+    <span
+      class="bar-fill"
+      style="width: {barWidth(project.messages)}%"
+    ></span>
+  </span>
+  <span class="bar-value" aria-hidden="true">
+    {formatCount(project.messages)}
+  </span>
+  <span class="kit-sr-only">{[project.name, ...detailParts(project)].join(", ")}</span>
+{/snippet}
+
 <div class="breakdown-container">
   <div class="breakdown-header">
     <h3 class="chart-title">{m.analytics_projects_title()}</h3>
     {#if rows.length > 0}
       <span class="count">
         {m.analytics_total_count({
-          countLabel: (analytics.projects?.projects.length ?? 0).toLocaleString(),
+          countLabel: formatCount(analytics.projects?.projects.length ?? 0),
         })}
       </span>
     {/if}
   </div>
 
-  {#if analytics.errors.projects}
-    <div class="error">
-      {analytics.errors.projects}
-      <button
-        class="retry-btn"
-        onclick={() => analytics.fetchProjects()}
-      >
-        {m.shared_retry()}
-      </button>
-    </div>
-  {:else if rows.length > 0}
-    <div class="bar-list">
-      {#each rows as project, i}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <PanelStatus
+    hasData={analytics.projects !== null}
+    pending={analytics.querying.projects}
+    error={analytics.errors.projects}
+    onRetry={() => analytics.fetchProjects()}
+  />
+  {#if rows.length > 0}
+    <div class="bar-list" role="list">
+      {#each rows as project}
         <div
-          class="bar-row"
-          class:clickable={!project.name.startsWith("Other (")}
-          class:selected={analytics.project === project.name}
-          class:dimmed={analytics.project !== "" && analytics.project !== project.name}
-          onclick={() => handleClick(project)}
-          onmouseenter={(e) => handleHover(e, project)}
+          role="listitem"
+          onmouseenter={(e) => showTip(e.currentTarget, project)}
           onmouseleave={handleLeave}
         >
-          <span class="project-name" title={project.name}>
-            {truncateName(project.name, 24)}
-          </span>
-          <div class="bar-track">
+          {#if isOther(project)}
             <div
-              class="bar-fill"
-              style="width: {barWidth(project.messages)}%"
-            ></div>
-          </div>
-          <span class="bar-value">
-            {project.messages.toLocaleString()}
-          </span>
+              class="bar-row"
+              class:dimmed={analytics.project !== ""}
+            >
+              {@render rowContent(project)}
+            </div>
+          {:else}
+            <button
+              type="button"
+              class="bar-row clickable"
+              class:selected={analytics.project === project.name}
+              class:dimmed={analytics.project !== "" && analytics.project !== project.name}
+              aria-pressed={analytics.project === project.name}
+              onclick={() => handleClick(project)}
+              onfocus={(e) => showTip(e.currentTarget, project)}
+              onblur={handleLeave}
+            >
+              {@render rowContent(project)}
+            </button>
+          {/if}
         </div>
       {/each}
     </div>
@@ -154,7 +176,7 @@
         <span>{tooltip.text}</span>
       </div>
     {/if}
-  {:else}
+  {:else if analytics.projects}
     <div class="empty">{m.analytics_projects_empty()}</div>
   {/if}
 </div>
@@ -179,7 +201,7 @@
   }
 
   .count {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--text-muted);
   }
 
@@ -191,6 +213,8 @@
 
   .bar-row {
     display: flex;
+    width: 100%;
+    text-align: left;
     align-items: center;
     gap: 8px;
     padding: 2px 4px;
@@ -231,6 +255,7 @@
   }
 
   .bar-track {
+    display: block;
     flex: 1;
     height: 14px;
     background: var(--bg-inset);
@@ -239,6 +264,7 @@
   }
 
   .bar-fill {
+    display: block;
     height: 100%;
     background: var(--accent-blue);
     border-radius: 2px;
@@ -249,7 +275,7 @@
     flex-shrink: 0;
     width: 52px;
     text-align: right;
-    font-size: 10px;
+    font-size: 11px;
     font-family: var(--font-mono);
     color: var(--text-muted);
   }
@@ -260,7 +286,7 @@
     padding: 4px 8px;
     background: var(--text-primary);
     color: var(--bg-primary);
-    font-size: 10px;
+    font-size: 11px;
     border-radius: var(--radius-sm);
     white-space: nowrap;
     pointer-events: none;
@@ -272,23 +298,5 @@
     font-size: 12px;
     padding: 24px;
     text-align: center;
-  }
-
-  .error {
-    color: var(--accent-red);
-    font-size: 12px;
-    padding: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .retry-btn {
-    padding: 2px 8px;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    color: inherit;
-    cursor: pointer;
   }
 </style>

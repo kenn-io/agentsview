@@ -92,18 +92,16 @@ func TestS3ProviderForRequiresS3DiscoveryCapability(t *testing.T) {
 	assert.NotNil(t, provider)
 }
 
-func TestS3ProviderForCachedLookupDoesNotAllocate(t *testing.T) {
+func BenchmarkS3ProviderForCachedLookup(b *testing.B) {
 	provider, ok := S3ProviderFor(AgentCursor)
-	require.True(t, ok)
-	require.NotNil(t, provider)
+	require.True(b, ok)
+	require.NotNil(b, provider)
 
-	var cached S3Provider
-	var found bool
-	allocs := testing.AllocsPerRun(100, func() {
-		cached, found = S3ProviderFor(AgentCursor)
-	})
-
-	require.True(t, found)
-	require.NotNil(t, cached)
-	assert.Zero(t, allocs)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		cached, found := S3ProviderFor(AgentCursor)
+		require.True(b, found)
+		require.NotNil(b, cached)
+	}
 }

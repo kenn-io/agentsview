@@ -4,28 +4,57 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/tidwall/gjson"
 )
 
-// maxCursorTranscriptSize is the maximum transcript file size
-// we'll read into memory. Cursor transcripts are typically
-// under 500 KB; 10 MB provides generous headroom.
-const maxCursorTranscriptSize = 10 << 20
+// DefaultCursorMaxTranscriptMB is the default largest Cursor transcript, in
+// MiB, that the parser reads into memory. Cursor transcripts are typically
+// under 500 KB; 10 MiB provides generous headroom.
+const DefaultCursorMaxTranscriptMB = 10
+
+// cursorMaxTranscriptBytes holds the configured transcript cap. It is
+// process-wide so every provider instance, the sync-worker child, and the S3
+// skip cache agree on which transcripts are oversized.
+var cursorMaxTranscriptBytes atomic.Int64
+
+func init() {
+	cursorMaxTranscriptBytes.Store(DefaultCursorMaxTranscriptMB << 20)
+}
+
+// SetCursorMaxTranscriptMB sets the largest Cursor transcript, in MiB, that
+// the parser reads. A value below 1 restores the default.
+func SetCursorMaxTranscriptMB(mb int) {
+	if mb < 1 {
+		mb = DefaultCursorMaxTranscriptMB
+	}
+	cursorMaxTranscriptBytes.Store(int64(mb) << 20)
+}
+
+// CursorMaxTranscriptBytes returns the current Cursor transcript cap in bytes.
+func CursorMaxTranscriptBytes() int64 {
+	return cursorMaxTranscriptBytes.Load()
+}
+
+// errCursorTranscriptTooLarge reports a transcript over
+// CursorMaxTranscriptBytes. Parse turns it into a SkipOversized outcome.
+var errCursorTranscriptTooLarge = errors.New("file too large")
 
 // parseSession parses a Cursor agent transcript file. Transcripts are plain
 // text with "user:" and "assistant:" role markers, tool calls, and thinking
 // blocks.
 func (p *cursorProvider) parseSession(
-	path, project, cwd, machine string,
+	ctx context.Context, path, project, cwd, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	// Open with O_NOFOLLOW (Unix) to reject symlinks at the
 	// final path component, closing the TOCTOU window between
@@ -47,30 +76,38 @@ func (p *cursorProvider) parseSession(
 			"skip %s: not a regular file", path,
 		)
 	}
+	// Reject a file already over the cap without reading it. A stored
+	// session on an older data version bypasses the skip cache on every
+	// pass, so this check must stay cheap.
+	limit := CursorMaxTranscriptBytes()
+	if info.Size() > limit {
+		return nil, nil, fmt.Errorf(
+			"skip %s: %w (size %d bytes, max %d)",
+			path, errCursorTranscriptTooLarge, info.Size(), limit,
+		)
+	}
 
 	// Use LimitReader to enforce the size cap even if the
 	// file grows after Fstat. Read one extra byte so we can
 	// detect truncation.
-	data, err := io.ReadAll(
-		io.LimitReader(f, maxCursorTranscriptSize+1),
-	)
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if int64(len(data)) > maxCursorTranscriptSize {
+	if int64(len(data)) > limit {
 		return nil, nil, fmt.Errorf(
-			"skip %s: file too large (read %d bytes, max %d)",
-			path, len(data), maxCursorTranscriptSize,
+			"skip %s: %w (read %d bytes, max %d)",
+			path, errCursorTranscriptTooLarge, len(data), limit,
 		)
 	}
 
 	text := string(data)
 	var messages []ParsedMessage
 	if isCursorJSONL(text) {
-		messages = parseCursorJSONL(text)
+		messages = parseCursorJSONL(ctx, text)
 	} else {
 		lines := strings.Split(text, "\n")
-		messages = parseCursorMessages(lines)
+		messages = parseCursorMessages(ctx, lines)
 	}
 	if len(messages) == 0 {
 		return nil, nil, nil
@@ -130,13 +167,13 @@ type cursorBlock struct {
 
 // parseCursorMessages splits transcript lines on role markers
 // and converts each block into a ParsedMessage.
-func parseCursorMessages(lines []string) []ParsedMessage {
+func parseCursorMessages(ctx context.Context, lines []string) []ParsedMessage {
 	blocks := splitCursorBlocks(lines)
 	messages := make([]ParsedMessage, 0, len(blocks))
 
 	for i, block := range blocks {
 		content, timestamp, hasThinking, toolCalls := extractCursorContent(
-			block.role, block.lines,
+			ctx, block.role, block.lines,
 		)
 		content = strings.TrimSpace(content)
 		if content == "" && len(toolCalls) == 0 {
@@ -195,13 +232,13 @@ func splitCursorBlocks(lines []string) []cursorBlock {
 // block, returning the visible text content, whether thinking
 // was present, and any tool calls found.
 func extractCursorContent(
-	role RoleType, lines []string,
+	ctx context.Context, role RoleType, lines []string,
 ) (string, time.Time, bool, []ParsedToolCall) {
 	if role == RoleUser {
 		content, timestamp := extractCursorUserContent(lines)
 		return content, timestamp, false, nil
 	}
-	content, hasThinking, toolCalls := extractAssistantContent(lines)
+	content, hasThinking, toolCalls := extractAssistantContent(ctx, lines)
 	return content, time.Time{}, hasThinking, toolCalls
 }
 
@@ -325,7 +362,7 @@ func extractUserQuery(lines []string) string {
 // extractAssistantContent parses assistant message lines for
 // visible text, thinking blocks, and tool calls.
 func extractAssistantContent(
-	lines []string,
+	ctx context.Context, lines []string,
 ) (string, bool, []ParsedToolCall) {
 	var textParts []string
 	var toolCalls []ParsedToolCall
@@ -369,7 +406,7 @@ func extractAssistantContent(
 				ToolName:  toolName,
 				Category:  NormalizeToolCategory(toolName),
 				InputJSON: inputJSON,
-				SkillName: inferToolSkillName(context.Background(),
+				SkillName: inferToolSkillName(ctx,
 					toolName,
 					inputJSON,
 				),
@@ -560,7 +597,7 @@ func isCursorJSONL(data string) bool {
 // parseCursorJSONL parses a Cursor JSONL transcript where
 // each line is an Anthropic API message object with "role"
 // and "message.content" fields.
-func parseCursorJSONL(data string) []ParsedMessage {
+func parseCursorJSONL(ctx context.Context, data string) []ParsedMessage {
 	lines := strings.Split(data, "\n")
 	var messages []ParsedMessage
 	ordinal := 0
@@ -589,9 +626,10 @@ func parseCursorJSONL(data string) []ParsedMessage {
 			msg.Content, msg.Timestamp = extractJSONLUserContent(content)
 		} else {
 			msg.Role = RoleAssistant
-			text, _, hasThinking, hasToolUse,
-				toolCalls, toolResults := ExtractTextContent(context.Background(), content)
+			text, thinkingText, dialogueText, hasThinking, hasToolUse, toolCalls, toolResults := ExtractTextContent(ctx, content)
 			msg.Content = text
+			msg.DialogueText = new(strings.TrimSpace(dialogueText))
+			msg.ThinkingText = thinkingText
 			msg.HasThinking = hasThinking
 			msg.HasToolUse = hasToolUse
 			msg.ToolCalls = toolCalls

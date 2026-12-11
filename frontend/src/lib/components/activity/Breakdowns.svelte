@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatCount } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { router } from "../../stores/router.svelte.js";
   import type { KeyMinutes, Report } from "../../api/types.js";
@@ -44,8 +45,8 @@
   // cost-only row contributes nothing to the minutes view (and would otherwise
   // render as an empty "0" bar), and a zero-cost row drops from the cost view.
   // The backend pre-sorts by minutes, so re-sort for the cost view.
-  function rankedRows(arr: BreakdownRow[] | null): BreakdownRow[] {
-    return (arr ?? [])
+  function rankedRows(arr: BreakdownRow[]): BreakdownRow[] {
+    return arr
       .filter((r) => rowValue(r) > 0)
       .sort((a, b) => rowValue(b) - rowValue(a));
   }
@@ -147,7 +148,7 @@
   }
 
   function fmtMinutes(v: number): string {
-    return Math.round(v).toLocaleString();
+    return formatCount(Math.round(v));
   }
 
   function fmtValue(row: KeyMinutes): string {
@@ -171,20 +172,20 @@
     return total;
   }
 
-  function showTip(
-    e: MouseEvent,
-    row: KeyMinutes,
-    total: number,
-    label: string,
-  ) {
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  // The hover tooltip and the bar's accessible name share this text.
+  function rowSummary(row: BreakdownRow, total: number, label: string): string {
     const pct = total > 0 ? Math.round((rowValue(row) / total) * 100) : 0;
     const unit = metric === "cost" ? "" : m.activity_min_unit();
     const split = m.activity_class_split({ int: fmtSeg(interactiveValue(row)), sub: fmtSeg(subagentValue(row)), auto: fmtSeg(automatedValue(row)) });
+    return `${label} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`;
+  }
+
+  function showTip(e: MouseEvent, row: BreakdownRow, total: number, label: string) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
-      text: `${label} · ${fmtValue(row)}${unit} · ${pct}% · ${split}`,
+      text: rowSummary(row, total, label),
     };
   }
 
@@ -238,12 +239,12 @@
       <div class="breakdown-panel">
         <h4 class="panel-title">{panel.title}</h4>
         {#if panel.rows.length > 0}
-          <div class="bar-list">
+          <div class="bar-list" role="list">
             {#each panel.rows as row (rowIdentity(row, panel.projectRows))}
               {@const label = panel.label?.(row) ?? row.key}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="bar-row"
+                role="listitem"
                 onmouseenter={(e) => showTip(e, row, total, label)}
                 onmouseleave={hideTip}
               >
@@ -261,7 +262,7 @@
                     {truncate(label, 22)}
                   </span>
                 {/if}
-                <div class="bar-track">
+                <div class="bar-track" role="img" aria-label={rowSummary(row, total, label)}>
                   <div
                     class="bar-seg interactive"
                     style="width: {barWidth(interactiveValue(row), max)}%"
@@ -335,7 +336,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 10px;
+    font-size: 11px;
     color: var(--text-muted);
   }
 
@@ -358,19 +359,23 @@
     background: var(--accent-orange);
   }
 
+  /* Same choice-group idiom as every other chart toggle: inset track,
+     raised selected pill (app.css tokens). */
   .metric-toggle {
     display: inline-flex;
-    border: 1px solid var(--border-muted);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background: var(--bg-inset);
   }
 
   .metric-btn {
-    padding: 3px 10px;
-    font-size: 10px;
-    font-weight: 600;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--text-muted);
-    background: var(--bg-inset);
+    background: transparent;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     border: none;
   }
@@ -380,12 +385,10 @@
   }
 
   .metric-btn.active {
-    background: var(--accent-blue);
-    color: var(--accent-blue-foreground);
-  }
-
-  .metric-btn + .metric-btn {
-    border-left: 1px solid var(--border-muted);
+    background: var(--selected-strong-bg);
+    box-shadow: var(--selected-strong-edge);
+    color: var(--text-primary);
+    font-weight: var(--selected-strong-weight);
   }
 
   .breakdown-grid {
@@ -465,7 +468,7 @@
     flex-shrink: 0;
     width: 56px;
     text-align: right;
-    font-size: 10px;
+    font-size: 11px;
     font-family: var(--font-mono);
     color: var(--text-muted);
   }
@@ -482,7 +485,7 @@
     padding: 4px 8px;
     background: var(--text-primary);
     color: var(--bg-primary);
-    font-size: 10px;
+    font-size: 11px;
     border-radius: var(--radius-sm);
     white-space: nowrap;
     pointer-events: none;

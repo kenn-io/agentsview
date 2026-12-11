@@ -142,12 +142,124 @@ func TestPricingMuseModels(t *testing.T) {
 	}
 }
 
-func TestDateAliasedModels(t *testing.T) {
-	assert.Equal(t, []string{
-		"daimon-kimi-code",
-		"daimon-kimi-messages",
-		"kimi-for-coding",
-	}, DateAliasedModels())
+// TestPricingGemini4Models verifies that bare Gemini 4 model ids resolve to
+// Google's gemini/ catalog rows instead of tying across competing provider
+// prefixes (gemini/, vertex_ai/, github_copilot/).
+func TestPricingGemini4Models(t *testing.T) {
+	byPattern := map[string]ModelPricing{
+		"gemini/gemini-4-argon": {
+			ModelPattern:     "gemini/gemini-4-argon",
+			InputPerMTok:     money.MustParseDollars("2"),
+			OutputPerMTok:    money.MustParseDollars("10"),
+			CacheReadPerMTok: money.MustParseDollars("0.1"),
+		},
+		"vertex_ai/gemini-4-argon": {
+			ModelPattern:     "vertex_ai/gemini-4-argon",
+			InputPerMTok:     money.MustParseDollars("2"),
+			OutputPerMTok:    money.MustParseDollars("10"),
+			CacheReadPerMTok: money.MustParseDollars("0.1"),
+		},
+		"gemini/gemini-4-carbon": {
+			ModelPattern:     "gemini/gemini-4-carbon",
+			InputPerMTok:     money.MustParseDollars("2"),
+			OutputPerMTok:    money.MustParseDollars("10"),
+			CacheReadPerMTok: money.MustParseDollars("0.1"),
+		},
+		"github_copilot/gemini-4-carbon": {
+			ModelPattern:     "github_copilot/gemini-4-carbon",
+			InputPerMTok:     money.MustParseDollars("2"),
+			OutputPerMTok:    money.MustParseDollars("10"),
+			CacheReadPerMTok: money.MustParseDollars("0.1"),
+		},
+		"gemini/gemini-4-hydrogen": {
+			ModelPattern:     "gemini/gemini-4-hydrogen",
+			InputPerMTok:     money.MustParseDollars("1.5"),
+			OutputPerMTok:    money.MustParseDollars("7.5"),
+			CacheReadPerMTok: money.MustParseDollars("0.075"),
+		},
+		"vertex_ai/gemini-4-hydrogen": {
+			ModelPattern:     "vertex_ai/gemini-4-hydrogen",
+			InputPerMTok:     money.MustParseDollars("1.5"),
+			OutputPerMTok:    money.MustParseDollars("7.5"),
+			CacheReadPerMTok: money.MustParseDollars("0.075"),
+		},
+		"gemini/gemini-4-neon": {
+			ModelPattern:     "gemini/gemini-4-neon",
+			InputPerMTok:     money.MustParseDollars("3"),
+			OutputPerMTok:    money.MustParseDollars("15"),
+			CacheReadPerMTok: money.MustParseDollars("0.15"),
+		},
+		"vertex_ai/gemini-4-neon": {
+			ModelPattern:     "vertex_ai/gemini-4-neon",
+			InputPerMTok:     money.MustParseDollars("3"),
+			OutputPerMTok:    money.MustParseDollars("15"),
+			CacheReadPerMTok: money.MustParseDollars("0.15"),
+		},
+		"github_copilot/gemini-4-neon": {
+			ModelPattern:     "github_copilot/gemini-4-neon",
+			InputPerMTok:     money.MustParseDollars("3"),
+			OutputPerMTok:    money.MustParseDollars("15"),
+			CacheReadPerMTok: money.MustParseDollars("0.15"),
+		},
+	}
+
+	tests := []struct {
+		model       string
+		wantPattern string
+		wantInput   string
+		wantOutput  string
+		wantRead    string
+	}{
+		{"gemini-4-argon", "gemini/gemini-4-argon", "2", "10", "0.1"},
+		{"gemini-4-carbon", "gemini/gemini-4-carbon", "2", "10", "0.1"},
+		{"gemini-4-hydrogen", "gemini/gemini-4-hydrogen", "1.5", "7.5", "0.075"},
+		{"gemini-4-neon", "gemini/gemini-4-neon", "3", "15", "0.15"},
+		{"vertex_ai/gemini-4-neon", "vertex_ai/gemini-4-neon", "3", "15", "0.15"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			model := tt.model
+			if canonical := CanonicalModelForDate(model, time.Time{}); canonical != "" {
+				model = canonical
+			}
+			match := ResolveMatch(model, byPattern)
+			require.True(t, match.OK, "%q found no pricing", tt.model)
+			assert.Equal(t, tt.wantPattern, match.Pattern)
+			assert.Equal(t, money.MustParseDollars(tt.wantInput), match.Value.InputPerMTok)
+			assert.Equal(t, money.MustParseDollars(tt.wantOutput), match.Value.OutputPerMTok)
+			assert.Equal(t, money.MustParseDollars(tt.wantRead), match.Value.CacheReadPerMTok)
+		})
+	}
+}
+
+// TestPricingGemini31Pro verifies that bare gemini-3.1-pro resolves to
+// Google's gemini-3.1-pro-preview catalog row (including its >200k band),
+// while provider-qualified spellings pass through untouched.
+func TestPricingGemini31Pro(t *testing.T) {
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		CanonicalModelForDate("gemini-3.1-pro", time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)))
+	assert.Equal(t, "gemini-3.1-pro-preview",
+		CanonicalModelForDate("gemini-3.1-pro", time.Time{}))
+	assert.Empty(t, CanonicalModelForDate("deepinfra/google/gemini-3.1-pro", time.Time{}))
+	assert.Empty(t, CanonicalModelForDate("vertex_ai/gemini-3.1-pro", time.Time{}))
+
+	fallback := requireEmbeddedFallbackPricing(t)
+	byPattern := make(map[string]ModelPricing, len(fallback))
+	for _, p := range fallback {
+		byPattern[p.ModelPattern] = p
+	}
+	model := CanonicalModelForDate("gemini-3.1-pro", time.Time{})
+	match := ResolveMatch(model, byPattern)
+	require.True(t, match.OK, "gemini-3.1-pro should resolve via %q", model)
+	assert.Equal(t, "gemini-3.1-pro-preview", match.Pattern)
+	assert.Equal(t, money.MustParseDollars("2"), match.Value.InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("12"), match.Value.OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("0.2"), match.Value.CacheReadPerMTok)
+	require.Len(t, match.Value.Bands, 1)
+	assert.Equal(t, 200_000, match.Value.Bands[0].AboveInputTokens)
+	assert.Equal(t, money.MustParseDollars("4"), match.Value.Bands[0].InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("18"), match.Value.Bands[0].OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("0.4"), match.Value.Bands[0].CacheReadPerMTok)
 }
 
 func TestKimiK26Aliases(t *testing.T) {
@@ -241,7 +353,7 @@ func TestCanonicalModelForTimestamp(t *testing.T) {
 
 // TestFallbackPricing_IncludesSupplementals proves the supplementals
 // ride the same FallbackPricing set every seed path consumes, so the
-// aliases reach the server seed, CLI seed, postgres, duckdb, and the
+// aliases reach the server seed, CLI seed, postgres, clickhouse, and the
 // in-memory fallback rate maps consistently.
 func TestFallbackPricing_IncludesSupplementals(t *testing.T) {
 	byPattern := make(map[string]ModelPricing)
@@ -272,6 +384,7 @@ func TestFallbackPricing_AliasTargetsResolvable(t *testing.T) {
 		BedrockGPT56LunaCanonical,
 		BedrockGPT56TerraCanonical,
 		GPT6AstraCanonical,
+		"gemini-3.1-pro-preview",
 	} {
 		_, ok := byPattern[model]
 		require.True(t, ok,
@@ -324,6 +437,24 @@ func TestSeedVersion_FoldsInSupplementalVersion(t *testing.T) {
 		SeedVersion)
 	assert.NotEqual(t, FallbackVersion, SeedVersion,
 		"SeedVersion must differ from FallbackVersion")
+}
+
+func TestSetConfiguredAliases(t *testing.T) {
+	t.Cleanup(func() { SetConfiguredAliases(nil) })
+	SetConfiguredAliases(map[string]string{
+		"gateway-sol":       "gpt-6-sol",
+		"gateway/exact-sol": "gpt-6.1-sol",
+		"exact-sol":         "gpt-5.6-sol",
+	})
+	for model, want := range map[string]string{
+		"gateway-sol":       "gpt-6-sol",
+		"any/gateway-sol":   "gpt-6-sol",
+		"gateway/exact-sol": "gpt-6.1-sol",
+		"other/exact-sol":   "gpt-5.6-sol",
+		"gateway-sol-2":     "",
+	} {
+		assert.Equal(t, want, ConfiguredAliasTarget(model), model)
+	}
 }
 
 func TestFixedPricingAliasesReturnsCopy(t *testing.T) {

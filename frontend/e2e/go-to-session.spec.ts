@@ -65,6 +65,25 @@ function message(id: string, content: string) {
 }
 
 test.describe("go to session", () => {
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("opens a bare UUID link without changing its URL", async ({ page }) => {
+    await page.route("**/api/v1/session-ids/resolve**", (route) =>
+      route.fulfill({ json: { ids: [TARGET_ID] } }),
+    );
+    await page.route(`**/api/v1/sessions/${encodeURIComponent(TARGET_ID)}`, (route) =>
+      route.fulfill({ json: session(TARGET_ID, "Bare UUID target") }),
+    );
+    await page.route(`**/api/v1/sessions/${encodeURIComponent(TARGET_ID)}/messages**`, (route) =>
+      route.fulfill({ json: { messages: [message(TARGET_ID, "Bare UUID content")], count: 1 } }),
+    );
+    await page.goto(`/sessions/${TARGET_UUID}`);
+    await expect(page.getByText("Bare UUID content", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(`/sessions/${TARGET_UUID}`);
+  });
+
   test("opens by shortcut, resolves an off-list UUID, and preserves session state", async ({
     page,
   }, testInfo) => {

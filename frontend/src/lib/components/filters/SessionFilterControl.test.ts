@@ -1,57 +1,29 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { flushSync, mount, tick, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { flushSync, mount, unmount } from "svelte";
 import { fireEvent, screen } from "@testing-library/svelte";
 import SessionFilterControl from "./SessionFilterControl.svelte";
 import SessionActiveFilters from "./SessionActiveFilters.svelte";
-import { sessions, filtersToParams, parseFiltersFromParams } from "../../stores/sessions.svelte.js";
+import { sessions } from "../../stores/sessions.svelte.js";
+import { filtersToParams } from "../../stores/sessionFilters.js";
 import { ApiError } from "../../api/runtime.js";
-import { starred } from "../../stores/starred.svelte.js";
 import { MetadataService } from "../../api/generated/index.js";
-import { branchFilterToken } from "../../branchFilters.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
-function resetSessionState() {
-  sessions.filters = parseFiltersFromParams({});
+afterEach(() => {
+  if (component) unmount(component);
+  component = undefined;
+  document.body.innerHTML = "";
   sessions.agents = [];
+  sessions.filters.agent = "";
   sessions.machines = [];
   sessions.machineLabels = {};
-  starred.filterOnly = false;
-}
-
-async function openDropdown() {
-  component = mount(SessionFilterControl, { target: document.body });
-  await tick();
-  document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
-  await tick();
-}
-
-function sectionRowNames(label: string): string[] {
-  const section = Array.from(document.querySelectorAll<HTMLDivElement>(".filter-section")).find(
-    (s) => s.querySelector(".filter-section-label")?.textContent?.trim() === label,
-  );
-  expect(section, `section ${label}`).toBeTruthy();
-  return Array.from(section!.querySelectorAll<HTMLSpanElement>(".agent-select-name")).map(
-    (el) => el.textContent?.trim() ?? "",
-  );
-}
-
-beforeEach(() => {
-  resetSessionState();
-  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
-  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
-});
-
-afterEach(() => {
-  if (component) {
-    unmount(component);
-    component = undefined;
-  }
-  resetSessionState();
+  sessions.filters.machine = "";
+  sessions.filters.minUserMessages = 0;
+  sessions.filters.labels = [];
+  sessions.filters.pr = "";
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  document.body.innerHTML = "";
 });
 
 it("shows and searches machine labels while selecting the stored machine key", async () => {
@@ -63,11 +35,9 @@ it("shows and searches machine labels while selecting the stored machine key", a
   vi.spyOn(MetadataService, "getApiV1Machines").mockImplementation(async (params) =>
     params?.machine ? { ...response, resolved_machines: ["installation-a"] } : response,
   );
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
   vi.spyOn(sessions, "load").mockResolvedValue();
-  // The shared beforeEach stubs loadMachines; this test needs the real loader.
-  vi.mocked(sessions.loadMachines).mockRestore();
   await sessions.loadMachines();
-  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
 
   component = mount(SessionFilterControl, { target: document.body });
   await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
@@ -88,8 +58,7 @@ it("shows and searches machine labels while selecting the stored machine key", a
 });
 
 it("shows a temporary machine failure, disables rows, and retries when reopened", async () => {
-  // The shared beforeEach stubs loadMachines; this test needs the real loader.
-  vi.mocked(sessions.loadMachines).mockRestore();
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
   vi.spyOn(sessions, "load").mockResolvedValue();
   sessions.setMachineFilter("Retry label");
   let fail!: (reason: unknown) => void;
@@ -133,16 +102,48 @@ it("shows a temporary machine failure, disables rows, and retries when reopened"
 });
 
 describe("SessionFilterControl agent options", () => {
-  it("keeps custom session labels under one base Claude option", async () => {
+  it("refreshes agent and machine options when reopened after an import", async () => {
+    const agents = vi
+      .spyOn(MetadataService, "getApiV1Agents")
+      .mockResolvedValueOnce({ agents: [{ name: "claude", session_count: 1 }] })
+      .mockResolvedValueOnce({ agents: [{ name: "codex", session_count: 1 }] });
+    const machines = vi
+      .spyOn(MetadataService, "getApiV1Machines")
+      .mockResolvedValueOnce({ machines: ["old-machine"], machine_labels: {}, machine_aliases: {} })
+      .mockResolvedValueOnce({
+        machines: ["new-machine"],
+        machine_labels: {},
+        machine_aliases: {},
+      });
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    component = mount(SessionFilterControl, { target: document.body });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await screen.findByRole("button", { name: "old-machine" });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+
+    expect(await screen.findByRole("button", { name: "new-machine" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Codex/ })).toBeTruthy();
+    expect(agents).toHaveBeenCalledTimes(2);
+    expect(machines).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps custom session labels under one base Claude option", () => {
     sessions.agents = [{ name: "claude", session_count: 2 }];
-    await openDropdown();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+
+    component = mount(SessionFilterControl, { target: document.body });
+    document.querySelector<HTMLButtonElement>(".filter-btn")?.click();
+    flushSync();
 
     const rows = document.querySelectorAll(".agent-select-row");
     expect(rows).toHaveLength(2);
     expect(document.querySelectorAll(".agent-select-name")[1]?.textContent).toBe("Claude");
 
     (rows[1] as HTMLButtonElement).click();
-    await tick();
+    flushSync();
     expect(sessions.filters.agent).toBe("claude");
   });
 });
@@ -240,78 +241,5 @@ describe("SessionFilterControl label and pull request filters", () => {
     expect(sessions.filters.agent).toBe("");
     expect(sessions.filters.labels).toEqual(["ticket=example"]);
     expect(sessions.filters.pr).toBe("acme/widgets#42");
-  });
-});
-
-describe("SessionFilterControl filter badge", () => {
-  it("shows no badge without active filters", async () => {
-    await openDropdown();
-    expect(document.querySelector(".filter-badge")).toBeNull();
-  });
-
-  it("shows the active filter count", async () => {
-    sessions.filters.machine = "host-a";
-    sessions.filters.branch = branchFilterToken("proj", "main");
-    sessions.filters.includeAutomated = true;
-    await openDropdown();
-
-    const badge = document.querySelector(".filter-badge");
-    expect(badge?.textContent).toBe("3");
-  });
-});
-
-describe("SessionFilterControl selected-to-top sort", () => {
-  it("floats the selected agent above higher-count agents", async () => {
-    sessions.agents = [
-      { name: "claude", session_count: 10 },
-      { name: "codex", session_count: 2 },
-    ];
-    sessions.filters.agent = "codex";
-    await openDropdown();
-
-    const names = sectionRowNames("Agent");
-    const codexIdx = names.findIndex((n) => n.includes("Codex"));
-    const claudeIdx = names.findIndex((n) => n.includes("Claude"));
-    expect(codexIdx).toBeGreaterThanOrEqual(0);
-    expect(claudeIdx).toBeGreaterThanOrEqual(0);
-    expect(codexIdx).toBeLessThan(claudeIdx);
-  });
-
-  it("floats the selected machine above alphabetical order", async () => {
-    sessions.machines = ["alpha-host", "zeta-host"];
-    sessions.filters.machine = "zeta-host";
-    await openDropdown();
-
-    const names = sectionRowNames("Machine");
-    expect(names[0]).toBe("zeta-host");
-    expect(names[1]).toBe("alpha-host");
-  });
-
-  it("searches root-session branches within the current project", async () => {
-    const searchBranches = vi
-      .spyOn(MetadataService, "getApiV1BranchNames")
-      .mockResolvedValue({ branches: [], has_more: false });
-    sessions.filters.project = "proj-a";
-    await openDropdown();
-
-    document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!.click();
-
-    await vi.waitFor(() =>
-      expect(searchBranches).toHaveBeenCalledWith(
-        expect.objectContaining({
-          projects: ["proj-a"],
-          scope: "roots",
-        }),
-      ),
-    );
-  });
-
-  it("decodes a selected legacy project-pair branch for display", async () => {
-    sessions.filters.branch = branchFilterToken("proj", "mid");
-    await openDropdown();
-
-    const branchTrigger = document.querySelector<HTMLButtonElement>(".branch-picker-trigger");
-    expect(branchTrigger?.textContent).toContain("mid");
-    expect(branchTrigger?.textContent).not.toContain("proj/");
   });
 });

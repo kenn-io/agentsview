@@ -19,6 +19,7 @@ export interface UsageSummaryResponse {
   agentTotals: AgentTotal[];
   branchTotals: BranchTotal[];
   cacheStats: CacheStats;
+  catchingUp?: boolean;
   comparison?: Comparison;
   daily: DbDailyUsageEntry[];
   from: string;

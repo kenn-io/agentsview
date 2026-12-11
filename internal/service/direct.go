@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -36,6 +37,7 @@ import (
 // interface (GetSessionFilePath, Reader). Structural nil checks
 // on local+engine replace runtime type assertions.
 type directBackend struct {
+	docbank        *docbank.Client
 	modelGroups    ModelGroups
 	db             db.Store
 	local          *db.DB
@@ -83,6 +85,9 @@ func WithModelGroups(groups ModelGroups) DirectBackendOption {
 func newEvidenceSource() string { return rand.Text() }
 
 func (b *directBackend) SupportsRecallQueries() bool { return b.local != nil }
+
+// LocalContentScan reports whether this service searches a local SQLite archive.
+func (b *directBackend) LocalContentScan() bool { return b.local != nil }
 
 func (b *directBackend) MemoryStatus(ctx context.Context) (MemoryStatus, error) {
 	status, err := b.computeMemoryStatus(ctx)
@@ -141,16 +146,20 @@ func (b *directBackend) memoryStatusForSearch(
 	ctx context.Context,
 ) (MemoryStatus, error) {
 	b.memoryStatusMu.Lock()
-	defer b.memoryStatusMu.Unlock()
 	if !b.memoryStatusAt.IsZero() && time.Since(b.memoryStatusAt) < memorySearchStatusTTL {
-		return b.memoryStatus, nil
+		status := b.memoryStatus
+		b.memoryStatusMu.Unlock()
+		return status, nil
 	}
+	b.memoryStatusMu.Unlock()
 	status, err := b.computeMemoryStatus(ctx)
 	if err != nil {
 		return MemoryStatus{}, err
 	}
+	b.memoryStatusMu.Lock()
 	b.memoryStatus = status
 	b.memoryStatusAt = time.Now()
+	b.memoryStatusMu.Unlock()
 	return status, nil
 }
 
@@ -167,16 +176,36 @@ func (b *directBackend) MachineLabels(
 func (b *directBackend) Get(
 	ctx context.Context, id string,
 ) (*SessionDetail, error) {
-	s, err := b.db.GetSession(ctx, id)
+	// Plan usage is keyed by the same exact ID, so a networked store loads
+	// it alongside the session. A missing or failed session read still wins
+	// over its result.
+	var planUsage *db.SessionPlanUsage
+	var planErr error
+	loadPlan := func() { planUsage, planErr = b.db.GetSessionPlanUsage(ctx, id) }
+	var s *db.Session
+	var err error
+	if readsOverlap(b.db) {
+		planDone := make(chan struct{})
+		go func() {
+			defer close(planDone)
+			loadPlan()
+		}()
+		s, err = b.db.GetSession(ctx, id)
+		<-planDone
+	} else {
+		s, err = b.db.GetSession(ctx, id)
+		if err == nil && s != nil {
+			loadPlan()
+		}
+	}
 	if err != nil || s == nil {
 		return nil, err
 	}
+	if planErr != nil {
+		return nil, planErr
+	}
 	hideStaleSecretCount(s, secrets.ActiveRulesVersions())
 	detail := buildSessionDetail(s)
-	planUsage, err := b.db.GetSessionPlanUsage(ctx, s.ID)
-	if err != nil {
-		return nil, err
-	}
 	detail.PlanUsage = planUsage.PlanUsageView()
 	detail.CaptureCoverage = planUsage.CaptureCoverageView()
 	return detail, nil
@@ -191,6 +220,17 @@ func (b *directBackend) FindSessionIDsByPartial(
 func (b *directBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {
+	// An exact trashed ID must not resolve to another session's suffix.
+	session, err := b.db.GetSessionFull(ctx, raw)
+	if err != nil {
+		identity, ok := errors.AsType[*db.SessionIdentityError](err)
+		if !ok || identity.State != "ambiguous" {
+			return nil, err
+		}
+	}
+	if session != nil && session.ID == raw && session.DeletedAt != nil {
+		return nil, db.ErrSessionTrashed
+	}
 	return b.db.FindSessionIDsByRawSuffix(ctx, raw, limit)
 }
 
@@ -301,9 +341,11 @@ func (b *directBackend) List(
 	}
 	hideStaleSecretCounts(page.Sessions, filter.SecretsRulesVersions)
 	return &SessionList{
-		Sessions:   page.Sessions,
-		NextCursor: page.NextCursor,
-		Total:      page.Total,
+		ExclusionCounts: page.ExclusionCounts,
+		Sessions:        page.Sessions,
+		NextCursor:      page.NextCursor,
+		Total:           page.Total,
+		ModelsAvailable: true,
 	}, nil
 }
 
@@ -312,6 +354,7 @@ func (b *directBackend) List(
 // transports produce identical SessionFilter values.
 func listFilterToDB(f ListFilter) db.SessionFilter {
 	filter := db.SessionFilter{
+		ExclusionCounts:      f.ExclusionCounts,
 		IDs:                  f.IDs,
 		Project:              f.Project,
 		ExcludeProject:       f.ExcludeProject,
@@ -331,6 +374,7 @@ func listFilterToDB(f ListFilter) db.SessionFilter {
 		AutomatedFilterSet:   f.AutomatedFilterSet,
 		ExcludeAutomated:     !f.IncludeAutomated,
 		IncludeChildren:      f.IncludeChildren,
+		Flat:                 f.Flat,
 		IncludeSource:        f.IncludeSource,
 		Cursor:               f.Cursor,
 		Limit:                f.Limit,
@@ -338,6 +382,7 @@ func listFilterToDB(f ListFilter) db.SessionFilter {
 		HasSecret:            f.HasSecret,
 		Starred:              f.Starred,
 		Labels:               f.Labels,
+		Model:                f.Model,
 		SecretsRulesVersions: secrets.ActiveRulesVersions(),
 	}
 	// Parse the public sort spec into the structured, per-key form. The spec is
@@ -385,7 +430,7 @@ const defaultAroundSpan = 5
 func (b *directBackend) Messages(
 	ctx context.Context, id string, f MessageFilter,
 ) (*MessageList, error) {
-	if f.Around != nil && (f.From != nil || f.Direction != "") {
+	if f.Around != nil && (f.From != nil || f.Direction != "" || f.CompactBoundaryOnly) {
 		return nil, ErrAroundMutuallyExclusive
 	}
 	if (f.Before != nil || f.After != nil) && f.Around == nil {
@@ -408,7 +453,7 @@ func (b *directBackend) Messages(
 		limit = db.MaxMessageLimit
 	}
 
-	w := db.MessageWindow{Limit: limit, Asc: asc, Roles: f.Roles}
+	w := db.MessageWindow{Limit: limit, Asc: asc, Roles: f.Roles, CompactBoundaryOnly: f.CompactBoundaryOnly}
 	if f.Around != nil {
 		w.Around = f.Around
 		w.Before = defaultAroundSpan
@@ -622,6 +667,20 @@ func (b *directBackend) Sync(
 
 	path := in.Path
 	if path == "" {
+		host, _ := parser.StripHostPrefix(in.ID)
+		if def, ok := parser.AgentByPrefix(in.ID); host == "" && ok && def.Type == parser.AgentCodex {
+			if err := b.engine.RefreshSessionByIDContext(ctx, in.ID); err != nil {
+				if errors.Is(err, sync.ErrSourceFileNotFound) && b.local.GetSessionFilePath(ctx, in.ID) != "" {
+					return b.Get(ctx, in.ID)
+				}
+				return nil, err
+			}
+			detail, err := b.Get(ctx, in.ID)
+			if err == nil && detail == nil {
+				return nil, syncSessionNotFoundError(in.ID)
+			}
+			return detail, err
+		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
 		if storedPath == "" {
 			return nil, fmt.Errorf(
@@ -643,7 +702,7 @@ func (b *directBackend) Sync(
 			}
 			return b.Get(ctx, in.ID)
 		}
-		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok {
+		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok || strings.HasPrefix(storedPath, "archive://") {
 			if err := b.engine.SyncSingleSessionContext(
 				ctx, in.ID,
 			); err != nil {
@@ -654,7 +713,7 @@ func (b *directBackend) Sync(
 		path = parser.ResolveSourceFilePath(storedPath)
 	}
 
-	b.engine.SyncPaths([]string{path})
+	_ = b.engine.SyncPathsContext(ctx, []string{path})
 
 	id := in.ID
 	if id == "" {
@@ -766,9 +825,7 @@ func (b *directBackend) resolveSessionIDByPath(
 	}
 	switch len(ids) {
 	case 0:
-		return "", fmt.Errorf(
-			"sync: no session found for path %q", path,
-		)
+		return b.resolveCodexSessionIDByPath(ctx, path)
 	case 1:
 		return ids[0], nil
 	default:
@@ -778,6 +835,43 @@ func (b *directBackend) resolveSessionIDByPath(
 			len(ids), path, ids,
 		)
 	}
+}
+
+func (b *directBackend) resolveCodexSessionIDByPath(
+	ctx context.Context, path string,
+) (string, error) {
+	noSession := func() (string, error) {
+		return "", fmt.Errorf("sync: no session found for path %q", path)
+	}
+	uuid := parser.CodexSessionUUIDFromPath(path)
+	if uuid == "" {
+		return noSession()
+	}
+	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{path})
+	if err != nil {
+		return "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+	}
+	codexSource := false
+	for _, file := range plan.Files {
+		if file.Agent != parser.AgentCodex || file.ProviderSource == nil ||
+			file.ProviderSource.Provider != parser.AgentCodex ||
+			parser.CodexSessionUUIDFromPath(file.Path) != uuid {
+			return noSession()
+		}
+		codexSource = true
+	}
+	if !codexSource {
+		return noSession()
+	}
+	id := parser.CodexSourceKey(parser.AgentCodex, uuid)
+	session, err := b.db.GetSession(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("sync: resolving Codex session for path %q: %w", path, err)
+	}
+	if session == nil {
+		return noSession()
+	}
+	return id, nil
 }
 
 func isVirtualSessionContainerPath(path string) bool {
@@ -954,22 +1048,25 @@ func (b *directBackend) UsageSummary(
 	if err != nil {
 		return nil, err
 	}
-	result, err := b.db.GetDailyUsage(ctx, f)
-	if errors.Is(err, db.ErrBranchBreakdownsUnsupported) {
-		return nil, &UsageInputError{
-			Code: UsageErrorCodeBranchBreakdownsUnsupported,
-			Msg:  err.Error(),
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
 	planFilter := f
 	if req.GroupModels {
 		planFilter.ModelAliases = b.modelGroups.Aliases()
 	}
-	planUsage, err := b.db.GetPlanUsageSessionCounts(ctx, planFilter)
-	if err != nil {
+	// Both aggregates read the same filter and neither needs the other.
+	var result db.DailyUsageResult
+	var planUsage db.PlanUsageSessionCounts
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		var readErr error
+		result, readErr = b.db.GetDailyUsage(groupCtx, f)
+		return readErr
+	})
+	group.Go(func() error {
+		var readErr error
+		planUsage, readErr = b.db.GetPlanUsageSessionCounts(groupCtx, planFilter)
+		return readErr
+	})
+	if err := group.Wait(); err != nil {
 		return nil, err
 	}
 	if req.GroupModels && b.modelGroups.Configured() {
@@ -986,7 +1083,8 @@ func (b *directBackend) UsageSummary(
 	if req.GroupModels {
 		summary.ModelAliases = b.modelGroups.Aliases()
 	}
-	if parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
+	if !result.CatchingUp &&
+		parser.AgentFilterLacksPerMessageTokenData(f.Agent) &&
 		db.NoTokenData(result.Totals) {
 		matchingSessions, err := b.db.GetUsageMatchingSessionCount(ctx, f)
 		if err != nil {
@@ -1001,9 +1099,18 @@ func (b *directBackend) UsageSummary(
 	return summary, nil
 }
 
+// SessionUsage reads one session's usage through LoadSessionUsage, the
+// path `session usage` uses for direct and PostgreSQL reads.
+func (b *directBackend) SessionUsage(
+	ctx context.Context, req SessionUsageRequest,
+) (*SessionUsageReport, error) {
+	return LoadSessionUsage(ctx, b.db, req)
+}
+
 func (b *directBackend) UsagePairwiseComparison(
 	ctx context.Context, req UsagePairwiseComparisonRequest,
 ) (*UsagePairwiseComparisonResponse, error) {
+	ctx = db.WithUsageWindowMemo(ctx)
 	var err error
 	req.Machine, err = db.ResolveMachineFilter(ctx, b.db, req.Machine)
 	if err != nil {
@@ -1018,6 +1125,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
+	var sides *db.UsagePairwiseSides
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1035,12 +1143,13 @@ func (b *directBackend) UsagePairwiseComparison(
 			right = b.modelGroups.Expand(right)
 		}
 		rankingFilter := base
-		rankingFilter.Breakdowns = true
+		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
 		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
+		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1095,18 +1204,28 @@ func (b *directBackend) UsagePairwiseComparison(
 
 	var leftResult db.DailyUsageResult
 	var rightResult db.DailyUsageResult
+	readSide := func(ctx context.Context, dimension string, filter db.UsageFilter) (db.DailyUsageResult, error) {
+		values := splitCSVTokens(filter.Model)
+		if dimension == "project" {
+			values = filter.ProjectFilterLabels()
+		}
+		if result, ok := sides.Side(dimension, values); ok {
+			return result, nil
+		}
+		return b.db.GetDailyUsage(ctx, filter)
+	}
 	group, groupCtx := errgroup.WithContext(ctx)
 	if !leftEmpty {
 		group.Go(func() error {
 			var readErr error
-			leftResult, readErr = b.db.GetDailyUsage(groupCtx, leftFilter)
+			leftResult, readErr = readSide(groupCtx, req.LeftDimension, leftFilter)
 			return readErr
 		})
 	}
 	if !rightEmpty {
 		group.Go(func() error {
 			var readErr error
-			rightResult, readErr = b.db.GetDailyUsage(groupCtx, rightFilter)
+			rightResult, readErr = readSide(groupCtx, req.RightDimension, rightFilter)
 			return readErr
 		})
 	}
@@ -1137,9 +1256,14 @@ const maxContentSearchContext = 10
 func (b *directBackend) SearchContent(
 	ctx context.Context, req ContentSearchRequest,
 ) (*ContentSearchResult, error) {
+	req, err := NormalizeContentSearchRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := ContentSearchContext(ctx, b, req)
+	defer cancel()
 	var excludeActiveSince time.Time
 	if req.ExcludeActiveSince != "" {
-		var err error
 		excludeActiveSince, err = time.Parse(time.RFC3339, req.ExcludeActiveSince)
 		if err != nil || excludeActiveSince.IsZero() {
 			return nil, &db.SearchInputError{Msg: "search: invalid exclude_active_since: use RFC3339"}
@@ -1172,11 +1296,13 @@ func (b *directBackend) SearchContent(
 	if err != nil {
 		return nil, err
 	}
-	page, err := b.db.SearchContent(ctx, db.ContentSearchFilter{
+	filter := db.ContentSearchFilter{
 		Pattern:            req.Pattern,
 		Mode:               req.Mode,
 		Sources:            req.Sources,
 		ExcludeSystem:      req.ExcludeSystem,
+		FailedOnly:         req.FailedOnly,
+		Tool:               req.Tool,
 		Project:            req.Project,
 		ExcludeProject:     req.ExcludeProject,
 		Machine:            req.Machine,
@@ -1201,20 +1327,47 @@ func (b *directBackend) SearchContent(
 		RevealSecrets: req.Reveal,
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
-	})
+	}
+	var page db.ContentSearchPage
+	candidateTruncated := false
+	if len(req.Concepts) > 0 && (req.FailedOnly || req.Tool != "") {
+		return nil, &db.SearchInputError{Msg: "search: failed and tool filters need substring or regex mode"}
+	}
+	if len(req.Concepts) > 0 {
+		page, candidateTruncated, err = b.searchContentConcepts(ctx, filter, req.Concepts)
+	} else {
+		page, err = b.db.SearchContent(ctx, filter)
+	}
+	var effectiveMode, note string
+	if err != nil && req.Mode == "hybrid" && req.KeywordFallback && errors.Is(err, db.ErrSemanticUnavailable) {
+		reason := "not set up"
+		if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
+			reason = unavailable.Reason
+		}
+		filter.KeywordOnly, effectiveMode, note = true, "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
+		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
+			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
+		}
+		if reason == "not set up" {
+			note += " To enable search by meaning, run `agentsview index embeddings build` or turn it on in Settings → Embeddings → Turn on."
+		}
+		page, err = b.db.SearchContent(ctx, filter)
+	}
 	if err != nil {
 		return nil, err
 	}
+	ctx, cancelFollowup := ContentSearchFollowupContext(ctx, b, req)
+	defer cancelFollowup()
 	revisionBound := true
 	for i := range page.Matches {
-		if page.Matches[i].TranscriptRevision == "" {
+		if !matchRevisionBound(page.Matches[i]) {
 			revisionBound = false
 			break
 		}
 	}
 	if req.Context > 0 {
 		contextBound, err := b.enrichContentContext(
-			ctx, page.Matches, req.Context, req.Reveal,
+			ctx, page.Matches, req.Context, req.Reveal, req.ExcludeSystem,
 		)
 		if err != nil {
 			return nil, err
@@ -1222,6 +1375,9 @@ func (b *directBackend) SearchContent(
 		revisionBound = revisionBound && contextBound
 	}
 	status, statusErr := b.memoryStatusForSearch(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	coverage := status.Coverage()
 	if statusErr != nil {
 		unknown := MemoryCapabilityStatus{Status: MemoryUnknown, Reason: "status_probe_failed"}
@@ -1236,7 +1392,25 @@ func (b *directBackend) SearchContent(
 		NextCursor:          page.NextCursor,
 		RevisionBound:       revisionBound,
 		Coverage:            coverage,
+		EffectiveMode:       effectiveMode,
+		Note:                note,
+		CandidateTruncated:  candidateTruncated,
 	}, nil
+}
+
+// contentContextConcurrency bounds the context-window reads one content
+// search page starts at once on a networked store.
+const contentContextConcurrency = 8
+
+// readsOverlap reports whether independent reads on store should run at
+// the same time. Each read on a networked store such as PostgreSQL waits on
+// a round trip, so overlapping them saves that wait. The local SQLite
+// archive answers in-process, and its small concurrent reads are slower
+// than the same reads in order: on a 12,600-session archive, 50 context
+// windows took 11 ms in order and 19 ms four at a time.
+func readsOverlap(store db.Store) bool {
+	_, local := store.(*db.DB)
+	return !local
 }
 
 // enrichContentContext populates ContextBefore/ContextAfter on each match
@@ -1254,7 +1428,7 @@ func (b *directBackend) SearchContent(
 // by the store -- they were never part of the search hit, so
 // ContentSearchFilter.RevealSecrets (which only governs snippet redaction)
 // never touches them. When reveal is false, every context message is
-// redacted here via redactMessageSecrets before being attached to the
+// redacted here via RedactMessageSecrets before being attached to the
 // match, so context_before/context_after never leak a secret from an
 // adjacent message regardless of transport (HTTP, CLI, MCP all share this
 // path). When reveal is true the raw messages are attached unchanged, same
@@ -1268,50 +1442,71 @@ func (b *directBackend) SearchContent(
 // the revision-bound claim instead of advertising context from a
 // transcript version the citation does not describe.
 func (b *directBackend) enrichContentContext(
-	ctx context.Context, matches []db.ContentMatch, n int, reveal bool,
+	ctx context.Context, matches []db.ContentMatch, n int, reveal, excludeSystem bool,
 ) (bool, error) {
-	bound := true
+	// Each match reads its own window, so on a networked store the reads
+	// run concurrently. Every goroutine writes only its own match and its
+	// own stale flag.
+	stale := make([]bool, len(matches))
+	group, groupCtx := errgroup.WithContext(ctx)
+	if readsOverlap(b.db) {
+		group.SetLimit(contentContextConcurrency)
+	} else {
+		group.SetLimit(1)
+	}
 	for i := range matches {
 		m := &matches[i]
 		if m.Ordinal < 0 {
 			continue
 		}
-		anchor := m.Ordinal
-		revision := ""
-		msgs, err := b.db.GetMessagesWindow(ctx, m.SessionID, db.MessageWindow{
-			Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+		group.Go(func() error {
+			anchor := m.Ordinal
+			revision := ""
+			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
+				Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+			})
+			if err != nil {
+				return fmt.Errorf("content search context: %w", err)
+			}
+			stale[i] = revision != m.TranscriptRevision
+			for _, msg := range msgs {
+				// The search's system filter covers its context too, so a
+				// caller that excluded hook output does not get it back as
+				// a neighbouring message.
+				if excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+					continue
+				}
+				if !reveal {
+					msg = RedactMessageSecrets(msg)
+				}
+				switch {
+				case msg.Ordinal < anchor:
+					m.ContextBefore = append(m.ContextBefore, msg)
+				case msg.Ordinal > anchor:
+					m.ContextAfter = append(m.ContextAfter, msg)
+				}
+			}
+			return nil
 		})
-		if err != nil {
-			return false, fmt.Errorf("content search context: %w", err)
-		}
-		if revision != m.TranscriptRevision {
-			bound = false
-		}
-		for _, msg := range msgs {
-			if !reveal {
-				msg = redactMessageSecrets(msg)
-			}
-			switch {
-			case msg.Ordinal < anchor:
-				m.ContextBefore = append(m.ContextBefore, msg)
-			case msg.Ordinal > anchor:
-				m.ContextAfter = append(m.ContextAfter, msg)
-			}
-		}
 	}
-	return bound, nil
+	if err := group.Wait(); err != nil {
+		return false, err
+	}
+	return !slices.Contains(stale, true), nil
 }
 
-// redactMessageSecrets returns a copy of m with every secret-shaped span
+// RedactMessageSecrets returns a copy of m with every secret-shaped span
 // masked in its user-visible text fields: message content, thinking text,
 // and each tool call's input/output payloads (InputJSON, ResultContent, and
 // every ResultEvent's Content). It mirrors the masking the search-snippet
 // path already applies via secrets.RedactWindow, but a context message has
 // no known match offset to window around, so the whole-string secrets.Redact
-// scan is used instead. m.ToolResults is not touched: it is a transient
+// scan is used instead. Tool payloads go through secrets.RedactJSON, which
+// scans decoded strings so JSON escapes cannot hide a secret. Session HTML
+// and Markdown exports use it too. m.ToolResults is not touched: it is a transient
 // parse-time field (json:"-") that GetMessagesWindow never populates, so it
 // never reaches a transport response.
-func redactMessageSecrets(m db.Message) db.Message {
+func RedactMessageSecrets(m db.Message) db.Message {
 	m.Content = secrets.Redact(m.Content)
 	m.ThinkingText = secrets.Redact(m.ThinkingText)
 	if len(m.ToolCalls) == 0 {
@@ -1319,12 +1514,12 @@ func redactMessageSecrets(m db.Message) db.Message {
 	}
 	toolCalls := make([]db.ToolCall, len(m.ToolCalls))
 	for i, tc := range m.ToolCalls {
-		tc.InputJSON = secrets.Redact(tc.InputJSON)
-		tc.ResultContent = secrets.Redact(tc.ResultContent)
+		tc.InputJSON = secrets.RedactJSON(tc.InputJSON)
+		tc.ResultContent = secrets.RedactJSON(tc.ResultContent)
 		if len(tc.ResultEvents) > 0 {
 			events := make([]db.ToolResultEvent, len(tc.ResultEvents))
 			for j, ev := range tc.ResultEvents {
-				ev.Content = secrets.Redact(ev.Content)
+				ev.Content = secrets.RedactJSON(ev.Content)
 				events[j] = ev
 			}
 			tc.ResultEvents = events
@@ -1345,15 +1540,27 @@ func (b *directBackend) ListRecallEntries(
 	if err := db.ValidateRecallQuery(query); err != nil {
 		return nil, err
 	}
+	query = db.NormalizeRecallQuery(query)
+	if err := ValidateRecallListQuery(query); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(f.Query) == "" {
-		entries, err := b.db.ListRecallEntries(ctx, query)
+		var cursor *RecallListCursor
+		if f.Cursor != "" {
+			decoded, err := DecodeRecallListCursor(f.Cursor)
+			if err != nil || decoded.FilterHash != RecallListFilterHash(query) {
+				return nil, db.ErrInvalidRecallQuery
+			}
+			cursor = &decoded
+		}
+		entries, next, err := ListRecentRecallEntriesPage(ctx, b.db, query, cursor)
 		if err != nil {
 			return nil, err
 		}
-		return &RecallList{
-			RecallEntries: recallResultsFromRecallEntries(entries),
-			TrustedOnly:   f.TrustedOnly,
-		}, nil
+		return &RecallList{RecallEntries: entries, TrustedOnly: f.TrustedOnly, NextCursor: next}, nil
+	}
+	if f.Cursor != "" {
+		return nil, db.ErrInvalidRecallQuery
 	}
 	page, err := b.db.QueryRecallEntries(ctx, query)
 	if err != nil {
@@ -1366,14 +1573,6 @@ func (b *directBackend) ListRecallEntries(
 		RecallEntries: page.RecallEntries,
 		TrustedOnly:   f.TrustedOnly,
 	}, nil
-}
-
-func recallResultsFromRecallEntries(entries []db.RecallEntry) []db.RecallResult {
-	out := make([]db.RecallResult, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, db.RecallResult{RecallEntry: entry})
-	}
-	return out
 }
 
 func (b *directBackend) GetRecallEntry(
@@ -1406,6 +1605,8 @@ func (b *directBackend) ImportRecallEntries(
 func recallFilterToDB(f RecallFilter) db.RecallQuery {
 	return db.RecallQuery{
 		Text:                f.Query,
+		UpdatedSince:        f.UpdatedSince,
+		CreatedSince:        f.CreatedSince,
 		Project:             f.Project,
 		CWD:                 f.CWD,
 		GitBranch:           f.GitBranch,
@@ -1524,12 +1725,16 @@ func (b *directBackend) Stats(
 		IncludeProjects:        f.IncludeProjects,
 		ExcludeProjects:        f.ExcludeProjects,
 		Timezone:               f.Timezone,
+		OutcomesOnly:           f.OutcomesOnly,
 		IncludeGitOutcomes:     f.IncludeGitOutcomes,
 		IncludeGitHubOutcomes:  f.IncludeGitHubOutcomes,
 		GHToken:                f.GHToken,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if f.OutcomesOnly {
+		return stats, nil
 	}
 	archiveOnly, err := b.local.IsArchiveOnly(ctx)
 	if err != nil {
@@ -1729,4 +1934,20 @@ func cursorAttributionSource(status, warning string) db.CodeAttributionSource {
 		out.Warnings = []string{warning}
 	}
 	return out
+}
+
+func (b *directBackend) SessionCommits(ctx context.Context, id string) (*db.SessionCommitList, error) {
+	reader, ok := b.db.(db.CommitLinkReader)
+	if !ok {
+		return nil, db.ErrCommitLinksUnavailable
+	}
+	return reader.SessionCommitLinks(ctx, id)
+}
+
+func (b *directBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+	reader, ok := b.db.(db.CommitLinkReader)
+	if !ok {
+		return nil, db.ErrCommitLinksUnavailable
+	}
+	return reader.CommitSessionLinks(ctx, shas, origin)
 }

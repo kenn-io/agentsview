@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import {
   Virtualizer,
   type VirtualizerOptions,
@@ -90,17 +91,23 @@ function createBaseVirtualizer<TScroll extends Element | Window, TItem extends E
     }
     lastMeasureCacheKey = opts.measureCacheKey;
 
-    // TanStack notifies only when the visible range changes. Without a range
-    // (for example, a list remounted into a zero-height viewport) it can never
-    // notify, yet a new count still changes the total size readers render.
-    // With a range, TanStack's own notification keeps scroll anchoring in step,
-    // and an extra early re-render would move the message list's scroll.
-    const countChanged = opts.count !== instance.options.count;
+    const getItemKey = opts.getItemKey;
+    const orderChanged =
+      opts.count === instance.options.count &&
+      getItemKey !== undefined &&
+      instance.getVirtualItems().some((item) => item.key !== getItemKey(item.index));
     instance.setOptions(resolvedOpts);
     instance._willUpdate();
-    if (countChanged && instance.range == null) _version++;
+    // A reorder can leave the visible range unchanged, so TanStack won't notify.
+    if (orderChanged) untrack(() => _version++);
 
     postUpdate?.(instance, opts, cacheKeyChanged);
+
+    // setOptions does not notify, and TanStack notifies only when the
+    // rendered index range changes. Without this, a new item count that
+    // keeps the range indexes, or leaves the scroll offset past the new end,
+    // would keep the old rows and total size on screen.
+    untrack(() => _version++);
 
     return () => {
       instance?._willUpdate();
@@ -117,12 +124,12 @@ function createBaseVirtualizer<TScroll extends Element | Window, TItem extends E
 }
 
 function scrollReconcileState(v: Virtualizer<HTMLElement, HTMLElement>) {
-  // Public cancelScroll() arrives in @tanstack/virtual-core 3.18.0; switch to it on upgrade.
+  // TanStack has no public read of the in-flight scroll target.
   return v as unknown as { scrollState: { index: number | null } | null };
 }
 
 export function cancelScrollReconcile(v: Virtualizer<HTMLElement, HTMLElement> | undefined) {
-  if (v) scrollReconcileState(v).scrollState = null;
+  v?.cancelScroll();
 }
 
 export function createVirtualizer(optsFn: () => ElementOpts) {

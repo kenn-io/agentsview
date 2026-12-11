@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,9 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			stubPGReadStore(t, store)
 			orig := wireReplicaReadVectorSearchFn
 			var adopted config.Config
-			wireReplicaReadVectorSearchFn = func(cfg config.Config, backend storage.Replica, got db.Store) {
+			var warmer *queryWarmer
+			wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, got db.Store, gotWarmer *queryWarmer) {
+				warmer = gotWarmer
 				assert.Same(t, db.Store(store), got)
 				assert.Equal(t, "pg", backend.Name())
 				require.NotNil(t, cfg.DeploymentEmbeddings, "PG vector reads need the deployment embeddings transport")
@@ -47,6 +50,7 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			}
 			t.Cleanup(func() { wireReplicaReadVectorSearchFn = orig })
 			cmd := parseCommand(t, args)
+			cmd.SetContext(t.Context())
 			resolve := resolveService
 			if args[0] == "mcp" {
 				resolve = resolveMCPService
@@ -59,7 +63,15 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 				_, cleanup, err = resolve(cmd)
 			}
 			require.NoError(t, err)
-			t.Cleanup(cleanup)
+			if args[0] == "mcp" {
+				require.NotNil(t, warmer)
+				require.NoError(t, warmer.ctx.Err())
+				cleanup()
+				require.ErrorIs(t, warmer.ctx.Err(), context.Canceled)
+			} else {
+				assert.Nil(t, warmer)
+				cleanup()
+			}
 			assert.True(t, adopted.Vector.Enabled)
 			assert.Equal(t, publishedRecipe().Fingerprint, vectorGeneration(adopted.Vector.Embeddings).Fingerprint())
 			assert.Equal(t, "http://127.0.0.1:30000/v1", adopted.Vector.Embeddings.Servers["deployment"].Endpoint)
@@ -106,13 +118,13 @@ func TestReplicaVectorReasons(t *testing.T) {
 	backend := pgReplica{}
 	assert.Equal(t,
 		"semantic search: PostgreSQL has no embedding generation matching fingerprint "+
-			"abc123 (present: def456, ghi789); run 'agentsview pg push' from a machine "+
+			"abc123 (present: def456, ghi789); run 'agentsview replica pg push' from a machine "+
 			"with a matching [vector.embeddings] config",
 		replicaVectorUnavailableReason(backend,
 			"PostgreSQL has no embedding generation matching fingerprint abc123",
 			[]storage.VectorGenerationInfo{{Fingerprint: "def456"}, {Fingerprint: "ghi789"}}))
 	assert.Equal(t,
-		"semantic search: no match (present: ); run 'agentsview pg push' from a "+
+		"semantic search: no match (present: ); run 'agentsview replica pg push' from a "+
 			"machine with a matching [vector.embeddings] config",
 		replicaVectorUnavailableReason(backend, "no match", nil))
 }
@@ -120,15 +132,15 @@ func TestReplicaVectorReasons(t *testing.T) {
 func TestWireReplicaVectorSearchRecordsVectorDisabledReason(t *testing.T) {
 	store := &postgres.Store{}
 	require.NoError(t, wireReplicaVectorSearch(
-		t.Context(), config.Config{}, pgReplica{}, store, "pg serve"))
+		t.Context(), config.Config{}, pgReplica{}, store, "pg serve", nil))
 
 	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "hello", Mode: "semantic",
 	})
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 	assert.Contains(t, err.Error(), "PostgreSQL requires [vector] enabled")
-	assert.Contains(t, err.Error(), "agentsview pg push")
-	assert.NotContains(t, err.Error(), "agentsview embeddings build")
+	assert.Contains(t, err.Error(), "agentsview replica pg push")
+	assert.NotContains(t, err.Error(), "agentsview index embeddings build")
 }
 
 // nonVectorReplica is a replica that does not implement
@@ -145,7 +157,7 @@ func TestWireReplicaVectorSearchRecordsUnsupportedBackend(t *testing.T) {
 	cfg := config.Config{}
 	cfg.Vector.Enabled = true
 	require.NoError(t, wireReplicaVectorSearch(
-		t.Context(), cfg, nonVectorReplica{}, store, "other serve"))
+		t.Context(), cfg, nonVectorReplica{}, store, "other serve", nil))
 
 	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "hello", Mode: "hybrid",
@@ -168,7 +180,7 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 	var gotBackend storage.Replica
 	calls := 0
 	orig := wireReplicaReadVectorSearchFn
-	wireReplicaReadVectorSearchFn = func(cfg config.Config, backend storage.Replica, store db.Store) {
+	wireReplicaReadVectorSearchFn = func(_ context.Context, cfg config.Config, backend storage.Replica, store db.Store, _ *queryWarmer) {
 		calls++
 		gotCfg = cfg
 		gotBackend = backend
@@ -178,10 +190,10 @@ func TestNewPGReadServiceRunsVectorWiring(t *testing.T) {
 
 	cfg := config.Config{}
 	cfg.Vector.Enabled = true
-	svc, cleanup, err := newPGReadService(cfg, config.PGConfig{
+	svc, cleanup, err := newPGReadService(t.Context(), cfg, config.PGConfig{
 		URL:    "postgres://example.test/agentsview",
 		Schema: "agentsview",
-	})
+	}, false)
 	require.NoError(t, err)
 	require.NotNil(t, svc)
 	t.Cleanup(cleanup)
@@ -203,6 +215,6 @@ func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
 	cfg.Vector.Enabled = true
 
 	require.NotPanics(t, func() {
-		wireReplicaReadVectorSearch(cfg, pgReplica{}, fakeStore)
+		wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, fakeStore, nil)
 	})
 }

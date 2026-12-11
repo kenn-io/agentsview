@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +35,7 @@ func TestDecideCompactRoute(t *testing.T) {
 			wantErr:    "--staging-dir requires direct archive access",
 		},
 		{
-			name: "read-only pg or duckdb server compacts directly",
+			name: "read-only pg server compacts directly",
 			tr:   transport{Mode: transportHTTP, ReadOnly: true},
 		},
 		{
@@ -86,13 +88,44 @@ func TestDBCompactResultJSONNewline(t *testing.T) {
 	require.Equal(t, byte('\n'), output.Bytes()[output.Len()-1])
 }
 
-func TestRequestDBCompactRejectsEmptySuccess(t *testing.T) {
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer endpoint.Close()
-
-	_, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{})
-
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+func TestRequestDBCompactResponse(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		sse, done bool
+		wantErr   string
+	}{
+		{name: "empty success", wantErr: io.ErrUnexpectedEOF.Error()},
+		{name: "SSE stream", sse: true, done: true},
+		{name: "stream without done", sse: true, wantErr: "compaction outcome is unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.Header.Get("Accept"), "text/event-stream")
+				if tt.sse {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\n")
+					if tt.done {
+						_, _ = io.WriteString(w, "event: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
+					}
+				}
+			}))
+			defer endpoint.Close()
+			var phases []string
+			result, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				if !tt.sse {
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					return
+				}
+				require.ErrorContains(t, err, "whether saving resumed")
+				var notStarted storage.PushNotStartedError
+				require.NotErrorAs(t, err, &notStarted)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []string{"building"}, phases)
+			require.Equal(t, int64(42), result.ReclaimedBytes)
+		})
+	}
 }

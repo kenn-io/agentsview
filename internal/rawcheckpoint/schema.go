@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 func (s *Store) init(ctx context.Context) error {
 	var version int
@@ -100,6 +100,13 @@ func (s *Store) init(ctx context.Context) error {
 			}
 		}
 	}
+	if version < 11 {
+		for _, statement := range versionElevenMigrationStatements {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("rawcheckpoint: migrate schema to version 11: %w", err)
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return fmt.Errorf("rawcheckpoint: set schema version: %w", err)
@@ -110,7 +117,7 @@ func (s *Store) init(ctx context.Context) error {
 	return nil
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionOneSchemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS device_config (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -129,7 +136,7 @@ var versionOneSchemaStatements = []string{
 	)`,
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionTwoMigrationStatements = []string{
 	`ALTER TABLE raw_sources ADD COLUMN latest_capture_id TEXT NOT NULL DEFAULT ''`,
 	`CREATE TABLE outbox_config (
@@ -256,7 +263,7 @@ var versionTwoMigrationStatements = []string{
 	`CREATE INDEX outbox_objects_state_idx ON outbox_objects(state)`,
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionThreeMigrationStatements = []string{
 	`ALTER TABLE outbox_generations
 		ADD COLUMN retry_at TEXT NOT NULL DEFAULT ''`,
@@ -336,21 +343,21 @@ var versionFiveMigrationStatements = []string{
 		FROM raw_coverage WHERE state = 'degraded'`,
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionSixMigrationStatements = []string{
 	`ALTER TABLE outbox_config
 		ADD COLUMN max_outbox_bytes INTEGER NOT NULL DEFAULT 1073741824
 		CHECK (max_outbox_bytes > 0)`,
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionSevenMigrationStatements = []string{
 	`ALTER TABLE outbox_generations
 		ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0
 		CHECK (attempt_count >= 0)`,
 }
 
-//nolint:kennlint // Shipped migration constraints must remain unchanged for historical upgrades.
+//nolint:kennlint // sqlcheck: Shipped migration constraints must remain unchanged for historical upgrades.
 var versionEightMigrationStatements = []string{
 	`ALTER TABLE raw_sources
 		ADD COLUMN observation_revision INTEGER NOT NULL DEFAULT 0
@@ -366,4 +373,21 @@ var versionEightMigrationStatements = []string{
 var versionTenMigrationStatements = []string{
 	`CREATE INDEX raw_source_base_objects_object_idx
 		ON raw_source_base_objects(sha256, length)`,
+}
+
+// Record when each source was last captured and when its head was last
+// acknowledged, backfill existing rows, and index both timestamps so frequent
+// daemon status summaries avoid full raw_sources table scans.
+var versionElevenMigrationStatements = []string{
+	`ALTER TABLE raw_sources ADD COLUMN head_acknowledged_at TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE raw_sources ADD COLUMN last_captured_at TEXT NOT NULL DEFAULT ''`,
+	`UPDATE raw_sources SET last_captured_at = updated_at
+		WHERE latest_capture_id != '' AND last_captured_at = ''`,
+	`UPDATE raw_sources SET head_acknowledged_at = updated_at
+		WHERE head_receipt != '' AND head_acknowledged_at = ''
+			AND (latest_capture_id = '' OR latest_capture_id = head_capture_id)`,
+	`CREATE INDEX raw_sources_last_captured_at_idx
+		ON raw_sources(last_captured_at) WHERE last_captured_at != ''`,
+	`CREATE INDEX raw_sources_head_acknowledged_at_idx
+		ON raw_sources(head_acknowledged_at) WHERE head_acknowledged_at != ''`,
 }

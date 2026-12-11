@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -17,7 +18,7 @@ func (h *HostedStore) GetSessionFull(ctx context.Context, id string) (*db.Sessio
 }
 
 func (h *HostedStore) getSession(ctx context.Context, id string, full bool) (*db.Session, error) {
-	return hostedRead(ctx, h, func(_ hostedRevision) (*db.Session, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (*db.Session, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil || target.SessionID == "" {
 			return nil, err
@@ -40,7 +41,7 @@ func (h *HostedStore) getSession(ctx context.Context, id string, full bool) (*db
 }
 
 func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
-	return hostedRead(ctx, h, func(rev hostedRevision) (db.SessionPage, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SessionPage, error) {
 		q := f
 		var err error
 		if f.IDs != nil {
@@ -75,7 +76,7 @@ func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.
 }
 
 func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
-	return hostedRead(ctx, h, func(rev hostedRevision) (db.SidebarSessionIndex, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SidebarSessionIndex, error) {
 		q := f
 		var err error
 		q.Cursor, err = h.openCursor(f.Cursor, rev)
@@ -90,6 +91,7 @@ func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFi
 		r := hostedRefs{}
 		for i := range p.Sessions {
 			r.add(&p.Sessions[i].ID)
+			r.sourceMachines(p.Sessions[i].ID, &p.Sessions[i].SourceMachines)
 			r.parent(p.Sessions[i].ID, &p.Sessions[i].ParentSessionID, &p.Sessions[i].ParentSessionIDs)
 		}
 		if err = r.mapIDs(ctx, h); err != nil {
@@ -101,7 +103,7 @@ func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFi
 }
 
 func (h *HostedStore) GetChildSessions(ctx context.Context, id string) ([]db.Session, error) {
-	return hostedRead(ctx, h, func(_ hostedRevision) ([]db.Session, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) ([]db.Session, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil || target.SessionID == "" {
 			return nil, err
@@ -149,14 +151,24 @@ func (h *HostedStore) findAliases(ctx context.Context, term string, limit int, s
 	if limit <= 0 || limit > db.MaxSessionLimit {
 		limit = db.MaxSessionLimit
 	}
-	return hostedRead(ctx, h, func(_ hostedRevision) ([]string, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) ([]string, error) {
+		if suffix {
+			var trashed bool
+			err := h.physical.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE provenance_kind='legacy' AND id=$1 AND deleted_at IS NOT NULL)`, term).Scan(&trashed)
+			if err != nil {
+				return nil, err
+			}
+			if trashed {
+				return nil, db.ErrSessionTrashed
+			}
+		}
 		predicate := `strpos(a.alias_id,$1)>0`
 		if suffix {
-			predicate = `right(a.alias_id,length($1))=$1`
+			predicate = `(a.alias_id=$1 OR right(a.alias_id,length($1)+1)=':'||$1 OR right(a.alias_id,length($1)+1)='~'||$1)`
 		}
-		rows, err := h.physical.pg.QueryContext(ctx, `SELECT DISTINCT s.id FROM raw_session_public_aliases a JOIN raw_session_branches b ON b.group_id=a.group_id AND (a.anchor_branch='' OR a.anchor_branch=b.branch_id) JOIN sessions s ON s.id=b.session_id WHERE b.active AND NOT COALESCE((SELECT c.value::boolean FROM raw_curation c WHERE c.group_id=b.group_id AND c.field='excluded' AND c.branch_id IN ('',b.branch_id) ORDER BY c.branch_id DESC LIMIT 1),false) AND `+predicate+` UNION SELECT id FROM sessions WHERE provenance_kind='legacy' AND `+func() string {
+		rows, err := h.physical.pg.QueryContext(ctx, `SELECT DISTINCT s.id FROM raw_session_public_aliases a JOIN raw_session_branches b ON b.group_id=a.group_id AND (a.anchor_branch='' OR a.anchor_branch=b.branch_id) JOIN sessions s ON s.id=b.session_id WHERE b.active AND s.deleted_at IS NULL AND NOT COALESCE(`+rawBranchExclusionSQL("b", "")+`,false) AND `+predicate+` UNION SELECT id FROM sessions WHERE provenance_kind='legacy' AND deleted_at IS NULL AND `+func() string {
 			if suffix {
-				return `right(id,length($1))=$1`
+				return `(id=$1 OR right(id,length($1)+1)=':'||$1 OR right(id,length($1)+1)='~'||$1)`
 			}
 			return `strpos(id,$1)>0`
 		}()+` ORDER BY 1 LIMIT $2`, term, limit)
@@ -189,24 +201,26 @@ func (h *HostedStore) findAliases(ctx context.Context, term string, limit int, s
 }
 
 func (h *HostedStore) GetMessages(ctx context.Context, id string, from, limit int, asc bool) ([]db.Message, error) {
-	return h.readMessages(ctx, id, func(p string) ([]db.Message, error) { return h.physical.GetMessages(ctx, p, from, limit, asc) })
+	return h.readMessages(ctx, id, func(h *HostedStore, p string) ([]db.Message, error) {
+		return h.physical.GetMessages(ctx, p, from, limit, asc)
+	})
 }
 
 func (h *HostedStore) GetMessagesWindow(ctx context.Context, id string, w db.MessageWindow) ([]db.Message, error) {
-	return h.readMessages(ctx, id, func(p string) ([]db.Message, error) { return h.physical.GetMessagesWindow(ctx, p, w) })
+	return h.readMessages(ctx, id, func(h *HostedStore, p string) ([]db.Message, error) { return h.physical.GetMessagesWindow(ctx, p, w) })
 }
 
 func (h *HostedStore) GetAllMessages(ctx context.Context, id string) ([]db.Message, error) {
-	return h.readMessages(ctx, id, func(p string) ([]db.Message, error) { return h.physical.GetAllMessages(ctx, p) })
+	return h.readMessages(ctx, id, func(h *HostedStore, p string) ([]db.Message, error) { return h.physical.GetAllMessages(ctx, p) })
 }
 
-func (h *HostedStore) readMessages(ctx context.Context, id string, read func(string) ([]db.Message, error)) ([]db.Message, error) {
-	return hostedRead(ctx, h, func(_ hostedRevision) ([]db.Message, error) {
+func (h *HostedStore) readMessages(ctx context.Context, id string, read func(*HostedStore, string) ([]db.Message, error)) ([]db.Message, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) ([]db.Message, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil || target.SessionID == "" {
 			return nil, err
 		}
-		msgs, err := read(target.SessionID)
+		msgs, err := read(h, target.SessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -217,31 +231,35 @@ func (h *HostedStore) readMessages(ctx context.Context, id string, read func(str
 	})
 }
 
-func hostedDetail[T any](ctx context.Context, h *HostedStore, id string, read func(string) (T, error)) (T, error) {
-	return hostedRead(ctx, h, func(_ hostedRevision) (T, error) {
+func hostedDetail[T any](ctx context.Context, h *HostedStore, id string, read func(*HostedStore, string) (T, error)) (T, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (T, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil || target.SessionID == "" {
 			var zero T
 			return zero, err
 		}
-		return read(target.SessionID)
+		return read(h, target.SessionID)
 	})
 }
 
 func (h *HostedStore) GetResumeModelCounts(ctx context.Context, id string) ([]db.ModelCount, error) {
-	return hostedDetail(ctx, h, id, func(p string) ([]db.ModelCount, error) { return h.physical.GetResumeModelCounts(ctx, p) })
+	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) ([]db.ModelCount, error) {
+		return h.physical.GetResumeModelCounts(ctx, p)
+	})
 }
 
 func (h *HostedStore) GetSessionActivity(ctx context.Context, id string) (*db.SessionActivityResponse, error) {
-	return hostedDetail(ctx, h, id, func(p string) (*db.SessionActivityResponse, error) { return h.physical.GetSessionActivity(ctx, p) })
+	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) (*db.SessionActivityResponse, error) {
+		return h.physical.GetSessionActivity(ctx, p)
+	})
 }
 
 func (h *HostedStore) SearchSession(ctx context.Context, id, query string) ([]int, error) {
-	return hostedDetail(ctx, h, id, func(p string) ([]int, error) { return h.physical.SearchSession(ctx, p, query) })
+	return hostedDetail(ctx, h, id, func(h *HostedStore, p string) ([]int, error) { return h.physical.SearchSession(ctx, p, query) })
 }
 
 func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (string, error) {
-	return hostedRead(ctx, h, func(_ hostedRevision) (string, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (string, error) {
 		target, err := h.resolve(ctx, id)
 		if err != nil {
 			return "", err
@@ -270,5 +288,95 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 			}
 		}
 		return strings.TrimPrefix(memberID, session.Agent+":"), nil
+	})
+}
+
+// GetSessionTreeMarker reads hosted identity and content in one snapshot.
+func (h *HostedStore) GetSessionTreeMarker(ctx context.Context, id string) (db.SessionTreeSnapshot, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (db.SessionTreeSnapshot, error) {
+		target, err := h.resolve(ctx, id)
+		if err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		if target.SessionID == "" {
+			return db.SessionTreeSnapshot{}, errors.New("session not found")
+		}
+		membership := `parent_session_id = $1`
+		if !target.Legacy {
+			membership = `id IN (SELECT owner.session_id ` + hostedLinkFromSQL + ` AND e.kind='parent' AND target.session_id=$1)`
+		}
+		rows, err := h.physical.pg.QueryContext(ctx, "SELECT id, "+sessionVersionColumns+", COALESCE(raw_content_revision, ''), COALESCE(raw_group_id, '') FROM sessions WHERE id=$1 OR (("+membership+") AND deleted_at IS NULL)", target.SessionID)
+		if err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		defer rows.Close()
+		var entries []db.SessionTreeEntry
+		groups := map[string]string{}
+		var groupIDs []string
+		for rows.Next() {
+			var e db.SessionTreeEntry
+			var v sessionVersionRow
+			var content, group string
+			fields := append([]any{&e.ID}, v.fields()...)
+			fields = append(fields, &content, &group)
+			if err := rows.Scan(fields...); err != nil {
+				return db.SessionTreeSnapshot{}, err
+			}
+			e.Count, e.Version = v.count, v.version()
+			e.State = &db.SessionTreeState{State: db.SessionWatchResolved, ContentRevision: content}
+			groups[e.ID] = group
+			if group != "" {
+				groupIDs = append(groupIDs, group)
+			}
+			entries = append(entries, e)
+		}
+		if err := rows.Err(); err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		rows.Close()
+		var parent *db.SessionTreeEntry
+		var children []db.SessionTreeEntry
+		for _, e := range entries {
+			if e.ID == target.SessionID {
+				parent = &e
+			} else {
+				children = append(children, e)
+			}
+		}
+		if parent == nil {
+			return db.SessionTreeSnapshot{}, errors.New("session not found")
+		}
+		entries = append([]db.SessionTreeEntry{*parent}, children...)
+		variants := map[string][]string{}
+		if len(groupIDs) > 0 {
+			rows, err := h.physical.pg.QueryContext(ctx, `SELECT b.group_id, g.base_alias, min(b.branch_id) FROM raw_session_branches b JOIN raw_session_groups g ON g.group_id=b.group_id WHERE b.group_id=ANY($1) AND b.active AND NOT COALESCE(`+rawBranchExclusionSQL("b", "")+`,false) GROUP BY b.group_id,g.base_alias,b.session_id ORDER BY b.group_id,min(b.branch_id)`, groupIDs)
+			if err != nil {
+				return db.SessionTreeSnapshot{}, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var group, base, branch string
+				if err := rows.Scan(&group, &base, &branch); err != nil {
+					return db.SessionTreeSnapshot{}, err
+				}
+				variants[group] = append(variants[group], base+"~"+branch)
+			}
+			if err := rows.Err(); err != nil {
+				return db.SessionTreeSnapshot{}, err
+			}
+			rows.Close()
+		}
+		refs := hostedRefs{}
+		for i := range entries {
+			entries[i].State.Variants = variants[groups[entries[i].ID]]
+			refs.add(&entries[i].ID)
+		}
+		if err := refs.mapIDs(ctx, h); err != nil {
+			return db.SessionTreeSnapshot{}, err
+		}
+		for i := range entries {
+			entries[i].State.PublicID = entries[i].ID
+		}
+		return db.NewSessionTreeSnapshot(entries)
 	})
 }

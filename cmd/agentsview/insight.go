@@ -39,8 +39,12 @@ func (e *insightHTTPError) Unwrap() error { return e.err }
 
 func newInsightCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "insight",
-		Short:        "Generate and inspect stored Activity Insights",
+		Use:   "insight",
+		Short: "Generate and inspect stored Activity Insights",
+		Long: "Read stored Activity Insights or ask a configured analysis agent to generate a new one through the daemon. " +
+			"Generation can invoke an external agent and needs the corresponding setup.",
+		Example: "  agentsview insight list --json\n" +
+			"  agentsview insight get <id> --json",
 		GroupID:      groupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -56,6 +60,7 @@ func newInsightCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newInsightListCommand())
 	cmd.AddCommand(newInsightGetCommand())
@@ -74,6 +79,9 @@ func newInsightListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := applySavedRemote(cmd); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
@@ -132,6 +140,9 @@ func newInsightGetCommand() *cobra.Command {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
 				return fmt.Errorf("invalid insight ID %q: %w", args[0], err)
+			}
+			if err := applySavedRemote(cmd); err != nil {
+				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
@@ -280,7 +291,11 @@ func doInsightRequest(
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client, err := requestsign.ClientFromEnvironment(baseURL, &http.Client{Timeout: 0})
+	httpClient := &http.Client{
+		Timeout:       0,
+		CheckRedirect: apiclient.SameOriginCheckRedirect(baseURL),
+	}
+	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
 	if err != nil {
 		return nil, err
 	}

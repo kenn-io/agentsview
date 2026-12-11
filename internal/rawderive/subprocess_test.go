@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,10 +21,10 @@ import (
 func TestSandboxWirePreservesPartialOutcome(t *testing.T) {
 	in := ParsedManifest{ReplaceSessionContent: true, Outcome: parser.ParseOutcome{ForceReplace: true, ResultSetComplete: false, ExcludedSessionIDs: []string{"excluded"}, SourceErrors: []parser.SourceError{{SessionID: "failed", SourceKey: "source", Retryable: true, Err: errors.New("private source contents")}}, Results: []parser.ParseResultOutcome{{DataVersion: parser.DataVersionNeedsRetry, RetryReason: "retry", Result: parser.ParseResult{Session: parser.ParsedSession{ID: "good"}}}}}}
 	in.Outcome.Results[0].Result.Messages = []parser.ParsedMessage{{ToolCalls: []parser.ParsedToolCall{{ResultEvents: []parser.ParsedToolResultEvent{{RawContentDigest: []byte{1, 2, 3}, Content: "result"}}}}}}
-	encoded, err := encodeParserOutcome(in)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "private source contents")
-	out, err := decodeParserOutcome(encoded)
+	var encoded bytes.Buffer
+	require.NoError(t, encodeParserOutcome(&encoded, in))
+	assert.NotContains(t, encoded.String(), "private source contents")
+	out, err := decodeParserOutcome(bytes.NewReader(encoded.Bytes()))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"excluded"}, out.Outcome.ExcludedSessionIDs)
 	assert.Equal(t, []byte{1, 2, 3}, out.Outcome.Results[0].Result.Messages[0].ToolCalls[0].ResultEvents[0].RawContentDigest)
@@ -35,9 +36,9 @@ func TestSandboxWirePreservesPartialOutcome(t *testing.T) {
 	assert.Equal(t, "failed", out.Outcome.SourceErrors[0].SessionID)
 	require.Error(t, out.Outcome.SourceErrors[0].Err)
 	assert.Equal(t, parser.DataVersionNeedsRetry, out.Outcome.Results[0].DataVersion)
-	_, err = decodeParserOutcome(append(encoded, []byte(" {}")...))
+	_, err = decodeParserOutcome(io.MultiReader(bytes.NewReader(encoded.Bytes()), strings.NewReader(" {}")))
 	require.Error(t, err)
-	_, err = decodeParserOutcome([]byte(`{"Unexpected":true}`))
+	_, err = decodeParserOutcome(strings.NewReader(`{"Unexpected":true}`))
 	require.ErrorIs(t, err, errParserProtocol)
 }
 
@@ -46,44 +47,243 @@ func TestParserProcessHarness(t *testing.T) {
 		return
 	}
 	switch os.Args[len(os.Args)-1] {
-	case "blocked":
+	case "before_ready":
+		<-time.After(time.Hour)
+	case "blocked", "blocked_stdin":
 		os.Stdout.WriteString("READY\n")
 		<-time.After(time.Hour)
 	case "stdout":
 		os.Stdout.WriteString("READY\n")
 		for {
-			os.Stdout.Write(bytes.Repeat([]byte("x"), 4096))
+			os.Stdout.Write(bytes.Repeat([]byte(" "), 4096))
 		}
 	case "stderr":
 		os.Stdout.WriteString("READY\n")
 		for {
 			os.Stderr.Write(bytes.Repeat([]byte("x"), 4096))
 		}
+	case "wrong_ready":
+		os.Stdout.WriteString("WRONG\n")
+		<-time.After(time.Hour)
+	case "malformed":
+		os.Stdout.WriteString("READY\n{!")
+		<-time.After(time.Hour)
+	case "closed_stdout", "nonzero", "success":
+		os.Stdout.WriteString("READY\n")
+		io.Copy(io.Discard, os.Stdin)
+		if err := encodeParserOutcome(os.Stdout, ParsedManifest{Tombstone: true}); err != nil {
+			os.Exit(79)
+		}
+		if os.Args[len(os.Args)-1] == "closed_stdout" {
+			os.Stdout.Close()
+			<-time.After(time.Hour)
+		}
+		if os.Args[len(os.Args)-1] == "nonzero" {
+			os.Exit(2)
+		}
+	case "size_exit":
+		os.Stdout.WriteString("READY\n")
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(parserSizeLimitExitCode)
+	case "at_cap", "below_cap", "above_cap":
+		os.Stdout.WriteString("READY\n")
+		io.Copy(io.Discard, os.Stdin)
+		padding := 1022
+		if os.Args[len(os.Args)-1] == "below_cap" {
+			padding--
+		} else if os.Args[len(os.Args)-1] == "above_cap" {
+			padding++
+		}
+		os.Stdout.WriteString("{}" + strings.Repeat(" ", padding))
 	}
 	os.Exit(0)
 }
 
 func TestParserProcessKillsAndReaps(t *testing.T) {
-	for _, mode := range []string{"blocked", "stdout", "stderr"} {
-		t.Run(mode, func(t *testing.T) {
-			timeout := 3 * time.Second
-			if mode == "blocked" {
-				timeout = 300 * time.Millisecond
+	for _, tc := range []struct {
+		mode string
+		want error
+	}{
+		{"before_ready", context.DeadlineExceeded},
+		{"blocked", context.DeadlineExceeded},
+		{"blocked_stdin", context.DeadlineExceeded},
+		{"closed_stdout", context.DeadlineExceeded},
+		{"stdout", ErrSizeLimit},
+		{"stderr", errParserProtocol},
+		{"wrong_ready", errParserProtocol},
+		{"malformed", errParserProtocol},
+		{"size_exit", ErrSizeLimit},
+		{"nonzero", errParserFailed},
+		{"success", nil},
+		{"below_cap", nil},
+		{"at_cap", nil},
+		{"above_cap", ErrSizeLimit},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			input := []byte("{}")
+			if tc.mode == "blocked_stdin" {
+				input = bytes.Repeat([]byte("x"), 1<<20)
+			}
+			timeout := 10 * time.Second
+			if tc.mode == "before_ready" {
+				timeout = 2 * time.Second
+			} else if errors.Is(tc.want, context.DeadlineExceeded) {
+				// Leave room for child startup and READY handshake on slower runners.
+				timeout = 3 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestParserProcessHarness$", "--", mode)
+			childCtx, stopChild := context.WithCancel(ctx)
+			defer stopChild()
+			cmd := exec.CommandContext(childCtx, os.Args[0], "-test.run=^TestParserProcessHarness$", "--", tc.mode)
 			cmd.Env = []string{"RAW_TEST_CHILD=1"}
-			start := time.Now()
-			_, err := runParserProcess(ctx, cancel, cmd, []byte("{}"), 1024, 1024)
-			if mode == "blocked" {
-				require.ErrorIs(t, err, context.DeadlineExceeded)
+			readyBeforeDeadline := false
+			decodedBeforeDeadline := false
+			err := runParserProcess(ctx, stopChild, cmd, input, 1024, 1024, func(src io.Reader) error {
+				readyBeforeDeadline = ctx.Err() == nil
+				_, err := decodeParserOutcome(src)
+				decodedBeforeDeadline = err == nil && ctx.Err() == nil
+				return err
+			})
+			if tc.mode == "blocked" || tc.mode == "blocked_stdin" {
+				assert.True(t, readyBeforeDeadline, "child must print READY before the deadline kills it")
+			}
+			if tc.mode == "closed_stdout" {
+				assert.True(t, decodedBeforeDeadline, "stdout must reach EOF before the deadline kills the still-running child")
+			}
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				assert.NotContains(t, err.Error(), strings.Repeat("x", 16))
 			} else {
-				require.ErrorIs(t, err, errParserProtocol)
+				require.NoError(t, err)
 			}
 			require.NotNil(t, cmd.ProcessState)
-			assert.Less(t, time.Since(start), 3*time.Second)
-			assert.NotContains(t, err.Error(), strings.Repeat("x", 16))
+		})
+	}
+}
+
+func TestSandboxWirePreservesAbsentAndEmptyCollections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   ParsedManifest
+	}{
+		{"absent", ParsedManifest{}},
+		{"empty_results", ParsedManifest{Outcome: parser.ParseOutcome{Results: []parser.ParseResultOutcome{}, ExcludedSessionIDs: []string{}}}},
+		{"absent_messages", ParsedManifest{Outcome: parser.ParseOutcome{Results: []parser.ParseResultOutcome{{}}}}},
+		{"empty_messages", ParsedManifest{Outcome: parser.ParseOutcome{Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{Messages: []parser.ParsedMessage{}}}}}}},
+		{"empty_calls", ParsedManifest{Outcome: parser.ParseOutcome{Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{Messages: []parser.ParsedMessage{{ToolCalls: []parser.ParsedToolCall{}}}}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire bytes.Buffer
+			require.NoError(t, encodeParserOutcome(&wire, tc.in))
+			out, err := decodeParserOutcome(&wire)
+			require.NoError(t, err)
+			assert.Equal(t, tc.in, out)
+		})
+	}
+}
+
+func TestParserProcessPreservesCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	childCtx, stopChild := context.WithCancel(ctx)
+	defer stopChild()
+	cmd := exec.CommandContext(childCtx, os.Args[0], "-test.run=^TestParserProcessHarness$", "--", "blocked")
+	cmd.Env = []string{"RAW_TEST_CHILD=1"}
+	err := runParserProcess(ctx, stopChild, cmd, []byte("{}"), 1024, 1024, func(src io.Reader) error {
+		// The callback starts only after READY; cancellation interrupts a read
+		// from an otherwise live child, independently of protocol rejection.
+		cancel()
+		_, err := io.Copy(io.Discard, src)
+		return err
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotNil(t, cmd.ProcessState)
+}
+
+func TestParserProcessStartFailurePreservesContextError(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T) (context.Context, string)
+		want  error
+	}{
+		{
+			name: "deadline_exceeded",
+			setup: func(t *testing.T) (context.Context, string) {
+				t.Helper()
+				ctx, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
+				t.Cleanup(cancel)
+				return ctx, os.Args[0]
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name: "canceled",
+			setup: func(t *testing.T) (context.Context, string) {
+				t.Helper()
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx, os.Args[0]
+			},
+			want: context.Canceled,
+		},
+		{
+			name: "start_error",
+			setup: func(t *testing.T) (context.Context, string) {
+				t.Helper()
+				return t.Context(), filepath.Join(t.TempDir(), "missing-parser-binary")
+			},
+			want: ErrSandboxUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, bin := tc.setup(t)
+			childCtx, stopChild := context.WithCancel(ctx)
+			defer stopChild()
+			cmd := exec.CommandContext(childCtx, bin, "-test.run=^TestParserProcessHarness$", "--", "success")
+			cmd.Env = []string{"RAW_TEST_CHILD=1"}
+			err := runParserProcess(ctx, stopChild, cmd, []byte("{}"), 1024, 1024, func(src io.Reader) error {
+				_, err := decodeParserOutcome(src)
+				return err
+			})
+			require.ErrorIs(t, err, tc.want)
+			if !errors.Is(tc.want, ErrSandboxUnavailable) {
+				require.NotErrorIs(t, err, ErrSandboxUnavailable)
+			}
+			assert.Nil(t, cmd.Process)
+		})
+	}
+}
+
+func TestSandboxWireRejectsInvalidOutcome(t *testing.T) {
+	for _, body := range []string{
+		`{"Unexpected":true}`, `{} {}`, `{} garbage`, `{"Outcome":`,
+		`{"Outcome":{"SourceErrors":[{}]}}`,
+		`{"Outcome":{"Results":[{}]},"Digests":[[]]}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			out, err := decodeParserOutcome(strings.NewReader(body))
+			require.ErrorIs(t, err, errParserProtocol)
+			assert.Equal(t, ParsedManifest{}, out)
+		})
+	}
+}
+
+func TestParserOutputWriterEnforcesByteBoundary(t *testing.T) {
+	for _, size := range []int{7, 8, 9} {
+		t.Run(string(rune('0'+size)), func(t *testing.T) {
+			var dst bytes.Buffer
+			w := &parserOutputWriter{dst: &dst, remaining: 8}
+			n, err := w.Write(bytes.Repeat([]byte("x"), size))
+			if size > 8 {
+				require.ErrorIs(t, err, ErrSizeLimit)
+				assert.Zero(t, n)
+				assert.Empty(t, dst.String())
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, size, n)
+				assert.Equal(t, strings.Repeat("x", size), dst.String())
+			}
 		})
 	}
 }

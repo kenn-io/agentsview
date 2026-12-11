@@ -6,15 +6,23 @@ import type { GetApiV1SearchContentScope } from "./getApiV1SearchContentScope.ts
 
 export type GetApiV1SearchContentParams = {
   /**
-   * Pattern to search for
+   * Pattern to search for; mutually exclusive with concepts
    */
-  pattern: string;
+  pattern?: string;
+  /**
+   * Two to five semantic concepts that must all have evidence in one session; repeatable and mutually exclusive with pattern
+   */
+  concepts?: string[];
   /**
    * Search mode
    */
   mode?: GetApiV1SearchContentMode;
   /**
-   * Semantic/hybrid/terms result scope: top, all, or subordinate (default all)
+   * Return hybrid keyword matches when semantic search is unavailable
+   */
+  allow_keyword_fallback?: boolean;
+  /**
+   * Result scope: top, all, or subordinate (blank lexical scope keeps sidebar child filtering)
    */
   scope?: GetApiV1SearchContentScope;
   /**
@@ -25,6 +33,14 @@ export type GetApiV1SearchContentParams = {
    * Exclude system messages
    */
   exclude_system?: boolean;
+  /**
+   * Search only tool results recorded as failed
+   */
+  failed_only?: boolean;
+  /**
+   * Search only tool inputs and results of calls with this exact tool name
+   */
+  tool?: string;
   /**
    * Return unredacted secret matches for localhost callers
    */

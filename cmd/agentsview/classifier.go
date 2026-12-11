@@ -56,6 +56,9 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
 			applyClassifierConfig(cfg)
 			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
 			if err != nil {
@@ -84,7 +87,7 @@ func guardClassifierRebuild(tr transport) error {
 		return errors.New(
 			"local daemon is serving on " + tr.URL +
 				"; stop 'agentsview serve' or the read-only mirror serve " +
-				"before running 'classifier rebuild'",
+				"before running 'index classifier rebuild'",
 		)
 	}
 	if tr.Mode == transportDirect && tr.DirectReadOnly {
@@ -116,7 +119,7 @@ func runClassifierRebuild(
 		fmt.Fprintf(out, "  - %s\n", p)
 	}
 
-	if err := rejectLiveWritableDaemonBeforeDirectWrite(cfg); err != nil {
+	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return fmt.Errorf("checking SQLite write ownership: %w", err)
 	}
 
@@ -144,8 +147,8 @@ func runClassifierRebuild(
 			return fmt.Errorf(
 				"clearing PG hash: %w (SQLite was cleared "+
 					"successfully; once PG is reachable, retry "+
-					"'agentsview classifier rebuild', or run "+
-					"'agentsview pg push --full' to repopulate "+
+					"'agentsview index classifier rebuild --pg', or run "+
+					"'agentsview replica pg push --full' to repopulate "+
 					"PG from the corrected SQLite side)",
 				err,
 			)
@@ -188,7 +191,7 @@ func clearPGClassifierHash(
 ) error {
 	applyClassifierConfig(cfg)
 	pg, err := postgres.Open(
-		pgCfg.URL, pgCfg.Schema, pgCfg.AllowInsecure,
+		ctx, pgCfg.URL, pgCfg.Schema, pgCfg.AllowInsecure,
 	)
 	if err != nil {
 		return err

@@ -2,7 +2,9 @@ package assets_test
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,8 +184,75 @@ func TestCopyAssetContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
 
-	// Active content is rejected on extension.
-	_, err = assets.CopyAsset(filepath.Join(t.TempDir(), "payload.svg"), assetsDir)
+	// Active content is rejected on extension and does not sniff as an image.
+	svg := filepath.Join(t.TempDir(), "payload.svg")
+	require.NoError(t, os.WriteFile(svg, []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), 0o644))
+	_, err = assets.CopyAsset(svg, assetsDir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported asset type")
+}
+
+func TestCopyAssetSniffsExtensionlessImages(t *testing.T) {
+	pngHeader := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	jpegHeader := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00}
+	gifHeader := []byte("GIF89a\x01\x00\x01\x00")
+	webpHeader := []byte("RIFF\x24\x00\x00\x00WEBPVP8 ")
+
+	for _, tt := range []struct {
+		name    string
+		file    string
+		body    []byte
+		wantExt string
+	}{
+		{name: "png in dat", file: "file_00000000000000000000000000000001.dat", body: pngHeader, wantExt: ".png"},
+		{name: "jpeg in dat", file: "file_00000000000000000000000000000002.dat", body: jpegHeader, wantExt: ".jpg"},
+		{name: "gif without extension", file: "file_00000000000000000000000000000003", body: gifHeader, wantExt: ".gif"},
+		{name: "webp in dat", file: "file_00000000000000000000000000000004.dat", body: webpHeader, wantExt: ".webp"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), tt.file)
+			require.NoError(t, os.WriteFile(src, tt.body, 0o644))
+			assetsDir := filepath.Join(t.TempDir(), "assets")
+
+			ref, err := assets.CopyAsset(src, assetsDir)
+			require.NoError(t, err)
+			sum := sha256.Sum256(tt.body)
+			assert.Equal(t, "asset://"+hex.EncodeToString(sum[:])+tt.wantExt, ref)
+
+			stored, err := os.ReadFile(filepath.Join(assetsDir, strings.TrimPrefix(ref, "asset://")))
+			require.NoError(t, err)
+			assert.Equal(t, tt.body, stored)
+		})
+	}
+
+	for _, tt := range []struct {
+		name string
+		body []byte
+	}{
+		{name: "pdf", body: []byte("%PDF-1.7\n1 0 obj\n")},
+		{name: "html", body: []byte("<!DOCTYPE html><html><script>alert(1)</script></html>")},
+		{name: "svg", body: []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)},
+		{name: "plain text", body: []byte("hello")},
+		{name: "empty", body: nil},
+	} {
+		t.Run("rejects "+tt.name, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "file_00000000000000000000000000000009.dat")
+			require.NoError(t, os.WriteFile(src, tt.body, 0o644))
+			assetsDir := filepath.Join(t.TempDir(), "assets")
+
+			_, err := assets.CopyAsset(src, assetsDir)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unsupported asset type")
+			_, statErr := os.Stat(assetsDir)
+			assert.True(t, os.IsNotExist(statErr))
+		})
+	}
+}
+
+func TestMediaTypeForExtIgnoresHostMIMETypes(t *testing.T) {
+	require.NoError(t, mime.AddExtensionType(".png", "application/x-host-override"))
+	t.Cleanup(func() { _ = mime.AddExtensionType(".png", "image/png") })
+	mediaType, ok := assets.MediaTypeForExt(".png")
+	assert.True(t, ok)
+	assert.Equal(t, "image/png", mediaType)
 }

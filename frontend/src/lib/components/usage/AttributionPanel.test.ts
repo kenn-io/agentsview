@@ -7,6 +7,7 @@ vi.mock("../../utils/telemetry.js", () => ({
 import { mount, tick, unmount } from "svelte";
 import type { DbTopSessionEntry, UsageSummaryResponse } from "../../api/generated/index";
 import { testMoney } from "../../test/money.js";
+import { formatMoney } from "../../money.js";
 
 const usageServiceMocks = vi.hoisted(() => ({
   getApiV1UsageSummary: vi.fn().mockResolvedValue({}),
@@ -24,46 +25,12 @@ vi.mock("../../api/generated/index", () => ({
   UsageService: usageServiceMocks,
 }));
 
-// The first index the mocked virtualizer renders, standing in for a scroll
-// position so tests can reach rows past the top of a long list.
-const virtualWindow = vi.hoisted(() => ({ start: 0 }));
-
-vi.mock("../../virtual/createVirtualizer.svelte.js", () => ({
-  createVirtualizer: (
-    options: () => {
-      count: number;
-      estimateSize: (index: number) => number;
-      getItemKey?: (index: number) => string | number;
-    },
-  ) => ({
-    get instance() {
-      const opts = options();
-      const first = Math.min(virtualWindow.start, opts.count);
-      const count = Math.min(opts.count - first, 12);
-      const size = opts.estimateSize(0);
-      return {
-        getTotalSize: () => opts.count * size,
-        getVirtualItems: () =>
-          Array.from({ length: count }, (_, offset) => {
-            const index = first + offset;
-            return {
-              index,
-              key: opts.getItemKey?.(index) ?? index,
-              start: index * size,
-              size,
-              end: (index + 1) * size,
-            };
-          }),
-      };
-    },
-  }),
-}));
-
 import AttributionPanel from "./AttributionPanel.svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
-import { usageChartColorMaps } from "../../utils/usageChartColors.js";
+import type { SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
+import { usageChartStyleMaps } from "../../utils/usageChartStyles.js";
 import { branchFilterToken } from "../../branchFilters.js";
 
 function summaryWithAgents(agents: string[]): UsageSummaryResponse {
@@ -151,13 +118,17 @@ function summaryWithModels(): UsageSummaryResponse {
   return summary;
 }
 
-function mountPanel(colorMap?: ReadonlyMap<string, string>) {
+function solid(color: string): SeriesStyle {
+  return { color, fill: "solid", dash: "solid", marker: "circle" };
+}
+
+function mountPanel(styleMap?: ReadonlyMap<string, SeriesStyle>) {
   const groupBy = usage.toggles.attribution.groupBy;
   usage.mergeKnownProjects((usage.attributionSummary ?? usage.summary)?.projectTotals ?? [], {});
   return mount(AttributionPanel, {
     target: document.body,
     props: {
-      colorMap: colorMap ?? usageChartColorMaps(usage.summary, settings.chartPalette)[groupBy],
+      styleMap: styleMap ?? usageChartStyleMaps(usage.summary, settings.chartPalette)[groupBy],
     },
   });
 }
@@ -176,7 +147,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  virtualWindow.start = 0;
   usage.backToProjects();
   usage.selectedProjectKey = "";
   usage.selectedModel = "";
@@ -441,8 +411,40 @@ describe("AttributionPanel colors", () => {
     await tick();
 
     const value = document.querySelector(".tile-value")?.textContent?.trim();
-    expect(value).toBe("1M");
+    expect(value).toBe("1.0M");
     expect(value).not.toContain("$");
+    unmount(component);
+  });
+
+  it("offers the tile scale only in treemap view and resizes the tiles", async () => {
+    usage.summary = summaryWithAgents(["claude", "codex"]);
+    usage.mode = "cost";
+    usage.toggles.attribution.groupBy = "agent";
+    usage.toggles.attribution.view = "treemap";
+    usage.setAttributionTileScale("linear");
+
+    const component = mountPanel();
+    await tick();
+    const scaleGroup = () =>
+      document.querySelector<HTMLElement>('[role="group"][aria-label="Tile size scale"]');
+    const tileWidths = () =>
+      [...document.querySelectorAll("clipPath rect")].map((rect) => rect.getAttribute("width"));
+    const linearWidths = tileWidths();
+
+    const log = [...scaleGroup()!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Log",
+    )!;
+    log.click();
+    await tick();
+
+    expect(usage.toggles.attribution.tileScale).toBe("log");
+    expect(log.getAttribute("aria-pressed")).toBe("true");
+    expect(tileWidths()).not.toEqual(linearWidths);
+
+    usage.setAttributionView("list");
+    await tick();
+    expect(scaleGroup()).toBeNull();
+    usage.setAttributionTileScale("linear");
     unmount(component);
   });
 
@@ -461,7 +463,7 @@ describe("AttributionPanel colors", () => {
     const component = mountPanel();
     await tick();
 
-    expect(document.querySelector(".tile-value")?.textContent?.trim()).toBe("250k");
+    expect(document.querySelector(".tile-value")?.textContent?.trim()).toBe("250.0K");
     unmount(component);
   });
 
@@ -470,8 +472,8 @@ describe("AttributionPanel colors", () => {
     usage.toggles.attribution.groupBy = "model";
     usage.toggles.attribution.view = "list";
     const supplied = new Map([
-      ["gpt-5.6-sol", "#123456"],
-      ["claude-opus-5", "#abcdef"],
+      ["gpt-5.6-sol", solid("#123456")],
+      ["claude-opus-5", solid("#abcdef")],
     ]);
 
     const component = mountPanel(supplied);
@@ -495,6 +497,34 @@ describe("AttributionPanel colors", () => {
     unmount(component);
   });
 
+  it("fills a patterned series with its pattern and shows it in the swatches", async () => {
+    usage.summary = summaryWithModels();
+    usage.toggles.attribution.groupBy = "model";
+    usage.toggles.attribution.view = "treemap";
+    const supplied = new Map<string, SeriesStyle>([
+      ["gpt-5.6-sol", solid("#123456")],
+      ["claude-opus-5", { ...solid("#abcdef"), fill: "hatch" }],
+    ]);
+
+    const component = mountPanel(supplied);
+    await tick();
+
+    const tiles = Array.from(document.querySelectorAll<SVGRectElement>(".tile rect"));
+    expect(tiles[0]!.getAttribute("fill")).toBe("#123456");
+    const patternRef = tiles[1]!.getAttribute("fill")!.match(/^url\(#(.+)\)$/)?.[1];
+    const pattern = patternRef ? document.getElementById(patternRef) : null;
+    expect(pattern?.tagName.toLowerCase()).toBe("pattern");
+    expect(pattern?.querySelector("rect")?.getAttribute("fill")).toBe("#abcdef");
+
+    const railStyles = Array.from(document.querySelectorAll<HTMLElement>(".rail-dot")).map(
+      (dot) => dot.getAttribute("style") ?? "",
+    );
+    expect(railStyles[0]).not.toContain("gradient");
+    expect(railStyles[1]).toContain("repeating-linear-gradient");
+    expect(railStyles[1]).toContain("#abcdef");
+    unmount(component);
+  });
+
   it("uses aggregate-cost-ranked Matplotlib colors for model representations", async () => {
     settings.chartPalette = "matplotlib";
     usage.summary = summaryWithModels();
@@ -510,8 +540,8 @@ describe("AttributionPanel colors", () => {
     const railColors = Array.from(document.querySelectorAll<HTMLElement>(".rail-dot")).map(
       (dot) => dot.style.background,
     );
-    expect(tileColors).toEqual(["#1f77b4", "#ff7f0e"]);
-    expect(railColors).toEqual(["rgb(31, 119, 180)", "rgb(255, 127, 14)"]);
+    expect(tileColors).toEqual(["#3977a7", "#ef8a46"]);
+    expect(railColors).toEqual(["rgb(57, 119, 167)", "rgb(239, 138, 70)"]);
     unmount(component);
   });
 });
@@ -553,6 +583,21 @@ describe("AttributionPanel job groups", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["list", "treemap"] as const)(
+    "labels a project with no name in the %s view",
+    async (view) => {
+      usage.toggles.attribution.view = view;
+      const component = mountPanel();
+      await tick();
+      const labels = Array.from(
+        document.querySelectorAll(".list-label, .rail-label"),
+        (label) => label.textContent,
+      );
+      expect(labels).toEqual(["hermes-cron", "Unassigned project"]);
+      await unmount(component);
+    },
+  );
+
   it("reports the analytics kind for a displayed project error", async () => {
     usage.selectedProjectKey = "pl1:sha256:first";
     usageServiceMocks.getApiV1UsageTopSessions.mockRejectedValueOnce(new Error("Project failed"));
@@ -565,7 +610,7 @@ describe("AttributionPanel job groups", () => {
       await tick();
       await vi.waitFor(() => expect(usage.errors.zoom).toBe("Project failed"));
       await tick();
-      expect(document.querySelector(".empty")?.textContent).toBe("Project failed");
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("Project failed");
       expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
     } finally {
       await unmount(component);
@@ -765,6 +810,39 @@ describe("AttributionPanel job groups", () => {
     },
   );
 
+  it("does not call an open project empty while its refresh is failing", async () => {
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+    usage.zoomRows = [];
+    usage.errors.zoom = "zoom refresh failed";
+    try {
+      const component = mountPanel();
+      await tick();
+
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "zoom refresh failed",
+      );
+      expect(document.body.textContent).not.toContain("No data for this period");
+      unmount(component);
+    } finally {
+      usage.errors.zoom = null;
+    }
+  });
+
+  it("defers empty conclusions while totals catch up", async () => {
+    const catchingUp = vi.spyOn(usage, "catchingUp", "get").mockReturnValue(true);
+    usage.summary = summaryWithAgents([]);
+    const summaryPanel = mountPanel();
+    await tick();
+    expect(document.body.textContent).not.toContain("No data for this period");
+    catchingUp.mockReturnValue(false);
+    usage.summary = summaryWithAgents([]);
+    await tick();
+    expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
+    unmount(summaryPanel);
+  });
+
   it.each(["switching attribution dimensions", "the project leaving the refreshed summary"])(
     "handles zoom after %s",
     async (event) => {
@@ -844,22 +922,8 @@ describe("AttributionPanel branch mode", () => {
     usage.attributionSummary = null;
     usage.toggles.attribution.groupBy = "project";
     usage.selectedGitBranch = "";
-    usage.branchBreakdownError = null;
     document.body.innerHTML = "";
     vi.restoreAllMocks();
-  });
-
-  it("shows a branch loading failure instead of unattributed rows", async () => {
-    usage.summary!.branchTotals = [];
-    usage.branchBreakdownError = "Branch grouping is not available for this data source.";
-    const component = mountPanel();
-    await tick();
-
-    expect(document.querySelector(".empty")?.textContent).toBe(
-      "Branch grouping is not available for this data source.",
-    );
-    expect(document.querySelector(".list-row")).toBeNull();
-    unmount(component);
   });
 
   it("shows fully unattributed usage instead of an empty branch panel", async () => {
@@ -923,39 +987,31 @@ describe("AttributionPanel branch mode", () => {
     unmount(component);
   });
 
-  it("virtualizes a large branch list and selects a row scrolled into view", async () => {
+  it("names the largest branches and sums the rest into one Other row", async () => {
+    // 1000 branches costing 1000, 999, ... 1: the 199 largest are named and
+    // the other 801 (costs 801 down to 1) fold into one row.
     usage.summary!.branchTotals = manyBranches(1000, (index) => 1000 - index);
-    virtualWindow.start = 500;
-    const spy = vi.spyOn(usage, "toggleBranch").mockImplementation(() => {});
+    usage.summary!.totals.totalCost = testMoney((1000 * 1001) / 2);
+    const toggleBranch = vi.spyOn(usage, "toggleBranch").mockImplementation(() => {});
 
     const component = mountPanel();
     await tick();
 
-    const rows = document.querySelectorAll<HTMLElement>(".list-row");
-    expect(rows).toHaveLength(12);
-    expect(document.querySelector<HTMLElement>(".list-virtual-spacer")?.style.height).toBe(
-      "42000px",
-    );
-    expect(rows[0]!.textContent).toContain("branch-500");
-    expect(rows[0]!.style.transform).toBe("translateY(21000px)");
-    rows[0]!.click();
-    expect(spy).toHaveBeenCalledExactlyOnceWith(branchFilterToken("pl1:sha256:500", "branch-500"), {
-      preserveTimeRange: true,
-    });
-    unmount(component);
-  });
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".list-row"));
+    expect(rows).toHaveLength(200);
+    expect(rows[0]!.textContent).toContain("project-0/branch-0");
+    expect(rows[198]!.textContent).toContain("project-198/branch-198");
+    const other = rows[199]!;
+    expect(other.textContent).toContain("Other");
+    expect(other.textContent).toContain(formatMoney(testMoney((801 * 802) / 2)));
+    expect(other.getAttribute("role")).toBeNull();
+    other.click();
+    expect(toggleBranch).not.toHaveBeenCalled();
 
-  it("virtualizes the large treemap rail while retaining the tile cap", async () => {
-    usage.summary!.branchTotals = manyBranches(1000, (index) => 1000 - index);
-    usage.toggles.attribution.view = "treemap";
-
-    const component = mountPanel();
-    await tick();
-
-    expect(document.querySelectorAll("g.tile").length).toBeLessThanOrEqual(40);
-    expect(document.querySelectorAll(".rail-row")).toHaveLength(12);
-    expect(document.querySelector<HTMLElement>(".rail-virtual-spacer")?.style.height).toBe(
-      "24000px",
+    rows[198]!.click();
+    expect(toggleBranch).toHaveBeenCalledExactlyOnceWith(
+      branchFilterToken("pl1:sha256:198", "branch-198"),
+      { preserveTimeRange: true },
     );
     unmount(component);
   });

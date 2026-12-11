@@ -46,9 +46,13 @@ type captureHooks struct {
 }
 
 type ReportOptions struct {
-	CaptureDir        string
-	ResultPath        string
-	Stdout            ioWriter
+	CaptureDir string
+	ResultPath string
+	Stdout     ioWriter
+	// BeforeFinalize, when set, runs after sealed or terminal result replay and
+	// before loading pricing or parsing unfinished capture state. Returning an
+	// error aborts reporting without sealing a failure result.
+	BeforeFinalize    func() error
 	CustomPricing     map[string]config.CustomModelRate
 	LoadCustomPricing func() (map[string]config.CustomModelRate, error)
 	AgentsViewVersion string
@@ -135,7 +139,7 @@ func prepareRun(opts RunOptions) (preparedRun, error) {
 		return preparedRun{}, errors.New(
 			"a Claude wrapper requires --claude-work-dir with its actual Claude working directory")
 	}
-	root, err := producerRoot(opts.Provider, opts.ProviderRoot)
+	root, err := ProducerRoot(opts.Provider, opts.ProviderRoot)
 	if err != nil {
 		return preparedRun{}, fmt.Errorf("resolving provider session root: %w", err)
 	}
@@ -377,6 +381,11 @@ func Report(ctx context.Context, opts ReportOptions) (ReportingOutcome, error) {
 		)
 		return storeReportResult(state, resultPath, stdout, result, terminalErr)
 	}
+	if opts.BeforeFinalize != nil {
+		if err := opts.BeforeFinalize(); err != nil {
+			return ReportingOutcome{}, err
+		}
+	}
 	customPricing := opts.CustomPricing
 	if opts.LoadCustomPricing != nil {
 		customPricing, err = opts.LoadCustomPricing()
@@ -556,8 +565,7 @@ func finalize(
 	defer cancel()
 	persistedPaths, complete, err := state.loadPersistedSources(finalCtx)
 	if err != nil {
-		reason := reasonForError(err, ReasonIngestFailed)
-		return failureResult(state.manifest, reason, agentsViewVersion), err
+		return captureFailure(state, err, agentsViewVersion)
 	}
 	if complete {
 		return ingestCaptureResult(
@@ -642,19 +650,23 @@ func awaitQuiescentSources(
 	var previous []sourceSnapshot
 	var stableSince time.Time
 	foundRoot := state.manifest.SourceObserved
+	// searched records a completed provider-root lookup. Without one, a
+	// deadline says nothing about whether the session exists.
+	searched := false
 	missingRoot := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, finalizationError(foundRoot, missingRoot, err)
+			return nil, finalizationError(foundRoot, searched, missingRoot, err)
 		}
 		roots, err := locateRoot(ctx, state.manifest)
 		if err != nil {
 			if errors.Is(err, context.Canceled) ||
 				errors.Is(err, context.DeadlineExceeded) {
-				return nil, finalizationError(foundRoot, missingRoot, err)
+				return nil, finalizationError(foundRoot, searched, missingRoot, err)
 			}
 			return nil, err
 		}
+		searched = true
 		if len(roots) > 1 {
 			return nil, errorWithReason(
 				ReasonMultipleSessions,
@@ -697,18 +709,18 @@ func awaitQuiescentSources(
 		}
 		if !time.Now().Before(deadline) {
 			return nil, finalizationError(
-				foundRoot, missingRoot, context.DeadlineExceeded)
+				foundRoot, searched, missingRoot, context.DeadlineExceeded)
 		}
 		if err := waitForPoll(ctx, deadline); err != nil {
-			return nil, finalizationError(foundRoot, missingRoot, err)
+			return nil, finalizationError(foundRoot, searched, missingRoot, err)
 		}
 	}
 }
 
-func finalizationError(foundRoot, missingRoot bool, err error) error {
+func finalizationError(foundRoot, searched, missingRoot bool, err error) error {
 	reason := ReasonFinalizationTimeout
 	switch {
-	case !foundRoot:
+	case !foundRoot && searched:
 		reason = ReasonNoSession
 	case missingRoot:
 		reason = ReasonSourceUnavailable

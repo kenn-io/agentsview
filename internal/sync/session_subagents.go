@@ -8,6 +8,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// ErrSessionRefreshNotStarted means the parent refresh could not acquire the lock.
+var ErrSessionRefreshNotStarted = errors.New("session refresh did not start")
+
 var subagentTranscriptPaths = parser.ClaudeSubagentTranscriptPaths
 
 // SyncSessionWithSubagentsContext refreshes one session and the candidate
@@ -18,16 +21,21 @@ func (e *Engine) SyncSessionWithSubagentsContext(
 	ctx context.Context,
 	sessionID string,
 ) error {
-	return e.syncSessionWithSubagentsContext(ctx, sessionID, false)
+	return e.syncSessionWithSubagentsContext(ctx, sessionID, false, true)
 }
 
 // TrySyncSessionWithSubagentsContext refreshes without waiting for another sync.
 func (e *Engine) TrySyncSessionWithSubagentsContext(ctx context.Context, sessionID string) error {
-	return e.syncSessionWithSubagentsContext(ctx, sessionID, true)
+	return e.syncSessionWithSubagentsContext(ctx, sessionID, true, true)
 }
 
-func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID string, try bool) error {
-	parentErr := e.syncSingleSessionContext(ctx, sessionID, try)
+// RefreshSessionWithSubagentsContext applies source changes without forcing a reparse.
+func (e *Engine) RefreshSessionWithSubagentsContext(ctx context.Context, sessionID string) error {
+	return e.syncSessionWithSubagentsContext(ctx, sessionID, false, false)
+}
+
+func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID string, try, force bool) error {
+	parentErr := e.syncSingleSessionContext(ctx, sessionID, try, true, force)
 	if errors.Is(parentErr, ErrSyncInProgress) {
 		return parentErr
 	}
@@ -53,7 +61,7 @@ func (e *Engine) syncSessionWithSubagentsContext(ctx context.Context, sessionID 
 		subagentErr = e.syncS3SubagentTranscriptsContext(
 			ctx, sessionID, parentAgent, paths, try)
 	} else {
-		subagentErr = e.syncPathsWithLockContext(ctx, paths, false, try)
+		subagentErr = e.syncPathsWithLockContext(ctx, paths, false, try, e.lockLiveSync)
 	}
 	return errors.Join(parentErr, subagentErr)
 }

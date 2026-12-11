@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // maxCapturedStderr bounds stderr kept for error messages. The tail is
@@ -48,7 +50,7 @@ func (r Runner) command(ctx context.Context, script string) (*exec.Cmd, error) {
 	}
 	// ServerAlive notices a dead peer within about a minute; TCP keepalive
 	// alone takes hours while a sync holds the mirror lock.
-	cmd := exec.CommandContext(ctx, path,
+	cmd := consolewindow.CommandContext(ctx, path,
 		"-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "Compression=no",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
 		"--", r.Destination, "sh -c '"+script+"'")

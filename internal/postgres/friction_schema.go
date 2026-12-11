@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS friction_findings (
     evidence         TEXT NOT NULL DEFAULT '',
     title            TEXT NOT NULL,
     fingerprint      TEXT NOT NULL,
+    error_group_key  TEXT,
     occurred_at      TIMESTAMPTZ,
     seq              INTEGER NOT NULL,
     rules_version    TEXT NOT NULL,
@@ -30,7 +31,13 @@ CREATE INDEX IF NOT EXISTS idx_friction_findings_session
 `
 
 var hostedFrictionTables = []HostedTable{
+	{Name: "diagnostic_events", Key: []string{"id"}},
 	{Name: "friction_findings", Key: []string{"id"}, ForeignKeys: sessionHostedFK()},
+	{Name: "friction_digests", Key: []string{"date"}},
+	{Name: "friction_digest_sessions", Key: []string{"subject_id"}},
+	{Name: "friction_patterns", Key: []string{"fingerprint"}},
+	{Name: "friction_issue_links", Key: []string{"fingerprint"}},
+	{Name: "friction_filing_state", Key: []string{"fingerprint"}},
 }
 
 // installHostedFrictionUpgrade adds missing derived tables and repairs their
@@ -47,6 +54,9 @@ func installHostedFrictionUpgrade(ctx context.Context, tx *sql.Tx, schema, tenan
 		}
 	}
 	if _, err := tx.ExecContext(ctx, frictionDDL); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, frictionReviewDDL); err != nil {
 		return err
 	}
 	if len(missing) > 0 {

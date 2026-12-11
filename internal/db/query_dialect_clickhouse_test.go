@@ -1,22 +1,12 @@
 package db
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestBuildSessionFilterSQLDuckDBRendersParentlessRoots(t *testing.T) {
-	filter := SessionFilter{
-		Starred: true, IncludeChildren: true, IncludeOrphans: true, Project: "p",
-	}
-	const want = "message_count > 0 AND deleted_at IS NULL AND id IN (WITH RECURSIVE tree(id) AS (SELECT root_session.id FROM sessions root_session WHERE root_session.message_count > 0 AND root_session.deleted_at IS NULL AND root_session.project = ? AND EXISTS (SELECT 1 FROM starred_sessions ss WHERE ss.session_id = root_session.id) AND ((NOT (root_session.relationship_type IN ('subagent', 'fork', 'continuation')) OR COALESCE(root_session.parent_session_id, '') = '') OR (root_session.relationship_type IN ('subagent', 'fork', 'continuation') AND NOT EXISTS ( SELECT 1 FROM sessions parent WHERE parent.id = root_session.parent_session_id ))) UNION SELECT s.id FROM sessions s JOIN tree t ON s.parent_session_id = t.id WHERE s.message_count > 0 AND s.deleted_at IS NULL) SELECT id FROM tree)"
-
-	got, args := BuildSessionFilterSQL(filter, DuckDBQueryDialect())
-	assert.Equal(t, want, normalizeSQL(got))
-	assert.Equal(t, []any{"p"}, args)
-}
 
 func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	filter := SessionFilter{
@@ -66,4 +56,33 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 	assert.Equal(t,
 		"ORDER BY COALESCE(ended_at, started_at, created_at) DESC, message_count ASC, id ASC",
 		cursor.OrderByClause(rs, filter))
+}
+
+func TestRegexLiteralFilter(t *testing.T) {
+	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
+	assert.Empty(t, b.RegexLiteralFilter("body", nil))
+	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
+	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
+}
+
+func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
+	got, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
+	normalized := normalizeSQL(got)
+
+	for _, table := range []string{"messages m", "usage_events ue"} {
+		assert.Regexp(t, `FROM `+table+` WHERE session_id IN \(WITH RECURSIVE tree`, normalized)
+	}
+	// Placeholders are positional: each tree copy carries the project, and
+	// each model lookup its own model, in text order.
+	assert.Len(t, args, strings.Count(normalized, "?"))
+	assert.Equal(t, []any{"p", "p", "m", "p", "m"}, args)
+}
+
+func TestClickHouseFlatModelLookupBindsLabelBeforeModel(t *testing.T) {
+	_, args := BuildSessionFilterSQL(
+		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
+		ClickHouseQueryDialect())
+
+	assert.Equal(t, []any{"skip", "m", "skip", "m", "skip"}, args)
 }

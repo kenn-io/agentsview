@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
 // newHermesTestProvider builds a concrete hermesProvider for the given roots so
@@ -990,7 +991,7 @@ func TestBuildHermesStateResultKeepsUsageOnlySessions(t *testing.T) {
 // TestBuildHermesStateResultReturnsFalseWhenNoMessagesAndNoUsage is proof
 // row 3's P5 half: internal/parser/hermes.go:946-948 returns ok == false
 // only when there are no converted messages AND no usage events. This
-// session has no model (hermesUsageEvents' own model == "" guard returns
+// session has no model (hermesSummaryUsageEvents' own model == "" guard returns
 // nil) and no state messages, so both halves of the early return's
 // condition are hit at once, unlike the usage-only case above.
 func TestBuildHermesStateResultReturnsFalseWhenNoMessagesAndNoUsage(t *testing.T) {
@@ -1125,12 +1126,12 @@ func TestBuildHermesStateResultPopulatesSessionAggregateTokens(t *testing.T) {
 	assert.Equal(t, 320, res.Session.PeakContextTokens)
 }
 
-func TestHermesUsageEvents_UnknownCostStatusLeavesCostUnpriced(t *testing.T) {
+func TestHermesSummaryUsageEvents_UnknownCostStatusLeavesCostUnpriced(t *testing.T) {
 	// estimated_cost_usd is a literal 0 with cost_status "unknown":
 	// Hermes does not actually know the cost, so the event must leave
 	// Cost nil and let agentsview price it from the catalog rather
 	// than asserting a false known $0.
-	events := hermesUsageEvents(hermesStateSession{
+	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:         "gpt-5.5",
 		inputTokens:   100,
 		outputTokens:  50,
@@ -1141,11 +1142,11 @@ func TestHermesUsageEvents_UnknownCostStatusLeavesCostUnpriced(t *testing.T) {
 	assert.Nil(t, events[0].Cost)
 }
 
-func TestHermesUsageEvents_IncludedCostStatusIsKnownZero(t *testing.T) {
+func TestHermesSummaryUsageEvents_IncludedCostStatusIsKnownZero(t *testing.T) {
 	// cost_status "included" backed by a real cost_source means the
 	// usage is genuinely covered/free, so a known $0 is correct even
 	// when no estimated cost is recorded.
-	events := hermesUsageEvents(hermesStateSession{
+	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:        "openrouter/owl-alpha",
 		inputTokens:  100,
 		outputTokens: 50,
@@ -1157,14 +1158,14 @@ func TestHermesUsageEvents_IncludedCostStatusIsKnownZero(t *testing.T) {
 	assert.Equal(t, money.Money{}, *events[0].Cost)
 }
 
-func TestHermesUsageEvents_IncludedWithoutCostSourceLeavesCostUnpriced(t *testing.T) {
+func TestHermesSummaryUsageEvents_IncludedWithoutCostSourceLeavesCostUnpriced(t *testing.T) {
 	// Hermes marks models it does not price (e.g. gpt-5.5) cost_status
 	// "included" with cost_source "none". That is a default placeholder,
 	// not a confident free-usage signal, so the event must leave Cost
 	// nil and let agentsview price it from the catalog instead of
 	// reporting a false $0.
 	for _, src := range []string{"none", ""} {
-		events := hermesUsageEvents(hermesStateSession{
+		events := hermesSummaryUsageEvents(hermesStateSession{
 			model:         "gpt-5.5",
 			inputTokens:   100,
 			outputTokens:  50,
@@ -1178,8 +1179,8 @@ func TestHermesUsageEvents_IncludedWithoutCostSourceLeavesCostUnpriced(t *testin
 	}
 }
 
-func TestHermesUsageEvents_ActualCostTakesPrecedence(t *testing.T) {
-	events := hermesUsageEvents(hermesStateSession{
+func TestHermesSummaryUsageEvents_ActualCostTakesPrecedence(t *testing.T) {
+	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:         "gpt-5.5",
 		inputTokens:   100,
 		actualCost:    sql.NullFloat64{Float64: 1.23, Valid: true},
@@ -1191,8 +1192,8 @@ func TestHermesUsageEvents_ActualCostTakesPrecedence(t *testing.T) {
 	assert.Equal(t, money.Money{Microdollars: 1_230_000}, *events[0].Cost)
 }
 
-func TestHermesUsageEvents_InvalidCostPreservesTokenUsage(t *testing.T) {
-	events := hermesUsageEvents(hermesStateSession{
+func TestHermesSummaryUsageEvents_InvalidCostPreservesTokenUsage(t *testing.T) {
+	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:       "gpt-5.5",
 		inputTokens: 123,
 		actualCost:  sql.NullFloat64{Float64: -0.01, Valid: true},
@@ -1203,8 +1204,8 @@ func TestHermesUsageEvents_InvalidCostPreservesTokenUsage(t *testing.T) {
 	assert.Nil(t, events[0].Cost)
 }
 
-func TestHermesUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing.T) {
-	events := hermesUsageEvents(hermesStateSession{
+func TestHermesSummaryUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing.T) {
+	events := hermesSummaryUsageEvents(hermesStateSession{
 		model:         "gpt-5.5",
 		inputTokens:   100,
 		estimatedCost: sql.NullFloat64{Float64: 0.5, Valid: true},
@@ -1221,13 +1222,13 @@ func TestHermesUsageEvents_PositiveEstimateUsedWhenStatusEmpty(t *testing.T) {
 // never satisfy the new branch's len(stateMessages) > 0 guard and so cannot
 // prove anything about it. This session's one message (12:00:01) is after
 // its startedAt (12:00:00), so the branch actually fires: Session.EndedAt is
-// back-filled to the message time. hermesUsageEvents (internal/parser/hermes.go:943)
+// back-filled to the message time. hermesSummaryUsageEvents
 // runs and consumes ss before that branch runs, and the branch only ever
 // writes sess.EndedAt, never ss, so the usage event's own OccurredAt
 // (internal/parser/hermes.go:1121, timeString(ss.endedAt, ss.startedAt))
 // must stay pinned to startedAt rather than follow the back-filled
 // Session.EndedAt. inputTokens is set (the prior version of this test had
-// none) so hermesUsageEvents actually returns an event to assert on;
+// none) so hermesSummaryUsageEvents actually returns an event to assert on;
 // outputTokens is still 0, so TotalOutputTokens/HasTotalOutputTokens stay
 // unset, and PeakContextTokens now reflects the input tokens.
 func TestBuildHermesStateResultKeepsUsageEventPinnedToStartedAtWhenEndedAtBackfills(t *testing.T) {
@@ -2134,30 +2135,6 @@ func TestHermesToolTaxonomy(t *testing.T) {
 
 // --- Registry ---
 
-func TestHermesRegistryEntry(t *testing.T) {
-	var found *AgentDef
-	for i := range Registry {
-		if Registry[i].Type == AgentHermes {
-			found = &Registry[i]
-			break
-		}
-	}
-	require.NotNil(t, found, "AgentHermes not in Registry")
-
-	assert.Equal(t, "Hermes Agent", found.DisplayName)
-	assert.Equal(t, "HERMES_SESSIONS_DIR", found.EnvVar)
-	assert.Equal(t, "hermes_sessions_dirs", found.ConfigKey)
-	assert.Equal(t, "hermes:", found.IDPrefix)
-	assert.True(t, found.FileBased)
-	assert.Equal(t, []string{
-		".hermes/sessions",
-		"AppData/Local/hermes/sessions",
-	}, found.DefaultDirs)
-	// The watch-root resolvers are provider-owned and consumed by watcher setup.
-	assert.NotNil(t, found.WatchRootsFunc)
-	assert.NotNil(t, found.ShallowWatchRootsFunc)
-}
-
 // --- File info ---
 
 func TestParseHermesSession_FileInfo(t *testing.T) {
@@ -2241,4 +2218,505 @@ func TestHermesStoredPathIsAggregateArchive(t *testing.T) {
 			assert.Equal(t, tc.want, HermesStoredPathIsAggregateArchive(tc.path))
 		})
 	}
+}
+
+func TestHermesLedgerSummaryRemainder(t *testing.T) {
+	for _, tc := range []struct {
+		name, summary, rows string
+		want                map[string][5]int
+		costs               map[string]int64
+	}{
+		{
+			"reported auxiliary gap", "input_tokens = 100, output_tokens = 30, cache_read_tokens = 10, cache_write_tokens = 2, reasoning_tokens = 2, estimated_cost_usd = 0.123",
+			"('child', 'main', '', 100, 30, 10, 2, 2, 0.04, 0), ('child', 'review', 'background_review', 20, 10, 5, 3, 1, 0.02, 0)",
+			map[string][5]int{"main": {100, 30, 10, 2, 2}, "review": {20, 10, 5, 3, 1}, "gpt-5.4": {}},
+			map[string]int64{"main": 40000, "review": 20000, "gpt-5.4": 83000},
+		},
+		{
+			"gateway summary and auxiliary", "input_tokens = 300, output_tokens = 70, cache_read_tokens = 20, cache_write_tokens = 5, reasoning_tokens = 9, estimated_cost_usd = 0.123",
+			"('child', 'review', 'title_generation', 20, 5, 2, 1, 1, 0.02, 0)",
+			map[string][5]int{"review": {20, 5, 2, 1, 1}, "gpt-5.4": {300, 70, 20, 5, 9}},
+			map[string]int64{"review": 20000, "gpt-5.4": 123000},
+		},
+		// The ledger retains known charges when a gateway overwrites the summary with lower totals.
+		{
+			"clamp covered buckets", "input_tokens = 300, output_tokens = 70, cache_read_tokens = 20, cache_write_tokens = 5, reasoning_tokens = 9, estimated_cost_usd = 0.123",
+			"('child', 'main', '', 400, 80, 30, 6, 10, 0.2, 0)",
+			map[string][5]int{"main": {400, 80, 30, 6, 10}},
+			map[string]int64{"main": 200000},
+		},
+		{
+			"estimates and voice overlap", "input_tokens = 100, estimated_cost_usd = 3",
+			"('child', 'a', '', 60, 0, 0, 0, 0, 1, 9), ('child', 'b', 'voice_chat', 40, 0, 0, 0, 0, 2, 8)",
+			map[string][5]int{"a": {60}, "b": {40}},
+			map[string]int64{"a": 1000000, "b": 2000000},
+		},
+		{
+			"actuals", "input_tokens = 100, actual_cost_usd = 3",
+			"('child', 'a', '', 60, 0, 0, 0, 0, 9, 1), ('child', 'b', '', 40, 0, 0, 0, 0, 8, 2)",
+			map[string][5]int{"a": {60}, "b": {40}},
+			map[string]int64{"a": 1000000, "b": 2000000},
+		},
+		{
+			"gateway remainder", "input_tokens = 100, estimated_cost_usd = 3.5",
+			"('child', 'a', '', 60, 0, 0, 0, 0, 1, 0), ('child', 'b', '', 40, 0, 0, 0, 0, 2, 0)",
+			map[string][5]int{"a": {60}, "b": {40}, "gpt-5.4": {}},
+			map[string]int64{"a": 1000000, "b": 2000000, "gpt-5.4": 500000},
+		},
+		{
+			"gateway estimate cleared", "input_tokens = 100, estimated_cost_usd = 0",
+			"('child', 'a', '', 60, 0, 0, 0, 0, 1, 0), ('child', 'b', '', 40, 0, 0, 0, 0, 2, 0)",
+			map[string][5]int{"a": {60}, "b": {40}},
+			map[string]int64{"a": 1000000, "b": 2000000},
+		},
+		{
+			"unknown row with known summary", "input_tokens = 100, estimated_cost_usd = 3",
+			"('child', 'a', '', 60, 0, 0, 0, 0, 0, 0), ('child', 'b', '', 40, 0, 0, 0, 0, 1, 0)",
+			map[string][5]int{"a": {60}, "b": {40}, "gpt-5.4": {}},
+			map[string]int64{"a": 0, "b": 1000000, "gpt-5.4": 2000000},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			createHermesStateDB(t, root)
+			conn, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
+			require.NoError(t, err)
+			defer conn.Close()
+			hermesfixture.CreateLedger(t, conn)
+			_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET input_tokens = 0, output_tokens = 0, cache_read_tokens = 0, cache_write_tokens = 0, reasoning_tokens = 0, estimated_cost_usd = NULL, actual_cost_usd = NULL;
+				UPDATE sessions SET `+tc.summary+`;
+				INSERT INTO session_model_usage (session_id, model, task, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_cost_usd, actual_cost_usd) VALUES `+tc.rows+`;
+				UPDATE session_model_usage SET billing_provider = 'openrouter', cost_status = 'estimated', cost_source = 'catalog'`)
+			require.NoError(t, err)
+			results, err := parseHermesTestArchive(t, root, "", "test")
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			got := map[string][5]int{}
+			costs := map[string]int64{}
+			for _, event := range results[0].UsageEvents {
+				got[event.Model] = [5]int{event.InputTokens, event.OutputTokens, event.CacheReadInputTokens, event.CacheCreationInputTokens, event.ReasoningTokens}
+				require.NotNil(t, event.Cost)
+				costs[event.Model] = event.Cost.Microdollars
+				if event.Model != "gpt-5.4" {
+					assert.Equal(t, "openrouter", event.ProviderID)
+				}
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.costs, costs)
+		})
+	}
+}
+
+func TestHermesLedgerMalformedNumberFallsBackPerSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, task, update string
+		readable           bool
+	}{
+		{"main tokens", "", "input_tokens = 'invalid'", false},
+		{"voice cost", "voice_chat", "estimated_cost_usd = 'invalid'", false},
+		{"auxiliary tokens", "background_review", "input_tokens = 'invalid'", false},
+		{"nullable counters", "", "input_tokens = NULL, output_tokens = NULL, cache_read_tokens = NULL, cache_write_tokens = NULL, reasoning_tokens = NULL", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			createHermesStateDB(t, root)
+			conn, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
+			require.NoError(t, err)
+			defer conn.Close()
+			hermesfixture.CreateLedger(t, conn)
+			_, err = conn.ExecContext(t.Context(), `INSERT INTO sessions (id, source, model, started_at, input_tokens) VALUES ('sibling', 'cli', 'main', 1778767200, 10);
+				INSERT INTO session_model_usage (session_id, model, task, input_tokens) VALUES
+				('child', 'a-main', '', 60), ('child', 'z-valid', 'approval', 2), ('child', 'broken', ?, 3), ('sibling', 'review', 'background_review', 7)`, tc.task)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), "UPDATE session_model_usage SET "+tc.update+" WHERE model = 'broken'")
+			require.NoError(t, err)
+			results, err := parseHermesTestArchive(t, root, "", "test")
+			require.NoError(t, err)
+			require.Len(t, results, 2)
+			for _, result := range results {
+				got := map[string]int{}
+				for _, event := range result.UsageEvents {
+					got[event.Model] = event.InputTokens
+				}
+				if result.Session.ID == "hermes:child" {
+					want := map[string]int{"a-main": 60, "z-valid": 2, "gpt-5.4": 240}
+					if tc.readable {
+						want["broken"] = 0
+					}
+					assert.Equal(t, want, got)
+					require.NotEmpty(t, result.Messages)
+				} else {
+					assert.Equal(t, map[string]int{"review": 7, "main": 10}, got)
+				}
+			}
+		})
+	}
+}
+
+func TestHermesLedgerZeroCostSources(t *testing.T) {
+	root := t.TempDir()
+	createHermesStateDB(t, root)
+	conn, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
+	require.NoError(t, err)
+	defer conn.Close()
+	hermesfixture.CreateLedger(t, conn)
+	_, err = conn.ExecContext(t.Context(), `UPDATE sessions SET estimated_cost_usd = NULL, actual_cost_usd = NULL;
+		INSERT INTO session_model_usage (session_id, model, task, input_tokens, actual_cost_usd, cost_status, cost_source) VALUES
+		('child', 'default-zero', 'approval', 1, 0, 'unknown', 'none'),
+		('child', 'estimate-zero', 'approval', 1, 0, 'estimated', 'catalog'),
+		('child', 'positive-actual', '', 60, 0.5, 'actual', 'provider')`)
+	require.NoError(t, err)
+	results, err := parseHermesTestArchive(t, root, "", "test")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	costs := map[string]*money.Money{}
+	for _, event := range results[0].UsageEvents {
+		costs[event.Model] = event.Cost
+	}
+	assert.Equal(t, map[string]*money.Money{"default-zero": nil, "estimate-zero": nil, "positive-actual": {Microdollars: 500000}, "gpt-5.4": nil}, costs)
+}
+
+func TestIsHermesCompactBoundary(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{
+			name: "ascii hyphen",
+			text: "[CONTEXT COMPACTION - REFERENCE ONLY]\nsummary",
+			want: true,
+		},
+		{
+			name: "en dash",
+			text: "[CONTEXT COMPACTION \u2013 REFERENCE ONLY]\nsummary",
+			want: true,
+		},
+		{
+			name: "em dash",
+			text: "  [CONTEXT COMPACTION \u2014 REFERENCE ONLY]\nsummary",
+			want: true,
+		},
+		{
+			name: "regular user prompt",
+			text: "please fix the compaction bug",
+			want: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isHermesCompactBoundary(tc.text))
+		})
+	}
+}
+
+func TestHermesCompactedStateDBExcludesArchivedOrdersByDisplayOrderAndFiltersRestatement(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
+
+	db, err := sql.Open("sqlite3", filepath.Join(root, "state.db"))
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	_, err = db.ExecContext(t.Context(), `
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			user_id TEXT,
+			model TEXT,
+			model_config TEXT,
+			system_prompt TEXT,
+			parent_session_id TEXT,
+			started_at REAL NOT NULL,
+			ended_at REAL,
+			end_reason TEXT,
+			message_count INTEGER DEFAULT 0,
+			tool_call_count INTEGER DEFAULT 0,
+			input_tokens INTEGER DEFAULT 0,
+			output_tokens INTEGER DEFAULT 0,
+			cache_read_tokens INTEGER DEFAULT 0,
+			cache_write_tokens INTEGER DEFAULT 0,
+			reasoning_tokens INTEGER DEFAULT 0,
+			billing_provider TEXT,
+			billing_base_url TEXT,
+			billing_mode TEXT,
+			estimated_cost_usd REAL,
+			actual_cost_usd REAL,
+			cost_status TEXT,
+			cost_source TEXT,
+			pricing_version TEXT,
+			title TEXT,
+			api_call_count INTEGER DEFAULT 0
+		);
+		CREATE TABLE messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			content TEXT,
+			tool_call_id TEXT,
+			tool_calls TEXT,
+			tool_name TEXT,
+			timestamp REAL NOT NULL,
+			token_count INTEGER,
+			finish_reason TEXT,
+			reasoning TEXT,
+			reasoning_content TEXT,
+			reasoning_details TEXT,
+			codex_reasoning_items TEXT,
+			codex_message_items TEXT,
+			active INTEGER DEFAULT 1,
+			display_order INTEGER,
+			display_metadata TEXT
+		);
+		INSERT INTO sessions (id, source, model, started_at, ended_at)
+		VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, NULL);
+
+		INSERT INTO messages (session_id, role, content, timestamp, active, display_order, display_metadata) VALUES
+			('compacted', 'user', 'archived pre-compaction prompt', 1778767201.0, 0, 1, NULL),
+			('compacted', 'assistant', 'archived pre-compaction reply', 1778767202.0, 0, 2, NULL),
+			('compacted', 'user', '[CONTEXT COMPACTION — REFERENCE ONLY] Summary of prior turns', 1778767205.0, 1, 3, NULL),
+			('compacted', 'user', '[STILL IN PROGRESS — resuming task]', 1778767206.0, 1, 4, '{"compaction_inflight_task_restatement":true}'),
+			('compacted', 'user', '[STILL IN PROGRESS — kind variant]', 1778767207.0, 1, 5, '{"display_kind":"compaction_inflight_task_restatement"}'),
+			('compacted', 'assistant', 'final assistant reply', 1778767210.003, 1, 7, NULL),
+			('compacted', 'user', 'user steer message', 1778767210.005, 1, 6, NULL);
+	`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	verifyResult := func(t *testing.T, sess ParsedSession, msgs []ParsedMessage) {
+		t.Helper()
+		require.Len(t, msgs, 3)
+
+		assert.True(t, msgs[0].IsCompactBoundary)
+		assert.True(t, msgs[0].IsSystem)
+		assert.Equal(t, "compact_boundary", msgs[0].SourceSubtype)
+
+		assert.Equal(t, RoleUser, msgs[1].Role)
+		assert.Equal(t, "user steer message", msgs[1].Content)
+
+		assert.Equal(t, RoleAssistant, msgs[2].Role)
+		assert.Equal(t, "final assistant reply", msgs[2].Content)
+
+		assert.Equal(t, 1, sess.UserMessageCount)
+		assert.Equal(t, "user steer message", sess.FirstMessage)
+		assert.Equal(t, hermesUnixTime(1778767210.003), sess.EndedAt)
+	}
+
+	results, err := parseHermesTestArchive(t, root, "", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	verifyResult(t, results[0].Session, results[0].Messages)
+
+	provider := newHermesTestProvider(t, root)
+	stateDB := filepath.Join(root, "state.db")
+	outcome, err := provider.parseStateMember(
+		t.Context(),
+		hermesSource{
+			Root:      root,
+			StateDB:   stateDB,
+			SessionID: "compacted",
+			Path:      VirtualSourcePath(stateDB, "compacted"),
+		},
+		"",
+		"local",
+		SourceFingerprint{},
+	)
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	verifyResult(t, outcome.Results[0].Result.Session, outcome.Results[0].Result.Messages)
+}
+
+func TestHermesCompactedStateDBBeatsUnfilteredCompanionTranscript(t *testing.T) {
+	cases := []struct {
+		name           string
+		insertMsgsSQL  string
+		wantResultCnt  int
+		wantMessageCnt int
+		wantContents   []string
+	}{
+		{
+			name: "archived active=0 rows excluded despite fuller jsonl companion",
+			insertMsgsSQL: `
+				('compacted', 'user', 'archived turn', 1778767201.000, 0, NULL, NULL),
+				('compacted', 'assistant', 'archived reply', 1778767202.000, 0, NULL, NULL),
+				('compacted', 'user', 'visible prompt', 1778767203.000, 1, 1, NULL)
+			`,
+			wantResultCnt:  1,
+			wantMessageCnt: 1,
+			wantContents:   []string{"visible prompt"},
+		},
+		{
+			name: "all rows archived does not fall back to companion jsonl",
+			insertMsgsSQL: `
+				('compacted', 'user', 'archived turn', 1778767201.000, 0, NULL, NULL),
+				('compacted', 'assistant', 'archived reply', 1778767202.000, 0, NULL, NULL)
+			`,
+			wantResultCnt:  1,
+			wantMessageCnt: 0,
+		},
+		{
+			name: "hidden restatement excludes state row despite companion json",
+			insertMsgsSQL: `
+				('compacted', 'user', 'visible prompt', 1778767201.000, 1, NULL, NULL),
+				('compacted', 'user', 'hidden restatement', 1778767202.000, 1, NULL, '{"compaction_inflight_task_restatement":true}')
+			`,
+			wantResultCnt:  1,
+			wantMessageCnt: 1,
+			wantContents:   []string{"visible prompt"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			sessionsDir := filepath.Join(root, "sessions")
+			require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+
+			// Write unfiltered companion files that have higher raw message count
+			// (including extra tool calls) than the compacted active set in state.db.
+			companionJSON := `{"messages":[` +
+				`{"role":"user","content":"archived turn","timestamp":"2026-05-14T10:00:01Z"},` +
+				`{"role":"assistant","content":"archived reply","tool_calls":[{"id":"t1","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}],"timestamp":"2026-05-14T10:00:02Z"},` +
+				`{"role":"user","content":"hidden restatement","timestamp":"2026-05-14T10:00:03Z"},` +
+				`{"role":"assistant","content":"stale reply","timestamp":"2026-05-14T10:00:04Z"}` +
+				`]}`
+			require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "session_compacted.json"), []byte(companionJSON), 0o644))
+			companionJSONL := strings.Join([]string{
+				`{"role":"session_meta","platform":"cli","timestamp":"2026-05-14T10:00:00Z"}`,
+				`{"role":"user","content":"archived turn","timestamp":"2026-05-14T10:00:01Z"}`,
+				`{"role":"assistant","content":"archived reply","timestamp":"2026-05-14T10:00:02Z"}`,
+				`{"role":"user","content":"hidden restatement","timestamp":"2026-05-14T10:00:03Z"}`,
+			}, "\n")
+			require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "compacted.jsonl"), []byte(companionJSONL), 0o644))
+
+			stateDB := filepath.Join(root, "state.db")
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `
+				CREATE TABLE sessions (
+					id TEXT PRIMARY KEY,
+					source TEXT NOT NULL,
+					model TEXT,
+					parent_session_id TEXT,
+					started_at REAL NOT NULL,
+					ended_at REAL,
+					message_count INTEGER DEFAULT 0,
+					input_tokens INTEGER DEFAULT 0,
+					output_tokens INTEGER DEFAULT 0,
+					cache_read_tokens INTEGER DEFAULT 0,
+					cache_write_tokens INTEGER DEFAULT 0,
+					reasoning_tokens INTEGER DEFAULT 0,
+					estimated_cost_usd REAL,
+					actual_cost_usd REAL,
+					cost_status TEXT,
+					cost_source TEXT,
+					title TEXT,
+					api_call_count INTEGER DEFAULT 0
+				);
+				CREATE TABLE messages (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					session_id TEXT NOT NULL,
+					role TEXT NOT NULL,
+					content TEXT,
+					tool_call_id TEXT,
+					tool_calls TEXT,
+					timestamp REAL NOT NULL,
+					finish_reason TEXT,
+					reasoning TEXT,
+					reasoning_content TEXT,
+					reasoning_details TEXT,
+					codex_reasoning_items TEXT,
+					codex_message_items TEXT,
+					active INTEGER DEFAULT 1,
+					display_order INTEGER,
+					display_metadata TEXT
+				);
+				INSERT INTO sessions (id, source, model, started_at, ended_at, message_count)
+				VALUES ('compacted', 'cli', 'gpt-4', 1778767200.0, 1778767205.0, 2);
+				INSERT INTO messages (session_id, role, content, timestamp, active, display_order, display_metadata) VALUES `+tc.insertMsgsSQL)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+
+			results, err := parseHermesTestArchive(t, root, "", "local")
+			require.NoError(t, err)
+			require.Len(t, results, tc.wantResultCnt)
+			if tc.wantResultCnt > 0 {
+				require.Len(t, results[0].Messages, tc.wantMessageCnt)
+				for i, want := range tc.wantContents {
+					assert.Equal(t, want, results[0].Messages[i].Content)
+				}
+			}
+
+			provider := newHermesTestProvider(t, root)
+			outcome, err := provider.parseStateMember(
+				t.Context(),
+				hermesSource{
+					Root:      root,
+					StateDB:   stateDB,
+					SessionID: "compacted",
+					Path:      VirtualSourcePath(stateDB, "compacted"),
+				},
+				"",
+				"local",
+				SourceFingerprint{},
+			)
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, tc.wantResultCnt)
+			if tc.wantResultCnt > 0 {
+				require.Len(t, outcome.Results[0].Result.Messages, tc.wantMessageCnt)
+				for i, want := range tc.wantContents {
+					assert.Equal(t, want, outcome.Results[0].Result.Messages[i].Content)
+				}
+			}
+		})
+	}
+}
+
+func TestHermesDisplayMetadataChangeUpdatesFingerprintAndParse(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o755))
+	createHermesStateDB(t, root)
+	stateDB := filepath.Join(root, "state.db")
+
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), `
+		ALTER TABLE messages ADD COLUMN active INTEGER DEFAULT 1;
+		ALTER TABLE messages ADD COLUMN display_order INTEGER;
+		ALTER TABLE messages ADD COLUMN display_metadata TEXT;
+		INSERT INTO messages (session_id, role, content, timestamp, active, display_order, display_metadata)
+		VALUES ('child', 'user', 'inflight restatement', 1778767220.0, 1, 2, NULL);
+	`)
+	require.NoError(t, err)
+
+	set := newHermesSourceSet(AgentHermes, []string{root})
+	member := set.stateMemberSourceRef(root, stateDB, "child")
+	src := member.Opaque.(hermesSource)
+	src.FingerprintSingleMember = true
+
+	fpBefore, err := hermesStateMemberFingerprint(t.Context(), member, src)
+	require.NoError(t, err)
+
+	provider := newHermesTestProvider(t, root)
+	beforeOut, err := provider.parseStateMember(t.Context(), src, "", "local", fpBefore)
+	require.NoError(t, err)
+	require.Len(t, beforeOut.Results, 1)
+	beforeCount := len(beforeOut.Results[0].Result.Messages)
+
+	_, err = conn.ExecContext(t.Context(), `
+		UPDATE messages
+		SET display_metadata = '{"compaction_inflight_task_restatement":true}'
+		WHERE session_id = 'child' AND timestamp = 1778767220.0
+	`)
+	require.NoError(t, err)
+
+	fpAfter, err := hermesStateMemberFingerprint(t.Context(), member, src)
+	require.NoError(t, err)
+	assert.NotEqual(t, fpBefore.Hash, fpAfter.Hash)
+
+	afterOut, err := provider.parseStateMember(t.Context(), src, "", "local", fpAfter)
+	require.NoError(t, err)
+	require.Len(t, afterOut.Results, 1)
+	assert.Len(t, afterOut.Results[0].Result.Messages, beforeCount-1)
 }

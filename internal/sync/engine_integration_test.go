@@ -25,10 +25,12 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/docbank/document/ocr"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -290,6 +292,7 @@ func assignFocusedAgentDir(
 }
 
 func TestGrokSummaryCountsSurviveSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -409,6 +412,7 @@ func TestGrokSummaryCountsSurviveSync(t *testing.T) {
 }
 
 func TestGrokToolCompletionContributesToActivity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -478,6 +482,7 @@ func TestGrokToolCompletionContributesToActivity(t *testing.T) {
 }
 
 func TestGrokBackendToolCompletionContributesToActivity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -654,6 +659,7 @@ func setFileMtime(t *testing.T, path string, mtimeNS int64) {
 // completion while Watcher.Stop (and therefore SIGTERM shutdown) waits on
 // it. The same paths sync fine once the context is live again.
 func TestSyncPathsContextCancelledAbortsWithoutWriting(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-cancelled-sync"
@@ -752,6 +758,7 @@ func TestSyncEngineOpenCodeFamilySQLiteDropsUnchangedContainerSessions(
 // mtime, and header change counter untouched until a checkpoint. A change
 // that lands only in the WAL must still be re-parsed and re-emitted.
 func TestSyncEngineOpenCodeSQLiteWALOnlyChangeStillReemits(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	oc.mustExec(t, "enable WAL", "PRAGMA journal_mode=WAL")
@@ -804,6 +811,7 @@ func TestSyncEngineOpenCodeSQLiteWALOnlyChangeStillReemits(t *testing.T) {
 func TestSyncEngineOpenCodeSQLiteCwdFilteredContainerStaysUntrusted(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -901,6 +909,7 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-gated"
@@ -947,6 +956,7 @@ func TestSyncEngineOpenCodeStorageUntouchedSessionSkipsReparse(
 func TestSyncEngineOpenCodeStorageAppendedMessageReemitsSession(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-append"
@@ -1000,6 +1010,7 @@ func TestSyncEngineOpenCodeStorageAppendedMessageReemitsSession(
 func TestSyncEngineOpenCodeStorageWatcherEventDoesNotRewriteUnchanged(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-watch-unchanged"
@@ -1084,47 +1095,48 @@ func (f openCodeStorageParseCountingFactory) NewProvider(
 	return f.provider
 }
 
-type crushParseCountingProvider struct {
+type parseCountingProvider struct {
 	parser.Provider
 	parseCalls atomic.Int64
 }
 
-func (p *crushParseCountingProvider) Parse(
+func (p *parseCountingProvider) Parse(
 	ctx context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	p.parseCalls.Add(1)
 	return p.Provider.Parse(ctx, req)
 }
 
-func (p *crushParseCountingProvider) DiscoverEach(
+func (p *parseCountingProvider) DiscoverEach(
 	ctx context.Context, yield func(parser.SourceRef) error,
 ) error {
 	discoverer, ok := p.Provider.(parser.StreamingDiscoverer)
 	if !ok {
-		return errors.New("Crush provider does not support streaming discovery")
+		return errors.New("provider does not support streaming discovery")
 	}
 	return discoverer.DiscoverEach(ctx, yield)
 }
 
-type crushParseCountingFactory struct {
-	provider *crushParseCountingProvider
+type parseCountingFactory struct {
+	provider *parseCountingProvider
 }
 
-func (f crushParseCountingFactory) Definition() parser.AgentDef {
+func (f parseCountingFactory) Definition() parser.AgentDef {
 	return f.provider.Definition()
 }
 
-func (f crushParseCountingFactory) Capabilities() parser.Capabilities {
+func (f parseCountingFactory) Capabilities() parser.Capabilities {
 	return f.provider.Capabilities()
 }
 
-func (f crushParseCountingFactory) NewProvider(
+func (f parseCountingFactory) NewProvider(
 	parser.ProviderConfig,
 ) parser.Provider {
 	return f.provider
 }
 
 func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1173,7 +1185,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		Roots:   []string{root},
 		Machine: "local",
 	})
-	counting := &crushParseCountingProvider{Provider: inner}
+	counting := &parseCountingProvider{Provider: inner}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -1181,7 +1193,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 		},
 		Machine: "local",
 		ProviderFactories: []parser.ProviderFactory{
-			crushParseCountingFactory{provider: counting},
+			parseCountingFactory{provider: counting},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCrush: parser.ProviderMigrationProviderAuthoritative,
@@ -1209,6 +1221,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 // legacy OpenCode session once. The persisted source metadata must then prove
 // an unchanged session fresh without parsing the storage tree a second time.
 func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-cold-start"
@@ -1273,6 +1286,7 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 func TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-stat-twin"
@@ -1321,6 +1335,7 @@ func TestSyncEngineOpenCodeStorageStatIdenticalEventStillReemits(
 func TestSyncEngineOpenCodeStorageSameMtimeContentChangeUsesFingerprint(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	sessionPath := storage.addSession(
@@ -1398,6 +1413,7 @@ func TestSyncEngineOpenCodeStorageSameMtimeContentChangeUsesFingerprint(
 }
 
 func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	storage.addSession(
@@ -1441,7 +1457,60 @@ func TestWatcherOverflowReverifiesSameStatOpenCodeStorage(t *testing.T) {
 	assertMessageContent(t, env.db, sessionID, "modified prompt")
 }
 
+// TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage covers the
+// per-root reconciliation that follows a native FSEvents drop. It does not
+// clear archive-wide caches the way lost-events recovery does, so on its own
+// it trusts a storage session whose child was rewritten with the same size and
+// mtime. Revoking event-dependent trust first, as the watcher does after a
+// drop, must make that same scoped reconciliation re-read the session.
+func TestNativeDropTrustRevocationReverifiesSameStatOpenCodeStorage(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
+	storage.addSession(
+		t, "proj", "drop-same-stat",
+		"/home/user/code/opencode-app", "Drop Guard",
+		1779012000000, 1779012030000,
+	)
+	storage.addMessage(
+		t, "drop-same-stat", "msg-user", "user",
+		1779012000000, nil,
+	)
+	partPath := storage.addTextPart(
+		t, "drop-same-stat", "msg-user", "part-user",
+		"original prompt", 1779012000000,
+	)
+
+	stats := env.engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	require.Equal(t, 1, stats.Synced)
+	const sessionID = "opencode:drop-same-stat"
+	assertMessageContent(t, env.db, sessionID, "original prompt")
+	partInfo, err := os.Stat(partPath)
+	require.NoError(t, err)
+
+	storage.addTextPart(
+		t, "drop-same-stat", "msg-user", "part-user",
+		"modified prompt", 1779012000000,
+	)
+	require.NoError(t, os.Chtimes(partPath, partInfo.ModTime(), partInfo.ModTime()))
+	rewrittenInfo, err := os.Stat(partPath)
+	require.NoError(t, err)
+	require.Equal(t, partInfo.Size(), rewrittenInfo.Size())
+	require.Equal(t, partInfo.ModTime(), rewrittenInfo.ModTime())
+
+	roots := []string{env.opencodeDir}
+	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assertMessageContent(t, env.db, sessionID, "original prompt")
+
+	env.engine.InvalidateEventDependentTrust()
+	require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), roots, false))
+	assert.True(t, env.engine.LastReconciliationResult().Complete)
+	assertMessageContent(t, env.db, sessionID, "modified prompt")
+}
+
 func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 
@@ -1533,6 +1602,7 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 }
 
 func TestSyncEngineKiroSQLiteCurrentStoreShadowsLegacy(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	ks.addSession(
@@ -1577,6 +1647,7 @@ func TestSyncEngineKiroSQLiteCurrentStoreShadowsLegacy(t *testing.T) {
 }
 
 func TestSyncEngineKiroFullParseReplacesMessages(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
@@ -1597,6 +1668,7 @@ func TestSyncEngineKiroFullParseReplacesMessages(t *testing.T) {
 }
 
 func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
@@ -1630,6 +1702,7 @@ func TestSyncEngineKiroSameStatMetadataRewriteIsDetected(t *testing.T) {
 }
 
 func TestSyncEngineKiroEmptyCurrentRewritePreservesArchive(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	rawID := "sess_0123456789abcdef"
 	path := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
@@ -1653,6 +1726,7 @@ func TestSyncEngineKiroEmptyCurrentRewritePreservesArchive(t *testing.T) {
 }
 
 func TestSyncRootsSinceKiroLegacyShadowedBySQLiteOutsideScope(t *testing.T) {
+	t.Parallel()
 	legacyRoot := t.TempDir()
 	sqliteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -1679,6 +1753,7 @@ func TestSyncRootsSinceKiroLegacyShadowedBySQLiteOutsideScope(t *testing.T) {
 func TestSyncEngineKiroPartialSQLitePreservesShadowedAndMarksRemovedSourceMissing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -1723,6 +1798,7 @@ func TestSyncEngineKiroPartialSQLitePreservesShadowedAndMarksRemovedSourceMissin
 func TestSyncRootsSinceKiroPreservesOutOfScopeWinnerAfterSQLiteRemoval(
 	t *testing.T,
 ) {
+	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -1766,6 +1842,7 @@ func TestSyncRootsSinceKiroPreservesOutOfScopeWinnerAfterSQLiteRemoval(
 func TestSyncRootsSinceKiroArbitratesAcrossConfiguredRootsBeforeProcessing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -1797,6 +1874,7 @@ func TestSyncRootsSinceKiroArbitratesAcrossConfiguredRootsBeforeProcessing(
 func TestSyncRootsSinceKiroMarksRemovedAllShadowedMemberSourceMissing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	winnerRoot := t.TempDir()
 	partialRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -1836,6 +1914,7 @@ func TestSyncRootsSinceKiroMarksRemovedAllShadowedMemberSourceMissing(
 }
 
 func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	child := filepath.Join(parent, "nest")
 	require.NoError(t, os.MkdirAll(child, 0o755))
@@ -1863,6 +1942,7 @@ func TestSyncRootsSinceKiroOverlappingRootsKeepInScopeWinner(t *testing.T) {
 func TestReconcileWatchRootsKiroDiscoveryFailureDoesNotAbortOtherAgents(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentKiro, parser.AgentClaude)
 	rawID := "sess_0123456789abcdef"
 	kiroPath := filepath.Join(env.kiroDir, "workspace", rawID, "messages.jsonl")
@@ -1910,6 +1990,7 @@ func TestReconcileWatchRootsKiroDiscoveryFailureDoesNotAbortOtherAgents(
 }
 
 func TestSyncEngineKiroLegacyOnlySyncPath(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	writeLegacyKiroSession(
 		t, env.kiroDir, "legacy-only-session",
@@ -2042,6 +2123,7 @@ func (e *testEnv) writeNestedCursorSession(
 }
 
 func TestSyncEngineIntegration(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -2075,6 +2157,7 @@ func TestSyncEngineIntegration(t *testing.T) {
 }
 
 func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Hello").
@@ -2099,8 +2182,10 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 }
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {
+	t.Parallel()
 	for _, total := range []int{3, 300} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			paths := make([]string, 0, total)
 			for i := range total {
@@ -2131,6 +2216,7 @@ func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing
 }
 
 func TestReconcileWatchRootsFullExcludesAndPreservesRemoteRoots(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := "s3://example-bucket/machine/raw/claude"
 	env := setupTestEnv(t, WithClaudeDirs([]string{localRoot, remoteRoot}))
@@ -2157,6 +2243,7 @@ func TestReconcileWatchRootsFullExcludesAndPreservesRemoteRoots(t *testing.T) {
 }
 
 func TestReconcileWatchRootsPreservesSameIDReplacementAtNewPath(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	initial := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "old").String()
 	oldPath := env.writeClaudeSession(t, "old-project", "moved-session.jsonl", initial)
@@ -2180,6 +2267,7 @@ func TestReconcileWatchRootsPreservesSameIDReplacementAtNewPath(t *testing.T) {
 }
 
 func TestReconcileWatchRootsClaudeDiscoversSymlinkedProjectAndSubagent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	targetRoot := t.TempDir()
 	projectDir := "-Users-dev-code-demo"
@@ -2231,6 +2319,7 @@ func TestReconcileWatchRootsClaudeDiscoversSymlinkedProjectAndSubagent(t *testin
 }
 
 func TestReconcileWatchRootsPreservesPersistentClaudeDuplicatePreference(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -2261,6 +2350,7 @@ func TestReconcileWatchRootsPreservesPersistentClaudeDuplicatePreference(t *test
 }
 
 func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		invalidate func(*testing.T, *testEnv, string, time.Time)
@@ -2288,6 +2378,7 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			liveDir := t.TempDir()
 			archiveDir := t.TempDir()
 			env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -2318,6 +2409,7 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 }
 
 func TestReconcileWatchRootsPreservesCodexLiveDuplicatePreference(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	uuid := "b7c8d9e0-7890-4123-8abc-456789012345"
 	content := testjsonl.NewSessionBuilder().
@@ -2341,6 +2433,7 @@ func TestReconcileWatchRootsPreservesCodexLiveDuplicatePreference(t *testing.T) 
 }
 
 func TestOpenClawChangedPathKeepsPreferredLegacyDuplicate(t *testing.T) {
+	t.Parallel()
 	first, second := t.TempDir(), t.TempDir()
 	canonical := filepath.Join(first, "main", "sessions", "duplicate.jsonl")
 	older := filepath.Join(second, "main", "sessions", "duplicate.jsonl")
@@ -2385,6 +2478,7 @@ func TestOpenClawChangedPathKeepsPreferredLegacyDuplicate(t *testing.T) {
 }
 
 func TestReconcileWatchRootsOpenClawUsesCanonicalArchiveOrdering(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "main", "sessions")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -2420,6 +2514,7 @@ func TestReconcileWatchRootsOpenClawUsesCanonicalArchiveOrdering(t *testing.T) {
 }
 
 func TestOpenClawSQLiteSyncConsumesMemberHashWarmCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "warm-cache")
 	database := dbtest.OpenTestDB(t)
@@ -2448,6 +2543,7 @@ func TestOpenClawSQLiteSyncConsumesMemberHashWarmCache(t *testing.T) {
 }
 
 func TestOpenClawSQLiteSyncConsumesMemberHashFreshEngine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "fresh-engine")
 	database := dbtest.OpenTestDB(t)
@@ -2477,6 +2573,7 @@ func TestOpenClawSQLiteSyncConsumesMemberHashFreshEngine(t *testing.T) {
 func TestOpenClawSQLiteSyncKeepsValidSourcesWhenSiblingDatabaseIsUnreadable(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	badDB := filepath.Join(root, "aaa", "agent", "openclaw-agent.sqlite")
 	require.NoError(t, os.MkdirAll(filepath.Dir(badDB), 0o755))
@@ -2505,6 +2602,7 @@ func TestOpenClawSQLiteSyncKeepsValidSourcesWhenSiblingDatabaseIsUnreadable(
 }
 
 func TestOpenClawSQLiteSyncStoresSessionProject(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	createOpenClawSyncSQLiteFixture(t, root, "stored-project")
 	database := dbtest.OpenTestDB(t)
@@ -2526,6 +2624,7 @@ func TestOpenClawSQLiteSyncStoresSessionProject(t *testing.T) {
 func TestOpenClawSQLiteChangedPathRetainsArchivedMessagesWhenStaleJSONLRemains(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "deleted")
 	legacyPath := filepath.Join(root, "main", "sessions", "deleted.jsonl")
@@ -2555,6 +2654,7 @@ func TestOpenClawSQLiteChangedPathRetainsArchivedMessagesWhenStaleJSONLRemains(
 }
 
 func TestOpenClawSQLiteChangedJSONLEventRetainsSQLiteArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "jsonl-event")
 	legacyPath := filepath.Join(root, "main", "sessions", "jsonl-event.jsonl")
@@ -2589,6 +2689,7 @@ func TestOpenClawSQLiteChangedJSONLEventRetainsSQLiteArchive(t *testing.T) {
 func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "jsonl-error")
 	legacyPath := filepath.Join(root, "main", "sessions", "jsonl-error.jsonl")
@@ -2639,6 +2740,7 @@ func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 func TestReconcileWatchRootsOpenClawRetainsArchivedMessagesWhenStaleJSONLRemains(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "watch-delete")
 	legacyPath := filepath.Join(root, "main", "sessions", "watch-delete.jsonl")
@@ -2668,6 +2770,7 @@ func TestReconcileWatchRootsOpenClawRetainsArchivedMessagesWhenStaleJSONLRemains
 }
 
 func TestOpenClawSQLiteChangedPathTombstonesOnlyDeletedMember(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "keep")
 	addOpenClawSyncSQLiteSession(t, dbPath, "drop")
@@ -2693,6 +2796,7 @@ func TestOpenClawSQLiteChangedPathTombstonesOnlyDeletedMember(t *testing.T) {
 func TestOpenClawSQLiteChangedPathReplacesValidSiblingBesideMalformedMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "good")
 	addOpenClawSyncSQLiteSession(t, dbPath, "bad")
@@ -2722,6 +2826,7 @@ func TestOpenClawSQLiteChangedPathReplacesValidSiblingBesideMalformedMember(
 func TestOpenClawSQLiteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemains(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "fallback")
 	legacyPath := filepath.Join(root, "main", "sessions", "fallback.jsonl")
@@ -2764,6 +2869,7 @@ func TestOpenClawSQLiteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemains(
 func TestOpenClawSQLiteRemoteFullSyncRetainsArchivedMessagesWhenStaleJSONLRemains(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "remote-retain")
 	legacyPath := filepath.Join(root, "main", "sessions", "remote-retain.jsonl")
@@ -2962,6 +3068,7 @@ func deleteOpenClawSyncSQLiteSession(t *testing.T, dbPath, sessionID string) {
 }
 
 func TestReconcileWatchRootsOpenCodeHybridPrefersCanonicalStorageSource(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	const sessionID = "hybrid-reconcile"
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
@@ -2995,6 +3102,7 @@ func TestReconcileWatchRootsOpenCodeHybridPrefersCanonicalStorageSource(t *testi
 func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	const priorID = "sqlite-prior"
 	sqlite := createOpenCodeDB(t, env.opencodeDir)
@@ -3116,6 +3224,7 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 }
 
 func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
+	t.Parallel()
 	requested := t.TempDir()
 	unrelated := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{requested, unrelated}))
@@ -3136,6 +3245,7 @@ func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
 }
 
 func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		count              int
 		wantMaxPage        int
@@ -3145,6 +3255,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser(tsEarly, "bounded reconciliation").
@@ -3326,6 +3437,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 }
 
 func TestReconcileWatchRootsPreservesSessionWhenPersistentBackingDatabaseDisappears(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 	engine, database := newShelleyEngine(t, dir)
@@ -3342,6 +3454,7 @@ func TestReconcileWatchRootsPreservesSessionWhenPersistentBackingDatabaseDisappe
 }
 
 func TestReconcileWatchRootsKiroPreservesOnlySQLiteSourcesWithHashPaths(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "kiro#archive")
 	require.NoError(t, os.Mkdir(root, 0o700))
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentKiro, []string{root})
@@ -3377,6 +3490,7 @@ func TestReconcileWatchRootsKiroPreservesOnlySQLiteSourcesWithHashPaths(t *testi
 }
 
 func TestReconcileWatchRootsKiroSQLiteBasenameJSONLRemainsLegacy(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentKiro, []string{root})
 	ks := createKiroSQLiteDB(t, root)
@@ -3427,6 +3541,7 @@ func TestReconcileWatchRootsKiroSQLiteBasenameJSONLRemainsLegacy(t *testing.T) {
 }
 
 func TestOrdinarySyncPreservesPersistentArchiveAfterSourceDeletion(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "archived").String()
 	path := env.writeClaudeSession(t, "archive-project", "persistent-archive.jsonl", content)
@@ -3442,6 +3557,7 @@ func TestOrdinarySyncPreservesPersistentArchiveAfterSourceDeletion(t *testing.T)
 }
 
 func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "archived").String()
 	path := env.writeClaudeSession(t, "archive-project", "watcher-delete.jsonl", content)
@@ -3459,6 +3575,7 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 }
 
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -3505,6 +3622,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 }
 
 func TestSyncEngineWorktreeProjectWhenPathMissing(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	mainContent := testjsonl.NewSessionBuilder().
@@ -3533,6 +3651,7 @@ func TestSyncEngineWorktreeProjectWhenPathMissing(t *testing.T) {
 }
 
 func TestRemoteGitHubWorktreeProjectWhenPathMissing(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	sessionCwd := filepath.Join(
 		t.TempDir(), "missing", "worktrees", "github.com", "example-org",
@@ -3556,6 +3675,7 @@ func TestRemoteGitHubWorktreeProjectWhenPathMissing(t *testing.T) {
 }
 
 func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	assert.Equal(t, "local", env.engine.Machine())
@@ -3613,6 +3733,7 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 }
 
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3711,6 +3832,7 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 	t *testing.T,
 ) {
+	t.Parallel()
 	const (
 		legacyDataVersion = 67
 		liveSessionID     = "mapped-worktree-upgrade"
@@ -3798,6 +3920,7 @@ func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
 }
 
 func TestSyncSingleSessionAppliesWorktreeProjectMapping(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -3837,6 +3960,7 @@ func TestSyncSingleSessionAppliesWorktreeProjectMapping(t *testing.T) {
 func TestSyncSingleSessionSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -3892,6 +4016,7 @@ func TestSyncSingleSessionSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 func TestSyncAllSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -3946,6 +4071,7 @@ func TestSyncAllSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -4005,6 +4131,7 @@ func TestSyncPathsSkippedClaudeDoesNotApplyWorktreeProjectMapping(
 }
 
 func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
+	t.Parallel()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -4046,7 +4173,7 @@ func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 	select {
 	case applyErr := <-applyDone:
 		require.Failf(t, "apply overlapped exclusive work", "error: %v", applyErr)
-	case <-time.After(25 * time.Millisecond): //nolint:kennlint // absence check; the held exclusive work keeps the apply waiting
+	case <-time.After(25 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held exclusive work keeps the apply waiting
 	}
 	close(release)
 	require.NoError(t, <-firstDone)
@@ -4061,6 +4188,7 @@ func TestRunExclusiveSerializesWorktreeReclassification(t *testing.T) {
 func TestSyncSingleSessionIncrementalAppliesWorktreeProjectMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -4118,6 +4246,7 @@ func TestSyncSingleSessionIncrementalAppliesWorktreeProjectMapping(
 func TestSyncAllIncrementalAppliesWorktreeProjectMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -4176,6 +4305,7 @@ func TestSyncAllIncrementalAppliesWorktreeProjectMapping(
 func TestResyncAllAppliesWorktreeProjectMappingDuringBulkWrites(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	root := t.TempDir()
@@ -4212,6 +4342,7 @@ func TestResyncAllAppliesWorktreeProjectMappingDuringBulkWrites(
 }
 
 func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4300,6 +4431,7 @@ func TestResyncAllWithOptionsIngestsContributors(t *testing.T) {
 }
 
 func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4373,6 +4505,7 @@ func TestResyncContributorFailureLeavesArchiveUnchanged(t *testing.T) {
 }
 
 func TestResyncEmptyContributorDoesNotAbortNonEmptyLocalRebuild(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	emptyRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4399,6 +4532,7 @@ func TestResyncEmptyContributorDoesNotAbortNonEmptyLocalRebuild(t *testing.T) {
 }
 
 func TestResyncAllExcludesExistingClaudeUsageProbe(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	const sessionID = "usage-probe"
@@ -4445,6 +4579,7 @@ func TestResyncAllExcludesExistingClaudeUsageProbe(t *testing.T) {
 }
 
 func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	original := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"orig-resync","message":{"content":"first question"}}`,
@@ -4500,6 +4635,7 @@ func TestResyncAllTombstonesOmittedStaleClaudeFork(t *testing.T) {
 }
 
 func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4549,6 +4685,7 @@ func TestResyncContributorTombstonesOmittedStaleClaudeFork(t *testing.T) {
 }
 
 func TestResyncContributorExclusionIsNotRestoredAsOrphan(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4592,6 +4729,7 @@ func TestResyncContributorExclusionIsNotRestoredAsOrphan(t *testing.T) {
 }
 
 func TestResyncContributorPreservesPinnedAndTrashedRemoteState(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentClaude, []string{localRoot})
@@ -4916,6 +5054,7 @@ func newUsageParityProvider(sourcePath, machine string) *usageParityProvider {
 }
 
 func TestResyncContributorPersistsEquivalentUsageEvents(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	localProvider := newUsageParityProvider(
@@ -4986,6 +5125,7 @@ func TestResyncContributorPersistsEquivalentUsageEvents(t *testing.T) {
 }
 
 func TestResyncContributorPreservesAnnotationsOrphansAndOtherHosts(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	otherRoot := t.TempDir()
@@ -5040,6 +5180,7 @@ func TestResyncContributorPreservesAnnotationsOrphansAndOtherHosts(t *testing.T)
 }
 
 func TestSyncEngineCodex(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 
 	content := testjsonl.NewSessionBuilder().
@@ -5062,6 +5203,7 @@ func TestSyncEngineCodex(t *testing.T) {
 }
 
 func TestSyncEngineCodexSubagentLineage(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	const (
 		parentID = "01900000-0000-7000-8000-000000000001"
@@ -5140,6 +5282,7 @@ func TestSyncEngineCodexSubagentLineage(t *testing.T) {
 }
 
 func TestSyncEngineProgress(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(
 		t, parser.AgentClaude, parser.AgentForge, parser.AgentPiebald,
 	)
@@ -5328,6 +5471,7 @@ func requireDiscoveryBeforeSyncing(t *testing.T, events []sync.Progress, wantRes
 }
 
 func TestSyncEngineHashSkip(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -5362,6 +5506,7 @@ func TestSyncEngineHashSkip(t *testing.T) {
 }
 
 func TestSyncAllDedupesClaudeSourcesBySessionID(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -5403,6 +5548,7 @@ func TestSyncAllDedupesClaudeSourcesBySessionID(t *testing.T) {
 }
 
 func TestSyncChangedPathFallbackDedupesClaudeSourcesBySessionID(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -5434,6 +5580,7 @@ func TestSyncChangedPathFallbackDedupesClaudeSourcesBySessionID(t *testing.T) {
 }
 
 func TestSyncAllClaudeDuplicateLiveGrowthBeatsUnchangedStoredArchive(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -5477,6 +5624,7 @@ func TestSyncAllClaudeDuplicateLiveGrowthBeatsUnchangedStoredArchive(t *testing.
 }
 
 func TestSyncAllSinceClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -5513,6 +5661,7 @@ func TestSyncAllSinceClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.
 }
 
 func TestSyncPathsClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -5549,6 +5698,7 @@ func TestSyncPathsClaudeDuplicateTouchedStaleDoesNotBeatPreferred(t *testing.T) 
 }
 
 func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
+	t.Parallel()
 	liveDir := t.TempDir()
 	archiveDir := t.TempDir()
 	database := dbtest.OpenTestDB(t)
@@ -5596,6 +5746,7 @@ func TestSyncAllClaudeDuplicatePathRewriterKeepsStoredPreferred(t *testing.T) {
 }
 
 func TestSyncEngineSkipCache(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	// Write malformed content that produces 0 valid messages
@@ -5630,6 +5781,7 @@ func TestSyncEngineSkipCache(t *testing.T) {
 }
 
 func TestSyncEngineFileAppend(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	initial := testjsonl.NewSessionBuilder().
@@ -5664,6 +5816,7 @@ func TestSyncEngineFileAppend(t *testing.T) {
 func TestSyncSingleSessionReplacesContent(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	original := testjsonl.NewSessionBuilder().
@@ -5702,6 +5855,7 @@ func TestSyncSingleSessionReplacesContent(
 }
 
 func TestSyncSingleSessionHash(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -5718,6 +5872,7 @@ func TestSyncSingleSessionHash(t *testing.T) {
 }
 
 func TestSyncSingleSessionHashCodex(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 
 	uuid := "a1b2c3d4-1234-5678-9abc-def012345678"
@@ -5741,6 +5896,7 @@ func TestSyncSingleSessionHashCodex(t *testing.T) {
 func TestSyncAllImportsCodexExec(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 
 	uuid := "e5f6a7b8-5678-9012-cdef-123456789012"
@@ -5773,6 +5929,7 @@ func TestSyncAllImportsCodexExec(
 func TestSyncAllImportsCodexExecFromLegacySkipCache(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 
 	uuid := "f6a7b8c9-6789-0123-def0-234567890123"
@@ -5838,6 +5995,7 @@ func TestSyncAllImportsCodexExecFromLegacySkipCache(
 // pg_sync_state is the gate; without it a broken exec file
 // would be reopened on every startup.
 func TestCodexExecMigrationIdempotent(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// setupTestEnv already built an engine that set the
@@ -5899,6 +6057,7 @@ func TestCodexExecMigrationIdempotent(t *testing.T) {
 }
 
 func TestSyncEngineTombstoneClearOnMtimeChange(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	// Write something that produces 0 messages but parses OK
@@ -5924,6 +6083,7 @@ func TestSyncEngineTombstoneClearOnMtimeChange(t *testing.T) {
 }
 
 func TestSyncSingleSessionProjectFallback(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	// 1. Create a session in a directory "default-proj"
@@ -5970,6 +6130,7 @@ func TestSyncSingleSessionProjectFallback(t *testing.T) {
 }
 
 func TestSyncEngineNoTrailingNewline(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -5987,6 +6148,7 @@ func TestSyncEngineNoTrailingNewline(t *testing.T) {
 }
 
 func TestSyncPathsClaude(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -6022,18 +6184,8 @@ func TestSyncPathsClaude(t *testing.T) {
 	assertSessionMessageCount(t, env.db, "paths-untouched", 1)
 }
 
-func TestSyncPathsIgnoresNonSessionFiles(t *testing.T) {
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-
-	// SyncPaths with non-session paths: no panic, no error
-	env.engine.SyncPaths([]string{
-		filepath.Join(env.claudeDir, "some-dir"),
-		filepath.Join(env.claudeDir, "proj", "README.md"),
-		"/tmp/random-file.txt",
-	})
-}
-
 func TestSyncPathsCodex(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "c3d4e5f6-3456-7890-abcd-ef1234567890"
@@ -6062,6 +6214,7 @@ func TestSyncPathsCodex(t *testing.T) {
 }
 
 func TestSyncPathsIgnoresAgentFiles(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -6084,6 +6237,7 @@ func TestSyncPathsIgnoresAgentFiles(t *testing.T) {
 }
 
 func TestSyncEngineCodexNoTrailingNewline(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "b2c3d4e5-2345-6789-0abc-def123456789"
@@ -6104,6 +6258,7 @@ func TestSyncEngineCodexNoTrailingNewline(t *testing.T) {
 }
 
 func TestSyncPathsTrailingSlashDirs(t *testing.T) {
+	t.Parallel()
 	// Dirs with trailing slashes should still work after
 	// filepath.Clean normalisation in isUnder.
 	claudeDir := t.TempDir() + "/"
@@ -6125,6 +6280,7 @@ func TestSyncPathsTrailingSlashDirs(t *testing.T) {
 }
 
 func TestSyncPathsGemini(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-test-uuid"
@@ -6162,6 +6318,7 @@ func TestSyncPathsGemini(t *testing.T) {
 }
 
 func TestSyncPathsGeminiJSONL(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-test-jsonl"
@@ -6194,6 +6351,7 @@ func TestSyncPathsGeminiJSONL(t *testing.T) {
 }
 
 func TestReconcileGeminiMissingSessionIDDoesNotBlockHealthySources(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentGemini)
 	hash := "abcdef1234567890"
 	damagedPath := env.writeGeminiSession(
@@ -6253,6 +6411,7 @@ func TestReconcileGeminiMissingSessionIDDoesNotBlockHealthySources(t *testing.T)
 }
 
 func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-project-refresh"
@@ -6350,6 +6509,7 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 // session stat) would have kept the stale project; the composite fingerprint,
 // which folds in projects.json, must drive a reparse on the periodic full sync.
 func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-syncall-refresh"
@@ -6397,6 +6557,7 @@ func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 }
 
 func TestSyncPathsCodexAcceptsFlatArchived(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "d4e5f6a7-4567-8901-bcde-f12345678901"
@@ -6424,6 +6585,7 @@ func TestSyncPathsCodexAcceptsFlatArchived(t *testing.T) {
 }
 
 func TestSyncPathsCodexPrefersLivePathOverArchived(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "e5f6a7b8-5678-9012-cdef-234567890123"
@@ -6460,6 +6622,7 @@ func TestSyncPathsCodexPrefersLivePathOverArchived(t *testing.T) {
 }
 
 func TestSyncAllSinceCodexKeepsChangedArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "f6a7b8c9-6789-0123-def0-345678901234"
@@ -6501,6 +6664,7 @@ func TestSyncAllSinceCodexKeepsChangedArchivedDuplicate(t *testing.T) {
 }
 
 func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -6563,6 +6727,7 @@ func TestSyncAllSinceCodexRefreshesSessionNameFromIndex(t *testing.T) {
 // file_mtime must still refresh the session_name. codexIndexNeedsRefreshSince
 // must compare the title directly instead of gating on indexMtime > storedMtime.
 func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -6633,6 +6798,7 @@ func TestSyncAllSinceCodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T)
 // treating that regression as stale force-replaced every titled session and
 // cleared its stored title.
 func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -6686,6 +6852,7 @@ func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) 
 }
 
 func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		wantReparse bool
@@ -6737,6 +6904,7 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			codexDir := filepath.Join(root, "sessions")
 			require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -6798,6 +6966,7 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 }
 
 func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -6871,6 +7040,7 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 }
 
 func TestSyncAllWarmGateCodexIndexSameStatRenameRefreshesName(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("NTFS Chtimes restores ChangeTime with mtime")
 	}
@@ -6941,6 +7111,7 @@ func TestSyncAllWarmGateCodexIndexSameStatRenameRefreshesName(t *testing.T) {
 }
 
 func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -7036,6 +7207,7 @@ func TestSyncAllSinceCodexIndexRefreshOnlySyncsRenamedSession(t *testing.T) {
 }
 
 func TestSyncPathsCodexIndexEventRefreshesRenamedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -7107,6 +7279,7 @@ func TestSyncPathsCodexIndexEventRefreshesRenamedSession(t *testing.T) {
 }
 
 func TestSyncAllSinceCodexIndexRefreshDoesNotShadowChangedArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	archivedDir := filepath.Join(root, "archived_sessions")
@@ -7183,6 +7356,7 @@ func TestSyncAllSinceCodexIndexRefreshDoesNotShadowChangedArchivedDuplicate(t *t
 func TestReconcileWatchRootsCodexPreservesLiveDuplicateOfRemovedArchivedCopy(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	archivedDir := filepath.Join(root, "archived_sessions")
@@ -7232,6 +7406,7 @@ func TestReconcileWatchRootsCodexPreservesLiveDuplicateOfRemovedArchivedCopy(
 func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		extraLive int
@@ -7240,6 +7415,7 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 		{"large archive", 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			codexDir := filepath.Join(root, "sessions")
 			archivedDir := filepath.Join(root, "archived_sessions")
@@ -7309,6 +7485,7 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 }
 
 func TestSyncPathsCodexIndexEventRefreshesStoredDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	archivedDir := filepath.Join(root, "archived_sessions")
@@ -7375,6 +7552,7 @@ func TestSyncPathsCodexIndexEventRefreshesStoredDuplicate(t *testing.T) {
 }
 
 func TestSyncPathsCodexArchivedDuplicateEventPinsChangedFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	archivedDir := filepath.Join(root, "archived_sessions")
@@ -7427,6 +7605,7 @@ func TestSyncPathsCodexArchivedDuplicateEventPinsChangedFile(t *testing.T) {
 }
 
 func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	archivedDir := filepath.Join(root, "archived_sessions")
@@ -7472,9 +7651,15 @@ func TestSyncSingleSessionCodexPreservesStoredArchivedDuplicate(t *testing.T) {
 	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
 		"single-session resync must preserve the stored archived source")
 	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
+
+	require.NoError(t, env.engine.RefreshSessionByIDContext(t.Context(), "codex:"+uuid))
+	assert.Equal(t, archivedPath, env.db.GetSessionFilePath(t.Context(), "codex:"+uuid),
+		"ID refresh must preserve the archived source when no labeled copy exists")
+	assertSessionMessageCount(t, env.db, "codex:"+uuid, 2)
 }
 
 func TestSyncPathsGeminiRejectsWrongStructure(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-wrong-struct"
@@ -7507,6 +7692,7 @@ func TestSyncPathsGeminiRejectsWrongStructure(t *testing.T) {
 }
 
 func TestSyncPathsAmp(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := `{"id":"T-019ca26f-aaaa-bbbb-cccc-dddddddddddd","created":1704103200000,"title":"Amp session","env":{"initial":{"trees":[{"displayName":"amp_proj"}]}},"messages":[{"role":"user","content":[{"type":"text","text":"hello from amp"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]}]}`
@@ -7542,6 +7728,7 @@ func TestSyncPathsAmp(t *testing.T) {
 }
 
 func TestSyncPathsAmpRejectsWrongStructure(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := `{"id":"T-019ca26f-aaaa-bbbb-cccc-dddddddddddd","created":1704103200000,"title":"Amp session","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`
@@ -7571,6 +7758,7 @@ func TestSyncPathsAmpRejectsWrongStructure(t *testing.T) {
 }
 
 func TestSyncPathsStatsUpdated(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -7590,6 +7778,7 @@ func TestSyncPathsStatsUpdated(t *testing.T) {
 }
 
 func TestSyncPathsClaudeParentSessionID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -7617,6 +7806,7 @@ func TestSyncPathsClaudeParentSessionID(t *testing.T) {
 }
 
 func TestSyncPathsClaudeNoParentSessionID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -7638,6 +7828,7 @@ func TestSyncPathsClaudeNoParentSessionID(t *testing.T) {
 }
 
 func TestSyncSubagentSetsParentSessionID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Create parent session
@@ -7697,6 +7888,7 @@ func TestSyncSubagentSetsParentSessionID(t *testing.T) {
 }
 
 func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	parentContent := strings.Join([]string{
@@ -7739,6 +7931,7 @@ func TestSyncClaudeToolResultAgentIDLinksSubagentToolCall(t *testing.T) {
 }
 
 func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	parentContent := strings.Join([]string{
@@ -7805,6 +7998,7 @@ func TestSyncClaudeSameMessageIDAgentChunksLinkAllSubagents(t *testing.T) {
 }
 
 func TestSyncPathsClaudeSubagent(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Create parent session
@@ -7848,6 +8042,7 @@ func TestSyncPathsClaudeSubagent(t *testing.T) {
 func TestSyncPathsClaudeSubagentUsesCompanionDirectoryParent(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	parentContent := testjsonl.NewSessionBuilder().
@@ -7891,6 +8086,7 @@ func TestSyncPathsClaudeSubagentUsesCompanionDirectoryParent(
 func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	rootContent := testjsonl.NewSessionBuilder().
@@ -7951,6 +8147,7 @@ func TestSyncSessionWithSubagentsRefreshesNestedChildFromSubagent(
 }
 
 func TestSyncPathsClaudeNestedWorkflowSubagent(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	subagentContent := testjsonl.NewSessionBuilder().
@@ -7981,6 +8178,7 @@ func TestSyncPathsClaudeNestedWorkflowSubagent(t *testing.T) {
 }
 
 func TestSyncPathsClaudeRejectsNonAgentInSubagents(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -8006,6 +8204,7 @@ func TestSyncPathsClaudeRejectsNonAgentInSubagents(t *testing.T) {
 }
 
 func TestSyncPathsClaudeRejectsNested(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -8032,6 +8231,7 @@ func TestSyncPathsClaudeRejectsNested(t *testing.T) {
 // when content changes in place (same ordinals, different
 // text/tool data).
 func TestSyncEngineOpenCodeBulkSync(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 
 	oc := createOpenCodeDB(t, env.opencodeDir)
@@ -8107,6 +8307,7 @@ func TestSyncEngineOpenCodeBulkSync(t *testing.T) {
 func TestSyncEngineOpenCodeDataVersionRefreshesUnchangedCwdProject(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	oc.mustExec(t, "add session directory column",
@@ -8156,6 +8357,7 @@ func TestSyncEngineOpenCodeDataVersionRefreshesUnchangedCwdProject(
 func TestSyncEngineOpenCodeStorageMalformedProjectPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-malformed-project"
@@ -8196,6 +8398,7 @@ func TestSyncEngineOpenCodeStorageMalformedProjectPreservesArchive(
 func TestSyncEngineOpenCodeStorageDataVersionRefreshesArchivedCwdProject(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-storage-data-version-project"
@@ -8236,6 +8439,7 @@ func TestSyncEngineOpenCodeStorageDataVersionRefreshesArchivedCwdProject(
 func TestSyncEngineOpenCodeReviewWithGeneratedTitleIsAutomated(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	oc := createOpenCodeDB(t, env.opencodeDir)
@@ -8283,6 +8487,7 @@ func TestSyncEngineOpenCodeReviewWithGeneratedTitleIsAutomated(
 }
 
 func TestSyncEngineOpenCodeStorageBulkSync(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8329,6 +8534,7 @@ func TestSyncEngineOpenCodeStorageBulkSync(t *testing.T) {
 }
 
 func TestSyncSingleSessionOpenCodeSQLiteFallback(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	oc.addProject(t, "proj-1", "/home/user/code/myapp")
@@ -8385,6 +8591,7 @@ func TestSyncSingleSessionOpenCodeSQLiteFallback(t *testing.T) {
 func TestSyncSingleSessionOpenCodeSQLiteFallbackPreservesStorageArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8449,6 +8656,7 @@ func TestSyncSingleSessionOpenCodeSQLiteFallbackPreservesStorageArchive(
 }
 
 func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	const projectID = "proj-1"
@@ -8587,6 +8795,7 @@ func TestOpenCodeSQLiteRootSyncPathsAndStaleReparse(t *testing.T) {
 func TestSyncAllOpenCodeSQLiteFallbackPreservesStorageArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8652,6 +8861,7 @@ func TestSyncAllOpenCodeSQLiteFallbackPreservesStorageArchive(
 func TestSyncPathsOpenCodeSQLiteDBEventIgnoresStaleSkipCache(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	oc.addProject(t, "proj-1", "/home/user/code/myapp")
@@ -8713,6 +8923,7 @@ func TestSyncPathsOpenCodeSQLiteDBEventIgnoresStaleSkipCache(
 func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8768,6 +8979,7 @@ func TestSyncPathsOpenCodeStorageChildRetryWithoutSessionMtimeChange(
 func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8851,6 +9063,7 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 }
 
 func TestSourceMtimeOpenCodeStorageIncludesChildFiles(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8888,6 +9101,7 @@ func TestSourceMtimeOpenCodeStorageIncludesChildFiles(t *testing.T) {
 }
 
 func TestSourceMtimeOpenCodeStorageTracksChildRemoval(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8918,6 +9132,7 @@ func TestSourceMtimeOpenCodeStorageTracksChildRemoval(t *testing.T) {
 }
 
 func TestSourceMtimeOpenCodeStorageTracksPartDirRemoval(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8952,6 +9167,7 @@ func TestSourceMtimeOpenCodeStorageTracksPartDirRemoval(t *testing.T) {
 func TestSourceMtimeOpenCodeStorageTracksMessageDirRemoval(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -8988,6 +9204,7 @@ func TestSourceMtimeOpenCodeStorageTracksMessageDirRemoval(
 }
 
 func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	storage.addSession(
@@ -9143,6 +9360,7 @@ func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
 // untouched. The newly exposed row must be parsed and take over the
 // session, not gate-skipped as part of an unchanged container.
 func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	const sessionID = "oc-unshadow"
@@ -9238,6 +9456,7 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 // still matches once the storage JSON is removed again (the DB never
 // changed), and the re-exposed row is gate-skipped instead of parsed.
 func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	const sessionID = "oc-reshadow"
 	sqlite := createOpenCodeDB(t, env.opencodeDir)
@@ -9323,6 +9542,7 @@ func TestOpenCodeHybridFullyShadowedContainerDropsStaleTrust(t *testing.T) {
 // unchanged, membership still verified — would gate-skip the re-exposed
 // row forever and the archive would keep the interim storage copy.
 func TestOpenCodeHybridWatcherShadowCycleDropsRowTrust(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	const sessionID = "oc-watcher-shadow"
 	sqlite := createOpenCodeDB(t, env.opencodeDir)
@@ -9399,6 +9619,7 @@ func TestOpenCodeHybridWatcherShadowCycleDropsRowTrust(t *testing.T) {
 // session-existence gate in the OpenCode-format source lookup, the
 // engine would return a virtual SQLite path pointing at the wrong DB.
 func TestFindSourceFileSkipsHybridRootMissingSession(t *testing.T) {
+	t.Parallel()
 	hybridRoot := t.TempDir()
 	storageRoot := t.TempDir()
 	err := os.MkdirAll(
@@ -9447,6 +9668,7 @@ func TestFindSourceFileSkipsHybridRootMissingSession(t *testing.T) {
 }
 
 func TestKiloStorageRewriteReplacesMessages(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	storage := createOpenCodeStorageFixture(t, env.kiloDir)
 	const sessionID = "kilo-storage-rewrite"
@@ -9493,6 +9715,7 @@ func TestKiloStorageRewriteReplacesMessages(t *testing.T) {
 // rewrite exercises the message/part classification branch, which
 // resolves the session file under session_diff to advance the message.
 func TestMiMoCodeSessionDiffStorageWatcherEvents(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentMiMoCode)
 	storage := createMiMoCodeStorageFixture(t, env.mimocodeDir)
 	const sessionID = "mimo-storage-watch"
@@ -9543,6 +9766,7 @@ func TestMiMoCodeSessionDiffStorageWatcherEvents(t *testing.T) {
 // stale skip-cache entry at an unchanged session mtime would suppress a
 // child-driven update.
 func TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentMiMoCode)
 	storage := createMiMoCodeStorageFixture(t, env.mimocodeDir)
 	const sessionID = "mimo-storage-skip-cache"
@@ -9595,6 +9819,7 @@ func TestSyncPathsMiMoCodeStorageIgnoresStaleSessionSkipCache(t *testing.T) {
 }
 
 func TestKiloPreservesStorageArchiveAgainstSQLiteFallback(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
 	storage := createOpenCodeStorageFixture(t, env.kiloDir)
 	const sessionID = "kilo-hybrid-preserve"
@@ -9650,6 +9875,7 @@ func TestKiloPreservesStorageArchiveAgainstSQLiteFallback(t *testing.T) {
 }
 
 func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -9728,6 +9954,7 @@ func TestSyncAllSinceOpenCodeStoragePicksUpUsagePartUpdate(t *testing.T) {
 // the provider facade rather than taking the legacy DB-mtime skip; the
 // re-parse must be idempotent and keep the same content.
 func TestSyncAllOpenCodeStorageReparsesUnchangedSessionsIdempotently(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -9760,6 +9987,7 @@ func TestSyncAllOpenCodeStorageReparsesUnchangedSessionsIdempotently(t *testing.
 }
 
 func TestSyncAllOpenCodeStorageMissingMessagePreservesArchive(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -9806,6 +10034,7 @@ func TestSyncAllOpenCodeStorageMissingMessagePreservesArchive(t *testing.T) {
 func TestSyncAllUsageOnlyOpenCodeMissingUsageMessagePreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	opencodeDir := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -9887,6 +10116,7 @@ func TestSyncAllUsageOnlyOpenCodeMissingUsageMessagePreservesArchive(
 }
 
 func TestSyncAllUsageOnlyOpenCodeUpdatesLegacyMessageIdentity(t *testing.T) {
+	t.Parallel()
 	opencodeDir := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -9939,6 +10169,7 @@ func TestSyncAllUsageOnlyOpenCodeUpdatesLegacyMessageIdentity(t *testing.T) {
 func TestSyncAllOpenCodeStoragePreservesLegacySQLiteArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	sqlite := createOpenCodeDB(t, env.opencodeDir)
 	sqlite.addProject(t, "proj-1", "/home/user/code/myapp")
@@ -9997,6 +10228,7 @@ func TestSyncAllOpenCodeStoragePreservesLegacySQLiteArchive(
 }
 
 func TestSyncAllOpenCodeStorageMissingPartDirPreservesArchive(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10045,6 +10277,7 @@ func TestSyncAllOpenCodeStorageMissingPartDirPreservesArchive(t *testing.T) {
 func TestSyncSingleSessionOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10095,6 +10328,7 @@ func TestSyncSingleSessionOpenCodeStorageMissingMessagePreservesArchive(
 func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 	t *testing.T,
 ) {
+	t.Parallel()
 	em := &fakeEmitter{}
 	env := setupTestEnv(t, WithEmitter(em))
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
@@ -10151,6 +10385,7 @@ func TestSyncSingleSessionOpenCodeStoragePreservedUpdateDoesNotEmit(
 func TestSyncPathsOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10196,6 +10431,7 @@ func TestSyncPathsOpenCodeStorageMissingMessagePreservesArchive(
 func TestSyncPathsOpenCodeStoragePreservedUpdateDoesNotEmitOrCountSynced(
 	t *testing.T,
 ) {
+	t.Parallel()
 	em := &fakeEmitter{}
 	env := setupTestEnv(t, WithEmitter(em))
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
@@ -10249,6 +10485,7 @@ func TestSyncPathsOpenCodeStoragePreservedUpdateDoesNotEmitOrCountSynced(
 func TestSyncPathsOpenCodeStorageMissingPartDirPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10294,6 +10531,7 @@ func TestSyncPathsOpenCodeStorageMissingPartDirPreservesArchive(
 func TestSyncSingleSessionOpenCodeStorageMissingPartPreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10340,6 +10578,7 @@ func TestSyncSingleSessionOpenCodeStorageMissingPartPreservesArchive(
 func TestSyncAllOpenCodeStorageContentRewritePreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10381,6 +10620,7 @@ func TestSyncAllOpenCodeStorageContentRewritePreservesArchive(
 func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -10450,6 +10690,7 @@ func TestSyncAllOpenCodeStorageMissingStepFinishPreservesTokens(
 // call data is fully replaced during OpenCode bulk sync, not
 // left stale from a previous sync.
 func TestSyncEngineOpenCodeToolCallReplace(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	oc := createOpenCodeDB(t, env.opencodeDir)
@@ -10524,6 +10765,7 @@ func TestSyncEngineOpenCodeToolCallReplace(t *testing.T) {
 // progress callback. If the mutex works, the second
 // signal only arrives after the barrier is released.
 func TestSyncEngineConcurrentSerialization(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	for i := range 3 {
@@ -10584,7 +10826,7 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 		require.FailNow(t,
 			"ResyncAll entered while SyncAll held mutex",
 		)
-	case <-time.After(50 * time.Millisecond): //nolint:kennlint // absence check; the held SyncAll mutex keeps ResyncAll out
+	case <-time.After(50 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held SyncAll mutex keeps ResyncAll out
 		// Expected: ResyncAll is blocked.
 	}
 
@@ -10607,6 +10849,7 @@ func TestSyncEngineConcurrentSerialization(t *testing.T) {
 // removes empty user+tool_result messages), not the raw
 // parser counts.
 func TestSyncEnginePostFilterCounts(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Build a session with 4 raw messages:
@@ -10652,6 +10895,7 @@ func TestSyncEnginePostFilterCounts(t *testing.T) {
 // writeSessionFull (used by SyncSingleSession) also stores
 // post-filter counts.
 func TestSyncSingleSessionPostFilterCounts(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content2 := testjsonl.NewSessionBuilder().
@@ -10718,6 +10962,7 @@ func TestSyncSingleSessionPostFilterCounts(t *testing.T) {
 }
 
 func TestSyncEngineMultiClaudeDir(t *testing.T) {
+	t.Parallel()
 	claudeDir1 := t.TempDir()
 	claudeDir2 := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{claudeDir1, claudeDir2}))
@@ -10761,6 +11006,7 @@ func TestSyncEngineMultiClaudeDir(t *testing.T) {
 // processCursor correctly identifies the containing root
 // for files under non-first directories.
 func TestSyncEngineMultiCursorDir(t *testing.T) {
+	t.Parallel()
 	cursorDir1 := t.TempDir()
 	cursorDir2 := t.TempDir()
 	env := setupTestEnv(
@@ -10819,6 +11065,7 @@ func TestSyncEngineMultiCursorDir(t *testing.T) {
 }
 
 func TestSyncPathsCursorNestedLayout(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	path := env.writeNestedCursorSession(
@@ -10839,6 +11086,7 @@ func TestSyncPathsCursorNestedLayout(t *testing.T) {
 }
 
 func TestSyncCursorSubagentTranscriptLinksParentSession(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	project := "Users-alice-code-nested-proj"
 	env.writeNestedCursorSession(
@@ -10888,6 +11136,7 @@ func TestSyncCursorSubagentTranscriptLinksParentSession(t *testing.T) {
 }
 
 func TestSyncPathsCursorDuplicateSubagentPreservesCanonicalSession(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	transcripts := filepath.Join("project-a", "agent-transcripts")
 	canonical := env.writeSession(t, env.cursorDir,
@@ -10913,6 +11162,7 @@ func TestSyncPathsCursorDuplicateSubagentPreservesCanonicalSession(t *testing.T)
 }
 
 func TestSyncCursorSubagentWithMissingParentTranscript(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	env.writeSession(
 		t, env.cursorDir,
@@ -10948,6 +11198,7 @@ func TestSyncCursorSubagentWithMissingParentTranscript(t *testing.T) {
 func TestSyncSingleSessionCursorNestedLayoutPreservesProject(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	path := env.writeNestedCursorSession(
@@ -10984,6 +11235,7 @@ func TestSyncSingleSessionCursorNestedLayoutPreservesProject(
 }
 
 func TestSyncForkDetection(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Main branch: a->b->c->d->e->f->g->h->k->l (5 user turns)
@@ -11018,6 +11270,7 @@ func TestSyncForkDetection(t *testing.T) {
 }
 
 func TestSyncSmallGapRetry(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Main: a->b->c->d (1 user turn after fork point = small gap)
@@ -11038,6 +11291,7 @@ func TestSyncSmallGapRetry(t *testing.T) {
 }
 
 func TestResyncAllReplacesMessageContent(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	sessionID := "gem-resync-test"
@@ -11121,6 +11375,7 @@ func TestResyncAllReplacesMessageContent(t *testing.T) {
 }
 
 func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.NewSessionBuilder().
@@ -11204,6 +11459,7 @@ func TestResyncAllPreservesTrashedSessionData(t *testing.T) {
 // mid-flight user message; ResyncAll must replay the file and
 // reinstate it.
 func TestResyncAllSurfacesQueuedCommands(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.JoinJSONL(
@@ -11276,6 +11532,7 @@ func TestResyncAllSurfacesQueuedCommands(t *testing.T) {
 }
 
 func TestResyncAllPreservesInsights(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -11316,6 +11573,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 }
 
 func TestResyncAllConsumesCopiedHierarchyRepairs(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "hierarchy repair session").
@@ -11355,6 +11613,7 @@ func TestResyncAllConsumesCopiedHierarchyRepairs(t *testing.T) {
 }
 
 func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "original hierarchy repair session").
@@ -11405,6 +11664,7 @@ func TestResyncAllAbortsWhenCopiedHierarchyRepairFails(t *testing.T) {
 }
 
 func TestResyncAllPreservesModelPricing(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -11439,6 +11699,7 @@ func TestResyncAllPreservesModelPricing(t *testing.T) {
 }
 
 func TestResyncAllAbortsWhenSessionSnapshotMetadataCannotCopy(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "original content").
@@ -11470,6 +11731,7 @@ func TestResyncAllAbortsWhenSessionSnapshotMetadataCannotCopy(t *testing.T) {
 // does not swap the DB when sync has more failures than
 // successes.
 func TestResyncAllAbortsOnFailures(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -11533,6 +11795,7 @@ func TestResyncAllAbortsOnFailures(t *testing.T) {
 // even though Failed(2) == Synced(2) would pass a naive
 // session-level comparison.
 func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("chmod(0) does not prevent reads on Windows")
 	}
@@ -11634,6 +11897,7 @@ func TestResyncAllAbortsWithForkAndFailures(t *testing.T) {
 // writes work through the DB handle after ResyncAll completes
 // the close-rename-reopen cycle.
 func TestResyncAllPostReopenAvailability(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -11694,6 +11958,7 @@ func TestResyncAllPostReopenAvailability(t *testing.T) {
 // through the DB handle don't panic or deadlock while ResyncAll
 // runs the close-rename-reopen cycle.
 func TestResyncAllConcurrentReads(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -11772,6 +12037,7 @@ func TestResyncAllConcurrentReads(t *testing.T) {
 // returns zero files (e.g. session directories are temporarily
 // inaccessible or misconfigured).
 func TestResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	// Seed existing data via initial sync.
@@ -11812,6 +12078,7 @@ func TestResyncAllAbortsOnEmptyDiscovery(t *testing.T) {
 // sessions do not trip the empty-discovery guard simply because
 // they are DB-backed rather than JSONL-backed.
 func TestResyncAllKiroSQLiteOnly(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	ks.addSession(
@@ -11833,6 +12100,7 @@ func TestResyncAllKiroSQLiteOnly(t *testing.T) {
 }
 
 func TestResyncAllMixedOpenCodeRootsKeepsSQLiteFallback(t *testing.T) {
+	t.Parallel()
 	storageBase := t.TempDir()
 	storageRoot := filepath.Join(storageBase, "storage#root")
 	sqliteRoot := t.TempDir()
@@ -11894,6 +12162,7 @@ func TestResyncAllMixedOpenCodeRootsKeepsSQLiteFallback(t *testing.T) {
 func TestResyncAllOpenCodeStorageArchiveHandlesSQLiteFallbackFreshness(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -11985,6 +12254,7 @@ func TestResyncAllOpenCodeStorageArchiveHandlesSQLiteFallbackFreshness(
 func TestResyncAllKiloStorageArchivePreservesStaleSQLiteFallback(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
 	storage := createOpenCodeStorageFixture(t, env.kiloDir)
 
@@ -12074,6 +12344,7 @@ func TestResyncAllKiloStorageArchivePreservesStaleSQLiteFallback(
 func TestResyncAllOpenCodeStorageMissingMessagePreservesArchive(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeStorageFixture(t, env.opencodeDir)
 
@@ -12127,6 +12398,7 @@ func TestResyncAllOpenCodeStorageMissingMessagePreservesArchive(
 // file dirs temporarily inaccessible). OpenCode sync
 // succeeding must not mask the loss of file-backed sessions.
 func TestResyncAllAbortsMixedSourceEmptyFiles(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Seed file-backed sessions.
@@ -12206,6 +12478,7 @@ func TestResyncAllAbortsMixedSourceEmptyFiles(t *testing.T) {
 // the AgentDirs map so that external mutations after construction
 // do not affect the engine's behavior.
 func TestNewEngineDefensiveCopy(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12275,6 +12548,7 @@ func TestNewEngineDefensiveCopy(t *testing.T) {
 // prefix in a subagents dir) is still checked against later
 // agents when roots overlap.
 func TestSyncPathsClaudeFallsThrough(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12328,6 +12602,7 @@ func TestSyncPathsClaudeFallsThrough(t *testing.T) {
 // Before the fix, the Cursor block returned false immediately,
 // preventing any subsequent agent from matching.
 func TestSyncPathsClassifyFallsThrough(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12370,6 +12645,7 @@ func TestSyncPathsClassifyFallsThrough(t *testing.T) {
 }
 
 func TestSyncPathsVSCodeCopilotJSONLPriority(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12422,6 +12698,7 @@ func TestSyncPathsVSCodeCopilotJSONLPriority(t *testing.T) {
 }
 
 func TestSyncPathsVSCodeCopilotWorkspaceMetadataRefreshesProject(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12501,6 +12778,7 @@ func TestSyncPathsVSCodeCopilotWorkspaceMetadataRefreshesProject(t *testing.T) {
 }
 
 func TestSyncPathsVSCodeCopilotPersistsUsageEvents(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12559,6 +12837,7 @@ func TestSyncPathsVSCodeCopilotPersistsUsageEvents(t *testing.T) {
 }
 
 func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12597,6 +12876,7 @@ func TestSyncPathsCopilotUsesAssistantOutputFallback(t *testing.T) {
 }
 
 func TestSyncPathsCopilotShutdownUsageSuppressesAssistantFallback(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12632,6 +12912,7 @@ func TestSyncPathsCopilotShutdownUsageSuppressesAssistantFallback(t *testing.T) 
 }
 
 func TestSyncPathsPositronJSONLPriority(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12681,6 +12962,7 @@ func TestSyncPathsPositronJSONLPriority(t *testing.T) {
 }
 
 func TestSyncAllPositronJSONLPriority(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12741,6 +13023,7 @@ func TestSyncAllPositronJSONLPriority(t *testing.T) {
 }
 
 func TestSyncPathsPositronWorkspaceMetadataRefreshesProject(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12820,6 +13103,7 @@ func TestSyncPathsPositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 }
 
 func TestSyncAllSincePositronWorkspaceMetadataRefreshesProject(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12896,6 +13180,7 @@ func TestSyncAllSincePositronWorkspaceMetadataRefreshesProject(t *testing.T) {
 }
 
 func TestPiSessionIntegration(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -12908,10 +13193,7 @@ func TestPiSessionIntegration(t *testing.T) {
 
 	// Use the existing pi session fixture from the parser testdata.
 	// The fixture has id="pi-test-session-uuid".
-	_, callerFile, _, _ := runtime.Caller(0)
-	fixtureDir := filepath.Join(
-		filepath.Dir(callerFile), "..", "parser", "testdata", "pi",
-	)
+	fixtureDir := filepath.Join("..", "parser", "testdata", "pi")
 	fixtureContent, err := os.ReadFile(
 		filepath.Join(fixtureDir, "session.jsonl"),
 	)
@@ -12955,6 +13237,7 @@ func TestPiSessionIntegration(t *testing.T) {
 }
 
 func TestOMPSyncAllAndChangedPathUseProvider(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	path := env.writeSession(
 		t,
@@ -12991,6 +13274,7 @@ func piLikeProviderFixture(sessionID, cwd string) string {
 }
 
 func TestIncrementalSync_ClaudeAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Initial sync: one user message.
@@ -13084,6 +13368,7 @@ func TestIncrementalSync_ClaudeAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeAgentSettingAppendUsesFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -13118,6 +13403,7 @@ func TestIncrementalSync_ClaudeAgentSettingAppendUsesFullParse(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeStoredEntrypointAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Real Claude CLI transcripts carry a top-level entrypoint ("cli") on
@@ -13159,6 +13445,7 @@ func TestIncrementalSync_ClaudeStoredEntrypointAppendStaysIncremental(t *testing
 }
 
 func TestIncrementalSync_ClaudeAITitleAppendPersistsSessionName(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("First question", tsZero),
@@ -13203,6 +13490,7 @@ func TestIncrementalSync_ClaudeAITitleAppendPersistsSessionName(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeCustomTitleAppendReplacesSessionName(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("First question", tsZero),
@@ -13237,6 +13525,7 @@ func TestIncrementalSync_ClaudeCustomTitleAppendReplacesSessionName(t *testing.T
 func TestIncrementalSync_ClaudeAITitleAndMessageAppendPersistsSessionName(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("First question", tsZero),
@@ -13274,6 +13563,7 @@ func TestIncrementalSync_ClaudeAITitleAndMessageAppendPersistsSessionName(
 func TestIncrementalSync_ClaudeStoredAITitleAppendStaysIncremental(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("First question", tsZero),
@@ -13308,6 +13598,7 @@ func TestIncrementalSync_ClaudeStoredAITitleAppendStaysIncremental(
 func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("First question", tsZero),
@@ -13349,7 +13640,203 @@ func TestIncrementalSync_ClaudeClearedRenameAITitleAppendKeepsNameEmpty(
 	t.Logf("SessionName=%q ParserMalformedLines=%d then %d", "", first.ParserMalformedLines, second.ParserMalformedLines)
 }
 
+func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
+	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	conn, err := sql.Open("sqlite3", env.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, "UPDATE sessions SET message_count = 0, next_ordinal = 0 WHERE id = ?", "drift")
+	require.NoError(t, err)
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift", Ordinal: 0, Role: "user", Content: "stray 0"}}))
+	before, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	messages := fetchMessages(t, env.db, "drift")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("message 2", tsZeroS5) + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
+		WHEN NEW.session_id = 'drift' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+	after, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	assert.Equal(t, messages, fetchMessages(t, env.db, "drift"))
+	assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
+	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
+	require.NoError(t, err)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	msgs := fetchMessages(t, env.db, "drift")
+	require.Len(t, msgs, 3)
+	for i, msg := range msgs {
+		assert.Equal(t, i, msg.Ordinal)
+		assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
+	}
+	stored, err := env.db.GetSessionFull(ctx, "drift")
+	require.NoError(t, err)
+	assert.Equal(t, 3, stored.NextOrdinal)
+}
+
+func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-precedence.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsZero),
+		testjsonl.ClaudeAssistantJSON("answer", tsZeroS1),
+	))
+	require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, env.db.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
+	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
+}
+
+func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeSession(t, env.claudeDir, filepath.Join("proj", "parent", "subagents", "agent-drift-pin.jsonl"), testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+	))
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
+		{SessionID: "agent-drift-pin", Ordinal: 2, Role: "user", Content: "duplicate", Timestamp: tsZero},
+		{SessionID: "agent-drift-pin", Ordinal: 3, Role: "user", Content: "duplicate", Timestamp: tsZero},
+	}))
+	old := fetchMessages(t, env.db, "agent-drift-pin")
+	_, err := env.db.PinMessage(ctx, "agent-drift-pin", old[3].ID, new("keep this note"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("new message", tsZeroS5) + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	conn, err := sql.Open("sqlite3", env.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_copy BEFORE INSERT ON messages
+		WHEN NEW.session_id LIKE 'agent-drift-pin:replaced:%' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, old, fetchMessages(t, env.db, "agent-drift-pin"))
+	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_copy`)
+	require.NoError(t, err)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Len(t, fetchMessages(t, env.db, "agent-drift-pin"), 3)
+	pins, err := env.db.ListPinnedMessages(ctx, "agent-drift-pin", "")
+	require.NoError(t, err)
+	assert.Empty(t, pins)
+	trashed, err := env.db.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1)
+	pins, err = env.db.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 3, pins[0].Ordinal)
+	require.NotNil(t, pins[0].Note)
+	assert.Equal(t, "keep this note", *pins[0].Note)
+}
+
+func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"sync", "first import", "single session"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			path := env.writeClaudeSession(t, "proj", "drift-retry.jsonl", testjsonl.JoinJSONL(
+				testjsonl.ClaudeUserJSON("message 0", tsZero),
+				testjsonl.ClaudeUserJSON("message 1", tsZeroS5),
+			))
+			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "drift-retry", Ordinal: 2, Role: "user", Content: "stray"}}))
+			if mode == "first import" {
+				require.NoError(t, env.db.SetSessionDataVersion(ctx, "drift-retry", db.CurrentDataVersion()-1))
+				env.engine = sync.NewEngine(ctx, env.db, sync.EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+					Machine:   "local",
+				})
+				t.Cleanup(env.engine.Close)
+			}
+			appendMessage := func(content string) {
+				t.Helper()
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+				require.NoError(t, err)
+				_, err = f.WriteString(testjsonl.ClaudeUserJSON(content, tsZeroS5) + "\n")
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendMessage("message 2")
+			before, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			messages := fetchMessages(t, env.db, "drift-retry")
+			version := env.db.GetSessionDataVersion(ctx, "drift-retry")
+			conn, err := sql.Open("sqlite3", env.db.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_drift_insert BEFORE INSERT ON messages
+				WHEN NEW.session_id = 'drift-retry' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+			require.NoError(t, err)
+			switch mode {
+			case "sync":
+				require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+			case "first import":
+				stats, ran, err := env.engine.RunFirstImport(ctx, nil)
+				require.NoError(t, err)
+				require.True(t, ran)
+				require.Equal(t, 1, stats.Failed)
+			case "single session":
+				require.Error(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+			}
+			after, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			assert.Equal(t, messages, fetchMessages(t, env.db, "drift-retry"))
+			assert.Equal(t, before.NextOrdinal, after.NextOrdinal)
+			assert.Equal(t, before.FileSize, after.FileSize)
+			assert.Equal(t, version, env.db.GetSessionDataVersion(ctx, "drift-retry"))
+			_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_drift_insert`)
+			require.NoError(t, err)
+			switch mode {
+			case "first import":
+				_, _, err = env.engine.RunFirstImport(ctx, nil)
+				require.NoError(t, err)
+			case "single session":
+				require.NoError(t, env.engine.SyncSingleSessionContext(ctx, "drift-retry"))
+			default:
+				require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			}
+			appendMessage("message 3")
+			require.Equal(t, 0, env.engine.SyncAll(ctx, nil).Failed)
+			stored, err := env.db.GetSessionFull(ctx, "drift-retry")
+			require.NoError(t, err)
+			assert.True(t, stored.LastWriteIncremental)
+			got := fetchMessages(t, env.db, "drift-retry")
+			require.Len(t, got, 4)
+			for i, msg := range got {
+				assert.Equal(t, i, msg.Ordinal)
+				assert.Equal(t, fmt.Sprintf("message %d", i), msg.Content)
+			}
+		})
+	}
+}
+
 func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	initial := testjsonl.JoinJSONL(
@@ -13391,6 +13878,7 @@ func TestIncrementalSync_ClaudeFilteredTailAdvancesNextOrdinal(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeQueueOperationPreservesSubagentMapping(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -13427,6 +13915,7 @@ func TestIncrementalSync_ClaudeQueueOperationPreservesSubagentMapping(t *testing
 func TestIncrementalSync_ClaudeQueueOperationOnlyRepairsStoredSubagentMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -13463,6 +13952,7 @@ func TestIncrementalSync_ClaudeQueueOperationOnlyRepairsStoredSubagentMapping(
 func TestIncrementalSync_ClaudeProgressOnlyRepairsStoredSubagentMapping(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -13499,6 +13989,7 @@ func TestIncrementalSync_ClaudeProgressOnlyRepairsStoredSubagentMapping(
 func TestIncrementalSync_ClaudeProgressWithLateResultPersistsBoth(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -13540,6 +14031,7 @@ func TestIncrementalSync_ClaudeProgressWithLateResultPersistsBoth(
 // sync engine detects the identity change and falls back to a
 // full parse instead of treating the new content as an append.
 func TestIncrementalSync_ClaudeFileReplaced(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.JoinJSONL(
@@ -13594,6 +14086,7 @@ func TestIncrementalSync_ClaudeFileReplaced(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeTruncatedFileReplacesStoredMessages(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.JoinJSONL(
@@ -13621,6 +14114,7 @@ func TestIncrementalSync_ClaudeTruncatedFileReplacesStoredMessages(t *testing.T)
 }
 
 func TestIncrementalSync_ClaudeSameSizeFileReplaceUsesFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.JoinJSONL(
@@ -13652,6 +14146,7 @@ func TestIncrementalSync_ClaudeSameSizeFileReplaceUsesFullParse(t *testing.T) {
 func TestIncrementalSync_ClaudeSameSizeSameMtimeFileReplaceUsesFullParse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.JoinJSONL(
@@ -13700,6 +14195,7 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeFileReplaceUsesFullParse(
 func TestIncrementalSync_ClaudeForkSameSizeSameMtimeFileReplaceUsesFullParse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	original := testjsonl.NewSessionBuilder().
@@ -13772,6 +14268,7 @@ func TestIncrementalSync_ClaudeForkSameSizeSameMtimeFileReplaceUsesFullParse(
 }
 
 func TestIncrementalSync_ClaudePathRewriterIgnoresTempInodeChange(t *testing.T) {
+	t.Parallel()
 	db := dbtest.OpenTestDB(t)
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
@@ -13942,6 +14439,7 @@ func TestIncrementalSync_ClaudePathRewriterSameSizeSameMtimeRewrite(t *testing.T
 }
 
 func TestIncrementalSync_ClaudeSameSizeInPlaceRewriteClearsStaleRows(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	original := testjsonl.JoinJSONL(
@@ -13992,6 +14490,7 @@ func TestIncrementalSync_ClaudeSameSizeInPlaceRewriteClearsStaleRows(t *testing.
 func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	original := testjsonl.JoinJSONL(
@@ -14052,6 +14551,7 @@ func TestIncrementalSync_ClaudeSameSizeSameMtimeInPlaceRewriteUsesFullParse(
 // from its first record; when the run cannot be located it still falls
 // back to a whole-transcript parse, which force-replaces every row.
 func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	first, err := json.Marshal(map[string]any{
@@ -14133,6 +14633,7 @@ func TestIncrementalSync_ClaudeMidStreamSplitFallsBackToFullParse(t *testing.T) 
 // tool_result whose toolUseResult.agentId should populate the
 // already-stored tool_call without forcing a full message replacement.
 func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	parentInitial := testjsonl.JoinJSONL(
@@ -14273,10 +14774,91 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	log.SetOutput(prev)
 
 	logs := logBuf.String()
-	require.Contains(t, logs, "explicit full parse fallback",
+	require.Contains(t, logs, "full parse codex "+path+": subagent event",
 		"appended spawn-end event should force the full-parse fallback")
 	assert.NotContains(t, logs, "Claude",
 		"codex fallback must not be described as appended Claude lines")
+}
+
+func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
+	env := setupTestEnv(t)
+	for _, id := range []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"} {
+		env.writeClaudeSession(t, "proj", id+".jsonl", testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", tsEarly)))
+		env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+id+".jsonl", testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "user", tsEarly),
+			testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		))
+	}
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.Equal(t, 4, env.engine.SyncAll(t.Context(), nil).Synced)
+	assert.NotContains(t, logs.String(), "full parse claude ")
+	assert.NotContains(t, logs.String(), "full parse codex ")
+}
+
+func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "restored.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first", tsEarly),
+		testjsonl.ClaudeAssistantJSON("answer", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	marked, err := env.db.MarkSessionSourceMissing(t.Context(), "local", "claude", "restored", path)
+	require.NoError(t, err)
+	require.True(t, marked)
+	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsEarlyS5))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
+	session, err := env.db.GetSessionFull(t.Context(), "restored")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+	assertSessionMessageCount(t, env.db, "restored", 3)
+}
+
+func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	uuid := "c1d2e3f4-1234-4abc-9def-0123456789ae"
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	env.engine.SyncPaths([]string{path})
+	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
+}
+
+func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "refresh.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", tsEarly),
+		testjsonl.ClaudeAssistantJSON("hello", tsEarlyS1),
+	))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	var logs lockedLogBuffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.NotContains(t, logs.String(), "full parse claude "+path)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(content), "hello", "other", 1)), 0o644))
+	require.NoError(t, env.engine.SyncSingleSessionContext(t.Context(), "refresh"))
+	assert.Contains(t, logs.String(), "full parse claude "+path+": rewritten in place")
 }
 
 // A plain tool_result (no toolUseResult.agentId) appended after its
@@ -14287,6 +14869,7 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14342,6 +14925,7 @@ func TestIncrementalSync_ClaudePlainToolResultLinksIncrementally(
 func TestIncrementalSync_ClaudeRewindOntoFilteredCarrierFullParses(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14387,6 +14971,7 @@ func TestIncrementalSync_ClaudeRewindOntoFilteredCarrierFullParses(
 func TestIncrementalSync_ClaudeLinearBoundChainBreakStaysIncremental(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14438,6 +15023,7 @@ func TestIncrementalSync_ClaudeLinearBoundChainBreakStaysIncremental(
 }
 
 func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
+	t.Parallel()
 	claudeDir := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	env := &testEnv{claudeDir: claudeDir, db: database}
@@ -14478,6 +15064,7 @@ func TestIncrementalSync_ClaudeAgentIDLinkUsesRemotePrefix(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeAgentIDLinksToolUseFromSameAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14512,6 +15099,7 @@ func TestIncrementalSync_ClaudeAgentIDLinksToolUseFromSameAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeAgentIDUsesFirstLinkAndLatestResult(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14544,6 +15132,7 @@ func TestIncrementalSync_ClaudeAgentIDUsesFirstLinkAndLatestResult(t *testing.T)
 }
 
 func TestIncrementalSync_ClaudeAgentIDPreservesExistingSubagentLink(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14576,6 +15165,7 @@ func TestIncrementalSync_ClaudeAgentIDPreservesExistingSubagentLink(t *testing.T
 }
 
 func TestIncrementalSync_ClaudeAgentIDDoesNotLinkNonSubagentTool(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14609,6 +15199,7 @@ func TestIncrementalSync_ClaudeAgentIDDoesNotLinkNonSubagentTool(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeAgentIDMissingToolCallAdvancesCursor(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14639,6 +15230,7 @@ func TestIncrementalSync_ClaudeAgentIDMissingToolCallAdvancesCursor(t *testing.T
 }
 
 func TestIncrementalSync_ClaudeMetaAgentIDResultMatchesFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14674,6 +15266,7 @@ func TestIncrementalSync_ClaudeMetaAgentIDResultMatchesFullParse(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeCrossSyncToolResultFallback(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14701,6 +15294,7 @@ func TestIncrementalSync_ClaudeCrossSyncToolResultFallback(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -14759,7 +15353,39 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 }
 
+func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	appendAndSync := func(content string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", content, tsEarlyS5)))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		env.engine.SyncPaths([]string{path})
+	}
+	appendAndSync("<system-reminder>context</system-reminder>")
+	sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Nil(t, sess.FirstMessage)
+	assert.True(t, sess.LastWriteIncremental)
+	appendAndSync("<system-reminder>context</system-reminder> repair the build")
+	sess, err = env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, new("repair the build"), sess.FirstMessage)
+	assert.False(t, sess.LastWriteIncremental)
+}
+
 func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f5"
@@ -14834,6 +15460,7 @@ func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) 
 }
 
 func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -14914,6 +15541,7 @@ func TestSyncAllCodexPathRewriterSameStatRewriteUsesContentHash(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e7"
@@ -15003,6 +15631,7 @@ func TestIncrementalSync_CodexLifecycleTailUpdatesTermination(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexStaleProjectForcesFullReparse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e8"
@@ -15049,6 +15678,7 @@ func TestIncrementalSync_CodexStaleProjectForcesFullReparse(t *testing.T) {
 }
 
 func TestSyncSingleSessionCodexAppendForcesFullReplacement(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15095,6 +15725,7 @@ func TestSyncSingleSessionCodexAppendForcesFullReplacement(t *testing.T) {
 }
 
 func TestSyncPathsCodexEqualFingerprintTitleOnlyRefreshesName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15161,6 +15792,7 @@ func TestSyncPathsCodexEqualFingerprintTitleOnlyRefreshesName(t *testing.T) {
 }
 
 func TestSyncPathsCodexIndexEventReloadsSameStatTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15213,6 +15845,7 @@ func TestSyncPathsCodexIndexEventReloadsSameStatTitle(t *testing.T) {
 }
 
 func TestWatcherOverflowReloadsSameStatCodexIndexTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15275,6 +15908,7 @@ func TestWatcherOverflowReloadsSameStatCodexIndexTitle(t *testing.T) {
 // File.Mtime parse-diff's raced guard reads -- which would let an index newer
 // than the rollout mask genuine transcript drift as raced.
 func TestIncrementalSync_CodexStoresEffectiveMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -15347,6 +15981,7 @@ func TestIncrementalSync_CodexStoresEffectiveMtime(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -15429,6 +16064,7 @@ func TestIncrementalSync_CodexPartialTailCommitsOnlySafeRecords(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229ec"
@@ -15495,6 +16131,7 @@ func TestIncrementalSync_CodexZeroConsumedPartialTailRetriesAtSameMtime(t *testi
 }
 
 func TestIncrementalSync_CodexUnsafeStoredOffsetForcesFullReparse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229ea"
@@ -15552,6 +16189,7 @@ func TestIncrementalSync_CodexUnsafeStoredOffsetForcesFullReparse(t *testing.T) 
 }
 
 func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -15619,6 +16257,7 @@ func TestIncrementalSync_CodexExecAppendRetainsEvents(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexLateTokenCountRewritesStoredMessage(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -15670,6 +16309,7 @@ func TestIncrementalSync_CodexLateTokenCountRewritesStoredMessage(t *testing.T) 
 }
 
 func TestIncrementalSync_CodexLateTokenCountWithIndexRenameRewritesStoredMessage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15760,6 +16400,7 @@ func TestIncrementalSync_CodexLateTokenCountWithIndexRenameRewritesStoredMessage
 // shouldSkipCodexFingerprint's storedMtime==effectiveMtime fast path would
 // strand the stale title on every subsequent sync.
 func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -15840,6 +16481,7 @@ func TestIncrementalSync_CodexIndexRenameBelowStoredMtimeRefreshesName(t *testin
 }
 
 func TestIncrementalSync_CodexSubagentAppendFallsBackToFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	childID := "019c9c96-6ee7-77c0-ba4c-380f844289d5"
@@ -15902,6 +16544,7 @@ func TestIncrementalSync_CodexSubagentAppendFallsBackToFullParse(t *testing.T) {
 }
 
 func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Seed the DB with a session via Claude JSONL.
@@ -15931,7 +16574,7 @@ func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
 	stats := env.engine.ResyncAll(ctx, nil)
 
 	require.True(t, stats.Aborted, "expected ResyncAll to report Aborted")
-	assert.Equal(t, []string{"resync aborted: 0 synced, 0 failed"}, stats.Warnings)
+	assert.Equal(t, []string{"resync aborted: 0 synced, 0 failed: canceled: context canceled"}, stats.Warnings)
 	assert.Equal(t, stats, env.engine.LastSyncStats(),
 		"legacy LastSyncStats must match the returned cancellation result")
 
@@ -15946,6 +16589,7 @@ func TestResyncAllCancelledPreservesOriginalDB(t *testing.T) {
 }
 
 func TestSyncAllCancelledDoesNotUpdateLastSync(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Seed the DB with a session.
@@ -15975,6 +16619,7 @@ func TestSyncAllCancelledDoesNotUpdateLastSync(t *testing.T) {
 }
 
 func TestSyncAllSince_FiltersByMtime(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Seed the DB with two sessions.
@@ -16030,6 +16675,7 @@ func TestSyncAllSince_FiltersByMtime(t *testing.T) {
 }
 
 func TestSyncRootsSinceScopesDiscoveredFiles(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{rootA, rootB}))
@@ -16071,6 +16717,7 @@ func TestSyncRootsSinceScopesDiscoveredFiles(t *testing.T) {
 }
 
 func TestSyncRootsSinceScopesOpenCodeSQLiteRoots(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	env := setupTestEnv(t, WithOpenCodeDirs([]string{rootA, rootB}))
@@ -16109,6 +16756,7 @@ func TestSyncRootsSinceScopesOpenCodeSQLiteRoots(t *testing.T) {
 }
 
 func TestSyncRootsSinceDoesNotAdvanceGlobalWatermark(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	env := setupTestEnv(t, WithClaudeDirs([]string{rootA, rootB}))
@@ -16148,6 +16796,7 @@ func TestSyncRootsSinceDoesNotAdvanceGlobalWatermark(t *testing.T) {
 }
 
 func TestSyncAll_PersistsStartedAndFinishedAt(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -16174,6 +16823,7 @@ func TestSyncAll_PersistsStartedAndFinishedAt(t *testing.T) {
 }
 
 func TestResyncAllPreservesPGPushMarkerID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	content := testjsonl.NewSessionBuilder().
@@ -16195,6 +16845,7 @@ func TestResyncAllPreservesPGPushMarkerID(t *testing.T) {
 }
 
 func TestOpenCodeExcludedSessionsAreSkipped(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 
 	oc := createOpenCodeDB(t, env.opencodeDir)
@@ -16241,6 +16892,7 @@ func TestOpenCodeExcludedSessionsAreSkipped(t *testing.T) {
 // SyncSingleSession on permanently deleted or soft-deleted Claude sessions
 // returns nil, not an error.
 func TestSyncSingleSessionDeletedClaudeIsNoOp(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -16273,6 +16925,7 @@ func TestSyncSingleSessionDeletedClaudeIsNoOp(t *testing.T) {
 }
 
 func TestSyncAllTrashedSessionIsSkippedAndCached(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -16305,6 +16958,7 @@ func TestSyncAllTrashedSessionIsSkippedAndCached(t *testing.T) {
 }
 
 func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	content := testjsonl.NewSessionBuilder().
@@ -16343,6 +16997,7 @@ func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Initial sync: session opens with only a /clear command
@@ -16395,6 +17050,7 @@ func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	// Initial sync: Claude has only emitted injected IDE context,
@@ -16457,6 +17113,7 @@ func TestIncrementalSync_ClaudeIDEContextOnlyRepairedOnAppend(t *testing.T) {
 // path so per-event work is bounded by the appended bytes, not the
 // transcript size.
 func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -16524,6 +17181,7 @@ func TestIncrementalSync_ClaudeEmptyPreviewAppendStaysIncremental(t *testing.T) 
 // arrives only after earlier promptless appends were consumed
 // incrementally.
 func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	initial := testjsonl.JoinJSONL(
@@ -16593,6 +17251,7 @@ func TestIncrementalSync_ClaudeEmptyPreviewRepairedOnLaterPrompt(t *testing.T) {
 // roborev code review) flips to UserMessageCount 2 and loses its
 // is_automated classification, resurfacing in the viewer.
 func TestIncrementalSync_CodexReemittedPromptDedupedOnAppend(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	uuid := "c3d4e5f6-3456-789a-bcde-f01234567890"
@@ -16674,6 +17333,7 @@ func parentSessionIDOf(t *testing.T, env *testEnv, id string) string {
 // orchestrator (itself a subagent, path-derived parent = main) spawns the
 // grandchild, whose path-derived parent also points at main.
 func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	env.writeClaudeSession(
@@ -16749,8 +17409,10 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t, watcher)
 		})
 	}
@@ -16829,8 +17491,10 @@ func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher
 }
 
 func TestSyncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			syncChangedPathPlanLinkFailureQueuesDurableRepair(t, watcher)
 		})
 	}
@@ -16931,8 +17595,10 @@ func syncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T, watcher boo
 // The retried sources are unchanged, so the next poll finds no session
 // changes; it must still run the global link pass the failed batch owes.
 func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			orchestratorPath := writeChangedPathLinkRetryFixture(t, env)
 
@@ -16994,6 +17660,7 @@ func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
 func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	env.writeClaudeSession(
@@ -17084,6 +17751,7 @@ func TestSyncSingleSessionNewEdgeLinkFailureRetriesFromDurableQueue(
 // The child must still be re-resolved — here to the remaining spawner —
 // in the same sync instead of keeping the deleted edge's stale parent.
 func TestSyncSingleSessionRewriteRemovingEdgeRelinksFormerChild(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	env.writeClaudeSession(
@@ -17212,6 +17880,7 @@ func setupSingleSessionParentRepairRetry(
 }
 
 func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
+	t.Parallel()
 	env, _ := setupSingleSessionParentRepairRetry(t)
 	raw, err := sql.Open("sqlite3", env.db.Path())
 	require.NoError(t, err)
@@ -17233,6 +17902,7 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {
+	t.Parallel()
 	env, _ := setupSingleSessionParentRepairRetry(t)
 	raw, err := sql.Open("sqlite3", env.db.Path())
 	require.NoError(t, err)
@@ -17272,6 +17942,7 @@ func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T)
 // must return before an exclusion or replacement can erase the evidence needed
 // to repair the hierarchy.
 func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 
 	env.writeClaudeSession(
@@ -17339,6 +18010,7 @@ func TestSyncSingleSessionPreWriteReadFailurePreservesEdges(t *testing.T) {
 // fresh engine (daemon restart or a one-shot CLI sync) skips the unchanged
 // transcript on its first pass without content-hashing it.
 func TestSyncAllPersistsClaudeStatDigestAcrossEngineRestart(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "digest me", "/workspace/api").
@@ -17376,6 +18048,7 @@ func TestSyncAllPersistsClaudeStatDigestAcrossEngineRestart(t *testing.T) {
 // one coarse filesystem timestamp tick and skip a real rewrite. With no
 // digest row, the content hash always arbitrates remote freshness.
 func TestPathRewriterEngineDoesNotStampCodexStatDigest(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -17433,6 +18106,7 @@ func TestPathRewriterEngineDoesNotStampCodexStatDigest(t *testing.T) {
 // pay a full content hash on every restart forever, since a skip never
 // writes and only writes stamped the digest.
 func TestRestartedEngineBackfillsClaudeStatDigestOnVerifiedSkip(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "backfill me", "/workspace/api").
@@ -17472,6 +18146,7 @@ func TestRestartedEngineBackfillsClaudeStatDigestOnVerifiedSkip(t *testing.T) {
 // the digest so pre-digest archives stop content-hashing on every fresh
 // process.
 func TestRestartedEngineBackfillsCodexStatDigestOnConfirmedSkip(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -17520,6 +18195,7 @@ func TestRestartedEngineBackfillsCodexStatDigestOnConfirmedSkip(t *testing.T) {
 // refresh the stored digest to fold the new index stat; otherwise the
 // whole archive re-hashes after every restart until something rewrites it.
 func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -17585,6 +18261,7 @@ func TestRestartedEngineCodexIndexTouchRefreshesStoredDigest(t *testing.T) {
 // index could not be read. The session remains useful without title metadata,
 // but the next pass must retry the index rather than trust unchecked state.
 func TestSyncAllCodexUnreadableIndexDoesNotPersistStatDigest(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix file permissions are required to force an index read error")
 	}
@@ -17635,6 +18312,7 @@ func TestSyncAllCodexUnreadableIndexDoesNotPersistStatDigest(t *testing.T) {
 func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix file permissions are required to force an index read error")
 	}
@@ -17710,6 +18388,7 @@ func TestRestartedEngineCodexIndexReadFailureDoesNotRefreshStoredDigest(
 // never hide behind a warm digest match across an engine restart: the
 // index change breaks the digest and the rename is picked up.
 func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	codexDir := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -17778,6 +18457,7 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 // source-missing so the incremental path recovers. A later parse that re-emits
 // the ID clears that source state.
 func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "hello there", "/workspace/api").
@@ -17857,6 +18537,7 @@ func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 func TestSyncAllRetriesStaleClaudeForkCleanupAfterEstablishingBaseline(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	content := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "hello there", "/workspace/api").
@@ -17898,6 +18579,7 @@ func TestSyncAllRetriesStaleClaudeForkCleanupAfterEstablishingBaseline(
 }
 
 func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	original := strings.Join([]string{
 		`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"orig-1111","message":{"content":"first question"}}`,
@@ -17952,6 +18634,7 @@ func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
 }
 
 func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(*testing.T, *testEnv, context.Context) sync.SyncStats
@@ -17992,6 +18675,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			emitter := &fakeEmitter{}
 			env := setupTestEnv(t, WithEmitter(emitter))
 			original := strings.Join([]string{
@@ -18043,6 +18727,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 }
 
 func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		relationshipType string
@@ -18061,6 +18746,7 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser(tsEarly, "hello there", "/workspace/api").
@@ -18109,6 +18795,290 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 			assert.False(t, deletedAt.Valid,
 				"missing row without both legacy and fork evidence must survive")
 			assert.False(t, cause.Valid, "preserved row must not gain a cause")
+		})
+	}
+}
+
+func TestResyncAllPreservesFrictionDigests(t *testing.T) {
+	t.Parallel()
+	env := setupTestEnv(t)
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "Hello").
+		AddClaudeAssistant(tsEarlyS5, "Hi there!").
+		String()
+	env.writeClaudeSession(t, "test-proj", "friction-test.jsonl", content)
+	env.engine.SyncAll(t.Context(), nil)
+	before, err := env.db.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
+	require.NoError(t, err)
+	require.Len(t, before, 1, "fixture session must be eligible before the digest")
+	assert.Equal(t, "friction-test", before[0].SubjectID)
+
+	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
+		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
+		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{}\n"),
+		Markdown: []byte("# Friction Log — 2024-01-01\n"), MarkdownSHA256: "x", RunID: "r",
+	}, []db.FrictionDigestSubject{{SubjectID: "friction-test", Date: "2024-01-01", SubjectKind: friction.SubjectSession}}, nil))
+
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.NotZero(t, stats.Synced)
+
+	got, err := env.db.GetFrictionDigest(t.Context(), "2024-01-01")
+	require.NoError(t, err)
+	require.NotNil(t, got, "digest must survive a full resync")
+	assert.Equal(t, "# Friction Log — 2024-01-01\n", string(got.Markdown))
+	subjects, err := env.db.FrictionSubjectsForDate(t.Context(), "2024-01-01", time.UTC, false)
+	require.NoError(t, err)
+	assert.Empty(t, subjects, "membership survives, so the session is not re-reviewed")
+}
+
+func TestResyncAllUsageOnlyDropsFrictionDigestText(t *testing.T) {
+	t.Parallel()
+	env := setupTestEnv(t)
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "private prompt").
+		AddClaudeAssistant(tsEarlyS5, "private reply").
+		String()
+	env.writeClaudeSession(t, "test-proj", "friction-private.jsonl", content)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.NoError(t, env.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+		Date: "2024-01-01", Timezone: "UTC", RulesVersion: "friction-v1",
+		BuiltAt: time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC), Revision: 1,
+		SnapshotJSON: []byte(`{"prompt":"private prompt"}`), SummaryJSON: []byte("{}"),
+		Markdown: []byte("private reply"), MarkdownSHA256: "x", RunID: "r",
+	}, nil, nil))
+
+	env.engine.Close()
+	env.db.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(usageEngine.Close)
+	stats := usageEngine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "resync aborted: %v", stats.Warnings)
+	got, err := env.db.GetFrictionDigest(t.Context(), "2024-01-01")
+	require.NoError(t, err)
+	assert.Nil(t, got, "usage-only archive must not retain digest text")
+}
+
+func TestImageTextSurvivesFullResync(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"full", "transcripts"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			ctx := t.Context()
+			env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
+			require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+			if mode == "full" {
+				content := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+				require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+				require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: content}}}}))
+				identity, err := ocr.NewIdentity("test", "model", "revision")
+				require.NoError(t, err)
+				require.NoError(t, env.db.BackfillImageTextOccurrences(ctx))
+				require.NoError(t, env.db.SaveImageText(ctx, db.RetainedToolResultImages(content)[0].SHA256, identity, "invoice 42", false))
+			}
+			engine := env.engine
+			if mode == "transcripts" {
+				env.engine.Close()
+				env.db.SetArchiveContent(config.ArchiveContentTranscripts)
+				engine = sync.NewEngine(ctx, env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ArchiveContent: config.ArchiveContentTranscripts})
+				t.Cleanup(engine.Close)
+			}
+			stats := engine.ResyncAll(ctx, nil)
+			require.False(t, stats.Aborted, "%v", stats.Warnings)
+			require.Empty(t, stats.Warnings)
+			if mode == "full" {
+				var count int
+				require.NoError(t, env.db.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache WHERE text='invoice 42'`).Scan(&count))
+				require.Equal(t, 1, count)
+				after, err := env.db.Search(ctx, db.SearchFilter{Query: "invoice"})
+				require.NoError(t, err)
+				require.Len(t, after.Results, 1)
+				require.Equal(t, "orphan-image", after.Results[0].SessionID)
+			}
+		})
+	}
+}
+
+func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
+	t.Parallel()
+	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
+	splitLines := append([]string(nil),
+		claudeSplitShapes["cumulative_text"].lines...,
+	)
+	splitLines[0] = strings.ReplaceAll(
+		splitLines[0], "context", strings.Repeat("x", 600<<10),
+	)
+
+	for _, tt := range []struct {
+		name              string
+		capacity          int64
+		initial           []string
+		append            []string
+		sessionID         string
+		wantNoFullParse   bool
+		checkLeaseRelease bool
+		sidecarSize       int64
+		priorSidecar      bool
+		wantPressure      bool
+	}{
+		{
+			name: "persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			sessionID: "sidecar", sidecarSize: 600 << 10, wantPressure: true,
+			checkLeaseRelease: true,
+		},
+		{
+			name: "prior persisted output", capacity: 2 << 20, initial: []string{smallStart},
+			append: []string{testjsonl.ClaudeUserJSON("next", tsZeroS5)}, sessionID: "prior", sidecarSize: 600 << 10, priorSidecar: true,
+		},
+		{
+			name: "oversized persisted output", capacity: 128 << 20, initial: []string{smallStart},
+			sessionID: "oversized", sidecarSize: 40 << 20,
+		},
+		{
+			name:              "split suffix",
+			capacity:          2 << 20,
+			initial:           splitLines[:3],
+			append:            splitLines[3:],
+			sessionID:         "split",
+			wantNoFullParse:   true,
+			checkLeaseRelease: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
+			env, dir := newClaudeSplitTestEnv(
+				t, counter, config.ArchiveContentFull,
+			)
+			sync.SetParseRetentionCapacity(env.engine, tt.capacity)
+			path := filepath.Join(dir, "proj", tt.sessionID+".jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			if tt.sidecarSize > 0 {
+				sidecar := filepath.Join(dir, "proj", tt.sessionID, "tool-results", "output.txt")
+				require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+				f, err := os.Create(sidecar)
+				require.NoError(t, err)
+				require.NoError(t, f.Truncate(tt.sidecarSize))
+				require.NoError(t, f.Close())
+				line := fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)
+				if tt.priorSidecar {
+					tt.initial = append(tt.initial, line)
+				} else {
+					tt.append = []string{line}
+				}
+			}
+			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.initial, "\n")+"\n"), 0o644))
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			counter.full.Store(0)
+
+			syncAppendWhileRetentionIsHeld(
+				t, env.engine, path, strings.Join(tt.append, "\n")+"\n",
+				tt.wantPressure, tt.checkLeaseRelease,
+			)
+			if tt.wantNoFullParse {
+				assert.Zero(t, counter.full.Load(),
+					"finishing the split response must not re-parse the transcript")
+				msgs := fetchMessages(t, env.db, tt.sessionID)
+				require.Len(t, msgs, 2)
+				assert.Equal(t, "Hello world", msgs[1].Content)
+			}
+		})
+	}
+}
+
+func syncAppendWhileRetentionIsHeld(
+	t *testing.T, engine *sync.Engine, path, appended string,
+	wantPressure, checkLeaseRelease bool,
+) {
+	t.Helper()
+	release, err := sync.HoldParseRetention(t.Context(), engine, 1)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	completed := false
+	started := false
+	t.Cleanup(func() {
+		cancel()
+		release()
+		if started && !completed {
+			<-done
+		}
+	})
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	started = true
+	go func() { done <- engine.SyncPathsContext(ctx, []string{path}) }()
+	select {
+	case <-sync.ParseRetentionPressure(engine):
+		require.True(t, wantPressure,
+			"an admitted append waited for the held retention lease")
+		release()
+		err = <-done
+		completed = true
+		require.NoError(t, err)
+	case err = <-done:
+		completed = true
+		require.False(t, wantPressure,
+			"a prefix rebuild should wait for the held retention lease")
+		require.NoError(t, err)
+	}
+	if checkLeaseRelease {
+		release()
+		cancelled, cancelNow := context.WithCancel(t.Context())
+		cancelNow()
+		releaseAll, err := sync.HoldParseRetention(cancelled, engine, -1)
+		require.NoError(t, err, "the append lease must be released after sync")
+		releaseAll()
+	}
+}
+
+func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
+	for _, tc := range []struct{ name, prompt string }{
+		{"imported continuation", "This session is being continued from a previous conversation"},
+		{"imported wrapper", "<system-reminder>context</system-reminder>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+			initial := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", tsEarly),
+				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+			)
+			path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			appendText := func(value string) {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(value)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendText(testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`))
+			env.engine.SyncPaths([]string{path})
+			before, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			assert.True(t, before.LastWriteIncremental)
+			assert.Nil(t, before.FirstMessage)
+			env.engine.Close()
+			restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}}, Machine: "local"})
+			t.Cleanup(restarted.Close)
+			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, tsEarlyS5)))
+			restarted.SyncPaths([]string{path})
+			after, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			assert.Nil(t, after.FirstMessage)
+			assert.True(t, after.LastWriteIncremental)
+			assert.Equal(t, 2, after.UserMessageCount)
 		})
 	}
 }

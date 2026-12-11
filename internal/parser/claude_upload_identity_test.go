@@ -31,7 +31,7 @@ func parseClaudeUploadIdentityFixture(t *testing.T, filename, content string) []
 	t.Helper()
 	path := filepath.Join(t.TempDir(), filename+".jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-	results, _, err := claudeParseFile(path, "project", "remote", claudeParseOptions{uploadIdentity: true})
+	results, _, err := claudeParseFile(t.Context(), path, "project", "remote", claudeParseOptions{uploadIdentity: true})
 	require.NoError(t, err)
 	return results
 }
@@ -98,7 +98,7 @@ func TestClaudeUploadIdentityIgnoresStagedCompanionPath(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "agent-root.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(uploadIdentityTranscript("root-stable", "false", "root-stable")), 0o644))
-	results, _, err := claudeParseFile(path, "project", "remote", claudeParseOptions{uploadIdentity: true})
+	results, _, err := claudeParseFile(t.Context(), path, "project", "remote", claudeParseOptions{uploadIdentity: true})
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	assert.Empty(t, results[0].Session.ParentSessionID)
@@ -127,4 +127,45 @@ func TestClaudeLocalProviderPreservesFilenameIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outcome.Results, 1)
 	assert.Equal(t, "transport-name", outcome.Results[0].Result.Session.ID)
+}
+
+func TestClaudeUploadedTranscriptLinksLaunchedHelper(t *testing.T) {
+	content := `{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"helper"}]}` + "\n" +
+		`{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"helper","isSidechain":false,"timestamp":"2026-01-01T10:00:00Z","message":{"content":"review this"}}` + "\n"
+	path := filepath.Join(t.TempDir(), "helper.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{})
+	require.True(t, ok)
+	uploaded, err := provider.(ClaudeUploadParser).ParseUploadedTranscript(t.Context(), path, "chosen-project", "remote")
+	require.NoError(t, err)
+	require.Len(t, uploaded, 1)
+	assert.Equal(t, RelSubagent, uploaded[0].Session.RelationshipType)
+	assert.Equal(t, "launcher", uploaded[0].Session.ParentSessionID)
+}
+
+func uploadMarkedForkTranscript(lines ...string) string {
+	copied := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"actual-fork","isSidechain":false,"forkedFrom":{"sessionId":"parent"},"timestamp":"2026-01-01T10:00:00Z","message":{"content":"copied"}}`
+	return strings.Join(append([]string{copied}, lines...), "\n") + "\n"
+}
+
+func TestClaudeUploadedMarkedForkUsesItsOwnIdentity(t *testing.T) {
+	own := `{"type":"user","uuid":"u2","parentUuid":"u1","sessionId":"actual-fork","isSidechain":false,"timestamp":"2026-01-01T11:00:00Z","message":{"content":"own prompt"}}`
+	for _, tt := range []struct {
+		name, file, content string
+		own                 []string
+	}{
+		{"named for the marked parent", "parent.jsonl", uploadMarkedForkTranscript(own), []string{"own prompt"}},
+		{"pure copy under a transport name", "upload.jsonl", uploadMarkedForkTranscript(), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), tt.file)
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+			results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{uploadIdentity: true, recordedLineage: true})
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.Equal(t, "actual-fork", results[0].Session.ID)
+			assert.Equal(t, "parent", results[0].Session.ParentSessionID)
+			assert.Equal(t, tt.own, ownLines(results))
+		})
+	}
 }

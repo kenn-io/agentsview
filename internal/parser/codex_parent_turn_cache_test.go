@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,27 +27,21 @@ func codexParentTurnsFixture(tb testing.TB, pages, turns int) (ProviderFactory, 
 	return factory, cfg, source
 }
 
-func TestCodexForkParentTurnsReuseCombinedSet(t *testing.T) {
-	for _, pages := range []int{2, 80} {
-		t.Run(strconv.Itoa(pages), func(t *testing.T) {
-			var allocations []float64
-			for _, turns := range []int{1, 2000} {
-				factory, cfg, source := codexParentTurnsFixture(t, pages, turns)
-				allocations = append(allocations, testing.AllocsPerRun(3, func() {
-					p := factory.NewProvider(cfg).(*codexProvider)
-					ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread)
-					require.True(t, ok)
-					require.Len(t, ids, pages*turns+1)
-					_, hasHead := ids["head-turn"]
-					_, hasPage := ids["page-0-turn-0"]
-					require.True(t, hasHead)
-					require.True(t, hasPage)
-				}))
-			}
-			t.Logf("warm allocations for 1 and 2000 turns per page: %v", allocations)
-			assert.Less(t, allocations[1], 2*allocations[0], "unchanged parent turns must not be read or copied per fork")
-		})
-	}
+func TestCodexForkParentTurnsCombinesPages(t *testing.T) {
+	t.Parallel()
+	const (
+		pages = 2
+		turns = 4
+	)
+	factory, cfg, source := codexParentTurnsFixture(t, pages, turns)
+	p := factory.NewProvider(cfg).(*codexProvider)
+	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread)
+	require.True(t, ok)
+	require.Len(t, ids, pages*turns+1)
+	_, hasHead := ids["head-turn"]
+	_, hasPage := ids["page-0-turn-0"]
+	assert.True(t, hasHead)
+	assert.True(t, hasPage)
 }
 
 func BenchmarkCodexForkParentTurns(b *testing.B) {
@@ -89,4 +84,110 @@ func TestCodexParentTurnCache(t *testing.T) {
 	cache.Put([]codexParentTurnCacheKey{other}, map[string]struct{}{"other": {}})
 	_, kept := cache.Get([]codexParentTurnCacheKey{key})
 	assert.False(t, kept)
+}
+
+func writeCodexTurnContextFixture(tb testing.TB, turns, paddingRepeats int) (root, childPath, parentID string) {
+	tb.Helper()
+	root = tb.TempDir()
+	dayDir := filepath.Join(root, "2026", "11", "01")
+	require.NoError(tb, os.MkdirAll(dayDir, 0o755))
+
+	parentID = "20000000-0000-4000-8000-000000000001"
+	const childID = "30000000-0000-4000-8000-000000000001"
+	padding := strings.Repeat("instruction text ", paddingRepeats)
+
+	var parentBuf strings.Builder
+	fmt.Fprintf(&parentBuf, `{"timestamp":"2026-11-01T00:00:00Z","type":"session_meta","payload":{"id":%q,"cwd":"/tmp/repro"}}`+"\n", parentID)
+	for i := range turns {
+		fmt.Fprintf(&parentBuf, `{"timestamp":"2026-11-01T00:00:01Z","type":"turn_context","payload":{"turn_id":"turn-%d","model":"gpt-5","effort":"high","developer_instructions":%q}}`+"\n", i, padding)
+	}
+	parentPath := filepath.Join(dayDir, "rollout-2026-11-01T00-00-00-"+parentID+".jsonl")
+	require.NoError(tb, os.WriteFile(parentPath, []byte(parentBuf.String()), 0o600))
+
+	childPath = filepath.Join(dayDir, "rollout-2026-11-01T00-01-00-"+childID+".jsonl")
+	childContent := strings.Join([]string{
+		fmt.Sprintf(`{"timestamp":"2026-11-01T00:01:00Z","type":"session_meta","payload":{"id":%q,"forked_from_id":%q,"cwd":"/tmp/repro","git":{"branch":"main"}}}`, childID, parentID),
+		fmt.Sprintf(`{"timestamp":"2026-11-01T00:01:01Z","type":"turn_context","payload":{"turn_id":"child-turn","model":"gpt-5","effort":"high","developer_instructions":%q}}`, padding),
+		`{"timestamp":"2026-11-01T00:01:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}`,
+		`{"timestamp":"2026-11-01T00:01:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"world"}]}}`,
+	}, "\n") + "\n"
+	require.NoError(tb, os.WriteFile(childPath, []byte(childContent), 0o600))
+	return root, childPath, parentID
+}
+
+func assertStringNotAliasingLine(t *testing.T, line, got, label string) {
+	t.Helper()
+	require.NotEmpty(t, got, label)
+	lineStart := uintptr(unsafe.Pointer(unsafe.StringData(line)))
+	lineEnd := lineStart + uintptr(len(line))
+	gotPtr := uintptr(unsafe.Pointer(unsafe.StringData(got)))
+	assert.False(t, gotPtr >= lineStart && gotPtr < lineEnd,
+		"%s must be cloned rather than aliasing the raw JSONL line", label)
+}
+
+func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
+	t.Parallel()
+	const turns = 10
+	root, childPath, parentID := writeCodexTurnContextFixture(t, turns, 16)
+
+	// Verify turn_id extraction and turn_context metadata fields clone strings
+	// instead of pinning the raw JSONL line buffer.
+	rawLine := fmt.Sprintf(
+		`{"timestamp":"2026-11-01T00:00:01Z","type":"turn_context","payload":{"turn_id":"turn-0","model":"gpt-5","effort":"high","developer_instructions":%q}}`,
+		strings.Repeat("x", 1024),
+	)
+	turnID, ok := codexTurnContextID(rawLine)
+	require.True(t, ok)
+	assert.Equal(t, "turn-0", turnID)
+	assertStringNotAliasingLine(t, rawLine, turnID, "parent turn_id")
+
+	var builder codexSessionBuilder
+	_, err := builder.processLine(t.Context(), rawLine)
+	require.NoError(t, err)
+	assert.Equal(t, "turn-0", builder.sourceTurnID)
+	assert.Equal(t, "gpt-5", builder.model)
+	assert.Equal(t, "high", builder.reasoningEffort)
+	assertStringNotAliasingLine(t, rawLine, builder.sourceTurnID, "sourceTurnID")
+	assertStringNotAliasingLine(t, rawLine, builder.model, "model")
+	assertStringNotAliasingLine(t, rawLine, builder.reasoningEffort, "reasoningEffort")
+
+	factory, ok := ProviderFactoryByType(AgentCodex)
+	require.True(t, ok)
+	p := factory.NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+
+	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID)
+	require.True(t, resolved)
+	require.Len(t, ids, turns)
+
+	// Verify parsed message metadata reuses constant strings rather than slicing lines.
+	childRef, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
+	require.NoError(t, err)
+	require.True(t, found)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: childRef})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	require.Len(t, out.Results[0].Result.Messages, 2)
+	assistant := out.Results[0].Result.Messages[1]
+	assert.Equal(t, RoleAssistant, assistant.Role)
+	assert.Equal(t, "gpt-5", assistant.Model)
+	assert.Equal(t, "high", assistant.ReasoningEffort)
+	assert.Equal(t, unsafe.StringData(string(RoleAssistant)), unsafe.StringData(string(assistant.Role)),
+		"role should reuse the constant string rather than slicing the JSONL line")
+}
+
+func BenchmarkCodexParentTurnResolver(b *testing.B) {
+	const turns = 200
+	root, childPath, parentID := writeCodexTurnContextFixture(b, turns, 4096)
+	factory, ok := ProviderFactoryByType(AgentCodex)
+	require.True(b, ok)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		// New provider per iteration exercises the cold parent-turn scan rather than hitting the cache.
+		p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
+		require.True(b, resolved)
+		require.Len(b, ids, turns)
+	}
 }

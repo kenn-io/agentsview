@@ -69,7 +69,10 @@ afterEach(() => {
 });
 
 function makeTiming(
-  turns: { ordinal: number; calls: { tool_use_id: string; duration_ms: number | null }[] }[],
+  turns: {
+    ordinal: number;
+    calls: { call_index?: number; tool_use_id: string; duration_ms: number | null }[];
+  }[],
 ): DbSessionTiming {
   return {
     session_id: "session-a",
@@ -80,7 +83,8 @@ function makeTiming(
       started_at: "2026-04-26T10:00:00Z",
       duration_ms: null,
       primary_category: "Grep",
-      calls: turn.calls.map((call) => ({
+      calls: turn.calls.map((call, callPos) => ({
+        call_index: call.call_index ?? callPos,
         ...call,
         category: "Grep",
         input_preview: "",
@@ -396,7 +400,7 @@ describe("ToolSequencesPanel", () => {
     await openCall(0);
 
     const text = document.body.textContent ?? "";
-    expect(text).toContain("The retained 4,096 bytes of result text are unavailable here.");
+    expect(text).toContain("The retained 4.1K bytes of result text are unavailable here.");
     expect(text).not.toContain("Full result is in message");
     expect(text).not.toContain("Preview shows");
     unmount(component);
@@ -549,6 +553,35 @@ describe("ToolSequencesPanel", () => {
       cell.textContent?.trim(),
     );
     expect(durations).toEqual(["1.0s", "—Not measured", "—Not measured", "3.0s"]);
+    unmount(component);
+  });
+
+  it("matches call durations by skipped call_index values", async () => {
+    const data = makeData({
+      sequences: [
+        makeSequence({
+          calls: [
+            makeCall({ ordinal: 4, call_index: 1, tool_use_id: "" }),
+            makeCall({ ordinal: 4, call_index: 3, tool_use_id: "" }),
+          ],
+        }),
+      ],
+    });
+    const timing = makeTiming([
+      {
+        ordinal: 4,
+        calls: [
+          { call_index: 1, tool_use_id: "", duration_ms: 1200 },
+          { call_index: 3, tool_use_id: "", duration_ms: 3400 },
+        ],
+      },
+    ]);
+    const component = mountPanel(data, { timing });
+    await openSequence();
+    const durations = [...document.querySelectorAll(".dur")].map((cell) =>
+      cell.textContent?.trim(),
+    );
+    expect(durations).toEqual(["1.2s", "3.4s"]);
     unmount(component);
   });
 

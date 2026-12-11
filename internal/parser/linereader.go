@@ -42,16 +42,17 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 // lineReader reads JSONL files line by line, skipping lines that
 // exceed maxLen rather than aborting. The buffer starts small and
 // grows on demand up to maxLen. After iteration, call Err() to
-// check for I/O errors (as opposed to normal EOF).
+// check for I/O errors (as opposed to normal EOF) and SkippedLines()
+// to count records the caller never saw.
 type lineReader struct {
-	r                *bufio.Reader
-	cr               *countingReader
-	maxLen           int
-	buf              []byte
-	err              error
-	bytesRead        int64 // total bytes consumed (from countingReader)
-	terminated       bool  // the returned line ended with a newline
-	skippedOversized bool  // callers requiring complete input must reject skipped records
+	r            *bufio.Reader
+	cr           *countingReader
+	maxLen       int
+	buf          []byte
+	err          error
+	bytesRead    int64 // total bytes consumed (from countingReader)
+	terminated   bool  // the returned line ended with a newline
+	skippedLines int   // oversized records dropped before reaching the caller
 }
 
 const maxPooledLineBufferSize = 256 << 10
@@ -83,7 +84,7 @@ func newLineReaderContext(
 	lr.err = nil
 	lr.bytesRead = 0
 	lr.terminated = false
-	lr.skippedOversized = false
+	lr.skippedLines = 0
 	return lr
 }
 
@@ -103,7 +104,7 @@ func releaseLineReader(lr *lineReader) {
 	lr.err = nil
 	lr.bytesRead = 0
 	lr.terminated = false
-	lr.skippedOversized = false
+	lr.skippedLines = 0
 	lineReaderPool.Put(lr)
 }
 
@@ -141,6 +142,15 @@ func (lr *lineReader) nextBytes() ([]byte, bool) {
 // Err returns the first non-EOF read error encountered, or nil.
 func (lr *lineReader) Err() error {
 	return lr.err
+}
+
+// SkippedLines returns how many records the reader dropped without
+// returning them, because they exceeded maxLen. Blank lines are not
+// counted. Session parsers add this to ParsedSession.MalformedLines so
+// a session that lost records does not look complete; parsers that
+// require complete input reject the source when it is nonzero.
+func (lr *lineReader) SkippedLines() int {
+	return lr.skippedLines
 }
 
 // readLine reads a full line, returning "" for blank/oversized
@@ -185,16 +195,28 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 			lr.updateBytesRead()
 			lr.terminated = lr.bytesRead-start > int64(len(chunk))
 			if len(chunk) > lr.maxLen {
-				lr.skippedOversized = true
+				lr.skippedLines++
 				return nil, nil
 			}
 			return chunk, nil
 		}
 
+		if need := len(lr.buf) + len(chunk); need > cap(lr.buf) {
+			// Double the buffer. append grows a large slice by a quarter,
+			// which reallocated about five times a multi-megabyte line's
+			// length for each file.
+			nextCap := max(cap(lr.buf)*2, need, initialScanBufSize)
+			if lr.maxLen > 0 && nextCap > lr.maxLen+1 {
+				nextCap = max(lr.maxLen+1, need)
+			}
+			grown := make([]byte, len(lr.buf), nextCap)
+			copy(grown, lr.buf)
+			lr.buf = grown
+		}
 		lr.buf = append(lr.buf, chunk...)
 
 		if len(lr.buf) > lr.maxLen {
-			lr.skippedOversized = true
+			lr.skippedLines++
 			oversized = true
 			lr.buf = lr.buf[:0]
 			if !isPrefix {
@@ -221,21 +243,33 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 // can use offset+consumed as a safe resume point even if the
 // file had a partially written line at EOF.
 func readJSONLFrom(
-	path string, offset int64, fn func(line string),
+	ctx context.Context, path string, offset int64, fn func(line string),
 ) (consumed int64, err error) {
+	consumed, _, err = readJSONLFromCounting(ctx, path, offset, 0, fn)
+	return consumed, err
+}
+
+// readJSONLFromCounting also reports skipped oversized records. A positive
+// limit stops the read at that absolute file offset.
+func readJSONLFromCounting(
+	ctx context.Context, path string, offset, limit int64, fn func(line string),
+) (consumed int64, skipped int, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, fmt.Errorf("open %s: %w", path, err)
+		return 0, 0, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return 0, fmt.Errorf(
+	var source io.Reader = f
+	if limit > 0 {
+		source = io.NewSectionReader(f, offset, max(limit-offset, 0))
+	} else if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return 0, 0, fmt.Errorf(
 			"seek %s to %d: %w", path, offset, err,
 		)
 	}
 
-	lr := newLineReader(f, maxLineSize)
+	lr := newLineReaderContext(ctx, source, maxLineSize)
 	defer releaseLineReader(lr)
 	for {
 		line, ok := lr.next()
@@ -249,5 +283,5 @@ func readJSONLFrom(
 			consumed = lr.bytesRead
 		}
 	}
-	return consumed, lr.Err()
+	return consumed, lr.SkippedLines(), lr.Err()
 }

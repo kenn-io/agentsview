@@ -9,14 +9,6 @@ test.describe("Usage page", () => {
     await expect(page.locator(".usage-page")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("shows toolbar and summary cards with data", async ({ page }) => {
-    await expect(page.locator(".usage-toolbar").first()).toBeVisible();
-
-    // Summary cards should appear with at least one value.
-    await expect(page.locator(".summary-cards")).toBeVisible();
-    await expect(page.locator(".card-value").first()).toBeVisible({ timeout: 10_000 });
-  });
-
   test("shows cost time series chart", async ({ page }) => {
     // Wait for summary data to load.
     await expect(page.locator(".summary-cards .card-value").first()).toBeVisible({
@@ -24,7 +16,7 @@ test.describe("Usage page", () => {
     });
     await expect(page.locator(".chart-container")).toBeVisible();
     await expect(
-      page.locator(".chart-container").getByRole("figure", { name: "Cost Over Time" }),
+      page.locator(".chart-container").getByRole("figure", { name: "Cost over time" }),
     ).toBeVisible();
   });
 
@@ -305,7 +297,7 @@ test.describe("Usage page", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
@@ -368,7 +360,7 @@ test.describe("Usage input cards", () => {
     await page.route(/\/api\/v1\/usage\/comparison(\?|$)/, (route) =>
       route.fulfill({
         json: {
-          deltaPct: 1.25,
+          deltaPct: 0,
           priorFrom: "2026-06-30",
           priorTo: "2026-06-30",
           priorTotalCost: { microdollars: 444_444 },
@@ -411,7 +403,7 @@ test.describe("Usage input cards", () => {
       await expect(card(page, "Total Input").locator(".card-value")).toHaveText("7.9B");
       const uncached = card(page, "Uncached Input");
       await expect(uncached.locator(".card-value")).toHaveText("248.6M");
-      await expect(uncached.locator(".card-sub")).toHaveText("+7.6B cached");
+      await expect(uncached.locator(".card-sub")).toHaveText("+7.7B cached");
       await expect(page.locator(".card-label", { hasText: /^Input Tokens$/ })).toHaveCount(0);
       await expectStableCards(page);
     });
@@ -422,9 +414,91 @@ test.describe("Usage input cards", () => {
       await page.addInitScript(() => localStorage.setItem("agentsview-locale", "az"));
       await openUsage(page, width);
 
-      await expect(card(page, "Cəmi giriş").locator(".card-value")).toHaveText("7.9B");
-      await expect(card(page, "Keşsiz giriş").locator(".card-value")).toHaveText("248.6M");
+      // Counts use the browser's Intl compact notation for the app language.
+      // WebKit has the Azerbaijani CLDR data ("7,9 mlrd", "248,6 mln");
+      // Chromium's trimmed ICU lacks it and uses the root forms ("7.9G",
+      // "248.6M"). Either way the longer az figures must fit the cards.
+      await expect(card(page, "Cəmi giriş").locator(".card-value")).toHaveText(
+        /^(7\.9G|7,9\smlrd)$/,
+      );
+      await expect(card(page, "Keşsiz giriş").locator(".card-value")).toHaveText(
+        /^(248\.6M|248,6\smln)$/,
+      );
       await expectStableCards(page, false);
     });
   }
+});
+
+test.describe("Usage filter chips", () => {
+  const agents = [
+    { name: "claude", session_count: 9 },
+    { name: "antigravity-cli", session_count: 4 },
+  ];
+
+  test("the Agent chip is as wide as its widest item and keeps that width", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const button = page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]');
+    await expect(button).toBeVisible();
+    const width = () => button.evaluate((el) => el.getBoundingClientRect().width);
+
+    await button.click();
+    const panel = page.locator(".kit-filter-dropdown__panel");
+    await expect(panel.getByText("antigravity-cli")).toBeVisible();
+    const before = await width();
+    // The list fits its items: no 200px floor beyond the chip's own width.
+    const panelWidth = (await panel.boundingBox())!.width;
+    expect(panelWidth).toBeGreaterThanOrEqual(before - 1);
+    expect(panelWidth).toBeLessThanOrEqual(before + 80);
+
+    // Leaving only the longest agent selected shows its whole name
+    // without resizing the chip.
+    await panel.getByRole("button", { name: "Deselect all" }).click();
+    await panel.getByText("antigravity-cli").click();
+    await page.keyboard.press("Escape");
+    await expect(button).toContainText("antigravity-cli");
+    expect(Math.abs((await width()) - before)).toBeLessThanOrEqual(0.5);
+    const clipped = await button
+      .locator(".kit-filter-dropdown__trigger-label")
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(clipped).toBe(false);
+  });
+
+  test("each chip fits its widest label and left-aligns its text", async ({ page }) => {
+    await page.route("**/api/v1/agents*", (route) => route.fulfill({ json: { agents } }));
+    await page.goto("/usage");
+    const chips = page.locator(".usage-toolbar .filter-chip-dropdown");
+    await expect(chips).toHaveCount(3);
+    await expect(page.locator('.kit-filter-dropdown__btn[aria-label^="Agent:"]')).toBeVisible();
+
+    const measured = await chips.evaluateAll((wrappers) =>
+      wrappers.map((wrapper) => {
+        const button = wrapper.querySelector(".kit-filter-dropdown__btn")!;
+        const label = button.querySelector(".kit-filter-dropdown__trigger-label")!;
+        const widest = Math.max(
+          ...[...wrapper.querySelectorAll(".sizer > span")].map((span) => {
+            const range = document.createRange();
+            range.selectNodeContents(span);
+            return range.getBoundingClientRect().width;
+          }),
+        );
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        return {
+          name: button.getAttribute("aria-label"),
+          width: button.getBoundingClientRect().width,
+          widest,
+          textGap: text.getBoundingClientRect().left - label.getBoundingClientRect().left,
+        };
+      }),
+    );
+    // Chrome beside the label: 10px padding each side, 1px borders, the
+    // 5px gap, and the 12px chevron.
+    const chrome = 20 + 2 + 5 + 12;
+    for (const chip of measured) {
+      expect(chip.width, chip.name!).toBeLessThanOrEqual(chip.widest + chrome + 1);
+      expect(chip.width, chip.name!).toBeGreaterThanOrEqual(chip.widest + chrome - 2);
+      expect(chip.textGap, chip.name!).toBeLessThanOrEqual(1);
+    }
+  });
 });

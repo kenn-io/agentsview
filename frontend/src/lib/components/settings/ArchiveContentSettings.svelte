@@ -12,56 +12,51 @@
       { value: "drop", label: m.settings_tool_result_images_drop() },
       { value: "offload", label: m.settings_tool_result_images_offload() },
     ]);
-
-  let restartRequired = $state(false);
 </script>
 
 <div class="archive-content-settings">
   <div class="setting-row option-row">
-    <span class="setting-label">{m.settings_tool_result_images()}</span>
-    <SegmentedControl
-      options={TOOL_RESULT_IMAGE_OPTIONS}
-      value={settings.toolResultImages}
-      ariaLabel={m.settings_tool_result_images()}
-      disabled={settings.saving || settings.readOnly}
-      onchange={async (value) => {
-        if (value !== "keep" && value !== "drop" && value !== "offload") return;
-        if (value === settings.toolResultImages) return;
-        // A failed write leaves the stored policy alone, so the notice waits
-        // for the save the way AgentDirSettings does.
-        if (await settings.save({ tool_result_images: value })) {
-          restartRequired = true;
-        }
-      }}
-    />
+    <span class="setting-label">{m.settings_images_when_saving()}</span>
+    <div class="control-stack">
+      <SegmentedControl
+        options={TOOL_RESULT_IMAGE_OPTIONS}
+        value={settings.toolResultImages}
+        ariaLabel={m.settings_images_when_saving()}
+        disabled={settings.saving || settings.readOnly}
+        onchange={async (value) => {
+          if (value !== "keep" && value !== "drop" && value !== "offload") return;
+          if (value === settings.toolResultImages) return;
+          // The server reports whether the saved policy still waits for a
+          // restart; the panel shows the one restart notice.
+          await settings.save({ tool_result_images: value });
+        }}
+      />
+      <p class="setting-hint">{m.settings_tool_result_images_hint()}</p>
+    </div>
   </div>
-  <p class="setting-hint">{m.settings_tool_result_images_hint()}</p>
-  {#if restartRequired}
-    <p class="setting-hint" role="status" aria-live="polite">
-      {m.settings_tool_result_images_restart_notice()}
-    </p>
-  {/if}
 </div>
 
 <style>
-  .archive-content-settings {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .setting-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+  /* The row uses the shared settings grid from SettingsPage. The label
+     sits level with the segmented control, not centred on the notes. */
+  .setting-label,
+  .control-stack {
+    align-self: baseline;
   }
 
   .setting-label {
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
-    white-space: nowrap;
+  }
+
+  .control-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
   }
 
   .setting-hint {
@@ -72,13 +67,8 @@
   }
 
   @media (max-width: 640px) {
-    .setting-row.option-row {
-      flex-direction: column;
+    .control-stack {
       align-items: stretch;
-    }
-
-    .option-row .setting-label {
-      align-self: flex-start;
     }
 
     .option-row :global(.kit-segmented) {

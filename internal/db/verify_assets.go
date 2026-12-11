@@ -6,16 +6,17 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 // VerifyAssets checks content-addressed image references in retained messages and tool results.
@@ -45,14 +46,11 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		name := strings.TrimPrefix(ref, "asset://")
-		want := strings.TrimSuffix(name, filepath.Ext(name))
-		decoded, err := hex.DecodeString(want)
-		if err != nil || len(decoded) != sha256.Size || filepath.Base(name) != name {
-			// Transcript examples can use this scheme without naming a stored
-			// object. Only content-addressed references create dependencies.
-			return nil //nolint:nilerr // Invalid transcript URLs do not name stored objects.
+		want, _, valid := assetReferenceDigest(ref)
+		if !valid {
+			return nil
 		}
+		name := strings.TrimPrefix(ref, "asset://")
 		if root == nil {
 			root, err = os.OpenRoot(directory)
 			if err != nil {
@@ -65,7 +63,7 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 		seen[ref] = true
 		return nil
 	}
-	markdown := goldmark.New().Parser()
+	markdown := parser.New()
 	for rows.Next() {
 		var content string
 		var toolResult bool
@@ -95,15 +93,115 @@ func (d *DB) VerifyAssets(ctx context.Context, directory string) error {
 			continue
 		}
 		// Parse actual image nodes; examples inside code are not dependencies.
-		source := []byte(content)
-		if err := ast.Walk(markdown.Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-			if image, ok := node.(*ast.Image); ok && entering {
-				return ast.WalkContinue, check(string(image.Destination))
-			}
-			return ast.WalkContinue, nil
-		}); err != nil {
+		if err := walkMarkdownImages(markdown, content, check); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
+}
+
+func walkMarkdownImages(markdown parser.Parser, content string, visit func(string) error) error {
+	return ast.Walk(parseAssetMarkdown(markdown, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if image, ok := node.(*ast.Image); ok && entering {
+			return ast.WalkContinue, visit(image.Destination.Value([]byte(content)))
+		}
+		return ast.WalkContinue, nil
+	})
+}
+
+// parseAssetMarkdown skips parsing content with no retained image. A nil
+// parser is built only when the content needs one.
+func parseAssetMarkdown(markdown parser.Parser, content string) ast.Node {
+	if !strings.Contains(content, "asset://") && !strings.Contains(content, "data:image/") {
+		return ast.NewDocument()
+	}
+	if markdown == nil {
+		markdown = parser.New()
+	}
+	return markdown.Parse([]byte(content))
+}
+
+func assetReferenceDigest(ref string) (string, string, bool) {
+	if !strings.HasPrefix(ref, "asset://") {
+		return "", "", false
+	}
+	name := strings.TrimPrefix(ref, "asset://")
+	ext := filepath.Ext(name)
+	digest := strings.TrimSuffix(name, ext)
+	decoded, err := hex.DecodeString(digest)
+	return digest, ext, err == nil && len(decoded) == sha256.Size && filepath.Base(name) == name
+}
+
+func assetImageDigest(ref string) (string, string, bool) {
+	digest, ext, valid := assetReferenceDigest(ref)
+	_, image := assets.MediaTypeForExt(ext)
+	return digest, ext, valid && digest == strings.ToLower(digest) && image
+}
+
+// MarkdownAssetImages excludes links and code examples by walking image nodes.
+func MarkdownAssetImages(content string) []RetainedImage {
+	var images []RetainedImage
+	_ = walkMarkdownImages(nil, content, func(ref string) error {
+		if image, ok := retainedMarkdownImage(ref, len(images)); ok {
+			images = append(images, image)
+		}
+		return nil
+	})
+	return images
+}
+
+func retainedMarkdownImage(ref string, index int) (RetainedImage, bool) {
+	if digest, ext, ok := assetImageDigest(ref); ok {
+		mediaType, _ := assets.MediaTypeForExt(ext)
+		return RetainedImage{Index: index, MediaType: mediaType, SHA256: digest}, true
+	}
+	raw, err := json.Marshal(ref)
+	if err != nil {
+		return RetainedImage{}, false
+	}
+	hash := sha256.New()
+	mediaType, size, _, ok := streamInlineData(raw, hash, true)
+	return RetainedImage{Index: index, MediaType: mediaType, Size: new(size), SHA256: hex.EncodeToString(hash.Sum(nil))}, ok
+}
+
+// projectMarkdownAssetImages replaces only parsed image destinations.
+func projectMarkdownAssetImages(content string, resolve func(string) (string, error)) (string, error) {
+	type edit struct {
+		start, end int
+		text       string
+	}
+	var edits []edit
+	seen := map[int]bool{}
+	err := ast.Walk(parseAssetMarkdown(nil, content), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		image, ok := node.(*ast.Image)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		ref := image.Destination.Value([]byte(content))
+		if !strings.HasPrefix(ref, "asset://") {
+			return ast.WalkContinue, nil
+		}
+		if image.Destination.IsOwned() {
+			return ast.WalkStop, errors.New("image destination has no source span")
+		}
+		pos := image.Destination.Index()
+		if seen[pos.Start] {
+			return ast.WalkContinue, nil
+		}
+		value, err := resolve(ref)
+		if err != nil {
+			return ast.WalkStop, err
+		}
+		seen[pos.Start] = true
+		edits = append(edits, edit{pos.Start, pos.Stop, value})
+		return ast.WalkContinue, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	for _, e := range edits {
+		content = content[:e.start] + e.text + content[e.end:]
+	}
+	return content, nil
 }

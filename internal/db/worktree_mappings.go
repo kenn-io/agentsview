@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 var (
@@ -19,9 +19,14 @@ var (
 )
 
 const (
-	WorktreeMappingLayoutExplicit         = "explicit"
-	WorktreeMappingLayoutRepoDotWorktrees = "repo_dot_worktrees"
+	WorktreeMappingLayoutExplicit         = worktree.LayoutExplicit
+	WorktreeMappingLayoutRepoDotWorktrees = worktree.LayoutRepoDotWorktrees
+	WorktreeMappingLayoutPattern          = worktree.LayoutPattern
 )
+
+// worktreeMappingColumns is the select list scanWorktreeMapping reads.
+const worktreeMappingColumns = `id, machine, path_prefix, layout, project, pattern,
+	original_project, enabled, created_at, updated_at`
 
 type WorktreeProjectMapping struct {
 	ID              int64  `json:"id"`
@@ -29,6 +34,7 @@ type WorktreeProjectMapping struct {
 	PathPrefix      string `json:"path_prefix"`
 	Layout          string `json:"layout"`
 	Project         string `json:"project"`
+	Pattern         string `json:"pattern"`
 	OriginalProject string `json:"original_project"`
 	Enabled         bool   `json:"enabled"`
 	CreatedAt       string `json:"created_at"`
@@ -45,77 +51,41 @@ func normalizeWorktreeMapping(
 	pathPrefix string,
 	layout string,
 	project string,
+	pattern string,
 ) (WorktreeProjectMapping, error) {
 	machine = strings.TrimSpace(machine)
 	if machine == "" {
 		return WorktreeProjectMapping{}, fmt.Errorf("%w: machine is required", ErrWorktreeMappingInvalid)
 	}
 
-	pathPrefix = normalizedMappingPath(pathPrefix)
-	if pathPrefix == "" || pathPrefix == "." {
-		return WorktreeProjectMapping{}, fmt.Errorf("%w: path_prefix is required", ErrWorktreeMappingInvalid)
-	}
-
+	// Existing CRUD clients may send an unused project or pattern when they
+	// switch layouts.
 	layout = strings.TrimSpace(layout)
-	if layout == "" {
-		layout = WorktreeMappingLayoutExplicit
-	}
-	switch layout {
-	case WorktreeMappingLayoutExplicit, WorktreeMappingLayoutRepoDotWorktrees:
-	default:
-		return WorktreeProjectMapping{}, fmt.Errorf(
-			"%w: layout must be %s or %s",
-			ErrWorktreeMappingInvalid,
-			WorktreeMappingLayoutExplicit,
-			WorktreeMappingLayoutRepoDotWorktrees,
-		)
-	}
-
-	project = strings.TrimSpace(project)
-	if layout == WorktreeMappingLayoutExplicit {
-		if project == "" {
-			return WorktreeProjectMapping{}, fmt.Errorf(
-				"%w: project is required",
-				ErrWorktreeMappingInvalid,
-			)
-		}
-		project = parser.NormalizeName(project)
-	} else {
+	if isDynamicWorktreeLayout(layout) {
 		project = ""
 	}
-
+	if layout != "" && layout != WorktreeMappingLayoutPattern {
+		pattern = ""
+	}
+	rule, err := (worktree.Rule{PathPrefix: pathPrefix, Layout: layout, Project: project, Pattern: pattern}).Normalize()
+	if err != nil {
+		return WorktreeProjectMapping{}, fmt.Errorf("%w: %w", ErrWorktreeMappingInvalid, err)
+	}
 	return WorktreeProjectMapping{
 		Machine:    machine,
-		PathPrefix: pathPrefix,
-		Layout:     layout,
-		Project:    parser.NormalizeName(project),
+		PathPrefix: rule.PathPrefix,
+		Layout:     rule.Layout,
+		Project:    rule.Project,
+		Pattern:    rule.Pattern,
 	}, nil
 }
 
+func isDynamicWorktreeLayout(layout string) bool {
+	return worktree.IsDynamicLayout(layout)
+}
+
 func normalizedMappingPath(value string) string {
-	value = strings.TrimSpace(strings.ReplaceAll(value, `\`, "/"))
-	if value == "" {
-		return ""
-	}
-	if strings.HasPrefix(value, "//") && !strings.HasPrefix(value, "///") {
-		rest := path.Clean(strings.TrimPrefix(value, "//"))
-		parts := strings.Split(rest, "/")
-		if len(parts) >= 2 && parts[0] != "" && parts[0] != "." &&
-			parts[0] != ".." && parts[1] != "" && parts[1] != "." &&
-			parts[1] != ".." {
-			normalized := "//" + rest
-			if len(parts) == 2 {
-				return normalized + "/"
-			}
-			return normalized
-		}
-	}
-	driveAbsolute := len(value) >= 3 && value[1] == ':' && value[2] == '/'
-	normalized := path.Clean(value)
-	if driveAbsolute && normalized == value[:2] {
-		return normalized + "/"
-	}
-	return normalized
+	return worktree.NormalizePath(value)
 }
 
 func worktreePathMatches(prefix string, cwd string) bool {
@@ -139,30 +109,7 @@ func worktreePathMatches(prefix string, cwd string) bool {
 	return strings.HasPrefix(cwd, strings.TrimSuffix(prefix, "/")+"/")
 }
 
-func scanWorktreeMapping(rows *sql.Rows) (WorktreeProjectMapping, error) {
-	var m WorktreeProjectMapping
-	var enabled int
-	if err := rows.Scan(
-		&m.ID,
-		&m.Machine,
-		&m.PathPrefix,
-		&m.Layout,
-		&m.Project,
-		&m.OriginalProject,
-		&enabled,
-		&m.CreatedAt,
-		&m.UpdatedAt,
-	); err != nil {
-		return m, err
-	}
-	if m.Layout == "" {
-		m.Layout = WorktreeMappingLayoutExplicit
-	}
-	m.Enabled = enabled != 0
-	return m, nil
-}
-
-func scanWorktreeMappingRow(row rowScanner) (WorktreeProjectMapping, error) {
+func scanWorktreeMapping(row rowScanner) (WorktreeProjectMapping, error) {
 	var m WorktreeProjectMapping
 	var enabled int
 	if err := row.Scan(
@@ -171,6 +118,7 @@ func scanWorktreeMappingRow(row rowScanner) (WorktreeProjectMapping, error) {
 		&m.PathPrefix,
 		&m.Layout,
 		&m.Project,
+		&m.Pattern,
 		&m.OriginalProject,
 		&enabled,
 		&m.CreatedAt,
@@ -190,8 +138,7 @@ func (db *DB) ListWorktreeProjectMappings(
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
 	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE machine = ?
 		ORDER BY path_prefix`, strings.TrimSpace(machine))
@@ -219,7 +166,7 @@ func (db *DB) CreateWorktreeProjectMapping(
 	m WorktreeProjectMapping,
 ) (WorktreeProjectMapping, error) {
 	normalized, err := normalizeWorktreeMapping(
-		m.Machine, m.PathPrefix, m.Layout, m.Project,
+		m.Machine, m.PathPrefix, m.Layout, m.Project, m.Pattern,
 	)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
@@ -236,12 +183,13 @@ func (db *DB) CreateWorktreeProjectMapping(
 
 	res, err := db.getWriter().ExecContext(ctx, `
 		INSERT INTO worktree_project_mappings
-			(machine, path_prefix, layout, project, original_project, enabled)
-		VALUES (?, ?, ?, ?, ?, ?)`,
+			(machine, path_prefix, layout, project, pattern, original_project, enabled)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		normalized.Machine,
 		normalized.PathPrefix,
 		normalized.Layout,
 		normalized.Project,
+		normalized.Pattern,
 		normalized.OriginalProject,
 		enabled,
 	)
@@ -261,7 +209,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	id int64,
 	patch WorktreeProjectMapping,
 ) (WorktreeProjectMapping, error) {
-	normalized, err := normalizeWorktreeMapping(machine, patch.PathPrefix, patch.Layout, patch.Project)
+	normalized, err := normalizeWorktreeMapping(machine, patch.PathPrefix, patch.Layout, patch.Project, patch.Pattern)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
 	}
@@ -279,6 +227,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 		SET path_prefix = ?,
 			layout = ?,
 			project = ?,
+			pattern = ?,
 			original_project = CASE
 				WHEN original_project = '' THEN ?
 				ELSE original_project
@@ -289,6 +238,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 		normalized.PathPrefix,
 		normalized.Layout,
 		normalized.Project,
+		normalized.Pattern,
 		patch.OriginalProject,
 		enabled,
 		id,
@@ -336,14 +286,13 @@ func (db *DB) getWorktreeProjectMappingLocked(
 	id int64,
 ) (WorktreeProjectMapping, error) {
 	row := db.getWriter().QueryRowContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ? AND machine = ?`,
 		id,
 		machine,
 	)
-	m, err := scanWorktreeMappingRow(row)
+	m, err := scanWorktreeMapping(row)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
 	}
@@ -356,15 +305,14 @@ func (db *DB) GetWorktreeProjectMapping(
 	id int64,
 ) (WorktreeProjectMapping, error) {
 	row := db.getReader().QueryRowContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE id = ?`, id)
-	return scanWorktreeMappingRow(row)
+	return scanWorktreeMapping(row)
 }
 
 // ListWorktreeProjectMappingMachines returns every distinct machine represented
-// by a live session or a stored mapping.
+// by a live session, a stored mapping, or bound config rules.
 func (db *DB) ListWorktreeProjectMappingMachines(
 	ctx context.Context,
 ) ([]string, error) {
@@ -389,12 +337,17 @@ func (db *DB) ListWorktreeProjectMappingMachines(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating worktree mapping machines: %w", err)
 	}
+	// Config rules are listed under their machine even before it has sessions.
+	if configured := db.installedWorktreeMappings(); configured != nil && !slices.Contains(machines, configured.machine) {
+		machines = append(machines, configured.machine)
+		slices.Sort(machines)
+	}
 	return machines, nil
 }
 
 // ListActiveWorktreeProjectMappingMachines returns the distinct machines with
-// at least one enabled mapping. Resync uses this narrower set so applying
-// persistent rules does not scan machines that have no active rules.
+// at least one effective mapping. Resync uses this narrower set to avoid
+// scanning machines that have no active archive or config rules.
 func (db *DB) ListActiveWorktreeProjectMappingMachines(
 	ctx context.Context,
 ) ([]string, error) {
@@ -419,6 +372,10 @@ func (db *DB) ListActiveWorktreeProjectMappingMachines(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating active worktree mapping machines: %w", err)
 	}
+	if configured := db.installedWorktreeMappings(); configured != nil && !slices.Contains(machines, configured.machine) {
+		machines = append(machines, configured.machine)
+		slices.Sort(machines)
+	}
 	return machines, nil
 }
 
@@ -438,9 +395,8 @@ func (db *DB) ResolveWorktreeProjectMapping(
 	return project, ok, nil
 }
 
-// ListActiveWorktreeProjectMappings returns enabled mappings
-// for a machine in resolution order, with the longest path
-// prefixes first.
+// ListActiveWorktreeProjectMappings returns effective enabled archive and
+// config rules for a machine with the longest path prefixes first.
 func (db *DB) ListActiveWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
@@ -452,11 +408,10 @@ func (db *DB) ListActiveWorktreeProjectMappings(
 // source DB into this DB. Omit id so source primary keys cannot shadow
 // destination rows. UNIQUE(machine, path_prefix) conflicts preserve the
 // destination mapping while filling its set-once original project context.
-func (db *DB) CopyWorktreeProjectMappingsFrom(sourcePath string) error {
+func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
-	ctx := context.Background()
 	conn, err := db.getWriter().Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquiring connection: %w", err)
@@ -469,7 +424,7 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(sourcePath string) error {
 		return fmt.Errorf("attaching source db: %w", err)
 	}
 	defer func() {
-		_, _ = conn.ExecContext(ctx, "DETACH DATABASE old_db")
+		_, _ = execWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 
 	tx, err := conn.BeginTx(ctx, nil)
@@ -483,16 +438,20 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(sourcePath string) error {
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
 			layoutSelect = "layout"
 		}
+		patternSelect := "''"
+		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
+			patternSelect = "pattern"
+		}
 		originalProjectSelect := "''"
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
 			originalProjectSelect = "original_project"
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project,
+				(machine, path_prefix, layout, project, pattern, original_project,
 				 enabled, created_at, updated_at)
 			SELECT machine, replace(path_prefix, char(92), '/'),
-				`+layoutSelect+`, project,
+				`+layoutSelect+`, project, `+patternSelect+`,
 				`+originalProjectSelect+`, enabled, created_at, updated_at
 			FROM old_db.worktree_project_mappings
 			WHERE TRUE
@@ -569,31 +528,7 @@ func (db *DB) activeWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
-	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
-		FROM worktree_project_mappings
-		WHERE machine = ? AND enabled = 1
-		ORDER BY length(path_prefix) DESC, path_prefix`,
-		strings.TrimSpace(machine),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("querying active worktree mappings: %w", err)
-	}
-	defer rows.Close()
-
-	mappings := []WorktreeProjectMapping{}
-	for rows.Next() {
-		m, err := scanWorktreeMapping(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scanning active worktree mapping: %w", err)
-		}
-		mappings = append(mappings, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating active worktree mappings: %w", err)
-	}
-	return mappings, nil
+	return db.loadActiveWorktreeMappings(ctx, db.getReader(), strings.TrimSpace(machine))
 }
 
 func resolveWorktreeProjectFromMapping(
@@ -607,49 +542,12 @@ func resolveWorktreeProjectFromMapping(
 			return currentProject, false
 		}
 		return mapping.Project, true
-	case WorktreeMappingLayoutRepoDotWorktrees:
-		project, _, ok := resolveRepoDotWorktrees(mapping.PathPrefix, cwd)
-		if !ok {
-			return currentProject, false
-		}
-		return project, true
 	default:
-		return currentProject, false
+		if project, ok := worktree.ResolveProject(mapping.PathPrefix, mapping.Layout, mapping.Pattern, cwd); ok {
+			return project, true
+		}
 	}
-}
-
-// resolveRepoDotWorktrees resolves a cwd under a repo_dot_worktrees mapping to
-// its project name and the repo.worktrees directory shared by all branches.
-func resolveRepoDotWorktrees(
-	pathPrefix string,
-	cwd string,
-) (string, string, bool) {
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
-		return "", "", false
-	}
-	pathPrefix = normalizedMappingPath(pathPrefix)
-	cwd = normalizedMappingPath(cwd)
-	if !worktreePathMatches(pathPrefix, cwd) || cwd == pathPrefix {
-		return "", "", false
-	}
-	rel := strings.TrimPrefix(cwd, strings.TrimSuffix(pathPrefix, "/")+"/")
-	if rel == cwd || rel == "" {
-		return "", "", false
-	}
-	idx := strings.IndexRune(rel, '/')
-	if idx < 0 {
-		return "", "", false
-	}
-	first := rel[:idx]
-	if !strings.HasSuffix(first, ".worktrees") {
-		return "", "", false
-	}
-	repo := strings.TrimSpace(strings.TrimSuffix(first, ".worktrees"))
-	if repo == "" {
-		return "", "", false
-	}
-	return parser.NormalizeName(repo), path.Join(pathPrefix, first), true
+	return currentProject, false
 }
 
 type worktreeMappingSessionRow struct {
@@ -670,14 +568,17 @@ type worktreeMappingSessionUpdate struct {
 	nextProject    string
 }
 
-func loadActiveWorktreeMappingsTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	machine string,
-) ([]WorktreeProjectMapping, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+	mappings, err := storedActiveWorktreeMappings(ctx, q, machine)
+	if err != nil || machine == "" {
+		return mappings, err
+	}
+	return db.mergeConfiguredWorktreeMappings(machine, mappings), nil
+}
+
+func storedActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE machine = ? AND enabled = 1
 		ORDER BY length(path_prefix) DESC, path_prefix`,
@@ -689,14 +590,13 @@ func loadActiveWorktreeMappingsTx(
 	return scanWorktreeMappings(rows)
 }
 
-func loadActiveWorktreeMappingsByMachineTx(
+func (db *DB) loadActiveWorktreeMappingsByMachineTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	machines map[string]bool,
 ) (map[string][]WorktreeProjectMapping, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE enabled = 1
 		ORDER BY machine, length(path_prefix) DESC, path_prefix`,
@@ -717,6 +617,10 @@ func loadActiveWorktreeMappingsByMachineTx(
 				mapping,
 			)
 		}
+	}
+	if configured := db.installedWorktreeMappings(); configured != nil && machines[configured.machine] {
+		machine := configured.machine
+		mappingsByMachine[machine] = db.mergeConfiguredWorktreeMappings(machine, mappingsByMachine[machine])
 	}
 	return mappingsByMachine, nil
 }
@@ -861,6 +765,24 @@ func updateSessionProjectTx(
 	return int(changed), nil
 }
 
+func (db *DB) applyMappedSessionProjectTx(
+	ctx context.Context, tx *sql.Tx, update worktreeMappingSessionUpdate, bumpLocalModifiedAt bool,
+) (int, error) {
+	changed, err := updateSessionProjectTx(ctx, tx, update, bumpLocalModifiedAt)
+	if err != nil {
+		return 0, err
+	}
+	if changed > 0 && !db.ExtractProjectAllowed(update.nextProject) {
+		// Sync mappings leave local_modified_at unchanged. Retract here so a
+		// reconciliation pass between the content commit and the mapping
+		// cannot strand generated output behind its watermark.
+		if err := retractExtractSessionOutputTx(ctx, tx, update.id); err != nil {
+			return 0, fmt.Errorf("retracting recall output for mapped session %s: %w", update.id, err)
+		}
+	}
+	return changed, nil
+}
+
 func (db *DB) ApplyWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
@@ -893,11 +815,14 @@ func (db *DB) applyWorktreeProjectMappings(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf(
 			"loading active worktree mappings: %w", err,
 		)
+	}
+	if len(mappings) == 0 {
+		return ApplyWorktreeProjectMappingsResult{}, nil
 	}
 
 	evaluation, err := evaluateWorktreeMappingsTx(
@@ -910,7 +835,7 @@ func (db *DB) applyWorktreeProjectMappings(
 		MatchedSessions: evaluation.matched,
 	}
 	for _, update := range evaluation.updates {
-		changed, err := updateSessionProjectTx(
+		changed, err := db.applyMappedSessionProjectTx(
 			ctx, tx, update, bumpLocalModifiedAt,
 		)
 		if err != nil {
@@ -984,7 +909,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return false, fmt.Errorf("loading active worktree mappings: %w", err)
 	}
@@ -1003,7 +928,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 		return false, nil
 	}
 
-	changed, err := updateSessionProjectTx(
+	changed, err := db.applyMappedSessionProjectTx(
 		ctx, tx, evaluation.updates[0], bumpLocalModifiedAt,
 	)
 	if err != nil {
@@ -1121,7 +1046,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 		return ApplyWorktreeProjectMappingsResult{}, nil
 	}
 
-	mappingsByMachine, err := loadActiveWorktreeMappingsByMachineTx(
+	mappingsByMachine, err := db.loadActiveWorktreeMappingsByMachineTx(
 		ctx, tx, machines,
 	)
 	if err != nil {
@@ -1154,7 +1079,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 		if !shouldUpdate {
 			continue
 		}
-		changed, err := updateSessionProjectTx(
+		changed, err := db.applyMappedSessionProjectTx(
 			ctx, tx, update, bumpLocalModifiedAt,
 		)
 		if err != nil {

@@ -111,10 +111,25 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if err := f.sus.RebuildFTS(ctx); err != nil {
+	if err := f.sus.RebuildFTS(cleanupContext(ctx)); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
+}
+
+type cleanupOwnerKey struct{}
+
+// WithCleanupOwner returns ctx carrying owner, whose cancellation (daemon shutdown) stops import cleanup that must otherwise outlive ctx.
+func WithCleanupOwner(ctx, owner context.Context) context.Context {
+	return context.WithValue(ctx, cleanupOwnerKey{}, owner)
+}
+
+// cleanupContext returns the context for restoring search after an import. A cancelled request must not leave search missing, so cleanup survives ctx's cancellation; it still stops with the owner when one is set.
+func cleanupContext(ctx context.Context) context.Context {
+	if owner, ok := ctx.Value(cleanupOwnerKey{}).(context.Context); ok && owner != nil {
+		return owner
+	}
+	return context.WithoutCancel(ctx)
 }
 
 // ImportClaudeAIWithOptions reads a Claude.ai conversations.json export
@@ -226,15 +241,19 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 	}
 }
 
+// upsertConversation writes a conversation whose stored rows messages
+// converts, refusing exports shorter than the archive.
 func upsertConversation(
 	ctx context.Context,
 	store db.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
+	messages func(string, []parser.ParsedMessage) []db.Message,
+	same func(existing, incoming []db.Message) bool,
 ) (importStatus, error) {
 	s := result.Session
 
-	msgs := claudeAIMessages(s.ID, result.Messages)
+	msgs := messages(s.ID, result.Messages)
 
 	existing, err := store.GetSession(ctx, s.ID)
 	if err != nil {
@@ -264,22 +283,6 @@ func upsertConversation(
 	}
 	db.ApplyParsedSessionIdentity(&sess, s)
 
-	if err := store.UpsertSession(ctx, sess); err != nil {
-		if errors.Is(err, db.ErrSessionExcluded) {
-			return importSkipped, nil
-		}
-		return importNew, fmt.Errorf("upserting session: %w", err)
-	}
-
-	// Bump local_modified_at so incremental PG push picks up session_name
-	// changes even when the skip path below returns importSkipped (message
-	// count unchanged) and ReplaceSessionMessages is never called.
-	if localDB, ok := store.(*db.DB); ok {
-		if err := localDB.BumpLocalModifiedAt(ctx, s.ID); err != nil {
-			log.Printf("import: bumping local_modified_at for %s: %v", s.ID, err)
-		}
-	}
-
 	// Skip expensive message replacement when the conversation
 	// has not changed since the last import. Compare both
 	// message count and ended_at (source updated_at) to detect
@@ -295,24 +298,41 @@ func upsertConversation(
 			// Compare in stored form: the write path sanitizes and
 			// projects rows, so raw parser output can differ from an
 			// unchanged archived copy.
-			if sameMessages(existingMsgs, storedFormMessages(store, msgs)) {
+			if same(existingMsgs, storedFormMessages(store, msgs)) {
+				if err := store.UpsertSession(ctx, sess); err != nil {
+					if errors.Is(err, db.ErrSessionExcluded) {
+						return importSkipped, nil
+					}
+					return importNew, fmt.Errorf("upserting session: %w", err)
+				}
+				bumpImportedSession(ctx, store, s.ID)
 				return importSkipped, nil
 			}
 		}
 	}
 
-	// Suspend FTS before first message-changing operation to
-	// avoid per-row trigger overhead during bulk work.
-	fts.suspend(ctx)
-
-	if err := store.ReplaceSessionMessages(ctx, s.ID, msgs); err != nil {
-		return importNew, fmt.Errorf("replacing messages: %w", err)
+	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {
+		if errors.Is(err, db.ErrSessionExcluded) {
+			return importSkipped, nil
+		}
+		return importNew, fmt.Errorf("writing conversation: %w", err)
 	}
+	// Keep search intact if the first write fails; suspend it for later writes.
+	fts.suspend(ctx)
+	bumpImportedSession(ctx, store, s.ID)
 
 	if isNew {
 		return importNew, nil
 	}
 	return importUpdated, nil
+}
+
+func bumpImportedSession(ctx context.Context, store db.Store, sessionID string) {
+	if localDB, ok := store.(*db.DB); ok {
+		if err := localDB.BumpLocalModifiedAt(ctx, sessionID); err != nil {
+			log.Printf("import: bumping local_modified_at for %s: %v", sessionID, err)
+		}
+	}
 }
 
 // assetResolverAdapter bridges the importer's AssetIndex / CopyAsset
@@ -400,15 +420,16 @@ func ImportChatGPTWithOptions(
 // extended when its archived messages are a prefix of the export, where an
 // archived text the export extends (a truncated copy) counts as a match;
 // shorter exports and exports that rewrite archived history are refused
-// so a re-import can never lose or silently change stored messages.
+// so a re-import can never lose or silently change stored messages. Only
+// Sync sets sync, which also fills missing source identities and models.
 func upsertChatGPTConversation(
 	ctx context.Context,
 	store db.Store,
 	result parser.ParseResult,
 	fts *lazyFTS,
+	sync bool,
 ) (importStatus, error) {
 	s := result.Session
-	msgs := chatGPTMessages(s.ID, result.Messages)
 
 	existing, err := store.GetSession(ctx, s.ID)
 	if err != nil {
@@ -416,7 +437,7 @@ func upsertChatGPTConversation(
 	}
 	if existing == nil {
 		fts.suspend(ctx)
-		err := writeChatGPTSession(ctx, store, chatGPTSession(s), msgs)
+		err := rewriteSessionMessages(ctx, store, importedSession(s), identityMessages(s.ID, result.Messages))
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
 		}
@@ -442,22 +463,26 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
+	aligned := alignChatGPTLegacyReplies(store, result, archived)
+	s = aligned.Session
+	msgs := identityMessages(s.ID, aligned.Messages)
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
-	canonical := canonicalChatGPTMessages(store, chatGPTSession(s), msgs, policy)
+	canonical := canonicalChatGPTMessages(store, importedSession(s), msgs, policy)
 	if len(canonical) < len(archived) {
 		return importNew, refuse(RefusalShorterExport, fmt.Errorf(
 			"export has %d messages, archive has %d",
 			len(canonical), len(archived),
 		))
 	}
-	if len(canonical) != len(msgs) {
+	if len(canonical) != len(msgs) ||
+		(len(aligned.Messages) != len(result.Messages) && sourceIdentityChanged(archived, canonical)) {
 		return importNew, refuse(RefusalDiverged, errors.New(
 			"export history diverges from the archived messages",
 		))
 	}
-	filled, ok := compareChatGPTPrefix(archived, canonical[:len(archived)])
+	filled, ok := compareSyncedPrefix(archived, canonical[:len(archived)], sync)
 	if !ok {
 		return importNew, refuse(RefusalDiverged, errors.New(
 			"export history diverges from the archived messages",
@@ -492,10 +517,10 @@ func upsertChatGPTConversation(
 	// The transcript changed, so stored quality signals and secret findings
 	// describe the older history. Clear them to version zero in the same
 	// write so the signal backfill recomputes them from the new rows.
-	rows := chatGPTFillRows(archived, msgs, filled)
+	rows := syncedFillRows(archived, msgs, filled, sync)
 	rows = append(rows, msgs[len(archived):]...)
-	if err := appendChatGPTMessages(
-		ctx, store, chatGPTSession(s), rows,
+	if err := appendSyncedMessages(
+		ctx, store, importedSession(s), rows,
 	); errors.Is(err, db.ErrSessionExcluded) {
 		return importSkipped, nil
 	} else if err != nil {
@@ -504,7 +529,67 @@ func upsertChatGPTConversation(
 	return importUpdated, nil
 }
 
-func chatGPTSession(s parser.ParsedSession) db.Session {
+// alignChatGPTLegacyReplies restores omitted rows that match the archive.
+// The normal prefix comparison still verifies the resulting history before
+// it can be appended. Usage-only archives have sparse ordinals and only
+// retain the projected metadata.
+func alignChatGPTLegacyReplies(store db.Store, result parser.ParseResult, archived []db.Message) parser.ParseResult {
+	if len(result.ChatGPTOmittedReplies) == 0 || len(archived) == 0 {
+		return result
+	}
+	// Prefer the filtered transcript whenever it already explains the archive.
+	// In usage-only storage, an empty answer can otherwise be mistaken for an
+	// omitted reply with the same timestamp.
+	filtered := storedFormMessages(store, identityMessages(result.Session.ID, result.Messages))
+	if len(filtered) >= len(archived) {
+		if _, ok := compareSyncedPrefix(archived, filtered[:len(archived)], true); ok { //nolint:nilaway // len(filtered) >= len(archived) > 0, so filtered is not nil.
+			return result
+		}
+	}
+	usageOnly := storeArchiveContent(store).UsageOnly()
+	aligned := make([]parser.ParsedMessage, 0, len(result.Messages))
+	copied, saved := 0, 0
+	for i, reply := range result.ChatGPTOmittedReplies {
+		next := reply.Ordinal - i
+		aligned = append(aligned, result.Messages[copied:next]...)
+		copied = next
+		ordinal := len(aligned)
+		for saved < len(archived) && archived[saved].Ordinal < ordinal {
+			saved++
+		}
+		if saved == len(archived) {
+			break
+		}
+		row := archived[saved]
+		reply.Ordinal = ordinal
+		incoming := identityMessages(result.Session.ID, []parser.ParsedMessage{reply})[0]
+		db.SanitizeMessage(&incoming)
+		if usageOnly {
+			_, projected := db.ProjectSessionForStoragePolicy(db.Session{}, []db.Message{incoming}, config.ArchiveContentUsage)
+			if len(projected) == 0 {
+				continue
+			}
+			incoming = projected[0]
+			incoming.PriorContent = ""
+		}
+		if sameTurn(row, incoming) && row.HasThinking == incoming.HasThinking &&
+			row.ThinkingText == "" && !row.HasToolUse && len(row.ToolCalls) == 0 &&
+			row.SourceUUID == "" &&
+			(row.Content == "" && row.ContentLength == 0 || db.CompletesStoredText(row.Content, incoming)) {
+			aligned = append(aligned, reply)
+		}
+	}
+	aligned = append(aligned, result.Messages[copied:]...)
+	for i := range aligned {
+		aligned[i].Ordinal = i
+	}
+	result.Messages = aligned
+	result.Session.MessageCount = len(aligned)
+	result.ChatGPTOmittedReplies = nil
+	return result
+}
+
+func importedSession(s parser.ParsedSession) db.Session {
 	sess := db.Session{
 		ID:               s.ID,
 		Project:          s.Project,
@@ -520,7 +605,9 @@ func chatGPTSession(s parser.ParsedSession) db.Session {
 	return sess
 }
 
-func chatGPTMessages(
+// identityMessages converts parsed messages keeping models, tool calls, and
+// source identities, which Sync uses to tell an edit from an append.
+func identityMessages(
 	sessionID string, parsed []parser.ParsedMessage,
 ) []db.Message {
 	msgs := make([]db.Message, len(parsed))
@@ -533,12 +620,15 @@ func chatGPTMessages(
 			Timestamp: m.Timestamp.UTC().Format(
 				time.RFC3339Nano,
 			),
-			HasThinking:   m.HasThinking,
-			HasToolUse:    m.HasToolUse,
-			ContentLength: m.ContentLength,
-			IsSystem:      m.IsSystem,
-			Model:         m.Model,
-			ToolCalls:     convertToolCalls(sessionID, m.ToolCalls),
+			HasThinking:      m.HasThinking,
+			HasToolUse:       m.HasToolUse,
+			ContentLength:    m.ContentLength,
+			PriorContent:     m.PriorContent,
+			IsSystem:         m.IsSystem,
+			Model:            m.Model,
+			ToolCalls:        convertToolCalls(sessionID, m.ToolCalls),
+			SourceUUID:       m.SourceUUID,
+			SourceParentUUID: m.SourceParentUUID,
 		}
 	}
 	return msgs
@@ -569,17 +659,21 @@ func canonicalChatGPTMessages(
 	db.ValidateAndSanitize(&sess, out, nil)
 	if localDB, ok := store.(*db.DB); ok {
 		out, _ = localDB.ProjectToolResultImagesWithPolicy(
-			out, localDB.ToolResultImages(),
+			localDB.FilterBlockedResults(out), localDB.ToolResultImages(),
 		)
 	}
 	_, out = db.ProjectSessionForStoragePolicy(sess, out, policy)
 	return out
 }
 
-func writeChatGPTSession(
+// rewriteSessionMessages replaces a chat's stored messages without the
+// replace guard, for changes the guard ignores, such as result lengths the
+// transcripts policy keeps after dropping result text. It refuses a shorter
+// chat.
+func rewriteSessionMessages(
 	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
 ) error {
-	return writeChatGPTBatch(ctx, store, db.SessionBatchWrite{
+	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:                    sess,
 		Messages:                   msgs,
 		SkipSignalUpdates:          true,
@@ -588,29 +682,50 @@ func writeChatGPTSession(
 	})
 }
 
-// appendChatGPTMessages fills archived-empty tool results and extends
-// truncated archived text at stored ordinals, and inserts later rows, leaving
-// other stored rows untouched. Signals are written as zero values so the
-// backfill recomputes them.
-func appendChatGPTMessages(
+// appendSyncedMessages fills archived-empty tool results, extends truncated
+// text, fills missing models at stored ordinals, and inserts later rows, leaving
+// other stored rows untouched. Message changes clear signals for backfill;
+// metadata-only writes preserve them.
+func appendSyncedMessages(
 	ctx context.Context, store db.Store, sess db.Session, msgs []db.Message,
 ) error {
-	return writeChatGPTBatch(ctx, store, db.SessionBatchWrite{
+	return writeSessionBatch(ctx, store, db.SessionBatchWrite{
 		Session:            sess,
 		Messages:           msgs,
 		CompleteStoredRows: true,
+		SkipSignalUpdates:  len(msgs) == 0,
 	})
 }
 
-// chatGPTFillRows copies the export rows that complete archived rows (a
-// filled result or extended text), keeping only the results being filled so
-// nothing else reaches the write.
-func chatGPTFillRows(
-	archived, incoming []db.Message, filled []int,
+// missingModelRows selects missing models from matching stored-form rows. A
+// row with fewer tool calls than stored is skipped: equal rows ignore tool
+// calls, and the fill keeps the stored calls.
+func missingModelRows(archived, incoming []db.Message) []db.Message {
+	if incoming == nil {
+		return nil
+	}
+	var changed []int
+	for i, row := range incoming {
+		if i < len(archived) && row.Model != "" && archived[i].Model == "" &&
+			len(row.ToolCalls) >= len(archived[i].ToolCalls) {
+			changed = append(changed, i)
+		}
+	}
+	return syncedFillRows(archived, incoming, changed, true)
+}
+
+// syncedFillRows copies rows with filled results, extended text, or missing
+// models, keeping only the tool results being filled. Without sync the rows
+// carry no models or source identities, so stored ones stay as they are.
+func syncedFillRows(
+	archived, incoming []db.Message, filled []int, sync bool,
 ) []db.Message {
 	rows := make([]db.Message, 0, len(filled))
 	for _, i := range filled {
 		row := incoming[i]
+		if !sync {
+			row.Model, row.SourceUUID, row.SourceParentUUID = "", "", ""
+		}
 		row.ToolCalls = slices.Clone(row.ToolCalls[:len(archived[i].ToolCalls)])
 		for j := range row.ToolCalls {
 			if !emptyToolResult(archived[i].ToolCalls[j]) {
@@ -624,7 +739,7 @@ func chatGPTFillRows(
 	return rows
 }
 
-func writeChatGPTBatch(
+func writeSessionBatch(
 	ctx context.Context, store db.Store, write db.SessionBatchWrite,
 ) error {
 	result, err := store.WriteSessionBatchAtomic(
@@ -690,25 +805,78 @@ func sameMessages(existing, incoming []db.Message) bool {
 	return true
 }
 
-// compareChatGPTPrefix reports whether the export still starts with the
+// sameClaudeAIMessages is sameMessages that also compares each stored tool
+// call's name, category, input, and result, with each result event's status,
+// length, and text. A Claude.ai call renders the same text before and after its
+// result arrives, so text alone would skip that update. Lengths and statuses
+// still differ when the storage policy drops result text or the result is an
+// empty error.
+func sameClaudeAIMessages(store db.Store) func(existing, incoming []db.Message) bool {
+	return func(existing, incoming []db.Message) bool {
+		if !sameMessages(existing, incoming) {
+			return false
+		}
+		if localDB, ok := store.(*db.DB); ok {
+			incoming, _ = localDB.ProjectToolResultImagesForComparison(
+				incoming, localDB.ToolResultImages(),
+			)
+		}
+		if len(incoming) != len(existing) {
+			return false
+		}
+		for i, in := range incoming {
+			if !sameToolCalls(existing[i].ToolCalls, in.ToolCalls) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+func sameToolCalls(existing, incoming []db.ToolCall) bool {
+	if len(existing) != len(incoming) {
+		return false
+	}
+	for i, in := range incoming {
+		a := existing[i]
+		if a.ToolName != in.ToolName || a.Category != in.Category ||
+			a.InputJSON != in.InputJSON || a.ResultContent != in.ResultContent ||
+			a.ResultContentLength != in.ResultContentLength ||
+			len(a.ResultEvents) != len(in.ResultEvents) {
+			return false
+		}
+		for j, ev := range in.ResultEvents {
+			if a.ResultEvents[j].Status != ev.Status ||
+				a.ResultEvents[j].ContentLength != ev.ContentLength ||
+				a.ResultEvents[j].Content != ev.Content {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// compareSyncedPrefix reports whether the export still starts with the
 // archived messages and which archived rows the export completes: a result
-// that was empty when archived and is filled now, or archived text the export
-// extends (db.IsTextExtension). Only fields no archive policy rewrites are
-// compared: the turn (sameTurn), text and length (equal or extended), and
-// each archived call's name and category and whether its result is empty.
-func compareChatGPTPrefix(
-	existing, incoming []db.Message,
+// that was empty when archived and is filled now, archived text the export
+// completes or that is an earlier rendering of the same message
+// (db.CompletesStoredText), and with sync a missing model or missing
+// source identities. It compares turn fields, conflicting source IDs (with
+// sync), text and length, and each archived call's name, category, and
+// whether its result is empty.
+func compareSyncedPrefix(
+	existing, incoming []db.Message, sync bool,
 ) (completed []int, ok bool) {
 	if len(existing) != len(incoming) {
 		return nil, false
 	}
 	for i := range existing {
 		a, b := existing[i], incoming[i]
-		if !sameTurn(a, b) {
+		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		extended := db.IsTextExtension(a.Content, b.Content)
-		if !extended && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
+		replaceText := db.CompletesStoredText(a.Content, b)
+		if !replaceText && (a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
 		}
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
@@ -724,11 +892,16 @@ func compareChatGPTPrefix(
 				fill = true
 			}
 		}
-		if fill || extended {
+		if fill || replaceText || sync && (b.Model != "" && a.Model == "" || missingSourceIdentity(a, b)) {
 			completed = append(completed, i)
 		}
 	}
 	return completed, true
+}
+
+func missingSourceIdentity(archived, incoming db.Message) bool {
+	return archived.SourceUUID == "" && incoming.SourceUUID != "" ||
+		archived.SourceParentUUID == "" && incoming.SourceParentUUID != ""
 }
 
 func emptyToolResult(tc db.ToolCall) bool {

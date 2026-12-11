@@ -93,7 +93,8 @@ var deepSeekHarnessKnownEvents = map[string]struct{}{
 	"compaction/summary": {}, "deliverables/presented": {}, "developer/message": {},
 	"feedback/message-delete": {}, "feedback/message-put": {},
 	"feedback/record": {}, "goal/change": {},
-	"hook/invoked": {}, "hook/result": {}, "image/offload": {}, "llm/retry": {},
+	"hook/invoked": {}, "hook/result": {}, "image/offload": {},
+	"job/registered": {}, "job/settled": {}, "llm/retry": {},
 	"llm/retry-started": {}, "model/selection": {},
 	"permission/preset": {}, "plan/mode": {},
 	"request/context": {}, "request/header": {}, "sandbox/mode": {},
@@ -103,7 +104,7 @@ var deepSeekHarnessKnownEvents = map[string]struct{}{
 	"subagent/catalog": {}, "subagent/descriptor": {},
 	"subagent/model-selection-policy": {}, "system/message": {},
 	"team/member": {}, "team/message/delivered": {},
-	"team/message/queued": {}, "team/task": {}, "todo/write": {},
+	"team/message/queued": {}, "team/mode": {}, "team/task": {}, "todo/write": {},
 	"tool-workflow/agent-end": {}, "tool-workflow/agent-start": {},
 	"tool-workflow/run-end": {}, "tool-workflow/run-start": {},
 	"tool/call": {}, "tool/code-dispatch": {},
@@ -299,11 +300,6 @@ func inspectDeepSeekHarnessZstdFrames(
 	}
 	layout, err := zstdframe.Inspect(f, info.Size(), 0)
 	if formatErr, ok := errors.AsType[*zstdframe.FormatError](err); ok {
-		if formatErr.Unsupported {
-			return deepSeekHarnessZstdLayout{}, fmt.Errorf(
-				"unsupported DeepSeek Harness zstd %w", formatErr,
-			)
-		}
 		return deepSeekHarnessZstdLayout{}, fmt.Errorf(
 			"corrupt DeepSeek Harness zstd log: %w", formatErr,
 		)

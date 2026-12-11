@@ -34,6 +34,7 @@ const (
 type QueryDialect struct {
 	position           func(haystack, needle string) string
 	parentRelation     func(childAlias, parentAlias string) string
+	machinePredicate   func(sessionIDExpr, machineExpr string, placeholders []string) string
 	name               string
 	placeholderStyle   placeholderStyle
 	trueLiteral        string
@@ -65,6 +66,9 @@ type QueryDialect struct {
 	// members of the IncludeChildren tree CTE. Empty means "UNION"; ClickHouse
 	// accepts only "UNION ALL" inside a recursive CTE.
 	recursiveUnion string
+	// recursiveChildJoin puts the tree first on SQLite so startup statistics
+	// cannot move a sessions scan outside the per-node child lookup.
+	recursiveChildJoin string
 	// starredPredicate renders the Starred filter for the given session id
 	// expression. Nil renders the correlated EXISTS the row stores use;
 	// ClickHouse needs an uncorrelated IN subquery.
@@ -81,6 +85,14 @@ type QueryDialect struct {
 	// orphanPredicate renders the "parent row is missing" test used by
 	// BuildCanonicalRootWhere. Nil uses the configured parent relation.
 	orphanPredicate func(sessionAlias, parentAlias string) string
+	// nonEmptyPredicate overrides the default "message_count > 0" check when a
+	// caller wants to prevent SQLite's planner from driving a broad scan off
+	// idx_sessions_message_count.
+	nonEmptyPredicate func(col string) string
+	// dateEndGTE overrides "dateEndExpr(q) >= dateParam(ts)" so callers can
+	// emit an index-friendly equivalent on SQLite without changing other
+	// dialects or existing query shapes.
+	dateEndGTE func(q func(string) string, b *QueryBuilder, ts string) string
 }
 
 // Position renders substring position syntax and panics for unsupported dialects.
@@ -107,11 +119,19 @@ func (d QueryDialect) FalseLiteral() string {
 	return d.falseLiteral
 }
 
-func (d QueryDialect) recursiveUnionSQL() string {
+// RecursiveUnionSQL returns the union operator supported by recursive CTEs.
+func (d QueryDialect) RecursiveUnionSQL() string {
 	if d.recursiveUnion == "" {
 		return "UNION"
 	}
 	return d.recursiveUnion
+}
+
+func (d QueryDialect) recursiveChildJoinSQL() string {
+	if d.recursiveChildJoin == "" {
+		return "FROM sessions s JOIN tree t ON "
+	}
+	return d.recursiveChildJoin
 }
 
 func (d QueryDialect) starredPredicateSQL(idExpr string) string {
@@ -132,19 +152,19 @@ func (d QueryDialect) labelPredicateSQL(
 		q("id") + " AND sl.label = " + ph + ")"
 }
 
-func (d QueryDialect) prLinkPredicateSQL(col, repoPh, numPh, hostPh string) string {
+func (d QueryDialect) prLinkPredicateSQL(id, col, repoPh, numPh, hostPh string) string {
 	if d.prLinkPredicate != nil {
 		return d.prLinkPredicate(col, repoPh, numPh, hostPh)
 	}
-	pred := "EXISTS (SELECT 1 FROM json_each(NULLIF(" + col + ", '')) pl WHERE 1=1"
+	pred := id + " IN (SELECT session_id FROM session_pr_links WHERE 1=1"
 	if repoPh != "" {
-		pred += " AND lower(json_extract(pl.value, '$.repository')) = " + repoPh
+		pred += " AND repository = " + repoPh
 	}
 	if numPh != "" {
-		pred += " AND json_extract(pl.value, '$.number') = " + numPh
+		pred += " AND number = " + numPh
 	}
 	if hostPh != "" {
-		pred += " AND lower(json_extract(pl.value, '$.host')) = " + hostPh
+		pred += " AND host = " + hostPh
 	}
 	return pred + ")"
 }
@@ -171,10 +191,11 @@ func outerSessionID(q func(string) string) string {
 // SQLiteQueryDialect returns the SQLite SQL fragments used by the local store.
 func SQLiteQueryDialect() QueryDialect {
 	return QueryDialect{
-		name:             "sqlite",
-		placeholderStyle: placeholderQuestion,
-		trueLiteral:      "1",
-		falseLiteral:     "0",
+		name:               "sqlite",
+		placeholderStyle:   placeholderQuestion,
+		trueLiteral:        "1",
+		falseLiteral:       "0",
+		recursiveChildJoin: "FROM tree t CROSS JOIN sessions s ON ",
 		dateStartExpr: func(q func(string) string) string {
 			return "julianday(COALESCE(NULLIF(" + q("started_at") +
 				", ''), " + q("created_at") + "))"
@@ -354,65 +375,6 @@ func clickhouseCastCursor(ph string, kind valueKind) string {
 	}
 }
 
-// DuckDBQueryDialect returns DuckDB-oriented SQL fragments for renderer tests
-// and future backend use. It does not couple to internal/duckdb.
-func DuckDBQueryDialect() QueryDialect {
-	return QueryDialect{
-		name:             "duckdb",
-		position:         func(haystack, needle string) string { return "position(" + needle + " in " + haystack + ")" },
-		placeholderStyle: placeholderQuestion,
-		trueLiteral:      "TRUE",
-		falseLiteral:     "FALSE",
-		dateStartExpr: func(q func(string) string) string {
-			return "CAST(COALESCE(" + q("started_at") + ", " +
-				q("created_at") + ") AS TIMESTAMP)"
-		},
-		dateEndExpr: func(q func(string) string) string {
-			return "CAST(COALESCE(" + q("ended_at") +
-				", (SELECT MAX(m.timestamp) FROM messages m" +
-				" WHERE m.session_id = " + outerSessionID(q) +
-				" AND m.timestamp IS NOT NULL), " + q("started_at") +
-				", " + q("created_at") + ") AS TIMESTAMP)"
-		},
-		dateParam: func(ph string) string {
-			return "CAST(" + ph + " AS TIMESTAMP)"
-		},
-		activityParam:      func(ph string) string { return "CAST(" + ph + " AS TIMESTAMP)" },
-		cursorActivityExpr: "COALESCE(ended_at, started_at, created_at)",
-		cursorParam: func(ph string) string {
-			return "CAST(" + ph + " AS TIMESTAMP)"
-		},
-		castCursor:             duckCastCursor,
-		terminationExpr:        "COALESCE(ended_at, started_at, created_at)",
-		terminationKind:        timestampCast,
-		caseInsensitiveLike:    "ILIKE",
-		caseInsensitiveLikeEsc: `ESCAPE '\'`,
-		regexPredicate: func(col, ph string) string {
-			return "regexp_matches(" + col + ", " + ph + ")"
-		},
-		sidebarChildRelationships:   []string{"subagent", "fork"},
-		canonicalChildRelationships: []string{"subagent", "fork", "continuation"},
-		nullsLast:                   true,
-		labelPredicate: func(q func(string) string, ph string) string {
-			return "list_contains(" + q("labels") + ", " + ph + ")"
-		},
-		prLinkPredicate: func(col, repoPh, numPh, hostPh string) string {
-			cond := "true"
-			if repoPh != "" {
-				cond += " AND lower(pl->>'repository') = " + repoPh
-			}
-			if numPh != "" {
-				cond += " AND CAST(pl->>'number' AS BIGINT) = " + numPh
-			}
-			if hostPh != "" {
-				cond += " AND lower(pl->>'host') = " + hostPh
-			}
-			return "len(list_filter(CAST(json_extract(NULLIF(" + col +
-				", ''), '$[*]') AS JSON[]), pl -> " + cond + ")) > 0"
-		},
-	}
-}
-
 func (d QueryDialect) placeholder(n int) string {
 	if d.placeholderStyle == placeholderDollar {
 		return fmt.Sprintf("$%d", n)
@@ -513,16 +475,31 @@ func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 		b.dialect.caseInsensitiveLikeEsc
 }
 
+// RegexLiteralFilter adds substring prefilters for required regex text.
+func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText) string {
+	var filter strings.Builder
+	for _, text := range texts {
+		filter.WriteString(" AND ")
+		filter.WriteString(b.ContainsPredicate(col, text.Text))
+	}
+	return filter.String()
+}
+
 // RegexPredicate renders a parameterized regex predicate in the dialect's
 // native syntax. Backends may still choose to evaluate regexes in Go.
 func (b *QueryBuilder) RegexPredicate(col, pattern string) string {
 	return b.dialect.regexPredicate(col, b.Add(pattern))
 }
 
+// CursorTimestamp binds an activity timestamp with the dialect's cursor cast.
+func (b *QueryBuilder) CursorTimestamp(value string) string {
+	return b.dialect.cursorParam(b.Add(value))
+}
+
 // CursorBeforePredicate renders the keyset pagination predicate used by
 // session list queries ordered by recent activity DESC, id DESC.
 func (b *QueryBuilder) CursorBeforePredicate(cur SessionCursor) string {
-	ea := b.dialect.cursorParam(b.Add(cur.EndedAt))
+	ea := b.CursorTimestamp(cur.EndedAt)
 	id := b.Add(cur.ID)
 	return "(" + b.dialect.cursorActivityExpr + ", id) < (" + ea + ", " + id + ")"
 }
@@ -535,19 +512,6 @@ func pgCastCursor(ph string, kind valueKind) string {
 		return ph + "::bigint"
 	case kindReal:
 		return ph + "::double precision"
-	default:
-		return ph
-	}
-}
-
-func duckCastCursor(ph string, kind valueKind) string {
-	switch kind {
-	case kindTimestamp:
-		return "CAST(" + ph + " AS TIMESTAMP)"
-	case kindInt:
-		return "CAST(" + ph + " AS BIGINT)"
-	case kindReal:
-		return "CAST(" + ph + " AS DOUBLE)"
 	default:
 		return ph
 	}
@@ -660,7 +624,7 @@ func BuildSessionFilterSQL(
 func BuildSessionBaseFilterSQL(
 	f SessionFilter, dialect QueryDialect,
 ) (string, []any) {
-	f = f.withAnnotationSelection()
+	f = f.withSelectionDefaults(f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
 	preds := []string{
 		"message_count > 0",
@@ -680,6 +644,16 @@ func BuildSessionBaseFilterSQL(
 		preds = append(preds, pred)
 	}
 	return strings.Join(preds, " AND "), b.Args()
+}
+
+// StatsRootCountSQL counts the same canonical roots as an unfiltered sidebar.
+// Its separate scan preserves the existing filters for the other stats totals.
+func StatsRootCountSQL(dialect QueryDialect, excludeOneShot, excludeAutomated bool) (string, []any) {
+	where, args := BuildSessionBaseFilterSQL(SessionFilter{
+		ExcludeOneShot: excludeOneShot, ExcludeAutomated: excludeAutomated,
+	}, dialect)
+	where += " AND " + BuildCanonicalRootWhere(dialect, "sessions", true)
+	return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where + ")", args
 }
 
 func (d QueryDialect) SidebarChildRelationshipsSQL() string {
@@ -715,6 +689,36 @@ func (d QueryDialect) WithParentRelation(relation func(string, string) string) Q
 	return d
 }
 
+// WithOrphanPredicate overrides the missing-parent test when a query already
+// provides resolved parent edges.
+func (d QueryDialect) WithOrphanPredicate(predicate func(string, string) string) QueryDialect {
+	d.orphanPredicate = predicate
+	return d
+}
+
+// WithMachinePredicate overrides machine membership without multiplying session
+// rows. Ordinary archives and replicas compare the scalar machine column.
+func (d QueryDialect) WithMachinePredicate(predicate func(string, string, []string) string) QueryDialect {
+	d.machinePredicate = predicate
+	return d
+}
+
+// MachinePredicate renders a machine filter for one session. The session ID
+// expression lets a backend match several contributing sources with EXISTS.
+func (b *QueryBuilder) MachinePredicate(sessionIDExpr, machineExpr string, values []string) string {
+	if b.dialect.machinePredicate == nil {
+		return inPredicate(machineExpr, values, b)
+	}
+	if len(values) == 0 {
+		return "1 = 0"
+	}
+	placeholders := make([]string, len(values))
+	for i, value := range values {
+		placeholders[i] = b.Add(value)
+	}
+	return b.dialect.machinePredicate(sessionIDExpr, machineExpr, placeholders)
+}
+
 func (d QueryDialect) ParentRelation(child, parent string) string {
 	if d.parentRelation != nil {
 		return d.parentRelation(child, parent)
@@ -732,6 +736,20 @@ func BuildCanonicalRootWhere(dialect QueryDialect, sessionAlias string, includeO
 		dialect.orphanPredicateSQL(sessionAlias, "parent") + `))`
 }
 
+func (d QueryDialect) nonEmptyPredicateSQL(col string) string {
+	if d.nonEmptyPredicate != nil {
+		return d.nonEmptyPredicate(col)
+	}
+	return col + " > 0"
+}
+
+func (b *QueryBuilder) dateEndGTEPredicate(q func(string) string, ts string) string {
+	if b.dialect.dateEndGTE != nil {
+		return b.dialect.dateEndGTE(q, b, ts)
+	}
+	return b.dialect.dateEndExpr(q) + " >= " + b.dialect.dateParam(b.Add(ts))
+}
+
 func buildSessionFilterWithBuilder(
 	f SessionFilter, b *QueryBuilder, qualifier string,
 ) string {
@@ -741,17 +759,11 @@ func buildSessionFilterWithBuilder(
 		}
 		return qualifier + "." + col
 	}
-	f = f.withAnnotationSelection()
+	f = f.withSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
 
 	if f.IDs != nil {
 		// Explicit hydration selects the requested rows rather than sidebar
 		// roots and their descendants. Keep caller-supplied row filters.
-		if !f.OneShotFilterSet {
-			f.ExcludeOneShot = false
-		}
-		if !f.AutomatedFilterSet {
-			f.ExcludeAutomated = false
-		}
 		preds, oneShot := sessionFilterPredicates(f, b, q)
 		if oneShot != "" {
 			preds = append(preds, oneShot)
@@ -761,17 +773,15 @@ func buildSessionFilterWithBuilder(
 	}
 
 	basePreds := []string{
-		q("message_count") + " > 0",
+		b.dialect.nonEmptyPredicateSQL(q("message_count")),
 		q("deleted_at") + " IS NULL",
 	}
 	if f.IncludeEmpty {
 		basePreds = basePreds[1:]
 	}
-	// Opaque project-key callers have already resolved every raw label that
-	// belongs to the identity. Match those labels on each row directly so
-	// child sessions are neither excluded nor pulled in merely because their
-	// parent belongs to the requested project.
-	if f.ProjectLabels != nil {
+	// Match each row when the caller requests a flat list or has resolved
+	// opaque project keys to exact labels.
+	if f.ProjectLabels != nil || f.IncludeChildren && f.Flat {
 		filterPreds, oneShotPred := sessionFilterPredicates(f, b, q)
 		allPreds := slices.Concat(basePreds, filterPreds)
 		if oneShotPred != "" {
@@ -798,32 +808,79 @@ func buildSessionFilterWithBuilder(
 	}
 
 	baseWhere := strings.Join(basePreds, " AND ")
-	rootFilter, oneShotPred := sessionFilterPredicates(f, b, func(col string) string {
-		return "root_session." + col
-	})
-	rootMatchParts := append([]string{}, rootFilter...)
-	if oneShotPred != "" {
-		rootMatchParts = append(rootMatchParts, oneShotPred)
+	// The model applies to each returned session, not to the tree root.
+	rootF := f
+	rootF.Model = ""
+	// buildTree renders the tree CTE. It runs once per use because ClickHouse
+	// placeholders are positional, so each copy needs its own arguments.
+	buildTree := func() string {
+		rootFilter, oneShotPred := sessionFilterPredicates(rootF, b, func(col string) string {
+			return "root_session." + col
+		})
+		rootMatchParts := append([]string{}, rootFilter...)
+		if oneShotPred != "" {
+			rootMatchParts = append(rootMatchParts, oneShotPred)
+		}
+		if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
+			rootMatchParts = append(rootMatchParts, pred)
+		}
+		rootMatchParts = append(rootMatchParts,
+			BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
+		rootMatch := strings.Join(rootMatchParts, " AND ")
+		return "WITH RECURSIVE tree(id) AS (" +
+			"SELECT root_session.id FROM sessions root_session" +
+			" WHERE " + b.dialect.nonEmptyPredicateSQL("root_session.message_count") +
+			" AND root_session.deleted_at IS NULL AND " +
+			rootMatch +
+			" " + b.dialect.RecursiveUnionSQL() + " " +
+			"SELECT s.id " + b.dialect.recursiveChildJoinSQL() + b.dialect.ParentRelation("s", "t") +
+			" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
+			") SELECT id FROM tree"
 	}
-	if pred := annotationTreePredicate(f, b, "root_session.id"); pred != "" {
-		rootMatchParts = append(rootMatchParts, pred)
+
+	where := baseWhere + " AND " + q("id") + " IN (" + buildTree() + ")"
+	if pred := sessionModelPredicate(f, b, q, buildTree); pred != "" {
+		where += " AND " + pred
 	}
-	rootMatchParts = append(rootMatchParts,
-		BuildCanonicalRootWhere(b.dialect, "root_session", f.IncludeOrphans))
-	rootMatch := strings.Join(rootMatchParts, " AND ")
+	return where
+}
 
-	cte := "WITH RECURSIVE tree(id) AS (" +
-		"SELECT root_session.id FROM sessions root_session" +
-		" WHERE root_session.message_count > 0" +
-		" AND root_session.deleted_at IS NULL AND " +
-		rootMatch +
-		" " + b.dialect.recursiveUnionSQL() + " " +
-		"SELECT s.id FROM sessions s" +
-		" JOIN tree t ON " + b.dialect.ParentRelation("s", "t") +
-		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "s") +
-		") SELECT id FROM tree"
-
-	return baseWhere + " AND " + q("id") + " IN (" + cte + ")"
+// sessionModelPredicate matches a session by its own messages or usage
+// events recorded under the model, correlated to the session row so the
+// lookup stays bounded by the sessions the other filters select.
+//
+// On ClickHouse the message and usage tables are ordered by session, not
+// model, so candidates (when given) narrows the read to the selected sessions.
+func sessionModelPredicate(
+	f SessionFilter, b *QueryBuilder, q func(string) string,
+	candidates func() string,
+) string {
+	if f.Model == "" {
+		return ""
+	}
+	id := q("id")
+	if b.dialect.name == "clickhouse" {
+		scope := func() string {
+			if candidates == nil {
+				return ""
+			}
+			return "session_id IN (" + candidates() + ") AND "
+		}
+		msgScope := scope()
+		msgModel := b.Add(f.Model)
+		useScope := scope()
+		return "(" + id + " IN (SELECT session_id FROM messages m WHERE " + msgScope +
+			"model = " + msgModel + " AND " + messageModelEvidence +
+			") OR " + id + " IN (SELECT session_id FROM usage_events ue WHERE " + useScope +
+			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + "))"
+	}
+	// The derived tables expose only sid, so an unqualified id resolves to
+	// the outer session row instead of messages.id or usage_events.id.
+	model := b.Add(f.Model)
+	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages m WHERE model = " +
+		model + " AND " + messageModelEvidence + ") m WHERE m.sid = " + id + ")" +
+		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events ue WHERE model = " +
+		b.Add(f.Model) + " AND " + usageModelEvidence + ") u WHERE u.sid = " + id + "))"
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session
@@ -833,9 +890,20 @@ func buildSessionFilterWithBuilder(
 func SessionTreeMemberPredicate(
 	f SessionFilter, dialect QueryDialect, sessionAlias string,
 ) string {
-	f = f.withAnnotationSelection()
+	f = f.withSelectionDefaults(f.HasAnnotationFilter())
 	pred := sessionAlias + ".message_count > 0 AND " + sessionAlias + ".deleted_at IS NULL"
 	if scope := dialect.AutomatedScopePredicate(NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated), sessionAlias+".is_automated"); scope != "" {
+		if f.SidebarTree && f.ExcludeAutomated && !f.AutomatedFilterSet && f.AutomatedScope == "" && dialect.name != "clickhouse" {
+			linked := sessionAlias + ".relationship_type = 'subagent' AND "
+			if dialect.name != "sqlite" {
+				linked += "COALESCE(" + sessionAlias + ".parent_session_id, '') <> '' AND "
+			}
+			linked += "COALESCE(" + sessionAlias + ".parser_parent_session_id, '') = '' AND NOT " + SpawnEdgeExistsDialectSQL(sessionAlias, dialect)
+			if dialect.name == "sqlite" {
+				linked += " AND EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.session_id = " + sessionAlias + ".id AND ep.parent_session_id = " + sessionAlias + ".parent_session_id)"
+			}
+			scope = "(" + scope + " OR (" + linked + "))"
+		}
 		pred += " AND " + scope
 	}
 	if f.OneShotFilterSet && f.ExcludeOneShot && f.HasAnnotationFilter() {
@@ -878,7 +946,7 @@ func sessionFilterPredicates(
 	}
 	if f.Machine != "" {
 		preds = append(preds,
-			inPredicate(q("machine"), splitCSV(f.Machine), b))
+			b.MachinePredicate(q("id"), q("machine"), splitCSV(f.Machine)))
 	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(
@@ -894,10 +962,9 @@ func sessionFilterPredicates(
 			inPredicate(q("agent"), splitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
-		preds = append(preds, "("+b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				f.Date, f.Timezone, false,
-			)))+" AND "+
+		preds = append(preds, "("+b.dateEndGTEPredicate(q, sessionDateBoundary(
+			f.Date, f.Timezone, false,
+		))+" AND "+
 			b.dialect.dateStartExpr(q)+" < "+
 			b.dialect.dateParam(b.Add(sessionDateBoundary(
 				f.Date, f.Timezone, true,
@@ -905,8 +972,7 @@ func sessionFilterPredicates(
 	}
 	preds = append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, q)...)
 	if f.ActiveSince != "" {
-		preds = append(preds, b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(f.ActiveSince)))
+		preds = append(preds, b.dateEndGTEPredicate(q, f.ActiveSince))
 	}
 	if !f.ExcludeActiveSince.IsZero() {
 		preds = append(preds, excludeActiveSincePredicate(f.ExcludeActiveSince, b, q))
@@ -955,6 +1021,22 @@ func sessionFilterPredicates(
 	if f.Starred {
 		preds = append(preds, b.dialect.starredPredicateSQL(q("id")))
 	}
+	// Last, so ClickHouse can restrict the model lookup to the sessions the
+	// other filters already select.
+	candidates := func() string {
+		nf := f
+		nf.Model = ""
+		candQ := func(col string) string { return "cand." + col }
+		cp, _ := sessionFilterPredicates(nf, b, candQ)
+		// Label and pull request filters select sessions on the outer
+		// query, so narrow the model lookup by them too.
+		cp = append(cp, annotationPredicates(nf, b, candQ)...)
+		return "SELECT cand.id FROM sessions cand WHERE " +
+			strings.Join(append([]string{"1 = 1"}, cp...), " AND ")
+	}
+	if pred := sessionModelPredicate(f, b, q, candidates); pred != "" {
+		preds = append(preds, pred)
+	}
 	return preds, oneShotPred
 }
 
@@ -964,13 +1046,10 @@ func (f SessionFilter) HasAnnotationFilter() bool {
 	return len(f.Labels) > 0 || !f.PR.IsZero()
 }
 
-// withAnnotationSelection lifts the default one-shot and automated
-// exclusions when the filter selects by label or pull request link. Those
-// filters name the sessions the caller wants, the way explicit IDs do, and
-// sessions started by a launcher are usually headless single-prompt runs
-// that the defaults would hide. Explicit one-shot and AutomatedScope filters still apply.
-func (f SessionFilter) withAnnotationSelection() SessionFilter {
-	if f.HasAnnotationFilter() {
+// withSelectionDefaults lifts implicit exclusions for an explicit selection.
+// Caller-supplied one-shot and automation filters still apply.
+func (f SessionFilter) withSelectionDefaults(explicitSelection bool) SessionFilter {
+	if explicitSelection {
 		if !f.OneShotFilterSet {
 			f.ExcludeOneShot = false
 		}
@@ -1004,7 +1083,7 @@ func annotationPredicates(
 			hostPh = b.Add(strings.ToLower(f.PR.Host))
 		}
 		preds = append(preds,
-			b.dialect.prLinkPredicateSQL(q("pr_links"), repoPh, numPh, hostPh))
+			b.dialect.prLinkPredicateSQL(q("id"), q("pr_links"), repoPh, numPh, hostPh))
 	}
 	return preds
 }
@@ -1028,7 +1107,7 @@ func annotationTreePredicate(
 		"SELECT annotated_session.id FROM sessions annotated_session" +
 		" WHERE " + SessionTreeMemberPredicate(f, b.dialect, "annotated_session") +
 		" AND " + strings.Join(preds, " AND ") +
-		" " + b.dialect.recursiveUnionSQL() + " " +
+		" " + b.dialect.RecursiveUnionSQL() + " " +
 		"SELECT annotated_parent.id FROM sessions annotated_parent" +
 		" JOIN sessions annotated_child ON " +
 		b.dialect.ParentRelation("annotated_child", "annotated_parent") +
@@ -1045,7 +1124,7 @@ func (b *QueryBuilder) ExcludeActiveSincePredicate(cutoff time.Time) string {
 
 func excludeActiveSincePredicate(cutoff time.Time, b *QueryBuilder, q func(string) string) string {
 	activity := b.activityExpr(q(""))
-	if b.dialect.name == "sqlite" || b.dialect.name == "duckdb" {
+	if b.dialect.name == "sqlite" {
 		activity = b.dialect.dateParam(activity)
 	}
 	param := b.dialect.dateParam(b.Add(cutoff.UTC().Format(time.RFC3339Nano)))
@@ -1369,6 +1448,18 @@ func terminationPredicate(
 	return renderTerminationPredicate(status, b.dialect.terminationExpr, q("termination_status"), b.terminationParam)
 }
 
+// TerminationUsesTime reports whether a termination filter compares
+// session times with the current time.
+func TerminationUsesTime(status string) bool {
+	for part := range strings.SplitSeq(status, ",") {
+		switch strings.TrimSpace(part) {
+		case "active", "stale", "unclean":
+			return true
+		}
+	}
+	return false
+}
+
 func renderTerminationPredicate(status, activityExpr, statusExpr string, param func(time.Time) string) string {
 	if status == "" || status == "all" {
 		return ""
@@ -1426,10 +1517,9 @@ func (b *QueryBuilder) terminationParam(t time.Time) string {
 func (b *QueryBuilder) SessionDateRangePredicates(dateFrom, dateTo, timezone string, q func(string) string) []string {
 	var preds []string
 	if dateFrom != "" {
-		preds = append(preds, b.dialect.dateEndExpr(q)+" >= "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				dateFrom, timezone, false,
-			))))
+		preds = append(preds, b.dateEndGTEPredicate(q, sessionDateBoundary(
+			dateFrom, timezone, false,
+		)))
 	}
 	if dateTo != "" {
 		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+
@@ -1463,4 +1553,17 @@ func sessionIDsPredicate(f SessionFilter, b *QueryBuilder, col string) string {
 		}
 	}
 	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+// IsCanonicalChildRelationship reports whether rel places a session under its
+// parent in a session tree. Every dialect shares this set.
+func IsCanonicalChildRelationship(rel string) bool {
+	return slices.Contains(SQLiteQueryDialect().canonicalChildRelationships, rel)
+}
+
+// IsSidebarChildRelationship reports whether rel hides a session from flat
+// session lists and searches unless children are included. Every dialect
+// shares this set.
+func IsSidebarChildRelationship(rel string) bool {
+	return slices.Contains(SQLiteQueryDialect().sidebarChildRelationships, rel)
 }

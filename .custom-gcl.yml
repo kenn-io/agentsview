@@ -2,7 +2,7 @@ version: v2.14.0
 plugins:
   - module: "go.uber.org/nilaway"
     import: "go.uber.org/nilaway/cmd/gclplugin"
-    version: "v0.0.0-20260808063849-8649a03c818a"
+    version: "v0.0.0-20261202182446-ebc0be1f5d12"
   - module: "go.kenn.io/kit"
     import: "go.kenn.io/kit/lint/gclplugin"
-    version: "v0.34.1"
+    version: "v0.63.1-0.20261204120028-b78c0022f2f4"

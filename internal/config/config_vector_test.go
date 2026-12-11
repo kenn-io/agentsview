@@ -1,12 +1,20 @@
 package config
 
 import (
+	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
+	"go.kenn.io/kit/embedconfig"
+	"go.kenn.io/kit/embedlocal"
 )
 
 // validVectorConfig returns a VectorConfig with every field enabled
@@ -101,9 +109,91 @@ func TestVectorConfigValidate(t *testing.T) {
 			wantErr: "model_context_tokens",
 		},
 		{
-			name:    "enabled with no servers",
-			mutate:  func(c *VectorConfig) { c.Embeddings.Servers = nil },
+			name:    "enabled with explicit empty servers",
+			mutate:  func(c *VectorConfig) { c.Embeddings.Servers = map[string]VectorEmbeddingsServerConfig{} },
 			wantErr: "at least one server",
+		},
+		{
+			name: "default Nomic rejects oversized dimensions",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Servers = nil
+				c.Embeddings.DefaultServer = ""
+				c.Embeddings.Dimension = 1024
+			},
+			wantErr: "dimension must be at most 768",
+		},
+		{
+			name: "default Nomic reduced dimensions require a request",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Servers = nil
+				c.Embeddings.DefaultServer = ""
+				c.Embeddings.Dimension = 256
+			},
+			wantErr: "request_dimensions must be true",
+		},
+		{
+			name: "default Nomic permits reduced dimensions",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Servers = nil
+				c.Embeddings.DefaultServer = ""
+				c.Embeddings.Dimension = 256
+				c.Embeddings.RequestDimensions = true
+			},
+		},
+		{
+			name:   "remote Nomic permits provider-specific dimensions",
+			mutate: func(c *VectorConfig) { c.Embeddings.Dimension = 1024 },
+		},
+		{
+			name: "local server rejects an endpoint",
+			mutate: func(c *VectorConfig) {
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local = true })
+			},
+			wantErr: "local cannot be combined with endpoint",
+		},
+		{
+			name: "local server rejects another model",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model = "other-model"
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+			wantErr: "changing models requires rebuilding",
+		},
+		{
+			name: "local server preserves nomic-embed-text",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model = "nomic-embed-text"
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+		},
+		{
+			name: "local server preserves nomic-embed-text:latest",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model = "nomic-embed-text:latest"
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+		},
+		{
+			name: "local server preserves nomic-embed-text:v1.5",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model = "nomic-embed-text:v1.5"
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+		},
+		{
+			name: "automatic default can be selected explicitly",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Servers = nil
+				c.Embeddings.DefaultServer = "automatic"
+			},
+		},
+		{
+			name: "automatic discovery rejects an unknown default",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Servers = nil
+				c.Embeddings.DefaultServer = "missing"
+			},
+			wantErr: `default_server "missing" is not a defined server (have: automatic)`,
 		},
 		{
 			name: "multiple servers without default_server",
@@ -231,12 +321,15 @@ func TestVectorConfigValidate(t *testing.T) {
 			wantErr: "backstop_interval",
 		},
 		{
-			name:    "enabled explicit zero backstop interval is invalid",
-			mutate:  func(c *VectorConfig) { c.Embed.BackstopInterval = "0s" },
-			wantErr: "use a negative value to disable",
+			name:   "enabled backstop interval off is valid",
+			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "off" },
 		},
 		{
-			name:   "enabled negative backstop interval disables and is valid",
+			name:   "enabled zero backstop interval is valid",
+			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "0s" },
+		},
+		{
+			name:   "enabled negative backstop interval is valid",
 			mutate: func(c *VectorConfig) { c.Embed.BackstopInterval = "-1s" },
 		},
 	}
@@ -308,13 +401,236 @@ func TestVectorConfigDefaults(t *testing.T) {
 
 func TestVectorConfigAPIKeyEnv(t *testing.T) {
 	server := VectorEmbeddingsServerConfig{}
-	assert.Empty(t, server.APIKey(), "no env var configured")
+	assert.Empty(t, requireAPIKey(t, server), "no env var configured")
 
 	server.APIKeyEnv = "AGENTSVIEW_TEST_VECTOR_API_KEY"
-	assert.Empty(t, server.APIKey(), "configured env var not set in environment")
+	assert.Empty(t, requireAPIKey(t, server), "configured env var not set in environment")
 
 	t.Setenv("AGENTSVIEW_TEST_VECTOR_API_KEY", "secret-123")
-	assert.Equal(t, "secret-123", server.APIKey())
+	assert.Equal(t, "secret-123", requireAPIKey(t, server))
+}
+
+func TestSaveVectorEmbeddingsServer(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteTOML(t, map[string]any{
+		"unrelated": map[string]any{"keep": true},
+		"vector": map[string]any{
+			"enabled": false, "include_automated": true, "roles": []string{"user"},
+			"db_path": "custom-vectors.db",
+			"embed":   map[string]any{"recall": true},
+			"embeddings": map[string]any{
+				"model": "nomic-embed-text", "dimension": 768, "max_input_chars": 4000,
+				"query_prefix": "old query: ", "document_prefix": "old document: ",
+				"default_server": "old",
+				"servers": map[string]any{
+					"old":   map[string]any{"endpoint": "http://127.0.0.1:11434/v1", "timeout": "5m"},
+					"extra": map[string]any{"endpoint": "http://127.0.0.1:8000/v1"},
+				},
+			},
+		},
+	})
+	keyDir := testutil.PrivateTempDir(t)
+	require.NoError(t, os.Chmod(keyDir, 0o700))
+	keyPath := filepath.Join(keyDir, "embedding-api-key")
+	writePrivateFile(t, keyPath, "private test key")
+	cfg := f.LoadFile(t)
+	require.NoError(t, cfg.SaveVectorEmbeddingsServer(
+		"https://embed.example/v1", "embeddinggemma", 768, keyPath,
+		"", false,
+	))
+
+	got := f.LoadFile(t)
+	assert.True(t, got.Vector.Enabled)
+	assert.Equal(t, "embeddinggemma", got.Vector.Embeddings.Model)
+	assert.Equal(t, 768, got.Vector.Embeddings.Dimension)
+	assert.Equal(t, []string{"default"}, got.Vector.Embeddings.ServerNames())
+	assert.Empty(t, got.Vector.Embeddings.DefaultServer)
+	server := got.Vector.Embeddings.Servers["default"]
+	assert.Equal(t, "https://embed.example/v1", server.Endpoint)
+	assert.Equal(t, keyPath, server.APIKeyFile)
+	assert.Equal(t, "30s", server.Timeout)
+	assert.Equal(t, 8192, got.Vector.Embeddings.MaxInputChars)
+	assert.Empty(t, got.Vector.Embeddings.QueryPrefix)
+	assert.Empty(t, got.Vector.Embeddings.DocumentPrefix)
+
+	t.Run("Nomic keeps its default input recipe", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteTOML(t, map[string]any{"vector": map[string]any{"enabled": true}})
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer(
+			"https://embed.example/v1", "nomic-embed-text", 768, "",
+			"", false,
+		))
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, 4000, got.MaxInputChars)
+		assert.Equal(t, 2048, got.ModelContextTokens)
+		assert.Equal(t, "search_query: ", got.QueryPrefix)
+		assert.Equal(t, "search_document: ", got.DocumentPrefix)
+	})
+
+	t.Run("implicit Nomic keeps requested dimensions", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\ndimension = 512\nrequest_dimensions = true\n")
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 512, "", "", false))
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.True(t, got.RequestDimensions)
+		assert.Equal(t, 4000, got.MaxInputChars)
+		assert.Equal(t, 2048, got.ModelContextTokens)
+		assert.Equal(t, "search_query: ", got.QueryPrefix)
+		assert.Equal(t, "search_document: ", got.DocumentPrefix)
+	})
+
+	t.Run("explicit Nomic keeps effective recipe", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n")
+		cfg := f.LoadFile(t)
+		before := cfg.Vector.Embeddings
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 768, "", "", false))
+		after := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, before.MaxInputChars, after.MaxInputChars)
+		assert.Equal(t, before.ModelContextTokens, after.ModelContextTokens)
+		assert.Equal(t, before.QueryPrefix, after.QueryPrefix)
+		assert.Equal(t, before.DocumentPrefix, after.DocumentPrefix)
+	})
+
+	t.Run("same model keeps recipe", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\nmax_input_chars = 1234\ninput_suffix = 'suffix'\n")
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, 1234, got.MaxInputChars)
+		assert.Equal(t, "suffix", got.InputSuffix)
+	})
+
+	t.Run("same model keeps default server tuning", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, `[vector]
+enabled = true
+[vector.embeddings]
+model = 'custom'
+dimension = 768
+model_context_tokens = 512
+default_server = 'selected'
+[vector.embeddings.servers.selected]
+endpoint = 'http://127.0.0.1:1/v1'
+api_key_env = 'OLD_EMBEDDING_KEY'
+timeout = '5m'
+batch_size = 4
+max_batch_tokens = 1024
+concurrency = 2
+max_retries = 7
+[vector.embeddings.servers.other]
+endpoint = 'http://127.0.0.1:2/v1'
+timeout = '1s'
+`)
+		cfg := f.LoadFile(t)
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "custom", 768, "", "", false)
+		require.NoError(t, err)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
+		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
+			server := got.Servers["default"]
+			assert.Equal(t, "5m", server.Timeout)
+			assert.Equal(t, 4, server.BatchSize)
+			assert.Equal(t, 1024, server.MaxBatchTokens)
+			assert.Equal(t, 2, server.Concurrency)
+			assert.Equal(t, 7, server.MaxRetries)
+			assert.Empty(t, server.APIKeyEnv)
+		}
+	})
+
+	t.Run("same model keeps sole server timeout", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\ntimeout = '5m'\n")
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
+		assert.Equal(t, "5m", f.LoadFile(t).Vector.Embeddings.Servers["default"].Timeout)
+	})
+
+	t.Run("new Nomic model gets defaults", func(t *testing.T) {
+		for _, model := range []string{"nomic-embed-text", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5"} {
+			t.Run(model, func(t *testing.T) {
+				f := newConfigFixture(t)
+				f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\ninput_suffix = 'suffix'\n")
+				cfg := f.LoadFile(t)
+				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "", false))
+				got := f.LoadFile(t).Vector.Embeddings
+				assert.Empty(t, got.InputSuffix)
+				assert.Equal(t, 4000, got.MaxInputChars)
+				assert.Equal(t, 2048, got.ModelContextTokens)
+				assert.Equal(t, "search_query: ", got.QueryPrefix)
+				assert.Equal(t, "search_document: ", got.DocumentPrefix)
+			})
+		}
+	})
+
+	t.Run("Gemini defaults and reset", func(t *testing.T) {
+		for _, model := range []string{"gemini-embedding-2", "gemini-embedding-2-preview"} {
+			for _, sameModelWithReset := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/same_model_with_reset=%t", model, sameModelWithReset), func(t *testing.T) {
+					old := "custom"
+					if sameModelWithReset {
+						old = model
+					}
+					f := newConfigFixture(t)
+					f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 768\nquery_prefix = 'stale'\ndocument_prefix = 'stale'\ninput_suffix = 'stale'\nrequest_dimensions = true\nmodel_context_tokens = 512\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\nmax_batch_tokens = 1024\n", old))
+					cfg := f.LoadFile(t)
+					require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "kit", sameModelWithReset))
+					got := f.LoadFile(t).Vector.Embeddings
+					assert.Equal(t, "task: search result | query: ", got.QueryPrefix)
+					assert.Equal(t, "title: none | text: ", got.DocumentPrefix)
+					assert.Empty(t, got.InputSuffix)
+					assert.Equal(t, "kit", got.Servers["default"].API)
+					assert.Equal(t, embedconfig.APIKit, got.Servers["default"].EmbedDeployment().API)
+					if sameModelWithReset {
+						assert.True(t, got.RequestDimensions)
+						assert.Equal(t, 512, got.ModelContextTokens)
+						assert.Equal(t, 1024, got.Servers["default"].MaxBatchTokens)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("unsupported API", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n")
+		cfg := f.LoadFile(t)
+		err := cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "bogus", false)
+		require.ErrorContains(t, err, "api must be openai or kit")
+	})
+
+	for _, tc := range []struct {
+		name, endpoint string
+		deployment     bool
+	}{
+		{name: "invalid endpoint", endpoint: "file:///bad"},
+		{name: "deployment conflict", endpoint: "https://embed.example/v1", deployment: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConfigFixture(t)
+			f.WriteConfigText(t, "[vector]\nenabled = false\n")
+			before, err := os.ReadFile(f.Path(configFileName))
+			require.NoError(t, err)
+			cfg := f.LoadFile(t)
+			if tc.deployment {
+				t.Setenv("AGENTSVIEW_MODE", "serve")
+				t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "https://embed.example/v1")
+			}
+			err = cfg.SaveVectorEmbeddingsServer(
+				tc.endpoint, "embeddinggemma", 768, "",
+				"", false,
+			)
+			require.Error(t, err)
+			if tc.deployment {
+				require.ErrorContains(t, err, "cannot be combined with a [vector] section")
+			}
+			after, readErr := os.ReadFile(f.Path(configFileName))
+			require.NoError(t, readErr)
+			assert.Equal(t, before, after)
+		})
+	}
 }
 
 // minimalServers returns the smallest valid servers table for TOML load
@@ -332,6 +648,28 @@ func minimalServers() map[string]any {
 // isolation) is covered, including per-server defaults and the ability to
 // explicitly override a zero-value field like max_retries.
 func TestVectorConfigTOMLLoad(t *testing.T) {
+	t.Run("enabled only selects the Nomic recipe", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true}})
+		c := cfg.Vector.Embeddings
+		assert.Equal(t, "nomic-embed-text", c.Model)
+		assert.Equal(t, 768, c.Dimension)
+		assert.Equal(t, 4000, c.MaxInputChars)
+		assert.Equal(t, 2048, c.ModelContextTokens)
+		assert.Equal(t, "search_query: ", c.QueryPrefix)
+		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+	})
+	t.Run("default recipe preserves explicit overrides", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": true, "embeddings": map[string]any{
+				"max_input_chars": 3000, "model_context_tokens": 0,
+				"query_prefix": "", "document_prefix": "custom: ",
+			},
+		}})
+		assert.Equal(t, 3000, cfg.Vector.Embeddings.MaxInputChars)
+		assert.Zero(t, cfg.Vector.Embeddings.ModelContextTokens)
+		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
+		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
+	})
 	t.Run("unset server fields keep defaults, explicit zero overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{
 			"vector": map[string]any{
@@ -510,20 +848,138 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.True(t, cfg.Vector.Embed.Recall)
 	})
 
-	t.Run("enabled without servers fails to load", func(t *testing.T) {
-		err := loadMinimalErrWithConfig(t, map[string]any{
-			"vector": map[string]any{
-				"enabled": true,
-				"embeddings": map[string]any{
-					"model":     "nomic-embed-text",
-					"dimension": 768,
-				},
+	t.Run("built-in servers default to CPU-sized transport", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			embeddings      map[string]any
+			server          string
+			wantBatchSize   int
+			wantConcurrency int
+			wantTimeout     string
+		}{
+			{
+				name:       "automatic discovery",
+				embeddings: map[string]any{"model": "nomic-embed-text", "dimension": 768},
+				server:     "automatic", wantBatchSize: 8, wantConcurrency: 1, wantTimeout: embedlocal.RequestTimeout.String(),
 			},
-		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "at least one server")
+			{
+				name: "local server",
+				embeddings: map[string]any{
+					"model": "nomic-embed-text", "dimension": 768,
+					"servers": map[string]any{"shared": map[string]any{"local": true}},
+				},
+				server: "shared", wantBatchSize: 8, wantConcurrency: 1, wantTimeout: embedlocal.RequestTimeout.String(),
+			},
+			{
+				name: "local server keeps explicit transport",
+				embeddings: map[string]any{
+					"model": "nomic-embed-text", "dimension": 768,
+					"servers": map[string]any{"shared": map[string]any{
+						"local": true, "batch_size": 2, "concurrency": 3, "timeout": "90s",
+					}},
+				},
+				server: "shared", wantBatchSize: 2, wantConcurrency: 3, wantTimeout: "90s",
+			},
+			{
+				name: "endpoint server",
+				embeddings: map[string]any{
+					"model": "nomic-embed-text", "dimension": 768,
+					"servers": map[string]any{"remote": map[string]any{"endpoint": "http://localhost:11434/v1"}},
+				},
+				server: "remote", wantBatchSize: 32, wantConcurrency: 4, wantTimeout: "30s",
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+					"enabled": true, "embeddings": tt.embeddings,
+				}})
+				name, server, err := cfg.Vector.Embeddings.Server("")
+				require.NoError(t, err)
+				assert.Equal(t, tt.server, name)
+				assert.Equal(t, tt.wantBatchSize, server.BatchSize)
+				assert.Equal(t, tt.wantConcurrency, server.Concurrency)
+				assert.Equal(t, tt.wantTimeout, server.Timeout)
+				assert.Equal(t, 3, server.MaxRetries)
+			})
+		}
 	})
 
+	t.Run("loopback Ollama endpoint fills CPU-sized", func(t *testing.T) {
+		tests := []struct {
+			name            string
+			server          map[string]any
+			wantBatchSize   int
+			wantConcurrency int
+		}{
+			{"localhost", map[string]any{"endpoint": "http://localhost:11434/v1"}, 8, 1},
+			{"uppercase localhost", map[string]any{"endpoint": "http://LOCALHOST:11434/v1"}, 8, 1},
+			{"localhost trailing dot", map[string]any{"endpoint": "http://localhost.:11434/v1"}, 8, 1},
+			{"ipv4 loopback", map[string]any{"endpoint": "http://127.0.0.1:11434/v1"}, 8, 1},
+			{"ollama cpu fallback", map[string]any{"endpoint": "http://localhost:11434/v1", "ollama_cpu_fallback": true}, 32, 4},
+			{"ipv6 loopback", map[string]any{"endpoint": "http://[::1]:11434/v1"}, 8, 1},
+			{"batch_size only", map[string]any{"endpoint": "http://localhost:11434/v1", "batch_size": 16}, 16, 4},
+			{"concurrency only", map[string]any{"endpoint": "http://localhost:11434/v1", "concurrency": 2}, 32, 2},
+			{"other loopback port", map[string]any{"endpoint": "http://localhost:8080/v1"}, 32, 4},
+			{"remote host", map[string]any{"endpoint": "https://ollama.example:11434/v1"}, 32, 4},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+					"enabled": true,
+					"embeddings": map[string]any{
+						"model": "nomic-embed-text", "dimension": 768,
+						"servers": map[string]any{"s": tt.server},
+					},
+				}})
+				_, server, err := cfg.Vector.Embeddings.Server("s")
+				require.NoError(t, err)
+				batchSize, concurrency := server.FillShape()
+				assert.Equal(t, tt.wantBatchSize, batchSize)
+				assert.Equal(t, tt.wantConcurrency, concurrency)
+				if tt.server["batch_size"] == nil && tt.server["concurrency"] == nil {
+					assert.Equal(t, 32, server.BatchSize)
+					assert.Equal(t, 4, server.Concurrency)
+				}
+			})
+		}
+	})
+
+	t.Run("automatic untagged Nomic preserves its recipe", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": true, "embeddings": map[string]any{"model": "nomic-embed-text", "dimension": 768},
+		}})
+		c := cfg.Vector.Embeddings
+		assert.Equal(t, "nomic-embed-text", c.Model)
+		assert.Nil(t, c.Servers)
+		assert.Equal(t, []string{"automatic"}, c.ServerNames())
+		name, server, err := c.Server("")
+		require.NoError(t, err)
+		assert.Equal(t, "automatic", name)
+		assert.Empty(t, server.Endpoint)
+		assert.False(t, server.Local)
+		assert.Equal(t, 8192, c.MaxInputChars)
+		assert.Zero(t, c.ModelContextTokens)
+		assert.Empty(t, c.QueryPrefix)
+		assert.Empty(t, c.DocumentPrefix)
+	})
+	for _, model := range []string{"other-model", "nomic-embed-text:latest"} {
+		t.Run(model+" requires a named server", func(t *testing.T) {
+			err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{
+				"enabled": true, "embeddings": map[string]any{"model": model, "dimension": 768},
+			}})
+			require.ErrorContains(t, err, "at least one server is required")
+		})
+	}
+	t.Run("explicit empty server table stays empty", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"embeddings": map[string]any{"model": "nomic-embed-text", "dimension": 768, "servers": map[string]any{}},
+		}})
+		require.NotNil(t, cfg.Vector.Embeddings.Servers)
+		assert.Empty(t, cfg.Vector.Embeddings.ServerNames())
+		_, _, err := cfg.Vector.Embeddings.Server("")
+		require.ErrorContains(t, err, "no server named")
+	})
 	t.Run("multiple servers without default_server fails to load", func(t *testing.T) {
 		servers := minimalServers()
 		servers["remote"] = map[string]any{"endpoint": "http://build-box:30000/v1"}
@@ -589,17 +1045,16 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				wantErr: "ollama_cpu_fallback requires an endpoint ending in /v1",
 			},
 			{
-				name: "Ollama CPU fallback with relative endpoint",
+				name: "relative endpoint",
 				server: map[string]any{
-					"endpoint":            "/v1",
-					"ollama_cpu_fallback": true,
+					"endpoint": "/v1",
 				},
-				wantErr: "ollama_cpu_fallback requires an absolute HTTP(S) endpoint",
+				wantErr: "[vector.embeddings.servers.local] embed endpoint must use http or https",
 			},
 			{
-				name:    "explicit zero backstop_interval",
-				embed:   map[string]any{"backstop_interval": "0s"},
-				wantErr: "use a negative value to disable",
+				name:    "backstop_interval that is not a duration",
+				embed:   map[string]any{"backstop_interval": "daily"},
+				wantErr: `[vector.embed] invalid backstop_interval "daily"`,
 			},
 		}
 		for _, tt := range tests {
@@ -779,4 +1234,91 @@ func TestVectorConfigTOMLLoadUnknownKeys(t *testing.T) {
 		assert.Contains(t, err.Error(), "max_batch_tokens")
 		assert.Contains(t, err.Error(), "[vector.embeddings.servers.<name>]")
 	})
+}
+
+// requireAPIKey returns a server's API key, failing the test when it cannot
+// be read.
+func requireAPIKey(t *testing.T, server interface{ APIKey() (string, error) }) string {
+	t.Helper()
+	key, err := server.APIKey()
+	require.NoError(t, err)
+	return key
+}
+
+func TestVectorConfigAgents(t *testing.T) {
+	for _, agents := range [][]string{{}, {"claude", "codex"}} {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"agents": agents}})
+		assert.Equal(t, agents, cfg.Vector.Agents)
+	}
+	disabled := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"agents": []string{"nope"}}})
+	assert.Equal(t, []string{"nope"}, disabled.Vector.Agents)
+	err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true, "agents": []string{"nope"}}})
+	require.ErrorContains(t, err, `unknown agent "nope"`)
+	t.Run("stored agents", func(t *testing.T) {
+		for _, def := range parser.Registry {
+			for _, agent := range parser.ProviderStoredAgents(def.Type) {
+				t.Run(string(agent), func(t *testing.T) {
+					cfg := validVectorConfig()
+					cfg.Agents = []string{string(agent)}
+					require.NoError(t, cfg.Validate())
+				})
+			}
+		}
+	})
+}
+
+func TestVectorConfigRoles(t *testing.T) {
+	for _, roles := range [][]string{{}, {"user"}, {"assistant", "user"}} {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"roles": roles}})
+		assert.Equal(t, roles, cfg.Vector.Roles)
+	}
+	err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true, "roles": []string{"system"}}})
+	require.ErrorContains(t, err, `unknown role "system"`)
+}
+
+func TestParseBackstopInterval(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    time.Duration
+		wantErr bool
+	}{
+		{in: "24h", want: 24 * time.Hour},
+		{in: "off", want: 0},
+		{in: "Off", want: 0},
+		{in: " off ", want: 0},
+		{in: "0s", want: 0},
+		{in: "-1h", want: 0},
+		{in: "daily", wantErr: true},
+		{in: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := ParseBackstopInterval(tt.in)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
+	cfg := loadMinimalWithConfig(t, map[string]any{
+		"vector": map[string]any{
+			"enabled": true,
+			"embeddings": map[string]any{
+				"model":     "nomic-embed-text",
+				"dimension": 768,
+				"servers": map[string]any{
+					"local": map[string]any{"endpoint": "http://localhost:11434/v1"},
+				},
+			},
+			"embed": map[string]any{"run_after_sync": false, "backstop_interval": "off"},
+		},
+	})
+	backstop, err := ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval)
+	require.NoError(t, err)
+	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
 }

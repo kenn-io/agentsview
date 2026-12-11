@@ -21,6 +21,70 @@ import (
 
 type syncStateStore = storage.SyncStateStore
 
+// handoffSyncState writes push state to the local archive and rides out a
+// worker handoff. The daemon closes its archive writer while a sync worker
+// runs, and a daemon push runs outside the sync lock, so a handoff can start
+// during a push. A write that hits a closed writer waits for it to reopen and
+// tries again.
+type handoffSyncState struct{ local *db.DB }
+
+func (h handoffSyncState) GetSyncState(ctx context.Context, key string) (string, error) {
+	return h.local.GetSyncState(ctx, key)
+}
+
+func (h handoffSyncState) SetSyncState(ctx context.Context, key, value string) error {
+	_, err := db.RetryAcrossHandoff(ctx, h.local, func() (struct{}, error) {
+		return struct{}{}, h.local.SetSyncState(ctx, key, value)
+	})
+	return err
+}
+
+func (h handoffSyncState) GetOrCreateSyncState(
+	ctx context.Context, key, defaultValue string,
+) (string, error) {
+	return db.RetryAcrossHandoff(ctx, h.local, func() (string, error) {
+		return h.local.GetOrCreateSyncState(ctx, key, defaultValue)
+	})
+}
+
+// databaseSyncStateWriter writes several sync-state values in one archive
+// transaction, and only while the archive's database ID is still databaseID.
+type databaseSyncStateWriter interface {
+	SetSyncStatesForDatabase(ctx context.Context, databaseID string, values map[string]string) error
+}
+
+func (h handoffSyncState) SetSyncStatesForDatabase(
+	ctx context.Context, databaseID string, values map[string]string,
+) error {
+	_, err := db.RetryAcrossHandoff(ctx, h.local, func() (struct{}, error) {
+		return struct{}{}, h.local.SetSyncStatesForDatabase(ctx, databaseID, values)
+	})
+	return err
+}
+
+// syncStateBatch collects sync-state writes so a caller can commit them
+// together. It is write-only.
+type syncStateBatch struct{ values map[string]string }
+
+func newSyncStateBatch() *syncStateBatch {
+	return &syncStateBatch{values: make(map[string]string)}
+}
+
+var errSyncStateBatchWriteOnly = errors.New("sync state batch is write-only")
+
+func (b *syncStateBatch) GetSyncState(context.Context, string) (string, error) {
+	return "", errSyncStateBatchWriteOnly
+}
+
+func (b *syncStateBatch) SetSyncState(_ context.Context, key, value string) error {
+	b.values[key] = value
+	return nil
+}
+
+func (b *syncStateBatch) GetOrCreateSyncState(context.Context, string, string) (string, error) {
+	return "", errSyncStateBatchWriteOnly
+}
+
 type scopedSyncStateStore struct {
 	base          syncStateStore
 	scope         string
@@ -117,6 +181,23 @@ func (s *scopedSyncStateStore) SetSyncState(ctx context.Context,
 	return s.base.SetSyncState(ctx, s.scopedKey(key), value)
 }
 
+func (s *scopedSyncStateStore) SetSyncStatesForDatabase(
+	ctx context.Context, databaseID string, values map[string]string,
+) error {
+	if err := s.ensureMigration(ctx); err != nil {
+		return err
+	}
+	writer, ok := s.base.(databaseSyncStateWriter)
+	if !ok {
+		return fmt.Errorf("sync state store %T cannot write in one transaction", s.base)
+	}
+	scoped := make(map[string]string, len(values))
+	for key, value := range values {
+		scoped[s.scopedKey(key)] = value
+	}
+	return writer.SetSyncStatesForDatabase(ctx, databaseID, scoped)
+}
+
 func (s *scopedSyncStateStore) GetOrCreateSyncState(ctx context.Context,
 	key, defaultValue string,
 ) (string, error) {
@@ -135,6 +216,14 @@ func (s *scopedSyncStateStore) GetOrCreateSyncState(ctx context.Context,
 func isUndefinedTable(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	return ok && pgErr.Code == "42P01"
+}
+
+// isTransactionConflict reports a deadlock (40P01) or serialization failure
+// (40001). The database rolled the failed statement back, so running it again
+// later is safe.
+func isTransactionConflict(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && (pgErr.Code == "40P01" || pgErr.Code == "40001")
 }
 
 // isUndefinedColumn returns true when a query references a column
@@ -200,23 +289,38 @@ type Sync struct {
 	// fullRunCheckpointInterval, when positive, replaces
 	// fullPushRunCheckpointInterval.
 	fullRunCheckpointInterval time.Duration
+	// fullRunSaveTimeout, when positive, replaces
+	// defaultFullRunSaveTimeout.
+	fullRunSaveTimeout time.Duration
 	// pushBatchSize, when positive, replaces the session batch size.
 	pushBatchSize int
 	// afterPushBatch is a test hook called after each session batch.
 	afterPushBatch func()
+	// afterMessagePage is a test hook called after each copied message page.
+	afterMessagePage func()
+	// sequentialNewSessions, a test hook, writes new sessions one statement
+	// at a time, as sessions PostgreSQL already has are written.
+	sequentialNewSessions bool
+	// beforeNewSessionBatch is a test hook called after a chunk's new
+	// sessions are chosen and before their batched writes are sent.
+	beforeNewSessionBatch func()
+	// afterMessageSnapshot is a test hook called once a session push has
+	// opened its local message snapshot.
+	afterMessageSnapshot func()
 
 	closeOnce sync.Once
 	closeErr  error
 
-	schemaMu   sync.Mutex
-	schemaDone bool
+	schemaMu               sync.Mutex
+	schemaDone             bool
+	deferredContentIndexes bool
 }
 
 func (s *Sync) effectiveSyncState() syncStateStore {
 	if s.syncState != nil {
 		return s.syncState
 	}
-	return s.local
+	return handoffSyncState{s.local}
 }
 
 func (s *Sync) aliasBackfillSyncStateOrDefault() syncStateStore {
@@ -232,7 +336,7 @@ func (s *Sync) aliasBackfillSyncStateOrDefault() syncStateStore {
 // When allowInsecure is true, non-loopback connections without TLS
 // produce a warning instead of failing.
 func New(
-	pgURL, schema string, local *db.DB,
+	ctx context.Context, pgURL, schema string, local *db.DB,
 	machine string, allowInsecure bool,
 	opts storage.PusherOptions,
 ) (*Sync, error) {
@@ -259,11 +363,11 @@ func New(
 		return nil, err
 	}
 
-	pg, err := Open(pgURL, schema, allowInsecure)
+	pg, err := Open(ctx, pgURL, schema, allowInsecure)
 	if err != nil {
 		return nil, err
 	}
-	if err = RejectHostedPush(context.Background(), pg); err != nil {
+	if err = RejectHostedPush(ctx, pg); err != nil {
 		pg.Close()
 		return nil, err
 	}
@@ -287,12 +391,12 @@ func New(
 		pg:    pg,
 		local: local,
 		syncState: newScopedSyncStateStore(
-			local,
+			handoffSyncState{local},
 			syncStateScope,
 			migrateLegacySyncState,
 		),
 		aliasBackfillState: newScopedSyncStateStore(
-			local,
+			handoffSyncState{local},
 			aliasBackfillStateScope,
 			false,
 		),
@@ -398,21 +502,55 @@ func (s *Sync) EnsureSchema(ctx context.Context) error {
 }
 
 func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
+	if !s.schemaDone && s.schemaUnchangedSinceEnsuredLocked(ctx) {
+		// Another machine may have pushed rows in a newer format without
+		// changing the schema, so the version check still runs first.
+		if err := CheckDataVersionCompat(ctx, s.pg); err != nil {
+			return err
+		}
+		// Pushes since this process prepared the schema can leave rows the
+		// repairs fix, such as sessions awaiting the automation audit, so a
+		// new Sync still runs them. Only the schema probes and DDL are
+		// skipped.
+		if err := runSchemaDataRepairsPG(ctx, s.pg); err != nil {
+			return err
+		}
+		s.schemaDone = true
+		return nil
+	}
 	if s.schemaDone {
+		// An older binary can push messages without usage counters between
+		// this Sync's pushes, so the fill runs on every check, not only at
+		// schema setup. A schema dropped since setup has nothing to fill;
+		// push's marker check notices the reset and sets the schema up again.
+		if _, err := fillMessageUsageCountersPG(ctx, s.pg); err != nil && !isUndefinedTable(err) {
+			return err
+		}
 		return nil
 	}
 	if err := CheckDataVersionCompat(ctx, s.pg); err != nil {
 		return err
 	}
 	if pushSchemaCurrent(ctx, s.pg) {
-		// Schema DDL is current, so skip the index and column
-		// maintenance that can lock against concurrent pg serve
-		// reads (issue #887). Still run the row-level data repairs
-		// so is_automated and token-coverage flags stay correct on
-		// existing rows.
+		// Optional setup that fails, such as for a missing privilege, leaves
+		// the schema unrecorded so a later Sync tries it again.
+		optional := true
+		if err := createMissingPreparationIndexesPG(ctx, s.pg); err != nil {
+			if !isInsufficientPrivilege(err) {
+				return err
+			}
+			optional = false
+			log.Printf("pg schema: preparation indexes unavailable, insufficient privilege: %v", err)
+		}
+		// Skip general index and column maintenance, and run correctness
+		// repairs so is_automated and token-coverage flags stay current.
+		// The one-time automation tracking installation still takes an
+		// exclusive sessions lock, blocking reads and writes until commit.
 		if err := runSchemaDataRepairsPG(ctx, s.pg); err != nil {
 			return err
 		}
+		optional = ensureUsageChangeJournalPG(ctx, s.pg) && optional
+		optional = ensureFrustrationCountsPG(ctx, s.pg) && optional
 		// pushSchemaCurrent predates the vector tables, so a schema
 		// created before this feature is "current" yet lacks them; a
 		// plain post-upgrade pg push would never create them. Run the
@@ -420,6 +558,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 		// (schema.go), once per Sync via the schemaDone memo. Failure
 		// leaves semantic search unavailable but must not fail the push.
 		if _, err := ensureVectorBaseSchemaPG(ctx, s.pg); err != nil {
+			optional = false
 			log.Printf("pg schema: vector schema setup failed: %v", err)
 		}
 		// A restricted push role may lack CREATE on a schema that a
@@ -430,15 +569,23 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 			if !isInsufficientPrivilege(err) {
 				return err
 			}
+			optional = false
 			log.Printf("pg schema: raw custody schema skipped, insufficient privilege: %v", err)
 		}
 		s.schemaDone = true
+		if optional {
+			s.recordEnsuredSchemaLocked(ctx)
+		}
 		return nil
 	}
-	if err := EnsureSchema(ctx, s.pg, s.schema); err != nil {
+	optional, err := ensureSchemaPG(ctx, s.pg, s.schema, &s.deferredContentIndexes)
+	if err != nil {
 		return err
 	}
 	s.schemaDone = true
+	if optional {
+		s.recordEnsuredSchemaLocked(ctx)
+	}
 	return nil
 }
 
@@ -482,7 +629,7 @@ func ReadStatus(
 			machine,
 		)
 	}
-	pg, err := Open(pgURL, schema, allowInsecure)
+	pg, err := Open(ctx, pgURL, schema, allowInsecure)
 	if err != nil {
 		return SyncStatus{}, err
 	}

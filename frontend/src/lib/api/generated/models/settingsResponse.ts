@@ -3,13 +3,16 @@
  */
 import type { SessionProviderResponse } from "./sessionProviderResponse.ts";
 import type { SettingsResponseAgentDirs } from "./settingsResponseAgentDirs.ts";
+import type { SettingsResponseArchiveContent } from "./settingsResponseArchiveContent.ts";
 import type { SettingsResponseToolResultImages } from "./settingsResponseToolResultImages.ts";
 import type { SettingsResponseZoomLevel } from "./settingsResponseZoomLevel.ts";
 import type { TerminalResponse } from "./terminalResponse.ts";
 
 export interface SettingsResponse {
   agent_dirs: SettingsResponseAgentDirs;
+  archive_content: SettingsResponseArchiveContent;
   auth_token?: string;
+  background_sync_interval: string;
   chart_palette: string;
   disabled_agents: string[];
   github_configured: boolean;
@@ -19,7 +22,13 @@ export interface SettingsResponse {
   port: number;
   read_only: boolean;
   require_auth: boolean;
+  restart_required: boolean;
+  restart_supported: boolean;
+  result_content_blocked_categories: string[];
   session_providers: SessionProviderResponse[];
+  sync_idle_after: string;
+  sync_include_cwd_prefixes: string[];
+  sync_interval: string;
   terminal: TerminalResponse;
   /** Inline tool-result image retention applied to ingestion after a daemon restart */
   tool_result_images: SettingsResponseToolResultImages;

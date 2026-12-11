@@ -1,29 +1,37 @@
 import { describe, it, expect } from "vite-plus/test";
-import { isSystemMessage, normalizeMessagePreview, previewMessage } from "./messages.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
+import {
+  isPromptMessage,
+  isSkillInvocationMessage,
+  systemBoundarySubtype,
+  isSystemMessage,
+  normalizeMessagePreview,
+  previewMessage,
+} from "./messages.js";
+import { msg } from "./test-messages.js";
 
-function msg(overrides: Partial<Message>): Message {
-  return {
-    has_context_tokens: false,
-    has_output_tokens: false,
-    id: 1,
-    session_id: "s1",
-    ordinal: 0,
-    role: "user",
-    content: "hello",
-    timestamp: "2025-01-01T00:00:00Z",
-    has_thinking: false,
-    thinking_text: "",
-    has_tool_use: false,
-    content_length: 5,
-    model: "",
-    token_usage: null,
-    context_tokens: 0,
-    output_tokens: 0,
-    is_system: false,
-    ...overrides,
-  };
-}
+describe("delegation messages", () => {
+  const envelope =
+    "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=hello";
+
+  it("classifies delegation rows from both Antigravity sources", () => {
+    const dbRow = msg({ role: "user", is_system: true, content: envelope });
+    const brainRow = msg({
+      role: "system",
+      is_system: true,
+      source_type: "SYSTEM_MESSAGE",
+      source_subtype: "DONE",
+      content: envelope,
+    });
+    for (const row of [dbRow, brainRow]) {
+      expect(isSystemMessage(row)).toBe(false);
+      expect(systemBoundarySubtype(row)).toBe("peer_message");
+    }
+    const incomplete = { ...brainRow, content: "[Message] sender=agent" };
+    expect(isSystemMessage(incomplete)).toBe(true);
+    expect(systemBoundarySubtype(incomplete)).toBe("DONE");
+  });
+});
 
 describe("isSystemMessage", () => {
   it("returns true when is_system flag is set", () => {
@@ -291,19 +299,64 @@ describe("previewMessage", () => {
       isShell: true,
     });
   });
+});
 
-  it("normalizeMessagePreview returns previewMessage(text).text", () => {
-    const cases = [
-      "<bash-input>ls</bash-input>",
-      "<bash-stdout>ok</bash-stdout>",
-      "plain text",
-      "",
-      '<system-reminder data-role="user-context">c</system-reminder>next',
-      '<system-reminder data-role="user-context">c',
-      "<system-reminderish>x</system-reminderish>",
-    ];
-    for (const c of cases) {
-      expect(normalizeMessagePreview(c)).toBe(previewMessage(c).text);
-    }
+describe("skill invocation rows", () => {
+  const skillRow = msg({
+    role: "user",
+    content: "[Skill: review]\nReferences are relative to /skills/review.\n[/Skill]",
+    is_system: true,
+    source_type: "system",
+    source_subtype: "skill_invocation",
+  });
+
+  it("is visible, not a boundary card, and not a prompt", () => {
+    expect(isSkillInvocationMessage(skillRow)).toBe(true);
+    expect(isSystemMessage(skillRow)).toBe(false);
+    expect(systemBoundarySubtype(skillRow)).toBeUndefined();
+    expect(isPromptMessage(skillRow)).toBe(false);
+  });
+
+  it("does not match the subtype on a message that is not system-flagged", () => {
+    const typed = msg({ content: "typed", source_subtype: "skill_invocation" });
+    expect(isSkillInvocationMessage(typed)).toBe(false);
+  });
+
+  it("still hides an unknown system subtype", () => {
+    const unknown = msg({ is_system: true, source_subtype: "mystery_subtype" });
+    expect(isSystemMessage(unknown)).toBe(true);
+    expect(isSkillInvocationMessage(unknown)).toBe(false);
+  });
+});
+
+describe("isPromptMessage", () => {
+  it("keeps typed prompts, including empty ones and shell commands", () => {
+    expect(isPromptMessage(msg({ content: "fix the bug" }))).toBe(true);
+    expect(isPromptMessage(msg({ content: "" }))).toBe(true);
+    expect(isPromptMessage(msg({ content: "<bash-input>ls</bash-input>" }))).toBe(true);
+    expect(
+      isPromptMessage(msg({ content: "<bash-input>ls</bash-input><bash-stdout>a</bash-stdout>" })),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["an assistant reply", { role: "assistant" }],
+    ["a system-flagged row", { is_system: true }],
+    ["a continuation card", { is_system: true, source_subtype: "continuation" }],
+    ["a compaction boundary", { is_compact_boundary: true }],
+    ["stored tool output", { source_subtype: "tool_result" }],
+    ["injected command output", { content: "<local-command-stdout>ok</local-command-stdout>" }],
+    ["a reminder-only row", { content: "<system-reminder>ctx</system-reminder>" }],
+    ["shell output", { content: "<bash-stdout>hello</bash-stdout>" }],
+    [
+      "shell output that prints a closing tag",
+      { content: "<bash-stdout>a </bash-stdout> b</bash-stdout>" },
+    ],
+    [
+      "shell output after a reminder",
+      { content: "<system-reminder>ctx</system-reminder>\n<bash-stdout>ok</bash-stdout>" },
+    ],
+  ] satisfies [string, Partial<Message>][])("drops %s", (_name, extra) => {
+    expect(isPromptMessage(msg(extra))).toBe(false);
   });
 });

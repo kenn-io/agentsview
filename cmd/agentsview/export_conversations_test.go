@@ -4,14 +4,17 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -40,15 +43,16 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			assert.Equal(t, "alpha-new", document.Sessions[0].ID)
 			assert.Equal(t, "alpha-old", document.Sessions[1].ID)
 			if name == "incomplete initialization" {
-				// A cold archive only lacks its projection; the message
-				// command cannot build it, and says which command can.
+				// The message command prepares a cold archive before looking up the message.
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db")
-				require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
-				assert.Contains(t, err.Error(), "export conversations changes")
+				require.ErrorIs(t, err, sql.ErrNoRows)
 				assert.Empty(t, stdout)
-				after, err := os.ReadFile(path)
+				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
-				assert.Equal(t, before, after, "read-only export must not run archive migrations")
+				var initialized string
+				require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT value FROM archive_metadata WHERE key = 'conversation_export_initialized'`).Scan(&initialized))
+				assert.Equal(t, "1", initialized)
+				require.NoError(t, raw.Close())
 				return
 			}
 			for _, args := range [][]string{
@@ -61,9 +65,63 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				assert.Contains(t, err.Error(), "agentsview daemon restart")
 				assert.Empty(t, stdout)
 			}
+			// While another process starts the daemon, the advice is to wait.
+			holdExternalDaemonStartLock(t, filepath.Dir(path))
+			for _, args := range [][]string{
+				{"export", "conversations", "changes"},
+				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
+			} {
+				_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				require.Error(t, err)
+				assert.True(t, db.IsSchemaUpgradeRequired(err))
+				assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+				assert.NotContains(t, err.Error(), "daemon restart")
+			}
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, before, after, "read-only export must not run archive migrations")
+		})
+	}
+}
+
+func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
+	dataDir := testDataDir(t)
+	path := filepath.Join(dataDir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "DROP INDEX idx_messages_usage_timestamp")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	for _, starting := range []bool{false, true} {
+		if starting {
+			holdExternalDaemonStartLock(t, dataDir)
+		}
+		_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		require.Error(t, err)
+		assert.True(t, db.IsSchemaUpgradeRequired(err))
+		if starting {
+			assert.Equal(t, 1, strings.Count(err.Error(), "AgentsView is starting and upgrading this archive"))
+			assert.NotContains(t, err.Error(), "daemon restart")
+		} else {
+			assert.Equal(t, 1, strings.Count(err.Error(), "agentsview daemon restart"))
+		}
+	}
+}
+
+func TestConversationUpgradeHintPreservesOtherErrors(t *testing.T) {
+	cause := errors.New("conversation read failed")
+	assert.Same(t, cause, conversationUpgradeHint(newRootCommand(), cause))
+}
+
+func TestConversationInitializationAdviceMatchesTextMode(t *testing.T) {
+	for _, mode := range []string{"stored", "visible"} {
+		t.Run(mode, func(t *testing.T) {
+			command := newConversationMessageCommand()
+			require.NoError(t, command.Flags().Set("text-mode", mode))
+			err := writeConversationExportError(command, db.ErrConversationInitializationRequired)
+			require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+			assert.Contains(t, err.Error(), "changes --text-mode "+mode)
 		})
 	}
 }
@@ -84,6 +142,50 @@ func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {
 			assertFirstConversationExportBuildsProjection(t, filepath.Join(dataDir, "sessions.db"))
 		})
 	}
+	t.Run("pending visible backfill", func(t *testing.T) {
+		path := filepath.Join(testDataDir(t), "sessions.db")
+		database := dbtest.OpenTestDBAt(t, path)
+		insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "reply", Content: "Saved reply", DialogueText: new("Saved reply")}}))
+		page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+		require.NoError(t, err)
+		require.Len(t, page.Changes, 1)
+		require.NoError(t, database.Close())
+		raw, err := sql.Open("sqlite3", path)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+		_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+		require.NoError(t, err)
+		require.NoError(t, raw.Close())
+		daemon, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+		require.NoError(t, err)
+		require.True(t, daemon.DeferredMaintenancePending())
+		require.NoError(t, daemon.Close())
+		change := page.Changes[0]
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
+		require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
+		assert.Empty(t, stdout)
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
+		require.NoError(t, err)
+		var visible db.ConversationExportResult
+		require.NoError(t, json.Unmarshal([]byte(stdout), &visible))
+		var revision string
+		for _, item := range visible.Changes {
+			if item.MessageID == change.MessageID {
+				revision = item.Revision
+			}
+		}
+		require.NotEmpty(t, revision)
+		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", visible.DatabaseID, "--revision", revision, "--text-mode", "visible")
+		require.NoError(t, err)
+		var body db.ConversationMessage
+		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
+		require.NotNil(t, body.Text)
+		assert.Equal(t, "Saved reply", *body.Text)
+	})
 }
 
 func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {
@@ -296,4 +398,10 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
+	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, path)
+	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
+	require.NoError(t, err)
+	assert.Empty(t, wholeErr)
+	assert.Contains(t, whole, "αβγ")
 }

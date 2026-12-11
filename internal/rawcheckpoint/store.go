@@ -66,7 +66,8 @@ func (s *Store) withImmediateWrite(
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+			// Roll back even when ctx ended; the connection returns to the pool.
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
 		}
 	}()
 	if err := fn(conn); err != nil {
@@ -310,13 +311,15 @@ func (s *Store) AdvanceHead(
 			if expectedParentReceipt != "" || commit.Generation != 1 {
 				return ErrHeadConflict
 			}
+			now := checkpointTimestamp(s.now())
 			_, err = conn.ExecContext(ctx, `INSERT INTO raw_sources
 				(provider, configured_root_id, source_key,
-				 head_manifest_id, head_receipt, head_generation, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				 head_manifest_id, head_receipt, head_generation,
+				 head_acknowledged_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				string(provider), configuredRootID, sourceKey,
 				commit.ManifestID, commit.Receipt, commit.Generation,
-				checkpointTimestamp(s.now()))
+				now, now)
 			if err != nil {
 				return fmt.Errorf("rawcheckpoint: advance head: %w", err)
 			}
@@ -334,11 +337,13 @@ func (s *Store) AdvanceHead(
 			current.Receipt != expectedParentReceipt {
 			return ErrHeadConflict
 		}
+		now := checkpointTimestamp(s.now())
 		result, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
-			head_manifest_id = ?, head_receipt = ?, head_generation = ?, updated_at = ?
+			head_manifest_id = ?, head_receipt = ?, head_generation = ?,
+			head_acknowledged_at = ?, updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 			commit.ManifestID, commit.Receipt, commit.Generation,
-			checkpointTimestamp(s.now()),
+			now, now,
 			string(provider), configuredRootID, sourceKey)
 		if err != nil {
 			return fmt.Errorf("rawcheckpoint: advance head: %w", err)

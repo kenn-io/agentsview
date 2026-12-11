@@ -12,5 +12,7 @@ export interface RemotesyncTargetSet {
   extra_files?: string[];
   files?: RemotesyncTargetSetFiles;
   forbidden_roots?: string[];
+  installation_id?: string;
+  origin_metadata_supported?: boolean;
   provider_extra_files?: RemotesyncTargetSetProviderExtraFiles;
 }

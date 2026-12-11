@@ -10,6 +10,8 @@ import (
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 	"go.kenn.io/kit/vector/sqlitevec"
+
+	"go.kenn.io/agentsview/internal/lockctx"
 )
 
 // ErrBuildRunning is returned by StartBuild when a build is already in
@@ -78,6 +80,7 @@ func validateBuildRequest(req BuildRequest) error {
 // their check-then-act refusal invariants (Missing coverage, the
 // active-generation check) hold under concurrent calls.
 type Manager struct {
+	search        SearchReport
 	ix            *Index
 	encoders      EncoderSet
 	gen           kitvec.Generation
@@ -100,6 +103,7 @@ type Manager struct {
 	// Status() stays responsive during a build.
 	mu        sync.Mutex
 	running   bool
+	paused    bool
 	buildDone chan struct{}
 	status    BuildStatus
 	eta       buildETAEstimator
@@ -131,9 +135,26 @@ type BuildRequest struct {
 	Using string `json:"using,omitempty"`
 }
 
+// SetupStatus describes the daemon's optional browser setup capability.
+type SetupStatus struct {
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	// Server is the host and port of the shared embedding server in use, if any.
+	Server          string `json:"server,omitempty"`
+	Action          string `json:"action"`
+	MissingBytes    int64  `json:"missing_bytes"`
+	Installing      bool   `json:"installing"`
+	Busy            bool   `json:"busy"`
+	DownloadedBytes int64  `json:"downloaded_bytes"`
+	TotalBytes      int64  `json:"total_bytes"`
+	Error           string `json:"error,omitempty"`
+}
+
 // BuildStatus reports the manager's current build state, for polling
 // clients (CLI and HTTP API).
 type BuildStatus struct {
+	Setup *SetupStatus `json:"setup,omitempty"`
+
 	Running bool `json:"running"`
 	// BuildID identifies one build within this daemon process: it increments
 	// each time a build starts, so a polling client can tell two builds
@@ -178,7 +199,11 @@ type EncodeSettings struct {
 // ManagedEncoder pairs one embeddings server's encoder with the encode
 // settings tuned for that server.
 type ManagedEncoder struct {
-	Encode   kitvec.EncodeFunc
+	Encode kitvec.EncodeFunc
+	// Prepare, when set, checks that the encoder can run before a build
+	// reads its source, so missing setup fails the build without a corpus
+	// scan.
+	Prepare  func(context.Context) error
 	Settings EncodeSettings
 }
 
@@ -195,12 +220,24 @@ type EncoderSet struct {
 // build pass. Resolving it per pass lets a long-lived manager follow a source
 // corpus whose own active generation can change at runtime.
 type BuildTarget struct {
+	// Agents limits message scans to these agent IDs; an empty list includes all.
+	Agents []string
+	// Roles limits message scans to these roles; an empty list includes both.
+	Roles          []string
 	Source         UnitSource
 	Generation     kitvec.Generation
 	CorpusRevision string
 	// Space recognizes existing generations of the configured embedding
 	// space; see BuildOptions.Space.
 	Space embedmodel.Descriptor
+}
+
+// SearchReport describes the search that Generations reports on: Endpoint
+// returns its server, and RevisionFresh is the revision test search passes to
+// StaleActiveWithin.
+type SearchReport struct {
+	Endpoint      func(context.Context) (string, error)
+	RevisionFresh func(completed, want string) bool
 }
 
 // NewManager creates a Manager that builds gen's embedding space over ix,
@@ -215,7 +252,7 @@ func NewManager(
 		ix, encoders, gen,
 		func(context.Context) (BuildTarget, error) {
 			return BuildTarget{Source: src, Generation: gen}, nil
-		},
+		}, SearchReport{},
 	)
 }
 
@@ -227,6 +264,7 @@ func NewResolvingManager(
 	encoders EncoderSet,
 	displayGen kitvec.Generation,
 	resolveTarget func(context.Context) (BuildTarget, error),
+	search SearchReport,
 ) *Manager {
 	wrapped := EncoderSet{Default: encoders.Default, ByName: make(map[string]ManagedEncoder, len(encoders.ByName))}
 	for name, me := range encoders.ByName {
@@ -235,7 +273,7 @@ func NewResolvingManager(
 	}
 	detachedCtx, cancelDetached := context.WithCancel(context.Background())
 	return &Manager{
-		ix: ix, encoders: wrapped, gen: displayGen,
+		search: search, ix: ix, encoders: wrapped, gen: displayGen,
 		resolveTarget: resolveTarget, now: time.Now,
 		detachedCtx: detachedCtx, cancelDetached: cancelDetached,
 	}
@@ -332,6 +370,13 @@ func (m *Manager) Status() BuildStatus {
 	return status
 }
 
+// BuildState returns the current build's completion channel and pause state.
+func (m *Manager) BuildState() (done <-chan struct{}, paused bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buildDone, m.paused
+}
+
 // Wait blocks until no embedding build is running. It covers both asynchronous
 // StartBuild calls and synchronous TryBuild calls, allowing owners to keep
 // indexes open through detached API work during shutdown.
@@ -347,6 +392,41 @@ func (m *Manager) Wait() {
 	}
 }
 
+// Pause prevents new builds and waits for the current build to finish.
+// The caller must release the returned function when the pause is no longer needed.
+func (m *Manager) Pause(ctx context.Context, onWait func()) (func(), error) {
+	if err := lockctx.Lock(ctx, &m.opMu); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.paused {
+		m.mu.Unlock()
+		m.opMu.Unlock()
+		return nil, ErrBuildRunning
+	}
+	m.paused = true
+	done := m.buildDone
+	m.mu.Unlock()
+	m.opMu.Unlock()
+	release := sync.OnceFunc(func() {
+		m.mu.Lock()
+		m.paused = false
+		m.mu.Unlock()
+	})
+	if done != nil {
+		if onWait != nil {
+			onWait()
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			release()
+			return nil, ctx.Err()
+		}
+	}
+	return release, nil
+}
+
 // Shutdown cancels any detached StartBuild in flight and blocks until no
 // build is running. Owners call it instead of Wait when closing down: a
 // detached build's encoder may be waiting out provider rate limits
@@ -359,8 +439,35 @@ func (m *Manager) Shutdown() {
 }
 
 // Generations delegates to the underlying Index, listing every generation
-// with its coverage of the current mirror.
+// with its coverage of the current mirror. With a SearchReport endpoint, it
+// stamps the active row when search would accept it.
 func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
+	gens, err := m.ix.Generations(ctx)
+	if err != nil || m.search.Endpoint == nil {
+		return gens, err
+	}
+	for i := range gens {
+		if gens[i].State != "active" {
+			continue
+		}
+		target, targetErr := m.resolveTarget(ctx)
+		if targetErr != nil {
+			break
+		}
+		stale, staleErr := m.ix.generationStale(ctx, gens[i].key, target.Space, target.CorpusRevision, m.search.RevisionFresh)
+		if staleErr == nil && !stale {
+			endpoint, endpointErr := m.search.Endpoint(ctx)
+			if endpointErr == nil {
+				gens[i].SearchEndpoint = endpoint
+			}
+		}
+		break
+	}
+	return gens, err
+}
+
+// GenerationsWithoutEndpoint lists generations without probing the search endpoint.
+func (m *Manager) GenerationsWithoutEndpoint(ctx context.Context) ([]GenerationInfo, error) {
 	return m.ix.Generations(ctx)
 }
 
@@ -429,7 +536,7 @@ func (m *Manager) begin() error {
 	defer m.opMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.running {
+	if m.running || m.paused {
 		return ErrBuildRunning
 	}
 	m.running = true
@@ -459,6 +566,11 @@ func (m *Manager) runBuild(
 			err = fmt.Errorf("build panicked: %v", r)
 		}
 	}()
+	if me.Prepare != nil {
+		if err := me.Prepare(ctx); err != nil {
+			return BuildResult{}, err
+		}
+	}
 	target, err := m.resolveTarget(ctx)
 	if err != nil {
 		return BuildResult{}, err
@@ -471,6 +583,8 @@ func (m *Manager) runBuild(
 		Backstop:           req.Backstop,
 		RepairInvalid:      req.RepairInvalid,
 		IncludeAutomated:   req.IncludeAutomated,
+		Agents:             target.Agents,
+		Roles:              target.Roles,
 		BatchSize:          me.Settings.BatchSize,
 		ModelContextTokens: me.Settings.ModelContextTokens,
 		MaxBatchTokens:     me.Settings.MaxBatchTokens,

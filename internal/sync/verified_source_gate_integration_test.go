@@ -232,8 +232,10 @@ func runVerifiedSourcePass(
 func TestVerifiedSourceGateWarmFingerprintWorkIsCardinalityIndependent(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, count := range []int{3, 40} {
 		t.Run(fmt.Sprintf("sources=%d", count), func(t *testing.T) {
+			t.Parallel()
 			engine, provider, files := newVerifiedSourceArchive(t, count)
 
 			// Checkpointed Codex sources skip through the checkpoint gate
@@ -252,6 +254,7 @@ func TestVerifiedSourceGateWarmFingerprintWorkIsCardinalityIndependent(
 }
 
 func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
+	t.Parallel()
 	const sessionID = "codex:00000000-0000-0000-0000-000000000001"
 	tests := []struct {
 		name             string
@@ -306,6 +309,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			engine, provider, files := newVerifiedSourceArchive(t, 1)
 			runVerifiedSourcePass(t, engine, files)
 			runVerifiedSourcePass(t, engine, files)
@@ -324,6 +328,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 }
 
 func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(
 		root,
@@ -427,6 +432,7 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 }
 
 func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T) {
+	t.Parallel()
 	engine, provider, files := newVerifiedSourceArchive(t, 1)
 	file := files[0]
 	runVerifiedSourcePass(t, engine, files)
@@ -477,6 +483,7 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 }
 
 func TestVerifiedSourceGateBypassesPathRewrittenSources(t *testing.T) {
+	t.Parallel()
 	rewriter := func(path string) string { return "remote:" + path }
 	engine, provider, files := newVerifiedSourceArchiveWithRewriter(
 		t, 1, rewriter,
@@ -490,6 +497,7 @@ func TestVerifiedSourceGateBypassesPathRewrittenSources(t *testing.T) {
 }
 
 func TestVerifiedSourceGateLegacyClaudeRowMustEstablishFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "legacy-session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))

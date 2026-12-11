@@ -259,6 +259,9 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		log.Printf("prepare conversation export: %v", err)
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
@@ -277,8 +280,15 @@ func workerWritePassLocked(
 		)
 	}
 
-	request := syncWorkerRequest{Mode: mode, LinksPending: engine.PendingSubagentLinksExclusive()}
-	result, workerErr := launchSyncWorker(ctx, cfg, request, onLine)
+	request := syncWorkerRequest{Mode: mode, Startup: mode == "sync" && !engine.StartupReconciled(), LinksPending: engine.PendingSubagentLinksExclusive()}
+	result, workerErr := launchSyncWorker(ctx, cfg, request, func(line workerLine) {
+		if line.SessionsChanged {
+			engine.NotifySessionsChanged()
+		}
+		if onLine != nil {
+			onLine(line)
+		}
+	})
 	if result.Stats != nil {
 		if (mode == "sync" || mode == "audit") && result.LinkStateKnown {
 			engine.SetSubagentLinkRetryExclusive(result.Stats.LinksPending)
@@ -307,6 +317,9 @@ func workerWritePassLocked(
 		database.ReopenWriter,
 	); err != nil {
 		return result, err
+	}
+	if err := database.QueueToolIndexRepair(recoveryCtx); err != nil {
+		log.Printf("queue tool search index repair: %v", err)
 	}
 	// Any worker that actually launched may have rewritten the durable skip
 	// cache (new entries for synced files, deleted hash-qualified keys for
@@ -395,12 +408,17 @@ func launchSyncWorkerProcess(
 		)
 	}
 
-	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...)
+	cmd := exec.CommandContext(ctx, exe, syncWorkerChildArgs(os.Args[1:], request)...) //nolint:forbidigo // the child writes diagnostics to the parent's console; a hidden console of its own could keep them out of a foreground terminal
 	// Config forwarding mirrors startServeBackgroundProcess: the child inherits
 	// the parent environment (per-agent dir overrides, AGENTSVIEW_* vars), plus
 	// the worker marker and the resolved data dir. syncWorkerChildArgs forwards
 	// the parent's serve config flags so CLI overrides also reach the child.
 	cmd.Env = append(os.Environ(), syncWorkerChildEnvVar+"=1")
+	privacy, err := json.Marshal(syncWorkerPrivacy{cfg.ArchiveContent, cfg.SyncIncludeCwdPrefixes, cfg.ResultContentBlockedCategories, cfg.ToolResultImages})
+	if err != nil {
+		return workerResult{}, fmt.Errorf("%w: encoding running privacy policy: %w", errWorkerSpawn, err)
+	}
+	cmd.Env = append(cmd.Env, syncWorkerPrivacyEnvVar+"="+string(privacy))
 	if cfg.DataDir != "" {
 		cmd.Env = append(cmd.Env, "AGENTSVIEW_DATA_DIR="+cfg.DataDir)
 	}
@@ -424,16 +442,21 @@ func launchSyncWorkerProcess(
 		return result, fmt.Errorf("%s worker: %w", mode, parseErr)
 	}
 	if result.Status != "ok" || !result.DiscoveryComplete {
-		detail := result.Status
-		if result.Error != "" {
-			detail = fmt.Sprintf("%s (%s)", result.Status, result.Error)
-		}
-		return result, fmt.Errorf("%s worker pass reported %s", mode, detail)
+		return result, fmt.Errorf("%s worker pass reported %s", mode, workerResultDetail(result))
 	}
 	if waitErr != nil {
 		return result, fmt.Errorf("%s worker process: %w", mode, waitErr)
 	}
 	return result, nil
+}
+
+// workerResultDetail renders a terminal status with the cause the worker
+// reported for it.
+func workerResultDetail(result workerResult) string {
+	if result.Error == "" {
+		return result.Status
+	}
+	return fmt.Sprintf("%s (%s)", result.Status, result.Error)
 }
 
 // collectWorkerResult parses the worker's NDJSON stdout to completion, then
@@ -515,6 +538,9 @@ func readWorkerResult(
 // normalizes every value to an unambiguous --name=value form.
 func syncWorkerChildArgs(parentArgs []string, request syncWorkerRequest) []string {
 	args := []string{"sync-worker", "--mode", request.Mode}
+	if request.Startup {
+		args = append(args, "--startup")
+	}
 	if request.LinksPending {
 		args = append(args, "--links-pending")
 	}

@@ -39,12 +39,22 @@ function contrastRatio(
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+/** Parses a computed color: rgb()/rgba(), or the color(srgb r g b) form
+ * Chromium reports for color-mix() results, with channels in 0..1. */
 function parseRgb(value: string): [number, number, number] {
-  const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-  if (!match) {
-    throw new Error(`Expected rgb() color, got ${value}`);
+  const rgb = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
   }
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  const srgb = value.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+  if (srgb) {
+    return [
+      Math.round(Number(srgb[1]) * 255),
+      Math.round(Number(srgb[2]) * 255),
+      Math.round(Number(srgb[3]) * 255),
+    ];
+  }
+  throw new Error(`Expected rgb() or color(srgb) color, got ${value}`);
 }
 
 async function elementColors(locator: Locator): Promise<{
@@ -64,6 +74,23 @@ function expectReadableContrast(colors: { background: string; foreground: string
   expect(
     contrastRatio(parseRgb(colors.foreground), parseRgb(colors.background)),
   ).toBeGreaterThanOrEqual(4.5);
+}
+
+/** Resolves an element's computed color through a canvas, so color-mix()
+ * results compare as plain sRGB bytes on every engine. */
+async function resolvedColor(
+  locator: Locator,
+  property: string,
+): Promise<[number, number, number]> {
+  return locator.evaluate((element, name) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = getComputedStyle(element).getPropertyValue(name);
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+    return [r!, g!, b!] as [number, number, number];
+  }, property);
 }
 
 test.describe("Appearance accessibility", () => {
@@ -155,7 +182,7 @@ test.describe("Appearance accessibility", () => {
     );
 
     await page.goto("/quality");
-    await expect(page.getByRole("heading", { name: "Quality Patterns" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Quality patterns" })).toBeVisible();
     await page.locator(".driver-row").first().click();
     await expect(page.locator(".evidence-panel-live")).toBeVisible();
 
@@ -164,7 +191,7 @@ test.describe("Appearance accessibility", () => {
         getComputedStyle(document.querySelector(selector)!).display;
       return {
         recommendation: display(".recommendation-content"),
-        summary: display(".summary-card-content"),
+        summary: display(".summary-grid .stat-card"),
         pattern: display(".pattern-card-content"),
         evidence: display(".evidence-panel-live"),
       };
@@ -262,9 +289,11 @@ test.describe("Appearance accessibility", () => {
 
     // Measure a real kit-ui primary/solid Button (the Import modal's
     // confirm action) rather than a synthetic element, so a kit-ui Button
-    // styling regression fails this test. Computed color/background still
-    // reflect the tone tokens while the button is disabled.
-    await page.locator(".import-btn").click();
+    // styling regression fails this test. The button is disabled here, so
+    // this measures the disabled-primary treatment: accent-tinted ink on a
+    // faint accent wash must stay readable.
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Import conversations" }).click();
     const solidButton = page.locator(".kit-button--solid.kit-button--info");
     await expect(solidButton).toBeVisible();
     expectReadableContrast(await elementColors(solidButton));
@@ -301,6 +330,95 @@ test.describe("Appearance accessibility", () => {
     await expect(assistantRoleIcon).toBeVisible();
     expectReadableContrast(await elementColors(assistantRoleIcon));
   });
+
+  test("custom message colors render readably in every theme mode", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      localStorage.setItem(
+        "agentsview-message-colors",
+        JSON.stringify({
+          colors: { user: "#0072b2", assistant: "#d55e00", tool: "#009e73" },
+          patterns: true,
+        }),
+      );
+    });
+    const sp = new SessionsPage(page);
+    await sp.goto();
+    await sp.selectFirstSession();
+    const user = page.locator(".message.is-user").first();
+    const assistant = page.locator(".message:not(.is-user)").first();
+    await expect(user).toBeVisible();
+    await expect(assistant).toBeVisible();
+
+    for (const mode of [
+      { dark: false, highContrast: false },
+      { dark: true, highContrast: false },
+      { dark: false, highContrast: true },
+      { dark: true, highContrast: true },
+    ]) {
+      await page.evaluate(({ dark, highContrast }) => {
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.classList.toggle("high-contrast", highContrast);
+      }, mode);
+      const label = JSON.stringify(mode);
+      expect(await resolvedColor(user, "border-left-color"), label).toEqual([0, 114, 178]);
+      // Reading the rail back through a canvas can round a channel by one,
+      // so compare each channel within 1.
+      const assistantRail = await resolvedColor(assistant, "border-left-color");
+      [213, 94, 0].forEach((channel, index) => {
+        expect(Math.abs(assistantRail[index]! - channel), label).toBeLessThanOrEqual(1);
+      });
+      await expect(user).toHaveCSS("border-left-style", "solid");
+      await expect(assistant).toHaveCSS("border-left-style", "double");
+      for (const message of [user, assistant]) {
+        const ratio = contrastRatio(
+          await resolvedColor(message.locator(".role-label"), "color"),
+          await resolvedColor(message, "background-color"),
+        );
+        expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  test("parallel tool calls carry the tool marker in pattern mode", async ({ page }) => {
+    // Use a small fixture so the injected calls stay in view without a reload.
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const assistant = body.messages?.find(
+        (message: { role: string }) => message.role === "assistant",
+      );
+      if (assistant) {
+        assistant.has_tool_use = true;
+        assistant.tool_calls = ["a", "b"].map((id) => ({
+          tool_use_id: `parallel-${id}`,
+          tool_name: "Read",
+          category: "Read",
+          input_json: "{}",
+          result_content: "",
+        }));
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/sessions/test-session-small-5");
+    const rail = page.locator(".parallel-group").first();
+    await expect(rail).toBeVisible();
+    // By default one solid neutral rule encloses the group.
+    await expect(rail).toHaveCSS("border-left-style", "solid");
+    await expect(rail).toHaveCSS("border-left-width", "2px");
+
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "agentsview-message-colors",
+        JSON.stringify({ colors: { tool: "#009e73" }, patterns: true }),
+      ),
+    );
+    await page.reload();
+    await expect(rail).toBeVisible();
+    await expect(rail).toHaveCSS("border-left-style", "dashed");
+    await expect(rail).toHaveCSS("border-left-width", "3px");
+    expect(await resolvedColor(rail, "border-left-color")).toEqual([0, 158, 115]);
+  });
 });
 
 async function openAppearance(page: Page, url: string) {
@@ -310,7 +428,10 @@ async function openAppearance(page: Page, url: string) {
 }
 
 async function expectZoom(page: Page, label: string, css: string, stored: string | null) {
-  await expect(page.getByTitle("Zoom", { exact: true })).toHaveText(`Zoom ${label}`);
+  await expect(page.getByTitle("Zoom", { exact: true })).toHaveAttribute(
+    "aria-label",
+    `Zoom: ${label}`,
+  );
   await expect.poll(() => readZoom(page)).toBe(css);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-zoom-level"))).toBe(stored);
   expect(await page.evaluate(() => localStorage.getItem("agentsview-font-scale"))).toBeNull();
@@ -485,6 +606,34 @@ test("Zoom menus keep the interface scale and stay aligned with their trigger", 
   ).toBeLessThanOrEqual(4);
 });
 
+test("transcript header menus open beside their triggers at 120% zoom", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "120"));
+  const sp = new SessionsPage(page);
+  await sp.goto();
+  await sp.selectFirstSession();
+  await expect.poll(() => readZoom(page)).toBe("1.2");
+
+  for (const trigger of [
+    page.locator(".view-trigger"),
+    page.getByRole("button", { name: "More actions" }),
+  ]) {
+    await trigger.click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    const button = (await trigger.boundingBox())!;
+    const box = (await menu.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    // The menu opens just below its trigger, right-aligned to it, and
+    // stays inside the window.
+    expect(Math.abs(box.y - (button.y + button.height))).toBeLessThanOrEqual(8);
+    expect(Math.abs(box.x + box.width - (button.x + button.width))).toBeLessThanOrEqual(8);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    await trigger.click();
+    await expect(menu).toHaveCount(0);
+  }
+});
+
 test("configured zoom is a default and browser choices stay independent", async ({
   page,
   browser,
@@ -584,4 +733,250 @@ test("the codex-cloud status tooltip follows its trigger and wraps long paths at
   expect(trigger.y - (tooltip.y + tooltip.height)).toBeLessThanOrEqual(16);
   // A long path wraps inside the bubble instead of running past its edge.
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test.describe("Named kit-ui themes", () => {
+  function rootToken(page: Page, name: string): Promise<string> {
+    return page.evaluate(
+      (token) => getComputedStyle(document.documentElement).getPropertyValue(token).trim(),
+      name,
+    );
+  }
+
+  function kitTheme(page: Page): Promise<string | null> {
+    return page.evaluate(() => document.documentElement.getAttribute("data-kit-theme"));
+  }
+
+  test("the default look stays unthemed across theme toggles", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("theme", "light"));
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    expect(await kitTheme(page)).toBeNull();
+    expect(await rootToken(page, "--bg-primary")).toBe("#f0f0ee");
+
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await kitTheme(page)).toBeNull();
+    expect(await rootToken(page, "--bg-primary")).toBe("#0c0d10");
+    expect(await rootToken(page, "--bg-surface")).toBe("#14151a");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toHaveCSS("background-color", "rgb(12, 13, 16)");
+
+    // Dark transcript cards stay lifted at or above --bg-surface, while code
+    // blocks sit recessed darker than their parent assistant cards.
+    const root = page.locator("html");
+    const bgSurface = await resolvedColor(root, "--bg-surface");
+    const assistantBg = await resolvedColor(root, "--assistant-bg");
+    const toolBg = await resolvedColor(root, "--tool-bg");
+    const codeBg = await resolvedColor(root, "--code-bg");
+    expect(luminance(assistantBg)).toBeGreaterThanOrEqual(luminance(bgSurface));
+    expect(luminance(toolBg)).toBeGreaterThanOrEqual(luminance(assistantBg));
+    expect(luminance(codeBg)).toBeLessThan(luminance(assistantBg));
+  });
+
+  test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      // kit-ui's theme store restores the theme name from this key.
+      localStorage.setItem("theme-name", "quiet");
+      localStorage.setItem("agentsview-group-mode", "agent");
+    });
+    await page.goto("/");
+
+    expect(await kitTheme(page)).toBe("quiet");
+    // Quiet's own surface, so themes.css is part of the bundle.
+    expect(await rootToken(page, "--bg-primary")).toBe("#f7f8fa");
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+    expect(await rootToken(page, "--font-mono")).toMatch(/^"JetBrains Mono"/);
+    const ink = await page.evaluate(() => ({
+      text: getComputedStyle(document.body).color,
+      selection: getComputedStyle(document.body, "::selection").color,
+    }));
+    expect(ink.selection).toBe(ink.text);
+
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await kitTheme(page)).toBe("quiet");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+    await page.mouse.move(1500, 850);
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    const inset = await resolvedColor(page.locator("html"), "--bg-inset");
+    await expect.poll(() => resolvedColor(header, "background-color")).toEqual(inset);
+  });
+
+  test("the host can select the quiet light theme", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      localStorage.setItem("agentsview-group-mode", "agent");
+      (globalThis as typeof globalThis & { __KIT_UI_HOST_THEME__: string }).__KIT_UI_HOST_THEME__ =
+        "quiet";
+    });
+    await page.goto("/");
+
+    expect(await kitTheme(page)).toBe("quiet");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 248, 250)");
+    const header = page.locator(".group-header").first();
+    await expect(header).toBeVisible();
+    expect(await resolvedColor(header, "background-color")).toEqual(
+      await resolvedColor(page.locator("html"), "--bg-inset"),
+    );
+  });
+
+  test("live host choice switches workspace themes while keeping bundled fonts and teal", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      type Choice = string | null;
+      const listeners = new Set<(value: Choice) => void>();
+      let current: Choice = "slate";
+      const g = globalThis as typeof globalThis & {
+        __KIT_UI_HOST_THEME_CHOICE__?: {
+          subscribe: (run: (value: Choice) => void) => () => void;
+        };
+        __setHostTheme?: (value: Choice) => void;
+      };
+      g.__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          listeners.add(run);
+          run(current);
+          return () => listeners.delete(run);
+        },
+      };
+      g.__setHostTheme = (value: Choice) => {
+        current = value;
+        for (const run of listeners) run(current);
+      };
+    });
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    expect(await kitTheme(page)).toBe("slate");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e8eeee");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+    expect(await rootToken(page, "--font-mono")).toMatch(/^"JetBrains Mono"/);
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+
+    await page.evaluate(() => {
+      (
+        globalThis as typeof globalThis & { __setHostTheme?: (v: string | null) => void }
+      ).__setHostTheme?.("manila");
+    });
+    expect(await kitTheme(page)).toBe("manila");
+    expect(await rootToken(page, "--bg-primary")).toBe("#ebe6da");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+
+    await page.evaluate(() => {
+      (
+        globalThis as typeof globalThis & { __setHostTheme?: (v: string | null) => void }
+      ).__setHostTheme?.("evergreen");
+    });
+    expect(await kitTheme(page)).toBe("evergreen");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e7dfc6");
+    expect(await rootToken(page, "--font-sans")).toMatch(/^"Inter"/);
+
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await rootToken(page, "--bg-primary")).toBe("#151c18");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+  });
+
+  test("host-supplied token themes override kit.app cleanly while high contrast and touch sizing still win", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "light");
+      const g = globalThis as typeof globalThis & {
+        __KIT_UI_HOST_THEME_CHOICE__?: {
+          subscribe: (run: (value: unknown) => void) => () => void;
+        };
+      };
+      g.__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          run({
+            name: "harbor",
+            tokens: {
+              light: {
+                "--bg-primary": "#e9eef2",
+                "--text-primary": "#17202a",
+                "--accent-orange": "#c2590a",
+                "--font-sans": "Georgia, serif",
+              },
+              dark: {
+                "--bg-primary": "#1a2128",
+                "--text-primary": "#eef1f4",
+                "--accent-orange": "#f59e0b",
+                "--font-sans": "Georgia, serif",
+              },
+            },
+          });
+          return () => {};
+        },
+      };
+    });
+    const sp = new SessionsPage(page);
+    await sp.goto();
+
+    // Light mode: @layer kit.host overrides both kit.tokens and kit.app.
+    expect(await kitTheme(page)).toBe("harbor");
+    expect(await rootToken(page, "--bg-primary")).toBe("#e9eef2");
+    expect(await rootToken(page, "--accent-orange")).toBe("#c2590a");
+    expect(await rootToken(page, "--font-sans")).toBe("Georgia, serif");
+    // Unlayered app invariant keeps --accent-teal distinct from --accent-cyan.
+    expect(await rootToken(page, "--accent-teal")).toBe("#0d9488");
+
+    // Dark mode: dark host tokens apply without light-mode leakage.
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    expect(await rootToken(page, "--bg-primary")).toBe("#1a2128");
+    expect(await rootToken(page, "--accent-orange")).toBe("#f59e0b");
+    expect(await rootToken(page, "--accent-teal")).toBe("#2dd4bf");
+
+    // High contrast (unlayered) beats @layer kit.host in both dark and light modes.
+    const root = page.locator("html");
+    await page.evaluate(() => document.documentElement.classList.add("high-contrast"));
+    expect(await resolvedColor(root, "--text-primary")).toEqual([255, 255, 255]);
+
+    await page.getByRole("button", { name: "Toggle theme" }).click();
+    await expect(root).not.toHaveClass(/\bdark\b/);
+    await page.evaluate(() => document.documentElement.classList.add("high-contrast"));
+    expect(await resolvedColor(root, "--text-primary")).toEqual([0, 0, 0]);
+
+    // Touch typography scale (kit-type-touch) still applies cleanly.
+    const body = page.locator("body");
+    await expect(body).toHaveCSS("font-size", "13px");
+    await page.evaluate(() => document.documentElement.classList.add("kit-type-touch"));
+    await expect(body).toHaveCSS("font-size", "16px");
+  });
+
+  test("host-selected dark group headers are lighter than the sidebar", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("theme", "dark");
+      localStorage.setItem("agentsview-group-mode", "agent");
+      (
+        globalThis as typeof globalThis & {
+          __KIT_UI_HOST_THEME_CHOICE__: { subscribe: (run: (theme: string) => void) => () => void };
+        }
+      ).__KIT_UI_HOST_THEME_CHOICE__ = {
+        subscribe(run) {
+          run(new URLSearchParams(location.search).get("test-host-theme")!);
+          return () => {};
+        },
+      };
+    });
+    for (const theme of ["quiet", "slate", "manila"]) {
+      await page.goto(`/?test-host-theme=${theme}`);
+      const header = page.locator(".group-header").first();
+      await expect(header).toBeVisible();
+      const sidebar = page.locator(".sidebar");
+      expect(luminance(await resolvedColor(header, "background-color"))).toBeGreaterThan(
+        luminance(await resolvedColor(sidebar, "background-color")),
+      );
+    }
+  });
 });

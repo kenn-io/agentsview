@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -121,6 +122,46 @@ func TestSearchContentHybridVectorOnlyAndFTSOnlyBothAppear(t *testing.T) {
 		ids = append(ids, m.SessionID)
 	}
 	assert.ElementsMatch(t, []string{"fts-only", "vec-only"}, ids)
+}
+
+func TestSearchContentHybridFTSSnippetUsesDialogue(t *testing.T) {
+	d := testDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("fts5 not available")
+	}
+	seedSearchSession(t, d, "fts-only", "proj", nil)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "fts-only", []Message{{
+		SessionID: "fts-only", Ordinal: 0, Role: "assistant",
+		Content:      "[Thinking] reasoningneedle [/Thinking] answerneedle [Read: secretpath]",
+		DialogueText: new("answerneedle"),
+	}}))
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "answerneedle", Mode: "hybrid", Limit: 50,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Equal(t, "answerneedle", page.Matches[0].Snippet)
+}
+
+func TestSearchContentHybridWordSnippetWithSecret(t *testing.T) {
+	d := testDB(t)
+	if !d.HasFTS(t.Context()) {
+		t.Skip("fts5 not available")
+	}
+	secret := "AKIA7QHWN2DKR4FYPLJM"
+	content := strings.Repeat("filler ", 100) + "connecting with key " + secret
+	seedSearchSession(t, d, "s1", "proj", [][2]string{{"user", content}})
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "connection unrelated", Mode: "hybrid", Limit: 50,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "connecting")
+	assert.NotContains(t, page.Matches[0].Snippet, secret)
 }
 
 // TestSearchContentHybridScoresStrictlyDescending pins that fused RRF scores
@@ -650,13 +691,17 @@ func TestSearchContentHybridFTSLegScopeExcludedRowsRefill(t *testing.T) {
 		},
 	}})
 
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: "zebra", Mode: "hybrid", Scope: "subordinate", Limit: 10,
-	})
-	require.NoError(t, err, "SearchContent hybrid")
-	require.Len(t, page.Matches, 1,
-		"the subordinate match past the excluded top-level rows must be fetched")
-	assert.Equal(t, "sub", page.Matches[0].SessionID)
+	for _, pattern := range []string{"zebra", `"zebra" OR "absent"`} {
+		t.Run(pattern, func(t *testing.T) {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+				Pattern: pattern, Mode: "hybrid", Scope: "subordinate", Limit: 10,
+			})
+			require.NoError(t, err, "SearchContent hybrid")
+			require.Len(t, page.Matches, 1,
+				"the subordinate match past the excluded top-level rows must be fetched")
+			assert.Equal(t, "sub", page.Matches[0].SessionID)
+		})
+	}
 }
 
 // TestSearchContentHybridVectorOnlyMatchCarriesUnitRange pins the
@@ -688,4 +733,107 @@ func TestSearchContentHybridVectorOnlyMatchCarriesUnitRange(t *testing.T) {
 	assert.Equal(t, 2, m.Ordinal, "vector leg keeps its chunk anchor")
 	assert.Equal(t, [2]int{1, 2}, m.OrdinalRange)
 	assert.False(t, m.Subordinate)
+}
+
+func TestSearchContentHybridKeywordOnlyIgnoresMirrorScope(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "run", "project", func(s *Session) {
+		s.MessageCount, s.UserMessageCount = 4, 1
+	})
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "run", []Message{
+		{SessionID: "run", Ordinal: 0, Role: "user", Content: "question"},
+		{SessionID: "run", Ordinal: 1, Role: "assistant", Content: "needle haystack first"},
+		{SessionID: "run", Ordinal: 2, Role: "assistant", Content: "needle haystack second"},
+		{SessionID: "run", Ordinal: 3, Role: "assistant", Content: "needle haystack side", IsSidechain: true},
+	}))
+	// The mirror predates the sidechain flag and has narrower capped units.
+	searcher := &fakeVectorSearcher{units: []UnitRef{
+		{DocKey: "piece1", SessionID: "run", OrdinalStart: 1, OrdinalEnd: 1},
+		{DocKey: "piece2", SessionID: "run", OrdinalStart: 2, OrdinalEnd: 2},
+		{DocKey: "piece3", SessionID: "run", OrdinalStart: 3, OrdinalEnd: 3},
+	}}
+	d.SetVectorSearcher(searcher)
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "needle", Mode: "hybrid", KeywordOnly: true, IncludeOneShot: true, Scope: "top"})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	for _, match := range page.Matches {
+		assert.Equal(t, [2]int{1, 2}, match.OrdinalRange)
+	}
+}
+
+func TestSearchContentHybridWordPreviews(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	prefix := "startmarker " + strings.Repeat("padding ", 80)
+	suffix := strings.Repeat(" padding", 80) + " endmarker"
+	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", prefix + "organizing schedules" + suffix}})
+	seedSearchSession(t, d, "phrase", "project", [][2]string{{"user", prefix + "earliermarker quoted " + strings.Repeat("padding ", 80) + "quoted phrase" + suffix}})
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+	for _, tc := range []struct {
+		pattern string
+		preview string
+	}{
+		{`absentword "quoted phrase"`, "earliermarker quoted"},
+		{`"quoted phrase" OR missing`, "quoted phrase"},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "hybrid", Pattern: tc.pattern})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Contains(t, page.Matches[0].Snippet, tc.preview)
+			assert.NotContains(t, page.Matches[0].Snippet, "startmarker")
+			assert.NotContains(t, page.Matches[0].Snippet, "endmarker")
+			if tc.pattern == `absentword "quoted phrase"` {
+				assert.NotContains(t, page.Matches[0].Snippet, "quoted phrase")
+			}
+		})
+	}
+}
+
+func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
+	f := ContentSearchFilter{Mode: "hybrid", Pattern: "organization absentword"}
+	q, ok := contentWordsQuery(f.Pattern)
+	require.True(t, ok)
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = snapshot.Close() }()
+	sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
+	filter := contentWordFilter{
+		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
+		where: "m.role IN ('user','assistant') AND m.is_system = 0",
+	}
+	matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, matches, 1)
+	assert.Empty(t, matches[0].Snippet)
+}
+
+func TestHybridWordFragmentErrorsAndEmpty(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "organizing schedules"}})
+
+	fragment, err := d.hybridWordFragment(t.Context(), "s1", 0, "organizing")
+	require.NoError(t, err)
+	assert.Contains(t, fragment, "organizing")
+
+	fragment, err = d.hybridWordFragment(t.Context(), "s1", 7, "organizing")
+	require.NoError(t, err)
+	assert.Empty(t, fragment)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	require.ErrorIs(t, err, context.Canceled)
+
+	ctx, cancel = context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	_, err = d.hybridWordFragment(t.Context(), "s1", 0, `"unbalanced`)
+	require.Error(t, err)
 }

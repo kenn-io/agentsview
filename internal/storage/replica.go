@@ -160,14 +160,14 @@ type Replica interface {
 	// sync pass.
 	ValidateTarget(target ReplicaTarget) error
 	// NewPusher prepares a push session from local into target. It
-	// validates the target and may connect; EnsureSchema must run before
-	// the first push.
+	// validates the target and connects to verify reachability; EnsureSchema
+	// must run before the first push.
 	NewPusher(
 		ctx context.Context, target ReplicaTarget, local *db.DB,
 		opts PusherOptions,
 	) (Pusher, error)
 	// OpenStore connects for CLI reads without touching the schema.
-	OpenStore(target ReplicaTarget) (ReplicaStore, error)
+	OpenStore(ctx context.Context, target ReplicaTarget) (ReplicaStore, error)
 	// OpenServeStore connects for `<backend> serve`: it brings the schema
 	// current when the role may write, verifies compatibility, and probes
 	// optional capabilities such as insight generation.

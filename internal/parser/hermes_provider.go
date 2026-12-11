@@ -79,17 +79,22 @@ func (f hermesProviderFactory) Definition() AgentDef {
 }
 
 func (f hermesProviderFactory) Capabilities() Capabilities {
-	return hermesProviderCapabilities()
+	return withHermesRawCapture(f.spec.agent, hermesProviderCapabilities())
 }
 
 func (f hermesProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
+	caps := withHermesRawCapture(f.spec.agent, hermesProviderCapabilities())
+	if f.spec.agent == AgentHermes && cfg.StableSourceSnapshots {
+		// Hosted snapshots refresh content; omission cannot erase the archive.
+		caps.Source.ExplicitDeletionOnly = CapabilitySupported
+	}
 	return &hermesProvider{
 		Def:     cloneAgentDef(f.def),
-		Caps:    hermesProviderCapabilities(),
+		Caps:    caps,
 		Config:  cfg,
 		spec:    f.spec,
-		sources: newHermesSourceSet(f.spec.agent, cfg.Roots),
+		sources: newHermesSourceSetWithConfig(f.spec.agent, cfg),
 	}
 }
 
@@ -137,6 +142,31 @@ func (p *hermesProvider) SourceForReconciliation(
 	ctx context.Context, path, project string,
 ) (SourceRef, bool, error) {
 	return p.sources.SourceForReconciliation(ctx, path, project)
+}
+
+// StoredSourceHintScopes identifies state members even after their archive or
+// profile disappears. Membership spelling does not claim discovery completeness.
+func (p *hermesProvider) StoredSourceHintScopes(req ChangedPathRequest) []StoredSourceHintScope {
+	for _, root := range p.sources.roots {
+		var stateDB string
+		if isHermesProfilesContainer(root) {
+			profileRoot, ok := hermesProfileRootForPath(root, req.Path)
+			if !ok {
+				continue
+			}
+			stateDB = filepath.Join(profileRoot, "state.db")
+		} else {
+			var ok bool
+			stateDB, _, ok = hermesArchivePathsForEvent(root, req.Path)
+			if !ok {
+				continue
+			}
+		}
+		if samePath(req.Path, stateDB) {
+			return []StoredSourceHintScope{{Path: stateDB, IncludeVirtualMembers: true}}
+		}
+	}
+	return nil
 }
 
 // ReconciliationAggregateMemberPaths maps an aggregate-owned state.db row to
@@ -259,13 +289,14 @@ func (p *hermesProvider) Parse(
 		} else if absolute, err := filepath.Abs(sourcePath); err == nil {
 			sourcePath = absolute
 		}
-		sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
-		home := filepath.Dir(sourcePath)
-		if filepath.Base(sourcePath) != "state.db" && filepath.Base(home) == "sessions" {
-			home = filepath.Dir(home)
+		var home string
+		if p.Config.StableSourceSnapshots && p.Config.PathRewriter != nil {
+			home = hermesRawClientHome(sourcePath)
+		} else {
+			home = hermesLocalHome(sourcePath)
 		}
 		// Legacy job IDs can repeat across homes on the same machine.
-		hash := sha256.Sum256([]byte(filepath.Clean(home)))
+		hash := sha256.Sum256([]byte(home))
 		for i := range outcome.Results {
 			sess := &outcome.Results[i].Result.Session
 			if sess.GroupKey != "" {
@@ -364,6 +395,11 @@ func (p *hermesProvider) parseStateMember(
 	if err != nil {
 		return ParseOutcome{}, err
 	}
+	hasArchived, err := hermesSessionHasArchivedMessages(ctx, conn, src.SessionID)
+	if err != nil {
+		return ParseOutcome{}, err
+	}
+	ss.hasArchivedMessages = hasArchived
 	result, ok := buildHermesStateResult(
 		ss, messages, filepath.Join(filepath.Dir(src.StateDB), "sessions"),
 		src.StateDB, project, machine,
@@ -412,8 +448,18 @@ type hermesSourceSet struct {
 	// the store layout but must not share a discovery namespace: keying
 	// sources by agent keeps an Augure Desktop session ID from colliding
 	// with a Hermes one.
-	agent AgentType
-	roots []string
+	agent              AgentType
+	roots              []string
+	profilesContainers map[string]bool
+	// useSpellings is set for raw capture only: raw sync hands each root as a
+	// role-bearing selector, so a root's role and the spelled-home database
+	// watch come from the root string itself. Local sync keeps the resolved
+	// roots.
+	useSpellings bool
+	// linked maps a bare .../sessions selector that is a link to the directory
+	// configuration bound it to, so a link retargeted after load never moves a
+	// running provider's configured root. Raw capture only.
+	linked map[string]string
 }
 
 func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
@@ -423,6 +469,104 @@ func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
 	return hermesSourceSet{agent: agent, roots: cleanJSONLRoots(roots)}
 }
 
+func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSourceSet {
+	sources := newHermesSourceSet(agent, cfg.Roots)
+	sources.useSpellings = agent == AgentHermes && cfg.RawCaptureHermesSpellings
+	markContainer := func(root string) {
+		if sources.profilesContainers == nil {
+			sources.profilesContainers = make(map[string]bool)
+		}
+		sources.profilesContainers[filepath.Clean(root)] = true
+	}
+	// A root spelled as both the container and a real bare sessions directory
+	// has two selectors; the container's own lexical selector carries its role,
+	// so neither the saved flag nor the metadata may make the bare root one.
+	colliding := make(map[string]bool)
+	if sources.useSpellings {
+		for root, spellings := range cfg.MetadataDirs {
+			colliding[filepath.Clean(root)] = HermesRawContainerCollides(root, spellings)
+		}
+	}
+	for root, enabled := range cfg.RawCaptureHermesProfilesContainerRoots {
+		if enabled && !colliding[filepath.Clean(root)] {
+			markContainer(root)
+		}
+	}
+	if sources.useSpellings {
+		// A linked profiles container resolves to a plain root, so its role
+		// comes from the spelling configuration recorded before resolving it.
+		for root, spellings := range cfg.MetadataDirs {
+			collides := colliding[filepath.Clean(root)]
+			if !collides && slices.ContainsFunc(spellings, isHermesProfilesContainer) {
+				markContainer(root)
+			}
+			for _, spelling := range spellings {
+				// Raw sync selects a contained bare link as <home>/sessions, and
+				// a colliding container as its own lexical selector.
+				if filepath.Base(spelling) != "sessions" && (!collides || !isHermesProfilesContainer(spelling)) {
+					continue
+				}
+				selector := HermesRawSelector(spelling)
+				if samePath(selector, root) {
+					continue
+				}
+				if sources.linked == nil {
+					sources.linked = make(map[string]string)
+				}
+				sources.linked[selector] = filepath.Clean(root)
+			}
+		}
+	}
+	return sources
+}
+
+// HermesRawSelector is the selector raw sync uses for a spelling whose leaf may
+// be a link: the spelled leaf under its resolved parent.
+func HermesRawSelector(spelling string) string {
+	return filepath.Join(hermesRawEventPath(filepath.Dir(spelling)), filepath.Base(spelling))
+}
+
+// HermesRawContainerCollides reports whether root is spelled both as the
+// profiles container and as a real bare sessions directory, which would
+// otherwise share one selector string.
+func HermesRawContainerCollides(root string, spellings []string) bool {
+	return slices.ContainsFunc(spellings, isHermesProfilesContainer) &&
+		slices.ContainsFunc(spellings, func(spelling string) bool {
+			return filepath.Base(spelling) == "sessions" && samePath(HermesRawSelector(spelling), root)
+		})
+}
+
+// physical returns the directory a raw selector was bound to at configuration
+// load: a bare sessions link's target, otherwise the selector itself.
+func (s hermesSourceSet) physical(root string) string {
+	if target, ok := s.linked[filepath.Clean(root)]; ok {
+		return target
+	}
+	return root
+}
+
+// ResolveMetadataDir records a Hermes root's configured spelling.
+// Configuration resolves symlinks before providers see a root, so raw sync
+// marks a linked profiles container from its recorded spelling and gives every
+// other role its own selector string. Local sync ignores the spelling and keeps
+// the resolved root.
+func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
+	if f.spec.agent != AgentHermes {
+		return "", nil
+	}
+	return absoluteHermesPath(path), nil
+}
+
+// IsHermesProfilesContainerPath reports whether path is spelled as the default
+// Hermes profiles container, which raw sync keeps as a container selector.
+func IsHermesProfilesContainerPath(path string) bool {
+	return isHermesProfilesContainer(path)
+}
+
+func (s hermesSourceSet) isProfilesContainer(root string) bool {
+	return isHermesProfilesContainer(root) || s.profilesContainers[filepath.Clean(root)]
+}
+
 // The default Hermes roots include the stable profiles container rather than
 // its current children. Expanding direct children during discovery lets a
 // long-running provider see profiles created after initialization.
@@ -430,6 +574,38 @@ func isHermesProfilesContainer(root string) bool {
 	root = filepath.Clean(root)
 	return filepath.Base(root) == "profiles" &&
 		filepath.Base(filepath.Dir(root)) == ".hermes"
+}
+
+// IsHermesProfilesContainerRoot reports whether a configured root is a
+// dynamic profiles container rather than one profile home, including a
+// container whose configured spelling was resolved by configuration.
+func (p *hermesProvider) IsHermesProfilesContainerRoot(root string) bool {
+	if p.spec.agent != AgentHermes {
+		return false
+	}
+	// Only a selected container counts; an explicit state.db sharing the
+	// directory selects that home alone.
+	for _, entry := range p.hermesRawRoots() {
+		if entry.Container && (samePath(entry.Dir, root) || samePath(entry.Target, root)) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsHermesProfilesContainerSelector reports whether one configured selector
+// string is a profiles container, unlike the root form above, which answers
+// for every selector that shares the directory.
+func (p *hermesProvider) IsHermesProfilesContainerSelector(selector string) bool {
+	if p.spec.agent != AgentHermes {
+		return false
+	}
+	for _, entry := range p.hermesRawRoots() {
+		if entry.Container && samePath(entry.Dir, selector) {
+			return true
+		}
+	}
+	return false
 }
 
 // hermesProfileArchiveRoots expands a profiles container into its current
@@ -451,12 +627,18 @@ func hermesProfileArchiveRoots(profilesRoot string) ([]string, error) {
 	}
 	roots := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+		if !isHermesProfileEntry(entry) {
 			continue
 		}
 		roots = append(roots, filepath.Join(profilesRoot, entry.Name()))
 	}
 	return roots, nil
+}
+
+// isHermesProfileEntry reports whether a profiles-container child is a
+// profile home. Symlinks and files are not followed or treated as profiles.
+func isHermesProfileEntry(entry os.DirEntry) bool {
+	return entry.IsDir() && entry.Type()&os.ModeSymlink == 0
 }
 
 // expandedRoots returns every discoverable archive root, expanding profiles
@@ -468,7 +650,7 @@ func (s hermesSourceSet) expandedRoots() ([]string, error) {
 	var roots []string
 	var expandErr error
 	for _, root := range s.roots {
-		if isHermesProfilesContainer(root) {
+		if s.isProfilesContainer(root) {
 			profileRoots, err := hermesProfileArchiveRoots(root)
 			if err != nil {
 				expandErr = errors.Join(expandErr, err)
@@ -506,6 +688,19 @@ func hermesProfileRootForPath(profilesRoot, changedPath string) (string, bool) {
 		return "", false
 	}
 	return filepath.Join(profilesRoot, name), true
+}
+
+// hermesLocalHome derives the home that scopes legacy cron group keys from a
+// local source path. Stored local group keys depend on this spelling, so
+// hosted parsing uses hermesRawClientHome, which reproduces the client's
+// result on any worker OS; the two agree on native paths.
+func hermesLocalHome(sourcePath string) string {
+	sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
+	home := filepath.Dir(sourcePath)
+	if filepath.Base(sourcePath) != "state.db" && filepath.Base(home) == "sessions" {
+		home = filepath.Dir(home)
+	}
+	return filepath.Clean(home)
 }
 
 func (s hermesSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
@@ -708,6 +903,25 @@ func (s hermesSourceSet) discoverTranscriptEach(
 			membership.Close()
 		}
 	}()
+	return s.discoverTranscriptEachWithMembership(ctx, root, sessionsDir, func(id string) (bool, error) {
+		if stateDB == "" {
+			return false, nil
+		}
+		if membership == nil {
+			opened, err := openHermesStateMembership(ctx, stateDB)
+			if err != nil {
+				return false, err
+			}
+			membership = opened
+		}
+		return membership.Has(ctx, id)
+	}, yield)
+}
+
+func (s hermesSourceSet) discoverTranscriptEachWithMembership(
+	ctx context.Context, root, sessionsDir string,
+	has func(string) (bool, error), yield func(SourceRef) error,
+) error {
 	return streamDirectoryEntries(ctx, sessionsDir, func(entry os.DirEntry) error {
 		if entry.IsDir() {
 			return nil
@@ -726,21 +940,12 @@ func (s hermesSourceSet) discoverTranscriptEach(
 		default:
 			return nil
 		}
-		if stateDB != "" {
-			if membership == nil {
-				opened, err := openHermesStateMembership(ctx, stateDB)
-				if err != nil {
-					return err
-				}
-				membership = opened
-			}
-			found, err := membership.Has(ctx, id)
-			if err != nil {
-				return err
-			}
-			if found {
-				return nil
-			}
+		found, err := has(id)
+		if err != nil {
+			return err
+		}
+		if found {
+			return nil
 		}
 		ref, ok := s.transcriptSourceRef(root, filepath.Join(sessionsDir, name))
 		if !ok {
@@ -781,18 +986,51 @@ func (m *hermesStateMembership) Close() {
 func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 	roots := make([]WatchRoot, 0, len(s.roots))
 	for _, root := range s.roots {
-		if isHermesProfilesContainer(root) {
+		if s.isProfilesContainer(root) {
+			physical := s.physical(root)
 			roots = append(roots, WatchRoot{
-				Path:         root,
+				Path:         physical,
 				Recursive:    true,
 				IncludeGlobs: []string{"state.db", "state.db-wal", "*.jsonl", "session_*.json"},
-				DebounceKey:  string(s.agent) + ":profiles:" + root,
+				DebounceKey:  string(s.agent) + ":profiles:" + physical,
 			})
 			continue
+		}
+		if home, ok := s.spelledSessionsHome(root); ok {
+			// Raw capture takes this home's database; watch it beside the
+			// resolved transcripts.
+			roots = append(roots, WatchRoot{
+				Path:         home,
+				IncludeGlobs: []string{"state.db", "state.db-wal"},
+				DebounceKey:  string(s.agent) + ":archive:" + root,
+			})
+		}
+		if s.agent == AgentHermes {
+			root = hermesWatchRootPath(s.physical(root))
 		}
 		roots = append(roots, hermesWatchRoots(s.agent, root)...)
 	}
 	return WatchPlan{Roots: roots}, nil
+}
+
+// spelledSessionsHome returns, for raw watch only, the spelled home of a bare
+// .../sessions root that configuration resolved to another directory inside
+// that home, such as a link to home/transcripts or home/x/sessions. A plain
+// sessions directory already watches its home, and a target outside the home
+// is selected by raw sync as that home's explicit state.db.
+func (s hermesSourceSet) spelledSessionsHome(root string) (string, bool) {
+	if !s.useSpellings {
+		return "", false
+	}
+	if filepath.Base(root) != "sessions" {
+		return "", false
+	}
+	home := hermesRawEventPath(filepath.Dir(root))
+	resolved := hermesRawEventPath(s.physical(root))
+	if !rawCapturePathWithin(home, resolved) || samePath(resolved, filepath.Join(home, "sessions")) {
+		return "", false
+	}
+	return home, true
 }
 
 // hermesReconciliationUnit is one atomic Hermes archive: the smallest scope a
@@ -900,7 +1138,7 @@ func (s hermesSourceSet) reconciliationScopePlan(
 			root:  root,
 			match: absoluteHermesPath(root),
 		}
-		if isHermesProfilesContainer(root) {
+		if s.isProfilesContainer(root) {
 			// The container is one coverage identity: profile membership is
 			// dynamic, so a pass covers it only by traversing the container
 			// itself, and discovery reports an unreadable container as
@@ -1118,7 +1356,7 @@ func (s hermesSourceSet) SourcesForChangedPath(
 	}
 	allowMissing := jsonlMissingPathFallbackAllowed(req)
 	for _, root := range s.roots {
-		if isHermesProfilesContainer(root) {
+		if s.isProfilesContainer(root) {
 			if req.WatchRoot != "" && !samePath(root, req.WatchRoot) {
 				continue
 			}
@@ -1130,7 +1368,7 @@ func (s hermesSourceSet) SourcesForChangedPath(
 		} else if req.WatchRoot != "" && !hermesWatchRootMatches(root, req.WatchRoot) {
 			continue
 		}
-		sources, err := s.changedPathSources(ctx, root, req.Path, allowMissing)
+		sources, err := s.changedPathSources(ctx, root, req, allowMissing)
 		if err != nil || len(sources) > 0 {
 			return sources, err
 		}
@@ -1139,12 +1377,23 @@ func (s hermesSourceSet) SourcesForChangedPath(
 }
 
 func (s hermesSourceSet) changedPathSources(
-	ctx context.Context, root, path string, allowMissing bool,
+	ctx context.Context, root string, req ChangedPathRequest, allowMissing bool,
 ) ([]SourceRef, error) {
+	path := req.Path
 	if stateDB, sessionsDir, ok := hermesStatePaths(root); ok {
 		if hermesStatePathAffectsArchive(path, stateDB) {
 			if samePath(path, stateDB+"-wal") && !sqliteWALHasFrames(path) {
 				return nil, nil
+			}
+			if req.AllowWatermarkOnlySources && req.StoredMemberFreshnessPage != nil && req.EventKind != "remove" && IsRegularFile(stateDB) {
+				sources, used, err := s.changedHermesMembers(ctx, root, stateDB, sessionsDir, req.StoredMemberFreshnessPage)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if used && err == nil {
+					return sources, nil
+				}
+				// Any schema, listing or pager failure retries the full path.
 			}
 			var sources []SourceRef
 			_, err := s.discoverStateEach(ctx, root, stateDB, func(source SourceRef) error {
@@ -1436,13 +1685,18 @@ func hermesStateDBHasReadableSession(
 	if !readable.scanned || readable.malformed {
 		return false, nil
 	}
-	timestampRows, err := conn.QueryContext(ctx, hermesStateMessageTimestampsQuery, rawID)
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return false, fmt.Errorf("inspect hermes messages for %s: %w", rawID, err)
+	}
+	timestampRows, err := conn.QueryContext(ctx, hermesStateMessageTimestampsQueryString(cols), rawID)
 	if err != nil {
 		return false, fmt.Errorf("query hermes messages for %s: %w", rawID, err)
 	}
 	readable, err = hermesRowsScanCleanly(ctx, timestampRows, func(rows *sql.Rows) error {
 		var ts float64
-		return rows.Scan(&ts)
+		var displayOrder sql.NullInt64
+		return rows.Scan(&ts, &displayOrder)
 	})
 	if err != nil {
 		return false, fmt.Errorf("query hermes messages for %s: %w", rawID, err)
@@ -1506,7 +1760,7 @@ func (s hermesSourceSet) Fingerprint(
 	if info.IsDir() {
 		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)
 	}
-	hash, err := hashJSONLSourceFile(path)
+	hash, err := hashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return SourceFingerprint{}, err
 	}
@@ -1635,7 +1889,8 @@ func (s hermesSourceSet) sourceForChangedPath(
 }
 
 func hermesStatePathAffectsArchive(path, stateDB string) bool {
-	return samePath(path, stateDB) || samePath(path, stateDB+"-wal")
+	return sameHermesEventPath(path, stateDB) ||
+		sameHermesEventPath(path, stateDB+"-wal")
 }
 
 func (s hermesSourceSet) sourceRef(root, path string) (SourceRef, bool) {
@@ -1716,6 +1971,7 @@ func hermesWatchRoots(agent AgentType, root string) []WatchRoot {
 		watchRoots = append(watchRoots, WatchRoot{
 			Path:         sessionsDir,
 			Recursive:    true,
+			Optional:     true,
 			IncludeGlobs: []string{"*.jsonl", "session_*.json"},
 			DebounceKey:  string(agent) + ":sessions:" + root,
 		})
@@ -1748,22 +2004,43 @@ func ResolveHermesShallowWatchRoots(root string) []string {
 func hermesWatchRootMatches(root, watchRoot string) bool {
 	root = filepath.Clean(root)
 	watchRoot = filepath.Clean(watchRoot)
-	if samePath(root, watchRoot) {
+	if sameHermesEventPath(root, watchRoot) {
 		return true
 	}
 	if stateDB, sessionsDir, ok := hermesArchiveRootPaths(root); ok {
-		return samePath(watchRoot, filepath.Dir(stateDB)) ||
-			samePath(watchRoot, sessionsDir)
+		return sameHermesEventPath(watchRoot, filepath.Dir(stateDB)) ||
+			sameHermesEventPath(watchRoot, sessionsDir)
 	}
 	switch filepath.Base(root) {
 	case "state.db":
-		return samePath(watchRoot, filepath.Dir(root)) ||
-			samePath(watchRoot, filepath.Join(filepath.Dir(root), "sessions"))
+		return sameHermesEventPath(watchRoot, filepath.Dir(root)) ||
+			sameHermesEventPath(watchRoot, filepath.Join(filepath.Dir(root), "sessions"))
 	case "sessions":
-		return samePath(watchRoot, filepath.Dir(root))
+		return sameHermesEventPath(watchRoot, filepath.Dir(root))
 	default:
-		return samePath(watchRoot, filepath.Join(root, "sessions"))
+		return sameHermesEventPath(watchRoot, filepath.Join(root, "sessions"))
 	}
+}
+
+// A configured directory symlink, such as sessions pointing into another
+// home, changes which parent owns state.db, so watch its target. Other roots
+// keep their configured spelling, which local changed-path routing matches by
+// prefix; symlinked ancestors do not move the home.
+func hermesWatchRootPath(root string) string {
+	if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return root
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return root
+	}
+	return hermesRawEventPath(root)
+}
+
+func sameHermesEventPath(first, second string) bool {
+	if samePath(first, second) {
+		return true
+	}
+	return samePath(hermesRawEventPath(first), hermesRawEventPath(second))
 }
 
 func hermesArchivePathsForEvent(root, path string) (stateDB, sessionsDir string, ok bool) {
@@ -1903,16 +2180,16 @@ func hermesStateMemberFingerprint(
 		return SourceFingerprint{Key: source.FingerprintKey}, nil
 	}
 	if reconciliationCacheAvailable(ctx) && !src.FingerprintSingleMember {
-		if h, candidatePaths, ok := cachedHermesMemberCore(ctx, src); ok {
-			return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths)
+		if h, candidatePaths, token, ok := cachedHermesMemberCore(ctx, src); ok {
+			return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths, token)
 		}
 		// One bulk pass over state.db seeds every member's core, so the rest
 		// of the reconciliation fingerprints without reopening the database.
 		// Seeding failures fall through to the instrumented per-member open,
 		// which surfaces the underlying error with its usual handling.
 		if seedHermesMemberCores(ctx, src.StateDB) == nil {
-			if h, candidatePaths, ok := cachedHermesMemberCore(ctx, src); ok {
-				return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths)
+			if h, candidatePaths, token, ok := cachedHermesMemberCore(ctx, src); ok {
+				return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths, token)
 			}
 		}
 	}
@@ -1922,9 +2199,13 @@ func hermesStateMemberFingerprint(
 		return SourceFingerprint{}, hermesStateLookupError{err: fmt.Errorf("open hermes state db: %w", err)}
 	}
 	defer conn.Close()
+	token, usage, err := hermesMemberToken(ctx, conn, src.SessionID)
+	if err != nil {
+		return SourceFingerprint{}, err
+	}
 	ss, messages, candidatePaths, err := readHermesStateSessionFingerprintInputs(
 		ctx,
-		conn, src.StateDB, src.SessionID,
+		conn, src.StateDB, src.SessionID, usage,
 	)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1939,11 +2220,11 @@ func hermesStateMemberFingerprint(
 	if err := addHermesStateSessionFingerprint(h, ss, messages); err != nil {
 		return SourceFingerprint{}, err
 	}
-	return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths)
+	return hermesStateMemberFingerprintFinish(source, src, h, candidatePaths, token)
 }
 
 func hermesStateMemberFingerprintFinish(
-	source SourceRef, src hermesSource, h hash.Hash, candidatePaths []string,
+	source SourceRef, src hermesSource, h hash.Hash, candidatePaths []string, token string,
 ) (SourceFingerprint, error) {
 	info, err := os.Stat(src.StateDB)
 	if err != nil {
@@ -2001,7 +2282,7 @@ func hermesStateMemberFingerprintFinish(
 			continue
 		}
 	}
-	fingerprint.Hash = hex.EncodeToString(h.Sum(nil))
+	fingerprint.Hash = "hst1:" + token + ":" + hex.EncodeToString(h.Sum(nil))
 	return fingerprint, nil
 }
 
@@ -2011,6 +2292,7 @@ func hermesStateMemberFingerprintFinish(
 // shared state.db connection; the fingerprint path resumes the digest instead
 // of reopening the database, producing byte-identical hashes either way.
 type hermesMemberFingerprintCore struct {
+	Token          string   `json:"token"`
 	HashState      []byte   `json:"hash_state"`
 	CandidatePaths []string `json:"candidate_paths"`
 }
@@ -2043,30 +2325,12 @@ func seedHermesMemberCoresLocked(ctx context.Context, stateDB string) error {
 	}
 	defer memberConn.Close()
 	observeSharedContainerScan(ctx)
-	rows, err := idsConn.QueryContext(ctx, "SELECT id FROM sessions ORDER BY id")
-	if err != nil {
-		return fmt.Errorf("query hermes sessions: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return fmt.Errorf("scan hermes session id: %w", err)
-		}
-		if !isValidHermesSessionID(id) {
-			continue
-		}
+	return listHermesMemberTokens(ctx, idsConn, "", func(id, token string, _ bool, usage []hermesModelUsage) error {
 		retainedIDBytes := int64(len(id))
 		observeStreamingRetainedBytes(ctx, retainedIDBytes)
-		if err := cacheHermesMemberCore(
-			ctx, memberConn, stateDB, id, VirtualSourcePath(stateDB, id),
-		); err != nil {
-			observeStreamingRetainedBytes(ctx, -retainedIDBytes)
-			return err
-		}
-		observeStreamingRetainedBytes(ctx, -retainedIDBytes)
-	}
-	return rows.Err()
+		defer observeStreamingRetainedBytes(ctx, -retainedIDBytes)
+		return cacheHermesMemberCore(ctx, memberConn, stateDB, id, VirtualSourcePath(stateDB, id), token, usage)
+	})
 }
 
 // cacheHermesMemberCore seeds one member's fingerprint core into the
@@ -2074,11 +2338,11 @@ func seedHermesMemberCoresLocked(ctx context.Context, stateDB string) error {
 // left for the fingerprint path to surface through its established error
 // handling; only cache-write failures propagate.
 func cacheHermesMemberCore(
-	ctx context.Context, conn *sql.DB, stateDB, id, fingerprintKey string,
+	ctx context.Context, conn *sql.DB, stateDB, id, fingerprintKey, token string, usage []hermesModelUsage,
 ) error {
 	ss, messages, candidatePaths, err := readHermesStateSessionFingerprintInputs(
 		ctx,
-		conn, stateDB, id,
+		conn, stateDB, id, usage,
 	)
 	if err != nil {
 		return nil //nolint:nilerr // Failure to build the optional checkpoint forces full parsing next time.
@@ -2099,7 +2363,7 @@ func cacheHermesMemberCore(
 		return nil //nolint:nilerr // Failure to build the optional checkpoint forces full parsing next time.
 	}
 	payload, err := json.Marshal(hermesMemberFingerprintCore{
-		HashState: state, CandidatePaths: candidatePaths,
+		HashState: state, CandidatePaths: candidatePaths, Token: token,
 	})
 	if err != nil {
 		return nil //nolint:nilerr // Failure to build the optional checkpoint forces full parsing next time.
@@ -2114,23 +2378,23 @@ func cacheHermesMemberCore(
 // back to the instrumented per-member open path.
 func cachedHermesMemberCore(
 	ctx context.Context, src hermesSource,
-) (hash.Hash, []string, bool) {
+) (hash.Hash, []string, string, bool) {
 	value, found, err := reconciliationCacheGet(
 		ctx, hermesMemberCoreCacheKey(src.Path),
 	)
 	if err != nil || !found {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
 	var core hermesMemberFingerprintCore
 	if err := json.Unmarshal([]byte(value), &core); err != nil {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
 	h := sha256.New()
 	unmarshaler, ok := h.(encoding.BinaryUnmarshaler)
 	if !ok || unmarshaler.UnmarshalBinary(core.HashState) != nil {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
-	return h, core.CandidatePaths, true
+	return h, core.CandidatePaths, core.Token, true
 }
 
 func addHermesStateSessionFingerprint(
@@ -2167,6 +2431,17 @@ func addHermesStateSessionFingerprint(
 		len(messages),
 	); err != nil {
 		return err
+	}
+	if err := json.MarshalWrite(h, ss.modelUsage); err != nil {
+		return err
+	}
+	for _, hm := range messages {
+		if _, err := fmt.Fprintf(
+			h, "display-meta\x00%t\x00%d\x00%q\x00",
+			hm.displayOrder.Valid, hm.displayOrder.Int64, hm.displayMetadata,
+		); err != nil {
+			return err
+		}
 	}
 	return encodeHermesStateSessionJSONL(h, ss, messages)
 }
@@ -2289,17 +2564,18 @@ func addHermesFingerprintPart(
 func hermesProviderCapabilities() Capabilities {
 	return Capabilities{
 		Source: SourceCapabilities{
-			DiscoverSources:      CapabilitySupported,
-			StreamingDiscovery:   CapabilitySupported,
-			WatchSources:         CapabilitySupported,
-			ClassifyChangedPath:  CapabilitySupported,
-			FindSource:           CapabilitySupported,
-			CompositeFingerprint: CapabilitySupported,
-			MultiSessionSource:   CapabilitySupported,
-			AppOwnedStore:        CapabilitySupported,
-			PerSessionErrors:     CapabilityNotApplicable,
-			ExcludedSessions:     CapabilityNotApplicable,
-			ForceReplaceOnParse:  CapabilitySupported,
+			DiscoverSources:              CapabilitySupported,
+			StreamingDiscovery:           CapabilitySupported,
+			WatchSources:                 CapabilitySupported,
+			ClassifyChangedPath:          CapabilitySupported,
+			FindSource:                   CapabilitySupported,
+			CompositeFingerprint:         CapabilitySupported,
+			MultiSessionSource:           CapabilitySupported,
+			AppOwnedStore:                CapabilitySupported,
+			StoredMemberFreshnessListing: CapabilitySupported,
+			PerSessionErrors:             CapabilityNotApplicable,
+			ExcludedSessions:             CapabilityNotApplicable,
+			ForceReplaceOnParse:          CapabilitySupported,
 		},
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,

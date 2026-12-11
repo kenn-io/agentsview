@@ -15,6 +15,7 @@ const virtualizerMock = vi.hoisted(() => ({
   getTotalSize: vi.fn(() => 1000),
   measureElement: vi.fn(),
   scrollToIndex: vi.fn(),
+  cancelScroll: vi.fn(),
   scrollToOffset: vi.fn(),
   getOffsetForIndex: vi.fn((index: number) => [index * 120, "start"]),
 }));
@@ -76,13 +77,7 @@ beforeEach(() => {
     message(1, "[Thinking]\nneedle\n[/Thinking]", { has_thinking: true }),
     message(2, "", {
       has_tool_use: true,
-      tool_calls: [
-        {
-          category: "",
-          tool_name: "Read",
-          result_content: "needle",
-        },
-      ],
+      tool_calls: [{ call_index: 0, category: "", tool_name: "Read", result_content: "needle" }],
     }),
   ];
   messages.messageCount = 3;
@@ -115,6 +110,51 @@ afterEach(async () => {
 });
 
 describe("MessageList search visibility", () => {
+  it("finds and opens delegation messages", async () => {
+    messages.messages = [
+      message(
+        0,
+        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle first",
+        {
+          role: "user",
+          is_system: true,
+        },
+      ),
+      message(
+        1,
+        "[Message] timestamp=2026-12-02T20:40:34Z sender=agent priority=MESSAGE_PRIORITY_HIGH content=needle follow-up",
+        {
+          role: "user",
+          is_system: true,
+        },
+      ),
+    ];
+    messages.messageCount = 2;
+    ui.showAllBlocks();
+    ui.setTranscriptMode("normal");
+    component = mount(MessageList, { target: document.body });
+    await tick();
+    inSessionSearch.open();
+    inSessionSearch.query = "needle";
+    await tick();
+    await vi.advanceTimersByTimeAsync(200);
+    await tick();
+    expect(inSessionSearch.total).toBe(2);
+    const cards = document.querySelectorAll<HTMLDetailsElement>(".system-boundary details");
+    expect(cards[0]?.open).toBe(true);
+    expect(cards[1]?.open).toBe(false);
+    expect(cards[0]?.querySelector('[data-search-current="true"]')).not.toBeNull();
+    cards[1]?.querySelector("summary")?.click();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+    inSessionSearch.next();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+    inSessionSearch.next();
+    await tick();
+    expect(cards[1]?.open).toBe(true);
+  });
+
   it("respects block filters and focused mode while searching without changing preferences", async () => {
     component = mount(MessageList, { target: document.body });
     await tick();

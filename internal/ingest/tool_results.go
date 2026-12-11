@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // PairAndFilterContext attaches result carriers to calls and removes empty
@@ -60,10 +59,15 @@ func PairToolResultsContext(
 			if !ok {
 				continue
 			}
+			needDecode := result.Source != "" || !blocked[call.Category]
+			var decoded string
+			if needDecode {
+				decoded = result.DecodedContent()
+			}
 			if result.Source != "" {
 				event := db.ToolResultEvent{
 					ToolUseID: result.ToolUseID, Source: result.Source,
-					Status: result.Status, Content: parser.DecodeContent(result.ContentRaw),
+					Status: result.Status, Content: decoded,
 					Timestamp: message.Timestamp, EventIndex: len(call.ResultEvents),
 				}
 				event.ContentLength = db.ResolveResultContentLength(event.Content, result.ContentLength)
@@ -72,7 +76,7 @@ func PairToolResultsContext(
 			}
 			call.ResultContentLength = result.ContentLength
 			if !blocked[call.Category] {
-				call.ResultContent = parser.DecodeContent(result.ContentRaw)
+				call.ResultContent = decoded
 				call.ResultContentLength = db.ResolveResultContentLength(
 					call.ResultContent, result.ContentLength,
 				)
@@ -140,17 +144,21 @@ func SummarizeToolResultEventsContext(
 	latestByAgent := make(map[string]agentSummary)
 	orderedAgents := make([]string, 0, len(events))
 	lastAnonymous := ""
-	allHaveAgentID := true
+	hasAnonymous := false
 	for _, event := range events {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if strings.TrimSpace(event.Content) == "" {
+		if event.SummaryParticipates != nil {
+			if !*event.SummaryParticipates {
+				continue
+			}
+		} else if strings.TrimSpace(event.Content) == "" {
 			continue
 		}
 		agentID := strings.TrimSpace(event.AgentID)
 		if agentID == "" {
-			allHaveAgentID = false
+			hasAnonymous = true
 			lastAnonymous = event.Content
 			continue
 		}
@@ -163,7 +171,7 @@ func SummarizeToolResultEventsContext(
 	switch {
 	case len(latestByAgent) == 1:
 		summary = latestByAgent[orderedAgents[0]].content
-		if lastAnonymous != "" {
+		if hasAnonymous {
 			summary += "\n\n" + lastAnonymous
 		}
 	case len(latestByAgent) == 0:
@@ -173,7 +181,7 @@ func SummarizeToolResultEventsContext(
 		for _, agentID := range orderedAgents {
 			parts = append(parts, agentID+":\n"+latestByAgent[agentID].content)
 		}
-		if !allHaveAgentID && lastAnonymous != "" {
+		if hasAnonymous {
 			parts = append(parts, lastAnonymous)
 		}
 		summary = strings.Join(parts, "\n\n")

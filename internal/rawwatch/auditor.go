@@ -16,16 +16,18 @@ import (
 
 // AuditResult summarizes bounded work for one provider pass.
 type AuditResult struct {
-	Candidates   int
-	Changed      int
-	Unsupported  int
-	PassFinished bool
-	Visited      int
-	Captured     int
-	Unchanged    int
-	Tombstoned   int
-	Degraded     int
-	Complete     bool
+	Candidates       int
+	Changed          int
+	Unsupported      int
+	PassFinished     bool
+	Visited          int
+	Captured         int
+	Unchanged        int
+	Tombstoned       int
+	Degraded         int
+	Complete         bool
+	IncompleteReason string
+	omittedSources   bool
 }
 
 // Auditor rotates capture work and repairs sources missed by watcher events.
@@ -89,6 +91,7 @@ type auditDiscoveryScan struct {
 	checkedBefore int
 	checkedAfter  int
 	failed        bool
+	rejected      bool
 	events        <-chan auditDiscoveryEvent
 	cancel        context.CancelFunc
 	resume        chan struct{}
@@ -230,18 +233,29 @@ func (a *Auditor) auditProviderBounded(
 			a.stopDiscoveryScan(providerType)
 			return result, err
 		}
-		switch capture.Status {
-		case rawcapture.StatusCaptured:
-			result.Captured++
-		case rawcapture.StatusUnchanged:
-			result.Unchanged++
-		case rawcapture.StatusDegraded:
-			scan.failed = true
-			result.Degraded++
-		}
+		result.countCapture(capture.Status, scan)
 		if remaining == 0 {
 			return result, nil
 		}
+	}
+}
+
+// countCapture records one capture outcome. A degraded or rejected source
+// leaves the scan incomplete; only degraded also ends a backfill attempt, and
+// a rejected one makes a bounded watch pass report incomplete without changing
+// which absent sources reconcile.
+func (r *AuditResult) countCapture(status rawcapture.Status, scan *auditDiscoveryScan) {
+	switch status {
+	case rawcapture.StatusCaptured:
+		r.Captured++
+	case rawcapture.StatusUnchanged:
+		r.Unchanged++
+	case rawcapture.StatusDegraded:
+		scan.failed = true
+		r.Degraded++
+	case rawcapture.StatusRejected:
+		scan.failed = true
+		scan.rejected = true
 	}
 }
 
@@ -364,12 +378,16 @@ func (a *Auditor) finishDiscoveryScan(
 			}
 			*traversalRemaining--
 			if !rawAuditRootsComplete(ctx, scan.roots[scan.checkedAfter:scan.checkedAfter+1]) {
-				scan.failed = true
+				result.PassFinished = true
+				a.stopDiscoveryScan(providerType)
+				return result, event.err
 			}
 			scan.checkedAfter++
 		}
 		result.PassFinished = true
 		result.Complete = event.complete && event.err == nil && !scan.failed
+		result.omittedSources = (scan.rejected && event.complete && event.err == nil) ||
+			parser.OnlyRawCaptureOmissions(event.err)
 		a.stopDiscoveryScan(providerType)
 		return result, event.err
 	}
@@ -393,8 +411,11 @@ func (a *Auditor) finishDiscoveryScan(
 		}
 	}
 	result.PassFinished = true
-	result.Complete = discoveryComplete
-	if result.Complete {
+	result.Complete = discoveryComplete && !scan.rejected
+	if !result.Complete {
+		result.IncompleteReason = classifyAuditIncompleteReason(event.err, scan.rejected)
+	}
+	if discoveryComplete {
 		for _, checkpoint := range scan.known {
 			if remaining == 0 {
 				break
@@ -471,6 +492,13 @@ func (a *Auditor) nextKnownSourcePage(
 		rootIndex := (start + offset) % len(roots)
 		a.nextKnownRoot[provider] = (rootIndex + 1) % len(roots)
 		*traversalRemaining--
+		if roots[rootIndex].Optional {
+			if _, err := os.Stat(roots[rootIndex].Path); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, nil, err
+			}
+		}
 		if !rawAuditRootsComplete(ctx, []parser.WatchRoot{roots[rootIndex]}) {
 			continue
 		}
@@ -506,13 +534,13 @@ func (a *Auditor) auditProviderFull(
 	provider parser.Provider,
 ) (AuditResult, error) {
 	result := AuditResult{}
-	discovery, err := parser.DiscoverRawCaptureSources(ctx, provider)
-	if _, ok := errors.AsType[parser.DiscoveryIncompleteError](err); ok {
+	discovery, discoveryErr := parser.DiscoverRawCaptureSources(ctx, provider)
+	if _, ok := errors.AsType[parser.DiscoveryIncompleteError](discoveryErr); ok {
 		discovery.Complete = false
-	} else if errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(discoveryErr, os.ErrNotExist) {
 		discovery.Complete = false
-	} else if err != nil {
-		return result, err
+	} else if discoveryErr != nil {
+		return result, discoveryErr
 	}
 	sources := discovery.Sources
 	type discoveredSource struct {
@@ -551,6 +579,13 @@ func (a *Auditor) auditProviderFull(
 	degradedRootIDs := make(map[string]struct{})
 	if discovery.Complete {
 		for _, watchRoot := range watchPlan.Roots {
+			if watchRoot.Optional {
+				if _, err := os.Stat(watchRoot.Path); errors.Is(err, os.ErrNotExist) {
+					continue
+				} else if err != nil {
+					return result, err
+				}
+			}
 			root, err := a.store.ResolveConfiguredRoot(
 				ctx, provider.Definition().Type, watchRoot.Path,
 			)
@@ -584,6 +619,7 @@ func (a *Auditor) auditProviderFull(
 			result.Tombstoned++
 		}
 	}
+	var rejected bool
 	for _, item := range discovered {
 		capture, err := a.capturer.Capture(ctx, provider, item.source)
 		result.Visited++
@@ -603,6 +639,10 @@ func (a *Auditor) auditProviderFull(
 		case rawcapture.StatusDegraded:
 			result.Degraded++
 			degradedRootIDs[item.rootID] = struct{}{}
+		case rawcapture.StatusRejected:
+			rejected = true
+			result.Degraded++
+			degradedRootIDs[item.rootID] = struct{}{}
 		}
 	}
 	for rootID := range reconciledRootIDs {
@@ -615,7 +655,53 @@ func (a *Auditor) auditProviderFull(
 			)
 		}
 	}
+	result.PassFinished = true
+	if !result.Complete || rejected {
+		result.IncompleteReason = classifyAuditIncompleteReason(discoveryErr, rejected)
+	}
 	return result, nil
+}
+
+func classifyAuditIncompleteReason(err error, rejected bool) string {
+	switch {
+	case rejected:
+		return "capture skipped rejected sources"
+	case errors.Is(err, parser.ErrInvalidRawCapturePlan):
+		return "capture skipped sources exceeding limits"
+	case err != nil && !onlyNotExistError(err):
+		if reason := ClassifyError(err); reason != "" {
+			return reason
+		}
+		return "capture discovery incomplete"
+	default:
+		return ""
+	}
+}
+
+func onlyNotExistError(err error) bool {
+	if err == nil {
+		return false
+	}
+	//nolint:errorlint // Inspect every branch of a joined error tree so a non-ENOENT sibling is never masked.
+	switch current := err.(type) {
+	case interface{ Unwrap() []error }:
+		foundNonMarker := false
+		for _, member := range current.Unwrap() {
+			if _, isMarker := member.(parser.DiscoveryIncompleteError); isMarker {
+				continue
+			}
+			foundNonMarker = true
+			if !onlyNotExistError(member) {
+				return false
+			}
+		}
+		return foundNonMarker
+	case interface{ Unwrap() error }:
+		if inner := current.Unwrap(); inner != nil {
+			return onlyNotExistError(inner)
+		}
+	}
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func rawAuditRootsComplete(ctx context.Context, roots []parser.WatchRoot) bool {
@@ -625,6 +711,9 @@ func rawAuditRootsComplete(ctx context.Context, roots []parser.WatchRoot) bool {
 		}
 		dir, err := os.Open(root.Path)
 		if err != nil {
+			if root.Optional && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return false
 		}
 		info, statErr := dir.Stat()

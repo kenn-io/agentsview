@@ -12,36 +12,50 @@ extra_css = ["stylesheets/extra.css"]
 extra_javascript = ["javascripts/lightbox.js"]
 use_directory_urls = true
 nav = [
-  {"Quick Start" = "quickstart.md"},
-  {"Changelog" = "changelog.md"},
-  {"Contributing" = "contributing.md"},
-  {"Configuration" = "configuration.md"},
-  {"Usage Guide" = "usage.md"},
-  {"Activity" = "activity.md"},
-  {"Data" = "data.md"},
-  {"Recent Edits" = "recent-edits.md"},
-  {"Session Intelligence" = "session-intelligence.md"},
-  {"MCP Server" = "mcp.md"},
-  {"Token Usage & Costs" = "token-usage.md"},
-  {"One-shot CI Capture" = "one-shot-capture.md"},
-  {"Chat Import" = "chat-import.md"},
-  {"Quality" = "quality.md"},
-  {"CLI Reference" = "commands.md"},
-  {"Session Export" = "session-export.md"},
-  {"Conversation Export" = "conversation-export.md"},
-  {"Reporting Export" = "reporting-export.md"},
-  {"Stats" = "stats.md"},
-  {"Session API" = "session-api.md"},
-  {"Semantic Search" = "semantic-search.md"},
-  {"Semantic Search Internals" = "semantic-search-internals.md"},
-  {"Recall (Experimental)" = "recall.md"},
-  {"Remote Access" = "remote-access.md"},
-  {"Artifact Folder Sync" = "artifact-sync.md"},
-  {"Filesystem Session Sync" = "filesystem-sync.md"},
-  {"PostgreSQL Sync" = "pg-sync.md"},
-  {"Hosted Raw Sync" = "hosted-raw-sync.md"},
-  {"DuckDB Mirror" = "duckdb.md"},
-  {"ClickHouse Sync" = "clickhouse-sync.md"},
+  {"Getting Started" = [
+    {"Quick Start" = "quickstart.md"},
+    {"Usage Guide" = "usage.md"},
+    {"Configuration" = "configuration.md"},
+    {"Data" = "data.md"},
+  ]},
+  {"Browsing & Search" = [
+    {"Recent Edits" = "recent-edits.md"},
+    {"Semantic Search" = "semantic-search.md"},
+    {"Semantic Search Internals" = "semantic-search-internals.md"},
+    {"Recall (Experimental)" = "recall.md"},
+  ]},
+  {"Costs, Activity & Quality" = [
+    {"Token Usage & Costs" = "token-usage.md"},
+    {"Activity" = "activity.md"},
+    {"Session Intelligence" = "session-intelligence.md"},
+    {"Quality" = "quality.md"},
+    {"Stats" = "stats.md"},
+  ]},
+  {"Agents & Integrations" = [
+    {"MCP Server" = "mcp.md"},
+    {"Chat Import" = "chat-import.md"},
+    {"Kata" = "kata.md"},
+    {"One-shot CI Capture" = "one-shot-capture.md"},
+  ]},
+  {"CLI, API & Exports" = [
+    {"CLI Reference" = "commands.md"},
+    {"Session API" = "session-api.md"},
+    {"Session Export" = "session-export.md"},
+    {"Conversation Export" = "conversation-export.md"},
+    {"Reporting Export" = "reporting-export.md"},
+  ]},
+  {"Sync & Multi-Machine" = [
+    {"Remote Access" = "remote-access.md"},
+    {"PostgreSQL Sync" = "pg-sync.md"},
+    {"ClickHouse Sync" = "clickhouse-sync.md"},
+    {"Hosted Raw Sync" = "hosted-raw-sync.md"},
+    {"Filesystem Session Sync" = "filesystem-sync.md"},
+    {"Artifact Folder Sync" = "artifact-sync.md"},
+  ]},
+  {"Project" = [
+    {"Changelog" = "changelog.md"},
+    {"Contributing" = "contributing.md"},
+  ]},
 ]
 
 [project.extra]
@@ -50,6 +64,11 @@ homepage = "/"
 [project.theme]
 variant = "modern"
 custom_dir = "overrides"
+# Generated from overrides/partials/logo.html during the build (mirrors
+# frontend/public/favicon.svg) so main keeps no tracked docs SVG.
+favicon = "assets/images/favicon.svg"
+# stylesheets/extra.css declares the self-hosted faces; the build embeds them.
+font = false
 features = [
   "navigation.instant",
   "navigation.instant.progress",

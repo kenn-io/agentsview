@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // geminiInsightModel is the model passed to the gemini CLI
@@ -217,7 +218,7 @@ func collectStreamLines(
 func generateClaude(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"-p", "--output-format", "json",
 		"--no-session-persistence",
@@ -349,7 +350,7 @@ func parseCLIResult(data []byte) (result, model string) {
 func generateCodex(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"exec", "--json",
 		"--sandbox", "read-only",
@@ -558,7 +559,7 @@ func windowsArgLength(s string) int {
 func generateCopilot(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"-p", prompt,
 		"--silent",
@@ -636,7 +637,7 @@ func generateGemini(
 	if strings.TrimSpace(cfg.Sandbox) == "" && !cfg.AllowUnsafe {
 		return Result{}, errors.New("gemini insights require an explicit sandbox or unsafe opt-in; set [agent.gemini].sandbox to a Gemini sandbox provider or [agent.gemini].allow_unsafe = true")
 	}
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"--model", geminiInsightModel,
 		"--output-format", "stream-json",
@@ -809,7 +810,7 @@ var ansiRE = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
 func generateKiro(
 	ctx context.Context, path, prompt string, onLog LogFunc,
 ) (Result, error) {
-	cmd := exec.CommandContext(
+	cmd := consolewindow.CommandContext(
 		ctx, path,
 		"chat",
 		"--no-interactive",

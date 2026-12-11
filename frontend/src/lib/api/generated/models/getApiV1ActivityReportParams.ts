@@ -6,6 +6,10 @@ import type { GetApiV1ActivityReportPreset } from "./getApiV1ActivityReportPrese
 
 export type GetApiV1ActivityReportParams = {
   /**
+   * Return all sessions without pagination
+   */
+  all_sessions?: boolean;
+  /**
    * Range preset
    */
   preset?: GetApiV1ActivityReportPreset;

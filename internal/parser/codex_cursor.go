@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -20,12 +22,24 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 11 persists whether the active turn was imported.
+	// Version 10 persists pendingUsageRecordTotal so an incremental resume
+	// split between a compaction token_usage_record and its compacted line can
+	// still exclude the compaction's tokens from recordTotalSinceTokenCount.
+	// Version 9 persists token_usage_record state: the record identity, the
+	// pending record awaiting its token_count mirror, and the previous
+	// token_count's repeat key and cumulative total, kept separate so each
+	// dedupe decision survives an incremental resume.
+	// Version 6 digests the whole token_count info object, including the
+	// cumulative total, instead of last_token_usage alone; a version 5 digest
+	// cannot recognize a repeat that straddles the resume offset.
+	// Version 5 stores the service-tier billing identity.
 	// Version 4 stores the current reasoning effort alongside the model.
 	// Version 3 replaces duplicate IDs with their latest occurrence, matching
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 4
+	codexCursorCheckpointVersion   = 11
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -50,21 +64,37 @@ type codexPendingToolCall struct {
 // though the already-persisted prefix had just been scanned. It deliberately
 // excludes parsed messages, raw transcript data, tool maps, and open files.
 type codexCursorState struct {
-	model                    string
-	reasoningEffort          string
-	cwd                      string
-	agentPath                string
-	firstUserDigest          [sha256.Size]byte
-	firstUserSeen            bool
-	sawUserTurnAfterFirst    bool
-	mayReplayFirstUserPrompt bool
-	lastTokenUsageDigest     [sha256.Size]byte
-	lastTokenUsageSeen       bool
-	forkGate                 codexForkGate
-	lastTaskEvent            string
-	pendingCalls             [codexCursorMaxPendingCalls]codexPendingToolCall
-	pendingCallCount         uint8
-	pendingCallsOverflow     bool
+	model                      string
+	reasoningEffort            string
+	serviceTierProviderID      string
+	cwd                        string
+	agentPath                  string
+	firstUserDigest            [sha256.Size]byte
+	firstUserSeen              bool
+	importedTurn               bool
+	sawUserTurnAfterFirst      bool
+	mayReplayFirstUserPrompt   bool
+	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
+	lastTokenUsageRecordDigest [sha256.Size]byte // last record's per-call counters
+	pendingUsageRecordDigest   [sha256.Size]byte // per-call counters awaiting mirror
+	lastTokenUsageSeen         bool
+	lastTokenCountSeen         bool
+	lastTokenCountTotalKnown   bool
+	lastTokenCountTotal        int64 // previous token_count cumulative total_tokens
+	recordTotalSinceTokenCount int64 // total_tokens of records counted since then
+	pendingUsageRecordTotal    int64 // per-call total_tokens of the pending record
+	// pendingUsageRecordThreadTotal is the pending record's
+	// thread_token_usage.total_tokens, the session total after its response.
+	pendingUsageRecordThreadTotal      int64
+	pendingUsageRecordThreadTotalKnown bool
+	lastTokenUsageResponseID           string
+	pendingUsageRecordResponseID       string
+	pendingUsageRecord                 bool
+	forkGate                           codexForkGate
+	lastTaskEvent                      string
+	pendingCalls                       [codexCursorMaxPendingCalls]codexPendingToolCall
+	pendingCallCount                   uint8
+	pendingCallsOverflow               bool
 }
 
 // MarshalBinary encodes the compact continuation state for persistence.
@@ -92,7 +122,7 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(uint8(codexCursorCheckpointVersion)); err != nil {
 		return nil, err
 	}
-	for _, str := range []string{s.model, s.reasoningEffort, s.cwd, s.agentPath} {
+	for _, str := range []string{s.model, s.reasoningEffort, s.serviceTierProviderID, s.cwd, s.agentPath} {
 		if err := writeStr(str); err != nil {
 			return nil, err
 		}
@@ -100,7 +130,7 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(s.firstUserDigest); err != nil {
 		return nil, err
 	}
-	flags := uint8(0)
+	flags := uint16(0)
 	if s.firstUserSeen {
 		flags |= 1 << 0
 	}
@@ -113,11 +143,49 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if s.lastTokenUsageSeen {
 		flags |= 1 << 3
 	}
+	if s.pendingUsageRecord {
+		flags |= 1 << 4
+	}
+	if s.lastTokenCountSeen {
+		flags |= 1 << 5
+	}
+	if s.lastTokenCountTotalKnown {
+		flags |= 1 << 6
+	}
+	if s.pendingUsageRecordThreadTotalKnown {
+		flags |= 1 << 7
+	}
+	if s.importedTurn {
+		flags |= 1 << 8
+	}
 	if err := write(flags); err != nil {
 		return nil, err
 	}
 	if err := write(s.lastTokenUsageDigest); err != nil {
 		return nil, err
+	}
+	if err := write(s.lastTokenUsageRecordDigest); err != nil {
+		return nil, err
+	}
+	if err := write(s.pendingUsageRecordDigest); err != nil {
+		return nil, err
+	}
+	if err := write(s.lastTokenCountTotal); err != nil {
+		return nil, err
+	}
+	if err := write(s.recordTotalSinceTokenCount); err != nil {
+		return nil, err
+	}
+	if err := write(s.pendingUsageRecordTotal); err != nil {
+		return nil, err
+	}
+	if err := write(s.pendingUsageRecordThreadTotal); err != nil {
+		return nil, err
+	}
+	for _, str := range []string{s.lastTokenUsageResponseID, s.pendingUsageRecordResponseID} {
+		if err := writeStr(str); err != nil {
+			return nil, err
+		}
 	}
 	if err := writeStr(s.lastTaskEvent); err != nil {
 		return nil, err
@@ -148,6 +216,12 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 		}
 	}
 	return buf.Bytes(), nil
+}
+
+// IsCodexCursor reports whether data decodes as a current Codex cursor.
+func IsCodexCursor(data []byte) bool {
+	var s codexCursorState
+	return s.UnmarshalBinary(data) == nil
 }
 
 // UnmarshalBinary restores the state written by MarshalBinary. Any version,
@@ -193,6 +267,9 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if s.reasoningEffort, err = readStr(); err != nil {
 		return err
 	}
+	if s.serviceTierProviderID, err = readStr(); err != nil {
+		return err
+	}
 	if s.cwd, err = readStr(); err != nil {
 		return err
 	}
@@ -202,7 +279,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if err := read(&s.firstUserDigest); err != nil {
 		return err
 	}
-	var flags uint8
+	var flags uint16
 	if err := read(&flags); err != nil {
 		return err
 	}
@@ -210,7 +287,36 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	s.sawUserTurnAfterFirst = flags&(1<<1) != 0
 	s.mayReplayFirstUserPrompt = flags&(1<<2) != 0
 	s.lastTokenUsageSeen = flags&(1<<3) != 0
+	s.pendingUsageRecord = flags&(1<<4) != 0
+	s.lastTokenCountSeen = flags&(1<<5) != 0
+	s.lastTokenCountTotalKnown = flags&(1<<6) != 0
+	s.pendingUsageRecordThreadTotalKnown = flags&(1<<7) != 0
+	s.importedTurn = flags&(1<<8) != 0
 	if err := read(&s.lastTokenUsageDigest); err != nil {
+		return err
+	}
+	if err := read(&s.lastTokenUsageRecordDigest); err != nil {
+		return err
+	}
+	if err := read(&s.pendingUsageRecordDigest); err != nil {
+		return err
+	}
+	if err := read(&s.lastTokenCountTotal); err != nil {
+		return err
+	}
+	if err := read(&s.recordTotalSinceTokenCount); err != nil {
+		return err
+	}
+	if err := read(&s.pendingUsageRecordTotal); err != nil {
+		return err
+	}
+	if err := read(&s.pendingUsageRecordThreadTotal); err != nil {
+		return err
+	}
+	if s.lastTokenUsageResponseID, err = readStr(); err != nil {
+		return err
+	}
+	if s.pendingUsageRecordResponseID, err = readStr(); err != nil {
 		return err
 	}
 	if s.lastTaskEvent, err = readStr(); err != nil {
@@ -334,25 +440,24 @@ func (s *codexCursorState) forgetToolCall(id string) {
 }
 
 // observeUserPrompt advances the first-user replay state using only a digest
-// of the full normalized prompt. first reports the initial genuine prompt;
-// replay reports the one positively identified post-abort re-emission that the
-// caller must suppress.
-func (s *codexCursorState) observeUserPrompt(content string) (first, replay bool) {
+// of the full normalized prompt. replay reports the one positively identified
+// post-abort re-emission of the initial prompt that the caller must suppress.
+func (s *codexCursorState) observeUserPrompt(content string) (replay bool) {
 	digest := sha256.Sum256([]byte(content))
 	if !s.firstUserSeen {
 		s.firstUserDigest = digest
 		s.firstUserSeen = true
-		return true, false
+		return false
 	}
 	if digest == s.firstUserDigest &&
 		!s.sawUserTurnAfterFirst &&
 		s.mayReplayFirstUserPrompt {
 		s.mayReplayFirstUserPrompt = false
-		return false, true
+		return true
 	}
 	s.sawUserTurnAfterFirst = true
 	s.mayReplayFirstUserPrompt = false
-	return false, false
+	return false
 }
 
 func (s *codexCursorState) markFirstUserReplayPossible() {
@@ -372,22 +477,150 @@ func (s *codexCursorState) observeTaskEvent(eventType string) {
 	}
 }
 
-// observeTokenUsage records the streaming token payload compactly and reports
-// whether it repeats the most recently observed payload.
-func (s *codexCursorState) observeTokenUsage(raw, responseID string) bool {
-	canonical := jsontext.Value(raw).Clone()
-	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
-		return false
+// tokenUsageDigest normalizes only the per-call counters shared by Codex's
+// token_usage_record and token_count schemas. It intentionally excludes
+// response IDs and cumulative totals so a token_count can mirror a record.
+func tokenUsageDigest(raw string) [sha256.Size]byte {
+	usage := gjson.Parse(raw)
+	fields := make([]int64, 0, 6)
+	for _, key := range []string{"input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
+		fields = append(fields, usage.Get(key).Int())
 	}
-	if responseID != "" {
-		// JSON has no literal NUL, so the response ID cannot blur the boundary.
-		canonical = append(append(canonical, 0), responseID...)
+	encoded := fmt.Sprintf("codex-token-usage-v1:%d:%d:%d:%d:%d:%d", fields[0], fields[1], fields[2], fields[3], fields[4], fields[5])
+	return sha256.Sum256([]byte(encoded))
+}
+
+func (s *codexCursorState) expirePendingUsageRecord() {
+	s.pendingUsageRecord = false
+	s.pendingUsageRecordDigest = [sha256.Size]byte{}
+	s.pendingUsageRecordResponseID = ""
+	s.pendingUsageRecordTotal = 0
+	s.pendingUsageRecordThreadTotal = 0
+	s.pendingUsageRecordThreadTotalKnown = false
+}
+
+// observeCompacted removes an unmirrored compaction record's tokens from
+// recordTotalSinceTokenCount because foreground remote compaction advances
+// thread_token_usage without advancing token_count.total_token_usage. Local
+// compaction emits its token_count mirror before the compacted line, so
+// pendingUsageRecord is already false there.
+func (s *codexCursorState) observeCompacted(compactionResponseID string) {
+	if !s.pendingUsageRecord {
+		return
+	}
+	if compactionResponseID != "" && s.pendingUsageRecordResponseID != "" && compactionResponseID != s.pendingUsageRecordResponseID {
+		return
+	}
+	s.recordTotalSinceTokenCount = max(0, s.recordTotalSinceTokenCount-s.pendingUsageRecordTotal)
+	s.expirePendingUsageRecord()
+}
+
+// clearUsageDedupKeys resets record and token_count dedup keys at a fork's
+// parent-to-child boundary while preserving the cumulative token_count
+// baseline seeded from suppressed parent replay.
+func (s *codexCursorState) clearUsageDedupKeys() {
+	s.lastTokenUsageSeen = false
+	s.lastTokenUsageRecordDigest = [sha256.Size]byte{}
+	s.lastTokenUsageResponseID = ""
+	s.lastTokenCountSeen = false
+	s.lastTokenUsageDigest = [sha256.Size]byte{}
+}
+
+// expireUsageRecordAtTurn ends the pending mirror at a turn boundary. A record
+// without a response ID has only its counters as identity, so that identity
+// also ends with the turn; a record with a response ID keeps deduplicating.
+func (s *codexCursorState) expireUsageRecordAtTurn() {
+	s.expirePendingUsageRecord()
+	s.forgetIDlessUsageRecord()
+}
+
+func (s *codexCursorState) forgetIDlessUsageRecord() {
+	if s.lastTokenUsageSeen && s.lastTokenUsageResponseID == "" {
+		s.lastTokenUsageRecordDigest = [sha256.Size]byte{}
+		s.lastTokenUsageSeen = false
+	}
+}
+
+// codexUsageTotalTokens returns the per-call token total from a Codex usage
+// object, falling back to input_tokens + output_tokens when total_tokens is
+// absent or zero.
+func codexUsageTotalTokens(raw string) int64 {
+	usage := gjson.Parse(raw)
+	if total := usage.Get("total_tokens").Int(); total > 0 {
+		return total
+	}
+	return usage.Get("input_tokens").Int() + usage.Get("output_tokens").Int()
+}
+
+// observeTokenUsageRecord applies record-level deduplication while retaining
+// the record identity across its mirrored token_count event. A repeated record
+// leaves all deduplication state untouched.
+func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threadTotal int64, hasThreadTotal bool) bool {
+	digest := tokenUsageDigest(raw)
+	duplicate := s.lastTokenUsageSeen && s.lastTokenUsageRecordDigest == digest &&
+		((s.lastTokenUsageResponseID != "" && s.lastTokenUsageResponseID == responseID) ||
+			(s.lastTokenUsageResponseID == "" && responseID == ""))
+	if duplicate {
+		return true
+	}
+	total := codexUsageTotalTokens(raw)
+	s.lastTokenUsageRecordDigest = digest
+	s.lastTokenUsageResponseID = responseID
+	s.lastTokenUsageSeen = true
+	s.pendingUsageRecordDigest = digest
+	s.pendingUsageRecordResponseID = responseID
+	s.pendingUsageRecordTotal = total
+	s.pendingUsageRecordThreadTotal = threadTotal
+	s.pendingUsageRecordThreadTotalKnown = hasThreadTotal
+	s.pendingUsageRecord = true
+	s.recordTotalSinceTokenCount += total
+	return false
+}
+
+// observeTokenUsage dedupes token_count by its full info object, separately
+// from record identity, so an unchanged repeat never consumes a record's
+// pending mirror. A token_count mirrors the pending record when its per-call
+// counters match and its cumulative total fits the records counted since the
+// previous token_count (or, before the first token_count in this file, does
+// not exceed the record's thread total). Comparing the delta from the previous
+// token_count first keeps matching mirrors after foreground remote compaction,
+// which advances thread_token_usage without advancing token_count's cumulative
+// total, and in resumed legacy sessions whose thread total starts behind
+// token_count. A larger total means it also covers this token_count's own
+// response, so both count. With neither total, matching counters are a mirror.
+func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
+	canonical := jsontext.Value(dedupKey).Clone()
+	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		canonical = jsontext.Value(dedupKey)
 	}
 	digest := sha256.Sum256(canonical)
-	duplicate := s.lastTokenUsageSeen && digest == s.lastTokenUsageDigest
+	if s.lastTokenCountSeen && digest == s.lastTokenUsageDigest {
+		return true
+	}
+	mirror := s.pendingUsageRecord && tokenUsageDigest(raw) == s.pendingUsageRecordDigest
+	switch {
+	case !mirror || !hasCumulative:
+	case s.lastTokenCountTotalKnown && cumulative >= s.lastTokenCountTotal:
+		// A mirror grows total_token_usage by at most the records counted
+		// since the previous token_count; a separate response adds its own
+		// tokens on top.
+		mirror = cumulative-s.lastTokenCountTotal <= s.recordTotalSinceTokenCount
+	case s.pendingUsageRecordThreadTotalKnown:
+		// Before the first token_count in this file (a fresh session, fork, or
+		// revert page), the record's thread total bounds a mirror even when an
+		// earlier compaction left total_token_usage behind thread_token_usage.
+		mirror = cumulative <= s.pendingUsageRecordThreadTotal
+	}
 	s.lastTokenUsageDigest = digest
-	s.lastTokenUsageSeen = true
-	return duplicate
+	s.lastTokenCountSeen = true
+	s.lastTokenCountTotal = cumulative
+	s.lastTokenCountTotalKnown = hasCumulative
+	s.recordTotalSinceTokenCount = 0
+	s.expirePendingUsageRecord()
+	if !mirror {
+		s.forgetIDlessUsageRecord()
+	}
+	return mirror
 }
 
 type codexCursorKey struct {
@@ -534,9 +767,12 @@ func newCodexCursorKey(
 func cloneCodexCursorState(state codexCursorState) codexCursorState {
 	state.model = strings.Clone(state.model)
 	state.reasoningEffort = strings.Clone(state.reasoningEffort)
+	state.serviceTierProviderID = strings.Clone(state.serviceTierProviderID)
 	state.cwd = strings.Clone(state.cwd)
 	state.agentPath = strings.Clone(state.agentPath)
 	state.lastTaskEvent = strings.Clone(state.lastTaskEvent)
+	state.lastTokenUsageResponseID = strings.Clone(state.lastTokenUsageResponseID)
+	state.pendingUsageRecordResponseID = strings.Clone(state.pendingUsageRecordResponseID)
 	for i := range state.pendingCallCount {
 		state.pendingCalls[i].id = strings.Clone(state.pendingCalls[i].id)
 		state.pendingCalls[i].name = strings.Clone(state.pendingCalls[i].name)
@@ -555,9 +791,12 @@ func estimateCodexCursorEntryBytes(
 		len(key.path)+
 			len(state.model)+
 			len(state.reasoningEffort)+
+			len(state.serviceTierProviderID)+
 			len(state.cwd)+
 			len(state.agentPath)+
 			len(state.lastTaskEvent)+
+			len(state.lastTokenUsageResponseID)+
+			len(state.pendingUsageRecordResponseID)+
 			codexPendingCallStringBytes(state)+
 			len(state.forkGate.parentSessionID),
 	)

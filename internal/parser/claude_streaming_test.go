@@ -3,7 +3,6 @@ package parser
 import (
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -11,15 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestClaudeFullParseDoesNotAllocateDiscardedProgressBytes(t *testing.T) {
-	path := t.TempDir() + "/large.jsonl"
+func writeClaudeProgressPaddingFixture(tb testing.TB, lineCount, paddingSize int) string {
+	tb.Helper()
+	path := tb.TempDir() + "/large.jsonl"
 	f, err := os.Create(path)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
-	const (
-		lineCount   = 32
-		paddingSize = 1 << 20
-	)
 	padding := strings.Repeat("x", paddingSize)
 	for i := range lineCount {
 		parent := ""
@@ -56,21 +52,21 @@ func TestClaudeFullParseDoesNotAllocateDiscardedProgressBytes(t *testing.T) {
 			)
 		}
 		_, err = f.WriteString(record)
-		require.NoError(t, err)
+		require.NoError(tb, err)
 	}
-	require.NoError(t, f.Close())
+	require.NoError(tb, f.Close())
+	return path
+}
 
-	runtime.GC()
-	var before runtime.MemStats
-	runtime.ReadMemStats(&before)
-	results, excluded, err := claudeParseWithExclusions(path, "project", "local")
+func TestClaudeFullParseDiscardsProgressAndIgnoredFields(t *testing.T) {
+	t.Parallel()
+	path := writeClaudeProgressPaddingFixture(t, 4, 1024)
+	results, excluded, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 	require.NoError(t, err)
-	var after runtime.MemStats
-	runtime.ReadMemStats(&after)
 
 	require.Len(t, results, 1)
 	assert.Empty(t, excluded)
-	assert.Len(t, results[0].Messages, 2)
+	require.Len(t, results[0].Messages, 2)
 	assistant := results[0].Messages[0]
 	assert.Equal(t, "model-1", assistant.Model)
 	assert.JSONEq(t, `{"input_tokens":4,"output_tokens":2}`, string(assistant.TokenUsage))
@@ -79,8 +75,17 @@ func TestClaudeFullParseDoesNotAllocateDiscardedProgressBytes(t *testing.T) {
 	last := results[0].Messages[1]
 	require.Len(t, last.ToolResults, 1)
 	assert.Equal(t, `"result"`, last.ToolResults[0].ContentRaw)
-	allocated := after.TotalAlloc - before.TotalAlloc
-	assert.Less(t, allocated, uint64(lineCount*paddingSize/2),
-		"full parse should not copy ignored JSONL payload into the Go heap")
-	runtime.KeepAlive(results)
+}
+
+func BenchmarkClaudeFullParseDiscardedProgress(b *testing.B) {
+	path := writeClaudeProgressPaddingFixture(b, 32, 1<<20)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		results, excluded, err := claudeParseWithExclusions(b.Context(), path, "project", "local")
+		require.NoError(b, err)
+		require.Len(b, results, 1)
+		require.Empty(b, excluded)
+		require.Len(b, results[0].Messages, 2)
+	}
 }

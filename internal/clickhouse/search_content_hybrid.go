@@ -9,8 +9,8 @@ import (
 
 // hybridDisplay carries what one fused unit needs for presentation: the
 // anchor (session, ordinal) the match reports and enriches by, the unit's
-// ordinal span and subordinate flag, plus the leg's raw approximate snippet
-// text used only to center the redacted window.
+// ordinal span and subordinate flag, plus the vector leg's approximate
+// snippet or the keyword leg's dialogue and snippet window.
 type hybridDisplay struct {
 	sessionID    string
 	ordinal      int
@@ -18,6 +18,8 @@ type hybridDisplay struct {
 	ordinalEnd   int
 	subordinate  bool
 	snippet      string
+	content      string
+	matchedWords int
 }
 
 // hybridLeg is one rank-ordered fusion leg: entries for db.RRFMerge plus
@@ -38,20 +40,29 @@ const maxHybridKeywordBatches = 4
 // fused at unit granularity with db.RRFMerge. The keyword leg is the mirror's
 // recency-ordered term-AND ILIKE ranking, the same substitution the
 // PostgreSQL store makes for BM25. The caller has already validated the
-// filter and confirmed a searcher is wired.
+// filter before selecting either hybrid leg.
 func (s *Store) searchContentHybrid(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	searcher := s.getVectorSearcher()
-	if searcher == nil {
-		return db.ContentSearchPage{}, s.semanticUnavailableError()
+	var searcher db.VectorSearcher
+	if !f.KeywordOnly {
+		if searcher = s.getVectorSearcher(); searcher == nil {
+			return db.ContentSearchPage{}, s.semanticUnavailableError()
+		}
 	}
 	k := max(f.Limit*4, db.SemanticOverfetchMin)
-	vecLeg, err := s.hybridVectorLeg(ctx, f, searcher, k)
-	if err != nil {
-		return db.ContentSearchPage{}, err
+	kf := f
+	kf.Mode = "fts"
+	_, words, ranked := db.RouteContentWords(kf)
+	var vecLeg hybridLeg
+	var err error
+	if searcher != nil {
+		vecLeg, err = s.hybridVectorLeg(ctx, f, searcher, k)
+		if err != nil {
+			return db.ContentSearchPage{}, err
+		}
 	}
-	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, k)
+	kwLeg, err := s.hybridKeywordLeg(ctx, f, searcher, words, ranked, k)
 	if err != nil {
 		return db.ContentSearchPage{}, err
 	}
@@ -59,7 +70,7 @@ func (s *Store) searchContentHybrid(
 		return db.ContentSearchPage{}, nil
 	}
 	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked}, f.Limit)
-	return s.enrichHybridMatches(ctx, f, merged, vecLeg.display, kwLeg.display)
+	return s.enrichHybridMatches(ctx, f, words, ranked, merged, vecLeg.display, kwLeg.display)
 }
 
 // hybridVectorLeg over-fetches k semantic unit hits, drops any outside the
@@ -95,11 +106,11 @@ func (s *Store) hybridVectorLeg(
 // k with OFFSET continuation until the leg holds k entries, the stream is
 // exhausted, or maxHybridKeywordBatches is reached.
 func (s *Store) hybridKeywordLeg(
-	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, k int,
+	ctx context.Context, f db.ContentSearchFilter, searcher db.VectorSearcher, words db.ContentWords, ranked bool, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
 	for batch := range maxHybridKeywordBatches {
-		hits, err := s.fetchHybridKeywordBatch(ctx, f, k, batch*k)
+		hits, err := s.fetchHybridKeywordBatch(ctx, f, words, ranked, k, batch*k)
 		if err != nil {
 			return hybridLeg{}, err
 		}
@@ -117,27 +128,50 @@ func (s *Store) hybridKeywordLeg(
 // keyword message rows starting at offset. (session_id, ordinal) is the
 // deterministic tiebreak so OFFSET continuation is stable across batches.
 func (s *Store) fetchHybridKeywordBatch(
-	ctx context.Context, f db.ContentSearchFilter, k, offset int,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, k, offset int,
 ) ([]hybridDisplay, error) {
 	scopeWhere, scopeArgs := db.BuildSessionBaseFilterSQL(db.SemanticContentSessionFilter(f), db.ClickHouseQueryDialect())
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
 	kf := f
 	kf.Mode = "fts"
 	var args []any
-	contentPred := contentSearchPredicate("m.content", kf, &args)
+	contentPred := contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
-	rows, err := s.queryContext(ctx, `
-		SELECT m.session_id, m.ordinal, m.content
+	query := `
+		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
 		FROM messages m
 		JOIN sessions s ON s.id = m.session_id
-		WHERE `+contentPred+`
+		WHERE ` + contentPred + `
 			AND m.role IN ('user', 'assistant')
-			AND `+embeddableMessagePredicate("m")+`
-			AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`)
+			AND ` + embeddableMessagePredicate("m") + `
+			AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `)
 		ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC NULLS LAST,
 			m.session_id ASC, m.ordinal ASC
-		LIMIT ? OFFSET ?`, args...)
+		LIMIT ? OFFSET ?` + systemPrefixSettings
+	if ranked {
+		// Natural queries rank by matched words, counted once per candidate.
+		column := "COALESCE(m.dialogue_text, m.content)"
+		filter := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+		count := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+		query = `WITH candidates AS MATERIALIZED (
+			SELECT m.session_id, m.ordinal, ` + column + ` AS body,
+				COALESCE(s.ended_at, s.started_at, s.created_at) AS activity
+			FROM messages m
+			JOIN sessions s ON s.id = m.session_id
+			WHERE ` + db.WordFilterSQL(filter, column, kf, words, false) + `
+				AND m.role IN ('user', 'assistant')
+				AND ` + embeddableMessagePredicate("m") + `
+				AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `)
+		), ranked AS MATERIALIZED (
+			SELECT candidates.*, ` + db.WordCountSQL(count, "body", words) + ` AS n FROM candidates
+		)
+		SELECT session_id, ordinal, body, n FROM ranked WHERE n >= 1
+		ORDER BY n DESC, activity DESC NULLS LAST, session_id ASC, ordinal ASC
+		LIMIT ? OFFSET ?` + systemPrefixSettings + ", enable_materialized_cte = 1"
+		args = append(append(append(filter.Args(), scopeArgs...), count.Args()...), k, offset)
+	}
+	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse hybrid keyword leg: %w", err)
 	}
@@ -147,13 +181,11 @@ func (s *Store) fetchHybridKeywordBatch(
 		var hit hybridDisplay
 		var ordinal int64
 		var content string
-		if err := rows.Scan(&hit.sessionID, &ordinal, &content); err != nil {
+		if err := rows.Scan(&hit.sessionID, &ordinal, &content, &hit.matchedWords); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse hybrid keyword hit: %w", err)
 		}
 		hit.ordinal = int(ordinal)
-		start, end := db.FTSSnippetRange(f.Pattern, content)
-		lo, hi := db.SnippetBounds(content, start, end, db.ContentSnippetRadius)
-		hit.snippet = content[lo:hi]
+		hit.content = content
 		hits = append(hits, hit)
 	}
 	return hits, rows.Err()
@@ -174,7 +206,7 @@ func (s *Store) appendHybridKeywordHits(
 	for i, hit := range hits {
 		refs[i] = db.MessageRef{SessionID: hit.sessionID, Ordinal: hit.ordinal}
 	}
-	units, err := searcher.ResolveMessageUnits(ctx, refs)
+	units, err := db.ResolveHybridMessageUnits(ctx, searcher, refs)
 	if err != nil {
 		return fmt.Errorf("resolving keyword hits to units: %w", err)
 	}
@@ -258,10 +290,10 @@ func (s *Store) classifyUnitlessHybridHits(
 // enrichHybridMatches looks up metadata for the fused units and assembles
 // the page in fused-score order. When the keyword leg contributed a unit its
 // display wins: the match anchors on the keyword-matched message and centers
-// on the keyword snippet. Either way the snippet is built and redacted from
-// the anchor message's full content.
+// on the keyword snippet and uses dialogue for presentation. Vector-only hits
+// use the anchor message's rendered content.
 func (s *Store) enrichHybridMatches(
-	ctx context.Context, f db.ContentSearchFilter, merged []db.FusedUnit,
+	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked bool, merged []db.FusedUnit,
 	vecDisplay, kwDisplay map[string]hybridDisplay,
 ) (db.ContentSearchPage, error) {
 	displays := make([]hybridDisplay, len(merged))
@@ -285,6 +317,17 @@ func (s *Store) enrichHybridMatches(
 		if !ok {
 			continue
 		}
+		content := info.content
+		if _, keyword := kwDisplay[m.Unit.Key]; keyword {
+			content = d.content
+			start, end := db.FTSSnippetRange(f.Pattern, content)
+			if ranked {
+				start, end = db.WordSnippetRange(content, f.Pattern, words)
+			}
+			lo, hi := db.SnippetBounds(content, start, end, db.ContentSnippetRadius)
+			d.snippet = content[lo:hi]
+		}
+		snippet := f.SemanticSnippet(content, d.snippet)
 		score := m.Score
 		out = append(out, db.ContentMatch{
 			SessionID:       d.sessionID,
@@ -300,9 +343,11 @@ func (s *Store) enrichHybridMatches(
 			Relationship:    info.relationshipType,
 			ParentSessionID: info.parentSessionID,
 			Sidechain:       info.isSidechain,
+			System:          info.isSystem,
 			Timestamp:       info.timestamp,
-			Snippet:         f.SemanticSnippet(info.content, d.snippet),
+			Snippet:         snippet,
 			Score:           &score,
+			MatchedWords:    d.matchedWords,
 		})
 	}
 	return db.ContentSearchPage{Matches: out}, nil

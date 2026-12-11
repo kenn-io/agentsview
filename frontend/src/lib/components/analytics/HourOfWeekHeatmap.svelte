@@ -1,7 +1,15 @@
 <script lang="ts">
+  import { formatCount } from "../../utils/format.js";
   import { Chart, Layer, Rect, Text } from "layerchart";
+  import { Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { analytics } from "../../stores/analytics.svelte.js";
-  import { getLocale, m } from "../../i18n/index.js";
+  import PanelStatus from "./PanelStatus.svelte";
+  import { m } from "../../i18n/index.js";
+  import {
+    heatmapLevel,
+    heatmapLevelColor,
+    quartileThresholds,
+  } from "./heatmapRamp.js";
 
   const CELL_GAP = 2;
   const CELL_HEIGHT = 17;
@@ -19,40 +27,36 @@
     { label: "Sat", dayIdx: 5 },
   ];
 
-  const LEVEL_COLORS_LIGHT = [
-    "var(--bg-inset)",
-    "#9be9a8",
-    "#40c463",
-    "#30a14e",
-    "#216e39",
-  ];
+  const dayOptions: TypeaheadOption[] = DAYS.map((day) => ({
+    name: String(day.dayIdx),
+    label: day.label,
+  }));
 
-  const LEVEL_COLORS_DARK = [
-    "var(--bg-inset)",
-    "#0e4429",
-    "#006d32",
-    "#26a641",
-    "#39d353",
-  ];
+  const hourOptions: TypeaheadOption[] = Array.from({ length: 24 }, (_, hour) => ({
+    name: String(hour),
+    label: `${String(hour).padStart(2, "0")}:00`,
+  }));
 
-  function levelColor(level: number): string {
-    const isDark =
-      document.documentElement.classList.contains("dark");
-    const colors = isDark
-      ? LEVEL_COLORS_DARK
-      : LEVEL_COLORS_LIGHT;
-    return colors[level] ?? colors[0]!;
-  }
+  const selectedDayValue = $derived(
+    analytics.selectedDow === null ? "" : String(analytics.selectedDow),
+  );
+  const selectedHourValue = $derived(
+    analytics.selectedHour === null ? "" : String(analytics.selectedHour),
+  );
 
-  function assignLevel(value: number, max: number): number {
-    if (value <= 0) return 0;
-    if (max <= 0) return 1;
-    const ratio = value / max;
-    if (ratio <= 0.25) return 1;
-    if (ratio <= 0.5) return 2;
-    if (ratio <= 0.75) return 3;
-    return 4;
-  }
+  let chartEl = $state<HTMLDivElement>();
+  let activeRow = $state(0);
+  let activeHour = $state(0);
+
+  $effect(() => {
+    if (analytics.selectedDow !== null) {
+      const idx = DAYS.findIndex((day) => day.dayIdx === analytics.selectedDow);
+      if (idx >= 0) activeRow = idx;
+    }
+    if (analytics.selectedHour !== null) {
+      activeHour = analytics.selectedHour;
+    }
+  });
 
   let tooltip = $state<{
     x: number;
@@ -65,11 +69,10 @@
     if (!cells || cells.length === 0) return null;
 
     const lookup = new Map<string, number>();
-    let max = 0;
     for (const c of cells) {
       lookup.set(`${c.day_of_week}:${c.hour}`, c.messages);
-      if (c.messages > max) max = c.messages;
     }
+    const thresholds = quartileThresholds(cells.map((c) => c.messages));
 
     const rows: {
       day: string;
@@ -91,7 +94,7 @@
         hours.push({
           hour: h,
           value,
-          level: assignLevel(value, max),
+          level: heatmapLevel(value, thresholds),
         });
       }
       rows.push({
@@ -111,26 +114,28 @@
   const cellWidth = $derived(Math.max(cellStep - CELL_GAP, 1));
   const svgHeight = COL_LABEL_HEIGHT + 7 * ROW_STEP + 4;
 
-  function handleCellHover(
-    e: MouseEvent,
+  function showCellTooltip(
+    target: EventTarget | null,
     day: string,
     hour: number,
     value: number,
   ) {
-    const rect = (
-      e.currentTarget as SVGElement
-    ).getBoundingClientRect();
-    const h = hour.toString().padStart(2, "0");
+    if (!(target instanceof Element)) return;
+    const rect = target.getBoundingClientRect();
     tooltip = {
       x: rect.left + rect.width / 2,
       y: rect.top - 4,
-      text: m.analytics_hour_of_week_tooltip({
-        day,
-        hour: h,
-        count: value,
-        countLabel: value.toLocaleString(getLocale()),
-      }),
+      text: cellLabel(day, hour, value),
     };
+  }
+
+  function cellLabel(day: string, hour: number, value: number): string {
+    return m.analytics_hour_of_week_tooltip({
+      day,
+      hour: hour.toString().padStart(2, "0"),
+      count: value,
+      countLabel: formatCount(value),
+    });
   }
 
   function handleCellLeave() {
@@ -149,6 +154,56 @@
     analytics.selectHourOfWeek(null, hour);
   }
 
+  function handleDaySelect(value: string) {
+    const nextDow = value === "" ? null : Number(value);
+    if (nextDow === analytics.selectedDow) return;
+    analytics.selectHourOfWeek(nextDow, analytics.selectedHour);
+  }
+
+  function handleHourSelect(value: string) {
+    const nextHour = value === "" ? null : Number(value);
+    if (nextHour === analytics.selectedHour) return;
+    analytics.selectHourOfWeek(analytics.selectedDow, nextHour);
+  }
+
+  function focusCell(rowIdx: number, hour: number) {
+    activeRow = rowIdx;
+    activeHour = hour;
+    chartEl
+      ?.querySelector<SVGElement>(`[data-how-row="${rowIdx}"][data-how-hour="${hour}"]`)
+      ?.focus();
+  }
+
+  function handleCellKeydown(
+    event: KeyboardEvent,
+    rowIdx: number,
+    dow: number,
+    hour: number,
+  ) {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleCellClick(dow, hour);
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      focusCell(rowIdx, Math.min(23, hour + 1));
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      focusCell(rowIdx, Math.max(0, hour - 1));
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusCell(Math.min(DAYS.length - 1, rowIdx + 1), hour);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusCell(Math.max(0, rowIdx - 1), hour);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusCell(rowIdx, 0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusCell(rowIdx, 23);
+    }
+  }
+
   function isDimmed(dow: number, hour: number): boolean {
     const sd = analytics.selectedDow;
     const sh = analytics.selectedHour;
@@ -163,18 +218,40 @@
 </script>
 
 <div class="how-container">
-  {#if analytics.errors.hourOfWeek}
-    <div class="error">
-      {analytics.errors.hourOfWeek}
-      <button
-        class="retry-btn"
-        onclick={() => analytics.fetchHourOfWeek()}
-      >
-        {m.shared_retry()}
-      </button>
+  <PanelStatus
+    hasData={analytics.hourOfWeek !== null}
+    pending={analytics.querying.hourOfWeek}
+    error={analytics.errors.hourOfWeek}
+    onRetry={() => analytics.fetchHourOfWeek()}
+  />
+  {#if grid}
+    <!-- Full-size equivalent controls for selecting any day, hour, or exact
+         day/hour pair without precision clicking the compact heatmap cells. -->
+    <div class="how-controls">
+      <Typeahead
+        options={dayOptions}
+        value={selectedDayValue}
+        fallbackLabel={m.analytics_hour_of_week_all_days()}
+        placeholder={m.analytics_hour_of_week_day_label()}
+        title={m.analytics_hour_of_week_day_label()}
+        emptyLabel={m.analytics_hour_of_week_no_matching_days()}
+        allowClear={analytics.selectedDow !== null}
+        clearLabel={m.analytics_hour_of_week_all_days()}
+        onselect={handleDaySelect}
+      />
+      <Typeahead
+        options={hourOptions}
+        value={selectedHourValue}
+        fallbackLabel={m.analytics_hour_of_week_all_hours()}
+        placeholder={m.analytics_hour_of_week_hour_label()}
+        title={m.analytics_hour_of_week_hour_label()}
+        emptyLabel={m.analytics_hour_of_week_no_matching_hours()}
+        allowClear={analytics.selectedHour !== null}
+        clearLabel={m.analytics_hour_of_week_all_hours()}
+        onselect={handleHourSelect}
+      />
     </div>
-  {:else if grid}
-    <div class="how-chart" bind:clientWidth={availableWidth}>
+    <div class="how-chart" bind:this={chartEl} bind:clientWidth={availableWidth}>
       <Chart
         width={chartWidth}
         height={svgHeight}
@@ -188,15 +265,8 @@
               y={COL_LABEL_HEIGHT - 4}
               class={`hour-label${analytics.selectedHour === hour ? " active-label" : ""}`}
               textAnchor="middle"
-              role="button"
-              tabindex={0}
+              aria-hidden="true"
               onclick={() => handleHourClick(hour)}
-              onkeydown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  handleHourClick(hour);
-                }
-              }}
             />
           {/each}
 
@@ -207,41 +277,48 @@
               y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT + CELL_HEIGHT - 2}
               class={`day-label${analytics.selectedDow === row.dayIdx ? " active-label" : ""}`}
               textAnchor="end"
-              role="button"
-              tabindex={0}
+              aria-hidden="true"
               onclick={() => handleDayClick(row.dayIdx)}
-              onkeydown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  handleDayClick(row.dayIdx);
-                }
-              }}
             />
-
-            {#each row.hours as cell}
-              <Rect
-                x={cell.hour * cellStep + ROW_LABEL_WIDTH}
-                y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT}
-                width={cellWidth}
-                height={CELL_HEIGHT}
-                rx={2}
-                fill={levelColor(cell.level)}
-                class={`how-cell${isDimmed(row.dayIdx, cell.hour) ? " dimmed" : ""}`}
-                role="button"
-                tabindex={0}
-                onmouseenter={(event) =>
-                  handleCellHover(event, row.day, cell.hour, cell.value)}
-                onmouseleave={handleCellLeave}
-                onclick={() => handleCellClick(row.dayIdx, cell.hour)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    handleCellClick(row.dayIdx, cell.hour);
-                  }
-                }}
-              />
-            {/each}
           {/each}
+
+          <!-- One tab stop for the whole matrix; arrow keys move between cells. -->
+          <g role="grid" aria-label={m.analytics_activity_by_day_hour()}>
+            {#each grid as row, rowIdx}
+              <g role="row" aria-label={row.day}>
+                {#each row.hours as cell}
+                  <Rect
+                    x={cell.hour * cellStep + ROW_LABEL_WIDTH}
+                    y={rowIdx * ROW_STEP + COL_LABEL_HEIGHT}
+                    width={cellWidth}
+                    height={CELL_HEIGHT}
+                    rx={2}
+                    fill={heatmapLevelColor(cell.level)}
+                    class={`how-cell${isDimmed(row.dayIdx, cell.hour) ? " dimmed" : ""}`}
+                    role="gridcell"
+                    tabindex={rowIdx === activeRow && cell.hour === activeHour ? 0 : -1}
+                    data-how-row={rowIdx}
+                    data-how-hour={cell.hour}
+                    aria-label={cellLabel(row.day, cell.hour, cell.value)}
+                    aria-selected={analytics.selectedDow === row.dayIdx &&
+                      analytics.selectedHour === cell.hour}
+                    onmouseenter={(event) =>
+                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value)}
+                    onmouseleave={handleCellLeave}
+                    onfocus={(event) => {
+                      activeRow = rowIdx;
+                      activeHour = cell.hour;
+                      showCellTooltip(event.currentTarget, row.day, cell.hour, cell.value);
+                    }}
+                    onblur={handleCellLeave}
+                    onclick={() => handleCellClick(row.dayIdx, cell.hour)}
+                    onkeydown={(event) =>
+                      handleCellKeydown(event, rowIdx, row.dayIdx, cell.hour)}
+                  />
+                {/each}
+              </g>
+            {/each}
+          </g>
         </Layer>
       </Chart>
     </div>
@@ -254,7 +331,7 @@
         <span>{tooltip.text}</span>
       </div>
     {/if}
-  {:else}
+  {:else if analytics.hourOfWeek}
     <div class="empty">{m.shared_no_data_for_period()}</div>
   {/if}
 </div>
@@ -263,6 +340,19 @@
   .how-container {
     position: relative;
     flex: 1;
+  }
+
+  .how-controls {
+    --typeahead-control-height: 26px;
+    --typeahead-control-font-size: 11px;
+    --typeahead-min-width: 96px;
+    --typeahead-max-width: 120px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 6px;
   }
 
   .how-chart {
@@ -276,8 +366,8 @@
 
   .how-container :global(.hour-label),
   .how-container :global(.day-label) {
-    font-size: 9px;
-    fill: var(--text-muted);
+    font-size: 11px;
+    fill: var(--text-secondary);
     font-family: var(--font-sans);
     cursor: pointer;
   }
@@ -292,19 +382,27 @@
     font-weight: 600;
   }
 
+  /* Dim only the cell fill so keyboard focus and hover strokes stay at full
+     opacity on dimmed cells. */
   .how-container :global(.how-cell) {
     cursor: pointer;
-    transition: opacity 0.15s;
+    transition: fill-opacity 0.15s;
   }
 
   .how-container :global(.how-cell:hover) {
-    opacity: 0.8;
+    fill-opacity: 0.8;
     stroke: var(--text-muted);
     stroke-width: 1;
   }
 
+  .how-container :global(.how-cell:focus-visible) {
+    outline: none;
+    stroke: var(--accent-blue);
+    stroke-width: 1.5;
+  }
+
   .how-container :global(.how-cell.dimmed) {
-    opacity: 0.2;
+    fill-opacity: 0.2;
   }
 
   .tooltip {
@@ -313,7 +411,7 @@
     padding: 4px 8px;
     background: var(--text-primary);
     color: var(--bg-primary);
-    font-size: 10px;
+    font-size: 11px;
     border-radius: var(--radius-sm);
     white-space: nowrap;
     pointer-events: none;
@@ -325,23 +423,5 @@
     font-size: 12px;
     padding: 24px;
     text-align: center;
-  }
-
-  .error {
-    color: var(--accent-red);
-    font-size: 12px;
-    padding: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .retry-btn {
-    padding: 2px 8px;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-sm);
-    font-size: 11px;
-    color: inherit;
-    cursor: pointer;
   }
 </style>

@@ -19,11 +19,27 @@ func POSIX(s string) string {
 	if s != "" && strings.IndexFunc(s, func(c rune) bool { return !posixSafe(c) }) < 0 {
 		return s
 	}
+	return POSIXLiteral(s)
+}
+
+// POSIXLiteral always quotes s as one literal POSIX shell word.
+func POSIXLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// powerShellQuotes doubles every character PowerShell accepts as a single
+// quote: ASCII ' and U+2018 through U+201B. A doubled quote of any of them
+// is one literal character inside a single-quoted string.
+var powerShellQuotes = strings.NewReplacer(
+	"'", "''",
+	"‘", "‘‘",
+	"’", "’’",
+	"‚", "‚‚",
+	"‛", "‛‛",
+)
 
 // PowerShell returns s as a PowerShell single-quoted string, in which
 // only a doubled quote is special.
 func PowerShell(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return "'" + powerShellQuotes.Replace(s) + "'"
 }

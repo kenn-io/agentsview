@@ -23,13 +23,9 @@ func SecretScanBytes() int64 {
 func ComputeSignalsAndSecrets(
 	session db.Session, messages []db.Message,
 ) (db.SessionSignalUpdate, []db.SecretFinding) {
-	update := ComputeSignalsFromMessages(session, messages)
-	findings, leak := ScanSecretsFromMessages(
-		session, messages, secrets.ScanDefinite,
-	)
-	update.SecretLeakCount = leak
-	update.SecretsRulesVersion = secrets.DefiniteRulesVersion()
-	return update, findings
+	return withSecretScan(session, messages, func() db.SessionSignalUpdate {
+		return ComputeSignalsFromMessages(session, messages)
+	})
 }
 
 // ComputeSignalsAndSecretsWithContentFailures uses precomputed staged result
@@ -37,15 +33,59 @@ func ComputeSignalsAndSecrets(
 func ComputeSignalsAndSecretsWithContentFailures(
 	session db.Session, messages []db.Message, failures map[string]db.StagedToolVerdict,
 ) (db.SessionSignalUpdate, []db.SecretFinding) {
-	update := ComputeSignalsFromMessagesWithContentFailures(
-		session, messages, failures,
-	)
-	findings, leak := ScanSecretsFromMessages(
-		session, messages, secrets.ScanDefinite,
-	)
+	return withSecretScan(session, messages, func() db.SessionSignalUpdate {
+		return ComputeSignalsFromMessagesWithContentFailures(
+			session, messages, failures,
+		)
+	})
+}
+
+// withSecretScan runs the definite secret scan and adds the leak count to the
+// update computeSignals returns. On a session with parallelMinBytes of content
+// or more, the scan runs while computeSignals does: both only read messages,
+// and with large tool output each takes about as long as the other.
+func withSecretScan(
+	session db.Session, messages []db.Message,
+	computeSignals func() db.SessionSignalUpdate,
+) (db.SessionSignalUpdate, []db.SecretFinding) {
+	var findings []db.SecretFinding
+	var leak int
+	scan := func() {
+		findings, leak = ScanSecretsFromMessages(
+			session, messages, secrets.ScanDefinite,
+		)
+	}
+	var update db.SessionSignalUpdate
+	if sessionContentBytes(messages) < parallelMinBytes {
+		update = computeSignals()
+		scan()
+	} else {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			scan()
+		}()
+		update = computeSignals()
+		<-done
+	}
 	update.SecretLeakCount = leak
 	update.SecretsRulesVersion = secrets.DefiniteRulesVersion()
 	return update, findings
+}
+
+// sessionContentBytes totals the text ScanSecretsFromMessages reads.
+func sessionContentBytes(messages []db.Message) int {
+	total := 0
+	for _, message := range messages {
+		total += len(message.Content)
+		for _, call := range message.ToolCalls {
+			total += len(call.InputJSON) + len(call.ResultContent)
+			for _, event := range call.ResultEvents {
+				total += len(event.Content)
+			}
+		}
+	}
+	return total
 }
 
 // ComputeSignalsFromMessages derives session signals from normalized rows.
@@ -83,14 +123,12 @@ func PatchToolCallRowsWithContentFailures(
 			if index >= len(rows) {
 				return
 			}
-			if call.ToolUseID != "" {
-				occurrence := occurrences[call.ToolUseID]
-				occurrences[call.ToolUseID] = occurrence + 1
-				if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
-					rows[index].ContentFailure = verdict.Failure
-					rows[index].ContentFailureKnown = true
-					rows[index].ContentOutcome = signals.ToolOutcome(verdict.Outcome)
-				}
+			occurrence := occurrences[call.ToolUseID]
+			occurrences[call.ToolUseID] = occurrence + 1
+			if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
+				rows[index].ContentFailure = verdict.Failure
+				rows[index].ContentFailureKnown = true
+				rows[index].ContentOutcome = signals.ToolOutcome(verdict.Outcome)
 			}
 			index++
 		}
@@ -101,6 +139,7 @@ func PatchToolCallRowsWithContentFailures(
 func ComputeSignalsFromToolRows(
 	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
 ) db.SessionSignalUpdate {
+	CacheContentFailures(rows)
 	heuristics := signals.AnalyzeHeuristics(signals.HeuristicInput{
 		Messages: ExtractHeuristicMessages(messages), ToolRows: rows,
 	})
@@ -112,9 +151,11 @@ func ComputeSignalsFromToolRows(
 	contextPressure := signals.ComputeContextPressure(
 		contextTokens, session.PeakContextTokens, model,
 	)
-	compactionCount := contextPressure.CompactionCount
+	compactionCount := 0
 	if len(boundaries) > 0 {
 		compactionCount = len(boundaries)
+	} else if parser.AgentType(session.Agent).HasConversationContext() {
+		compactionCount = contextPressure.CompactionCount
 	}
 	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
 	for _, row := range rows {
@@ -156,6 +197,18 @@ func ComputeSignalsFromToolRows(
 	}
 	update.ToolObservations = ComputeToolObservations(session, rows)
 	return RefreshSignalRecencyAt(session, messages, update, time.Now())
+}
+
+// CacheContentFailures classifies each row's result content once. The
+// heuristics, tool health, sequence, and final-streak detectors each ask
+// IsFailure, and a large Bash output would otherwise be scanned by every one.
+func CacheContentFailures(rows []signals.ToolCallRow) {
+	forEachLarge(len(rows), func(i int) int { return len(rows[i].ResultContent) }, func(i int) {
+		if rows[i].EventStatus == "" && !rows[i].ContentFailureKnown {
+			rows[i].ContentFailure = signals.IsFailure(rows[i])
+			rows[i].ContentFailureKnown = true
+		}
+	})
 }
 
 // ComputeToolObservations derives only call outcomes and sequence endings.
@@ -227,7 +280,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 				ToolName: call.ToolName, Category: call.Category,
 				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
 				FilePath:       call.FilePath,
-				MessageOrdinal: message.Ordinal, CallIndex: callIndex,
+				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),
 				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
 				EventStatus:          status,
 				ResultContentUnknown: ToolResultContentUnknown(call),
@@ -254,44 +307,49 @@ func ScanSecretsFromMessages(
 	_ db.Session, messages []db.Message,
 	scan func(string) []secrets.Match,
 ) (findings []db.SecretFinding, definiteCount int) {
+	type scanItem struct {
+		sessionID, location   string
+		ordinal               int
+		callIndex, eventIndex *int
+		content               string
+	}
+	var items []scanItem
+	for _, message := range messages {
+		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
+		for callIndex, call := range message.ToolCalls {
+			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
+			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			if len(call.ResultEvents) > 0 {
+				for eventIndex, event := range call.ResultEvents {
+					items = append(items, scanItem{
+						message.SessionID, "tool_result_event", message.Ordinal,
+						&resolvedCallIndex, &eventIndex, event.Content,
+					})
+				}
+			} else {
+				items = append(items, scanItem{message.SessionID, "tool_result", message.Ordinal, &resolvedCallIndex, nil, call.ResultContent})
+			}
+		}
+	}
+	matches := make([][]secrets.Match, len(items))
+	forEachLarge(len(items), func(i int) int { return len(items[i].content) }, func(i int) {
+		matches[i] = scan(items[i].content)
+	})
 	findings = make([]db.SecretFinding, 0)
-	add := func(
-		sessionID, location string, ordinal int, callIndex, eventIndex *int,
-		content string,
-	) {
-		secretScanBytes.Add(int64(len(content)))
-		for _, match := range scan(content) {
+	for i, item := range items {
+		secretScanBytes.Add(int64(len(item.content)))
+		for _, match := range matches[i] {
 			findings = append(findings, db.SecretFinding{
-				SessionID: sessionID, RuleName: match.Rule,
-				Confidence: match.Confidence, LocationKind: location,
-				MessageOrdinal: ordinal, CallIndex: callIndex,
-				EventIndex: eventIndex, MatchStart: match.Start,
+				SessionID: item.sessionID, RuleName: match.Rule,
+				Confidence: match.Confidence, LocationKind: item.location,
+				MessageOrdinal: item.ordinal, CallIndex: item.callIndex,
+				EventIndex: item.eventIndex, MatchStart: match.Start,
 				MatchEnd: match.End, MatchIndex: match.Index,
 				RedactedMatch: match.Redacted,
 				RulesVersion:  secrets.DefiniteRulesVersion(),
 			})
 			if match.Confidence == secrets.ConfidenceDefinite {
 				definiteCount++
-			}
-		}
-	}
-	for _, message := range messages {
-		add(message.SessionID, "message", message.Ordinal, nil, nil,
-			message.Content)
-		for callIndex := range message.ToolCalls {
-			call := message.ToolCalls[callIndex]
-			ci := callIndex
-			add(message.SessionID, "tool_input", message.Ordinal, &ci, nil,
-				call.InputJSON)
-			if len(call.ResultEvents) > 0 {
-				for eventIndex := range call.ResultEvents {
-					ei := eventIndex
-					add(message.SessionID, "tool_result_event", message.Ordinal,
-						&ci, &ei, call.ResultEvents[eventIndex].Content)
-				}
-			} else {
-				add(message.SessionID, "tool_result", message.Ordinal, &ci, nil,
-					call.ResultContent)
 			}
 		}
 	}

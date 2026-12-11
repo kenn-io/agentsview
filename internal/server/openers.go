@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.kenn.io/kit/consolewindow"
 )
 
 // Opener represents an application that can open a project directory.
@@ -87,7 +89,42 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"kitty", "kitty", "terminal", []string{"kitty"}, "/Applications/kitty.app"},
 	{"alacritty", "Alacritty", "terminal", []string{"alacritty"}, ""},
 	{"wezterm", "WezTerm", "terminal", []string{"wezterm"}, ""},
+	// Rex is driven through its CLI. Rex adds the CLI to PATH only in
+	// terminals it opens, so also look inside the app.
+	{rexOpenerID, "Rex", "terminal", []string{
+		"rex",
+		"/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex",
+	}, ""},
 	{"terminal", "Terminal", "terminal", nil, "/System/Applications/Utilities/Terminal.app"},
+}
+
+// openerCandidatesFor returns the candidates to detect on goos.
+// Windows gets Explorer in place of the Linux file managers. Explorer
+// is looked up under SystemRoot because the desktop app can replace
+// PATH with one that leaves out the Windows folder.
+func openerCandidatesFor(goos string) []openerCandidate {
+	switch goos {
+	case "darwin":
+		return darwinOpenerCandidates
+	case "windows":
+		systemRoot := os.Getenv("SystemRoot")
+		if systemRoot == "" {
+			systemRoot = `C:\Windows`
+		}
+		candidates := []openerCandidate{{
+			"explorer", "Explorer", "files",
+			[]string{systemRoot + `\explorer.exe`},
+			"",
+		}}
+		for _, c := range openerCandidates {
+			if c.kind != "files" {
+				candidates = append(candidates, c)
+			}
+		}
+		return candidates
+	default:
+		return openerCandidates
+	}
 }
 
 // cachedOpeners stores detected openers with a TTL.
@@ -106,13 +143,8 @@ func detectOpeners() []Opener {
 		return openerCache
 	}
 
-	candidates := openerCandidates
-	if runtime.GOOS == "darwin" {
-		candidates = darwinOpenerCandidates
-	}
-
 	var result []Opener
-	for _, c := range candidates {
+	for _, c := range openerCandidatesFor(runtime.GOOS) {
 		// Try app bundle path first (macOS GUI apps).
 		if c.appPath != "" {
 			if _, err := os.Stat(c.appPath); err == nil {
@@ -161,12 +193,12 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 	switch o.Kind {
 	case "files":
 		if runtime.GOOS == "darwin" {
-			cmd = exec.CommandContext(ctx, "open", dir)
+			cmd = consolewindow.CommandContext(ctx, "open", dir)
 		} else {
-			cmd = exec.CommandContext(ctx, o.Bin, dir)
+			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
-		cmd = exec.CommandContext(ctx, o.Bin, dir)
+		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
 		cmd = launchTerminalInDir(ctx, o, dir)
 	default:
@@ -201,9 +233,9 @@ func macExecCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	if isAppBundle(bin) {
 		openArgs := []string{"-na", bin, "--args"}
 		openArgs = append(openArgs, args...)
-		return exec.CommandContext(ctx, "open", openArgs...)
+		return consolewindow.CommandContext(ctx, "open", openArgs...)
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	return consolewindow.CommandContext(ctx, bin, args...)
 }
 
 func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
@@ -219,7 +251,7 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 				end tell`,
 				escapeForAppleScript(shellCmd),
 			)
-			return exec.CommandContext(ctx, "osascript", "-e", script)
+			return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 		case "terminal":
 			shellCmd := "cd " + shellQuote(dir)
 			script := fmt.Sprintf(
@@ -229,7 +261,7 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 				end tell`,
 				escapeForAppleScript(shellCmd),
 			)
-			return exec.CommandContext(ctx, "osascript", "-e", script)
+			return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 		case "ghostty":
 			return macExecCommand(ctx, o.Bin,
 				"--working-directory="+dir)
@@ -247,24 +279,24 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 	// Linux: launch via CLI binary directly.
 	switch o.ID {
 	case "kitty":
-		return exec.CommandContext(ctx, o.Bin, "--directory", dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--directory", dir)
 	case "alacritty":
-		return exec.CommandContext(ctx, o.Bin, "--working-directory", dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--working-directory", dir)
 	case "wezterm":
-		return exec.CommandContext(ctx, o.Bin, "start", "--cwd", dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "start", "--cwd", dir)
 	case "gnome-terminal":
-		return exec.CommandContext(ctx, o.Bin, "--working-directory="+dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--working-directory="+dir)
 	case "konsole":
-		return exec.CommandContext(ctx, o.Bin, "--workdir", dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--workdir", dir)
 	case "xfce4-terminal":
-		return exec.CommandContext(ctx, o.Bin,
+		return consolewindow.CommandContext(ctx, o.Bin,
 			"--default-working-directory="+dir)
 	case "tilix":
-		return exec.CommandContext(ctx, o.Bin, "--working-directory="+dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--working-directory="+dir)
 	case "ghostty":
-		return exec.CommandContext(ctx, o.Bin, "--working-directory="+dir)
+		return consolewindow.CommandContext(ctx, o.Bin, "--working-directory="+dir)
 	default:
-		cmd := exec.CommandContext(ctx, o.Bin)
+		cmd := consolewindow.CommandContext(ctx, o.Bin)
 		cmd.Dir = dir
 		return cmd
 	}

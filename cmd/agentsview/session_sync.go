@@ -21,8 +21,13 @@ import (
 
 func newSessionSyncCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:          "sync <path-or-id>",
-		Short:        "Parse and insert a single session into the database",
+		Use:   "sync <path-or-id>",
+		Short: "Parse and insert a single session into the database",
+		Long: "Refresh one session by source path or ID and return its metadata. " +
+			"This is a write operation and requires a writable backend. " +
+			"An explicit remote --server interprets source paths on that server's host; --pg and read-only daemons cannot perform the refresh.",
+		Example: "  agentsview session sync <id> --json\n" +
+			"  agentsview session sync ./session.jsonl --json",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -77,11 +82,12 @@ func syncService(ctx context.Context,
 	engine := sync.NewEngine(ctx, d, sync.EngineConfig{
 		AgentDirs:          cfg.AgentDirs,
 		SourceMachines:     cfg.SourceMachines,
+		SourceIdentities:   cfg.SourceIdentities,
 		ProviderMetadata:   cfg.ProviderMetadata,
 		DisabledAgents:     cfg.DisabledAgents,
 		IncludeCwdPrefixes: cfg.SyncIncludeCwdPrefixes,
 		ScanProtectedPaths: cfg.ScanProtectedPaths,
-		Machine:            cfg.InstallationID,
+		Machine:            cfg.LocalSessionMachine(),
 		ArchiveContent:     cfg.ArchiveContent,
 	})
 	// Close the engine before the DB so pending debounced signal

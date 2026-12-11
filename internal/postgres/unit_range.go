@@ -69,7 +69,7 @@ func (s *Store) scanPGUserBoundaryOrdinals(
 		WHERE %s`,
 		strings.Join(values, ", "), pgEmbeddableUserSQL("m"))
 
-	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
+	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), pb.args...)
 	if err != nil {
 		return fmt.Errorf("querying nearest user boundaries: %w", err)
 	}
@@ -148,7 +148,7 @@ func (s *Store) lookupPGRunExtentChunk(
 	query := "WITH probes(idx, session_id, o, lo, hi, sc) AS (VALUES " +
 		strings.Join(values, ", ") + ")" + pgRunExtentSelectSQL()
 
-	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
+	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), pb.args...)
 	if err != nil {
 		return fmt.Errorf("querying run extents: %w", err)
 	}
@@ -176,6 +176,7 @@ type pgAnchorMeta struct {
 	parentSessionID string
 	role            sql.NullString
 	sidechain       sql.NullBool
+	system          sql.NullBool
 	embeddable      sql.NullBool
 	missing         bool
 }
@@ -219,6 +220,7 @@ func (s *Store) deriveLexicalUnitsPG(
 		matches[i].Relationship = metas[i].relationship
 		matches[i].ParentSessionID = metas[i].parentSessionID
 		matches[i].Sidechain = anchors[i].Sidechain
+		matches[i].System = metas[i].system.Valid && metas[i].system.Bool
 		matches[i].Subordinate = anchors[i].Sidechain ||
 			db.SubordinateSession(metas[i].relationship, metas[i].parentSessionID)
 	}
@@ -265,7 +267,7 @@ func (s *Store) fillAnchorMetaPG(
 
 // lookupAnchorMetaChunkPG resolves one chunk of (session_id, ordinal) refs to
 // session lineage plus the anchor message row's classification columns:
-// role, sidechain, and the embeddable flag (is_system = FALSE AND content not
+// role, sidechain, system, and the embeddable flag (is_system = FALSE AND content not
 // system-prefixed, exactly the embedding reducer's predicate). messages is
 // LEFT JOINed so a ref whose message row is absent still resolves lineage;
 // its classification columns come back NULL.
@@ -282,8 +284,8 @@ func (s *Store) lookupAnchorMetaChunkPG(
 	query := "WITH refs(session_id, ordinal) AS (VALUES " +
 		strings.Join(values, ", ") + ") " +
 		"SELECT r.session_id, r.ordinal, " +
-		"COALESCE(s.relationship_type,''), COALESCE(s.parent_session_id,''), s.machine, COALESCE(s.display_name, s.session_name), " +
-		"m.role, m.is_sidechain, " +
+		"s.relationship_type, COALESCE(s.parent_session_id,''), s.machine, COALESCE(s.display_name, s.session_name), " +
+		"m.role, m.is_sidechain, m.is_system, " +
 		"CASE WHEN m.is_system = FALSE AND " +
 		db.PostgresSystemPrefixSQL("m.content", "m.role") +
 		" THEN TRUE ELSE FALSE END " +
@@ -291,7 +293,7 @@ func (s *Store) lookupAnchorMetaChunkPG(
 		"JOIN sessions s ON s.id = r.session_id " +
 		"LEFT JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal"
 
-	rows, err := s.pg.QueryContext(ctx, query, pb.args...)
+	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), pb.args...)
 	if err != nil {
 		return fmt.Errorf("looking up match anchors: %w", err)
 	}
@@ -302,7 +304,7 @@ func (s *Store) lookupAnchorMetaChunkPG(
 		if err := rows.Scan(&key.sessionID, &key.ordinal,
 			&meta.relationship, &meta.parentSessionID,
 			&meta.machine, &meta.displayName,
-			&meta.role, &meta.sidechain, &meta.embeddable); err != nil {
+			&meta.role, &meta.sidechain, &meta.system, &meta.embeddable); err != nil {
 			return fmt.Errorf("scanning match anchor: %w", err)
 		}
 		out[key] = meta

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,12 +21,18 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/consolewindow"
 )
 
 func newRecallCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "recall",
-		Short:        "Build and inspect recalled knowledge from past sessions",
+		Use:   "recall",
+		Short: "Build and inspect recalled knowledge from past sessions",
+		Long: "Build and inspect accepted knowledge derived from past conversations. " +
+			"Recall entries are curated records, separate from raw transcript search. " +
+			"Extract manages a configured extraction recipe.",
+		Example: "  agentsview recall list --json\n" +
+			"  agentsview recall query 'deployment troubleshooting' --json",
 		GroupID:      groupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
@@ -44,6 +49,7 @@ func newRecallCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newRecallListCommand())
 	cmd.AddCommand(newRecallGetCommand())
@@ -58,6 +64,14 @@ func newRecallCommand() *cobra.Command {
 func resolveRecallEntryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	return resolveExplicitRecallEntryService(cmd)
+}
+
+// resolveExplicitRecallEntryService keeps extraction on its explicit/local target.
+func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionService, func(), error) {
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
@@ -66,6 +80,37 @@ func resolveRecallEntryService(
 	token, err := explicitServerToken(cmd)
 	if err != nil {
 		return nil, nil, err
+	}
+	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+}
+
+// resolveRecallQueryService resolves the recall service for query/brief reads.
+// When a saved remote hub is selected, it verifies the hub honors
+// skip_recording (API version 4+) using the same resolved token before
+// returning the backend.
+func resolveRecallQueryService(
+	cmd *cobra.Command,
+) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	remote, _ := cmd.Flags().GetString("server")
+	remote = strings.TrimSpace(remote)
+	if remote == "" {
+		return resolveService(cmd)
+	}
+	token, err := explicitServerToken(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if savedRemoteSelected(cmd) {
+		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token)
+		if err != nil {
+			return nil, nil, err
+		}
+		if caps.APIVersion < 4 {
+			return nil, nil, fmt.Errorf("server does not support non-recording recall queries (API version %d)", caps.APIVersion)
+		}
 	}
 	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
 }
@@ -96,7 +141,7 @@ func newRecallListCommand() *cobra.Command {
 	var currentWorktree bool
 	cmd := &cobra.Command{
 		Use:          "list",
-		Short:        "List accepted entries",
+		Short:        "List recall entries",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -120,10 +165,22 @@ func newRecallListCommand() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			printRecallEntryTrustedOnlyHuman(out, list.TrustedOnly)
-			return printRecallResultsHuman(out, list.RecallEntries)
+			if err := printRecallResultsDetailedHumanWithOptions(out, list.RecallEntries, recallDetailedPrintOptions{
+				ShowEvidence: f.UpdatedSince != "" || f.CreatedSince != "",
+				ShowBody:     f.UpdatedSince != "" || f.CreatedSince != "",
+			}); err != nil {
+				return err
+			}
+			if list.NextCursor != "" {
+				fmt.Fprintf(out, "next_cursor: %s\n", list.NextCursor)
+			}
+			return nil
 		},
 	}
 	addRecallFilterFlags(cmd, &f)
+	cmd.Flags().StringVar(&f.UpdatedSince, "updated-since", "", "Include entries updated at or after this RFC3339 timestamp")
+	cmd.Flags().StringVar(&f.CreatedSince, "created-since", "", "Include entries created at or after this RFC3339 timestamp")
+	cmd.Flags().StringVar(&f.Cursor, "cursor", "", "Continue from a previous cursor")
 	addRecallEntryCurrentCWDFlag(cmd, &currentCWD)
 	addRecallEntryCurrentGitBranchFlag(cmd, &currentGitBranch)
 	addRecallEntryCurrentWorktreeFlag(cmd, &currentWorktree)
@@ -361,11 +418,13 @@ func newRecallQueryCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveRecallEntryService(cmd)
+			// A default read must not leave query events on a shared hub.
+			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -525,12 +584,14 @@ func newRecallBriefCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveRecallEntryService(cmd)
+			// A default read must not leave query events on a shared hub.
+			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
 			req.Query = args[0]
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Surface = db.RecallQuerySurfaceBrief
 			req.IncludeContext = true
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -1222,7 +1283,7 @@ func applyRecallEntryCurrentGitBranch(ctx context.Context, gitBranch *string, cu
 }
 
 func currentGitBranchName(ctx context.Context) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+	cmd := consolewindow.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("resolving current git branch: %w", err)
@@ -1239,7 +1300,7 @@ func currentGitRoot(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving current git root: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--show-prefix")
+	cmd := consolewindow.CommandContext(ctx, "git", "rev-parse", "--show-prefix")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("resolving current git root: %w", err)
@@ -1380,7 +1441,10 @@ func printRecallResultsDetailedHuman(
 type recallDetailedPrintOptions struct {
 	ShowScores   bool
 	ShowEvidence bool
-	ContextMeta  *service.RecallContextMeta
+	// ShowBody adds each entry's timestamps and body, which recall list needs
+	// for reading changes and saving a checkpoint.
+	ShowBody    bool
+	ContextMeta *service.RecallContextMeta
 }
 
 func printRecallResultsDetailedHumanWithOptions(
@@ -1402,6 +1466,11 @@ func printRecallResultsDetailedHumanWithOptions(
 			fmt.Fprintf(w, "    %s %s\n",
 				sanitizeTerminal(recall.Project),
 				sanitizeTerminal(recall.Agent))
+		}
+		if options.ShowBody {
+			fmt.Fprintf(w, "    created_at=%s\n", sanitizeTerminal(recall.CreatedAt))
+			fmt.Fprintf(w, "    updated_at=%s\n", sanitizeTerminal(recall.UpdatedAt))
+			fmt.Fprintf(w, "    body: %s\n", sanitizeTerminal(recall.Body))
 		}
 		printRecallEntryReviewLine(w, recall.RecallEntry)
 		printRecallEntryLifecycleLine(w, recall.RecallEntry)

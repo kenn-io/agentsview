@@ -113,6 +113,7 @@ func traeSyncSession(id, reply string) map[string]any {
 }
 
 func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, path string)
@@ -148,6 +149,7 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Trae", "User")
 			path := filepath.Join(root, "globalStorage", "state.vscdb")
 			test.setup(t, path)
@@ -179,6 +181,7 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 }
 
 func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
@@ -241,6 +244,7 @@ func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) 
 }
 
 func TestReconcileTraeUnsupportedContainerRemovalPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
@@ -279,6 +283,7 @@ func TestReconcileTraeUnsupportedContainerRemovalPreservesArchive(t *testing.T) 
 }
 
 func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "archived reply")
@@ -311,6 +316,7 @@ func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
 }
 
 func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "first reply")
@@ -353,7 +359,78 @@ func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+// Legacy Trae workspace stores keep title-only drafts with no messages next to
+// real sessions, and some stores hold nothing but drafts. Every pass must read
+// those stores without a failure, and a session removed from a store that
+// still lists drafts is reconciled like any other removed member.
+func TestSyncTraeLegacyDraftsDoNotFailPasses(t *testing.T) {
+	t.Parallel()
+	draft := func(id string) map[string]any {
+		return map[string]any{
+			"sessionId": id, "title": "draft",
+			"createdAt": 1715340600000, "updatedAt": 1715340900000,
+			"messages": []any{},
+		}
+	}
+	root := filepath.Join(t.TempDir(), "Trae", "User")
+	mixedPath := filepath.Join(root, "workspaceStorage", "mixed", "state.vscdb")
+	draftsPath := filepath.Join(root, "workspaceStorage", "drafts", "state.vscdb")
+	writeTraeSyncDB(t, mixedPath, "seed reply")
+	writeTraeSyncDB(t, draftsPath, "seed reply")
+	mixedInfo, err := os.Stat(mixedPath)
+	require.NoError(t, err)
+	setTraeSyncDBSessions(t, mixedPath, []any{
+		traeSyncSession("kept", "kept reply"),
+		traeSyncSession("removed", "removed reply"),
+		draft("draft-beside"),
+	}, mixedInfo.ModTime())
+	draftsInfo, err := os.Stat(draftsPath)
+	require.NoError(t, err)
+	setTraeSyncDBSessions(t, draftsPath, []any{
+		draft("draft-alone"),
+	}, draftsInfo.ModTime())
+	database := dbtest.OpenTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}},
+		Machine:   "devbox",
+	})
+	t.Cleanup(engine.Close)
+
+	initial := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, initial.Failed)
+	for _, id := range []string{"trae:kept", "trae:removed"} {
+		stored, err := database.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.NotNil(t, stored, "%s must be archived", id)
+	}
+	for _, id := range []string{"trae:draft-beside", "trae:draft-alone"} {
+		stored, err := database.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.Nil(t, stored, "%s holds no messages to archive", id)
+	}
+
+	setTraeSyncDBSessions(t, mixedPath, []any{
+		traeSyncSession("kept", "kept reply"),
+		draft("draft-beside"),
+	}, mixedInfo.ModTime().Add(time.Second))
+	stats, _, err := engine.ReconcileWatchRootsWithStats(
+		t.Context(), nil, true, nil,
+	)
+	require.NoError(t, err)
+	assert.Zero(t, stats.Failed)
+	assert.Zero(t, engine.LastReconciliationResult().ProviderFailures)
+
+	kept, err := database.GetSessionFull(t.Context(), "trae:kept")
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+	assert.Nil(t, kept.SourceMissingAt)
+	removed, err := database.GetSessionFull(t.Context(), "trae:removed")
+	require.NoError(t, err)
+	assertSourceMissingState(t, removed)
+}
+
 func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "last reply")
@@ -386,8 +463,10 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 }
 
 func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
+	t.Parallel()
 	for _, seedCache := range []bool{true, false} {
 		t.Run(map[bool]string{true: "skip cache", false: "fresh engine"}[seedCache], func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "globalStorage", "state.vscdb")
 			writeTraeSyncDB(t, path, "initial reply")
@@ -419,6 +498,7 @@ func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
 }
 
 func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "steady reply")
@@ -453,6 +533,7 @@ func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *
 }
 
 func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "alpha reply")
@@ -505,6 +586,7 @@ func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing
 }
 
 func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	seedTraeSyncWALDB(t, path, []any{
@@ -560,6 +642,7 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 }
 
 func TestProcessFileProviderTraeRemovedWALSidecarDoesNotForceParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "steady reply")

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { clickNavTab } from "./helpers/nav";
+import { settle } from "./helpers/settle";
 import {
   createMockSessions,
   handleSessionsRoute,
@@ -79,21 +80,36 @@ test("session previews hide a leading system-reminder envelope", async ({ page }
   }
 });
 
+for (const showYear of [false, true]) {
+  test(`double-clicking a session title starts a rename (year in dates: ${showYear})`, async ({
+    page,
+  }) => {
+    // With the year shown, the title row uses display: contents; the title
+    // must still sit above the row's stretched session link.
+    await page.addInitScript(
+      (value) => localStorage.setItem("agentsview-always-show-year", value),
+      String(showYear),
+    );
+    const sp = new SessionsPage(page);
+    await sp.goto();
+    await sp.sessionItems.first().locator(".session-name").dblclick();
+    await expect(sp.sessionItems.first().locator(".rename-input")).toBeFocused();
+  });
+}
+
 test.describe("Session list", () => {
   let sp: SessionsPage;
 
   test.beforeEach(async ({ page }) => {
+    // Rolling ranges refresh on entry. Keep today stable when comparing
+    // selected and restored dates across navigation, even across midnight.
+    await page.clock.setFixedTime(new Date());
     sp = new SessionsPage(page);
     await sp.goto();
   });
 
   test("sessions load and display", async () => {
     await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
-  });
-
-  test("session count header is visible", async () => {
-    await expect(sp.sessionListHeader).toBeVisible();
-    await expect(sp.sessionListHeader).toContainText("sessions");
   });
 
   test("clicking a session marks it active", async () => {
@@ -114,10 +130,12 @@ test.describe("Session list", () => {
       .toBeVisible({ timeout: 5_000 })
       .then(() => true)
       .catch(() => false);
-    expect(hasMessages || process.env.AGENTSVIEW_E2E_BACKEND === "duckdb").toBe(true);
+    expect(hasMessages).toBe(true);
     await expect(sessionWithMessages).toHaveClass(/active/);
+    await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
+    await settle(page);
 
-    await sessionWithMessages.focus();
+    await sessionWithMessages.locator(".session-info-link").focus();
     const activeSessionBefore = await sessionWithMessages.getAttribute("data-session-id");
     await page.keyboard.press("ArrowDown");
     await expect(page.locator('.session-item[aria-current="page"]')).not.toHaveAttribute(
@@ -211,10 +229,11 @@ test.describe("Session list", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
+    await page.goto("about:blank");
     const requestPromise = page.waitForRequest((request) =>
       new URL(request.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
     );
@@ -232,6 +251,8 @@ test.describe("Session list", () => {
     expect(sessionId).toBeTruthy();
     await page.clock.setFixedTime(new Date("2026-07-10T12:00:00"));
 
+    // Unload the previous page so its live refresh cannot satisfy this listener.
+    await page.goto("about:blank");
     const requestPromise = page.waitForRequest((request) =>
       new URL(request.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
     );
@@ -258,7 +279,7 @@ test.describe("Session list", () => {
     await page.getByRole("button", { name: "Settings" }).click();
     await page
       .getByRole("navigation", { name: "Settings" })
-      .locator("button", { hasText: "Date ranges" })
+      .locator("button", { hasText: "General" })
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 

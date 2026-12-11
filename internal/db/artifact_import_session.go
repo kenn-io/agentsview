@@ -72,24 +72,12 @@ func (db *DB) applyArtifactImportedSession(
 			"artifact imported session write does not match provenance",
 		)
 	}
-	write = sanitizeSessionBatchWrite(write)
-	write.Messages = db.projectSessionBatchMessages(write)
-	write.Session, write.Messages = db.sessionAndMessagesForStorage(
-		write.Session, write.Messages,
-	)
-	switch {
-	case db.usageOnlyStorage():
-		write.Signals = usageOnlySignalUpdate()
-		write.Findings = nil
-		write.SkipSignalUpdates = false
-	case db.ArchiveContent().OmitsToolContent():
-		// The manifest computed signals and findings over payloads this
-		// archive does not keep. Leave them cleared at version zero so the
-		// startup backfill recomputes both from the projected rows.
-		write.Signals = SessionSignalUpdate{}
-		write.Findings = nil
-		write.SkipSignalUpdates = false
+	write, err := sanitizeSessionBatchWriteContext(ctx, write)
+	if err != nil {
+		return result, err
 	}
+	write.artifactImport = true
+	write = db.storageImportedSessionBatchWrite(write)
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -127,7 +115,7 @@ func (db *DB) applyArtifactImportedSession(
 
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	ctxTx := contextTransaction{ctx: ctx, tx: tx}
-	messagesWritten, err := writeOneSessionBatchTx(
+	messagesWritten, err := db.writeOneSessionBatchTx(
 		ctx, tx, ctxTx, write, &pendingRecallRevocations,
 		db.usageOnlyStorage(), nil,
 	)
@@ -135,7 +123,7 @@ func (db *DB) applyArtifactImportedSession(
 	case err == nil:
 		result.Written = true
 		result.WrittenMessages = messagesWritten
-	case errors.Is(err, ErrSessionExcluded):
+	case errors.Is(err, ErrSessionExcluded), errors.Is(err, ErrSessionPushConflict):
 		result.Suppressed = true
 	case errors.Is(err, ErrSessionTrashed):
 		return ArtifactImportedSessionResult{}, ErrSessionTrashed
@@ -143,6 +131,11 @@ func (db *DB) applyArtifactImportedSession(
 		return result, err
 	}
 	if result.Written {
+		if write.ReplaceMessages {
+			if err := clearCodexForkSummaryParticipantsTx(ctx, tx, write.Session.ID); err != nil {
+				return ArtifactImportedSessionResult{}, err
+			}
+		}
 		if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID}); err != nil {
 			return ArtifactImportedSessionResult{}, err
 		}

@@ -25,6 +25,7 @@ var (
 	_ StreamingDiscoverer               = (*icodemateProvider)(nil)
 	_ ChangedPathRelevanceProvider      = (*icodemateProvider)(nil)
 	_ ReconciliationSourceStateResolver = (*icodemateProvider)(nil)
+	_ ParseSourceSizer                  = (*icodemateProvider)(nil)
 )
 
 type icodemateProviderFactory struct {
@@ -223,6 +224,20 @@ func (p *icodemateProvider) Fingerprint(
 		return p.cli.Fingerprint(ctx, source)
 	default:
 		return SourceFingerprint{}, errors.New("icodemate source path unavailable")
+	}
+}
+
+func (p *icodemateProvider) ParseSourceSize(
+	ctx context.Context,
+	source SourceRef,
+) (int64, error) {
+	switch source.Opaque.(type) {
+	case openCodeFormatSource, *openCodeFormatSource:
+		return 0, ErrUseDefaultParseSourceSize
+	case claudeSource, *claudeSource, MaterializedFileSource:
+		return p.cli.ParseSourceSize(ctx, source)
+	default:
+		return 0, errors.New("icodemate source path unavailable")
 	}
 }
 

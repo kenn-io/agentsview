@@ -22,6 +22,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/stacktest"
 	"golang.org/x/sys/unix"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -100,6 +101,8 @@ func requestFor(t *testing.T, home string, op Op) serveRequest {
 	case OpManifest:
 		targets := childTargets(t, home)
 		request.Targets = &targets
+	case OpOriginMetadata:
+		request.OriginMetadata = &remotesync.OriginMetadataRequest{}
 	case OpArchive:
 		request.Archive = &remotesync.ArchiveRequest{TargetSet: childTargets(t, home)}
 	}
@@ -170,6 +173,7 @@ func waitExit(t *testing.T, cmd *exec.Cmd) *exec.ExitError {
 		require.True(t, ok, "wait for serve child: %v", err)
 		return exitErr
 	case <-time.After(processHangGuard):
+		stacktest.Dump(t)
 		require.FailNow(t, fmt.Sprintf("serve child did not exit within %s", processHangGuard))
 		return nil
 	}
@@ -219,13 +223,14 @@ func waitForSnapshotDir(t *testing.T, created <-chan struct{}) {
 	select {
 	case <-created:
 	case <-time.After(processHangGuard):
+		stacktest.Dump(t)
 		require.FailNow(t,
 			fmt.Sprintf("no SQLite snapshot directory appeared within %s", processHangGuard))
 	}
 }
 
 func TestServeProcessLeavesNoState(t *testing.T) {
-	for _, op := range []Op{OpTargets, OpManifest, OpArchive} {
+	for _, op := range []Op{OpTargets, OpManifest, OpOriginMetadata, OpArchive} {
 		t.Run(string(op), func(t *testing.T) {
 			home := hermesFixtureHome(t)
 			tmpdir := t.TempDir()

@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
+	"io/fs"
 	"log"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -21,38 +23,79 @@ import (
 type chromeConnection struct {
 	net.Conn
 	mu      sync.Mutex
-	pending map[string]chan claudeAISyncResult
+	pending map[string]chan browserSyncResult
 }
 
 type chromeHost struct {
 	syncMu     sync.Mutex
 	mu         sync.Mutex
 	connection *chromeConnection
+	// stop closes the endpoint and removes its files; nil until served.
+	stop   func()
+	closed bool
 }
 
 // ServeChromeHost binds the private endpoint before starting its accept loop.
+// The endpoint closes when ctx ends or the server shuts down. Closing removes
+// the socket, its lock file, and the socket directory if this call created it.
 func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 	if _, local := s.db.(*db.DB); !local || s.db.ReadOnly() {
 		return nil
 	}
-	if err := safefileio.EnsurePrivateDir(filepath.Dir(socketPath)); err != nil {
+	dir := filepath.Dir(socketPath)
+	_, err := os.Lstat(dir)
+	createdDir := errors.Is(err, fs.ErrNotExist)
+	if err := safefileio.EnsurePrivateDir(dir); err != nil {
 		return err
 	}
 	listener, err := daemon.Listen(ctx, daemon.Endpoint{Network: daemon.NetworkUnix, Address: socketPath})
 	if err != nil {
 		return err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = listener.Close()
+	stop := sync.OnceFunc(func() {
 		s.chrome.mu.Lock()
+		s.chrome.closed = true
 		if s.chrome.connection != nil {
 			_ = s.chrome.connection.Close()
 		}
 		s.chrome.mu.Unlock()
-	}()
+		// Closing a listener that net.Listen created unlinks its socket.
+		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Printf("Chrome host close: %v", err)
+		}
+		removeChromeHostFiles(socketPath, createdDir)
+	})
+	s.chrome.mu.Lock()
+	s.chrome.stop = stop
+	s.chrome.mu.Unlock()
+	context.AfterFunc(ctx, stop)
 	go s.acceptChromeHost(ctx, listener)
 	return nil
+}
+
+func (h *chromeHost) shutdown() {
+	h.mu.Lock()
+	stop := h.stop
+	h.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+func removeChromeHostFiles(socketPath string, removeDir bool) {
+	if err := os.Remove(socketPath + ".lock"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("Chrome host cleanup: %v", err)
+	}
+	if !removeDir {
+		return
+	}
+	dir := filepath.Dir(socketPath)
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// chrome setup may have written into a directory this server created.
+		if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) == 0 {
+			log.Printf("Chrome host cleanup: %v", err)
+		}
+	}
 }
 
 func (s *Server) acceptChromeHost(ctx context.Context, listener net.Listener) {
@@ -70,9 +113,9 @@ func (s *Server) acceptChromeHost(ctx context.Context, listener net.Listener) {
 			}
 			continue
 		}
-		current := &chromeConnection{Conn: conn, pending: make(map[string]chan claudeAISyncResult)}
+		current := &chromeConnection{Conn: conn, pending: make(map[string]chan browserSyncResult)}
 		s.chrome.mu.Lock()
-		if ctx.Err() != nil {
+		if s.chrome.closed {
 			s.chrome.mu.Unlock()
 			_ = conn.Close()
 			return
@@ -106,7 +149,7 @@ func (h *chromeHost) read(conn *chromeConnection) {
 		conn.mu.Lock()
 		defer conn.mu.Unlock()
 		for id, answer := range conn.pending {
-			answer <- claudeAISyncResult{err: disconnectErr}
+			answer <- browserSyncResult{err: disconnectErr}
 			delete(conn.pending, id)
 		}
 	}()
@@ -116,12 +159,13 @@ func (h *chromeHost) read(conn *chromeConnection) {
 			return
 		}
 		var reply struct {
-			Version    int    `json:"version"`
-			ID         string `json:"id"`
-			Status     int    `json:"status"`
-			Body       string `json:"body"`
-			RetryAfter string `json:"retryAfter"`
-			Error      string `json:"error"`
+			Version     int    `json:"version"`
+			ID          string `json:"id"`
+			Status      int    `json:"status"`
+			Body        string `json:"body"`
+			RetryAfter  string `json:"retryAfter"`
+			Error       string `json:"error"`
+			Unsupported bool   `json:"unsupported"`
 		}
 		if err := json.Unmarshal(body, &reply); err != nil {
 			return
@@ -134,9 +178,14 @@ func (h *chromeHost) read(conn *chromeConnection) {
 			disconnectErr = errors.New("invalid Chrome reply status")
 			return
 		}
-		response := claudeAISyncResult{status: reply.Status, body: []byte(reply.Body), retryAfter: reply.RetryAfter}
+		response := browserSyncResult{status: reply.Status, body: []byte(reply.Body), retryAfter: reply.RetryAfter}
 		if reply.Error != "" {
 			response.err = errors.New(reply.Error)
+		}
+		if reply.Unsupported || reply.Error == chromehost.UnsupportedBrowserFetchPath {
+			// The extension predates this platform or request shape. Fail only
+			// this request; the connection still serves what the extension knows.
+			response.err = chromehost.ErrCompatibility
 		}
 		conn.mu.Lock()
 		if answer := conn.pending[reply.ID]; answer != nil {
@@ -147,18 +196,18 @@ func (h *chromeHost) read(conn *chromeConnection) {
 	}
 }
 
-func (h *chromeHost) fetch(ctx context.Context, path string) (importer.ClaudeAIResponse, error) {
+func (h *chromeHost) fetch(ctx context.Context, platform, path string) (importer.BrowserResponse, error) {
 	h.mu.Lock()
 	conn := h.connection
 	h.mu.Unlock()
 	if conn == nil {
-		return importer.ClaudeAIResponse{}, errors.New("chrome host not connected")
+		return importer.BrowserResponse{}, errors.New("chrome host not connected")
 	}
 	id := rand.Text()
-	answer := make(chan claudeAISyncResult, 1)
-	body, err := json.Marshal(map[string]any{"version": chromehost.Version, "id": id, "path": path})
+	answer := make(chan browserSyncResult, 1)
+	body, err := json.Marshal(map[string]any{"version": chromehost.Version, "id": id, "platform": platform, "path": path})
 	if err != nil {
-		return importer.ClaudeAIResponse{}, err
+		return importer.BrowserResponse{}, err
 	}
 	conn.mu.Lock()
 	conn.pending[id] = answer
@@ -168,20 +217,20 @@ func (h *chromeHost) fetch(ctx context.Context, path string) (importer.ClaudeAIR
 	defer func() { conn.mu.Lock(); delete(conn.pending, id); conn.mu.Unlock() }()
 	if err != nil {
 		_ = conn.Close()
-		return importer.ClaudeAIResponse{}, err
+		return importer.BrowserResponse{}, err
 	}
-	return awaitClaudeAIResponse(ctx, answer)
+	return awaitBrowserResponse(ctx, answer)
 }
 
-func awaitClaudeAIResponse(ctx context.Context, answer <-chan claudeAISyncResult) (importer.ClaudeAIResponse, error) {
+func awaitBrowserResponse(ctx context.Context, answer <-chan browserSyncResult) (importer.BrowserResponse, error) {
 	timer := time.NewTimer(2 * time.Minute)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return importer.ClaudeAIResponse{}, ctx.Err()
+		return importer.BrowserResponse{}, ctx.Err()
 	case <-timer.C:
-		return importer.ClaudeAIResponse{}, errors.New("claude browser fetch timed out")
+		return importer.BrowserResponse{}, errors.New("browser fetch timed out")
 	case response := <-answer:
-		return importer.ClaudeAIResponse{Status: response.status, Body: response.body, RetryAfter: response.retryAfter}, response.err
+		return importer.BrowserResponse{Status: response.status, Body: response.body, RetryAfter: response.retryAfter}, response.err
 	}
 }

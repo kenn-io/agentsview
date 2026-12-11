@@ -4,7 +4,7 @@ import "strings"
 
 // MappingEvaluationRow is one prefiltered session row for governed-count
 // evaluation. SourceArchiveID must be the row's real, non-empty source
-// archive ID for mirror callers (PostgreSQL/DuckDB) — an ArchiveMappings
+// archive ID for replica callers (PostgreSQL, ClickHouse) — an ArchiveMappings
 // entry with an empty SourceArchiveID is reserved for the SQLite-local
 // caller, whose own rows legitimately carry empty provenance. A mirror row
 // with empty SourceArchiveID (lost or missing provenance) will never match
@@ -41,7 +41,7 @@ type GovernedEvaluation struct {
 	// SessionsByRule counts, per winning rule, the rows it governs.
 	SessionsByRule map[GovernedRuleKey]int
 	// DynamicLabelRules maps a resolved project label to the set of
-	// repo_dot_worktrees rules currently resolving >=1 row to it.
+	// dynamic rules currently resolving at least one row to it.
 	DynamicLabelRules map[string]map[GovernedRuleKey]struct{}
 }
 
@@ -171,7 +171,7 @@ func recordGovernedRow(
 		PathPrefix:      winner.PathPrefix,
 	}
 	result.SessionsByRule[ruleKey]++
-	if winner.Layout == WorktreeMappingLayoutRepoDotWorktrees {
+	if isDynamicWorktreeLayout(winner.Layout) {
 		labels := result.DynamicLabelRules[project]
 		if labels == nil {
 			labels = map[GovernedRuleKey]struct{}{}

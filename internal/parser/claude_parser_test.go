@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
@@ -40,7 +41,7 @@ func callParseClaudeSessionFrom(
 func callParseClaudeSessionFromWithLinks(
 	path string, offset int64, startOrdinal int, lastEntryUUID string,
 ) ([]ParsedMessage, []ClaudeSubagentLink, time.Time, int64, error) {
-	return claudeParseSessionFrom(path, offset, claudeIncrementalScan{
+	return claudeParseSessionFrom(context.Background(), path, offset, claudeIncrementalScan{
 		startOrdinal:  startOrdinal,
 		lastEntryUUID: lastEntryUUID,
 	})
@@ -238,6 +239,11 @@ func TestParseClaudeSession_SkippedMessages(t *testing.T) {
 		sess, _ := runClaudeParserTest(t, "test.jsonl", content)
 		assert.Equal(t, 1, sess.MessageCount)
 		assert.Equal(t, "real question", sess.FirstMessage)
+		path := createTestFile(t, "meta.jsonl", content)
+		appended, _, _, _, err := claudeParseSessionFrom(t.Context(), path, 0, claudeIncrementalScan{})
+		require.NoError(t, err)
+		require.Len(t, appended, 1)
+		assert.Equal(t, "real question", appended[0].Content)
 	})
 
 	t.Run("persists isCompactSummary as system message", func(t *testing.T) {
@@ -829,7 +835,7 @@ func TestParseClaudeSession_SystemReminderPromotionPreservesToolResults(t *testi
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.Equal(t, "toolu_r", msgs[2].ToolResults[0].ToolUseID)
 	assert.Equal(t, "tool output",
-		DecodeContent(msgs[2].ToolResults[0].ContentRaw))
+		msgs[2].ToolResults[0].DecodedContent())
 }
 
 func TestParseClaudeSession_QueuedSystemMessageKinds(t *testing.T) {
@@ -1231,6 +1237,53 @@ func TestParseClaudeSessionFrom_ToolResultForStoredCallLinksIncrementally(
 	assert.Equal(t, len("tool output"), links[0].ResultContentLen)
 }
 
+// A late result whose output Claude Code saved to a side file reaches the
+// stored call as the file's text, not as the placeholder left in the line.
+func TestParseClaudeSessionFrom_SavedToolResultForStoredCallLinksIncrementally(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	initial := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", tsEarly),
+		testjsonl.ClaudeAssistantJSON("hi", tsEarlyS1),
+	)
+	path := createTestFile(t, "inc-saved-tool-result.jsonl", initial)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	// Text that reads as JSON must be stored as written, not decoded.
+	const output = `["saved","output"]` + "\nsecond line\n"
+	resultPath := filepath.Join(
+		filepath.Dir(path), "inc-saved-tool-result", "tool-results", "late.txt",
+	)
+	require.NoError(t, os.MkdirAll(filepath.Dir(resultPath), 0o755))
+	require.NoError(t, os.WriteFile(resultPath, []byte(output), 0o644))
+	placeholder := mustJSONString(t,
+		"<persisted-output>\nFull output saved to: "+resultPath+"\n</persisted-output>")
+
+	appended := `{"type":"user","timestamp":"` + tsEarlyS5 +
+		`","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_r","content":` +
+		placeholder + `,"is_error":false}]}}` + "\n"
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	_, links, _, _, err := callParseClaudeSessionFromWithLinks(
+		path, info.Size(), 2, "",
+	)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, "toolu_r", links[0].ToolUseID)
+	assert.True(t, links[0].HasResult)
+	assert.Equal(t, output, DecodedToolResultContent(
+		links[0].ResultContentText, links[0].ResultContentRaw,
+	))
+	assert.Equal(t, len(output), links[0].ResultContentLen)
+}
+
 // A tool_result matched by a tool_use inside the same append pairs at
 // write time; no generic result link is emitted for it. An isMeta
 // carrier's result is dropped by the full parser too, so it emits no
@@ -1575,7 +1628,7 @@ func TestParseClaudeSessionFrom_LinearBoundSessionAcceptsChainBreaks(
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 
-			newMsgs, _, _, _, perr := claudeParseSessionFrom(
+			newMsgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 				path, offset, claudeIncrementalScan{
 					startOrdinal:      1,
 					lastEntryUUID:     "stored-tip",
@@ -1722,7 +1775,7 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 
 	got := results[0].Messages[2].ToolResults[0]
 	assert.Equal(t, len(fullOutput), got.ContentLength)
-	assert.Equal(t, fullOutput, DecodeContent(got.ContentRaw))
+	assert.Equal(t, fullOutput, got.DecodedContent())
 }
 
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(
@@ -1738,7 +1791,8 @@ func TestReadClaudePersistedToolResultTruncatesOversizedFile(
 	require.NoError(t, os.Truncate(resultPath, maxPersistedToolResultSize+1))
 
 	sessionPath := filepath.Join(dir, "project", "parent-session.jsonl")
-	got, ok := readClaudePersistedToolResult(sessionPath, resultPath)
+	got, ok, err := readClaudePersistedToolResultContext(t.Context(), sessionPath, resultPath)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.True(t, strings.HasPrefix(got, "prefix"))
 	assert.Len(t,
@@ -1784,8 +1838,8 @@ func TestParseClaudeSession_PersistedToolResultDoesNotOverwriteSiblings(
 	require.Len(t, results[0].Messages[2].ToolResults, 2)
 
 	toolResults := results[0].Messages[2].ToolResults
-	assert.Equal(t, fullOutput, DecodeContent(toolResults[0].ContentRaw))
-	assert.Equal(t, "small inline result", DecodeContent(toolResults[1].ContentRaw))
+	assert.Equal(t, fullOutput, toolResults[0].DecodedContent())
+	assert.Equal(t, "small inline result", toolResults[1].DecodedContent())
 	assert.Equal(t, len("small inline result"), toolResults[1].ContentLength)
 }
 
@@ -1804,22 +1858,24 @@ func TestResolveClaudePersistedToolResultsPreservesUntouchedNumbers(t *testing.T
 		`{"type":"tool_result","content":` + contentJSON + `}` +
 		`]},"toolUseResult":{"persistedOutputPath":` + resultPathJSON + `}}`
 
-	got := resolveClaudePersistedToolResults(sessionPath, line)
+	outputs := newClaudeSavedOutputs()
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+	require.NoError(t, err)
 
 	assert.Equal(t, "9007199254740993", gjson.Get(got, "future_counter").Raw)
-	assert.Equal(t, "full output", gjson.Get(got, "message.content.0.content").Str)
+	assert.Equal(t, []string{"full output"}, outputs.texts)
 }
 
-func mustJSONString(t *testing.T, value string) string {
-	t.Helper()
+func mustJSONString(tb testing.TB, value string) string {
+	tb.Helper()
 	encoded, err := json.Marshal(value)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return string(encoded)
 }
 
 // Two appended assistant entries with the same message.id form a
 // streaming run. The incremental path merges the run exactly as the
-// full parser does (mergeClaudeAssistantMessageChunks) and stays
+// full parser does (mergeClaudeAssistantMessageChunksContext) and stays
 // incremental, producing one merged message. Runs that straddle a
 // sync boundary are caught by the engine's LastClaudeMessageID check
 // instead.
@@ -1919,7 +1975,7 @@ func TestParseClaudeSessionFrom_QueuedCommandBeforeContinuationFallsBack(
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 
-		msgs, _, _, _, perr := claudeParseSessionFrom(
+		msgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 			path, offset, claudeIncrementalScan{
 				startOrdinal:              2,
 				lastEntryUUID:             "a1",
@@ -2080,7 +2136,7 @@ func TestParseClaudeSessionFrom_LinearBoundNewRootFallsBack(
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, perr := claudeParseSessionFrom(
+	_, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 		path, offset, claudeIncrementalScan{
 			startOrdinal:      1,
 			lastEntryUUID:     "stored-tip",
@@ -2132,7 +2188,7 @@ func TestParseClaudeSessionFrom_UUIDLessAppendFallsBackForDAGSessions(
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 
-			msgs, _, _, _, perr := claudeParseSessionFrom(
+			msgs, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 				path, offset, claudeIncrementalScan{
 					startOrdinal:      1,
 					lastEntryUUID:     "stored-tip",
@@ -2192,7 +2248,7 @@ func TestParseClaudeSessionFrom_RewindOntoFilteredEntryFallsBack(
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, perr := claudeParseSessionFrom(
+	_, _, _, _, perr := claudeParseSessionFrom(t.Context(),
 		path, offset, claudeIncrementalScan{
 			startOrdinal:      4,
 			lastEntryUUID:     "a2",
@@ -2948,7 +3004,7 @@ func TestExtractTextContent_ReturnsThinkingText(t *testing.T) {
 			{"type":"thinking","thinking":"second thought"},
 			{"type":"text","text":"reply B"}
 		]`)
-		text, thinking, hasThinking, _, _, _ := ExtractTextContent(t.Context(), content)
+		text, thinking, _, hasThinking, _, _, _ := ExtractTextContent(t.Context(), content)
 		assert.True(t, hasThinking)
 		assert.Equal(t, "first thought\n\nsecond thought", thinking)
 		assert.Contains(t, text, "[Thinking]\nfirst thought\n[/Thinking]")
@@ -2961,7 +3017,7 @@ func TestExtractTextContent_ReturnsThinkingText(t *testing.T) {
 			{"type":"thinking","thinking":""},
 			{"type":"thinking","thinking":"real thought"}
 		]`)
-		_, thinking, _, _, _, _ := ExtractTextContent(t.Context(), content)
+		_, thinking, _, _, _, _, _ := ExtractTextContent(t.Context(), content)
 		assert.Equal(t, "real thought", thinking)
 	})
 }
@@ -3185,11 +3241,11 @@ func TestParseClaudeSession_PersistedOutputUnresolvedOnlyOnUnresolvedOccurrence(
 
 	resolved := results[0].Messages[2].ToolResults[0]
 	assert.False(t, resolved.PersistedOutputUnresolved)
-	assert.Equal(t, fullOutput, DecodeContent(resolved.ContentRaw))
+	assert.Equal(t, fullOutput, resolved.DecodedContent())
 
 	unresolved := results[0].Messages[4].ToolResults[0]
 	assert.True(t, unresolved.PersistedOutputUnresolved)
-	assert.Equal(t, missingPlaceholder, DecodeContent(unresolved.ContentRaw))
+	assert.Equal(t, missingPlaceholder, unresolved.DecodedContent())
 }
 
 func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
@@ -3217,5 +3273,87 @@ func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
 
 	got := results[0].Messages[2].ToolResults[0]
 	assert.False(t, got.PersistedOutputUnresolved)
-	assert.Equal(t, genuine, DecodeContent(got.ContentRaw))
+	assert.Equal(t, genuine, got.DecodedContent())
+}
+
+// TestParseClaudeSession_BlankThinkingKeepsUsage covers an assistant
+// response whose only content is an empty thinking block with an opaque
+// signature. The record renders no text, but its usage belongs to a
+// distinct provider response and must survive as a hidden row.
+func TestParseClaudeSession_BlankThinkingKeepsUsage(t *testing.T) {
+	content := loadFixture(t, "claude/blank_thinking_usage.jsonl")
+
+	assertBlankUsageRow := func(t *testing.T, msgs []ParsedMessage) {
+		t.Helper()
+		require.Len(t, msgs, 3)
+		blank := msgs[1]
+		assert.Equal(t, RoleAssistant, blank.Role)
+		assert.True(t, blank.IsSystem, "blank usage row must stay out of the transcript")
+		assert.Empty(t, blank.Content)
+		assert.Equal(t, "a1", blank.SourceUUID)
+		assert.Equal(t, "msg_blank", blank.ClaudeMessageID)
+		assert.Equal(t, 41, blank.ContextTokens)
+		assert.Equal(t, 7, blank.OutputTokens)
+		assert.JSONEq(t,
+			`{"input_tokens":11,"output_tokens":7,"cache_creation_input_tokens":13,"cache_read_input_tokens":17}`,
+			string(blank.TokenUsage))
+		assert.Equal(t, "msg_answer", msgs[2].ClaudeMessageID)
+		assert.False(t, msgs[2].IsSystem)
+	}
+
+	t.Run("full parse", func(t *testing.T) {
+		sess, msgs := runClaudeParserTest(t, "test.jsonl", content)
+		assertBlankUsageRow(t, msgs)
+		assert.Equal(t, 10, sess.TotalOutputTokens)
+	})
+
+	t.Run("incremental parse", func(t *testing.T) {
+		path := createTestFile(t, "test.jsonl", content)
+		msgs, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
+		require.NoError(t, err)
+		assertBlankUsageRow(t, msgs)
+	})
+
+	t.Run("blank thinking chunk merges into its answer", func(t *testing.T) {
+		sameResponse := testjsonl.JoinJSONL(
+			`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-10T11:00:00Z","message":{"role":"user","content":"prompt"}}`,
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"opaque"}],"id":"msg_one","model":"claude-sonnet-4-6","usage":{"input_tokens":2,"output_tokens":3}}}`,
+			`{"type":"assistant","uuid":"a2","parentUuid":"a1","timestamp":"2026-01-10T11:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"answer"}],"id":"msg_one","model":"claude-sonnet-4-6","usage":{"input_tokens":2,"output_tokens":3},"stop_reason":"end_turn"}}`,
+		)
+		_, msgs := runClaudeParserTest(t, "test.jsonl", sameResponse)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "answer", msgs[1].Content)
+		assert.False(t, msgs[1].IsSystem)
+	})
+
+	t.Run("blank record without usage is still skipped", func(t *testing.T) {
+		noUsage := testjsonl.JoinJSONL(
+			`{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-10T11:00:00Z","message":{"role":"user","content":"prompt"}}`,
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-01-10T11:00:01Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"opaque"}],"id":"msg_blank","usage":{"input_tokens":0,"output_tokens":0}}}`,
+		)
+		_, msgs := runClaudeParserTest(t, "test.jsonl", noUsage)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, RoleUser, msgs[0].Role)
+	})
+}
+
+func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates a line larger than maxLineSize")
+	}
+	// The oversized record is valid JSON, so it would become a message if the
+	// reader returned it. It must instead be counted with the invalid line.
+	oversized := testjsonl.ClaudeUserJSON(strings.Repeat("x", maxLineSize+1), tsZeroS1)
+	content := testjsonl.ClaudeUserJSON("hello", tsZero) + "\n" +
+		oversized + "\n" +
+		"not valid json\n" +
+		testjsonl.ClaudeAssistantJSON("reply", "2024-01-01T00:00:02Z") + "\n"
+
+	sess, msgs := runClaudeParserTest(t, "", content)
+
+	assert.Equal(t, 2, sess.MalformedLines)
+	assert.False(t, sess.IsTruncated)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "hello", msgs[0].Content)
+	assert.Equal(t, "reply", msgs[1].Content)
 }

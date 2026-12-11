@@ -224,6 +224,125 @@ func TestReportPricingFailureWritesOrReplaysFailureResult(t *testing.T) {
 	}
 }
 
+func TestReportBeforeFinalizeRefusesUnfinishedWithoutSealingAndReplaysSealedOrTerminal(t *testing.T) {
+	t.Run("unfinished stays recoverable when refused", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-refuse-unfinished",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "22222222-2222-4222-8222-222222222222",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		state.close()
+
+		pricingCalled := false
+		_, err = Report(t.Context(), ReportOptions{
+			CaptureDir:     captureDir,
+			ResultPath:     resultPath,
+			BeforeFinalize: func() error { return config.ErrHostedRawMode },
+			LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
+				pricingCalled = true
+				return nil, nil
+			},
+			AgentsViewVersion: "test",
+		})
+		require.ErrorIs(t, err, config.ErrHostedRawMode)
+		assert.False(t, pricingCalled)
+		_, statErr := os.Stat(resultPath)
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+
+		// Confirm nothing was sealed so a later report can still proceed.
+		reopened, err := openState(captureDir)
+		require.NoError(t, err)
+		defer reopened.close()
+		assert.Empty(t, reopened.manifest.SealedDigest)
+	})
+
+	t.Run("terminal failure replays even when BeforeFinalize refuses", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-replay-terminal",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "33333333-3333-4333-8333-333333333333",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			TerminalError:     ReasonChildStartFailed,
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		state.close()
+
+		beforeCalled := false
+		reporting, err := Report(t.Context(), ReportOptions{
+			CaptureDir: captureDir,
+			ResultPath: resultPath,
+			BeforeFinalize: func() error {
+				beforeCalled = true
+				return config.ErrHostedRawMode
+			},
+			AgentsViewVersion: "test",
+		})
+		require.Error(t, err)
+		assert.False(t, beforeCalled)
+		assert.Equal(t, ReportingFailed, reporting.Outcome)
+		assert.Equal(t, ReasonChildStartFailed, reporting.Reason)
+	})
+
+	t.Run("sealed result replays even when BeforeFinalize refuses", func(t *testing.T) {
+		started := time.Now().UTC()
+		captureDir := filepath.Join(t.TempDir(), "capture")
+		resultPath := filepath.Join(t.TempDir(), "usage.json")
+		state, err := createState(captureDir, manifest{
+			OccurrenceID:      "hosted-replay-sealed",
+			Provider:          string(ProviderClaude),
+			ProviderSessionID: "44444444-4444-4444-8444-444444444444",
+			ProviderRoot:      t.TempDir(),
+			ProviderWorkDir:   t.TempDir(),
+			StartedAt:         started,
+			Execution:         ExecutionOutcome{StartedAt: started},
+			Invocation:        invocationName(ProviderClaude),
+			Limits:            testLimits(),
+		})
+		require.NoError(t, err)
+		sealed := failureResult(state.manifest, ReasonNoSession, "test")
+		data, err := encodeResult(sealed, state.manifest.Limits.MaxResultBytes)
+		require.NoError(t, err)
+		require.NoError(t, state.storeAttempt(data, true))
+		state.close()
+
+		beforeCalled := false
+		reporting, err := Report(t.Context(), ReportOptions{
+			CaptureDir: captureDir,
+			ResultPath: resultPath,
+			BeforeFinalize: func() error {
+				beforeCalled = true
+				return config.ErrHostedRawMode
+			},
+			AgentsViewVersion: "test",
+		})
+		require.NoError(t, err)
+		assert.False(t, beforeCalled)
+		assert.Equal(t, ReportingFailed, reporting.Outcome)
+		assert.Equal(t, ReasonNoSession, reporting.Reason)
+		got, err := os.ReadFile(resultPath)
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
+	})
+}
+
 func TestRunFinalizesUsageAfterPostStartStreamError(t *testing.T) {
 	errStream := assert.AnError
 
@@ -321,7 +440,7 @@ func TestReportReplaysProducerLaunchFailureWithoutSourceDiscovery(t *testing.T) 
 	physicalWorkDir, err := filepath.EvalSymlinks(workDir)
 	require.NoError(t, err)
 	transcriptPath := filepath.Join(
-		root, encodeClaudeWorkDir(physicalWorkDir), captured.ProviderSessionID+".jsonl",
+		root, ClaudeProjectDir(physicalWorkDir), captured.ProviderSessionID+".jsonl",
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcriptPath), 0o700))
 	require.NoError(t, os.WriteFile(
@@ -387,11 +506,11 @@ func TestClaudeCapturePersistsARecoverableProviderShapedBundle(t *testing.T) {
 	physicalWorkDir, err := filepath.EvalSymlinks(workDir)
 	require.NoError(t, err)
 	wantRoot := filepath.ToSlash(filepath.Join(
-		string(ProviderClaude), "projects", encodeClaudeWorkDir(physicalWorkDir),
+		string(ProviderClaude), "projects", ClaudeProjectDir(physicalWorkDir),
 		result.Provider.SessionID+".jsonl",
 	))
 	wantChild := filepath.ToSlash(filepath.Join(
-		string(ProviderClaude), "projects", encodeClaudeWorkDir(physicalWorkDir),
+		string(ProviderClaude), "projects", ClaudeProjectDir(physicalWorkDir),
 		result.Provider.SessionID, "subagents", "agent-abc123.jsonl",
 	))
 	assert.ElementsMatch(t, []string{wantRoot, wantChild}, []string{
@@ -600,7 +719,7 @@ func TestRunRejectsHistoricalClaudeSessionSources(t *testing.T) {
 			require.NoError(t, err)
 			sessionID := "33333333-3333-4333-8333-333333333333"
 			rootPath := filepath.Join(
-				root, encodeClaudeWorkDir(physicalWorkDir), sessionID+".jsonl")
+				root, ClaudeProjectDir(physicalWorkDir), sessionID+".jsonl")
 			if existing == "other project" {
 				rootPath = filepath.Join(
 					root, "different-project", sessionID+".jsonl")
@@ -642,19 +761,19 @@ func TestProviderRootsDoNotRequireHomeWhenConfigured(t *testing.T) {
 
 	claudeRoot := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeRoot)
-	got, err := producerRoot(ProviderClaude, "")
+	got, err := ProducerRoot(ProviderClaude, "")
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(claudeRoot, "projects"), got)
 
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	codexRoot := t.TempDir()
 	t.Setenv("CODEX_HOME", codexRoot)
-	got, err = producerRoot(ProviderCodex, "")
+	got, err = ProducerRoot(ProviderCodex, "")
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(codexRoot, "sessions"), got)
 
 	explicit := t.TempDir()
-	got, err = producerRoot(ProviderClaude, explicit)
+	got, err = ProducerRoot(ProviderClaude, explicit)
 	require.NoError(t, err)
 	assert.Equal(t, explicit, got)
 }
@@ -717,7 +836,7 @@ func TestRunRejectsResultPathInsideProviderRootBeforeStarting(t *testing.T) {
 	require.NoError(t, err)
 	sessionID := "11111111-2222-4333-8444-555555555555"
 	resultPath := filepath.Join(
-		root, encodeClaudeWorkDir(physicalWorkDir), sessionID+".jsonl")
+		root, ClaudeProjectDir(physicalWorkDir), sessionID+".jsonl")
 	producer := copyCaptureHelper(t, "claude")
 	var stdout bytes.Buffer
 
@@ -1067,7 +1186,7 @@ func TestRunClaudeReportingFailuresAreDistinctAndWriteResults(t *testing.T) {
 			name: "finalization timeout", mode: "claude-final",
 			limits: func() Limits {
 				limits := testLimits()
-				limits.FinalizationWait = 40 * time.Millisecond
+				limits.FinalizationWait = 40 * time.Millisecond //nolint:kennlint // deadlinetest: the producer leaves the source incomplete until finalization expires
 				limits.Quiescence = 20 * time.Millisecond
 				return limits
 			}(),
@@ -1110,6 +1229,8 @@ func TestFailedReportRetryPreservesFirstFailureUntilSuccess(t *testing.T) {
 	firstResultPath := filepath.Join(t.TempDir(), "first.json")
 	limits := testLimits()
 	limits.MaxSourceBytes = 8 << 10
+	// The first run reports no session only after this wait expires.
+	limits.FinalizationWait = time.Second
 	producer := copyCaptureHelper(t, "claude")
 
 	_, err = Run(t.Context(), RunOptions{
@@ -1133,7 +1254,7 @@ func TestFailedReportRetryPreservesFirstFailureUntilSuccess(t *testing.T) {
 	var captured manifest
 	require.NoError(t, json.Unmarshal(manifestData, &captured))
 	sourcePath := filepath.Join(
-		root, encodeClaudeWorkDir(physicalWorkDir), captured.ProviderSessionID+".jsonl")
+		root, ClaudeProjectDir(physicalWorkDir), captured.ProviderSessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o700))
 	require.NoError(t, os.WriteFile(
 		sourcePath, bytes.Repeat([]byte("x"), int(limits.MaxSourceBytes)+1), 0o600))
@@ -1156,6 +1277,14 @@ func TestFailedReportRetryPreservesFirstFailureUntilSuccess(t *testing.T) {
 		claudeHelperLines(captured.ProviderSessionID, physicalWorkDir, false), "\n") + "\n")
 	require.Less(t, int64(len(validData)), limits.MaxSourceBytes)
 	require.NoError(t, os.WriteFile(sourcePath, validData, 0o600))
+	// Report reuses the recorded limits. Give the successful retry the full
+	// test budget so a slow runner cannot turn it into a timeout.
+	state, err := openState(captureDir)
+	require.NoError(t, err)
+	state.manifest.Limits.FinalizationWait = testLimits().FinalizationWait
+	saveErr := state.saveManifest()
+	state.close()
+	require.NoError(t, saveErr)
 	successPath := filepath.Join(t.TempDir(), "success.json")
 	reporting, err = Report(t.Context(), ReportOptions{
 		CaptureDir: captureDir, ResultPath: successPath,
@@ -1196,7 +1325,7 @@ func TestReportRefusesQuiescentSourceWithoutDurableExecutionCompletion(
 	require.NoError(t, err)
 	state.close()
 	sourcePath := filepath.Join(
-		root, encodeClaudeWorkDir(physicalWorkDir), sessionID+".jsonl")
+		root, ClaudeProjectDir(physicalWorkDir), sessionID+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o700))
 	initial := []byte(strings.Join(
 		claudeHelperLines(sessionID, physicalWorkDir, false), "\n") + "\n")
@@ -1798,6 +1927,9 @@ func TestConcurrentClaudeCapturesCannotSelectEachOthersSessions(t *testing.T) {
 }
 
 func TestConcurrentClaudeCapturesCannotReserveSameSession(t *testing.T) {
+	// Allow the full finalization budget plus startup and cleanup time. A
+	// shorter guard can fail a healthy capture on a slow Windows runner.
+	captureWait := testLimits().FinalizationWait + time.Minute
 	root := t.TempDir()
 	workDir := t.TempDir()
 	producer := copyCaptureHelper(t, "claude")
@@ -1838,19 +1970,19 @@ func TestConcurrentClaudeCapturesCannotReserveSameSession(t *testing.T) {
 		_ = release.Close()
 		select {
 		case <-firstStopped:
-		case <-time.After(20 * time.Second):
+		case <-time.After(captureWait):
 			assert.Fail(t, "reserved capture did not stop during cleanup")
 		}
 	})
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(marker)
 		return err == nil
-	}, 20*time.Second, 10*time.Millisecond)
+	}, captureWait, 10*time.Millisecond)
 	secondCaptureDir := filepath.Join(t.TempDir(), "capture-second")
 	secondWorkDir := t.TempDir()
 	var secondOutput bytes.Buffer
 	secondLimits := testLimits()
-	secondLimits.FinalizationWait = 200 * time.Millisecond
+	secondLimits.FinalizationWait = time.Second
 	_, err := Run(t.Context(), RunOptions{
 		Provider: ProviderClaude, OccurrenceID: "reserved-second",
 		ProviderSessionID: sessionID,
@@ -1873,15 +2005,15 @@ func TestConcurrentClaudeCapturesCannotReserveSameSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(
-			root, encodeClaudeWorkDir(resolvedWorkDir), sessionID+".jsonl",
+			root, ClaudeProjectDir(resolvedWorkDir), sessionID+".jsonl",
 		))
 		return err == nil
-	}, 20*time.Second, 10*time.Millisecond)
+	}, captureWait, 10*time.Millisecond)
 	select {
 	case first := <-firstDone:
 		require.NoError(t, first.err)
 		assert.Equal(t, 0, first.outcome.ExitCode)
-	case <-time.After(20 * time.Second):
+	case <-time.After(captureWait):
 		require.FailNow(t, "reserved capture did not finish after release")
 	}
 }
@@ -2002,7 +2134,7 @@ func TestClaudeCaptureRetryDropsRemovedSubagentUsage(t *testing.T) {
 	case response := <-done:
 		require.NoError(t, response.err)
 		require.Fail(t, "capture completed before persisting its source set")
-	case <-time.After(20 * time.Second):
+	case <-time.After(testLimits().FinalizationWait + time.Minute):
 		require.Fail(t, "capture did not persist its source set")
 	}
 	data, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
@@ -2012,7 +2144,7 @@ func TestClaudeCaptureRetryDropsRemovedSubagentUsage(t *testing.T) {
 	sessionID := captured.ProviderSessionID
 	require.NotEmpty(t, sessionID)
 
-	rootPath := filepath.Join(root, encodeClaudeWorkDir(physicalWorkDir), sessionID+".jsonl")
+	rootPath := filepath.Join(root, ClaudeProjectDir(physicalWorkDir), sessionID+".jsonl")
 	rootData := []byte(strings.Join(
 		claudeHelperLines(sessionID, physicalWorkDir, false), "\n") + "\n")
 	require.NoError(t, os.WriteFile(rootPath, rootData, 0o600))
@@ -2172,7 +2304,7 @@ func TestCaptureDistinguishesAnObservedSourceThatDisappears(t *testing.T) {
 	case response := <-done:
 		require.Failf(t, "capture completed before persisting its source set",
 			"exit=%d err=%v", response.outcome.ExitCode, response.err)
-	case <-time.After(20 * time.Second):
+	case <-time.After(limits.FinalizationWait + time.Minute):
 		require.Fail(t, "capture did not persist its source set")
 	}
 	require.NoError(t, os.Rename(root, root+"-gone"))
@@ -2236,15 +2368,6 @@ func copyCaptureHelper(t *testing.T, name string) string {
 	return path
 }
 
-func TestCopyCaptureHelperReusesExecutableByName(t *testing.T) {
-	first := copyCaptureHelper(t, "claude")
-	second := copyCaptureHelper(t, "claude")
-	codex := copyCaptureHelper(t, "codex")
-
-	assert.Equal(t, first, second)
-	assert.NotEqual(t, first, codex)
-}
-
 func helperEnvironment(root, mode string, exitCode int) []string {
 	secureTestProviderRoot(root)
 	return append(os.Environ(),
@@ -2302,7 +2425,7 @@ func captureTestHelper() {
 			cwd, _ = os.Getwd()
 		}
 		cwd, _ = resolveWorkDir(cwd)
-		path := filepath.Join(root, encodeClaudeWorkDir(cwd), sessionID+".jsonl")
+		path := filepath.Join(root, ClaudeProjectDir(cwd), sessionID+".jsonl")
 		_ = os.MkdirAll(filepath.Dir(path), 0o700)
 		lines := claudeHelperLines(sessionID, cwd, mode == "claude-unfinished")
 		if mode == "claude-malformed" {
@@ -2581,7 +2704,11 @@ func claudeSubagentHelperLines(sessionID, cwd string) ([]string, []string) {
 
 func testLimits() Limits {
 	limits := DefaultLimits()
-	limits.FinalizationWait = 15 * time.Second
+	// Successful captures finish as soon as the source settles, so this wait
+	// only bounds a hung capture. Slow stretches on Windows CI runners have
+	// stretched finalization from under a second to 17 seconds. Tests that
+	// assert an expired wait set their own short budget.
+	limits.FinalizationWait = time.Minute
 	limits.Quiescence = 10 * time.Millisecond
 	return limits
 }

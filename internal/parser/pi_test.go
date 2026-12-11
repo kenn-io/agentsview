@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -506,6 +508,12 @@ func TestPiProviderParsesOMPParentSession(t *testing.T) {
 			wantPSI: "omp:parent-abc",
 		},
 		{
+			name:    "OMP raw ID punctuation remains opaque",
+			agent:   AgentOMP,
+			header:  `{"type":"session","version":3,"id":"child",` + ts + `,"cwd":"/repos/x","parentSession":"opaque.parent:fork-2"}`,
+			wantPSI: "omp:opaque.parent:fork-2",
+		},
+		{
 			name:    "OMP branchedFrom wins over parentSession",
 			agent:   AgentOMP,
 			header:  `{"type":"session","version":3,"id":"child",` + ts + `,"cwd":"/repos/x","branchedFrom":"/data/2026-07-03T06-00-00-000Z_parent-file.jsonl","parentSession":"parent-abc"}`,
@@ -557,6 +565,10 @@ func TestPiProviderParsesOMPParentSession(t *testing.T) {
 			}, "\n")
 			sess, _ := parsePiLikeTestSession(t, tt.agent, content)
 			assert.Equal(t, tt.wantPSI, sess.ParentSessionID)
+			if tt.agent == AgentOMP {
+				assert.Empty(t, sess.RelationshipType,
+					"non-nested OMP lineage does not imply a relationship type")
+			}
 		})
 	}
 }
@@ -577,10 +589,10 @@ func TestPiProviderStepCodeParentedSessionIsFork(t *testing.T) {
 	require.NoError(t, os.WriteFile(parentPath, []byte(parentContent), 0o644))
 	require.NoError(t, os.WriteFile(childPath, []byte(childContent), 0o644))
 
-	parent, _, err := parsePiLikeSession(
+	parent, _, err := parsePiLikeSession(t.Context(),
 		parentPath, "my_project", "local", AgentStepCode, "stepcode:")
 	require.NoError(t, err)
-	child, _, err := parsePiLikeSession(
+	child, _, err := parsePiLikeSession(t.Context(),
 		childPath, "my_project", "local", AgentStepCode, "stepcode:")
 	require.NoError(t, err)
 
@@ -607,9 +619,9 @@ func TestPiProviderNativeParentSessionUsesHeaderIdentity(t *testing.T) {
 	require.NoError(t, os.WriteFile(parentPath, []byte(parentContent), 0o644))
 	require.NoError(t, os.WriteFile(childPath, []byte(childContent), 0o644))
 
-	parent, _, err := parsePiLikeSession(parentPath, "my_project", "local", AgentPi, "pi:")
+	parent, _, err := parsePiLikeSession(t.Context(), parentPath, "my_project", "local", AgentPi, "pi:")
 	require.NoError(t, err)
-	child, _, err := parsePiLikeSession(childPath, "my_project", "local", AgentPi, "pi:")
+	child, _, err := parsePiLikeSession(t.Context(), childPath, "my_project", "local", AgentPi, "pi:")
 	require.NoError(t, err)
 
 	assert.Equal(t, "pi:header-id-does-not-match-filename", parent.ID)
@@ -664,12 +676,35 @@ func TestPiProviderOMPSubagentUsesV1ParentFilenameID(t *testing.T) {
 		"",
 	}, "\n")), 0o644))
 
-	child, _, err := parsePiLikeSession(childPath, "my_project", "local", AgentOMP, "omp:")
+	child, _, err := parsePiLikeSession(t.Context(), childPath, "my_project", "local", AgentOMP, "omp:")
 	require.NoError(t, err)
 
 	assert.Equal(t, "omp:child-def", child.ID)
 	assert.Equal(t, "omp:parent-v1", child.ParentSessionID)
 	assert.Equal(t, RelSubagent, child.RelationshipType)
+}
+
+func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) {
+	root := t.TempDir()
+	childPath := filepath.Join(root, "project", "structural-parent", "task", "run-0", "session.jsonl")
+	structuralParent := filepath.Join(root, "project", "structural-parent.jsonl")
+	explicitParent := filepath.Join(root, "explicit", "structural-parent.jsonl")
+	writeSourceFile(t, structuralParent, `{"type":"session","id":"structural-header"}`+"\n")
+	writeSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
+	writeSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
+
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: childPath})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+
+	session := outcome.Results[0].Result.Session
+	assert.Equal(t, "pi:structural-parent", session.ParentSessionID)
+	assert.Equal(t, RelSubagent, session.RelationshipType)
 }
 
 func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
@@ -694,12 +729,310 @@ func TestPiProviderOMPSubagentFollowsSymlinkedParent(t *testing.T) {
 		"",
 	}, "\n")), 0o644))
 
-	child, _, err := parsePiLikeSession(childPath, "my_project", "local", AgentOMP, "omp:")
+	child, _, err := parsePiLikeSession(t.Context(), childPath, "my_project", "local", AgentOMP, "omp:")
 	require.NoError(t, err)
 
 	assert.Equal(t, "omp:child-def", child.ID)
 	assert.Equal(t, "omp:real-parent-id", child.ParentSessionID)
 	assert.Equal(t, RelSubagent, child.RelationshipType)
+}
+
+func TestPiProviderOMPPathParentsUseTranscriptIdentity(t *testing.T) {
+	tests := []struct {
+		name            string
+		parentDir       string
+		parentReference string
+		v1              bool
+		wantParent      string
+	}{
+		{
+			name:       "native absolute path",
+			parentDir:  "parents",
+			wantParent: "omp:stored-parent-id",
+		},
+		{
+			name:            "native relative path",
+			parentDir:       "parents",
+			parentReference: "../parents/arbitrary-parent.jsonl",
+			wantParent:      "omp:stored-parent-id",
+		},
+		{
+			name:            "bare transcript filename",
+			parentDir:       "project",
+			parentReference: "arbitrary-parent.jsonl",
+			wantParent:      "omp:stored-parent-id",
+		},
+		{
+			name:            "relocated POSIX sibling",
+			parentDir:       "project",
+			parentReference: "/previous/sessions/arbitrary-parent.jsonl",
+			wantParent:      "omp:stored-parent-id",
+		},
+		{
+			name:            "relocated foreign sibling",
+			parentDir:       "project",
+			parentReference: `R:\previous\sessions\arbitrary-parent.jsonl`,
+			wantParent:      "omp:stored-parent-id",
+		},
+		{
+			name:            "foreign relative separators",
+			parentDir:       "parents",
+			parentReference: `..\parents\arbitrary-parent.jsonl`,
+			wantParent:      "omp:stored-parent-id",
+		},
+		{
+			name:       "V1 parent uses its parsed filename identity",
+			parentDir:  "parents",
+			v1:         true,
+			wantParent: "omp:arbitrary-parent",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			parentPath := filepath.Join(root, tt.parentDir, "arbitrary-parent.jsonl")
+			childPath := filepath.Join(root, "project", "child.jsonl")
+			parentHeader := `{"type":"session","version":3,"id":"stored-parent-id","cwd":"/repos/example"}`
+			if tt.v1 {
+				parentHeader = `{"type":"session","version":1,"cwd":"/repos/example"}`
+			}
+			writeSourceFile(t, parentPath, strings.Join([]string{
+				"",
+				`{"type":"title","v":1,"title":"Parent title","pad":"   "}`,
+				parentHeader,
+				`{"type":"message","message":{"role":"user","content":"parent prompt"}}`,
+				"",
+			}, "\n"))
+			parentReference := tt.parentReference
+			if parentReference == "" {
+				parentReference = parentPath
+			}
+			parentJSON, err := json.Marshal(parentReference)
+			require.NoError(t, err)
+			writeSourceFile(t, childPath, strings.Join([]string{
+				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":` + string(parentJSON) + `}`,
+				`{"type":"message","id":"child-message","message":{"role":"user","content":"child prompt"}}`,
+				"",
+			}, "\n"))
+
+			child, messages, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, "omp:child-id", child.ID)
+			assert.Equal(t, tt.wantParent, child.ParentSessionID)
+			assert.Empty(t, child.RelationshipType,
+				"a path parent outside a structural subagent directory is not classified")
+			require.Len(t, messages, 1)
+			assert.Equal(t, "child prompt", messages[0].Content)
+		})
+	}
+}
+
+func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
+	tests := []struct {
+		name            string
+		parentReference string
+		branchedFrom    string
+		sibling         string
+		wantParent      string
+	}{
+		{
+			name:       "legacy child without header lineage",
+			wantParent: "omp:structural-id",
+		},
+		{
+			name:            "opaque raw ID wins over directory",
+			parentReference: "explicit.parent-id",
+			wantParent:      "omp:explicit.parent-id",
+		},
+		{
+			name:            "valid explicit path wins over directory",
+			parentReference: "../alternate.jsonl",
+			wantParent:      "omp:alternate-header-id",
+		},
+		{
+			name:            "valid explicit path wins even with matching directory filename",
+			parentReference: "../../elsewhere/structural-parent.jsonl",
+			wantParent:      "omp:referenced-header-id",
+		},
+		{
+			name:            "matching relocated structural parent",
+			parentReference: "/previous/project/structural-parent.jsonl",
+			wantParent:      "omp:structural-id",
+		},
+		{
+			name:            "matching foreign structural parent",
+			parentReference: `R:\previous\project\structural-parent.jsonl`,
+			wantParent:      "omp:structural-id",
+		},
+		{
+			name:            "failed conflicting hint stays unresolved",
+			parentReference: "/previous/project/unrelated-parent.jsonl",
+		},
+		{
+			name:            "self path does not borrow directory lineage",
+			parentReference: "Worker.jsonl",
+		},
+		{
+			name:            "branchedFrom wins over path and directory",
+			parentReference: "../alternate.jsonl",
+			branchedFrom:    "/previous/project/branch-source.jsonl",
+			wantParent:      "omp:branch-source",
+		},
+		{
+			name:            "branchedFrom wins over raw ID and directory",
+			parentReference: "explicit.parent-id",
+			branchedFrom:    "/previous/project/branch-source.jsonl",
+			wantParent:      "omp:branch-source",
+		},
+		{
+			name:            "readable sibling wins over a structural parent spelled with another case",
+			parentReference: "/previous/project/Structural-Parent.jsonl",
+			sibling:         "Structural-Parent.jsonl",
+			wantParent:      "omp:sibling-id",
+		},
+		{
+			name:            "exact structural reference precedes a sibling of the same name",
+			parentReference: "../structural-parent.jsonl",
+			sibling:         "structural-parent.jsonl",
+			wantParent:      "omp:structural-id",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			projectDir := filepath.Join(root, "project")
+			childPath := filepath.Join(projectDir, "structural-parent", "Worker.jsonl")
+			if tt.sibling != "" {
+				writeSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
+					`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
+			}
+			writeSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
+				`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
+			writeSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{
+				`{"type":"title","v":1,"title":"Alternate","pad":"   "}`,
+				`{"type":"session","version":3,"id":"alternate-header-id","cwd":"/repos/example"}`,
+				"",
+			}, "\n"))
+			writeSourceFile(t, filepath.Join(root, "elsewhere", "structural-parent.jsonl"),
+				`{"type":"session","version":3,"id":"referenced-header-id","cwd":"/repos/example"}`+"\n")
+			var lineage string
+			if tt.parentReference != "" {
+				parentJSON, err := json.Marshal(tt.parentReference)
+				require.NoError(t, err)
+				lineage += `,"parentSession":` + string(parentJSON)
+			}
+			if tt.branchedFrom != "" {
+				branchJSON, err := json.Marshal(tt.branchedFrom)
+				require.NoError(t, err)
+				lineage += `,"branchedFrom":` + string(branchJSON)
+			}
+			writeSourceFile(t, childPath, strings.Join([]string{
+				`{"type":"title","v":1,"title":"","pad":"   "}`,
+				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example"` + lineage + `}`,
+				`{"type":"message","id":"child-message","message":{"role":"user","content":"child prompt"}}`,
+				"",
+			}, "\n"))
+
+			child, messages, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, "omp:child-id", child.ID)
+			assert.Equal(t, tt.wantParent, child.ParentSessionID)
+			assert.Equal(t, RelSubagent, child.RelationshipType,
+				"structural subagent classification is independent of header lineage")
+			assert.Equal(t, "Worker", child.SessionName)
+			require.Len(t, messages, 1)
+			assert.Equal(t, "child prompt", messages[0].Content)
+		})
+	}
+}
+
+func TestPiProviderOMPInvalidParentTargetsKeepChildAvailable(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		missing bool
+	}{
+		{name: "missing transcript", missing: true},
+		{name: "empty transcript"},
+		{name: "malformed session JSON", content: `{"type":"session","id":"invalid-parent"`},
+		{name: "session with trailing garbage", content: `{"type":"session","id":"invalid-parent"}trailing`},
+		{name: "non-session JSON", content: `{"type":"message","id":"not-a-session"}`},
+		{name: "title slot without session", content: `{"type":"title","v":1,"title":"Orphan title"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			parentPath := filepath.Join(root, "project", "parent-target.jsonl")
+			childPath := filepath.Join(root, "project", "parent-target", "Worker.jsonl")
+			if !tt.missing {
+				writeSourceFile(t, parentPath, tt.content+"\n")
+			}
+			parentJSON, err := json.Marshal(parentPath)
+			require.NoError(t, err)
+			writeSourceFile(t, childPath, strings.Join([]string{
+				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":` + string(parentJSON) + `}`,
+				`{"type":"message","id":"child-message","message":{"role":"user","content":"child remains readable"}}`,
+				"",
+			}, "\n"))
+
+			child, messages, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, "omp:child-id", child.ID)
+			assert.Empty(t, child.ParentSessionID,
+				"an invalid target must not fabricate a filename-based parent ID")
+			assert.Empty(t, child.RelationshipType)
+			assert.Empty(t, child.SessionName)
+			require.Len(t, messages, 1)
+			assert.Equal(t, "child remains readable", messages[0].Content)
+		})
+	}
+}
+
+func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
+	tests := []struct {
+		name      string
+		reference string
+		v1        bool
+		wantID    string
+	}{
+		{name: "absolute self path", wantID: "omp:child-id"},
+		{name: "relative self path", reference: "./Child.jsonl", wantID: "omp:child-id"},
+		{name: "bare self filename", reference: "Child.jsonl", wantID: "omp:child-id"},
+		{name: "foreign self separators", reference: `.\Child.jsonl`, wantID: "omp:child-id"},
+		{name: "V1 self path", v1: true, wantID: "omp:Child"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			childPath := filepath.Join(t.TempDir(), "project", "Child.jsonl")
+			reference := tt.reference
+			if reference == "" {
+				reference = childPath
+			}
+			parentJSON, err := json.Marshal(reference)
+			require.NoError(t, err)
+			idField := `,"id":"child-id"`
+			if tt.v1 {
+				idField = ""
+			}
+			writeSourceFile(t, childPath, strings.Join([]string{
+				`{"type":"session","cwd":"/repos/example","parentSession":` + string(parentJSON) + idField + `}`,
+				`{"type":"message","message":{"role":"user","content":"child prompt"}}`,
+				"",
+			}, "\n"))
+
+			child, messages, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.Equal(t, tt.wantID, child.ID)
+			assert.Empty(t, child.ParentSessionID)
+			assert.Empty(t, child.RelationshipType)
+			require.Len(t, messages, 1)
+			assert.Equal(t, "child prompt", messages[0].Content)
+		})
+	}
 }
 
 func TestParsePiSession_MessageLineageContinuity(t *testing.T) {
@@ -1165,4 +1498,360 @@ func TestPiProviderParsesNoUsageNoTokenUsage(t *testing.T) {
 		"model still populated even when usage missing")
 	assert.Empty(t, msgs[0].TokenUsage,
 		"token usage left empty when message.usage absent")
+}
+
+func TestPiParserReasoningEffort(t *testing.T) {
+	header := `{"type":"session","id":"re-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/tmp"}` + "\n"
+	user := func(id string) string {
+		return `{"type":"message","id":"` + id + `","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"hi"}}` + "\n"
+	}
+	asst := func(id, extra string) string {
+		return `{"type":"message","id":"` + id + `","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"ok"` + extra + `}}` + "\n"
+	}
+	level := func(id, v string) string {
+		return `{"type":"thinking_level_change","id":"` + id + `","timestamp":"2025-01-01T10:00:00.5Z","thinkingLevel":"` + v + `"}` + "\n"
+	}
+
+	tests := []struct {
+		name string
+		body string
+		want []string // effort of each assistant message, in order
+	}{
+		{
+			name: "inline thinkingLevel",
+			body: user("u1") + asst("a1", `,"thinkingLevel":"high"`),
+			want: []string{"high"},
+		},
+		{
+			name: "values stored verbatim",
+			body: user("u1") + asst("a1", `,"thinkingLevel":"off"`) +
+				asst("a2", `,"thinkingLevel":"some-future-level"`),
+			want: []string{"off", "some-future-level"},
+		},
+		{
+			name: "change entry backfills messages without inline level",
+			body: level("t1", "low") + user("u1") + asst("a1", ""),
+			want: []string{"low"},
+		},
+		{
+			name: "inline level wins over change entry",
+			body: level("t1", "low") + user("u1") +
+				asst("a1", `,"thinkingLevel":"max"`),
+			want: []string{"max"},
+		},
+		{
+			name: "mid-session change applies to later messages only",
+			body: level("t1", "low") + user("u1") + asst("a1", "") +
+				level("t2", "xhigh") + user("u2") + asst("a2", ""),
+			want: []string{"low", "xhigh"},
+		},
+		{
+			name: "no level information stays empty",
+			body: user("u1") + asst("a1", ""),
+			want: []string{""},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, msgs := runPiParserTest(t, header+tc.body)
+			var got []string
+			for _, m := range msgs {
+				if m.Role == RoleAssistant {
+					got = append(got, m.ReasoningEffort)
+				} else {
+					assert.Empty(t, m.ReasoningEffort,
+						"only assistant messages carry effort")
+				}
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+const piSkillTestHeader = `{"type":"session","version":3,"id":"skill-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`
+
+type piWantMessage struct {
+	Role             RoleType
+	Content          string
+	IsSystem         bool
+	SourceType       string
+	SourceSubtype    string
+	SourceUUID       string
+	SourceParentUUID string
+}
+
+func TestParsePiSession_SkillExpansion(t *testing.T) {
+	skillRow := func(uuid, parent, name, content string) piWantMessage {
+		return piWantMessage{
+			Role: RoleUser, Content: "[Skill: " + name + "]\n" + content + "\n[/Skill]",
+			IsSystem: true, SourceType: "system", SourceSubtype: "skill_invocation",
+			SourceUUID: uuid, SourceParentUUID: parent,
+		}
+	}
+	userRow := func(content, uuid, parent string) piWantMessage {
+		return piWantMessage{
+			Role: RoleUser, Content: content, SourceType: "user",
+			SourceUUID: uuid, SourceParentUUID: parent,
+		}
+	}
+	assistantRow := func(uuid, parent string) piWantMessage {
+		return piWantMessage{
+			Role: RoleAssistant, Content: "ok", SourceType: "assistant",
+			SourceUUID: uuid, SourceParentUUID: parent,
+		}
+	}
+
+	const (
+		skillTag  = `<skill name=\"review\" location=\"/skills/review/SKILL.md\">\nReferences are relative to /skills/review.\n\nCheck the diff.\n</skill>`
+		skillBody = "References are relative to /skills/review.\n\nCheck the diff."
+		assistant = `{"type":"message","id":"a1","parentId":"u1","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"ok"}}`
+	)
+
+	tests := []struct {
+		name          string
+		entries       []string
+		want          []piWantMessage
+		wantFirst     string
+		wantUserCount int
+	}{
+		{
+			name: "string content with args",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\nplease look at main.go"}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("please look at main.go", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "please look at main.go",
+			wantUserCount: 1,
+		},
+		{
+			name: "text blocks with args are trimmed",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"` + skillTag + `\n\n  spaced args \n"}]}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("spaced args", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "spaced args",
+			wantUserCount: 1,
+		},
+		{
+			name: "bare skill as string gets a typed-command user row",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `"}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "/skill:review",
+			wantUserCount: 1,
+		},
+		{
+			name: "bare skill as text blocks",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"` + skillTag + `"}]}}`,
+				assistant,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+			},
+			wantFirst:     "/skill:review",
+			wantUserCount: 1,
+		},
+		{
+			name: "whitespace-only args are treated as bare",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\n  \n"}}`,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review", "u1", "u1:skill"),
+			},
+			wantFirst:     "/skill:review",
+			wantUserCount: 1,
+		},
+		{
+			name: "bare skill's typed-command row stays first_message ahead of a later user message",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `"}}`,
+				assistant,
+				`{"type":"message","id":"u2","parentId":"a1","timestamp":"2025-01-01T10:00:03Z","message":{"role":"user","content":"thanks"}}`,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", skillBody),
+				userRow("/skill:review", "u1", "u1:skill"),
+				assistantRow("a1", "u1"),
+				userRow("thanks", "u2", "a1"),
+			},
+			wantFirst:     "/skill:review",
+			wantUserCount: 2,
+		},
+		{
+			name: "plain user message before a skill still wins first_message",
+			entries: []string{
+				`{"type":"message","id":"u0","parentId":null,"timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":"hello"}}`,
+				`{"type":"message","id":"u1","parentId":"u0","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\nrun it"}}`,
+			},
+			want: []piWantMessage{
+				userRow("hello", "u0", ""),
+				skillRow("u1:skill", "u0", "review", skillBody),
+				userRow("run it", "u1", "u1:skill"),
+			},
+			wantFirst:     "hello",
+			wantUserCount: 2,
+		},
+		{
+			name: "entries without ids keep empty uuids",
+			entries: []string{
+				`{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"` + skillTag + `\n\nargs here"}}`,
+			},
+			want: []piWantMessage{
+				skillRow("", "", "review", skillBody),
+				userRow("args here", "", ""),
+			},
+			wantFirst:     "args here",
+			wantUserCount: 1,
+		},
+		{
+			name: "skill tag not at start is a single user message",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"hi ` + skillTag + `"}}`,
+			},
+			want: []piWantMessage{
+				userRow("hi "+"<skill name=\"review\" location=\"/skills/review/SKILL.md\">\nReferences are relative to /skills/review.\n\nCheck the diff.\n</skill>", "u1", ""),
+			},
+			wantFirst:     "hi <skill name=\"review\" location=\"/skills/review/SKILL.md\"> References are relative to /skills/review.  Check the diff. </skill>",
+			wantUserCount: 1,
+		},
+		{
+			name: "missing location attribute is a single user message",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"review\">\nbody\n</skill>"}}`,
+			},
+			want: []piWantMessage{
+				userRow("<skill name=\"review\">\nbody\n</skill>", "u1", ""),
+			},
+			wantFirst:     "<skill name=\"review\"> body </skill>",
+			wantUserCount: 1,
+		},
+		{
+			name: "wrong attribute order is a single user message",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill location=\"/p\" name=\"review\">\nbody\n</skill>"}}`,
+			},
+			want: []piWantMessage{
+				userRow("<skill location=\"/p\" name=\"review\">\nbody\n</skill>", "u1", ""),
+			},
+			wantFirst:     "<skill location=\"/p\" name=\"review\"> body </skill>",
+			wantUserCount: 1,
+		},
+		{
+			name: "body without newline before closing tag is a single user message",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"review\" location=\"/p\">\nbody</skill>"}}`,
+			},
+			want: []piWantMessage{
+				userRow("<skill name=\"review\" location=\"/p\">\nbody</skill>", "u1", ""),
+			},
+			wantFirst:     "<skill name=\"review\" location=\"/p\"> body</skill>",
+			wantUserCount: 1,
+		},
+		{
+			name: "text blocks that only match when joined are not split per block",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"<skill name=\"review\" location=\"/p\">"},{"type":"text","text":"body\n</skill>"}]}}`,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "review", "body"),
+				userRow("/skill:review", "u1", "u1:skill"),
+			},
+			wantFirst:     "/skill:review",
+			wantUserCount: 1,
+		},
+		{
+			name: "closing tag inside a fenced block splits where Pi's lazy regex does",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"fence\" location=\"/p\">\nRefs.\n\n` + "```" + `\n</skill>\n\ninside\n` + "```" + `\n</skill>\n\nargs"}}`,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "fence", "Refs.\n\n```"),
+				userRow("inside\n```\n</skill>\n\nargs", "u1", "u1:skill"),
+			},
+			wantFirst:     "inside ``` </skill>  args",
+			wantUserCount: 1,
+		},
+		{
+			name: "closing tag inside a fenced block without trailing text backtracks to the real end",
+			entries: []string{
+				`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"fence\" location=\"/p\">\nRefs.\n\n` + "```" + `\n</skill>\n` + "```" + `\n</skill>"}}`,
+			},
+			want: []piWantMessage{
+				skillRow("u1:skill", "", "fence", "Refs.\n\n```\n</skill>\n```"),
+				userRow("/skill:fence", "u1", "u1:skill"),
+			},
+			wantFirst:     "/skill:fence",
+			wantUserCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := piSkillTestHeader + "\n" + strings.Join(tt.entries, "\n") + "\n"
+			sess, msgs := runPiParserTest(t, content)
+
+			require.Len(t, msgs, len(tt.want))
+			for i, want := range tt.want {
+				got := msgs[i]
+				assert.Equal(t, i, got.Ordinal, "ordinal %d", i)
+				assert.Equal(t, want.Role, got.Role, "role %d", i)
+				assert.Equal(t, want.Content, got.Content, "content %d", i)
+				assert.Equal(t, want.IsSystem, got.IsSystem, "is_system %d", i)
+				assert.Equal(t, want.SourceType, got.SourceType, "source_type %d", i)
+				assert.Equal(t, want.SourceSubtype, got.SourceSubtype, "source_subtype %d", i)
+				assert.Equal(t, want.SourceUUID, got.SourceUUID, "source_uuid %d", i)
+				assert.Equal(t, want.SourceParentUUID, got.SourceParentUUID, "source_parent_uuid %d", i)
+			}
+			assert.Equal(t, tt.wantFirst, sess.FirstMessage)
+			assert.Equal(t, tt.wantUserCount, sess.UserMessageCount)
+		})
+	}
+}
+
+func TestParsePiSession_SkillExpansionKeepsTimestamp(t *testing.T) {
+	content := piSkillTestHeader + "\n" +
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"<skill name=\"s\" location=\"/p\">\nbody\n</skill>\n\nargs"}}` + "\n"
+	_, msgs := runPiParserTest(t, content)
+
+	require.Len(t, msgs, 2)
+	want := time.Date(2025, 1, 1, 10, 0, 1, 0, time.UTC)
+	assert.True(t, want.Equal(msgs[0].Timestamp), "skill row timestamp %v", msgs[0].Timestamp)
+	assert.True(t, want.Equal(msgs[1].Timestamp), "user row timestamp %v", msgs[1].Timestamp)
+}
+
+func TestParsePiSession_SkillTagOutsideUserMessageIsUntouched(t *testing.T) {
+	tag := `<skill name=\"s\" location=\"/p\">\nbody\n</skill>`
+	content := piSkillTestHeader + "\n" +
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":"go"}}` + "\n" +
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":"` + tag + `"}}` + "\n" +
+		`{"type":"message","id":"t1","parentId":"a1","timestamp":"2025-01-01T10:00:03Z","message":{"role":"toolResult","toolCallId":"c1","content":"` + tag + `"}}` + "\n"
+	_, msgs := runPiParserTest(t, content)
+
+	require.Len(t, msgs, 3)
+	for _, m := range msgs {
+		assert.False(t, m.IsSystem)
+		assert.Empty(t, m.SourceSubtype)
+	}
+	assert.Contains(t, msgs[1].Content, "<skill name=\"s\"")
 }

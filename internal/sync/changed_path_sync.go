@@ -112,14 +112,19 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		planFiles, fallbackFiles...,
 	))
 	result.FilesDiscovered = len(files)
+	changedPaths := make([]string, 0, len(plan.attribution))
+	for path := range plan.attribution {
+		changedPaths = append(changedPaths, path)
+	}
 	if len(files) == 0 {
 		// A title store change alone plans no session files.
 		e.syncMu.Lock()
-		for path := range plan.attribution {
-			e.invalidateAntigravityTitleCache([]string{path})
-		}
-		e.reconcileAntigravityTitlesLocked(ctx, &result.Stats)
-		e.recordAntigravityTitleUpdates(result.Stats)
+		e.invalidateNativeTitleCache(changedPaths)
+		failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &result.Stats)
+		e.recordFailedAntigravitySummaryStoresLocked(
+			ctx, plan.failedSummaryStores(), failedTitleStores, &result.Stats,
+		)
+		e.recordNativeTitleUpdates(result.Stats)
 		e.syncMu.Unlock()
 		fallback.applyFailures(&result.Stats)
 		if result.Stats.TitlesUpdated > 0 {
@@ -129,9 +134,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 
 	e.syncMu.Lock()
-	for path := range plan.attribution {
-		e.invalidateAntigravityTitleCache([]string{path})
-	}
+	e.invalidateNativeTitleCache(changedPaths)
 	var stats SyncStats
 	defer func() {
 		if stats.hasSessionChanges() {
@@ -161,8 +164,10 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}
 	e.beginSQLiteContainerPass(files, preContainerStates)
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
+	processingCtx = parser.WithClaudeSubagentIndex(processingCtx, parser.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
 	processingCtx = parser.WithCodexParentInventoryBatch(processingCtx)
+	processingCtx = e.withPassGate(processingCtx, syncWriteDefault)
 	results := e.startWorkers(processingCtx, files)
 	affectedSessionIDs := make(changedSessionLinks)
 	stats = e.collectAndBatchWithOptions(
@@ -192,11 +197,24 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			},
 		},
 	)
+	release, err := HoldWriteTurn(context.WithoutCancel(ctx))
+	if err != nil {
+		result.Stats = stats
+		result.Stats.Aborted = true
+		return result, err
+	}
+	defer release()
 	fallback.applyFailures(&stats)
 	processErr = errors.Join(processErr, e.finishCodexParentInventoryBatch(processingCtx, &stats))
-	if err := affectedSessionIDs.link(ctx, e, &stats); err != nil {
-		stats.RecordFailed()
-		processErr = errors.Join(processErr, err)
+	stats.logRetrySummary("sync")
+	if writeTurnFrom(ctx) == nil {
+		if linkErr := affectedSessionIDs.link(ctx, e, &stats); linkErr != nil {
+			stats.RecordFailed()
+			processErr = errors.Join(processErr, linkErr)
+		}
+	} else if stats.Aborted {
+		result.Stats = stats
+		return result, processErr
 	}
 	e.anomalies.applyTo(&stats)
 	// Pass-level failures cannot be attributed to one container, so they
@@ -210,7 +228,16 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		e.persistSkipCache(ctx)
 	}
 	processingComplete := stats.ProcessingComplete()
-	e.reconcileAntigravityTitlesLocked(ctx, &stats)
+	release()
+	failedTitleStores := e.reconcileNativeTitlesLocked(ctx, &stats)
+	if _, err := HoldWriteTurn(ctx); err != nil {
+		stats.Aborted = true
+		result.Stats = stats
+		return result, err
+	}
+	e.recordFailedAntigravitySummaryStoresLocked(
+		ctx, plan.failedSummaryStores(), failedTitleStores, &stats,
+	)
 	e.mu.Lock()
 	e.lastSync = time.Now()
 	e.lastSyncStats = stats
