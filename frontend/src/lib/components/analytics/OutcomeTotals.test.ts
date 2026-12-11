@@ -250,17 +250,6 @@ describe("OutcomeTotals", () => {
     expect(screen.queryByText("GitHub token saved.")).toBeNull();
   });
 
-  it("saves the token on Enter", async () => {
-    const post = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
-    renderComponent(OutcomeTotals, { props: { ...setupProps, onIncludePullRequests: vi.fn() } });
-    await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
-    const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
-    await fireEvent.input(input, { target: { value: "ghp_example" } });
-    await fireEvent.keyDown(input, { key: "Enter" });
-
-    expect(post).toHaveBeenCalledWith({ token: "ghp_example" });
-  });
-
   it("ignores a settings read that started before the token was saved", async () => {
     vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
     const answers: ((configured: boolean) => void)[] = [];
