@@ -735,6 +735,21 @@ func ActiveRulesVersions() []string {
 	return []string{full, definite}
 }
 
+// supersededRulesVersions are the stamps of earlier shipped scans (full and
+// definite at rulesAlgorithmVersion = 6). Their rules are older than this
+// binary's, so replacing their findings loses none.
+var supersededRulesVersions = []string{
+	"5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2",
+	"0a7d7777baa25ea72b7fb79d79db8052dee1f7a2fa1e28a5384feb2ad8ac3478",
+}
+
+// ReplaceableRulesVersions are the stamps whose findings a full scan may
+// replace: the inline definite scan's and every known earlier scan's. Any
+// other stamp may come from a newer binary.
+func ReplaceableRulesVersions() []string {
+	return append([]string{DefiniteRulesVersion()}, supersededRulesVersions...)
+}
+
 // rulesVersion hashes the algorithm version, a scope tag, and the given rules.
 // The scope tag guarantees the full and definite versions never collide even
 // if their rule lists were identical.
