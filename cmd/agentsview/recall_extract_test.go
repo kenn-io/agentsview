@@ -118,11 +118,15 @@ func TestRecallExtractCommandsRejectRemoteServer(t *testing.T) {
 }
 
 func TestRecallExtractRunAndStatusEndToEnd(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := testutil.PrivateTempDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveRecallExtract(config.RecallExtractSetup{
+		Enabled: true, Endpoint: server.URL, Model: "test-model", APIKey: new("sekret"),
+	}))
 
 	out, err := executeCommand(newRootCommand(),
 		"recall", "extract", "run", "--format", "json")
@@ -610,25 +614,4 @@ func TestRecallExtractDoctorRedactsEndpointCredentials(t *testing.T) {
 		"a Basic-auth password must never reach the terminal")
 	assert.NotContains(t, out, "tester:",
 		"URL userinfo must be dropped, not just the password")
-}
-
-// A Settings save is all a fresh install needs: the config the restarted
-// daemon loads extracts an ended session.
-func TestRecallExtractRunsAfterSettingsSave(t *testing.T) {
-	dataDir := testutil.PrivateTempDir(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	server := extractModelStub(t)
-	seedExtractCLISession(t, dataDir)
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	require.NoError(t, cfg.SaveRecallExtract(config.RecallExtractSetup{
-		Enabled: true, Endpoint: server.URL, Model: "test-model", APIKey: new("sekret"),
-	}))
-	// The seeded session ended an hour ago, past the default quiet period.
-
-	_, err = executeCommand(newRootCommand(), "recall", "extract", "run")
-	require.NoError(t, err)
-	out, err := executeCommand(newRootCommand(), "recall", "extract", "status", "--json")
-	require.NoError(t, err)
-	assert.Contains(t, out, `"done":1`)
 }

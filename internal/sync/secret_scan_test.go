@@ -352,4 +352,19 @@ func TestScanOneSessionKeepsUnknownNewerVersion(t *testing.T) {
 		assert.Equal(t, "newer-rules", got.SecretsRulesVersion, "withFinding=%v", withFinding)
 		assert.Equal(t, len(findings), got.SecretLeakCount, "withFinding=%v", withFinding)
 	}
+
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	ctx := t.Context()
+	require.NoError(t, fx.db.UpsertSession(ctx, db.Session{ID: "changed", Project: "proj", Machine: "m", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
+	require.NoError(t, fx.db.ReplaceSessionMessages(ctx, "changed", []db.Message{{SessionID: "changed", Ordinal: 0, Role: "user", Content: "before"}}))
+	fx.engine.afterSecretScanRead = func(ctx context.Context, id string) {
+		require.NoError(t, fx.db.ReplaceSessionMessages(ctx, id, []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "after"}}))
+	}
+	_, _, ok := fx.engine.scanOneSession(ctx, "changed", secrets.RulesVersion(), nil)
+	assert.False(t, ok)
+	got, err := fx.db.GetSession(ctx, "changed")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Empty(t, got.SecretsRulesVersion)
 }

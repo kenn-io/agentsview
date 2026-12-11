@@ -276,9 +276,11 @@ func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
 			files := recallKeyFiles(t, *cfg)
 			require.Len(t, files, 1)
 			assert.NotEqual(t, path, files[0])
-			require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
-			assert.Empty(t, recallKeyFiles(t, *cfg))
-			assert.Empty(t, serverKey(t, reloadRecall(t, *cfg), "settings"))
+			t.Run("clear key", func(t *testing.T) {
+				require.NoError(t, cfg.SaveRecallExtract(localSetup(new(""))))
+				assert.Empty(t, recallKeyFiles(t, *cfg))
+				assert.Empty(t, serverKey(t, reloadRecall(t, *cfg), "settings"))
+			})
 		}},
 		{"other recall server", shared("[recall.extract.servers.other]\nendpoint = \"https://other.example/v1\"", false), func(t *testing.T, cfg *Config, path string) {
 			t.Helper()
