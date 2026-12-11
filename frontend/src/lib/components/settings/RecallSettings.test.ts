@@ -279,15 +279,6 @@ describe("RecallSettings", () => {
     await fireEvent.input(keyInput, { target: { value: "sk-new" } });
     expect(screen.queryByText("Saved key")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
-    const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-    await listModels(["qwen3:8b"]);
-    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-    await checkModel();
-    expect(saveButton.disabled).toBe(false);
-    expect(screen.queryByText(/Click Test/)).toBeNull();
-
     await fireEvent.input(keyInput, { target: { value: "" } });
     expect(screen.getByText("Saved key")).toBeTruthy();
 

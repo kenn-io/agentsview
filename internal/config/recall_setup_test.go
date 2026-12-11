@@ -68,19 +68,35 @@ api_key_env = "OTHER_KEY"
 `
 
 func TestSaveRecallExtractKeepsUnrelatedServersAndSettings(t *testing.T) {
-	cfg := recallSetupConfig(t, handWrittenRecall)
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "new"}))
+	t.Run("omitted key", func(t *testing.T) {
+		cfg := recallSetupConfig(t, handWrittenRecall)
+		require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true, Model: "new"}))
 
-	saved := reloadRecall(t, cfg)
-	assert.Equal(t, "new", saved.Model)
-	assert.Equal(t, "5m", saved.QuietPeriod)
-	box := saved.Servers["box"]
-	assert.Equal(t, "https://box.example/v1", box.Endpoint)
-	assert.Equal(t, "BOX_KEY", box.APIKeyEnv, "an omitted key keeps the key source")
-	assert.Equal(t, "300s", box.Timeout)
-	assert.Equal(t, 4, box.Concurrency)
-	assert.True(t, box.AllowHTTP)
-	assert.Equal(t, "OTHER_KEY", saved.Servers["other"].APIKeyEnv)
+		saved := reloadRecall(t, cfg)
+		assert.Equal(t, "new", saved.Model)
+		assert.Equal(t, "5m", saved.QuietPeriod)
+		box := saved.Servers["box"]
+		assert.Equal(t, "https://box.example/v1", box.Endpoint)
+		assert.Equal(t, "BOX_KEY", box.APIKeyEnv, "an omitted key keeps the key source")
+		assert.Equal(t, "300s", box.Timeout)
+		assert.Equal(t, 4, box.Concurrency)
+		assert.True(t, box.AllowHTTP)
+		assert.Equal(t, "OTHER_KEY", saved.Servers["other"].APIKeyEnv)
+	})
+	t.Run("turn off", func(t *testing.T) {
+		cfg := recallSetupConfig(t, handWrittenRecall)
+		before := reloadRecall(t, cfg)
+		// Turning off skips the caller's check.
+		require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
+			Enabled: false,
+			Check:   func(RecallExtractConfig) error { return errors.New("empty prompt file") },
+		}))
+
+		after := reloadRecall(t, cfg)
+		assert.False(t, after.Enabled)
+		after.Enabled = true
+		assert.Equal(t, before, after)
+	})
 }
 
 func TestSaveRecallExtractExpandsPromptDirectory(t *testing.T) {
@@ -124,21 +140,6 @@ func TestSaveRecallExtractSeveralServersNoneSelected(t *testing.T) {
 	assert.Equal(t, "settings", saved.Server)
 	assert.Equal(t, "http://localhost:11434/v1", saved.Servers["settings"].Endpoint)
 	assert.Equal(t, "https://box.example/v1", saved.Servers["box"].Endpoint)
-}
-
-func TestSaveRecallExtractTurnOffChangesOnlyEnabled(t *testing.T) {
-	cfg := recallSetupConfig(t, handWrittenRecall)
-	before := reloadRecall(t, cfg)
-	// Turning off skips the caller's check.
-	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
-		Enabled: false,
-		Check:   func(RecallExtractConfig) error { return errors.New("empty prompt file") },
-	}))
-
-	after := reloadRecall(t, cfg)
-	assert.False(t, after.Enabled)
-	after.Enabled = true
-	assert.Equal(t, before, after)
 }
 
 func TestSaveRecallExtractIgnoresUnselectedServerKeyFile(t *testing.T) {
