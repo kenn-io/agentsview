@@ -227,25 +227,20 @@ describe("MessageContent", () => {
     }
   });
 
-  it("copies a host app link when a host app sets a link base", async () => {
-    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
-      value: "host://app/",
-      configurable: true,
-    });
-    await render(message({ session_id: "codex:session-1", ordinal: 7 }));
-    await click('[aria-label="Copy link to message"]');
-    expect(copyMock).toHaveBeenCalledWith("host://app/sessions/codex/session-1?msg=7");
-  });
-
-  it("copies a host app link", async () => {
-    state.isDesktop = true;
+  it.each([
+    { desktop: false, basePath: null },
+    { desktop: true, basePath: "/app/" },
+  ])("copies a host app link (desktop: $desktop, base: $basePath)", async ({ desktop, basePath }) => {
+    state.isDesktop = desktop;
     Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
       value: "host://app/",
       configurable: true,
     });
     const base = document.createElement("base");
-    base.href = "/app/";
-    document.head.appendChild(base);
+    if (basePath) {
+      base.href = basePath;
+      document.head.appendChild(base);
+    }
     try {
       await render(message({ session_id: "codex:session-1", ordinal: 7 }));
       await click('[aria-label="Copy link to message"]');
