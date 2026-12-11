@@ -67,6 +67,7 @@ type hostedLink struct {
 	field        *string
 	optional     **string
 	plural       *[]string
+	keep         bool // leave field as stored when no single variant resolves
 }
 type hostedRefs struct {
 	fields   []*string
@@ -186,14 +187,14 @@ func (r *hostedRefs) mapIDs(ctx context.Context, h *HostedStore) error {
 				*l.plural = variants
 			}
 		}
-		if len(variants) > 1 && l.plural == nil {
+		if len(variants) > 1 && l.plural == nil && !l.keep {
 			return &db.SessionIdentityError{State: "ambiguous", Variants: variants}
 		}
 		value := ""
 		if len(variants) == 1 {
 			value = variants[0]
 		}
-		if l.field != nil && (l.plural == nil || value != "") {
+		if l.field != nil && (!l.keep || value != "") {
 			*l.field = value
 		}
 		if l.optional != nil {
@@ -212,8 +213,8 @@ func (r *hostedRefs) session(s *db.Session) {
 	r.parent(s.ID, &s.ParentSessionID, &s.ParentSessionIDs)
 	s.ParserParentSessionID = nil
 	if s.ForkedFromSessionID != "" {
-		// A plural slot keeps an unresolved fork source as stored; looking it up lists any copies.
-		r.links = append(r.links, hostedLink{owner: s.ID, alias: s.ForkedFromSessionID, field: &s.ForkedFromSessionID, plural: new([]string)})
+		// An unresolved or ambiguous fork source keeps its stored ID; looking it up lists any copies.
+		r.links = append(r.links, hostedLink{owner: s.ID, alias: s.ForkedFromSessionID, field: &s.ForkedFromSessionID, keep: true})
 	}
 }
 
