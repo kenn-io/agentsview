@@ -264,6 +264,21 @@ func TestSaveRecallExtractKeepsKeyFileAnotherServerReads(t *testing.T) {
 	assert.Equal(t, "shared", serverKey(t, saved, "other"))
 }
 
+func TestSaveRecallExtractKeepsKeyFileOtherSettingsRead(t *testing.T) {
+	cfg := recallSetupConfig(t, "")
+	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("shared"))))
+	shared := reloadRecall(t, cfg).Servers["settings"].APIKeyFile
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	extra := fmt.Sprintf("\n[insights]\napi_key_file = %q\n", shared)
+	require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
+
+	require.NoError(t, cfg.SaveRecallExtract(localSetup(new("replaced"))))
+	key, err := os.ReadFile(shared)
+	require.NoError(t, err)
+	assert.Equal(t, "shared", string(key))
+}
+
 func TestSaveRecallExtractLeavesHandWrittenKeyFile(t *testing.T) {
 	keyFile := filepath.Join(testutil.PrivateTempDir(t), "box.key")
 	require.NoError(t, os.WriteFile(keyFile, []byte("hand"), 0o600))

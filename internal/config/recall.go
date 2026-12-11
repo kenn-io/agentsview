@@ -597,7 +597,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			return err
 		}
 		c.Recall.Extract = candidate
-		if c.ownsRecallKeyFile(oldKeyFile) && !recallKeyFileInUse(servers, oldKeyFile) {
+		if c.ownsRecallKeyFile(oldKeyFile) && !recallKeyFileInUse(existing, oldKeyFile) {
 			// Best effort: a leftover file only holds a key no server reads.
 			_ = os.Remove(oldKeyFile)
 		}
@@ -611,12 +611,22 @@ func (c *Config) ownsRecallKeyFile(path string) bool {
 		strings.HasPrefix(filepath.Base(path), recallKeyFilePrefix)
 }
 
-// recallKeyFileInUse reports whether any server still names path.
-func recallKeyFileInUse(servers map[string]any, path string) bool {
-	for _, server := range servers {
-		table, _ := server.(map[string]any)
-		if file, _ := table["api_key_file"].(string); strings.TrimSpace(file) == path {
-			return true
+// recallKeyFileInUse reports whether any setting still names path.
+func recallKeyFileInUse(value any, path string) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) == path
+	case map[string]any:
+		for _, child := range v {
+			if recallKeyFileInUse(child, path) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if recallKeyFileInUse(child, path) {
+				return true
+			}
 		}
 	}
 	return false

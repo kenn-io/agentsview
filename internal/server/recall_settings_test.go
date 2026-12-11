@@ -168,6 +168,22 @@ func TestRecallTestChecksModelCanFinishAnAnswer(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "This model can't finish an answer. Pick another.")
 }
 
+func TestRecallTestExplainsBusyModelServer(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(server.Close)
+			w := te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1","model":"m"}`)
+			assertStatus(t, w, http.StatusBadGateway)
+			assert.Contains(t, w.Body.String(), "The model server is busy or slow. Try Test again.")
+		})
+	}
+}
+
 func TestRecallTestMasksAddressInErrors(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
