@@ -41,16 +41,20 @@ func chromeTestExecutable(t *testing.T) string {
 	return executable
 }
 
+func chromeTestAssets() fstest.MapFS {
+	return fstest.MapFS{
+		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
+		"chrome-extension/worker.js":     {Data: []byte("worker")},
+	}
+}
+
 func TestChromeSetup(t *testing.T) {
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	executable := chromeTestExecutable(t)
-	assets := fstest.MapFS{
-		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
-		"chrome-extension/worker.js":     {Data: []byte("worker")},
-	}
+	assets := chromeTestAssets()
 	var registered string
 	folder, err := setupChrome(dir, home, executable, assets, func(path string) error { registered = path; return nil })
 	require.NoError(t, err)
@@ -98,15 +102,12 @@ func TestChromeSetupAppImage(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("AppImage substitution is Linux-only")
 	}
-	assets := fstest.MapFS{
-		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
-		"chrome-extension/worker.js":     {Data: []byte("worker")},
-	}
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	assets := chromeTestAssets()
 	t.Run("uses APPIMAGE when executable is under APPDIR", func(t *testing.T) {
 		appdir := t.TempDir()
 		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
-		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
-		require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
 		appimage := filepath.Join(t.TempDir(), "agentsview.AppImage")
 		t.Setenv("APPIMAGE", appimage)
 		t.Setenv("APPDIR", appdir)
@@ -122,8 +123,6 @@ func TestChromeSetupAppImage(t *testing.T) {
 		root := t.TempDir()
 		appdir := filepath.Join(root, "app")
 		executable := filepath.Join(root, "app-other", "agentsview")
-		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
-		require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
 		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
 		t.Setenv("APPDIR", appdir)
 		dir := t.TempDir()
