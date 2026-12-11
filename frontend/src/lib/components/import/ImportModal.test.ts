@@ -138,10 +138,10 @@ it.each([
     expect(syncButton().disabled).toBe(state === "disconnected");
     expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
     await fireEvent.click(setupButton());
-    expect(setupButton().disabled).toBe(true);
+    expect(setupButton().getAttribute("aria-busy")).toBe("true");
     resolve({ folder });
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
-    expect(setupButton().disabled).toBe(false);
+    expect(setupButton().getAttribute("aria-busy")).toBeNull();
     expect(screen.getByText(steps)).toBeTruthy();
     if (state === "extension-update") expect(screen.queryByText(/Load unpacked/)).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
@@ -169,7 +169,7 @@ it("shows the server's error when Chrome setup fails", async () => {
     expect(screen.getByRole("alert").textContent).toContain("extension assets missing"),
   );
   expect(screen.getByText(m.import_sync_setup_failed())).toBeTruthy();
-  expect(setupButton().disabled).toBe(false);
+  expect(setupButton().getAttribute("aria-busy")).toBeNull();
   expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
 });
 
