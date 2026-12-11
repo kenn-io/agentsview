@@ -39,6 +39,10 @@ func indexedArchive(t *testing.T) (string, string) {
 		"roo/tasks/t1/history_item.json",
 		"roo/tasks/t1/ui_messages.json",
 		"roo/tasks/_index.json",
+		".claude/projects/p/s/tool-results/out.txt",
+		"cline/sessions/s1/s1.json",
+		"cline/sessions/s1/s1.messages.json",
+		"cline/sessions/s1/notes.txt",
 	} {
 		path := filepath.Join(realHome, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -63,6 +67,7 @@ func indexedArchive(t *testing.T) (string, string) {
 		{"goose", virtual(".local/share/goose/sessions/sessions.db", "g1")},
 		{"hermes", virtual(".hermes/profiles/profile#one/state.db", "h1")},
 		{"roocode", at("roo/tasks/t1/history_item.json")},
+		{"cline", at("cline/sessions/s1/s1.json")},
 	}
 	dataDir := filepath.Join(root, "data")
 	require.NoError(t, os.Mkdir(dataDir, 0o700))
@@ -122,6 +127,9 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 		".hermes/profiles/profile#one/state.db",
 		"roo/tasks/t1/history_item.json",
 		"roo/tasks/t1/ui_messages.json",
+		".claude/projects/p/s/tool-results/out.txt",
+		"cline/sessions/s1/s1.json",
+		"cline/sessions/s1/s1.messages.json",
 	}, rels)
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
