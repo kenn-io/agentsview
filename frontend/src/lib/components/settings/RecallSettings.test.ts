@@ -333,6 +333,18 @@ describe("RecallSettings", () => {
     );
   });
 
+  it("warns and asks for a typed model when the server lists none", async () => {
+    render(RecallSettings);
+    testRoute.mockResolvedValueOnce({ models: [] });
+    await fireEvent.click(testButton());
+
+    const note = await screen.findByText("The server listed no models.");
+    expect(note.classList.contains("test-ok")).toBe(false);
+    expect(screen.queryByText("Found 0 models")).toBeNull();
+    expect(screen.getByLabelText("Model")).toBeTruthy();
+    expect(screen.getByText("Type the model's name, then Test it.")).toBeTruthy();
+  });
+
   it("disables the panel on a server that can't change Recall", async () => {
     settings.recallExtract = saved({ available: false });
     render(RecallSettings);

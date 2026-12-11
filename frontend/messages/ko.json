@@ -3360,6 +3360,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "서버가 모델을 나열하지 않았습니다.",
   "settings_recall_test_works": "모델이 작동합니다",
   "settings_recall_toggle_label": "리콜",
   "settings_recall_save": "저장",

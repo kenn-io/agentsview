@@ -3481,6 +3481,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "The server listed no models.",
   "settings_recall_test_works": "Model works",
   "settings_recall_toggle_label": "Recall",
   "settings_recall_save": "Save",

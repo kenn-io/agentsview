@@ -3354,6 +3354,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "服务器未列出任何模型。",
   "settings_recall_test_works": "模型可用",
   "settings_recall_toggle_label": "召回",
   "settings_recall_save": "保存",

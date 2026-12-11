@@ -3430,6 +3430,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "サーバーはモデルを返しませんでした。",
   "settings_recall_test_works": "モデルは動作します",
   "settings_recall_toggle_label": "リコール",
   "settings_recall_save": "保存",

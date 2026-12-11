@@ -3507,6 +3507,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "El servidor no listó ningún modelo.",
   "settings_recall_test_works": "El modelo funciona",
   "settings_recall_toggle_label": "Recordar",
   "settings_recall_save": "Guardar",

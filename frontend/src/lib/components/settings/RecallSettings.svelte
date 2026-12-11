@@ -208,7 +208,7 @@
       <div class="control-stack">
         {#if typeModel}
           <TextInput
-            class="setting-input"
+            class="setting-input model-input"
             size="md"
             block
             autocomplete="off"
@@ -241,6 +241,8 @@
         </Button>
         {#if testState === "testing"}
           <Spinner size={14} label={m.settings_recall_testing()} />
+        {:else if testState === "listed" && models.length === 0}
+          <span class="test-warn">{m.settings_recall_test_none()}</span>
         {:else if testState === "listed"}
           <span class="test-ok">
             {m.settings_recall_test_found({ count: models.length, countLabel: formatCount(models.length) })}
@@ -333,7 +335,9 @@
     min-width: 0;
   }
 
-  .control-stack :global(.setting-input.kit-text-input) {
+  /* The typed model name keeps the picker's font, so switching between
+     them doesn't change how the name looks. */
+  .control-stack :global(.setting-input.kit-text-input:not(.model-input)) {
     font-family: var(--font-mono, monospace);
   }
 
@@ -356,7 +360,8 @@
 
   .setting-hint,
   .setting-error,
-  .test-ok {
+  .test-ok,
+  .test-warn {
     margin: 0;
     font-size: 11px;
     line-height: 1.4;
@@ -378,5 +383,9 @@
 
   .test-ok {
     color: var(--accent-green, #22c55e);
+  }
+
+  .test-warn {
+    color: var(--accent-amber, #f59e0b);
   }
 </style>

@@ -3470,6 +3470,7 @@
       }
     }
   ],
+  "settings_recall_test_none": "Server heç bir model siyahılamadı.",
   "settings_recall_test_works": "Model işləyir",
   "settings_recall_toggle_label": "Yada salma",
   "settings_recall_save": "Saxla",
