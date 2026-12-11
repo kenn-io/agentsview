@@ -177,7 +177,7 @@ func (c RecallExtractConfig) AllowCandidateFindings() bool {
 }
 
 // resolveRecallExtractSecrets validates the section and, when extraction is
-// enabled, reads each server's api_key_file.
+// enabled, reads the selected server's api_key_file.
 func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -185,20 +185,21 @@ func resolveRecallExtractSecrets(c *RecallExtractConfig) error {
 	if !c.Enabled {
 		return nil
 	}
-	for _, name := range sortedRecallServerNames(c.Servers) {
-		server := c.Servers[name]
-		if strings.TrimSpace(server.APIKeyFile) == "" {
-			continue
-		}
-		key, err := readSettingSecretFile(
-			fmt.Sprintf("[recall.extract.servers.%s] api_key_file", name),
-			server.APIKeyFile)
-		if err != nil {
-			return err
-		}
-		server.apiKey = key
-		c.Servers[name] = server
+	name, server, err := c.ResolvedServer()
+	if err != nil {
+		return err
 	}
+	if strings.TrimSpace(server.APIKeyFile) == "" {
+		return nil
+	}
+	key, err := readSettingSecretFile(
+		fmt.Sprintf("[recall.extract.servers.%s] api_key_file", name),
+		server.APIKeyFile)
+	if err != nil {
+		return err
+	}
+	server.apiKey = key
+	c.Servers[name] = server
 	return nil
 }
 
@@ -569,7 +570,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			}
 		}
 		candidate, err := c.recallExtractCandidate(existing)
-		if err == nil && in.Check != nil {
+		if err == nil && in.Enabled && in.Check != nil {
 			err = in.Check(candidate)
 		}
 		if err != nil {

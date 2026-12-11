@@ -151,6 +151,25 @@ func TestSaveRecallExtractTurnOffChangesOnlyEnabled(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
+func TestSaveRecallExtractIgnoresUnselectedServerKeyFile(t *testing.T) {
+	cfg := recallSetupConfig(t, "[recall.extract]\nserver = \"live\"\n"+
+		"[recall.extract.servers.live]\nendpoint = \"https://l.example/v1\"\n"+
+		"[recall.extract.servers.dead]\nendpoint = \"https://x.example/v1\"\napi_key_file = \"/nonexistent/key\"\n")
+	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
+		Enabled: true, Model: "m",
+		Check: func(RecallExtractConfig) error { return nil },
+	}))
+}
+
+func TestSaveRecallExtractTurnOffSkipsCheck(t *testing.T) {
+	cfg := recallSetupConfig(t, handWrittenRecall)
+	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{
+		Enabled: false,
+		Check:   func(RecallExtractConfig) error { return errors.New("empty prompt file") },
+	}))
+	assert.False(t, reloadRecall(t, cfg).Enabled)
+}
+
 func TestSaveRecallExtractRejectsWithoutWriting(t *testing.T) {
 	failing := errors.New("bad prompt profile")
 	tests := []struct {
@@ -164,10 +183,6 @@ func TestSaveRecallExtractRejectsWithoutWriting(t *testing.T) {
 			Enabled: true, Model: "m", Endpoint: "http://box.example/v1",
 		}, "", "plaintext http"},
 		{"no model", RecallExtractSetup{Enabled: true, Endpoint: "http://localhost:1/v1"}, "", "model is required"},
-		{
-			"another server's missing key file", localSetup(nil),
-			"[recall.extract.servers.live]\nendpoint = \"https://l.example/v1\"\n[recall.extract.servers.dead]\nendpoint = \"https://x.example/v1\"\napi_key_file = \"/nonexistent/key\"\n", "api_key_file",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
