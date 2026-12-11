@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-09-21
+last_edited: 2026-12-11
 ---
 
 # Conversation-memory verification
@@ -52,6 +52,50 @@ not replace the PostgreSQL contract suite, prove behavior for every model, or
 publish results from a private archive. A private hosted-archive pilot remains a
 separate deployment check whose prompts, traces, and findings stay outside the
 repository.
+
+## Comparing builds
+
+`compare` asks Claude Code and Codex the history questions in
+`scripts/memory-e2e/testdata/questions.json` against one or two AgentsView
+builds and reports, per question, per set (`tune`, `heldout`), and in total,
+each build's right answers, runs with no direct reads, failed runs, median tool
+calls, and tokens:
+
+```bash
+go run ./scripts/memory-e2e compare --live --build ./main-agentsview --build ./agentsview
+make memory-e2e-compare MEMORY_E2E_COMPARE_ARGS='--client codex --runs 10 --set tune'
+```
+
+With no `--build`, it builds the checkout. Each build indexes the archive into
+its own scratch data directory, serves it, and installs its own skills into a
+scratch project. Agents get the full MCP profile plus their file and shell
+tools, and the build's `agentsview` comes first on `PATH`. Claude Code runs
+without the `Agent` tool so every call shows in its stream. Codex runs with
+`--ignore-user-config`, but the caller's own Codex instructions still apply to
+both builds. Builds alternate which runs first on each attempt.
+
+The prompt names the archive and asks for a final line `ANSWER: value | value`.
+A run is right when that line holds exactly the expected values, in order,
+ignoring case and punctuation.
+
+A run has a direct read when any traced process other than `agentsview` read
+bytes of an archive transcript or the build's `sessions.db`, whether through
+`cat`, `grep`, `python3`, `sqlite3`, or the client's own file tools. Listing a
+directory is no read. The harness traces each agent's process tree with
+`strace`, so `compare` needs Linux, `strace` on `PATH`, and a
+`kernel.yama.ptrace_scope` that lets you trace your own children. It checks this
+before any model runs. Reads by processes outside the traced tree are not seen.
+A crashed, timed-out, answerless, or untraced run counts as failed and is listed
+after the table.
+
+`--archive` takes a home-shaped directory whose transcripts sit in each agent's
+default location, such as `.claude/projects`, `.codex/sessions`, and
+`.codex/archived_sessions`. Every such directory is indexed and protected.
+`--questions` takes a file shaped like the checked-in one. For real history,
+point `--archive` at a copy laid out as a home: an archive that contains a
+client's own config directory is rejected. Artifacts, including
+`compare-result.json`, go to a new `memory-e2e-*` temp directory unless
+`--output` names one.
 
 See the
 [2026-09-21 verification record](2026-09-21-agent-memory-verification.md) for

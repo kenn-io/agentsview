@@ -59,16 +59,23 @@ type behaviorCase struct {
 }
 
 type parsedTrace struct {
-	SessionID        string   `json:"session_id,omitempty"`
-	Model            string   `json:"model,omitempty"`
-	FinalAnswer      string   `json:"final_answer,omitempty"`
-	Tools            []string `json:"tools,omitempty"`
-	InputTokens      int64    `json:"input_tokens,omitempty"`
-	CacheReadTokens  int64    `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int64    `json:"cache_write_tokens,omitempty"`
-	OutputTokens     int64    `json:"output_tokens,omitempty"`
-	DurationMS       int64    `json:"duration_ms,omitempty"`
-	CostUSD          float64  `json:"cost_usd,omitempty"`
+	SessionID        string     `json:"session_id,omitempty"`
+	Model            string     `json:"model,omitempty"`
+	FinalAnswer      string     `json:"final_answer,omitempty"`
+	Tools            []string   `json:"tools,omitempty"`
+	Calls            []toolCall `json:"calls,omitempty"`
+	InputTokens      int64      `json:"input_tokens,omitempty"`
+	CacheReadTokens  int64      `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64      `json:"cache_write_tokens,omitempty"`
+	OutputTokens     int64      `json:"output_tokens,omitempty"`
+	DurationMS       int64      `json:"duration_ms,omitempty"`
+	CostUSD          float64    `json:"cost_usd,omitempty"`
+}
+
+// toolCall is one tool call an agent made, as its stream reports it.
+type toolCall struct {
+	Name  string `json:"name"`
+	Input any    `json:"input,omitempty"`
 }
 
 type runResult struct {
@@ -111,6 +118,9 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "compare" {
+		os.Exit(runCompareMain(context.Background(), os.Args[2:]))
+	}
 	cfg, err := parseConfig(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -758,6 +768,7 @@ func parseClaudeEvent(event map[string]any, out *parsedTrace, seen map[string]bo
 			item, _ := raw.(map[string]any)
 			if itemType, _ := item["type"].(string); itemType == "tool_use" {
 				name, _ := item["name"].(string)
+				out.Calls = append(out.Calls, toolCall{Name: name, Input: item["input"]})
 				appendMemoryTool(out, seen, normalizeMemoryTool(name, ""))
 			}
 		}
@@ -806,7 +817,12 @@ func parseCodexEvent(event map[string]any, out *parsedTrace, seen map[string]boo
 			if tool == "" {
 				tool, _ = item["name"].(string)
 			}
+			out.Calls = append(out.Calls, toolCall{Name: tool, Input: item["arguments"]})
 			appendMemoryTool(out, seen, normalizeMemoryTool(tool, server))
+		case "command_execution":
+			out.Calls = append(out.Calls, toolCall{Name: itemType, Input: item["command"]})
+		case "file_change", "web_search":
+			out.Calls = append(out.Calls, toolCall{Name: itemType})
 		case "agent_message":
 			out.FinalAnswer, _ = item["text"].(string)
 		}

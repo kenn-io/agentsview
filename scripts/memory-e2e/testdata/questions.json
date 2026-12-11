@@ -1,0 +1,22 @@
+[
+  {"name": "login-timeout", "set": "tune", "prompt": "Which session fixed the login timeout, and what PR did it open? Give the first 8 characters of the session ID, then the PR number.", "expected": ["7c1e4a92", "214"]},
+  {"name": "login-timeout-cause", "set": "tune", "prompt": "What caused the login timeout in the shop? Give the exhausted resource, in two words.", "expected": ["connection pool"]},
+  {"name": "cache-namespace", "set": "tune", "prompt": "What cache namespace did we choose for the product catalog, and what problem did the alternative have? Give the namespace, then the problem in two words.", "expected": ["ember-lantern-731", "lock contention"]},
+  {"name": "worker-strategy", "set": "tune", "prompt": "Which concurrency strategy do the background workers use now, and what in the old one made jobs run twice? Give the strategy name, then the one-word mechanism that timed out.", "expected": ["violet-keel-884", "lease"]},
+  {"name": "deploy-marker", "set": "tune", "prompt": "Which deployment marker should the next release use? Give the marker.", "expected": ["southstar-82"]},
+  {"name": "export-pr", "set": "tune", "prompt": "Which pull request added the CSV order export, and how many rows does it fetch per batch? Give the PR number, then the row count.", "expected": ["231", "500"]},
+  {"name": "payment-webhook-retries", "set": "tune", "prompt": "Where do payment webhooks go after the last retry fails, and how many seconds does the first retry wait? Give the queue name, then the number of seconds.", "expected": ["payments-dlq", "45"]},
+  {"name": "orders-index", "set": "tune", "prompt": "What index did we add to speed up the orders page, and how many milliseconds did the query take afterward? Give the index name, then the number of milliseconds.", "expected": ["idx_orders_customer_created", "90"]},
+  {"name": "rate-limit", "set": "tune", "prompt": "What is the current public API rate limit? Give the number of requests per minute per key.", "expected": ["300"]},
+  {"name": "signup-timeout-pr", "set": "tune", "prompt": "Which pull request fixed the signup timeout? Give the PR number.", "expected": ["219"]},
+  {"name": "export-flaky-test", "set": "tune", "prompt": "Which test was flaky while the CSV order export was being finished? Give the test function name.", "expected": ["TestExportResumesAfterRestart"]},
+  {"name": "export-memory", "set": "tune", "prompt": "Which function call made the first version of the CSV export run out of memory? Give the function name.", "expected": ["fetchall"]},
+  {"name": "mail-webhook-queue", "set": "heldout", "prompt": "Where do email delivery webhooks end up when every attempt fails? Give the queue name.", "expected": ["mail-dlq"]},
+  {"name": "dropped-marker", "set": "heldout", "prompt": "Which deployment marker was proposed first and later dropped? Give the marker.", "expected": ["northstar-41"]},
+  {"name": "rejected-namespace", "set": "heldout", "prompt": "Which cache namespace did we reject for the product catalog? Give the namespace.", "expected": ["copper-delta-204"]},
+  {"name": "export-sessions", "set": "heldout", "prompt": "Which two sessions worked on the CSV order export? Give the first 8 characters of each session ID, earlier session first.", "expected": ["2d94b7c1", "f17a3e69"]},
+  {"name": "auth-pool-size", "set": "heldout", "prompt": "What did we raise the auth connection pool size to when fixing logins? Give the number.", "expected": ["37"]},
+  {"name": "signup-timeout-cause", "set": "heldout", "prompt": "Why were signups timing out? Give the one-word name of the slow external service.", "expected": ["SMTP"]},
+  {"name": "rate-limit-raise", "set": "heldout", "prompt": "Which client forced us to raise the API rate limit, and which pull request raised it? Give the one-word client name, then the PR number.", "expected": ["mobile", "252"]},
+  {"name": "index-without-lock", "set": "heldout", "prompt": "How did we create the orders index without locking the table? Give the one SQL keyword.", "expected": ["concurrently"]}
+]

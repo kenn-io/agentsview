@@ -1,0 +1,5 @@
+{"type":"session_meta","timestamp":"2026-10-22T09:15:00Z","payload":{"id":"f17a3e69-4b8d-4012-a7c5-d2096be5f483","cwd":"/work/example-shop","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-10-22T09:16:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Finish the CSV order export in the draft PR."}]}}
+{"type":"response_item","timestamp":"2026-10-22T09:17:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I picked up pull request 231. A batch size of 2000 held row locks too long, so the export now fetches 500 rows per batch and records a checkpoint so it can resume."}]}}
+{"type":"response_item","timestamp":"2026-10-22T09:18:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"CI failed once. Is that us?"}]}}
+{"type":"response_item","timestamp":"2026-10-22T09:19:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"TestExportResumesAfterRestart was flaky because it compared checkpoint timestamps to the second. I made it compare row IDs, and pull request 231 for the CSV export is ready."}]}}

@@ -1,0 +1,5 @@
+{"type":"session_meta","timestamp":"2026-11-03T12:20:00Z","payload":{"id":"3ac8d615-92f7-4a0b-8d3e-7e1b4c59a0f8","cwd":"/work/example-shop","originator":"codex_cli_rs"}}
+{"type":"response_item","timestamp":"2026-11-03T12:21:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Do the same retry thing for email delivery webhooks, but be less aggressive."}]}}
+{"type":"response_item","timestamp":"2026-11-03T12:22:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Email delivery webhooks now get 3 attempts, waiting 5 minutes between them, because a late email status is harmless."}]}}
+{"type":"response_item","timestamp":"2026-11-03T12:23:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Where do the failures end up?"}]}}
+{"type":"response_item","timestamp":"2026-11-03T12:24:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Email webhooks that fail all 3 attempts go to the mail-dlq dead letter queue, kept separate from the payment queue."}]}}
