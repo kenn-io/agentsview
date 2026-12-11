@@ -26,8 +26,7 @@ type RunRequest struct {
 
 // CheckDateFormat rejects a run date that is not YYYY-MM-DD.
 func CheckDateFormat(date string) error {
-	parsed, err := time.Parse(time.DateOnly, date)
-	if err != nil || parsed.Format(time.DateOnly) != date {
+	if !timeutil.IsValidDate(date) {
 		return fmt.Errorf("%w: %q is not YYYY-MM-DD", ErrInvalidRunDate, date)
 	}
 	return nil
