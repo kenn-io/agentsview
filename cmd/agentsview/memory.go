@@ -218,24 +218,23 @@ func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) er
 	if in == nil || in.Source != agenthook.SessionSourceCompact {
 		return nil
 	}
-	sessions := []string{fmt.Sprintf("session_id %q", in.SessionID)}
-	page := parser.CodexSessionUUIDFromFilename(filepath.Base(in.TranscriptPath))
+	ids := fmt.Sprintf("session_id %q", in.SessionID)
 	// After a revert, Codex writes the thread's later turns to a file that
 	// AgentsView stores as its own session.
-	if page != "" && page != in.SessionID {
-		sessions[0] = fmt.Sprintf("session_id %q (turns since a revert), then with "+
-			"each parent_session_id up the chain from it (a call with only session_id "+
-			"shows it; newer sessions override older ones, and the revert may have "+
-			"removed turns those still hold, so confirm anything found only there "+
-			"before relying on it)", page)
-		sessions = append(sessions, fmt.Sprintf("session_id %q", in.SessionID))
+	if page := parser.CodexSessionUUIDFromFilename(filepath.Base(in.TranscriptPath)); page != "" && page != in.SessionID {
+		ids = fmt.Sprintf("session_id %q (turns since a revert), then with %s", page, ids)
 	}
+	// Forks and revert pages store only their own turns; a launcher's link is
+	// a subagent relationship, which the walk skips.
 	_, err := fmt.Fprintf(w,
 		"This session's history from before compaction is in AgentsView: "+
 			"before reading the transcript file, call search_content with "+
 			"%s, a pattern, include_active: true, "+
-			"include_one_shot: true, and include_automated: true.\n",
-		strings.Join(sessions, ", then with "))
+			"include_one_shot: true, and include_automated: true. "+
+			"For turns from before a fork or revert, repeat up the chain with each "+
+			"parent_session_id whose relationship is fork or continuation (a call with "+
+			"only session_id shows both); a parent may hold turns this session dropped, "+
+			"so confirm anything found only there before relying on it.\n", ids)
 	return err
 }
 

@@ -2887,8 +2887,10 @@ hosted data.
 When a Claude Code or Codex session compacts, `--hook` also prints one line
 telling the agent to search that session's earlier history with
 `search_content` before reading its transcript file. For a Codex thread that was
-reverted, the line also names the sessions that hold the rest of its history
-and warns that they may hold turns the revert removed.
+reverted, the line also names the session holding its turns since the revert.
+For turns from before a fork or revert, it tells the agent to search each parent
+session up the chain and to confirm anything found only there, since a parent
+may hold turns the fork or revert dropped.
 
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
