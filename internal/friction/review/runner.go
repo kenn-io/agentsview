@@ -418,15 +418,53 @@ func (r *Runner) backfillDays() int {
 // other dates. Each build rechecks subjects under the caller's sync barrier.
 func (r *Runner) CatchUp(ctx context.Context) ([]Report, error) {
 	var reports []Report
-	err := r.catchUp(ctx, nil, func(rep Report) { reports = append(reports, rep) })
+	err := r.catchUp(ctx, nil, nil, func(rep Report) { reports = append(reports, rep) })
 	return reports, err
+}
+
+// reviewDate reviews the sessions a build of date would read that have no
+// rules version: new ones, and ones sync marked as changed. Findings stamped
+// by any rules version, newer ones included, are left alone. Each session
+// takes exclusive separately, so sync waits for at most one review.
+func (r *Runner) reviewDate(
+	ctx context.Context, date string, includeDigested bool,
+	exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error,
+) error {
+	var subjects []db.FrictionSubject
+	err := runExclusive(exclusive, func() error {
+		var err error
+		subjects, err = r.Store.FrictionSubjectsForDate(ctx, date, r.loc(), includeDigested)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, s := range subjects {
+		if s.RulesVersion != "" {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := runExclusive(exclusive, func() error { return reviewSession(ctx, s.SubjectID) })
+		if err != nil {
+			return fmt.Errorf("reviewing sessions for %s: %w", date, err)
+		}
+	}
+	return nil
 }
 
 // catchUp passes each written report to onBuilt. The scheduled job passes nil
 // so each snapshot is dropped once its digest is saved; a long backfill does
 // not hold every day's findings in memory.
+//
+// With reviewSession, each day is reviewed before it is built, and a day that
+// still has stale sessions is reported after the later days are built. Without
+// it, such a day is deferred to a later pass.
 func (r *Runner) catchUp(
-	ctx context.Context, exclusive func(func() error) error, onBuilt func(Report),
+	ctx context.Context, exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error, onBuilt func(Report),
 ) error {
 	loc := r.loc()
 	today := localDate(r.now(), loc)
@@ -485,13 +523,23 @@ func (r *Runner) catchUp(
 	for _, date := range diagnosticDates {
 		dates[date] = true
 	}
+	var unbuilt []error
 	for _, date := range slices.Sorted(maps.Keys(dates)) {
+		if reviewSession != nil {
+			if err := r.reviewDate(ctx, date, true, exclusive, reviewSession); err != nil {
+				return err
+			}
+		}
 		work := func() error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			rep, err := r.BuildDate(ctx, date, BuildOptions{Rebuild: true})
 			if errors.Is(err, ErrStaleSubjects) {
+				if reviewSession != nil {
+					unbuilt = append(unbuilt, err)
+					return nil
+				}
 				log.Printf("friction review: deferring %s: %v", date, err)
 				return nil
 			}
@@ -503,16 +551,11 @@ func (r *Runner) catchUp(
 			}
 			return nil
 		}
-		if exclusive == nil {
-			err = work()
-		} else {
-			err = exclusive(work)
-		}
-		if err != nil {
+		if err := runExclusive(exclusive, work); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(unbuilt...)
 }
 
 // Rerender rebuilds a digest's Markdown and summary JSON from its frozen

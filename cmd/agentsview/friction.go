@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
@@ -22,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func newFrictionCommand() *cobra.Command {
@@ -77,7 +80,10 @@ func newFrictionRunCommand() *cobra.Command {
 		Short: "Build missing digests, or one date with --date",
 		Long: "Without flags, builds every complete local date that has no digest yet\n" +
 			"(within [friction] backfill_days). --date builds one date; --rebuild\n" +
-			"re-renders an existing one; --dry-run computes without writing.",
+			"re-renders an existing one; --dry-run computes without writing.\n" +
+			"Sessions not yet reviewed are reviewed before their day is built.\n" +
+			"In a terminal, offers to turn on Friction Log when it is off, unless\n" +
+			"--dry-run or JSON output is requested.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -87,7 +93,15 @@ func newFrictionRunCommand() *cobra.Command {
 			if pgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
 			}
-			reports, err := runFrictionReview(cmd, req)
+			// Reject a malformed date before asking or saving anything.
+			if req.Date != "" {
+				if err := review.CheckDateFormat(req.Date); err != nil {
+					return err
+				}
+			}
+			// A dry run writes nothing and JSON output is for scripts.
+			ask := !req.DryRun && !asJSON && format != "json" && frictionAtTerminal(cmd)
+			reports, err := runFrictionReview(cmd, req, ask)
 			if err != nil {
 				return err
 			}
@@ -139,14 +153,21 @@ type frictionRunReport struct {
 }
 
 // runFrictionReview runs on --server, else a running (or auto-started)
-// daemon, else the local archive directly (AGENTSVIEW_NO_DAEMON=1).
-func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRunReport, error) {
+// daemon, else the local archive directly (AGENTSVIEW_NO_DAEMON=1). With
+// ask, it first offers to turn on Friction Log where it is off.
+func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]frictionRunReport, error) {
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
 		token, err := explicitServerToken(cmd)
 		if err != nil {
 			return nil, err
 		}
-		return runFrictionReviewHTTP(cmd.Context(), strings.TrimSpace(remote), token, req)
+		remote = strings.TrimSpace(remote)
+		if ask {
+			if err := offerFrictionOnDaemon(cmd, remote, token); err != nil {
+				return nil, err
+			}
+		}
+		return runFrictionReviewHTTP(cmd.Context(), remote, token, req)
 	}
 	// Like other archive commands, load only local settings so an unrelated
 	// section cannot block a run; [friction] is checked before running here.
@@ -159,6 +180,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		return nil, err
 	}
 	if tr.Mode == transportHTTP {
+		if ask {
+			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken); err != nil {
+				return nil, err
+			}
+		}
 		return runFrictionReviewHTTP(cmd.Context(), tr.URL, cfg.AuthToken, req)
 	}
 	if err := cfg.Friction.Validate(); err != nil {
@@ -169,12 +195,27 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
 	defer closeWriteDB(database, lock)
+	supported := review.Supported(database, database.ReadOnly())
+	if ask && supported && !cfg.Friction.Enabled && confirmFrictionEnable(cmd) {
+		if err := cfg.SaveSettings(map[string]any{"friction_enabled": true}); err != nil {
+			return nil, fmt.Errorf("turning on Friction Log: %w", err)
+		}
+		printFrictionOn(cmd)
+	}
 	runner, err := newFrictionRunner(cfg, database, time.Now)
 	if err != nil {
 		return nil, err
 	}
 	if runner == nil {
+		if !supported {
+			return nil, errors.New("friction review is disabled; this archive doesn't support Friction Log")
+		}
 		return nil, errors.New("friction review is disabled; set [friction] enabled = true in config.toml")
+	}
+	if !req.DryRun {
+		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
+		defer engine.Close()
+		req.ReviewSession = engine.ReviewFrictionSession
 	}
 	var out []frictionRunReport
 	err = runner.Run(cmd.Context(), req, nil, func(r review.Report) {
@@ -184,6 +225,95 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		})
 	})
 	return out, err
+}
+
+// frictionAtTerminal reports whether a person can answer a prompt.
+var frictionAtTerminal = func(cmd *cobra.Command) bool {
+	in, ok := cmd.InOrStdin().(*os.File)
+	return ok && term.IsTerminal(int(in.Fd())) && isTerminalWriter(cmd.OutOrStdout())
+}
+
+func confirmFrictionEnable(cmd *cobra.Command) bool {
+	return confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
+}
+
+func printFrictionOn(cmd *cobra.Command) {
+	fmt.Fprintln(cmd.OutOrStdout(), "Friction Log is on. Reviewing existing sessions...")
+}
+
+const frictionRestartPoll = 250 * time.Millisecond
+
+// offerFrictionOnDaemon does what the Friction Log page's Turn on button does:
+// save the setting, restart the daemon, and wait for its replacement. It does
+// nothing when the daemon cannot turn Friction Log on or the answer is no.
+func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token string) error {
+	ctx := cmd.Context()
+	api, err := apiclient.NewHTTPClient(baseURL, token, &http.Client{})
+	if err != nil {
+		return err
+	}
+	ver, err := api.GetAPIV1VersionWithResponse(ctx)
+	if ver == nil {
+		return fmt.Errorf("checking Friction Log: %w", err)
+	}
+	if ver.JSON200 == nil || ver.JSON200.FrictionCanEnable == nil || !*ver.JSON200.FrictionCanEnable {
+		return nil
+	}
+	if !confirmFrictionEnable(cmd) {
+		return nil
+	}
+	before, err := api.GetAPIPingWithResponse(ctx)
+	if before == nil {
+		return fmt.Errorf("identifying the running server: %w", err)
+	}
+	if before.JSON200 == nil {
+		return fmt.Errorf("identifying the running server: %s",
+			daemonErrorMessage(before.StatusCode, before.Body))
+	}
+	enabled := apiclient.SettingsUpdateRequestFrictionEnabled(true)
+	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{
+		Body: &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled},
+	})
+	if saved != nil && saved.StatusCode != http.StatusOK {
+		return fmt.Errorf("turning on Friction Log: %s",
+			daemonErrorMessage(saved.StatusCode, saved.Body))
+	}
+	if err != nil {
+		return fmt.Errorf("turning on Friction Log: %w", err)
+	}
+	// A restart that drops its response may still have happened, so only an
+	// error status from the server ends the command here.
+	restarted, _ := api.PostAPIV1DaemonRestartWithResponse(ctx)
+	if restarted != nil && restarted.StatusCode >= http.StatusBadRequest {
+		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
+	}
+	printFrictionOn(cmd)
+	waitCtx, cancel := context.WithTimeout(ctx, backgroundAutoStartReadyTimeout)
+	defer cancel()
+	ticker := time.NewTicker(frictionRestartPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-waitCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return frictionNotRestarted(fmt.Sprintf(
+				"no new server answered within %s", backgroundAutoStartReadyTimeout))
+		case <-ticker.C:
+		}
+		// Pings fail while the old server hands over to its replacement.
+		now, err := api.GetAPIPingWithResponse(waitCtx)
+		if err == nil && now.JSON200 != nil && now.JSON200.InstanceID != before.JSON200.InstanceID {
+			return nil
+		}
+	}
+}
+
+func frictionNotRestarted(reason string) error {
+	return fmt.Errorf(
+		"saved the Friction Log setting, but AgentsView did not restart: %s; "+
+			"restart AgentsView yourself to start using it", reason)
 }
 
 func runFrictionReviewHTTP(

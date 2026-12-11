@@ -11,6 +11,9 @@ filter:
   include:
     operation-ids:
       - get-startup-probe
+      - get-api-ping
+      - put-api-v1-settings
+      - post-api-v1-daemon-restart
       - post-api-v1-daemon-persist
       - get-api-v1-daemon-raw-sync
       - get-api-v1-version

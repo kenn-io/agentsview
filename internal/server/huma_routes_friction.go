@@ -581,9 +581,21 @@ func (s *Server) humaRunFrictionReview(
 	}
 	runner := s.frictionRunner
 	if runner == nil {
-		return nil, apiError(http.StatusServiceUnavailable, "friction review is not enabled")
+		var how string
+		switch {
+		case s.frictionCanEnable():
+			how = "turn it on from the Friction Log page"
+		case s.db != nil && review.Supported(s.db, s.db.ReadOnly()):
+			how = "set [friction] enabled = true in config.toml and restart AgentsView"
+		default:
+			how = "this archive doesn't support Friction Log"
+		}
+		return nil, apiError(http.StatusServiceUnavailable, "friction review is not enabled; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
+	if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() && !req.DryRun {
+		req.ReviewSession = s.syncEngineForLocal(ctx, local).ReviewFrictionSession
+	}
 	out := []frictionRunReport{}
 	var decodeErr error
 	err := runner.Run(ctx, req, s.frictionExclusive, func(rep review.Report) {
@@ -598,6 +610,9 @@ func (s *Server) humaRunFrictionReview(
 	})
 	if err != nil && errors.Is(err, review.ErrInvalidRunDate) {
 		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
+		return nil, apiError(http.StatusConflict, err.Error())
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled

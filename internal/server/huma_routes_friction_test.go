@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -372,11 +374,45 @@ func TestVersionFrictionBuildAllowedMatchesRunRoute(t *testing.T) {
 	}
 }
 
+func TestFrictionRunRouteReviewsUnreviewedSessions(t *testing.T) {
+	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+	te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
+	runner.Store = te.db
+	ended := "2026-09-14T12:00:00Z"
+	dbtest.SeedSessionWithMessages(t, te.db, "s1", "proj",
+		[]db.Message{
+			dbtest.UserMsg("s1", 0, "run the tests"),
+			dbtest.AsstMsg("s1", 1, "done"),
+		},
+		func(s *db.Session) { s.EndedAt = &ended })
+
+	w := te.post(t, "/api/v1/friction/run", `{"date":"2026-09-14"}`)
+
+	assertStatus(t, w, http.StatusOK)
+	assertBodyContains(t, w, `"sessions_scanned":1`)
+}
+
 func TestFrictionRunRouteDisabled(t *testing.T) {
-	te := setup(t)
-	w := te.post(t, "/api/v1/friction/run", `{}`)
-	assertStatus(t, w, http.StatusServiceUnavailable)
-	assertBodyContains(t, w, "friction review is not enabled")
+	restart := server.WithDaemonRestart(func(context.Context, config.Config) error { return nil })
+	for _, tc := range []struct {
+		name    string
+		content config.ArchiveContent
+		opts    []server.Option
+		want    string
+	}{
+		{"page switch", config.ArchiveContentFull, []server.Option{restart}, "turn it on from the Friction Log page"},
+		{"no restart", config.ArchiveContentFull, nil, "set [friction] enabled = true in config.toml and restart AgentsView"},
+		{"unsupported archive", config.ArchiveContentUsage, []server.Option{restart}, "this archive doesn't support Friction Log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setupWithServerOpts(t, tc.opts, func(cfg *config.Config) { cfg.ArchiveContent = tc.content })
+			te.db.SetArchiveContent(tc.content)
+			w := te.post(t, "/api/v1/friction/run", `{}`)
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			assertBodyContains(t, w, "friction review is not enabled; "+tc.want)
+		})
+	}
 }
 
 func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {
