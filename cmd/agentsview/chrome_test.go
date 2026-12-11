@@ -523,30 +523,14 @@ func TestPublishChromeExtension(t *testing.T) {
 		require.NoError(t, err)
 		return string(got)
 	}
-	unlock := func(t *testing.T, dir string) {
-		t.Helper()
-		t.Cleanup(func() {
-			_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-				if err == nil && entry.IsDir() {
-					_ = os.Chmod(path, 0o700)
-				}
-				return nil
-			})
-		})
-	}
 	setup := func(t *testing.T, previous, next map[string]string) (tmp, folder string) {
 		t.Helper()
 		dir := t.TempDir()
 		folder = filepath.Join(dir, "extension")
 		tmp = filepath.Join(dir, "tmp")
 		require.NoError(t, os.Mkdir(tmp, 0o700))
-		if previous != nil {
-			stage(t, folder, previous)
-		}
-		if next != nil {
-			stage(t, filepath.Join(tmp, "new"), next)
-		}
-		unlock(t, dir)
+		stage(t, folder, previous)
+		stage(t, filepath.Join(tmp, "new"), next)
 		return tmp, folder
 	}
 
@@ -579,6 +563,7 @@ func TestPublishChromeExtension(t *testing.T) {
 			map[string]string{"lib/a.js": "a1"},
 			map[string]string{"lib/a.js": "a2"})
 		require.NoError(t, os.Chmod(filepath.Join(folder, "lib"), 0o500))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(tmp, "old", "lib"), 0o700) })
 		require.NoError(t, publishChromeExtension(tmp, folder))
 		assert.Equal(t, "a2", read(t, filepath.Join(folder, "lib", "a.js")))
 	})
@@ -589,6 +574,7 @@ func TestPublishChromeExtension(t *testing.T) {
 			map[string]string{"a.js": "a1"},
 			map[string]string{"a.js": "a2"})
 		require.NoError(t, os.Chmod(folder, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 		err := publishChromeExtension(tmp, folder)
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.Contains(t, err.Error(), folder)
