@@ -687,7 +687,9 @@ already been parsed and every candidate session is written to the local
 archive. Re-run `session sync <id>` with the specific session you want. For
 Codex, an ID prefixed with `codex:` can find a session in configured source
 roots even before it is stored in the archive. Other session IDs resolve their
-file paths from the archive and must already be stored there.
+file paths from the archive, or from configured source roots when the archive
+hasn't stored them yet. A server started with `--no-sync` syncs only sessions
+it has already stored, plus `codex:` IDs.
 
 - `session sync` uses a writable local daemon when one is running, or starts a
   detached daemon when no compatible daemon is running. It then proxies to
@@ -1478,8 +1480,10 @@ local archive for every caller, including `session sync`. A usage refresh also
 returns HTTP 409 while startup ingestion is incomplete or another sync holds
 the engine. Only a refusal before the parent refresh acquired its lock carries
 the code `session_refresh_not_started`; other conflicts do not authorize a
-refresh retry. When startup ingestion is deferred, its automatic fallback
-starts after a 30-second grace period.
+refresh retry. A session with no transcript, or one that is excluded or
+trashed, returns HTTP 409 with the code `session_not_found`. When startup
+ingestion is deferred, its automatic fallback starts after a 30-second grace
+period.
 
 Pass `--no-sync` to read archived usage without refreshing source transcripts.
 This keeps the full subagent rollup and the exit codes above; combine it with

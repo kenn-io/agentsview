@@ -129,6 +129,25 @@ describe("GoToSessionModal", () => {
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(canonical);
   });
 
+  it("falls back to the raw lookup for a pasted T3 link and opens the session it maps to", async () => {
+    const input = `https://app.t3.codes/threads/9c2d4e17-0000-0000-0000-000000000000/${UUID}`;
+    const mapped = "antigravity-cli:5e7a1c90";
+    await open();
+    harness.resolveSessionIds
+      .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [mapped] });
+    await setInput(input);
+
+    await pressKey("Enter");
+
+    expect(harness.resolveSessionIds).toHaveBeenLastCalledWith(
+      { partial: input, raw_suffix: true, limit: 2 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(mapped);
+    expect(ui.activeModal).toBeNull();
+  });
+
   it("resolves an opaque session ID", async () => {
     const id = "test-session-project-reclassification-nested";
     await open();
@@ -307,6 +326,7 @@ describe("GoToSessionModal", () => {
     await open();
     harness.resolveSessionIds
       .mockResolvedValueOnce({ ids: [] })
+      .mockResolvedValueOnce({ ids: [] })
       .mockResolvedValueOnce({ ids: [`codex:${UUID}`] });
     await setInput(UUID);
     await pressKey("Enter");
@@ -314,7 +334,7 @@ describe("GoToSessionModal", () => {
 
     await pressKey("Enter");
 
-    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(2);
+    expect(harness.resolveSessionIds).toHaveBeenCalledTimes(3);
     expect(harness.sessions.navigateToSession).toHaveBeenCalledExactlyOnceWith(`codex:${UUID}`);
   });
 

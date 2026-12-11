@@ -73,6 +73,10 @@ func withWriteTimeout(d time.Duration) setupOption {
 	return func(c *config.Config) { c.WriteTimeout = d }
 }
 
+func withT3StateDB(path string) setupOption {
+	return func(c *config.Config) { c.T3StateDB = path }
+}
+
 type readOnlyTestStore struct {
 	db.Store
 }

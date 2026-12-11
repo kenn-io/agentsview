@@ -2138,6 +2138,7 @@
   "settings_embeddings_loading": "正在載入嵌入狀態...",
   "settings_embeddings_unavailable": "此伺服器不支援語意搜尋嵌入。",
   "settings_embeddings_load_failed": "載入嵌入狀態失敗",
+  "settings_embeddings_retry_build": "重試建置",
   "settings_embeddings_model_label": "模型",
   "settings_embeddings_dimension_label": "維度",
   "settings_embeddings_scanning_hint": "正在掃描對話變更 - 總工作量尚未確定。",

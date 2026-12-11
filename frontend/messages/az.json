@@ -2228,6 +2228,7 @@
   "settings_embeddings_loading": "Semantik vektorların vəziyyəti yüklənir...",
   "settings_embeddings_unavailable": "Bu serverdə semantik axtarış vektorları əlçatan deyil.",
   "settings_embeddings_load_failed": "Semantik vektorların vəziyyətini yükləmək mümkün olmadı",
+  "settings_embeddings_retry_build": "Qurmanı yenidən cəhd edin",
   "settings_embeddings_model_label": "Model",
   "settings_embeddings_dimension_label": "Ölçülər",
   "settings_embeddings_scanning_hint": "Sessiyalarda dəyişikliklər yoxlanılır, işin ümumi həcmi hələ məlum deyil.",
