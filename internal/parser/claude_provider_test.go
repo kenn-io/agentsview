@@ -1125,17 +1125,16 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		lastUUID string
-		ordinal  int
 		appended string
 		want     *TerminationStatus
 	}{
-		{"one of two parallel calls answered", "a1", 2, firstResult + "\n", unknown},
-		{"plain prompt after a pending call", "a1", 2, newPrompt + "\n", unknown},
-		{"assistant turn still being written", "r1", 3, text + "\n", unknown},
-		{"bookkeeping record keeps the stored status", "a1", 2, note + "\n", nil},
-		{"half-written prompt after a bookkeeping record", "a1", 2, note + "\n" + partial, unknown},
-		{"synthetic stop_sequence awaits the user", "u1", 1, stopReply("<synthetic>") + "\n", new(TerminationAwaitingUser)},
-		{"model stop_sequence is clean", "u1", 1, stopReply("claude-x") + "\n", new(TerminationClean)},
+		{"one of two parallel calls answered", "a1", firstResult + "\n", unknown},
+		{"plain prompt after a pending call", "a1", newPrompt + "\n", unknown},
+		{"assistant turn still being written", "r1", text + "\n", unknown},
+		{"bookkeeping record keeps the stored status", "a1", note + "\n", nil},
+		{"half-written prompt after a bookkeeping record", "a1", note + "\n" + partial, unknown},
+		{"synthetic stop_sequence awaits the user", "u1", stopReply("<synthetic>") + "\n", new(TerminationAwaitingUser)},
+		{"model stop_sequence is clean", "u1", stopReply("claude-x") + "\n", new(TerminationClean)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1158,7 +1157,7 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 
 			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
 				Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
-				SessionID: "pending", Offset: int64(len(content)), StartOrdinal: tc.ordinal,
+				SessionID: "pending", Offset: int64(len(content)), StartOrdinal: 1,
 				LastEntryUUID: tc.lastUUID, StoredUserMessageCount: 1,
 			})
 			require.NoError(t, err)
