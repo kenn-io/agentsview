@@ -548,9 +548,9 @@ func scanEligibleIDs(t *testing.T, database *db.DB) []string {
 	return ids
 }
 
-// Each call scans one page and the next resumes behind it, even when the
-// page's last session has been deleted in between.
-func TestFullSecretScanResumesPastEachPageEvenWhenItsAnchorIsDeleted(t *testing.T) {
+// Each call scans one page, so extraction can start after the first, and the
+// next call scans the sessions behind it.
+func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	const page = 3
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -563,20 +563,17 @@ func TestFullSecretScanResumesPastEachPageEvenWhenItsAnchorIsDeleted(t *testing.
 	require.NoError(t, err)
 	require.True(t, more)
 	assert.Len(t, scanEligibleIDs(t, database), page, "extraction starts after one page")
-	// The page's last session disappears before the next page.
-	require.NoError(t, database.DeleteSession(ctx, fmt.Sprintf("s%03d", page-1)))
 
 	more, err = scan(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
-	assert.Len(t, scanEligibleIDs(t, database), page+1,
-		"the sessions behind the deleted anchor got scanned")
+	assert.Len(t, scanEligibleIDs(t, database), page+2, "the next page scans the rest")
 }
 
-// Sessions whose scan fails stay unscanned, and a page of them must not keep
-// the sessions behind them from being attempted. A session whose transcript
-// changes during its scan is one such failure: its findings are not saved.
-func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
+// A session whose transcript changes between the scan's read and its save, as
+// an upload can, keeps no findings and stays unscanned. A full page of such
+// failures asks for no further page, so the scan cannot spin on it.
+func TestFullSecretScanSavesNothingWhenTheTranscriptChangesMidScan(t *testing.T) {
 	const page = 3
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
@@ -592,21 +589,12 @@ func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	// The failing sessions ended last, so the newest-first scan reaches them
-	// first, and they fill a whole page.
-	seedSettledSessions(t, database, "y-ok", 2)
 	seedSettledSessions(t, database, "z-bad", page)
-	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
-	more, err := scan(ctx)
+	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)(ctx)
 	require.NoError(t, err)
-	require.True(t, more)
+	assert.False(t, more, "a page where nothing scanned ends the run")
 	assert.Empty(t, scanEligibleIDs(t, database))
-
-	_, err = scan(ctx)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"y-ok000", "y-ok001"}, scanEligibleIDs(t, database),
-		"sessions behind a full page of failures get scanned")
 }
 
 // seedScanVersionSession adds a settled session and stamps it with a scan

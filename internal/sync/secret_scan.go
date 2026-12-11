@@ -164,16 +164,12 @@ type SecretScanInput struct {
 	ExcludeAutomated bool
 	// Limit caps the sessions one scan visits; zero visits all.
 	Limit int
-	// AfterID resumes after that session in scan order; with AfterSortKey it
-	// holds even if that session has been deleted.
-	AfterID      string
-	AfterSortKey string
 	// ReplaceableVersions, when non-nil, leaves alone any session whose stored
 	// scan version is neither empty nor listed: it may come from rules newer
 	// than this binary's, and replacing its findings could lose some.
 	ReplaceableVersions []string
 	// NewestEndedFirst scans the newest ended session first, the order
-	// extraction takes its work in. AfterSortKey then holds an end time.
+	// extraction takes its work in.
 	NewestEndedFirst bool
 }
 
@@ -194,13 +190,8 @@ type SecretScanSummary struct {
 	TotalFindings     int `json:"total_findings"`
 	DefiniteFindings  int `json:"definite_findings"`
 	CandidateFindings int `json:"candidate_findings"`
-	// Visited counts the candidates attempted, failed ones included. LastID
-	// is the last of them, empty once a Limit scan ran out of candidates: a
-	// caller pages on with it as AfterID.
-	Visited int    `json:"visited"`
-	LastID  string `json:"last_id"`
-	// LastSortKey is LastID's position, for AfterSortKey.
-	LastSortKey string `json:"last_sort_key"`
+	// Listed counts the candidates the scan took, failed ones included.
+	Listed int `json:"listed"`
 }
 
 // ScanSecrets scans candidate sessions and persists their findings, invoking
@@ -217,7 +208,7 @@ func (e *Engine) ScanSecrets(
 		)
 	}
 	ver := secrets.RulesVersion()
-	cands, err := e.db.SecretScanCandidateRows(ctx, db.SecretScanCandidateFilter{
+	ids, err := e.db.SecretScanCandidates(ctx, db.SecretScanCandidateFilter{
 		CurrentVersion: ver, OnlyStale: in.Backfill,
 		Project: in.Project, Agent: in.Agent,
 		DateFrom: in.DateFrom, DateTo: in.DateTo,
@@ -225,22 +216,18 @@ func (e *Engine) ScanSecrets(
 		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
 		ExcludeAutomated:    in.ExcludeAutomated,
 		Limit:               in.Limit,
-		AfterID:             in.AfterID,
-		AfterSortKey:        in.AfterSortKey,
 		ReplaceableVersions: in.ReplaceableVersions,
 		NewestEndedFirst:    in.NewestEndedFirst,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
 	}
-	var sum SecretScanSummary
-	total := len(cands)
-	for i, c := range cands {
-		id := c.ID
+	sum := SecretScanSummary{Listed: len(ids)}
+	total := len(ids)
+	for i, id := range ids {
 		if ctx.Err() != nil {
 			return sum, ctx.Err()
 		}
-		sum.Visited, sum.LastID, sum.LastSortKey = i+1, id, c.SortKey
 		nf, leak, ok := e.scanOneSession(ctx, id, ver, in.ReplaceableVersions)
 		if ok {
 			sum.Scanned++
@@ -267,9 +254,6 @@ func (e *Engine) ScanSecrets(
 		if progress != nil && scanShouldReport(i, total) {
 			progress(SecretScanProgress{Scanned: sum.Scanned, Total: total})
 		}
-	}
-	if in.Limit == 0 || total < in.Limit {
-		sum.LastID, sum.LastSortKey = "", ""
 	}
 	return sum, nil
 }
