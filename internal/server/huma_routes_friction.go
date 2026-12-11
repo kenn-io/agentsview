@@ -213,15 +213,17 @@ type frictionRunResponse struct {
 	Reports []frictionRunReport `json:"reports"`
 }
 
-// frictionRunConflictError is a 409 that still lists the days the run built.
+// frictionRunConflictError is a failed run's error that still lists the days
+// the run saved before it failed.
 type frictionRunConflictError struct {
+	Status  int                 `json:"-"`
 	Message string              `json:"error"`
 	Reports []frictionRunReport `json:"reports"`
 }
 
 func (e *frictionRunConflictError) Error() string { return e.Message }
 
-func (e *frictionRunConflictError) GetStatus() int { return http.StatusConflict }
+func (e *frictionRunConflictError) GetStatus() int { return e.Status }
 
 type frictionRunReport struct {
 	Date    string          `json:"date"`
@@ -623,7 +625,9 @@ func (s *Server) humaRunFrictionReview(
 	}
 	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
 		// Days built before the stale one stay saved, so report them too.
-		return nil, &frictionRunConflictError{Message: err.Error(), Reports: out}
+		return nil, &frictionRunConflictError{
+			Status: http.StatusConflict, Message: err.Error(), Reports: out,
+		}
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
@@ -632,7 +636,15 @@ func (s *Server) humaRunFrictionReview(
 		return nil, handled
 	}
 	if err = errors.Join(err, decodeErr); err != nil {
-		return nil, internalError("friction review", err)
+		herr := internalError("friction review", err)
+		// Days built before the failure stay saved, so report them too.
+		var apiErr *apiResponseError
+		if len(out) > 0 && errors.As(herr, &apiErr) {
+			return nil, &frictionRunConflictError{
+				Status: apiErr.Status, Message: apiErr.Message, Reports: out,
+			}
+		}
+		return nil, herr
 	}
 	return &jsonOutput[frictionRunResponse]{Body: frictionRunResponse{Reports: out}}, nil
 }

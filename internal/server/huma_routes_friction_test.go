@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -421,6 +422,70 @@ func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
 	}
 	assert.Contains(t, dates, "2026-09-15")
 	assert.NotContains(t, dates, "2026-09-14")
+}
+
+// failingFrictionStore fails the review step's subject lookup for one date.
+type failingFrictionStore struct {
+	*db.DB
+	failDate string
+}
+
+func (s failingFrictionStore) FrictionSubjectsForDate(
+	ctx context.Context, date string, loc *time.Location, includeDigested bool,
+) ([]db.FrictionSubject, error) {
+	if date == s.failDate && includeDigested {
+		return nil, errors.New("secret store detail")
+	}
+	return s.DB.FrictionSubjectsForDate(ctx, date, loc, includeDigested)
+}
+
+// failingDiagnostics fails building one date.
+type failingDiagnostics struct{ failDate string }
+
+func (d failingDiagnostics) DiagnosticSignalsForDate(
+	_ context.Context, date string, _ *time.Location,
+) ([]friction.Signal, error) {
+	if date == d.failDate {
+		return nil, errors.New("secret diagnostic detail")
+	}
+	return nil, nil
+}
+
+func TestFrictionRunRouteReportsSavedDaysOnLaterFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*review.Runner, *db.DB)
+	}{
+		{name: "review", setup: func(r *review.Runner, d *db.DB) {
+			r.Store = failingFrictionStore{DB: d, failDate: "2026-09-15"}
+		}},
+		{name: "build", setup: func(r *review.Runner, d *db.DB) {
+			r.Store = d
+			r.Diagnostics = failingDiagnostics{failDate: "2026-09-15"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
+			runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 2}
+			te := setupWithServerOpts(t, []server.Option{server.WithFriction(runner, nil)})
+			tc.setup(runner, te.db)
+			ended := "2026-09-14T12:00:00Z"
+			dbtest.SeedSession(t, te.db, "s1", "proj", func(s *db.Session) { s.EndedAt = &ended })
+
+			w := te.post(t, "/api/v1/friction/run", `{}`)
+
+			assertStatus(t, w, http.StatusInternalServerError)
+			got := decode[struct {
+				Error   string `json:"error"`
+				Reports []struct {
+					Date string `json:"date"`
+				} `json:"reports"`
+			}](t, w)
+			assert.Equal(t, "internal error", got.Error)
+			require.Len(t, got.Reports, 1)
+			assert.Equal(t, "2026-09-14", got.Reports[0].Date)
+		})
+	}
 }
 
 func TestFrictionRunRouteDisabled(t *testing.T) {

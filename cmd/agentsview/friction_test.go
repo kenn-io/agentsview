@@ -321,3 +321,31 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 		})
 	}
 }
+
+func TestRunFrictionReviewHTTPKeepsSavedDaysOnServerError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
+
+	require.EqualError(t, err, "friction run: HTTP 500: internal error")
+	require.Len(t, reports, 1)
+	assert.Equal(t, "2026-09-14", reports[0].Date)
+	assert.True(t, reports[0].Written)
+}
+
+func TestRunFrictionReviewHTTPReportsPlainErrorBody(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+	}))
+	t.Cleanup(ts.Close)
+
+	reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
+
+	require.EqualError(t, err, "friction run: HTTP 502: bad gateway")
+	assert.Empty(t, reports)
+}
