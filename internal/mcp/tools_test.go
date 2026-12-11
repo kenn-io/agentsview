@@ -509,8 +509,7 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 
 func TestGetSessionOverview_Status(t *testing.T) {
 	old := fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
-	started := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
-	recent := fixedNow.Add(-time.Minute).Format(time.RFC3339)
+	recent := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
 	state := func(termination, ended string) func(*db.Session) {
 		return func(s *db.Session) {
 			s.TerminationStatus, s.EndedAt = new(termination), new(ended)
@@ -545,7 +544,7 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		}, "/exit", "possibly_working"},
 		// A just-started session with no end time is judged by its start.
 		{"no end, recent start", func(s *db.Session) {
-			s.StartedAt = new(started)
+			s.StartedAt = new(recent)
 		}, "", "possibly_working"},
 	}
 	for _, tc := range tests {

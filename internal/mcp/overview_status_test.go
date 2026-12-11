@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -23,7 +22,6 @@ const overviewClaudeID = "11111111-1111-4111-8111-111111111111"
 
 func ago(d time.Duration) string { return fixedNow.Add(-d).Format(time.RFC3339) }
 
-// Each transcript goes through a full sync before the overview reads it.
 func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 	prompt := testjsonl.ClaudeUserJSON("fix the login timeout", ago(3*time.Hour))
 	reply := testjsonl.ClaudeAssistantJSON([]map[string]string{{"type": "text", "text": "Fixed."}}, ago(2*time.Hour))
@@ -49,7 +47,7 @@ func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 			root := t.TempDir()
 			dbtest.WriteTestFile(t, filepath.Join(root, "-tmp-proj", overviewClaudeID+".jsonl"),
 				[]byte(testjsonl.JoinJSONL(tc.lines...)))
-			d := dbtest.OpenTestDB(t)
+			ts, d := newTestToolset(t)
 			e := sync.NewEngine(t.Context(), d, sync.EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
 				Machine:   "host-a",
@@ -57,7 +55,6 @@ func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
 			t.Cleanup(e.Close)
 			e.SyncAll(t.Context(), nil)
 
-			ts := &toolset{svc: service.NewDirectBackend(d, nil), now: func() time.Time { return fixedNow }}
 			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: overviewClaudeID})
 			require.NoError(t, err)
 			assert.Equal(t, tc.status, out.Status)
