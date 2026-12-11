@@ -1107,7 +1107,7 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 // unknown, and so does a prompt cut off mid-write after a bookkeeping record.
 // An append with no new conversation message (bookkeeping, or a system row such
 // as a compact summary) says nothing and returns no verdict.
-func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
+func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
 	const (
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
 		toolCalls   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{}}]}}`
