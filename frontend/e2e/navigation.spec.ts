@@ -269,21 +269,15 @@ test.describe("phone top bar", () => {
 
   for (const width of [360, 390, 430, 480]) {
     test(`every header control takes its own taps at ${width}px`, async ({ page }) => {
+      // Answer Sync here, so the tap starts no sync on the shared server.
+      await page.route("**/api/v1/sync", (route) =>
+        route.fulfill({ status: 200, contentType: "text/event-stream", body: "" }),
+      );
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/sessions");
       const bar = page.locator(".kit-top-bar");
       await expect(bar.locator(".kit-top-bar__nav-select")).toBeVisible();
 
-      // The collapsed nav dropdown must not cover the buttons after it.
-      for (const name of ["Sync sessions", "Keyboard shortcuts"]) {
-        const button = bar.getByRole("button", { name, exact: true });
-        const hit = await button.evaluate((el) => {
-          const r = el.getBoundingClientRect();
-          const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          return !!target && el.contains(target);
-        });
-        expect(hit, `${name} at ${width}px`).toBe(true);
-      }
       // FitStages keeps its wider search stage as a hidden probe.
       const offscreen = await bar.evaluate((el) =>
         Array.from(el.querySelectorAll("button"))
@@ -295,6 +289,19 @@ test.describe("phone top bar", () => {
       );
       expect(offscreen).toEqual([]);
 
+      // A tap the collapsed nav dropdown intercepted would fail here.
+      const syncRequest = page.waitForRequest(
+        (request) => request.method() === "POST" && request.url().endsWith("/api/v1/sync"),
+      );
+      await bar.getByRole("button", { name: "Sync sessions", exact: true }).tap();
+      await syncRequest;
+
+      await bar.getByRole("button", { name: "Keyboard shortcuts", exact: true }).tap();
+      const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      await expect(shortcuts).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(shortcuts).toBeHidden();
+
       // Theme and Settings move into the menu at phone widths.
       await bar.getByRole("button", { name: "More actions" }).tap();
       await expect(page.getByRole("menuitem", { name: "Toggle theme" })).toBeVisible();
@@ -302,6 +309,18 @@ test.describe("phone top bar", () => {
       await expect(page).toHaveURL(/\/settings/);
     });
   }
+
+  test("keeps Theme and Settings as buttons above 480px", async ({ page }) => {
+    await page.setViewportSize({ width: 560, height: 844 });
+    await page.goto("/sessions");
+    const bar = page.locator(".kit-top-bar");
+    await expect(bar.getByRole("button", { name: "Toggle theme" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: "Settings" })).toBeVisible();
+    await bar.getByRole("button", { name: "More actions" }).tap();
+    await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Toggle theme" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Settings" })).toHaveCount(0);
+  });
 });
 
 test.describe("Project picker", () => {

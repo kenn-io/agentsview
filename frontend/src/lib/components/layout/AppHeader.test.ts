@@ -30,6 +30,7 @@ import { router } from "../../stores/router.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 import type { Session } from "../../api/types.js";
+import { stubMatchMediaWidth } from "../../test/media.js";
 
 // @ts-ignore
 import AppHeader from "./AppHeader.svelte";
@@ -617,18 +618,6 @@ describe("AppHeader export actions", () => {
   describe("at phone width", () => {
     const original = window.matchMedia;
 
-    function stubWidth(width: number) {
-      window.matchMedia = ((query: string) => {
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        return {
-          matches: !!max && width <= Number(max[1]),
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList;
-      }) as typeof window.matchMedia;
-    }
-
     afterEach(() => {
       window.matchMedia = original;
     });
@@ -638,7 +627,7 @@ describe("AppHeader export actions", () => {
 
     it("moves Theme and Settings into More actions", async () => {
       sessions.activeSessionId = null;
-      stubWidth(390);
+      stubMatchMediaWidth(390);
       component = mount(AppHeader, { target: document.body });
       await tick();
 
@@ -659,10 +648,14 @@ describe("AppHeader export actions", () => {
       menuItem("Settings")!.click();
       await tick();
       expect(router.route).toBe("settings");
+
+      // On Settings the item is disabled, as the current page.
+      await openMoreActions();
+      expect(menuItem("Settings")!.getAttribute("aria-disabled")).toBe("true");
     });
 
     it("keeps Theme and Settings as buttons on wide screens", async () => {
-      stubWidth(1280);
+      stubMatchMediaWidth(1280);
       component = mount(AppHeader, { target: document.body });
       await tick();
 

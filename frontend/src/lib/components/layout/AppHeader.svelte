@@ -3,7 +3,6 @@
   import {
     FitStages,
     KbdBadge,
-    MEDIA,
     Menu,
     MenuContent,
     MenuItem,
@@ -61,7 +60,7 @@
 
   /** Phone widths can't fit every right-region button beside the nav
    * dropdown, so Theme and Settings move into the More actions menu. */
-  const compact = new MediaQuery(MEDIA.compact);
+  const compact = new MediaQuery("(max-width: 480px)");
 
   const frictionNavVisible = $derived(sync.serverVersion?.friction_readable === true);
 
@@ -305,7 +304,10 @@
             {/snippet}
             {m.header_actions_toggle_theme()}
           </MenuItem>
-          <MenuItem onselect={() => router.navigate("settings")}>
+          <MenuItem
+            onselect={() => router.navigate("settings")}
+            disabled={router.route === "settings"}
+          >
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
             {m.header_actions_settings()}
           </MenuItem>
@@ -678,11 +680,9 @@
     }
   }
 
-  /* 640px: minimal mode — collapse further. The hamburger and the nav
-     dropdown both reach Sessions, so the home mark gives its width to the
-     dropdown. */
+  /* 640px: minimal mode — collapse further */
   @media (max-width: 640px) {
-    .header-home {
+    .header-title {
       display: none;
     }
 
