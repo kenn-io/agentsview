@@ -538,4 +538,21 @@ func TestHostedForkSource(t *testing.T) {
 		want := "codex:portable~" + rawDigest("branch-v1", group, rawSourceID(onFork))
 		assert.Equal(t, want, got.ForkedFromSessionID)
 	})
+
+	t.Run("keeps the stored ID when the source never synced", func(t *testing.T) {
+		t.Parallel()
+		f := newProjectionFixture(t)
+		child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
+		fork := linkChildOutcome()
+		fork.Outcome.Results[0].Result.Session.ParentSessionID = "codex:launcher"
+		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
+		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
+
+		h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+		require.NoError(t, err)
+		got, err := h.GetSessionFull(t.Context(), "codex:child")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, "codex:portable", got.ForkedFromSessionID)
+	})
 }
