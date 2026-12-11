@@ -200,8 +200,8 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 			executable = appimage
 		}
 	}
-	if _, err := os.Stat(executable); err != nil {
-		return "", errors.New("AgentsView is running from a program that no longer exists. Quit it, stop the background server (`agentsview serve stop`, or restart your computer), and open it from where it is now.")
+	if err := chromehost.CheckProgram(executable); err != nil {
+		return "", err
 	}
 	manifest, err := fs.ReadFile(assets, "chrome-extension/manifest.json")
 	if err != nil {
