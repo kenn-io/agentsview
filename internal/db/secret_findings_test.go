@@ -378,6 +378,40 @@ func TestSecretScanCandidatesAfterID(t *testing.T) {
 	assert.Empty(t, got, "an unknown cursor ends the page")
 }
 
+func TestSecretScanCandidatesAfterSortKeySurvivesDeletedAnchor(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"a", "b", "c"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+	}
+	ctx := t.Context()
+	filter := SecretScanCandidateFilter{CurrentVersion: "vCur", OnlyStale: true}
+	all, err := d.SecretScanCandidateRows(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+
+	require.NoError(t, d.DeleteSession(ctx, all[0].ID))
+	filter.AfterID, filter.AfterSortKey = all[0].ID, all[0].SortKey
+	got, err := d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, []string{all[1].ID, all[2].ID}, got)
+}
+
+func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"never", "inline", "other"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+	}
+	ctx := t.Context()
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", nil, 0, "vOther"))
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+		ReplaceableVersions: []string{"vInline"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+}
+
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })

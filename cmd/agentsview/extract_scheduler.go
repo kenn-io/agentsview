@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -306,6 +307,10 @@ func enableExtractScan(
 // quiet period keeps a growing session from being rescanned on every pass.
 // Automated sessions are skipped because extraction rejects them.
 //
+// Only sessions never scanned or stamped by the inline definite scan are
+// replaced. A session stamped by any other version may carry findings from
+// rules newer than this binary, so it keeps them and stays out of extraction.
+//
 // Each call resumes after the last session the previous one attempted, so a
 // page of sessions that fail to scan cannot hold back the ones behind it. A
 // failed session stays unscanned; the scan returns to the start once it
@@ -314,7 +319,7 @@ func enableExtractScan(
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
 ) func(context.Context) (bool, error) {
-	var after string
+	var after, afterKey string
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill:         true,
@@ -324,15 +329,19 @@ func fullSecretScan(
 			ExcludeAutomated: true,
 			Limit:            extractScanPage,
 			AfterID:          after,
+			AfterSortKey:     afterKey,
+			// A stamp from rules this binary can't order against its own
+			// may hold newer findings; leave those sessions as they are.
+			ReplaceableVersions: []string{secrets.DefiniteRulesVersion()},
 		}, nil)
 		if err != nil {
 			return false, err
 		}
 		if sum.Visited < extractScanPage {
-			after = ""
+			after, afterKey = "", ""
 			return false, nil
 		}
-		after = sum.LastID
+		after, afterKey = sum.LastID, sum.LastSortKey
 		return true, nil
 	}
 }

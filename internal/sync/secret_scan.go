@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -163,8 +164,15 @@ type SecretScanInput struct {
 	ExcludeAutomated bool
 	// Limit caps the sessions one scan visits; zero visits all.
 	Limit int
-	// AfterID resumes after that session in scan order.
-	AfterID string
+	// AfterID resumes after that session in scan order; with AfterSortKey it
+	// holds even if that session has been deleted.
+	AfterID      string
+	AfterSortKey string
+	// ReplaceableVersions, when non-nil, leaves alone any session whose
+	// stored scan version is neither empty nor listed: its findings may come
+	// from rules newer than this binary's, and replacing them could lose
+	// some.
+	ReplaceableVersions []string
 }
 
 // SecretScanProgress is one progress tick.
@@ -188,6 +196,8 @@ type SecretScanSummary struct {
 	// LastID is the last of them: a caller pages on with it as AfterID.
 	Visited int    `json:"visited"`
 	LastID  string `json:"last_id"`
+	// LastSortKey is LastID's position, for AfterSortKey.
+	LastSortKey string `json:"last_sort_key"`
 }
 
 // ScanSecrets scans candidate sessions and persists their findings, invoking
@@ -204,27 +214,30 @@ func (e *Engine) ScanSecrets(
 		)
 	}
 	ver := secrets.RulesVersion()
-	ids, err := e.db.SecretScanCandidates(ctx, db.SecretScanCandidateFilter{
+	cands, err := e.db.SecretScanCandidateRows(ctx, db.SecretScanCandidateFilter{
 		CurrentVersion: ver, OnlyStale: in.Backfill,
 		Project: in.Project, Agent: in.Agent,
 		DateFrom: in.DateFrom, DateTo: in.DateTo,
 		EndedBefore: in.EndedBefore,
 		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
-		ExcludeAutomated: in.ExcludeAutomated,
-		Limit:            in.Limit,
-		AfterID:          in.AfterID,
+		ExcludeAutomated:    in.ExcludeAutomated,
+		Limit:               in.Limit,
+		AfterID:             in.AfterID,
+		AfterSortKey:        in.AfterSortKey,
+		ReplaceableVersions: in.ReplaceableVersions,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
 	}
 	var sum SecretScanSummary
-	total := len(ids)
-	for i, id := range ids {
+	total := len(cands)
+	for i, c := range cands {
+		id := c.ID
 		if ctx.Err() != nil {
 			return sum, ctx.Err()
 		}
-		sum.Visited, sum.LastID = i+1, id
-		nf, leak, ok := e.scanOneSession(ctx, id, ver)
+		sum.Visited, sum.LastID, sum.LastSortKey = i+1, id, c.SortKey
+		nf, leak, ok := e.scanOneSession(ctx, id, ver, in.ReplaceableVersions)
 		if ok {
 			sum.Scanned++
 			sum.TotalFindings += nf
@@ -265,12 +278,16 @@ func (e *Engine) ScanSecrets(
 // taken per session, not for the whole scan, so a long backfill does not stall
 // the file watcher and periodic sync.
 func (e *Engine) scanOneSession(
-	ctx context.Context, id, ver string,
+	ctx context.Context, id, ver string, replaceable []string,
 ) (int, int, bool) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	sess, err := e.db.GetSessionFull(ctx, id)
 	if err != nil || sess == nil {
+		return 0, 0, false
+	}
+	if replaceable != nil && sess.SecretsRulesVersion != "" &&
+		!slices.Contains(replaceable, sess.SecretsRulesVersion) {
 		return 0, 0, false
 	}
 	// Read before the messages: a change after this point shows as a
