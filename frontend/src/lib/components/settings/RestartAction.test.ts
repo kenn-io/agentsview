@@ -87,9 +87,10 @@ describe("RestartAction", () => {
     settings.restartFailed = true;
     settings.restartError =
       "cannot use secret file /home/user/.agentsview/key-ABC: parent directory is writable.";
-    const { getByRole } = render(RestartAction, { notice: "Example notice" });
+    const { queryByRole } = render(RestartAction, { notice: "Example notice" });
 
-    const alert = getByRole("alert");
-    expect(alert.textContent).not.toContain("/home/user");
+    const alert = queryByRole("alert");
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).not.toContain("/home/user");
   });
 });
