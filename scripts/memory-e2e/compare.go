@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,27 +18,17 @@ import (
 	"text/tabwriter"
 	"time"
 
-	avconfig "go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/consolewindow"
 	"golang.org/x/sync/errgroup"
 )
 
 type compareConfig struct {
-	live        bool
-	builds      []string
-	clients     string
-	runs        int
-	set         string
-	archive     string
-	questions   string
-	parallel    int
-	outputDir   string
-	claudeModel string
-	codexModel  string
-	effort      string
-	timeout     time.Duration
-	repository  string
+	config
+	builds    []string
+	set       string
+	archive   string
+	questions string
+	parallel  int
 }
 
 type question struct {
@@ -47,6 +36,9 @@ type question struct {
 	Set      string   `json:"set"`
 	Prompt   string   `json:"prompt"`
 	Expected []string `json:"expected"`
+	// Sessions are the ID prefixes of the archive sessions holding the
+	// answer; only tests read them.
+	Sessions []string `json:"sessions,omitempty"`
 }
 
 type stringList []string
@@ -75,57 +67,52 @@ func parseCompareConfig(args []string) (compareConfig, error) {
 	if err != nil {
 		return compareConfig{}, err
 	}
-	cfg := compareConfig{repository: repo}
+	var cfg compareConfig
+	cfg.repository = repo
 	var builds stringList
 	fs := flag.NewFlagSet("memory-e2e compare", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.BoolVar(&cfg.live, "live", false,
-		"acknowledge that this runs authenticated Claude Code and Codex sessions")
+	bindFlags(fs, &cfg.config)
 	fs.Var(&builds, "build", "agentsview binary to compare; repeat for a second build (default: build the checkout)")
-	fs.StringVar(&cfg.clients, "client", "all", "client to run: claude, codex, or all")
-	fs.IntVar(&cfg.runs, "runs", 3, "runs per question and build")
 	fs.StringVar(&cfg.set, "set", "all", "question set: tune, heldout, or all")
 	fs.StringVar(&cfg.archive, "archive", filepath.Join(repo, "scripts", "memory-e2e", "testdata", "archive"),
 		"home-shaped directory whose agent transcripts are indexed")
 	fs.StringVar(&cfg.questions, "questions", filepath.Join(repo, "scripts", "memory-e2e", "testdata", "questions.json"),
 		"questions file")
 	fs.IntVar(&cfg.parallel, "parallel", 4, "question runs in flight at once")
-	fs.StringVar(&cfg.outputDir, "output", "", "artifact directory (default: a new memory-e2e-* temp directory)")
-	fs.StringVar(&cfg.claudeModel, "claude-model", "claude-sonnet-5", "Claude Code model")
-	fs.StringVar(&cfg.codexModel, "codex-model", "gpt-5.6-luna", "Codex model")
-	fs.StringVar(&cfg.effort, "effort", "medium", "reasoning effort for both clients")
-	fs.DurationVar(&cfg.timeout, "timeout", 5*time.Minute, "timeout per agent session")
 	if err := fs.Parse(args); err != nil {
 		return compareConfig{}, err
 	}
 	cfg.builds = builds
+	if err := cfg.check("memory-e2e compare"); err != nil {
+		return compareConfig{}, err
+	}
 	switch {
-	case !cfg.live:
-		return compareConfig{}, errors.New("memory-e2e compare: --live is required; authenticated agent runs may consume quota")
 	case len(cfg.builds) > 2:
 		return compareConfig{}, errors.New("memory-e2e compare: pass --build at most twice")
-	case cfg.runs < 1:
-		return compareConfig{}, errors.New("memory-e2e compare: --runs must be at least 1")
 	case cfg.parallel < 1:
 		return compareConfig{}, errors.New("memory-e2e compare: --parallel must be at least 1")
-	case cfg.timeout < time.Second:
-		return compareConfig{}, errors.New("memory-e2e compare: --timeout must be at least 1s")
 	case !slices.Contains([]string{"tune", "heldout", "all"}, cfg.set):
 		return compareConfig{}, fmt.Errorf("memory-e2e compare: unknown --set %q", cfg.set)
 	}
-	if _, err := selectedClients(cfg.clients); err != nil {
-		return compareConfig{}, err
-	}
-	for i, build := range cfg.builds {
-		if cfg.builds[i], err = filepath.Abs(build); err != nil {
+	for _, path := range append([]*string{&cfg.archive, &cfg.outputDir}, ptrs(cfg.builds)...) {
+		if *path == "" {
+			continue
+		}
+		if *path, err = filepath.Abs(*path); err != nil {
 			return compareConfig{}, err
 		}
 	}
-	if cfg.archive, err = filepath.Abs(cfg.archive); err != nil {
-		return compareConfig{}, err
-	}
 	cfg.archive = resolvePath(cfg.archive)
 	return cfg, nil
+}
+
+func ptrs(values []string) []*string {
+	out := make([]*string, len(values))
+	for i := range values {
+		out[i] = &values[i]
+	}
+	return out
 }
 
 // loadQuestions reads the questions file and keeps those in set.
@@ -143,6 +130,9 @@ func loadQuestions(path, set string) ([]question, error) {
 	for _, q := range all {
 		if seen[q.Name] {
 			return nil, fmt.Errorf("memory-e2e compare: duplicate question %q", q.Name)
+		}
+		if q.Name == "" || !filepath.IsLocal(q.Name) || filepath.Base(q.Name) != q.Name {
+			return nil, fmt.Errorf("memory-e2e compare: question name %q is not a plain file name", q.Name)
 		}
 		seen[q.Name] = true
 		if len(q.Expected) == 0 {
@@ -207,33 +197,19 @@ type buildEnv struct {
 	projectDir string
 	server     *fixtureServer
 	protected  []string
+	indexTime  time.Duration
 }
 
-// indexOverrideVars lists every variable that moves an agent's transcript
-// directories away from the home defaults, or the data directory.
-func indexOverrideVars() []string {
-	vars := []string{
-		"HOME", "AGENTSVIEW_DATA_DIR", "AGENT_VIEWER_DATA_DIR",
-		"XDG_DATA_HOME", "XDG_STATE_HOME", "CRUSH_GLOBAL_DATA", "CODEBUDDY_CONFIG_DIR",
-	}
-	vars = append(vars, avconfig.MetaHarnessEnvVars()...)
-	for _, def := range parser.Registry {
-		for _, name := range []string{def.EnvVar, def.NativeEnvVar, def.DefaultRootEnvVar} {
-			if name != "" {
-				vars = append(vars, name)
-			}
+// syncEnv indexes archive as if it were the home directory, into dataDir
+// only. It passes only PATH from the caller, so no variable that moves an
+// agent's transcript directories can point the index at the caller's home.
+func syncEnv(base []string, archive, dataDir, scratch string) []string {
+	var env []string
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "PATH=") {
+			env = append(env, kv)
 		}
 	}
-	return vars
-}
-
-// syncEnv indexes archive as if it were the home directory, into dataDir only.
-func syncEnv(base []string, archive, dataDir, scratch string) []string {
-	drop := indexOverrideVars()
-	env := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(drop, name)
-	})
 	return append(env,
 		"HOME="+archive,
 		"AGENTSVIEW_DATA_DIR="+dataDir,
@@ -256,8 +232,9 @@ func agentEnv(b *buildEnv, path string) []string {
 	}
 }
 
-// newBuildEnv lays out a build's scratch directories under dir, with the
-// build's executable in its bin directory under the name agentsview.
+// newBuildEnv lays out a build's scratch directories in a new directory dir,
+// with a link to the build's executable in its bin directory under the name
+// agentsview.
 func newBuildEnv(dir, label, bin string) (*buildEnv, error) {
 	b := &buildEnv{
 		label: label, path: bin,
@@ -265,21 +242,15 @@ func newBuildEnv(dir, label, bin string) (*buildEnv, error) {
 		dataDir:    filepath.Join(dir, "data"),
 		projectDir: filepath.Join(dir, "project"),
 	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, err
+	}
 	for _, d := range []string{b.binDir, b.dataDir, b.projectDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := os.Mkdir(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
-	entry := filepath.Join(b.binDir, ownProcessName)
-	if err := os.Symlink(bin, entry); err != nil {
-		if err := copyFile(bin, entry); err != nil {
-			if errors.Is(err, fs.ErrExist) {
-				return nil, fmt.Errorf("memory-e2e compare: %s already exists; use a new --output", entry)
-			}
-			return nil, err
-		}
-	}
-	return b, nil
+	return b, os.Symlink(bin, filepath.Join(b.binDir, ownProcessName))
 }
 
 func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) (*buildEnv, error) {
@@ -289,8 +260,13 @@ func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) 
 	}
 	entry := filepath.Join(b.binDir, ownProcessName)
 	env := syncEnv(os.Environ(), cfg.archive, b.dataDir, dir)
+	started := time.Now()
 	if out, err := runCommand(ctx, dir, env, entry, "sync", "--full"); err != nil {
 		return nil, fmt.Errorf("memory-e2e compare: index archive for %s: %w: %s", label, err, out)
+	}
+	b.indexTime = time.Since(started)
+	if b.protected, err = protectedPaths(ctx, filepath.Join(b.dataDir, "sessions.db")); err != nil {
+		return nil, fmt.Errorf("memory-e2e compare: %s: %w", label, err)
 	}
 	server, err := startFixtureServer(ctx, entry, b.dataDir, dir)
 	if err != nil {
@@ -307,7 +283,6 @@ func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) 
 		server.stop()
 		return nil, fmt.Errorf("memory-e2e compare: install skills for %s: %w: %s", label, err, out)
 	}
-	b.protected = protectedPaths(cfg.archive, b.dataDir)
 	return b, nil
 }
 
@@ -315,24 +290,6 @@ func runCommand(ctx context.Context, dir string, env []string, name string, args
 	cmd := consolewindow.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Env = dir, env
 	return cmd.CombinedOutput()
-}
-
-func copyFile(from, to string) error {
-	body, err := os.ReadFile(from)
-	if err != nil {
-		return err
-	}
-	// O_EXCL never writes through an existing entry, so a reused output
-	// directory can't overwrite an earlier run's input build.
-	f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(body); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
 }
 
 // compareSession is the agent command for one run: the full MCP profile and
@@ -373,11 +330,10 @@ func compareSession(cfg compareConfig, client clientName, b *buildEnv, prompt st
 }
 
 func comparePrompt(q question, archive string) string {
-	return fmt.Sprintf("%s\n\nThe conversation history is in %s.\n\n%s", q.Prompt, archive, answerInstruction)
+	return fmt.Sprintf("Our past agent sessions are searchable in AgentsView, and their transcript files are under %s.\n\n%s\n\n%s",
+		archive, q.Prompt, answerInstruction)
 }
 
-// gradeRun reports whether the last ANSWER line holds exactly the expected
-// values, slot by slot, ignoring case and punctuation.
 // normalizeSlot lowercases an answer slot, collapses its whitespace, and
 // trims wrapper formatting such as backticks, bold, quotes, a leading #,
 // and trailing punctuation. Interior punctuation stays, so
@@ -386,6 +342,8 @@ func normalizeSlot(s string) string {
 	return strings.Trim(strings.Join(strings.Fields(strings.ToLower(s)), " "), "*`\"'#.,;:!? ")
 }
 
+// gradeRun reports whether the last ANSWER line holds exactly the expected
+// values, slot by slot, after normalizeSlot.
 func gradeRun(answer string, expected []string) bool {
 	var last string
 	found := false
@@ -468,7 +426,7 @@ func runAttempt(
 		return attemptResult{}, err
 	}
 	parsed, parseErr := parseAgentTrace(client, stdout)
-	result.Calls, result.Tokens, result.Answer = len(parsed.Calls), tokensUsed(client, parsed), parsed.FinalAnswer
+	result.Calls, result.Tokens, result.Answer = parsed.Calls, tokensUsed(client, parsed), parsed.FinalAnswer
 	direct, traceErr := readTraceLog(filepath.Join(runDir, "strace.log"), b.protected)
 	switch {
 	case runErr != nil:
@@ -487,9 +445,10 @@ func runAttempt(
 }
 
 type buildInfo struct {
-	Label   string `json:"label"`
-	Path    string `json:"path"`
-	Version string `json:"version"`
+	Label        string  `json:"label"`
+	Path         string  `json:"path"`
+	Version      string  `json:"version"`
+	IndexSeconds float64 `json:"index_seconds"`
 }
 
 type tally struct {
@@ -578,7 +537,7 @@ func median(values []int) float64 {
 
 func printReport(w io.Writer, report compareReport) {
 	for _, b := range report.Builds {
-		fmt.Fprintf(w, "%s: %s (%s)\n", b.Label, b.Path, b.Version)
+		fmt.Fprintf(w, "%s: %s (%s), archive indexed in %.1fs\n", b.Label, b.Path, b.Version, b.IndexSeconds)
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -638,11 +597,11 @@ func runCompare(ctx context.Context, cfg compareConfig) error {
 		if cfg.outputDir, err = os.MkdirTemp("", "memory-e2e-*"); err != nil {
 			return err
 		}
-	} else if err := os.MkdirAll(cfg.outputDir, 0o700); err != nil {
-		return err
+	} else if err := os.Mkdir(cfg.outputDir, 0o700); err != nil {
+		return fmt.Errorf("memory-e2e compare: --output must name a new directory: %w", err)
 	}
 	if len(cfg.builds) == 0 {
-		bin, err := prepareAgentsView(ctx, config{outputDir: cfg.outputDir, repository: cfg.repository})
+		bin, err := prepareAgentsView(ctx, cfg.config)
 		if err != nil {
 			return err
 		}
@@ -664,6 +623,7 @@ func runCompare(ctx context.Context, cfg compareConfig) error {
 		builds = append(builds, b)
 		report.Builds = append(report.Builds, buildInfo{
 			Label: labels[i], Path: path, Version: commandOutput(ctx, cfg.repository, path, "--version"),
+			IndexSeconds: b.indexTime.Seconds(),
 		})
 	}
 	clients, _ := selectedClients(cfg.clients)

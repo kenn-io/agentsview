@@ -59,23 +59,17 @@ type behaviorCase struct {
 }
 
 type parsedTrace struct {
-	SessionID        string     `json:"session_id,omitempty"`
-	Model            string     `json:"model,omitempty"`
-	FinalAnswer      string     `json:"final_answer,omitempty"`
-	Tools            []string   `json:"tools,omitempty"`
-	Calls            []toolCall `json:"calls,omitempty"`
-	InputTokens      int64      `json:"input_tokens,omitempty"`
-	CacheReadTokens  int64      `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int64      `json:"cache_write_tokens,omitempty"`
-	OutputTokens     int64      `json:"output_tokens,omitempty"`
-	DurationMS       int64      `json:"duration_ms,omitempty"`
-	CostUSD          float64    `json:"cost_usd,omitempty"`
-}
-
-// toolCall is one tool call an agent made, as its stream reports it.
-type toolCall struct {
-	Name  string `json:"name"`
-	Input any    `json:"input,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	Model            string   `json:"model,omitempty"`
+	FinalAnswer      string   `json:"final_answer,omitempty"`
+	Tools            []string `json:"tools,omitempty"`
+	Calls            int      `json:"calls,omitempty"`
+	InputTokens      int64    `json:"input_tokens,omitempty"`
+	CacheReadTokens  int64    `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64    `json:"cache_write_tokens,omitempty"`
+	OutputTokens     int64    `json:"output_tokens,omitempty"`
+	DurationMS       int64    `json:"duration_ms,omitempty"`
+	CostUSD          float64  `json:"cost_usd,omitempty"`
 }
 
 type runResult struct {
@@ -140,30 +134,13 @@ func parseConfig(args []string) (config, error) {
 	cfg := config{repository: repo}
 	fs := flag.NewFlagSet("memory-e2e", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.BoolVar(&cfg.live, "live", false,
-		"acknowledge that this runs authenticated Claude Code and Codex sessions")
-	fs.StringVar(&cfg.clients, "client", "all", "client to run: claude, codex, or all")
-	fs.IntVar(&cfg.runs, "runs", 3, "runs per behavioral case")
+	bindFlags(fs, &cfg)
 	fs.StringVar(&cfg.caseName, "case", "", "run one named case")
-	fs.StringVar(&cfg.outputDir, "output", "", "artifact directory")
 	fs.StringVar(&cfg.agentsview, "agentsview-bin", "", "prebuilt agentsview binary")
-	fs.StringVar(&cfg.claudeModel, "claude-model", "claude-sonnet-5", "Claude Code model")
-	fs.StringVar(&cfg.codexModel, "codex-model", "gpt-5.6-luna", "Codex model")
-	fs.StringVar(&cfg.effort, "effort", "medium", "reasoning effort for both clients")
-	fs.DurationVar(&cfg.timeout, "timeout", 5*time.Minute, "timeout per agent session")
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
-	if !cfg.live {
-		return config{}, errors.New("memory-e2e: --live is required; authenticated agent runs may consume quota")
-	}
-	if cfg.runs < 1 {
-		return config{}, errors.New("memory-e2e: --runs must be at least 1")
-	}
-	if cfg.timeout < time.Second {
-		return config{}, errors.New("memory-e2e: --timeout must be at least 1s")
-	}
-	if _, err := selectedClients(cfg.clients); err != nil {
+	if err := cfg.check("memory-e2e"); err != nil {
 		return config{}, err
 	}
 	if cfg.outputDir == "" {
@@ -173,6 +150,33 @@ func parseConfig(args []string) (config, error) {
 		cfg.outputDir = filepath.Join(repo, cfg.outputDir)
 	}
 	return cfg, nil
+}
+
+// bindFlags registers the flags the gate and compare share.
+func bindFlags(fs *flag.FlagSet, cfg *config) {
+	fs.BoolVar(&cfg.live, "live", false,
+		"acknowledge that this runs authenticated Claude Code and Codex sessions")
+	fs.StringVar(&cfg.clients, "client", "all", "client to run: claude, codex, or all")
+	fs.IntVar(&cfg.runs, "runs", 3, "runs per case or question")
+	fs.StringVar(&cfg.outputDir, "output", "", "artifact directory")
+	fs.StringVar(&cfg.claudeModel, "claude-model", "claude-sonnet-5", "Claude Code model")
+	fs.StringVar(&cfg.codexModel, "codex-model", "gpt-5.6-luna", "Codex model")
+	fs.StringVar(&cfg.effort, "effort", "medium", "reasoning effort for both clients")
+	fs.DurationVar(&cfg.timeout, "timeout", 5*time.Minute, "timeout per agent session")
+}
+
+// check validates the shared flags.
+func (cfg config) check(name string) error {
+	switch {
+	case !cfg.live:
+		return fmt.Errorf("%s: --live is required; authenticated agent runs may consume quota", name)
+	case cfg.runs < 1:
+		return fmt.Errorf("%s: --runs must be at least 1", name)
+	case cfg.timeout < time.Second:
+		return fmt.Errorf("%s: --timeout must be at least 1s", name)
+	}
+	_, err := selectedClients(cfg.clients)
+	return err
 }
 
 // repositoryRoot walks up from the working directory to the directory
@@ -768,7 +772,7 @@ func parseClaudeEvent(event map[string]any, out *parsedTrace, seen map[string]bo
 			item, _ := raw.(map[string]any)
 			if itemType, _ := item["type"].(string); itemType == "tool_use" {
 				name, _ := item["name"].(string)
-				out.Calls = append(out.Calls, toolCall{Name: name, Input: item["input"]})
+				out.Calls++
 				appendMemoryTool(out, seen, normalizeMemoryTool(name, ""))
 			}
 		}
@@ -817,12 +821,10 @@ func parseCodexEvent(event map[string]any, out *parsedTrace, seen map[string]boo
 			if tool == "" {
 				tool, _ = item["name"].(string)
 			}
-			out.Calls = append(out.Calls, toolCall{Name: tool, Input: item["arguments"]})
+			out.Calls++
 			appendMemoryTool(out, seen, normalizeMemoryTool(tool, server))
-		case "command_execution":
-			out.Calls = append(out.Calls, toolCall{Name: itemType, Input: item["command"]})
-		case "file_change", "web_search":
-			out.Calls = append(out.Calls, toolCall{Name: itemType})
+		case "command_execution", "file_change", "web_search":
+			out.Calls++
 		case "agent_message":
 			out.FinalAnswer, _ = item["text"].(string)
 		}

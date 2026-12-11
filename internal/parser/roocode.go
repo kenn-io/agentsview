@@ -61,6 +61,10 @@ type rooCodeMessage struct {
 	Reasoning string   `json:"reasoning,omitempty"`
 }
 
+// rooCodeMessagesFile holds a RooCode task's transcript, beside its
+// history_item.json.
+const rooCodeMessagesFile = "ui_messages.json"
+
 // parseRooCodeSession parses a single RooCode task directory and returns the
 // parsed session with messages. The task directory must contain
 // history_item.json and may contain ui_messages.json.
@@ -71,7 +75,7 @@ func parseRooCodeSession(
 	machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	historyPath := filepath.Join(taskDir, "history_item.json")
-	messagesPath := filepath.Join(taskDir, "ui_messages.json")
+	messagesPath := filepath.Join(taskDir, rooCodeMessagesFile)
 
 	// Read history_item.json for session metadata.
 	historyData, err := os.ReadFile(historyPath)

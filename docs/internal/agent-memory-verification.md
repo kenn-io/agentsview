@@ -62,40 +62,57 @@ each build's right answers, runs with no direct reads, failed runs, median tool
 calls, and tokens:
 
 ```bash
-go run ./scripts/memory-e2e compare --live --build ./main-agentsview --build ./agentsview
-make memory-e2e-compare MEMORY_E2E_COMPARE_ARGS='--client codex --runs 10 --set tune'
+make memory-e2e-compare MEMORY_E2E_COMPARE_ARGS='--build ./main-agentsview --build ./emptied-agentsview --runs 3 --set tune'
 ```
 
-With no `--build`, it builds the checkout. Each build indexes the archive into
-its own scratch data directory, serves it, and installs its own skills into a
-scratch project. Agents get the full MCP profile plus their file and shell
-tools, and the build's `agentsview` comes first on `PATH`. Claude Code runs
-without the `Agent` tool so every call shows in its stream. Codex runs with
-`--ignore-user-config`, but the caller's own Codex instructions still apply to
-both builds. Builds alternate which runs first on each attempt.
+Use 3 runs on `tune` while editing tool descriptions or skills, and 10 runs on
+`all` for a final comparison. The `heldout` questions rest on sessions no `tune`
+question touches. With no `--build`, it builds the checkout.
 
-The prompt names the archive and asks for a final line `ANSWER: value | value`.
-A run is right when that line holds exactly the expected values, in order,
-ignoring case and punctuation.
+Each build indexes the archive into its own scratch data directory, serves it,
+and installs its own skills into a scratch project. Agents get the full MCP
+profile plus their file and shell tools, and the build's `agentsview` comes
+first on `PATH`. The prompt says the sessions are searchable in AgentsView and
+names the archive's transcript directory. Codex runs with
+`--ignore-user-config`, but the caller's own Codex and Claude Code instructions
+still apply to every run. Builds alternate which runs first on each attempt.
 
-A run has a direct read when any traced process other than `agentsview` read
-bytes of an archive transcript or the build's `sessions.db`, whether through
-`cat`, `grep`, `python3`, `sqlite3`, or the client's own file tools. Listing a
-directory is no read. The harness traces each agent's process tree with
-`strace`, so `compare` needs Linux, `strace` on `PATH`, and a
-`kernel.yama.ptrace_scope` that lets you trace your own children. It checks this
-before any model runs. Reads by processes outside the traced tree are not seen.
-A crashed, timed-out, answerless, or untraced run counts as failed and is listed
-after the table.
+The prompt asks for a final line `ANSWER: value | value`. A run is right when
+that line holds exactly the expected values, in order, ignoring case and
+surrounding quotes, backticks, `#`, and trailing punctuation. Punctuation inside
+a value counts: `idx_x` and `idx-x` differ.
 
-`--archive` takes a home-shaped directory whose transcripts sit in each agent's
-default location, such as `.claude/projects`, `.codex/sessions`, and
-`.codex/archived_sessions`. Every such directory is indexed and protected.
-`--questions` takes a file shaped like the checked-in one. For real history,
-point `--archive` at a copy laid out as a home: an archive that contains a
-client's own config directory is rejected. Artifacts, including
-`compare-result.json`, go to a new `memory-e2e-*` temp directory unless
-`--output` names one.
+A run has a direct read when any traced process other than the build's own
+`agentsview` took bytes from a transcript file or session database: a `cat`, a
+`grep -c`, a script that prints only a number, `sqlite3`, or the client's own
+file tools. Listing a directory or piping `agentsview` output is no read. The
+harness traces each agent's process tree with `strace`, so `compare` needs
+Linux, `strace` on `PATH`, and a `kernel.yama.ptrace_scope` that lets you trace
+your own children; macOS and Windows users need a Linux host. It checks this
+before any model runs. A read mapping counts as a read, so the count can run
+high. A run whose reads the trace can't show is unobserved and counts as failed,
+never as read-free: a missing or empty log, a line for a protected file that
+doesn't parse, or a process that submits io_uring entries and then reads no file
+with ordinary read calls. A crashed, timed-out, answerless, or unobserved run is
+listed after the table.
+
+`--archive` takes a home-shaped copy whose transcripts sit in each agent's
+default location, such as `.claude/projects`, `.codex/sessions`,
+`.hermes/profiles`, and `.t3/userdata/providers/antigravity`. A read counts only
+when it takes bytes from a file or database the build indexed from it, or from a
+transcript file its provider reads beside one, such as Roo Code's
+`ui_messages.json`, Antigravity's trajectory and brain files, or a Claude
+subagent file. A read of any other file in the archive does not count, and
+neither does a source file the indexer found but skipped as empty or
+unparseable. You make the copy and decide what it holds; the only check is that
+it doesn't contain your own Claude Code or Codex config directory. `--questions`
+takes a file shaped like the checked-in one. Artifacts, including
+`compare-result.json`, go to a new `memory-e2e-*` temp directory, or to
+`--output`, which must not exist yet.
+
+To build the emptied-descriptions control, check out the build to compare in a
+throwaway worktree, set every MCP tool's `Description` in `internal/mcp` to
+`""`, build it, and pass that binary as the second `--build`.
 
 See the
 [2026-09-21 verification record](2026-09-21-agent-memory-verification.md) for

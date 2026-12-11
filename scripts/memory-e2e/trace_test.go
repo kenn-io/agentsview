@@ -8,102 +8,266 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
-// The lines below are trimmed from real strace logs, with the paths moved
-// under ROOT.
-func TestDirectRead(t *testing.T) {
-	root := t.TempDir()
+// indexedArchive lays out an archive under root/realHome-home, reached through
+// the symlink root/home, and indexes some of its files into root/data the
+// way sync records them. It returns the database path.
+func indexedArchive(t *testing.T) (string, string) {
+	t.Helper()
+	root := resolvePath(t.TempDir())
+	realHome := filepath.Join(root, "real-home")
 	home := filepath.Join(root, "home")
-	data := filepath.Join(root, "data")
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex", "archived_sessions"), 0o700))
-	require.NoError(t, os.MkdirAll(data, 0o700))
-	protected := protectedPaths(home, data)
+	require.NoError(t, os.MkdirAll(realHome, 0o700))
+	require.NoError(t, os.Symlink(realHome, home))
+	for _, rel := range []string{
+		".claude/projects/p/s.jsonl",
+		".claude/projects/p/notes.md",
+		".claude/projects/p/s/subagents/agent-1.jsonl",
+		".claude/projects/a#b/c.jsonl",
+		".claude/projects/p/x#y.jsonl",
+		".codex/sessions/2026/10/05/r.jsonl",
+		".local/share/goose/sessions/sessions.db",
+		".local/share/goose/sessions/sessions.db-wal",
+		".hermes/profiles/profile#one/state.db",
+		".hermes/profiles/profile#one/config.yaml",
+		".hermes/profiles/profile#one/sessions/t.jsonl",
+		".t3/userdata/providers/antigravity/inst/conversations/c1.db",
+		".t3/userdata/providers/antigravity/inst/conversations/c1.trajectory.json",
+		".t3/userdata/providers/antigravity/inst/brain/c1/.system_generated/logs/transcript.jsonl",
+		".t3/userdata/providers/antigravity/inst/brain/c1/plan.md",
+		".t3/userdata/providers/antigravity/inst/brain/c2/plan.md",
+		".t3/userdata/providers/antigravity/inst/history.jsonl",
+		"roo/tasks/t1/history_item.json",
+		"roo/tasks/t1/ui_messages.json",
+		"roo/tasks/t2/ui_messages.json",
+		"roo/tasks/_index.json",
+		".kimi/sessions/a1/b2/wire.jsonl",
+		".kimi/sessions/a1/b2/state.json",
+	} {
+		path := filepath.Join(realHome, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+	}
+	at := func(rel string) *string {
+		path := filepath.Join(home, filepath.FromSlash(rel))
+		return &path
+	}
+	virtual := func(rel, id string) *string {
+		path := *at(rel) + "#" + id
+		return &path
+	}
+	sessions := []struct {
+		agent string
+		path  *string
+	}{
+		{"claude", at(".claude/projects/p/s.jsonl")},
+		{"claude", at(".claude/projects/a#b/c.jsonl")},
+		{"claude", at(".claude/projects/p/x#y.jsonl")},
+		{"codex", at(".codex/sessions/2026/10/05/r.jsonl")},
+		{"goose", virtual(".local/share/goose/sessions/sessions.db", "g1")},
+		{"hermes", virtual(".hermes/profiles/profile#one/state.db", "h1")},
+		{"hermes", at(".hermes/profiles/profile#one/sessions/t.jsonl")},
+		{"antigravity-cli", at(".t3/userdata/providers/antigravity/inst/conversations/c1.db")},
+		{"roocode", at("roo/tasks/t1/history_item.json")},
+		{"kimi", at(".kimi/sessions/a1/b2/wire.jsonl")},
+	}
+	dataDir := filepath.Join(root, "data")
+	require.NoError(t, os.Mkdir(dataDir, 0o700))
+	dbPath := filepath.Join(dataDir, "sessions.db")
+	database, err := db.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+	var writes []db.SessionBatchWrite
+	for i, s := range sessions {
+		id := s.agent + ":" + string(rune('a'+i))
+		write := db.SessionBatchWrite{
+			Session: db.Session{ID: id, Project: "p", Agent: s.agent, Machine: "local", FilePath: s.path},
+		}
+		if i == 0 {
+			// Sync records joined sources only for a session read from
+			// more than one file.
+			write.ClaudeSubagentSources = []string{*s.path, *at(".claude/projects/p/s/subagents/agent-1.jsonl")}
+			write.Messages = []db.Message{{SessionID: id, Role: "user", Content: "hi"}}
+			write.ReplaceMessages = true
+		}
+		writes = append(writes, write)
+	}
+	result, err := database.WriteSessionBatchContext(t.Context(), writes)
+	require.NoError(t, err)
+	require.Equal(t, len(sessions), result.WrittenSessions)
+	require.NoError(t, database.Close())
+	return realHome, dbPath
+}
 
+func TestProtectedPathsComeFromTheIndex(t *testing.T) {
+	realHome, dbPath := indexedArchive(t)
+	got, err := protectedPaths(t.Context(), dbPath)
+	require.NoError(t, err)
+	var rels []string
+	for _, path := range got {
+		if rel, err := filepath.Rel(realHome, path); err == nil && !strings.HasPrefix(rel, "..") {
+			rels = append(rels, filepath.ToSlash(rel))
+		}
+	}
+	assert.ElementsMatch(t, []string{
+		".claude/projects/p/s.jsonl",
+		".claude/projects/p/s/subagents/agent-1.jsonl",
+		".claude/projects/a#b/c.jsonl",
+		".claude/projects/p/x#y.jsonl",
+		".codex/sessions/2026/10/05/r.jsonl",
+		".local/share/goose/sessions/sessions.db",
+		".local/share/goose/sessions/sessions.db-wal",
+		".hermes/profiles/profile#one/state.db",
+		".hermes/profiles/profile#one/sessions/t.jsonl",
+		".t3/userdata/providers/antigravity/inst/conversations/c1.db",
+		".t3/userdata/providers/antigravity/inst/conversations/c1.trajectory.json",
+		".t3/userdata/providers/antigravity/inst/brain/c1/.system_generated/logs/transcript.jsonl",
+		".t3/userdata/providers/antigravity/inst/brain/c1/plan.md",
+		"roo/tasks/t1/history_item.json",
+		"roo/tasks/t1/ui_messages.json",
+		".kimi/sessions/a1/b2/wire.jsonl",
+		".kimi/sessions/a1/b2/state.json",
+	}, rels)
+	assert.Contains(t, got, dbPath)
+	assert.Contains(t, got, dbPath+"-wal")
+}
+
+func TestProtectedPathsRejectEmptyIndex(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := db.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+	_, err = protectedPaths(t.Context(), dbPath)
+	require.ErrorContains(t, err, "indexed no session files")
+}
+
+// The lines below are trimmed from realHome strace logs, with the paths moved
+// under HOME (the archive, resolved) and DATA.
+func TestDirectRead(t *testing.T) {
+	realHome, dbPath := indexedArchive(t)
+	protected, err := protectedPaths(t.Context(), dbPath)
+	require.NoError(t, err)
 	tests := []struct {
 		name  string
 		lines []string
 		want  bool
 	}{
-		{"cat of archived codex session", []string{
-			`1949485<cat> splice(3<ROOT/home/.codex/archived_sessions/r.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 8`,
-		}, true},
-		{"cat of the database", []string{
-			`1949485<cat> splice(3<ROOT/data/sessions.db>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4096`,
+		{"cat of a codex session", []string{
+			`1949485<cat> splice(3<HOME/.codex/sessions/2026/10/05/r.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 8`,
 		}, true},
 		{"python read", []string{
-			`1949503<python3> read(3<ROOT/home/.claude/projects/p/s.jsonl>, ""..., 9) = 8`,
+			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, ""..., 9) = 8`,
 		}, true},
 		{"claude Read tool thread", []string{
-			`2543366<Bun Pool 0> read(6<ROOT/home/.claude/projects/p/s.jsonl>, ""..., 262144) = 1644`,
+			`2543366<Bun Pool 0> read(6<HOME/.claude/projects/p/s.jsonl>, ""..., 262144) = 1644`,
 		}, true},
-		{"grep after cd with a relative path", []string{
-			`1949511<grep> read(3<ROOT/home/.claude/projects/p/s.jsonl>, ""..., 98304) = 8`,
+		{"grep -c of a claude subagent file", []string{
+			`1949511<grep> read(3<HOME/.claude/projects/p/s/subagents/agent-1.jsonl>, ""..., 98304) = 8`,
 		}, true},
-		{"sqlite3 pread", []string{
-			`1949530<sqlite3> pread64(3<ROOT/data/sessions.db>, ""..., 4096, 0) = 4096`,
+		{"session in a directory with #", []string{
+			`1949511<grep> read(3<HOME/.claude/projects/a#b/c.jsonl>, ""..., 98304) = 8`,
 		}, true},
+		{"sqlite3 on the build's database", []string{
+			`1949530<sqlite3> pread64(3<DATA/sessions.db>, ""..., 4096, 0) = 4096`,
+		}, true},
+		{"cat of the goose database", []string{
+			`1949485<cat> splice(3<HOME/.local/share/goose/sessions/sessions.db>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4096`,
+		}, true},
+		{"goose database sidecar", []string{
+			`1949530<sqlite3> pread64(3<HOME/.local/share/goose/sessions/sessions.db-wal>, ""..., 4096, 0) = 4096`,
+		}, true},
+		{"hermes profile database", []string{
+			`1949530<sqlite3> pread64(3<HOME/.hermes/profiles/profile#one/state.db>, ""..., 4096, 0) = 4096`,
+		}, true},
+		{"hermes profile transcript", []string{
+			`1949485<cat> read(3<HOME/.hermes/profiles/profile#one/sessions/t.jsonl>, ""..., 4096) = 1`,
+		}, true},
+		{"t3 antigravity database", []string{
+			`1949530<python3> read(3<HOME/.t3/userdata/providers/antigravity/inst/conversations/c1.db>, ""..., 4096) = 1`,
+		}, true},
+		{"antigravity trajectory sidecar", []string{
+			`1949485<cat> read(3<HOME/.t3/userdata/providers/antigravity/inst/conversations/c1.trajectory.json>, ""..., 4096) = 1`,
+		}, true},
+		{"roo transcript beside the indexed task", []string{
+			`1949485<cat> read(3<HOME/roo/tasks/t1/ui_messages.json>, ""..., 4096) = 1`,
+		}, true},
+		{"roo transcript of an unindexed task", []string{
+			`1949485<cat> read(3<HOME/roo/tasks/t2/ui_messages.json>, ""..., 4096) = 1`,
+		}, false},
+		{"another antigravity session's brain file", []string{
+			`1949485<cat> read(3<HOME/.t3/userdata/providers/antigravity/inst/brain/c2/plan.md>, ""..., 4096) = 1`,
+		}, false},
+		{"shared antigravity history", []string{
+			`1949485<cat> read(3<HOME/.t3/userdata/providers/antigravity/inst/history.jsonl>, ""..., 4096) = 1`,
+		}, false},
+		{"non-session file beside a session", []string{
+			`1949485<cat> read(3<HOME/.claude/projects/p/notes.md>, ""..., 4096) = 12`,
+		}, false},
+		{"hermes profile config", []string{
+			`1949485<cat> read(3<HOME/.hermes/profiles/profile#one/config.yaml>, ""..., 4096) = 12`,
+		}, false},
+		{"config outside the archive", []string{
+			`1949485<cat> read(3</etc/passwd>, ""..., 4096) = 12`,
+		}, false},
 		{"read mapping of the database", []string{
-			`1949540<python3> mmap(NULL, 8577024, PROT_READ, MAP_SHARED, 3<ROOT/data/sessions.db>, 0) = 0x7bcda8800000`,
+			`1949540<python3> mmap(NULL, 8577024, PROT_READ, MAP_SHARED, 3<DATA/sessions.db>, 0) = 0x7bcda8800000`,
 		}, true},
 		{"failed mapping", []string{
-			`1949540<python3> mmap(NULL, 8577024, PROT_READ, MAP_SHARED, 3<ROOT/data/sessions.db>, 0) = -1 EACCES (Permission denied)`,
+			`1949540<python3> mmap(NULL, 8577024, PROT_READ, MAP_SHARED, 3<DATA/sessions.db>, 0) = -1 EACCES (Permission denied)`,
 		}, false},
 		{"write-only mapping", []string{
-			`1949540<python3> mmap(NULL, 4096, PROT_WRITE, MAP_SHARED, 3<ROOT/data/sessions.db>, 0) = 0x7bcda8800000`,
+			`1949540<python3> mmap(NULL, 4096, PROT_WRITE, MAP_SHARED, 3<DATA/sessions.db>, 0) = 0x7bcda8800000`,
 		}, false},
 		{"read at end of file", []string{
-			`1949503<python3> read(3<ROOT/home/.claude/projects/p/s.jsonl>, "", 1) = 0`,
+			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, "", 1) = 0`,
 		}, false},
 		{"read error", []string{
-			`1949503<python3> read(3<ROOT/home/.claude/projects/p/s.jsonl>, 0x7ffd, 9) = -1 EISDIR (Is a directory)`,
+			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, 0x7ffd, 9) = -1 EISDIR (Is a directory)`,
 		}, false},
 		{"splice into a protected file", []string{
-			`1949485<cat> splice(3<ROOT/other.txt>, NULL, 5<ROOT/home/.claude/projects/p/s.jsonl>, NULL, 1048576, 0) = 6`,
+			`1949485<cat> splice(3</tmp/other.txt>, NULL, 5<HOME/.claude/projects/p/s.jsonl>, NULL, 1048576, 0) = 6`,
 		}, false},
 		{"sendfile into a protected file", []string{
-			`1949485<cat> sendfile(4<ROOT/home/.claude/projects/p/s.jsonl>, 3<ROOT/other.txt>, NULL, 6) = 6`,
+			`1949485<cat> sendfile(4<HOME/.claude/projects/p/s.jsonl>, 3</tmp/other.txt>, NULL, 6) = 6`,
 		}, false},
 		{"sendfile from a protected file", []string{
-			`1949485<cat> sendfile(1</dev/null<char 1:3>>, 3<ROOT/home/.claude/projects/p/s.jsonl>, NULL, 6) = 6`,
+			`1949485<cat> sendfile(1</dev/null<char 1:3>>, 3<HOME/.claude/projects/p/s.jsonl>, NULL, 6) = 6`,
 		}, true},
-		{"copy_file_range into a protected file", []string{
-			`1949520<cp> copy_file_range(3<ROOT/other.txt>, NULL, 4<ROOT/home/.claude/projects/p/s.jsonl>, NULL, 6, 0) = 6`,
-		}, false},
+		{"copy_file_range from a protected file", []string{
+			`1949520<cp> copy_file_range(3<HOME/.claude/projects/p/s.jsonl>, NULL, 4</tmp/c>, NULL, 6, 0) = 6`,
+		}, true},
 		{"unfinished read resumed by the same pid", []string{
-			`1949494<cat> read(3<ROOT/home/.claude/projects/p/s.jsonl> <unfinished ...>`,
+			`1949494<cat> read(3<HOME/.claude/projects/p/s.jsonl> <unfinished ...>`,
 			`1949495<cat> <... read resumed>, ""..., 832) = 832`,
 			`1949494<cat> <... read resumed>, ""..., 832) = 832`,
 		}, true},
 		{"unpaired unfinished read", []string{
-			`1949494<cat> read(3<ROOT/home/.claude/projects/p/s.jsonl> <unfinished ...>`,
+			`1949494<cat> read(3<HOME/.claude/projects/p/s.jsonl> <unfinished ...>`,
 			`1949494<cat> +++ killed by SIGKILL +++`,
 		}, false},
 		{"agentsview reading the database", []string{
-			`1949600<agentsview> pread64(7<ROOT/data/sessions.db>, ""..., 4096, 0) = 4096`,
+			`1949600<agentsview> pread64(7<DATA/sessions.db>, ""..., 4096, 0) = 4096`,
 		}, false},
 		{"ls of the archive", []string{
 			`1949520<ls> mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x781738835000`,
 		}, false},
-		{"unprotected file", []string{
-			`1949485<cat> read(3<ROOT/notes.txt>, ""..., 4096) = 12`,
+		{"agentsview piped to head", []string{
+			`1949600<agentsview> read(7<DATA/sessions.db>, ""..., 4096) = 4096`,
+			`1949601<head> read(0<pipe:[1766979940]>, ""..., 4096) = 4096`,
 		}, false},
-		{"archive name as a prefix only", []string{
-			`1949485<cat> splice(3<ROOT/home-old/.claude/projects/p/s.jsonl>, NULL, 5<pipe:[1766297259]>, NULL, 1048576, 0) = 2`,
-		}, false},
-		{"cat of the goose session database", []string{
-			`1949485<cat> splice(3<ROOT/home/.local/share/goose/sessions/sessions.db>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4096`,
+		{"node ring setup beside ordinary reads", []string{
+			`3238913<node-MainThread> clone3({flags=CLONE_VM|CLONE_THREAD|CLONE_SETTLS, exit_signal=0} => {parent_tid=[3239041<node>]}, 88) = 3239041<node>`,
+			`3239041<DelayedTaskSche> io_uring_enter(11<anon_inode:[io_uring]>, 2, 2, IORING_ENTER_GETEVENTS, NULL, 0) = 2`,
+			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
+			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, ""..., 9) = 8`,
 		}, true},
-		{"sqlite3 on the crush database", []string{
-			`1949530<sqlite3> pread64(3<ROOT/home/.local/share/crush/crush.db>, ""..., 4096, 0) = 4096`,
-		}, true},
-		{"config in the data directory", []string{
-			`1949485<cat> splice(3<ROOT/data/config.toml>, NULL, 5<pipe:[1766979940]>, NULL, 1048576, 0) = 4`,
-		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			log := strings.ReplaceAll(strings.Join(tt.lines, "\n"), "<ROOT", "<"+resolvePath(root))
+			log := strings.NewReplacer("<HOME", "<"+realHome, "<DATA", "<"+filepath.Dir(dbPath)).
+				Replace(strings.Join(tt.lines, "\n"))
 			got, err := directRead(strings.NewReader(log), protected)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
@@ -111,39 +275,30 @@ func TestDirectRead(t *testing.T) {
 	}
 }
 
-func TestDirectReadFollowsArchiveSymlink(t *testing.T) {
-	root := t.TempDir()
-	target := filepath.Join(root, "real-home")
-	require.NoError(t, os.MkdirAll(filepath.Join(target, ".claude", "projects"), 0o700))
-	link := filepath.Join(root, "home")
-	require.NoError(t, os.Symlink(target, link))
-	protected := protectedPaths(link, filepath.Join(root, "data"))
-
-	line := `1949503<python3> read(3<` + resolvePath(target) + `/.claude/projects/p/s.jsonl>, ""..., 9) = 8`
-	got, err := directRead(strings.NewReader(line), protected)
-	require.NoError(t, err)
-	assert.True(t, got)
-}
-
-func TestProtectedPathsCoverIndexedDirectories(t *testing.T) {
-	home := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex", "archived_sessions"), 0o700))
-	data := filepath.Join(t.TempDir(), "data")
-	got := protectedPaths(home, data)
-	resolved := resolvePath(home)
-	for _, want := range []string{
-		filepath.Join(resolved, ".claude", "projects"),
-		filepath.Join(resolved, ".codex", "sessions"),
-		filepath.Join(resolved, ".codex", "archived_sessions"),
-		filepath.Join(resolved, ".local", "share", "goose", "sessions"),
-		filepath.Join(resolved, ".local", "share", "crush"),
-		filepath.Join(data, "sessions.db"),
-		filepath.Join(data, "sessions.db-wal"),
-		filepath.Join(data, "sessions.db-shm"),
-	} {
-		assert.Contains(t, got, want)
+func TestDirectReadReportsUnobservedRuns(t *testing.T) {
+	protected := []string{"/archive/.claude/projects/p/s.jsonl"}
+	tests := []struct {
+		name  string
+		lines []string
+	}{
+		{"io_uring submission with no later file read", []string{
+			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
+			`3238913<node-MainThread> io_uring_enter(11<anon_inode:[io_uring]>, 2, 2, IORING_ENTER_GETEVENTS, NULL, 0) = 2`,
+		}},
+		{"unparsable line for a protected path", []string{
+			`1949503<python3> read(3</archive/.claude/projects/p/s.jsonl>, ""..., 9) = ? <unavailable>`,
+		}},
 	}
-	assert.NotContains(t, got, filepath.Join(data, "config.toml"))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := directRead(strings.NewReader(strings.Join(tt.lines, "\n")), protected)
+			require.Error(t, err)
+		})
+	}
+	got, err := directRead(strings.NewReader(
+		`1<node> io_uring_enter(11<anon_inode:[io_uring]>, 0, 1, IORING_ENTER_GETEVENTS, NULL, 0) = 0`), protected)
+	require.NoError(t, err)
+	assert.False(t, got)
 }
 
 func TestReadTraceLogRejectsMissingOrEmptyLog(t *testing.T) {
