@@ -16,14 +16,17 @@ fn chrome_host_execs_sibling_with_non_utf8_socket() {
     let socket = OsString::from_vec(b"/run/user/caf\xe9/agentsview.sock".to_vec());
 
     let status = Command::new(&exe)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
         .args(["chrome-host", "--socket"])
         .arg(&socket)
         .status()
         .unwrap();
 
+    let actual = std::fs::read(stub.with_extension("args")).expect("chrome host did not reach sibling");
     assert!(status.success());
     let mut want = b"chrome-host\n--socket\n".to_vec();
     want.extend(socket.into_vec());
     want.push(b'\n');
-    assert_eq!(std::fs::read(stub.with_extension("args")).unwrap(), want);
+    assert_eq!(actual, want);
 }
