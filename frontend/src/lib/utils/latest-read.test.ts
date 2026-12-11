@@ -32,4 +32,18 @@ describe("LatestRead", () => {
     expect(slot.finish(second)).toBe(true);
     expect(slot.isCurrent(second)).toBe(false);
   });
+
+  it("reports a read as pending until it finishes or is cancelled", () => {
+    const slot = new LatestRead();
+    expect(slot.pending).toBe(false);
+
+    const signal = slot.begin();
+    expect(slot.pending).toBe(true);
+    slot.finish(signal);
+    expect(slot.pending).toBe(false);
+
+    slot.begin();
+    slot.cancel();
+    expect(slot.pending).toBe(false);
+  });
 });
