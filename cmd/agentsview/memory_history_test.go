@@ -2,20 +2,27 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	mcpserver "go.kenn.io/agentsview/internal/mcp"
+	"go.kenn.io/agentsview/internal/mcpdiscovery"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -64,8 +71,8 @@ func followHint(t *testing.T, agent parser.AgentType, root, sessionID, transcrip
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 	var hint bytes.Buffer
 	require.NoError(t, printCompactionHistoryHint(&hint, &agenthook.SessionStartInput{
-		CommonInput: agenthook.CommonInput{SessionID: sessionID, TranscriptPath: transcript},
-		Source:      agenthook.SessionSourceCompact,
+		SessionID: sessionID, TranscriptPath: transcript,
+		Source: agenthook.SessionSourceCompact,
 	}))
 	var follow []string
 	if m := hintRelationRe.FindStringSubmatch(hint.String()); m != nil {
@@ -130,4 +137,101 @@ func TestCompactionHintReachesEarlierHistory(t *testing.T) {
 		assert.Contains(t, own+ancestors, "retry limit is five", "turn from the first revert page")
 		assert.Contains(t, own+ancestors, "alpha")
 	})
+}
+
+// A fork that compacted before exchanging any message stores only the system
+// compaction marker, so the hint's parent lookup has to ask for system rows.
+func TestCompactionHintFindsParentOfMarkerOnlyFork(t *testing.T) {
+	root := t.TempDir()
+	decide := historyTurn("t1", "retry limit is five", "2026-09-01T10:00:01Z")
+	writeHistoryRollout(t, root, "10-00-00", histA,
+		append([]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)}, decide...)...)
+	meta := historyMeta(histB, "2026-09-01T10:10:00Z", map[string]any{"forked_from_id": histA})
+	// Compacting is a turn of the fork's own, with no messages besides the marker.
+	compact := []string{
+		testjsonl.CodexTurnContextWithIDJSON("m", "t2", "2026-09-01T10:10:01Z"),
+		`{"type":"compacted","timestamp":"2026-09-01T10:10:01Z","payload":{"message":"summary"}}`,
+	}
+	path := writeHistoryRollout(t, root, "10-10-00", histB,
+		slices.Concat([]string{meta}, decide, compact)...)
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	stored, err := database.GetAllMessages(t.Context(), "codex:"+histB)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.True(t, stored[0].IsSystem)
+
+	var out bytes.Buffer
+	require.NoError(t, printCompactionHistoryHint(&out, &agenthook.SessionStartInput{
+		SessionID: histB, TranscriptPath: path,
+		Source: agenthook.SessionSourceCompact,
+	}))
+	hint := out.String()
+	lookup := regexp.MustCompile(`a call with only session_id(.*?) shows both`).FindStringSubmatch(hint)
+	require.NotNil(t, lookup, hint)
+	relations := hintRelationRe.FindStringSubmatch(hint)
+	require.NotNil(t, relations, hint)
+
+	search := searchContentTool(t, service.NewDirectBackend(database, engine))
+	args := map[string]any{"session_id": histB}
+	for _, arg := range regexp.MustCompile(`([a-z_]+): (true|false)`).FindAllStringSubmatch(lookup[1], -1) {
+		args[arg[1]] = arg[2] == "true"
+	}
+	own := search(args)
+	require.NotEmpty(t, own, "the hinted lookup shows no row to read the parent from")
+	assert.Equal(t, "codex:"+histA, own[0].ParentSessionID)
+	assert.Contains(t, strings.Split(relations[1], " or "), own[0].Relationship)
+
+	inherited := search(map[string]any{
+		"session_id": own[0].ParentSessionID, "pattern": "retry limit",
+		"include_active": true, "include_one_shot": true, "include_automated": true,
+	})
+	require.NotEmpty(t, inherited)
+	assert.Contains(t, inherited[0].Snippet, "retry limit is five")
+}
+
+type searchContentRow struct {
+	Snippet         string `json:"snippet"`
+	Relationship    string `json:"relationship"`
+	ParentSessionID string `json:"parent_session_id"`
+}
+
+// searchContentTool serves svc over MCP and returns a caller for its
+// search_content tool.
+func searchContentTool(t *testing.T, svc service.SessionService) func(map[string]any) []searchContentRow {
+	t.Helper()
+	discovery := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- mcpserver.ServeHTTP(ctx, mcpserver.ServeOptions{Service: svc, DiscoveryDirectory: discovery}, "127.0.0.1:0")
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	var endpoints []mcpdiscovery.Endpoint
+	require.Eventually(t, func() bool {
+		var err error
+		endpoints, err = mcpdiscovery.List(discovery)
+		return err == nil && len(endpoints) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoints[0].URL}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return func(args map[string]any) []searchContentRow {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: mcpserver.ToolSearchContent, Arguments: args})
+		require.NoError(t, err)
+		require.False(t, res.IsError, "search_content: %v", res.Content)
+		raw, err := json.Marshal(res.StructuredContent)
+		require.NoError(t, err)
+		var body struct {
+			Matches []searchContentRow `json:"matches"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &body))
+		return body.Matches
+	}
 }
