@@ -1192,6 +1192,7 @@
   "data_reclassify_session_preview_next": "下一个会话",
   "data_reclassify_session_preview_loading": "正在加载会话预览…",
   "data_reclassify_session_preview_failed": "无法加载会话预览",
+  "data_reclassify_session_preview_more_failed": "无法加载更多会话",
   "data_reclassify_session_preview_no_message": "没有可用的会话消息",
   "data_reclassify_session_preview_current_project": "当前项目",
   "data_reclassify_session_preview_next_project": "更正后",

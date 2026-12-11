@@ -1271,6 +1271,7 @@
   "data_reclassify_session_preview_next": "Session suivante",
   "data_reclassify_session_preview_loading": "Chargement de l'aperçu de la session…",
   "data_reclassify_session_preview_failed": "Impossible de charger l'aperçu de la session",
+  "data_reclassify_session_preview_more_failed": "Impossible de charger plus de sessions",
   "data_reclassify_session_preview_no_message": "Aucun message de session disponible",
   "data_reclassify_session_preview_current_project": "Projet actuel",
   "data_reclassify_session_preview_next_project": "Après correction",

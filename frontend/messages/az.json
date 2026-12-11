@@ -1272,6 +1272,7 @@
   "data_reclassify_session_preview_next": "Növbəti sessiya",
   "data_reclassify_session_preview_loading": "Sessiya önbaxışı yüklənir…",
   "data_reclassify_session_preview_failed": "Sessiya önbaxışını yükləmək mümkün olmadı",
+  "data_reclassify_session_preview_more_failed": "Daha çox sessiya yükləmək mümkün olmadı",
   "data_reclassify_session_preview_no_message": "Sessiya mesajı əlçatan deyil",
   "data_reclassify_session_preview_current_project": "Cari layihə",
   "data_reclassify_session_preview_next_project": "Düzəlişdən sonra",
