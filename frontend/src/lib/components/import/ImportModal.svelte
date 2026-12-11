@@ -266,8 +266,9 @@
     chromeRefused = false;
     signInError = null;
     // Closing hides a running Sync; its outcome waits for the next open.
+    // Status can't detect an outdated extension, so its flag survives close.
     untrack(() => {
-      if (!browserSync.running) browserSync.dismiss();
+      if (!browserSync.running && browserSync.flag !== "chrome_host_update_required") browserSync.dismiss();
     });
   });
 
