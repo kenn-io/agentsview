@@ -223,9 +223,9 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	}
 	if runner == nil {
 		if !supported {
-			return nil, errors.New("friction review is disabled; this archive doesn't support Friction Log")
+			return nil, errors.New("Friction Log is off; this archive doesn't support it")
 		}
-		return nil, errors.New("friction review is disabled; set [friction] enabled = true in config.toml")
+		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml")
 	}
 	if !req.DryRun {
 		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
@@ -330,8 +330,8 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 
 func frictionNotRestarted(reason string) error {
 	return fmt.Errorf(
-		"saved the Friction Log setting, but AgentsView did not restart: %s; "+
-			"restart AgentsView yourself to start using it", reason)
+		"turned on Friction Log, but AgentsView didn't restart (%s); "+
+			"restart AgentsView to start reviewing", reason)
 }
 
 func runFrictionReviewHTTP(

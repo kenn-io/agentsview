@@ -235,7 +235,7 @@ func TestFrictionRunExplainsRestartFailure(t *testing.T) {
 	_, err := runFrictionRun(t, "y\n", "--server", ts.URL)
 
 	require.ErrorContains(t, err, "port 8080 is unavailable")
-	require.ErrorContains(t, err, "restart AgentsView yourself")
+	require.ErrorContains(t, err, "restart AgentsView to start reviewing")
 	assert.True(t, savedFrictionEnabled(t, dataDir))
 }
 
@@ -269,7 +269,7 @@ func TestFrictionRunLeavesServerSettingAlone(t *testing.T) {
 
 			stdout, err := runFrictionRun(t, tc.input, args...)
 
-			require.ErrorContains(t, err, "friction review is not enabled")
+			require.ErrorContains(t, err, "Friction Log is off")
 			require.ErrorContains(t, err, tc.want)
 			assert.Equal(t, tc.asked, strings.Contains(stdout, frictionPrompt))
 			assert.Zero(t, restarts.Load())
@@ -342,7 +342,7 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 	}{
 		{name: "yes", input: "y\n", asked: true, enabled: true},
 		{name: "no", input: "n\n", asked: true, wantErr: "set [friction] enabled = true in config.toml"},
-		{name: "unsupported archive", config: "archive_content = \"usage\"\n", input: "y\n", wantErr: "this archive doesn't support Friction Log"},
+		{name: "unsupported archive", config: "archive_content = \"usage\"\n", input: "y\n", wantErr: "this archive doesn't support it"},
 		{name: "unresponsive server", unreachable: true, input: "y\n", wantErr: "opening database"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

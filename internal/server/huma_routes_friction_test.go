@@ -403,14 +403,14 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 	}{
 		{"page switch", config.ArchiveContentFull, []server.Option{restart}, "turn it on from the Friction Log page"},
 		{"no restart", config.ArchiveContentFull, nil, "set [friction] enabled = true in config.toml and restart AgentsView"},
-		{"unsupported archive", config.ArchiveContentUsage, []server.Option{restart}, "this archive doesn't support Friction Log"},
+		{"unsupported archive", config.ArchiveContentUsage, []server.Option{restart}, "this archive doesn't support it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			te := setupWithServerOpts(t, tc.opts, func(cfg *config.Config) { cfg.ArchiveContent = tc.content })
 			te.db.SetArchiveContent(tc.content)
 			w := te.post(t, "/api/v1/friction/run", `{}`)
 			assertStatus(t, w, http.StatusServiceUnavailable)
-			assertBodyContains(t, w, "friction review is not enabled; "+tc.want)
+			assertBodyContains(t, w, "Friction Log is off; "+tc.want)
 		})
 	}
 }

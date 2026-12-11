@@ -588,9 +588,9 @@ func (s *Server) humaRunFrictionReview(
 		case s.db != nil && review.Supported(s.db, s.db.ReadOnly()):
 			how = "set [friction] enabled = true in config.toml and restart AgentsView"
 		default:
-			how = "this archive doesn't support Friction Log"
+			how = "this archive doesn't support it"
 		}
-		return nil, apiError(http.StatusServiceUnavailable, "friction review is not enabled; "+how)
+		return nil, apiError(http.StatusServiceUnavailable, "Friction Log is off; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
 	if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() && !req.DryRun {

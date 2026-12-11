@@ -166,7 +166,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 		[]byte("[friction]\nenabled = false\n"), 0o600))
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-13")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "friction review is disabled")
+	assert.Contains(t, err.Error(), "Friction Log is off")
 	assert.Empty(t, stdout)
 }
 
