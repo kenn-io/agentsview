@@ -41,6 +41,28 @@ func TestMissingLauncherProgram(t *testing.T) {
 			})
 		}
 	}
+	t.Run("unreadable parent", func(t *testing.T) {
+		executable := programWithUnreadableParent(t)
+		launcher := BuildLauncher(executable, socket, "linux")
+		assert.Empty(t, missingLauncherProgram(launcher, "linux"))
+	})
+}
+
+func programWithUnreadableParent(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions require Unix semantics")
+	}
+	parent := filepath.Join(t.TempDir(), "restricted")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	executable := filepath.Join(parent, "agentsview")
+	require.NoError(t, os.WriteFile(executable, nil, 0o700))
+	require.NoError(t, os.Chmod(parent, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
+	if _, err := os.Stat(executable); !os.IsPermission(err) {
+		t.Skip("filesystem does not enforce directory permissions")
+	}
+	return executable
 }
 
 func TestCheckProgram(t *testing.T) {
@@ -49,23 +71,10 @@ func TestCheckProgram(t *testing.T) {
 		assert.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
 	})
 	t.Run("unreadable parent", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("directory permissions require Unix semantics")
-		}
-		parent := filepath.Join(t.TempDir(), "restricted")
-		require.NoError(t, os.Mkdir(parent, 0o700))
-		executable := filepath.Join(parent, "agentsview")
-		require.NoError(t, os.WriteFile(executable, nil, 0o700))
-		require.NoError(t, os.Chmod(parent, 0))
-		t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
-		if _, err := os.Stat(executable); !os.IsPermission(err) {
-			t.Skip("filesystem does not enforce directory permissions")
-		}
+		executable := programWithUnreadableParent(t)
 		err := CheckProgram(executable)
 		require.ErrorIs(t, err, os.ErrPermission)
 		require.ErrorContains(t, err, executable)
-		launcher := BuildLauncher(executable, "socket", "linux")
-		assert.Empty(t, missingLauncherProgram(launcher, "linux"))
 	})
 }
 
