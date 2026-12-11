@@ -307,11 +307,11 @@ func enableExtractScan(
 // quiet period keeps a growing session from being rescanned on every pass.
 // Automated sessions are skipped because extraction rejects them.
 //
-// A session never scanned, stamped by the inline definite scan, or holding no
-// findings is scanned whatever its stamp, so an upgrade rescans older sessions
-// without a terminal backfill. Stamps are unordered hashes, so a session with
-// findings under any other stamp may carry ones from rules newer than this
-// binary; it keeps them and stays out of extraction.
+// A session never scanned, or stamped by the inline definite scan or a known
+// earlier full scan, is scanned, so an upgrade rescans older sessions without
+// a terminal backfill. Stamps are unordered hashes, so a session under any
+// other stamp may come from rules newer than this binary; it stays as it is
+// and out of extraction.
 //
 // Each call resumes after the last session the previous one attempted, so a
 // page of sessions that fail to scan cannot hold back the ones behind it. A
@@ -334,7 +334,7 @@ func fullSecretScan(
 			AfterSortKey:     afterKey,
 			// Findings stamped by rules this binary can't order against its
 			// own may be newer; leave those sessions as they are.
-			ReplaceableVersions: []string{secrets.DefiniteRulesVersion()},
+			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)
 		if err != nil {
 			return false, err

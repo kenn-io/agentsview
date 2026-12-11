@@ -37,11 +37,9 @@ type SecretScanCandidateFilter struct {
 	// candidate.
 	AfterSortKey string
 	// ReplaceableVersions, when non-nil, limits the scan to sessions never
-	// scanned, stamped with one of these versions, or holding no findings.
-	// Versions are hashes with no order, so a session stamped with any other
-	// version and holding findings may carry ones from rules newer than this
-	// binary; a scan that would replace them skips it. With no findings
-	// there is nothing to lose, so an older stamp rescans.
+	// scanned or stamped with one of these versions. Versions are hashes with
+	// no order, so a session stamped with any other version may come from
+	// rules newer than this binary; a scan that would replace it skips it.
 	ReplaceableVersions []string
 }
 
@@ -84,8 +82,7 @@ func (db *DB) SecretScanCandidateRows(
 			marks[i] = "?"
 			args = append(args, v)
 		}
-		pred := "(secrets_rules_version IS NULL OR secrets_rules_version = ''" +
-			" OR NOT EXISTS (SELECT 1 FROM secret_findings sf WHERE sf.session_id = sessions.id)"
+		pred := "(secrets_rules_version IS NULL OR secrets_rules_version = ''"
 		if len(marks) > 0 {
 			pred += " OR secrets_rules_version IN (" + strings.Join(marks, ",") + ")"
 		}

@@ -414,7 +414,7 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 		ReplaceableVersions: []string{"vInline"},
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"never", "inline", "cleanOther"}, got)
+	assert.ElementsMatch(t, []string{"never", "inline"}, got)
 }
 
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {

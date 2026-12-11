@@ -653,8 +653,7 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 			RulesVersion: "newer-rules",
 		}}, 1, "newer-rules"))
 
-	// An earlier binary scanned "older" and found nothing; no ordering is
-	// needed to rescan it, since there is nothing to lose.
+	// An unknown stamp may be newer, so "older" stays as it is too.
 	require.NoError(t, database.ReplaceSessionSecretFindings(ctx, "older", nil, 0, "older-rules"))
 
 	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
@@ -672,8 +671,8 @@ func TestFullSecretScanKeepsFindingsFromUnknownRulesVersion(t *testing.T) {
 		ScanVersions: []string{secrets.RulesVersion()},
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"fresh", "older"}, ids,
-		"a clean older stamp rescans; a session holding unknown findings never reaches the model")
+	assert.Equal(t, []string{"fresh"}, ids,
+		"sessions under an unknown stamp never reach the model")
 }
 
 // seedScanVersionSession adds a settled session and stamps it with a scan
