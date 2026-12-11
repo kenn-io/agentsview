@@ -64,6 +64,7 @@
   const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
   let chromeSetup = $state<{ running: boolean; folder?: string; error?: string }>({ running: false });
+  let chromeSetupRun = 0;
   let signInError = $state<string | null>(null);
   const chromeRead = new LatestRead();
   const projectsRead = new LatestRead();
@@ -219,12 +220,13 @@
   }
 
   async function setUpChrome() {
+    const run = ++chromeSetupRun;
     chromeSetup = { running: true };
     try {
       const { folder } = await ImportService.postApiV1ImportClaudeAiChrome();
-      chromeSetup = { running: false, folder };
+      if (run === chromeSetupRun) chromeSetup = { running: false, folder };
     } catch (e) {
-      chromeSetup = { running: false, error: e instanceof Error ? e.message : String(e) };
+      if (run === chromeSetupRun) chromeSetup = { running: false, error: e instanceof Error ? e.message : String(e) };
     }
   }
 
@@ -271,6 +273,8 @@
     chromeStatus = null;
     chromeRefused = false;
     signInError = null;
+    chromeSetupRun++;
+    chromeSetup = { running: false };
     untrack(dismissOutcome);
   });
 
@@ -586,7 +590,7 @@
             {#if activeHost}
               <p class="hint">{m.import_claude_desktop_note()}</p>
             {:else if chromeState === "disconnected"}
-              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
+              <p class="hint">{chromeStatus?.launcher_program_missing && !chromeSetup.folder ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
             {:else if chromeState === "connected"}
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
@@ -594,13 +598,13 @@
             {:else if chromeState === "extension-update" && !chromeSetup.folder}
               <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_update_app()}</p>
             {/if}
-            {#if needsSetup && chromeSetup.folder}
+            {#if !activeHost && chromeSetup.folder}
               <div class="chrome-folder">
                 <p class="hint">{m.import_sync_extension_folder()}</p>
                 <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
               </div>
               <p class="hint">
-                {chromeState === "extension-update" ? m.import_sync_setup_reload({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
+                {m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
             {#if !activeHost && chromeSetup.error}
