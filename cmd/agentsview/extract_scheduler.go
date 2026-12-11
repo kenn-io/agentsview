@@ -313,6 +313,9 @@ func enableExtractScan(
 // other stamp may come from rules newer than this binary (replaceable
 // versions leave it as it is) and stays out of extraction.
 //
+// Sessions are scanned newest ended first, the order extraction takes them in,
+// so the first page covers the newest sessions rather than the oldest.
+//
 // Each call resumes after the last session the previous one attempted, so a
 // page of sessions that fail to scan cannot hold back the ones behind it. A
 // failed session stays unscanned; the scan returns to the start once it
@@ -327,7 +330,7 @@ func fullSecretScan(
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill: true, EndedBefore: time.Now().Add(-quiet),
 			Projects: cfg.Projects, ExcludeProjects: cfg.ExcludeProjects,
-			ExcludeAutomated: true, Limit: page,
+			ExcludeAutomated: true, Limit: page, NewestEndedFirst: true,
 			AfterID: after, AfterSortKey: afterKey,
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)

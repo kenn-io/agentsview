@@ -39,6 +39,19 @@ type SecretScanCandidateFilter struct {
 	// no order, so a session stamped with any other version may come from
 	// rules newer than this binary; a scan that would replace it skips it.
 	ReplaceableVersions []string
+	// NewestEndedFirst orders candidates by when they ended, newest first, as
+	// Recall extraction does, instead of by start, oldest first. SortKey then
+	// holds the end time.
+	NewestEndedFirst bool
+}
+
+// order returns the sort key, its direction, and the comparison that resumes
+// after a position in that order.
+func (f SecretScanCandidateFilter) order() (key, dir, after string) {
+	if f.NewestEndedFirst {
+		return "strftime('%Y-%m-%dT%H:%M:%fZ', ended_at)", "DESC", "<"
+	}
+	return "COALESCE(NULLIF(started_at, ''), created_at)", "ASC", ">"
 }
 
 // SecretScanCandidate is a session to scan with its position in scan order.
@@ -47,8 +60,9 @@ type SecretScanCandidate struct {
 	SortKey string
 }
 
-// SecretScanCandidates returns session IDs needing a secret scan, oldest first
-// (a stable order for resumable batched processing).
+// SecretScanCandidates returns session IDs needing a secret scan, oldest started
+// first unless NewestEndedFirst is set (a stable order for resumable batched
+// processing).
 func (db *DB) SecretScanCandidates(
 	ctx context.Context, f SecretScanCandidateFilter,
 ) ([]string, error) {
@@ -114,9 +128,9 @@ func (db *DB) SecretScanCandidateRows(
 	if f.ExcludeAutomated {
 		preds = append(preds, "is_automated = 0")
 	}
-	const orderKey = "COALESCE(NULLIF(started_at, ''), created_at)"
+	orderKey, dir, cmp := f.order()
 	if f.AfterSortKey != "" {
-		preds = append(preds, "("+orderKey+", id) > (?, ?)")
+		preds = append(preds, "("+orderKey+", id) "+cmp+" (?, ?)")
 		args = append(args, f.AfterSortKey, f.AfterID)
 	}
 	limit := ""
@@ -126,7 +140,7 @@ func (db *DB) SecretScanCandidateRows(
 	}
 	rows, err := db.getReader().QueryContext(ctx,
 		"SELECT id, "+orderKey+" FROM sessions WHERE "+strings.Join(preds, " AND ")+
-			" ORDER BY "+orderKey+" ASC, id ASC"+limit,
+			" ORDER BY "+orderKey+" "+dir+", id "+dir+limit,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("secret scan candidates: %w", err)

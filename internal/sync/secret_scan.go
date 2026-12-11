@@ -172,6 +172,9 @@ type SecretScanInput struct {
 	// scan version is neither empty nor listed: it may come from rules newer
 	// than this binary's, and replacing its findings could lose some.
 	ReplaceableVersions []string
+	// NewestEndedFirst scans the newest ended session first, the order
+	// extraction takes its work in. AfterSortKey then holds an end time.
+	NewestEndedFirst bool
 }
 
 // SecretScanProgress is one progress tick.
@@ -225,6 +228,7 @@ func (e *Engine) ScanSecrets(
 		AfterID:             in.AfterID,
 		AfterSortKey:        in.AfterSortKey,
 		ReplaceableVersions: in.ReplaceableVersions,
+		NewestEndedFirst:    in.NewestEndedFirst,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
