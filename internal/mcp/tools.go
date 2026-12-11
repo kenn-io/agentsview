@@ -555,7 +555,8 @@ func (t *toolset) sessionOverview(
 			last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
 	}
 	out.Status, out.StatusGuess = sessionStatus(
-		strval(detail.TerminationStatus), strval(detail.EndedAt),
+		strval(detail.TerminationStatus),
+		cmp.Or(strval(detail.EndedAt), strval(detail.StartedAt)),
 		exited, nobodyCanReply(detail.Session), t.clock(),
 	)
 	return nil, out, nil
