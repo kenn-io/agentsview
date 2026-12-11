@@ -2240,6 +2240,7 @@
   "settings_embeddings_loading": "Chargement de l'état des embeddings...",
   "settings_embeddings_unavailable": "Les embeddings de recherche sémantique ne sont pas disponibles sur ce serveur.",
   "settings_embeddings_load_failed": "Échec du chargement de l'état des embeddings",
+  "settings_embeddings_retry_build": "Relancer la construction",
   "settings_embeddings_model_label": "Modèle",
   "settings_embeddings_dimension_label": "Dimensions",
   "settings_embeddings_scanning_hint": "Analyse des sessions à la recherche de changements - la quantité totale de travail n'est pas encore connue.",

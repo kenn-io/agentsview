@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { Chip, type ChipTone } from "@kenn-io/kit-ui";
+  import { Button, Chip, showFlash, type ChipTone } from "@kenn-io/kit-ui";
   import { onMount } from "svelte";
   import { getLocale, m } from "../../i18n/index.js";
   import { EmbeddingsService } from "../../api/generated/index";
@@ -9,9 +9,11 @@
     ApiError,
     isAbortError,
   } from "../../api/runtime.js";
+  import { failureMessage } from "../../utils/failure.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import { InfoIcon } from "../../icons.js";
 
+  import LoadError from "../shared/LoadError.svelte";
   import SearchByMeaningControl from "../shared/SearchByMeaningControl.svelte";
 
   // Poll fast only while a build is actually running; when idle the section
@@ -104,6 +106,16 @@
     }
   }
 
+  async function retryBuild(): Promise<void> {
+    try {
+      await EmbeddingsService.postApiV1EmbeddingsBuild({});
+    } catch (e) {
+      showFlash(failureMessage(e), { tone: "danger" });
+    }
+    await refresh(true);
+    schedule();
+  }
+
   async function refreshGenerations(): Promise<void> {
     const signal = generationsRead.begin();
     try {
@@ -191,7 +203,7 @@
     </p>
     <p class="muted detail">{unavailableReason}</p>
   {:else if loadError !== null}
-    <p class="msg error" role="alert">{loadError}</p>
+    <LoadError message={loadError} onRetry={() => void refresh(true).then(schedule)} />
   {:else if status && status.setup?.enabled !== false && status.setup?.action !== "turn-on" && !status.setup?.busy}
     {#if running}
       {#if phase === "scanning" || status.total <= 0}
@@ -236,6 +248,15 @@
 
     {#if !running && status.last_error}
       <p class="msg error" role="alert">{status.last_error}</p>
+      <div>
+        <Button
+          size="sm"
+          tone="info"
+          surface="soft"
+          label={m.settings_embeddings_retry_build()}
+          onclick={() => void retryBuild()}
+        />
+      </div>
     {:else if !running && status.last_result}
       <div class="status-grid">
         <span class="row-label">{m.settings_embeddings_last_build_label()}</span

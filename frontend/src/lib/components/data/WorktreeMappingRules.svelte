@@ -23,6 +23,7 @@
   import { LatestRead } from "../../utils/latest-read.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { LockIcon } from "../../icons.js";
+  import LoadError from "../shared/LoadError.svelte";
   import StateNotice from "../shared/StateNotice.svelte";
 
   let theadEl: HTMLTableSectionElement | undefined = $state();
@@ -76,6 +77,7 @@
   let mappingsLoaded = $state(false);
   let saving = $state(false);
   let applying = $state(false);
+  let loadError = $state("");
   let error = $state("");
   let applyMessage = $state("");
   // Apply failures show beside the Apply action above the list; save and
@@ -156,7 +158,7 @@
     const signal = mappingsRead.begin();
     loading = true;
     mappingsLoaded = false;
-    error = "";
+    loadError = "";
     try {
       const res = await DataService.getApiV1DataProjectRules({
             machine: requestedMachine || undefined,
@@ -170,7 +172,7 @@
       mappingsLoaded = true;
     } catch (err) {
       if (isAbortError(err) || !mappingsRead.isCurrent(signal)) return;
-      error = err instanceof Error ? err.message : m.worktree_failed_load();
+      loadError = err instanceof Error ? err.message : m.worktree_failed_load();
     } finally {
       if (mappingsRead.finish(signal)) loading = false;
     }
@@ -379,6 +381,13 @@
   />
 {/snippet}
 
+{#snippet loadFailure()}
+  <LoadError
+    message={loadError}
+    onRetry={() => void loadMappings(machine || requestedMachine || undefined)}
+  />
+{/snippet}
+
 <section class="rules-view" {@attach overlayScrollbars({ axis: "y" })}>
   <div class="heading-row">
     <h3>{m.worktree_title()}</h3>
@@ -387,8 +396,8 @@
 
   {#if loading && machine === ""}
     <div class="muted">{m.worktree_loading()}</div>
-  {:else if error && machine === ""}
-    <div class="error-text">{error}</div>
+  {:else if loadError && machine === ""}
+    {@render loadFailure()}
   {:else}
     <!-- Applying acts on every enabled rule listed for the machine,
          including read-only config.toml rules, so it sits with the machine
@@ -421,11 +430,17 @@
       <div class="success-text">{applyMessage}</div>
     {/if}
 
+    {#if loadError}
+      {@render loadFailure()}
+    {/if}
+
     <div class="rules-list" aria-busy={loading}>
       {#if loading}
         <div class="muted">{m.worktree_loading()}</div>
       {:else if mappings.length === 0}
-        <div class="empty">{m.worktree_no_mappings()}</div>
+        {#if !loadError}
+          <div class="empty">{m.worktree_no_mappings()}</div>
+        {/if}
       {:else}
         <div class="table-scroll" {@attach overlayScrollbars({ axis: "both", insetTop: theadEl })}>
           <table class="table">
