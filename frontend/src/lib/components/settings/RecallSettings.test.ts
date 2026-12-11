@@ -245,7 +245,7 @@ describe("RecallSettings", () => {
     expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: true, model: "llama3.2" } });
   });
 
-  it("removes the saved key on save when asked", async () => {
+  it("removes the saved key after one Test of the saved model", async () => {
     settings.recallExtract = saved({
       enabled: true,
       endpoint: "https://api.example.test/…",
@@ -256,14 +256,50 @@ describe("RecallSettings", () => {
     render(RecallSettings);
 
     await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
-    expect(screen.getByText("The saved key is removed when you save.")).toBeTruthy();
-    await listModels(["qwen3:8b"]);
+    expect(screen.getByText("Click Test, then Save to remove the saved key.")).toBeTruthy();
     await checkModel();
+    expect(testRoute).toHaveBeenLastCalledWith({ api_key: "", model: "qwen3:8b" });
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(save).toHaveBeenCalledWith({
       recall_extract: { enabled: true, model: "qwen3:8b", api_key: "" },
     });
+  });
+
+  it("removes the saved key by turning Recall on while it is off", async () => {
+    settings.recallExtract = saved({
+      endpoint: "https://api.example.test/…",
+      model: "qwen3:8b",
+      api_key_source: "saved",
+    });
+    save.mockResolvedValue(true);
+    render(RecallSettings);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
+    expect(
+      screen.getByText("Click Test, then turn Recall on to remove the saved key."),
+    ).toBeTruthy();
+    expect(toggle().disabled).toBe(true);
+    await checkModel();
+    await fireEvent.click(toggle());
+
+    expect(save).toHaveBeenCalledWith({
+      recall_extract: { enabled: true, model: "qwen3:8b", api_key: "" },
+    });
+  });
+
+  it("hides file paths in a Test error", async () => {
+    render(RecallSettings);
+    testRoute.mockRejectedValueOnce(
+      apiError(
+        "cannot use secret file /home/user/.agentsview/recall-api-key-ABC: parent directory is writable.",
+      ),
+    );
+    await fireEvent.click(testButton());
+
+    expect(
+      await screen.findByText("cannot use secret file …: parent directory is writable."),
+    ).toBeTruthy();
   });
 
   it("disables the panel on a server that can't change Recall", async () => {

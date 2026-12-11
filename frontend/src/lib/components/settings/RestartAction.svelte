@@ -7,6 +7,7 @@
   import { Button } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { settings } from "../../stores/settings.svelte.js";
+  import { hidePaths } from "../../utils/hidePaths.js";
   import InlineCode from "../shared/InlineCode.svelte";
 
   let { notice, recoverySteps = true }: { notice: string; recoverySteps?: boolean } = $props();
@@ -61,7 +62,7 @@
       {#if settings.restartError}
         <p class="restart-text restart-error">{m.settings_restart_refused()}</p>
         <p class="restart-text">
-          {m.settings_restart_reason({ error: settings.restartError.replace(/[.\s]+$/, "") })}
+          {m.settings_restart_reason({ error: hidePaths(settings.restartError).replace(/[.\s]+$/, "") })}
         </p>
       {/if}
       {#if recoverySteps}

@@ -8,6 +8,7 @@
   import { m } from "../../i18n/index.js";
   import { settings, type RecallExtractSave } from "../../stores/settings.svelte.js";
   import { formatCount } from "../../utils/format.js";
+  import { hidePaths } from "../../utils/hidePaths.js";
   import RestartAction from "./RestartAction.svelte";
 
   const DEFAULT_SERVER = "http://localhost:11434/v1";
@@ -74,7 +75,9 @@
   async function test(): Promise<void> {
     if (!canTest || busy) return;
     // The first Test lists models; once one is picked, Test checks it.
-    const checkModel = models.length > 0 && !!model;
+    // Dropping the key changes nothing else, so Test checks the saved model.
+    const keyRemovedOnly = removeKey && !endpoint && !keyInput && !!model && model === saved?.model;
+    const checkModel = !!model && (models.length > 0 || keyRemovedOnly);
     testState = "testing";
     testError = "";
     try {
@@ -91,7 +94,7 @@
       if (!models.includes(model)) model = models.length === 1 ? models[0]! : "";
       testState = "listed";
     } catch (e) {
-      testError = generatedErrorMessage(e) || m.settings_recall_test_failed();
+      testError = hidePaths(generatedErrorMessage(e)) || m.settings_recall_test_failed();
       testState = "failed";
     }
   }
@@ -106,7 +109,7 @@
     const ok = await settings.save({ recall_extract: body });
     saving = false;
     if (!ok) {
-      saveError = settings.saveError ?? m.settings_recall_save_failed();
+      saveError = hidePaths(settings.saveError ?? "") || m.settings_recall_save_failed();
       toggleRevision++;
       return;
     }
@@ -171,7 +174,13 @@
         />
         {#if saved.api_key_source === "saved"}
           <p class="setting-hint">
-            {removeKey ? m.settings_recall_key_removing() : m.settings_recall_key_saved()}
+            {#if !removeKey}
+              {m.settings_recall_key_saved()}
+            {:else if saved.enabled}
+              {m.settings_recall_key_removing()}
+            {:else}
+              {m.settings_recall_key_removing_off()}
+            {/if}
           </p>
           <Button
             disabled={unavailable || busy}
@@ -271,9 +280,10 @@
 <style>
   /* Rows use the shared settings grid from SettingsPage. */
   .recall-settings {
-    /* Every control keeps the settings page's control text size, which
-       touch type would otherwise grow by different amounts. */
-    --typeahead-control-font-size: var(--kit-control-font-size);
+    /* Every control uses the text fields' size: the page's 12px on desktop,
+       and the larger touch size on phone. */
+    --kit-control-font-size: var(--font-size-sm);
+    --typeahead-control-font-size: var(--font-size-sm);
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -284,10 +294,17 @@
     align-self: baseline;
   }
 
+  /* Hints and errors wrap at the fields' right edge. */
+  .control-stack,
+  .test-row {
+    max-width: 360px;
+  }
+
   .control-stack {
-    /* The model picker matches the text fields above it. */
-    --typeahead-min-width: 360px;
-    --typeahead-max-width: 360px;
+    /* The model picker matches the text fields above it, text inset included. */
+    --typeahead-min-width: 100%;
+    --typeahead-max-width: 100%;
+    --typeahead-control-padding: 0 var(--space-3);
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -297,7 +314,6 @@
   }
 
   .control-stack :global(.setting-input.kit-text-input) {
-    max-width: 360px;
     font-family: var(--font-mono, monospace);
   }
 
