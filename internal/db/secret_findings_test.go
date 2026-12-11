@@ -398,18 +398,23 @@ func TestSecretScanCandidatesAfterSortKeySurvivesDeletedAnchor(t *testing.T) {
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"never", "inline", "other"} {
+	for _, id := range []string{"never", "inline", "other", "cleanOther"} {
 		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
 	}
 	ctx := t.Context()
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
-	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", nil, 0, "vOther"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []SecretFinding{{
+		SessionID: "other", RuleName: "r", Confidence: "definite",
+		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+		RulesVersion: "vOther",
+	}}, 1, "vOther"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "cleanOther", nil, 0, "vOther"))
 	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
 		CurrentVersion: "vCur", OnlyStale: true,
 		ReplaceableVersions: []string{"vInline"},
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+	assert.ElementsMatch(t, []string{"never", "inline", "cleanOther"}, got)
 }
 
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
