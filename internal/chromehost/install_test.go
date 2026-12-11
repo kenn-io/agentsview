@@ -70,8 +70,8 @@ func TestCheckProgram(t *testing.T) {
 			t.Skip("filesystem does not enforce directory permissions")
 		}
 		err := CheckProgram(executable)
-		assert.ErrorIs(t, err, os.ErrPermission)
-		assert.ErrorContains(t, err, executable)
+		require.ErrorIs(t, err, os.ErrPermission)
+		require.ErrorContains(t, err, executable)
 		launcher := BuildLauncher(executable, "socket", "linux")
 		assert.Empty(t, missingLauncherProgram(launcher, "linux"))
 	})
