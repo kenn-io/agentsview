@@ -528,6 +528,7 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		{"secret", "proj", old, "my key AKIA7QHWN2DKR4FYPLJM here"},
 		{"recent", "proj", recent, "still working"},
 		{"elsewhere", "other", old, "refactor the parser"},
+		{"robot", "proj", old, "refactor the parser"},
 	} {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: tc.id, Project: tc.project, Machine: "m", Agent: "claude",
@@ -537,6 +538,12 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: tc.content},
 		}))
 	}
+	robotEnded := old
+	require.NoError(t, database.UpsertSession(ctx, db.Session{
+		ID: "robot", Project: "proj", Machine: "m", Agent: "claude",
+		EndedAt: &robotEnded, MessageCount: 1, UserMessageCount: 1,
+		IsAutomated: true,
+	}))
 
 	require.NoError(t, fullSecretScan(engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour)(ctx))
 
@@ -556,6 +563,11 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 	require.NotNil(t, outside)
 	assert.NotEqual(t, secrets.RulesVersion(), outside.SecretsRulesVersion,
 		"a session outside projects stays unscanned")
+	bot, err := database.GetSession(ctx, "robot")
+	require.NoError(t, err)
+	require.NotNil(t, bot)
+	assert.NotEqual(t, secrets.RulesVersion(), bot.SecretsRulesVersion,
+		"an automated session stays unscanned")
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {

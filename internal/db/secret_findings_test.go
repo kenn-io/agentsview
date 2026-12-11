@@ -351,6 +351,26 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
 }
 
+func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
+	insertSession(t, d, "bot", "proj", func(s *Session) {
+		s.MessageCount = 1
+		s.IsAutomated = true
+	})
+	ctx := t.Context()
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, ExcludeAutomated: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"human"}, got)
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"human", "bot"}, got)
+}
+
 func TestSecretFindingSource(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj", func(s *Session) { s.Agent = "claude" })

@@ -163,3 +163,16 @@ func TestRecallTestMasksAddressInErrors(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "token-in-path")
 	assert.NotContains(t, w.Body.String(), "sekret")
 }
+
+func TestRecallSettingsNotSavedWhenRequestRejected(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	server, _ := recallModelServer(t, "stop")
+	w := te.put(t, "/api/v1/settings",
+		`{"scan_dirs":{"no-such-agent":["/nonexistent"]},"recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`)
+	assertStatus(t, w, http.StatusBadRequest)
+
+	got := decode[recallSettingsResponse](t, te.get(t, "/api/v1/settings")).RecallExtract
+	assert.False(t, got.Enabled)
+	assert.Empty(t, got.Model)
+}

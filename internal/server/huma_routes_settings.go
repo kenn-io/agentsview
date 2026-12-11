@@ -272,12 +272,10 @@ func (s *Server) humaUpdateSettings(
 	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil || in.Body.RecallExtract != nil {
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
-		if in.Body.RecallExtract != nil {
+		if len(patch) == 0 && in.Body.ScanDirs == nil && in.Body.ResetScanDirs == nil {
 			if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
 				return nil, err
 			}
-		}
-		if len(patch) == 0 && in.Body.ScanDirs == nil && in.Body.ResetScanDirs == nil {
 			return s.humaGetSettings(ctx, &emptyInput{})
 		}
 		s.mu.Lock()
@@ -314,6 +312,13 @@ func (s *Server) humaUpdateSettings(
 			}
 			s.mu.Lock()
 			patch["agent_dirs"] = dirs
+		}
+		if in.Body.RecallExtract != nil {
+			s.mu.Unlock()
+			if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
+				return nil, err
+			}
+			s.mu.Lock()
 		}
 		rollback := s.ingestionRollbackLocked(patch)
 		err := s.cfg.SaveSettings(patch)
