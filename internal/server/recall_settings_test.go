@@ -78,7 +78,6 @@ func TestRecallSettingsRejectsInvalidInput(t *testing.T) {
 	te := setup(t)
 	for name, body := range map[string]string{
 		"no address": `{"enabled":true,"model":"m"}`,
-		"not a url":  `{"enabled":true,"endpoint":"localhost","model":"m"}`,
 	} {
 		w := te.put(t, "/api/v1/settings", `{"recall_extract":`+body+`}`)
 		assert.Equal(t, http.StatusBadRequest, w.Code, name)

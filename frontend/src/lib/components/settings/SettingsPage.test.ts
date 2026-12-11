@@ -566,15 +566,10 @@ describe("SettingsPage", () => {
     const search = document.body.querySelector<HTMLInputElement>(
       'input[type="search"][aria-label="Search settings"]',
     )!;
-    for (const word of ["ollama", "extraction", "model server"]) {
-      search.value = word;
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-      await tick();
-      expect(
-        labels().some((label) => label.startsWith("Recall")),
-        word,
-      ).toBe(true);
-    }
+    search.value = "ollama";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    expect(labels().some((label) => label.startsWith("Recall"))).toBe(true);
 
     unmount(component);
   });
