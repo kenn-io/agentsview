@@ -31,7 +31,7 @@ const recallTestTimeout = time.Minute
 // The key and the address's path and credentials never leave the server.
 type recallExtractResponse struct {
 	Enabled      bool            `json:"enabled"`
-	Endpoint     string          `json:"endpoint" doc:"Saved model server with credentials, query values, and path parts other than API versions and routes masked, for display only"`
+	Endpoint     string          `json:"endpoint" doc:"Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only"`
 	Model        string          `json:"model"`
 	APIKeySource recallKeySource `json:"api_key_source" enum:"none,saved,env"`
 	Available    bool            `json:"available" doc:"False when this server cannot change Recall settings"`
@@ -78,7 +78,7 @@ func (s *Server) recallExtractSettings() recallExtractResponse {
 	}
 	if _, server, err := c.ResolvedServer(); err == nil {
 		if server.Endpoint != "" {
-			resp.Endpoint = config.RedactedEndpoint(server.Endpoint)
+			resp.Endpoint = config.DisplayEndpoint(server.Endpoint)
 		}
 		switch {
 		case server.Key != "" || server.APIKeyFile != "":

@@ -308,9 +308,9 @@ automated, secret-bearing, and project-excluded sessions.
    `https://` address.
 1. Enter an API key if the server needs one. AgentsView saves it as the server's
    `api_key` in `config.toml`. Settings never shows a saved key, and shows a
-   saved server with its credentials, query values, and any path part other
-   than an API version or route (such as `/v1`) masked. Select **Remove saved
-   key** to drop a key the server no longer needs.
+   saved server as its address with the rest hidden, such as
+   `http://localhost:11434/…`. Select **Remove saved key** to drop a key the
+   server no longer needs.
 1. Select **Test** to list the server's models, and pick one.
 1. Select **Test** again to send the model one short extraction request. A model
    that can't extract, such as an embedding model, fails here, and Recall

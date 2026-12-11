@@ -8,7 +8,7 @@ export interface RecallExtractResponse {
   /** False when this server cannot change Recall settings */
   available: boolean;
   enabled: boolean;
-  /** Saved model server with credentials, query values, and path parts other than API versions and routes masked, for display only */
+  /** Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only */
   endpoint: string;
   model: string;
 }

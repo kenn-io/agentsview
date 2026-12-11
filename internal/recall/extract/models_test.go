@@ -39,7 +39,7 @@ func TestListModelsRefusesRedirectsAndMasksAddress(t *testing.T) {
 	require.ErrorIs(t, err, errRedirectRefused)
 	assert.NotContains(t, err.Error(), "sekret")
 	assert.NotContains(t, err.Error(), "/open")
-	assert.Contains(t, err.Error(), server.URL+"/REDACTED/v1/models?sig=REDACTED")
+	assert.Contains(t, err.Error(), server.URL+"/REDACTED?sig=REDACTED")
 }
 
 func TestListModelsReportsRefusedKey(t *testing.T) {
