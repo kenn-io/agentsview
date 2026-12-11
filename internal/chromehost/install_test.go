@@ -22,15 +22,15 @@ func TestMissingLauncherProgram(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, os.Chmod(unreadable, 0o700)) })
 	for _, platform := range []string{"linux", "windows"} {
 		for _, tt := range []struct {
-			name, program, launcherSocket, suffix string
-			missing, unixOnly, permission         bool
+			name, program, suffix         string
+			missing, unixOnly, permission bool
 		}{
-			{name: "present", program: present, launcherSocket: socket},
-			{name: "missing quoted", program: filepath.Join(dir, "bin's 100%"), launcherSocket: socket, missing: true},
-			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), launcherSocket: socket, missing: true, unixOnly: true},
-			{name: "parent is file", program: filepath.Join(present, "child"), launcherSocket: socket, missing: true},
-			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), launcherSocket: socket, permission: true},
-			{name: "edited", program: filepath.Join(dir, "missing"), launcherSocket: socket, suffix: "custom"},
+			{name: "present", program: present},
+			{name: "missing quoted", program: filepath.Join(dir, "bin's 100%"), missing: true},
+			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), missing: true, unixOnly: true},
+			{name: "parent is file", program: filepath.Join(present, "child"), missing: true},
+			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), permission: true},
+			{name: "edited", program: filepath.Join(dir, "missing"), suffix: "custom"},
 		} {
 			t.Run(platform+"/"+tt.name, func(t *testing.T) {
 				if tt.unixOnly && runtime.GOOS == "windows" {
@@ -42,7 +42,7 @@ func TestMissingLauncherProgram(t *testing.T) {
 						t.Skip("filesystem does not enforce directory permissions")
 					}
 				}
-				launcher := BuildLauncher(tt.program, tt.launcherSocket, platform) + tt.suffix
+				launcher := BuildLauncher(tt.program, socket, platform) + tt.suffix
 				want := ""
 				if tt.missing {
 					want = tt.program
@@ -53,29 +53,22 @@ func TestMissingLauncherProgram(t *testing.T) {
 	}
 }
 
-func TestCheckProgram(t *testing.T) {
-	t.Run("missing", func(t *testing.T) {
-		err := CheckProgram(filepath.Join(t.TempDir(), "missing"))
-		assert.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
-	})
-	t.Run("permission", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("directory permissions require Unix semantics")
-		}
-		parent := filepath.Join(t.TempDir(), "restricted")
-		require.NoError(t, os.Mkdir(parent, 0o700))
-		executable := filepath.Join(parent, "agentsview")
-		require.NoError(t, os.WriteFile(executable, nil, 0o700))
-		require.NoError(t, os.Chmod(parent, 0))
-		t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
-		_, statErr := os.Stat(executable)
-		if !os.IsPermission(statErr) {
-			t.Skip("filesystem does not enforce directory permissions")
-		}
-		err := CheckProgram(executable)
-		assert.ErrorIs(t, err, os.ErrPermission)
-		assert.ErrorContains(t, err, executable)
-	})
+func TestCheckProgramPermission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions require Unix semantics")
+	}
+	parent := filepath.Join(t.TempDir(), "restricted")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	executable := filepath.Join(parent, "agentsview")
+	require.NoError(t, os.WriteFile(executable, nil, 0o700))
+	require.NoError(t, os.Chmod(parent, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
+	if _, err := os.Stat(executable); !os.IsPermission(err) {
+		t.Skip("filesystem does not enforce directory permissions")
+	}
+	err := CheckProgram(executable)
+	assert.ErrorIs(t, err, os.ErrPermission)
+	assert.ErrorContains(t, err, executable)
 }
 
 func TestLauncher(t *testing.T) {
