@@ -168,6 +168,59 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
+func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+	t.Helper()
+	ended := "2026-09-14T10:00:00Z"
+	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:pending", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v0", Hash: "h"},
+	}))
+}
+
+func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
+	const line = "2026-09-14: 0 session(s) scanned; 0 correction(s), 0 error(s), 0 workaround(s), " +
+		"0 deferral(s), 0 pattern(s), 0 frustration(s), 0 interruption(s); 0 P0 alert(s) " +
+		"(not written; leaves out 1 session(s) that still need review)\n"
+	const note = "2026-09-14: preview leaves out 1 session(s) that still need review\n"
+
+	t.Run("local", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		require.NoError(t, d.Close())
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
+			[]byte("[friction]\nenabled = true\n"), 0o600))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Equal(t, line, stdout)
+
+		stdout, stderr, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run", "--json")
+		require.NoError(t, err)
+		canonical, err := friction.CanonicalSummaryJSON([]byte(stdout))
+		require.NoError(t, err)
+		assert.Equal(t, string(canonical), stdout, "stdout stays the summary JSON")
+		assert.Equal(t, note, stderr)
+	})
+	t.Run("server", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
+		runner := &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+		ts := localServerProxy(t, d, dataDir, server.WithFriction(runner, nil))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Equal(t, line, stdout)
+
+		_, stderr, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run", "--json")
+		require.NoError(t, err)
+		assert.Equal(t, note, stderr)
+	})
+}
+
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
 	dataDir := testDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")

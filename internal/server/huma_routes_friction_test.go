@@ -302,6 +302,7 @@ func TestFrictionRunRoute(t *testing.T) {
 		require.Len(t, got.Reports, 1)
 		assert.False(t, got.Reports[0].Written)
 		assert.Equal(t, "2026-09-14", got.Reports[0].Summary.Date)
+		assert.NotContains(t, w.Body.String(), "sessions_pending")
 		assertStatus(t, te.get(t, "/api/v1/friction/digests/2026-09-14"), http.StatusNotFound)
 	})
 	t.Run("build_then_read", func(t *testing.T) {
@@ -312,6 +313,24 @@ func TestFrictionRunRoute(t *testing.T) {
 		assert.True(t, got.Reports[0].Written)
 		assert.Equal(t, friction.SummarySchemaVersion, got.Reports[0].Summary.SchemaVersion)
 		assertStatus(t, te.get(t, "/api/v1/friction/digests/2026-09-14"), http.StatusOK)
+	})
+	// Last: the stale session would make later real builds fail.
+	t.Run("dry_run_reports_pending_sessions", func(t *testing.T) {
+		ended := "2026-09-14T10:00:00Z"
+		dbtest.SeedSession(t, te.db, "pending-s", "proj", func(s *db.Session) { s.EndedAt = &ended })
+		require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "pending-s", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v0", Hash: "h"},
+		}))
+		w := post(t, `{"date":"2026-09-14","dry_run":true}`, "")
+		assertStatus(t, w, http.StatusOK)
+		var got struct {
+			Reports []struct {
+				SessionsPending int `json:"sessions_pending"`
+			} `json:"reports"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.Len(t, got.Reports, 1)
+		assert.Equal(t, 1, got.Reports[0].SessionsPending)
 	})
 }
 

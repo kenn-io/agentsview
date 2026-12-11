@@ -216,6 +216,8 @@ type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
+	// SessionsPending counts sessions a dry run left out because they still need review.
+	SessionsPending int `json:"sessions_pending,omitzero"`
 }
 
 // --- validation and helpers ---
@@ -589,7 +591,9 @@ func (s *Server) humaRunFrictionReview(
 			decodeErr = errors.Join(decodeErr, err)
 			return
 		}
-		out = append(out, frictionRunReport{Date: rep.Date, Written: rep.Written, Summary: summary})
+		out = append(out, frictionRunReport{
+			Date: rep.Date, Written: rep.Written, Summary: summary, SessionsPending: rep.Pending,
+		})
 	})
 	if err != nil && errors.Is(err, review.ErrInvalidRunDate) {
 		return nil, apiError(http.StatusBadRequest, err.Error())

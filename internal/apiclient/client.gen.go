@@ -32082,9 +32082,10 @@ func (f FrictionPatternsResponse) Validate() error {
 }
 
 type FrictionRunReport struct {
-	Date    string          `json:"date" validate:"required"`
-	Summary FrictionSummary `json:"summary"`
-	Written bool            `json:"written"`
+	Date            string          `json:"date" validate:"required"`
+	SessionsPending *int64          `json:"sessions_pending,omitempty"`
+	Summary         FrictionSummary `json:"summary"`
+	Written         bool            `json:"written"`
 }
 
 func (f FrictionRunReport) Validate() error {

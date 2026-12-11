@@ -5787,6 +5787,9 @@ components:
       properties:
         date:
           type: string
+        sessions_pending:
+          format: int64
+          type: integer
         summary:
           $ref: "#/components/schemas/FrictionSummary"
         written:

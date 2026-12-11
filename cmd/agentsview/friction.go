@@ -97,6 +97,10 @@ func newFrictionRunCommand() *cobra.Command {
 					if _, err := w.Write(r.Summary); err != nil {
 						return err
 					}
+					if r.Pending > 0 {
+						fmt.Fprintf(cmd.ErrOrStderr(),
+							"%s: preview leaves out %d session(s) that still need review\n", r.Date, r.Pending)
+					}
 				}
 				return nil
 			}
@@ -130,6 +134,7 @@ type frictionRunReport struct {
 	Date    string
 	Written bool
 	Summary []byte
+	Pending int
 }
 
 // runFrictionReview runs on --server, else a running (or auto-started)
@@ -173,7 +178,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 	var out []frictionRunReport
 	err = runner.Run(cmd.Context(), req, nil, func(r review.Report) {
 		out = append(out, frictionRunReport{
-			Date: r.Date, Written: r.Written,
+			Date: r.Date, Written: r.Written, Pending: r.Pending,
 			Summary: friction.RenderSummaryJSON(r.Snapshot.DigestSnapshot),
 		})
 	})
@@ -211,6 +216,7 @@ func runFrictionReviewHTTP(
 			Date    string         `json:"date"`
 			Written bool           `json:"written"`
 			Summary jsontext.Value `json:"summary"`
+			Pending int            `json:"sessions_pending"`
 		} `json:"reports"`
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
@@ -222,7 +228,7 @@ func runFrictionReviewHTTP(
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary})
+		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: r.Pending})
 	}
 	return out, nil
 }
@@ -247,6 +253,9 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 	state := "written"
 	if !r.Written {
 		state = "not written"
+		if r.Pending > 0 {
+			state = fmt.Sprintf("not written; leaves out %d session(s) that still need review", r.Pending)
+		}
 	}
 	diagnosticCount := ""
 	if s.Diagnostics > 0 {
