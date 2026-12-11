@@ -3003,6 +3003,16 @@ func TestSessionLookupReportsSyncFailure(t *testing.T) {
 	assert.ErrorContains(t, err, "archive is stale")
 }
 
+// A server that cannot index, such as --pg or a read-only daemon, reports a
+// lookup miss as a plain miss.
+func TestSessionLookupOnReadOnlyServerIsPlainMiss(t *testing.T) {
+	const id = "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2"
+	ts := &toolset{svc: failingSyncService{err: fmt.Errorf("sync: %w", db.ErrReadOnly)}, now: time.Now}
+	_, err := ts.resolveSession(t.Context(), id)
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+id)
+}
+
 // A lookup by full Codex ID indexes the session only on a server that
 // collects, and a lookup over HTTP for an ID with no transcript reads as a
 // plain miss.

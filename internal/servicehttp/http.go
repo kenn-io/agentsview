@@ -714,10 +714,10 @@ func (b *httpBackend) Sync(
 		return nil, err
 	}
 	detail := response.JSON200
-	if response.StatusCode == http.StatusNotImplemented {
-		return nil, fmt.Errorf("sync: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
-	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if response.StatusCode == http.StatusNotImplemented || response.StatusCode == http.StatusForbidden {
+			return nil, fmt.Errorf("%w: %w", db.ErrReadOnly, err)
+		}
 		if response.StatusCode == http.StatusConflict {
 			var body struct {
 				Code string `json:"code"`

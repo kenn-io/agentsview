@@ -137,7 +137,7 @@ func (t *toolset) resolveSession(
 		if detail != nil && syncID != id && detail.ID != id {
 			detail = nil
 		}
-		if errors.Is(err, service.ErrSessionNotFound) {
+		if errors.Is(err, service.ErrSessionNotFound) || errors.Is(err, db.ErrReadOnly) {
 			// The reason adds nothing to a plain miss.
 			err = nil
 		}

@@ -219,6 +219,15 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 	}
 }
 
+// An archive-only daemon refuses sync with a 403, which reads as read-only
+// and keeps the daemon's reason.
+func TestForbiddenSyncMapsToReadOnly(t *testing.T) {
+	srv, _ := fixedServer(t, http.StatusForbidden, `{"error":"archive only"}`)
+	_, err := NewHTTPBackend(srv.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: "claude:s1"})
+	require.ErrorIs(t, err, db.ErrReadOnly)
+	assert.ErrorContains(t, err, "archive only")
+}
+
 // A writable client talking to a daemon whose store cannot serve the route
 // (a 501) reports db.ErrReadOnly so callers can explain the remote mode.
 func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
