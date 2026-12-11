@@ -658,7 +658,7 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		id, project, endedAt, content string
 	}{
 		{"clean", "proj", old, "refactor the parser"},
-		{"secret", "proj", old, "my key AKIA7QHWN2DKR4FYPLJM here"},
+		{"secret", "proj", old, "my key " + syntheticAWSAccessKey(t.Name()) + " here"},
 		{"recent", "proj", recent, "still working"},
 		{"elsewhere", "other", old, "refactor the parser"},
 		{"robot", "proj", old, "You are a code reviewer. Review this diff."},
