@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/agentsview/internal/config"
 )
 
 type recallSettingsBody struct {
@@ -102,6 +104,23 @@ func TestRecallSettingsRefusedWhenReadOnly(t *testing.T) {
 	w := te.put(t, "/api/v1/settings", `{"recall_extract":{"enabled":false}}`)
 	assertStatus(t, w, http.StatusNotImplemented)
 	w = te.post(t, "/api/v1/config/recall/test", `{"endpoint":"http://localhost:1/v1"}`)
+	assertStatus(t, w, http.StatusNotImplemented)
+}
+
+func TestRecallSettingsUnavailableForUsageOnlyArchive(t *testing.T) {
+	t.Parallel()
+	te := setup(t, func(c *config.Config) {
+		c.ArchiveContent = config.ArchiveContentUsage
+	})
+	w := te.get(t, "/api/v1/settings")
+	assertStatus(t, w, http.StatusOK)
+	assert.False(t, decode[recallSettingsResponse](t, w).RecallExtract.Available)
+
+	server, _ := recallModelServer(t, "stop")
+	w = te.put(t, "/api/v1/settings",
+		`{"recall_extract":{"enabled":true,"endpoint":"`+server.URL+`/v1","model":"m"}}`)
+	assertStatus(t, w, http.StatusNotImplemented)
+	w = te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1"}`)
 	assertStatus(t, w, http.StatusNotImplemented)
 }
 
