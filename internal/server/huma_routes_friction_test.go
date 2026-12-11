@@ -302,7 +302,7 @@ func TestFrictionRunRoute(t *testing.T) {
 		require.Len(t, got.Reports, 1)
 		assert.False(t, got.Reports[0].Written)
 		assert.Equal(t, "2026-09-14", got.Reports[0].Summary.Date)
-		assert.NotContains(t, w.Body.String(), "sessions_pending")
+		assert.Contains(t, w.Body.String(), `"sessions_pending":0`)
 		assertStatus(t, te.get(t, "/api/v1/friction/digests/2026-09-14"), http.StatusNotFound)
 	})
 	t.Run("build_then_read", func(t *testing.T) {

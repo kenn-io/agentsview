@@ -98,8 +98,9 @@ func newFrictionRunCommand() *cobra.Command {
 						return err
 					}
 					if r.Pending > 0 {
-						fmt.Fprintf(cmd.ErrOrStderr(),
-							"%s: incomplete preview, leaves out %d session(s) waiting for review\n", r.Date, r.Pending)
+						if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", r.Date, frictionPendingNote(r.Pending)); err != nil {
+							return err
+						}
 					}
 				}
 				return nil
@@ -216,7 +217,7 @@ func runFrictionReviewHTTP(
 			Date    string         `json:"date"`
 			Written bool           `json:"written"`
 			Summary jsontext.Value `json:"summary"`
-			Pending int            `json:"sessions_pending"`
+			Pending *int           `json:"sessions_pending"`
 		} `json:"reports"`
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
@@ -228,9 +229,20 @@ func runFrictionReviewHTTP(
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: r.Pending})
+		pending := 0
+		if r.Pending != nil {
+			pending = *r.Pending
+		} else if req.DryRun {
+			return nil, errors.New("friction run: TODO server predates sessions_pending; upgrade or restart it")
+		}
+		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
 	}
 	return out, nil
+}
+
+// frictionPendingNote is the shared wording for a dry run that left sessions out.
+func frictionPendingNote(pending int) string {
+	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
 }
 
 // frictionRunLine summarizes one report for a terminal.
@@ -254,7 +266,7 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 	if !r.Written {
 		state = "not written"
 		if r.Pending > 0 {
-			state = fmt.Sprintf("not written; incomplete preview, leaves out %d session(s) waiting for review", r.Pending)
+			state = "not written; " + frictionPendingNote(r.Pending)
 		}
 	}
 	diagnosticCount := ""

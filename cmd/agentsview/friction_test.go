@@ -221,6 +221,21 @@ func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
 	})
 }
 
+func TestFrictionRunDryRunRejectsServerWithoutPendingCount(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"reports":[{"date":"2026-09-14","written":false,"summary":` +
+			string(readFrictionGolden(t, "summary.json")) + `}]}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	_, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+	require.ErrorContains(t, err, "predates sessions_pending")
+
+	_, _, err = runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14")
+	require.NoError(t, err, "a real run never has pending sessions")
+}
+
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
 	dataDir := testDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")

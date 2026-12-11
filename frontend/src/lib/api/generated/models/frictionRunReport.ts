@@ -5,7 +5,7 @@ import type { FrictionSummary } from "./frictionSummary.ts";
 
 export interface FrictionRunReport {
   date: string;
-  sessions_pending?: number;
+  sessions_pending: number;
   summary: FrictionSummary;
   written: boolean;
 }

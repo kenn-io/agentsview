@@ -217,7 +217,7 @@ type frictionRunReport struct {
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
 	// SessionsPending counts sessions a dry run left out because they still need review.
-	SessionsPending int `json:"sessions_pending,omitzero"`
+	SessionsPending int `json:"sessions_pending"`
 }
 
 // --- validation and helpers ---
