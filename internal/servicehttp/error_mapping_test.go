@@ -223,67 +223,62 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 // (a 501), or an archive-only daemon refusing sync (a 403), reports
 // db.ErrReadOnly so callers can explain the remote mode.
 func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
-	syncCall := func(ctx context.Context, b *httpBackend) error {
-		_, err := b.Sync(ctx, service.SyncInput{ID: "claude:s1"})
-		return err
-	}
 	tests := []struct {
 		name string
 		call func(context.Context, *httpBackend) error
-		// forbidden answers 403 "archive only" in place of 501.
-		forbidden bool
 	}{
-		{name: "sync", call: syncCall},
-		{name: "archive-only sync", call: syncCall, forbidden: true},
-		{name: "stats", call: func(ctx context.Context, b *httpBackend) error {
+		{"sync", func(ctx context.Context, b *httpBackend) error {
+			_, err := b.Sync(ctx, service.SyncInput{ID: "claude:s1"})
+			return err
+		}},
+		{"stats", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.Stats(ctx, service.StatsFilter{})
 			return err
 		}},
-		{name: "usage summary", call: func(ctx context.Context, b *httpBackend) error {
+		{"usage summary", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.UsageSummary(ctx, service.UsageRequest{})
 			return err
 		}},
-		{name: "usage comparison", call: func(ctx context.Context, b *httpBackend) error {
+		{"usage comparison", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.UsagePairwiseComparison(ctx, service.UsagePairwiseComparisonRequest{})
 			return err
 		}},
-		{name: "recall list", call: func(ctx context.Context, b *httpBackend) error {
+		{"recall list", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.ListRecallEntries(ctx, service.RecallFilter{})
 			return err
 		}},
-		{name: "recall get", call: func(ctx context.Context, b *httpBackend) error {
+		{"recall get", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.GetRecallEntry(ctx, "entry-1")
 			return err
 		}},
-		{name: "recall import", call: func(ctx context.Context, b *httpBackend) error {
+		{"recall import", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.ImportRecallEntries(ctx, strings.NewReader("{}\n"), db.RecallImportOptions{})
 			return err
 		}},
-		{name: "secret scan", call: func(ctx context.Context, b *httpBackend) error {
+		{"secret scan", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.ScanSecrets(ctx, service.SecretScanInput{}, nil)
 			return err
 		}},
-		{name: "friction digests", call: func(ctx context.Context, b *httpBackend) error {
+		{"friction digests", func(ctx context.Context, b *httpBackend) error {
 			_, err := b.FrictionDigests(ctx, "", "")
 			return err
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			status, body := http.StatusNotImplemented, `{"error":"not available in remote mode"}`
-			if tt.forbidden {
-				status, body = http.StatusForbidden, `{"error":"archive only"}`
-			}
-			srv, requests := fixedServer(t, status, body)
+			srv, requests := fixedServer(t, http.StatusNotImplemented, `{"error":"not available in remote mode"}`)
 			backend := NewHTTPBackend(srv.URL, "", false, "").(*httpBackend)
 			err := tt.call(t.Context(), backend)
 			require.ErrorIs(t, err, db.ErrReadOnly)
 			assert.Equal(t, int32(1), requests.Load())
-			if tt.forbidden {
-				assert.ErrorContains(t, err, "archive only")
-			}
 		})
 	}
+	t.Run("archive-only sync", func(t *testing.T) {
+		srv, _ := fixedServer(t, http.StatusForbidden, `{"error":"archive only"}`)
+		_, err := NewHTTPBackend(srv.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: "claude:s1"})
+		require.ErrorIs(t, err, db.ErrReadOnly)
+		assert.ErrorContains(t, err, "archive only")
+	})
 }
 
 func TestMessagesStatusMapping(t *testing.T) {
