@@ -2676,12 +2676,16 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 		capped, legacy bool
 	}{
 		{name: "legacy", count: 36, want: 18, legacy: true},
-		{name: "capped", count: 600, want: 500, capped: true},
+		{name: "capped", count: contentTotalCap + 1, want: 500, capped: true},
 		{name: "semantic", mode: "semantic", count: 30},
 		{name: "hybrid", mode: "hybrid", count: 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &pagedContentSearchService{matches: make([]db.ContentMatch, tc.count), legacy: tc.legacy}
+			contextBefore := make([]db.Message, 4)
+			for i := range contextBefore {
+				contextBefore[i] = db.Message{Content: strings.Repeat("x", 500)}
+			}
 			for i := range fake.matches {
 				var timestamp string
 				if tc.legacy {
@@ -2690,7 +2694,7 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 						timestamp = "2024-06-15T11:00:00Z"
 					}
 				}
-				fake.matches[i] = db.ContentMatch{SessionID: "session", Ordinal: i, Timestamp: timestamp, Snippet: "needle", ContextBefore: []db.Message{{Content: strings.Repeat("x", 500)}, {Content: strings.Repeat("x", 500)}, {Content: strings.Repeat("x", 500)}, {Content: strings.Repeat("x", 500)}}}
+				fake.matches[i] = db.ContentMatch{SessionID: "session", Ordinal: i, Timestamp: timestamp, Snippet: "needle", ContextBefore: contextBefore}
 			}
 			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Mode: tc.mode, IncludeActive: !tc.legacy, Limit: 20, Context: 4})
