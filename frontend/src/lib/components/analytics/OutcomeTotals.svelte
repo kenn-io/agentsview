@@ -213,9 +213,14 @@
 
   /* The action belongs to the sentence above it, so the larger gap
      goes below it, before the cards. */
-  .outcome-setup.with-action,
-  .outcome-token-form {
+  .outcome-setup.with-action {
     margin-bottom: 4px;
+  }
+
+  /* More than the form's own field-to-error gap, so an error stays
+     with the field rather than the cards. */
+  .outcome-token-form {
+    margin-bottom: 8px;
   }
 
   /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
