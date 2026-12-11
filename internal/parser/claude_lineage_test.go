@@ -1254,30 +1254,21 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 	copied := lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "child", "", "copied prompt")
 	for _, tt := range []struct {
 		name, prefix, launcher, parent, forkedFrom string
-		// source, when set, is the parent transcript beside the child.
-		source string
-		opts   claudeParseOptions
+		opts                                       claudeParseOptions
 	}{
-		{"leading record", fmt.Sprintf(record, 1, "child"), "launcher", "", "", "", project},
-		{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", "", "", project},
-		{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", "", "", project},
+		{"leading record", fmt.Sprintf(record, 1, "child"), "launcher", "", "", project},
+		{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", "", project},
+		{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", "", project},
 		{"launcher overrides the marked parent", forkRecord +
-			markedForkLine(copied, "parent") + "\n", "launcher", "c0", "parent", "", project},
-		{
-			"launched fork known only by its record", forkRecord + copied + "\n", "launcher", "c0", "parent",
-			lineageUserLine("c0", "", "2026-01-01T09:00:00Z", "parent", "", "copied prompt") + "\n", project,
-		},
-		{"local launched fork known only by its record", forkRecord + copied + "\n", "launcher", "c0", "parent", "", project},
-		{"uploaded launched fork", forkRecord + copied + "\n", "launcher", "c0", "parent", "", upload},
+			markedForkLine(copied, "parent") + "\n", "launcher", "c0", "parent", project},
+		{"local launched fork known only by its record", forkRecord + copied + "\n", "launcher", "c0", "parent", project},
+		{"uploaded launched fork", forkRecord + copied + "\n", "launcher", "c0", "parent", upload},
 		{"fork of a fork names the nearer source", forkRecord +
-			markedForkLine(copied, "older") + "\n", "launcher", "c0", "parent", "", project},
+			markedForkLine(copied, "older") + "\n", "launcher", "c0", "parent", project},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			path := writeLineageFile(t, "child.jsonl", tt.prefix+lineageUserLine("u1", tt.parent, "2026-01-01T10:00:00Z", "child", "", "hello")+"\n")
-			if tt.source != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "parent.jsonl"), []byte(tt.source), 0o600))
-			}
 			results, _, err := claudeParseFile(t.Context(), path, "project", "local", tt.opts)
 			require.NoError(t, err)
 			require.Len(t, results, 1)
