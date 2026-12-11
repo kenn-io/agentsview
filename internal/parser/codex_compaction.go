@@ -36,7 +36,7 @@ func CodexEndsWithCompaction(path string) (bool, error) {
 			return true, nil
 		// Bookkeeping Codex writes around turns, including the resumed turn
 		// that is starting when the hook runs.
-		case codexTypeEventMsg, codexTypeTurnContext, codexTypeTokenUsageRecord, codexTypeSessionMeta, "world_state":
+		case codexTypeEventMsg, codexTypeTurnContext, codexTypeTokenUsageRecord, "world_state":
 		default:
 			return false, nil
 		}
