@@ -251,7 +251,8 @@ func printFrictionOn(cmd *cobra.Command) {
 	fmt.Fprintln(cmd.OutOrStdout(), "Friction Log is on. Reviewing existing sessions...")
 }
 
-const frictionRestartPoll = 250 * time.Millisecond
+var frictionRestartPoll = 250 * time.Millisecond
+var frictionRestartWaitTimeout = backgroundAutoStartReadyTimeout
 
 // offerFrictionOnDaemon does what the Friction Log page's Turn on button does:
 // save the setting, restart the daemon, and wait for its replacement. It does
@@ -311,10 +312,11 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
 	}
 	printFrictionOn(cmd)
-	waitCtx, cancel := context.WithTimeout(ctx, backgroundAutoStartReadyTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, frictionRestartWaitTimeout)
 	defer cancel()
 	ticker := time.NewTicker(frictionRestartPoll)
 	defer ticker.Stop()
+	var n int
 	for {
 		select {
 		case <-waitCtx.Done():
@@ -322,8 +324,12 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 				return err
 			}
 			return frictionNotRestarted(fmt.Sprintf(
-				"no new server answered within %s", backgroundAutoStartReadyTimeout))
+				"no new server answered within %s", frictionRestartWaitTimeout))
 		case <-ticker.C:
+			n++
+			if n%20 == 0 {
+				fmt.Fprintln(cmd.ErrOrStderr(), "still waiting for AgentsView to restart…")
+			}
 		}
 		// Pings fail while the old server hands over to its replacement.
 		now, err := api.GetAPIPingWithResponse(waitCtx)

@@ -399,3 +399,38 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 	require.ErrorContains(t, err, "1 session(s) on 2026-09-14")
 	assert.Contains(t, stdout.String(), "2026-09-15: 1 session(s) scanned")
 }
+
+func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
+	atFrictionTerminal(t)
+	origPoll, origTimeout := frictionRestartPoll, frictionRestartWaitTimeout
+	frictionRestartPoll = time.Millisecond
+	frictionRestartWaitTimeout = 50 * time.Millisecond
+	t.Cleanup(func() {
+		frictionRestartPoll = origPoll
+		frictionRestartWaitTimeout = origTimeout
+	})
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = w.Write([]byte(`{"api_version":60,"friction_can_enable":true}`))
+		case "/api/v1/ping":
+			_, _ = w.Write([]byte(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(ts.Close)
+
+	var stderr bytes.Buffer
+	root := newRootCommand()
+	root.SetIn(strings.NewReader("y\n"))
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&stderr)
+	root.SetArgs([]string{"friction", "run", "--server", ts.URL})
+	_, err := root.ExecuteC()
+
+	require.ErrorContains(t, err, "no new server answered")
+	assert.Contains(t, stderr.String(), "still waiting")
+}
