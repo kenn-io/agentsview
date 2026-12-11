@@ -65,6 +65,15 @@
   const skipped = $derived(stats?.skipped ?? []);
   const canLoad = $derived(backendAvailable === true && !unavailable);
   let addingToken = $state(false);
+  // Set only by this form's own successful save, so a settings read that
+  // finds a token leaves the form and its typed value in place.
+  let tokenSaved = $state(false);
+  let savedLine: HTMLElement | undefined = $state();
+
+  // The saved line replaces the form and whatever had focus in it.
+  $effect(() => {
+    savedLine?.focus();
+  });
 </script>
 
 <div class="outcome-container">
@@ -82,8 +91,8 @@
   </div>
 
   <!-- Offer the token only when totals can load after the save. An open
-       form stays through a filter change and after the save, so keyboard
-       focus stays on its button. -->
+       form stays through a filter change; its own save swaps it for a
+       focused saved line. -->
   {#if canLoad && !githubConfigured}
     <div class="outcome-setup" class:with-action={!addingToken}>
       <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
@@ -100,14 +109,21 @@
     </div>
   {/if}
   {#if addingToken}
-    <div class="outcome-token-form">
-      <GithubTokenForm
-        autofocus
-        onsaved={() => {
-          if (canLoad) onIncludePullRequests();
-        }}
-      />
-    </div>
+    {#if tokenSaved}
+      <p class="outcome-token-saved" role="status" tabindex="-1" bind:this={savedLine}>
+        {m.settings_github_token_saved()}
+      </p>
+    {:else}
+      <div class="outcome-token-form">
+        <GithubTokenForm
+          autofocus
+          onsaved={() => {
+            tokenSaved = true;
+            if (canLoad) onIncludePullRequests();
+          }}
+        />
+      </div>
+    {/if}
   {/if}
 
   {#if backendAvailable === false}
@@ -217,7 +233,7 @@
   /* The action belongs to the sentence above it, so the larger gap
      goes below it, before the cards. */
   .outcome-setup.with-action {
-    margin-bottom: 4px;
+    margin-bottom: 8px;
   }
 
   /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
@@ -234,6 +250,12 @@
     margin-bottom: 8px;
     max-width: 480px;
     --kit-control-font-size: 12px;
+  }
+
+  .outcome-token-saved {
+    margin: 0 0 8px;
+    font-size: 11px;
+    color: var(--accent-green, #22c55e);
   }
 
   .outcome-partial {
