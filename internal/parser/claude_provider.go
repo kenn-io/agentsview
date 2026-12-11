@@ -443,10 +443,6 @@ func (p *claudeProvider) ParseIncremental(
 		return IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"}, IncrementalNeedsFullParse, nil
 	}
 	outcome := claudeAppendOutcome(newMsgs)
-	if outcome.TerminationStatus == nil && req.Offset+consumed < req.Fingerprint.Size {
-		// A half-written record follows; the stored status can't be kept.
-		outcome.TerminationStatus = new(TerminationStatus)
-	}
 	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
 	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
 	return outcome, IncrementalApplied, nil

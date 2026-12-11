@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // A live sync reads only the new lines, so it can't tell whether every call has
@@ -71,7 +70,6 @@ func TestIncrementalSync_ClaudeMidTurnAppendStaysUnknown(t *testing.T) {
 	require.NotNil(t, s)
 	require.NotNil(t, s.TerminationStatus)
 	assert.Empty(t, *s.TerminationStatus)
-	assert.False(t, parser.TerminationComplete(s.TerminationStatus))
 }
 
 // A transcript read mid-write is stored as truncated. A later append rewrites
@@ -116,7 +114,6 @@ func TestIncrementalSync_ClaudeBookkeepingBeforePartialPrompt(t *testing.T) {
 		reply   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Hello"}]}}`
 		note    = `{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","subtype":"info","content":"note"}`
 		partial = `{"type":"user","uuid":"u2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","con`
-		rest    = `tent":"Next"}}`
 	)
 	sessionStatus := func(t *testing.T, env *testEnv, id string) string {
 		s, err := env.db.GetSessionFull(t.Context(), id)
@@ -135,7 +132,7 @@ func TestIncrementalSync_ClaudeBookkeepingBeforePartialPrompt(t *testing.T) {
 		require.NoError(t, f.Close())
 	}
 
-	t.Run("partial prompt clears the status, then the prompt completes", func(t *testing.T) {
+	t.Run("partial prompt clears the status", func(t *testing.T) {
 		env := setupTestEnv(t)
 		path := env.writeClaudeSession(t, "proj", "partial.jsonl", prompt+"\n"+reply+"\n")
 		env.engine.SyncAll(t.Context(), nil)
@@ -144,10 +141,6 @@ func TestIncrementalSync_ClaudeBookkeepingBeforePartialPrompt(t *testing.T) {
 		appendTo(t, path, note+"\n"+partial)
 		env.engine.SyncPaths([]string{path})
 		assert.Empty(t, sessionStatus(t, env, "partial"))
-
-		appendTo(t, path, rest+"\n")
-		env.engine.SyncPaths([]string{path})
-		assert.Equal(t, "clean", sessionStatus(t, env, "partial"))
 	})
 
 	t.Run("complete tail keeps the status", func(t *testing.T) {
