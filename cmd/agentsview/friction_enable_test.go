@@ -207,7 +207,8 @@ func TestFrictionRunRejectsFutureDateOnServerBeforeEnabling(t *testing.T) {
 
 	for _, args := range [][]string{{"--server", url}, {}} {
 		_, err := runFrictionRun(t, "y\n", append([]string{"--date", today}, args...)...)
-		require.Error(t, err)
+		require.ErrorContains(t, err, "is not a complete local day")
+		assert.NotContains(t, err.Error(), "turning on Friction Log")
 		assert.EqualValues(t, 0, restarts.Load())
 		assert.False(t, savedFrictionEnabled(t, dataDir))
 	}

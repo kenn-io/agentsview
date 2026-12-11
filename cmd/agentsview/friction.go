@@ -292,6 +292,10 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		body.FrictionRunDate = &runDate
 	}
 	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{Body: body})
+	if saved != nil && saved.StatusCode == http.StatusBadRequest {
+		// The server refused the run date, so nothing was turned on.
+		return errors.New(daemonErrorMessage(saved.StatusCode, saved.Body))
+	}
 	if saved != nil && saved.StatusCode != http.StatusOK {
 		return fmt.Errorf("turning on Friction Log: %s",
 			daemonErrorMessage(saved.StatusCode, saved.Body))
