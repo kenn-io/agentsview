@@ -551,7 +551,8 @@ func (t *toolset) sessionOverview(
 	exited := false
 	if n := len(out.LastMessages); n > 0 {
 		last := out.LastMessages[n-1]
-		exited = last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
+		exited = detail.Agent == string(parser.AgentClaude) &&
+			last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
 	}
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus), strval(detail.EndedAt),

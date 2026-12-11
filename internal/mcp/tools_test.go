@@ -555,6 +555,23 @@ func TestGetSessionOverview_Status(t *testing.T) {
 	}
 }
 
+// Only Claude records /exit as a command; elsewhere it's plain prompt text.
+func TestGetSessionOverview_PlainExitPromptIsNotAnExit(t *testing.T) {
+	ts, d := newTestToolset(t)
+	recent := fixedNow.Add(-time.Minute).Format(time.RFC3339)
+	dbtest.SeedSession(t, d, "s", "proj", func(s *db.Session) {
+		s.Agent = string(parser.AgentCodex)
+		s.TerminationStatus = new(string(parser.TerminationToolCallPending))
+		s.EndedAt = new(recent)
+	})
+	prompt := dbtest.UserMsg("s", 0, "/exit")
+	prompt.Timestamp = recent
+	dbtest.SeedMessages(t, d, prompt)
+	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+	require.NoError(t, err)
+	assert.Equal(t, "possibly_working", out.Status)
+}
+
 func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
