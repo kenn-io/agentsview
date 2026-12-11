@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,7 +94,12 @@ func indexedArchive(t *testing.T) (string, string) {
 		{"cline", at("cline/sessions/s1/s1.json")},
 	}
 	// A data directory name SQLite would otherwise read as URI syntax.
-	dataDir := filepath.Join(root, "data%41?x#y")
+	// Windows filenames cannot hold the "?".
+	dataName := "data%41?x#y"
+	if runtime.GOOS == "windows" {
+		dataName = "data%41x#y"
+	}
+	dataDir := filepath.Join(root, dataName)
 	require.NoError(t, os.Mkdir(dataDir, 0o700))
 	dbPath := filepath.Join(dataDir, "sessions.db")
 	database, err := db.Open(t.Context(), dbPath)
