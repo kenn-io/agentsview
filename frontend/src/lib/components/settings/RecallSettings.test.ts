@@ -130,13 +130,7 @@ describe("RecallSettings", () => {
     unmount();
 
     settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
-    render(RecallSettings);
-    expect(toggle().disabled).toBe(false);
-  });
-
-  it("keeps Recall off after Test fails on the saved setup", async () => {
-    settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
-    render(RecallSettings);
+    const savedView = render(RecallSettings);
     expect(toggle().disabled).toBe(false);
 
     await listModels(["qwen3:8b"]);
@@ -147,6 +141,14 @@ describe("RecallSettings", () => {
     await screen.findByText("qwen3:8b can't write Recall entries.");
     expect(toggle().disabled).toBe(true);
 
+    await checkModel();
+    expect(toggle().disabled).toBe(false);
+    savedView.unmount();
+    settings.recallExtract = saved();
+    render(RecallSettings);
+    await listModels(["qwen3:8b"]);
+    expect(toggle().disabled).toBe(true);
+    expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
     await checkModel();
     expect(toggle().disabled).toBe(false);
   });
@@ -311,15 +313,6 @@ describe("RecallSettings", () => {
     await fireEvent.input(serverInput(), { target: { value: "https://other.example.test/v1" } });
     expect(screen.queryByText("Saved key")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
-  });
-
-  it("shows one Test hint when a single model is found", async () => {
-    render(RecallSettings);
-    await listModels(["qwen3:8b"]);
-    expect(toggle().disabled).toBe(true);
-    expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
-    await checkModel();
-    expect(toggle().disabled).toBe(false);
   });
 
   it("hides file paths in a Test error", async () => {

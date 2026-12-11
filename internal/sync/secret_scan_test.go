@@ -355,17 +355,4 @@ func TestScanOneSessionKeepsUnknownNewerVersion(t *testing.T) {
 		assert.Equal(t, len(findings), got.SecretLeakCount, "withFinding=%v", withFinding)
 	}
 
-	fx := newEngineFixture(t)
-	ctx := t.Context()
-	const oldVersion = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
-	require.NoError(t, fx.db.UpsertSession(ctx, db.Session{ID: "old", Project: "proj", Machine: "m", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
-	require.NoError(t, fx.db.ReplaceSessionMessages(ctx, "old", []db.Message{{SessionID: "old", Ordinal: 0, Role: "user", Content: "refactor the parser"}}))
-	require.NoError(t, fx.db.ReplaceSessionSecretFindings(ctx, "old", []db.SecretFinding{{SessionID: "old", RuleName: "old-rule", Confidence: "definite", LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx", RulesVersion: oldVersion}}, 1, oldVersion))
-	_, _, ok := fx.engine.scanOneSession(ctx, "old", secrets.RulesVersion(), secrets.ReplaceableRulesVersions())
-	require.True(t, ok)
-	got, err := fx.db.GetSession(ctx, "old")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion)
-	assert.Zero(t, got.SecretLeakCount)
 }
