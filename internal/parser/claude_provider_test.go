@@ -1112,7 +1112,6 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
 		twoCalls    = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"b.txt"}}]}}`
 		firstResult = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"alpha"}]}}`
-		lastResult  = `{"type":"user","uuid":"r2","parentUuid":"r1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"beta"}]}}`
 		newPrompt   = `{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:04Z","message":{"role":"user","content":"Never mind, do something else"}}`
 
 		call   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}}]}}`
@@ -1129,14 +1128,14 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 		initial  []string
 		lastUUID string
 		ordinal  int
-		appends  []string // each is parsed on its own, like one live sync
+		appended string
 		want     *TerminationStatus
 	}{
-		{"parallel calls answered in separate syncs", []string{prompt, twoCalls}, "a1", 2, []string{firstResult + "\n", lastResult + "\n"}, unknown},
-		{"plain prompt after a pending call", []string{prompt, twoCalls}, "a1", 2, []string{newPrompt + "\n"}, unknown},
-		{"assistant turn still being written", []string{prompt, call, failed}, "r1", 3, []string{text + "\n"}, unknown},
-		{"bookkeeping record keeps the stored status", []string{prompt, reply}, "a1", 2, []string{note + "\n"}, nil},
-		{"half-written prompt after a bookkeeping record", []string{prompt, reply}, "a1", 2, []string{note + "\n" + partial}, unknown},
+		{"one of two parallel calls answered", []string{prompt, twoCalls}, "a1", 2, firstResult + "\n", unknown},
+		{"plain prompt after a pending call", []string{prompt, twoCalls}, "a1", 2, newPrompt + "\n", unknown},
+		{"assistant turn still being written", []string{prompt, call, failed}, "r1", 3, text + "\n", unknown},
+		{"bookkeeping record keeps the stored status", []string{prompt, reply}, "a1", 2, note + "\n", nil},
+		{"half-written prompt after a bookkeeping record", []string{prompt, reply}, "a1", 2, note + "\n" + partial, unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1149,32 +1148,26 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 
-			offset := int64(len(content))
-			lastUUID, ordinal := tc.lastUUID, tc.ordinal
-			for _, chunk := range tc.appends {
-				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-				require.NoError(t, err)
-				_, err = f.WriteString(chunk)
-				require.NoError(t, err)
-				require.NoError(t, f.Close())
-				info, err := os.Stat(path)
-				require.NoError(t, err)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(tc.appended)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			info, err := os.Stat(path)
+			require.NoError(t, err)
 
-				outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
-					Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
-					SessionID: "pending", Offset: offset, StartOrdinal: ordinal,
-					LastEntryUUID: lastUUID, StoredUserMessageCount: 1,
-				})
-				require.NoError(t, err)
-				require.Equal(t, IncrementalApplied, status)
-				if tc.want == nil {
-					assert.Nil(t, outcome.TerminationStatus)
-				} else {
-					require.NotNil(t, outcome.TerminationStatus)
-					assert.Equal(t, *tc.want, *outcome.TerminationStatus)
-				}
-				offset, ordinal = info.Size(), ordinal+len(outcome.Messages)
-				lastUUID = gjson.Get(chunk, "uuid").String()
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
+				SessionID: "pending", Offset: int64(len(content)), StartOrdinal: tc.ordinal,
+				LastEntryUUID: tc.lastUUID, StoredUserMessageCount: 1,
+			})
+			require.NoError(t, err)
+			require.Equal(t, IncrementalApplied, status)
+			if tc.want == nil {
+				assert.Nil(t, outcome.TerminationStatus)
+			} else {
+				require.NotNil(t, outcome.TerminationStatus)
+				assert.Equal(t, *tc.want, *outcome.TerminationStatus)
 			}
 		})
 	}

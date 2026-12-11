@@ -464,7 +464,7 @@ func claudeAppendOutcome(newMsgs []ParsedMessage) IncrementalOutcome {
 		HasTotalOutputTokens: hasTotalOut,
 		HasPeakContextTokens: hasPeakCtx,
 	}
-	if slices.ContainsFunc(newMsgs, func(m ParsedMessage) bool { return !m.IsSystem || len(m.ToolResults) > 0 }) {
+	if slices.ContainsFunc(newMsgs, func(m ParsedMessage) bool { return !m.IsSystem }) {
 		var status TerminationStatus
 		if stop := claudeStopReason(newMsgs); stop != "" {
 			status = Classify(newMsgs, stop, false)
