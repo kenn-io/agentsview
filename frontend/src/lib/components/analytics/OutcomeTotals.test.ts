@@ -177,6 +177,12 @@ describe("OutcomeTotals", () => {
     expect(metric(target, "Commits")).toBe("7");
   });
 
+  it("offers no token form while filters block totals", async () => {
+    const target = await render({ githubConfigured: false, unavailable: true, stats: null });
+    expect(target.textContent).not.toContain("Add a GitHub token to load pull-request totals.");
+    expect(target.querySelector(".outcome-add-token")).toBeNull();
+  });
+
   it("keeps a rejected token and its error across a filter change", async () => {
     vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockRejectedValue(new Error("bad token"));
     const onIncludePullRequests = vi.fn();

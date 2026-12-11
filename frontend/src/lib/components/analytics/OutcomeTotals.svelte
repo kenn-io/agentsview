@@ -71,30 +71,36 @@
   <div class="outcome-header">
     <h3 class="chart-title">{m.analytics_outcome_title()}</h3>
     {#if canLoad && githubConfigured && !includePullRequests}
-      <button
+      <Button
         class="outcome-load-prs"
+        size="sm"
+        tone="info"
+        surface="soft"
         title={m.analytics_outcome_include_prs_hint()}
+        label={m.analytics_outcome_include_prs()}
         onclick={onIncludePullRequests}
-      >
-        {m.analytics_outcome_include_prs()}
-      </button>
+      />
     {/if}
   </div>
 
   {#if backendAvailable === true && !githubConfigured}
-    <div class="outcome-setup" class:with-action={!addingToken}>
-      <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
-      {#if !addingToken}
-        <Button
-          class="outcome-add-token"
-          size="sm"
-          tone="info"
-          surface="soft"
-          label={m.analytics_outcome_add_github_token()}
-          onclick={() => (addingToken = true)}
-        />
-      {/if}
-    </div>
+    <!-- Offer the token only when totals can load after the save; an
+         open form stays through a filter change. -->
+    {#if canLoad}
+      <div class="outcome-setup" class:with-action={!addingToken}>
+        <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
+        {#if !addingToken}
+          <Button
+            class="outcome-add-token"
+            size="sm"
+            tone="info"
+            surface="soft"
+            label={m.analytics_outcome_add_github_token()}
+            onclick={() => (addingToken = true)}
+          />
+        {/if}
+      </div>
+    {/if}
     {#if addingToken}
       <div class="outcome-token-form">
         <GithubTokenForm
@@ -225,13 +231,16 @@
 
   /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
      sentence; keep the desktop sm size. */
-  .outcome-setup :global(.outcome-add-token) {
+  .outcome-setup :global(.outcome-add-token),
+  .outcome-header :global(.outcome-load-prs) {
     font-size: 12px;
   }
 
-  /* Settings' width for the field, rather than the panel's full width. */
+  /* Settings' width and control text size for the field and button,
+     rather than the panel's full width and touch type. */
   .outcome-token-form {
     max-width: 480px;
+    --kit-control-font-size: 12px;
   }
 
   .outcome-partial {

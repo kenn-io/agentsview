@@ -231,9 +231,7 @@ describe("AnalyticsPage outcome window", () => {
     input.value = "ghp_example";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await flushEffects();
-    [...document.querySelectorAll<HTMLButtonElement>(".outcome-container button")]
-      .find((button) => button.textContent?.trim() === "Save token")!
-      .click();
+    document.querySelector<HTMLButtonElement>(".outcome-token-form button")!.click();
   }
 
   it("adds a GitHub token in place and loads pull-request totals", async () => {

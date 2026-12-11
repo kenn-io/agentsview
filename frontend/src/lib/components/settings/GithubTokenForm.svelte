@@ -65,7 +65,12 @@
       disabled={saving || settings.saving || !tokenInput.trim()}
       onclick={handleSave}
     >
-      {saving ? m.settings_github_saving() : m.settings_github_save_token()}
+      <!-- Both labels share one cell, so the button keeps the wider
+           label's width and the field doesn't jump while saving. -->
+      <span class="save-labels">
+        <span class:inactive={saving} aria-hidden={saving}>{m.settings_github_save_token()}</span>
+        <span class:inactive={!saving} aria-hidden={!saving}>{m.settings_github_saving()}</span>
+      </span>
     </Button>
   </div>
 
@@ -102,6 +107,18 @@
        field's fixed height. */
     height: auto;
     font-family: var(--font-mono, monospace);
+  }
+
+  .save-labels {
+    display: inline-grid;
+  }
+
+  .save-labels > span {
+    grid-area: 1 / 1;
+  }
+
+  .save-labels > .inactive {
+    visibility: hidden;
   }
 
   .msg {
