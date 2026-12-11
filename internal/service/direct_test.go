@@ -1007,7 +1007,12 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			if tc.mode == "removed" {
 				require.NoError(t, os.Remove(paths[1]))
 			}
-			detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+			var opts []service.DirectBackendOption
+			if tc.mode == "unstored" {
+				// A --no-sync server still syncs a full Codex ID it hasn't stored.
+				opts = append(opts, service.WithoutUnindexedSync())
+			}
+			detail, err := service.NewDirectBackend(d, engine, opts...).Sync(t.Context(), input)
 			if tc.mode == "unconfigured" {
 				require.ErrorContains(t, err, "no session found")
 				assert.Nil(t, detail)

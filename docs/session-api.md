@@ -1477,8 +1477,9 @@ returns HTTP 409 while startup ingestion is incomplete or another sync holds
 the engine. Only a refusal before the parent refresh acquired its lock carries
 the code `session_refresh_not_started`; other conflicts do not authorize a
 refresh retry. A session with no transcript, or one that is excluded or
-trashed, returns HTTP 409 with the code `session_not_found`. When startup ingestion is deferred, its automatic fallback
-starts after a 30-second grace period.
+trashed, returns HTTP 409 with the code `session_not_found`. When startup
+ingestion is deferred, its automatic fallback starts after a 30-second grace
+period.
 
 Pass `--no-sync` to read archived usage without refreshing source transcripts.
 This keeps the full subagent rollup and the exit codes above; combine it with

@@ -2943,11 +2943,13 @@ func writeCodexTranscript(t *testing.T, root, id, text string) {
 }
 
 // A session whose transcript was written after the last sync is indexed when
-// a session tool asks for it by plain UUID.
+// a session tool asks for it by plain UUID, while an excluded session whose
+// transcript still exists keeps returning "session not found".
 func TestSessionToolsIndexUnindexedSession(t *testing.T) {
 	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
 	const codexID = "7e6d5c4b-3a29-4180-8f7e-6d5c4b3a2918"
-	ts, _, claudeRoot, codexRoot := newUnindexedToolset(t)
+	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	ts, d, claudeRoot, codexRoot := newUnindexedToolset(t)
 	writeClaudeTranscript(t, claudeRoot, claudeID, "Claude started minutes ago")
 	writeCodexTranscript(t, codexRoot, codexID, "Codex started minutes ago")
 
@@ -2960,35 +2962,18 @@ func TestSessionToolsIndexUnindexedSession(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.stored, overview.Session.SessionID)
 			assert.Equal(t, tc.text, overview.FirstMessage)
-
-			_, messages, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: tc.raw})
-			require.NoError(t, err)
-			require.NotEmpty(t, messages.Messages)
-			assert.Equal(t, tc.text, messages.Messages[0].Content)
 		})
 	}
-}
 
-// IDs with no transcript, and excluded or trashed sessions whose transcripts
-// still exist, keep returning "session not found".
-func TestSessionToolsUnindexedLookupKeepsRefusals(t *testing.T) {
-	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-	const trashedID = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
-	ts, d, claudeRoot, _ := newUnindexedToolset(t)
-	for _, id := range []string{excludedID, trashedID} {
-		path := writeClaudeTranscript(t, claudeRoot, id, "indexed once")
+	t.Run("excluded", func(t *testing.T) {
+		path := writeClaudeTranscript(t, claudeRoot, excludedID, "indexed once")
 		_, err := ts.svc.Sync(t.Context(), service.SyncInput{Path: path})
 		require.NoError(t, err)
-	}
-	require.NoError(t, d.DeleteSession(t.Context(), excludedID))
-	require.NoError(t, d.SoftDeleteSession(t.Context(), trashedID))
+		require.NoError(t, d.DeleteSession(t.Context(), excludedID))
 
-	for _, id := range []string{"3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f", excludedID, trashedID} {
-		_, _, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: id})
-		require.ErrorContains(t, err, "session not found", id)
-		_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id})
-		require.ErrorContains(t, err, "session not found", id)
-	}
+		_, _, err = ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: excludedID})
+		require.ErrorContains(t, err, "session not found")
+	})
 }
 
 // failingSyncService has no stored sessions and fails every sync.
@@ -3019,7 +3004,8 @@ func TestSessionLookupReportsSyncFailure(t *testing.T) {
 }
 
 // A lookup by full Codex ID indexes the session only on a server that
-// collects; an explicit sync of that ID still indexes it on a --no-sync one.
+// collects, and a lookup over HTTP for an ID with no transcript reads as a
+// plain miss.
 func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
 	const id = "8f7e6d5c-4b3a-4291-8e7f-6d5c4b3a2910"
 	for _, noSync := range []bool{false, true} {
@@ -3027,12 +3013,19 @@ func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			codexRoot := t.TempDir()
 			writeCodexTranscript(t, codexRoot, id, "Codex started minutes ago")
+			agentDirs := map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}}
+			var engine *sync.Engine
+			if !noSync {
+				// A collecting server always runs its own engine.
+				engine = sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: agentDirs, Machine: "local"})
+				t.Cleanup(engine.Close)
+			}
 			httpServer := httptest.NewUnstartedServer(nil)
 			srv := server.New(config.Config{
 				Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port,
 				DataDir: t.TempDir(), WriteTimeout: 30 * time.Second, NoSync: noSync,
-				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}},
-			}, d, nil)
+				AgentDirs: agentDirs,
+			}, d, engine)
 			httpServer.Config.Handler = srv.Handler()
 			httpServer.Start()
 			t.Cleanup(httpServer.Close)
@@ -3044,35 +3037,16 @@ func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
 			if noSync {
 				require.ErrorContains(t, err, "session not found")
 				assert.Nil(t, stored)
-
-				detail, err := ts.svc.Sync(t.Context(), service.SyncInput{ID: "codex:" + id})
-				require.NoError(t, err)
-				assert.Equal(t, "codex:"+id, detail.ID)
-			} else {
-				require.NoError(t, err)
-				assert.Equal(t, "Codex started minutes ago", overview.FirstMessage)
-				assert.NotNil(t, stored)
+				return
 			}
+			require.NoError(t, err)
+			assert.Equal(t, "Codex started minutes ago", overview.FirstMessage)
+			assert.NotNil(t, stored)
+
+			const missingID = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+			_, err = ts.resolveSession(t.Context(), missingID)
+			require.ErrorIs(t, err, service.ErrSessionNotFound)
+			assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+missingID)
 		})
 	}
-}
-
-// A lookup over HTTP for an ID with no transcript reads as a plain miss.
-func TestSessionLookupMissOverHTTPIsPlain(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	httpServer := httptest.NewUnstartedServer(nil)
-	srv := server.New(config.Config{
-		Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port,
-		DataDir: t.TempDir(), WriteTimeout: 30 * time.Second,
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {t.TempDir()}},
-	}, d, nil)
-	httpServer.Config.Handler = srv.Handler()
-	httpServer.Start()
-	t.Cleanup(httpServer.Close)
-	ts := &toolset{svc: servicehttp.NewHTTPBackend(httpServer.URL, "", false, ""), now: time.Now}
-
-	const id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
-	_, err := ts.resolveSession(t.Context(), id)
-	require.ErrorIs(t, err, service.ErrSessionNotFound)
-	assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+id)
 }

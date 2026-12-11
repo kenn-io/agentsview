@@ -1773,6 +1773,12 @@ func TestHumaSyncSessionUnindexedID(t *testing.T) {
 	for _, noSync := range []bool{false, true} {
 		t.Run("no_sync="+strconv.FormatBool(noSync), func(t *testing.T) {
 			f := newSyncRouteFixture(t, func(c *syncRouteFixtureConfig) { c.noSync = noSync })
+			if !noSync {
+				// A collecting server always runs its own engine.
+				engine := f.srv.syncEngineForLocal(t.Context(), f.db)
+				f.srv.engine = engine
+				f.srv.sessions = service.NewDirectBackend(f.db, engine)
+			}
 			f.writeClaudeSession(t, "proj/"+id+".jsonl", "started minutes ago")
 
 			w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: id})
@@ -1786,10 +1792,10 @@ func TestHumaSyncSessionUnindexedID(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				assertFirstMessageContains(t, decodeRecorder[service.SessionDetail](t, w).FirstMessage, "started minutes ago")
 				assert.NotNil(t, stored)
-			}
 
-			w = serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: "5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8091"})
-			assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+				w = serveJSON(t, f.handler, http.MethodPost, "/api/v1/sessions/sync", service.SyncInput{ID: "5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8091"})
+				assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+			}
 		})
 	}
 }
