@@ -94,7 +94,7 @@ client sees these tools:
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `search_sessions`             | Full-text search across recorded sessions                                                                 |
 | `list_sessions`               | List recent or filtered sessions                                                                          |
-| `get_session_overview`        | Fetch metadata and a compact message preview                                                              |
+| `get_session_overview`        | Fetch metadata, a message preview, and whether the session may still be working                           |
 | `get_compaction_summaries`    | Read compaction summaries for one or more sessions                                                        |
 | `get_messages`                | Read paginated message bodies from one session                                                            |
 | `get_memory_status`           | Report archive, lexical, semantic, and source readiness                                                   |
@@ -137,16 +137,18 @@ has not linked it in `filing`. Both tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
-With `list_sessions`, you can filter by `labels` (every listed label must match),
-`model` (an exact model name recorded on a session's messages or usage events; matched over the whole session, while date filters select by session activity; each row lists its `models`), `include_children` (also return subagent and fork sessions, each matched on its own models),
-and `pr` (`owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`). Each
-returned row includes the session's labels, pull request links, and parent
-session. For details, see [labels](/docs/session-api/#agentsview-session-label)
-and [pull request links](/docs/session-api/#pull-request-links). The response
-sets `models_available` to `false` when the upstream server predates model
-reporting, so an empty `models` list there means unknown. Connection
-instructions use the `pr` filter before `search_content` finds references in
-tool results.
+With `list_sessions`, you can filter by `labels` (every listed label must
+match), `model` (an exact model name recorded on a session's messages or usage
+events; matched over the whole session, while date filters select by session
+activity; each row lists its `models`), `include_children` (also return subagent
+and fork sessions, each matched on its own models), and `pr` (`owner/repo`,
+`owner/repo#123`, or `github.com::owner/repo#123`). Each returned row includes
+the session's labels, pull request links, and parent session. For details, see
+[labels](/docs/session-api/#agentsview-session-label) and
+[pull request links](/docs/session-api/#pull-request-links). The response sets
+`models_available` to `false` when the upstream server predates model reporting,
+so an empty `models` list there means unknown. Connection instructions use the
+`pr` filter before `search_content` finds references in tool results.
 
 With Docbank and every optional tool enabled, the full tool list is about 99 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 99 KB.

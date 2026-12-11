@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -504,6 +506,91 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	require.Len(t, out.Entries, 1)
 	assert.Equal(t, "semantic-entry", out.Entries[0].ID)
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
+}
+
+// midReadService runs during after Messages reads, as when a sync
+// lands between the overview's reads.
+type midReadService struct {
+	service.SessionService
+	during func()
+}
+
+func (s midReadService) Messages(
+	ctx context.Context, id string, f service.MessageFilter,
+) (*service.MessageList, error) {
+	list, err := s.SessionService.Messages(ctx, id, f)
+	s.during()
+	return list, err
+}
+
+func TestGetSessionOverview_Status(t *testing.T) {
+	recent := fixedNow.Add(-30 * time.Second).Format(time.RFC3339)
+	old := fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	future := fixedNow.AddDate(1, 0, 0).Format(time.RFC3339)
+	at := func(m db.Message, ts string) db.Message {
+		m.Timestamp = ts
+		return m
+	}
+	reply := at(dbtest.AsstMsg("s", 1, "done"), old)
+	exit := at(dbtest.UserMsg("s", 1, "/exit"), old)
+	state := func(termination, ended string) func(*db.Session) {
+		return func(s *db.Session) {
+			s.TerminationStatus, s.EndedAt = new(termination), new(ended)
+		}
+	}
+	tests := []struct {
+		name    string
+		session func(*db.Session)
+		last    db.Message
+		resumed bool // a new turn is saved while messages are read
+		resumeM bool // and it adds a message
+		status  string
+	}{
+		{"new turn lands mid-read", state("awaiting_user", old), reply, true, false, "possibly_working"},
+		{"resumed after exit mid-read", state("clean", old), exit, true, true, "possibly_working"},
+		{"written a year from now", state("clean", future), reply, false, false, "unknown"},
+		{"clean quiet two hours", state("clean", old), reply, false, false, "unknown"},
+		{"finished turn automated-looking prompt", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.IsAutomated = true
+		}, reply, false, false, "waiting_on_user"},
+		{"finished turn non-interactive run", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.IsAutomated, s.SessionKind = true, parser.SessionKindNonInteractive
+		}, reply, false, false, "ended"},
+		{"finished turn subagent", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.RelationshipType = "subagent"
+		}, reply, false, false, "ended"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "s", "proj", tc.session)
+			opener := at(dbtest.UserMsg("s", 0, "start"), fixedNow.Add(-3*time.Hour).Format(time.RFC3339))
+			dbtest.SeedMessages(t, d, opener, tc.last)
+			if tc.resumed {
+				ts.svc = midReadService{ts.svc, sync.OnceFunc(func() {
+					dbtest.SeedSession(t, d, "s", "proj", tc.session, state("tool_call_pending", recent))
+					if tc.resumeM {
+						dbtest.SeedMessages(t, d, at(dbtest.AsstMsg("s", 2, "resuming"), recent))
+					}
+				})}
+			}
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, out.Status)
+			assert.NotEmpty(t, out.StatusGuess)
+			if !tc.resumeM {
+				assert.Equal(t, tc.last.Timestamp, out.LastMessageAt)
+				return
+			}
+			// The new message is quoted, with its time.
+			assert.Equal(t, recent, out.LastMessageAt)
+			require.NotEmpty(t, out.LastMessages)
+			assert.Equal(t, "resuming", out.LastMessages[len(out.LastMessages)-1].Content)
+		})
+	}
 }
 
 func TestGetSessionOverview(t *testing.T) {
