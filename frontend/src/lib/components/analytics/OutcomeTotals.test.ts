@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { cleanup, fireEvent, render as renderComponent, screen } from "@testing-library/svelte";
 import { mount, tick } from "svelte";
 import OutcomeTotals from "./OutcomeTotals.svelte";
-import type { DbStatsOutcomeStats } from "../../api/generated/index.js";
+import { ConfigService, type DbStatsOutcomeStats } from "../../api/generated/index.js";
+import { settings } from "../../stores/settings.svelte.js";
 
 // The API has always been able to return git and GitHub outcomes, and no page
 // ever asked for them, so commits and pull requests existed on the command
@@ -45,8 +47,30 @@ function metric(target: HTMLElement, label: string): string {
 
 describe("OutcomeTotals", () => {
   afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    settings.githubConfigured = false;
     document.body.innerHTML = "";
   });
+
+  const setupProps = {
+    stats: null,
+    loading: false,
+    error: null,
+    includePullRequests: false,
+    githubConfigured: false,
+    backendAvailable: true,
+    onRetry: () => {},
+  };
+
+  async function submitToken(): Promise<HTMLInputElement> {
+    await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
+    const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
+    expect(document.activeElement).toBe(input);
+    await fireEvent.input(input, { target: { value: "ghp_example" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
+    return input;
+  }
 
   it("shows the commit totals the API returns", async () => {
     const target = await render({
@@ -148,10 +172,47 @@ describe("OutcomeTotals", () => {
       githubConfigured: false,
       stats: { repos_active: 1, commits: 7, loc_added: 0, loc_removed: 0, files_changed: 1 },
     });
-    expect(target.textContent).toContain(
-      "Configure GitHub in Settings to load pull-request totals.",
-    );
+    expect(target.textContent).toContain("Add a GitHub token to load pull-request totals.");
     expect(target.querySelector(".outcome-load-prs")).toBeNull();
     expect(metric(target, "Commits")).toBe("7");
+  });
+
+  it("keeps a rejected token and its error across a filter change", async () => {
+    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockRejectedValue(new Error("bad token"));
+    const onIncludePullRequests = vi.fn();
+    const props = { ...setupProps, onIncludePullRequests };
+    const { rerender } = renderComponent(OutcomeTotals, { props });
+    const input = await submitToken();
+    await vi.waitFor(() => expect(screen.queryByText("bad token")).not.toBeNull());
+
+    await rerender({ ...props, unavailable: true });
+    await rerender({ ...props, unavailable: false });
+
+    expect(input.isConnected).toBe(true);
+    expect(input.value).toBe("ghp_example");
+    expect(screen.queryByText("bad token")).not.toBeNull();
+    expect(onIncludePullRequests).not.toHaveBeenCalled();
+  });
+
+  it.each(["filtered", "unmounted"])("starts no lookup when the save finishes %s", async (when) => {
+    let finishSave!: () => void;
+    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = () => resolve({} as never);
+        }),
+    );
+    const onIncludePullRequests = vi.fn();
+    const props = { ...setupProps, onIncludePullRequests };
+    const { rerender, unmount } = renderComponent(OutcomeTotals, { props });
+    await submitToken();
+
+    if (when === "filtered") await rerender({ ...props, unavailable: true });
+    else unmount();
+    finishSave();
+
+    await vi.waitFor(() => expect(settings.saving).toBe(false));
+    expect(settings.githubConfigured).toBe(true);
+    expect(onIncludePullRequests).not.toHaveBeenCalled();
   });
 });

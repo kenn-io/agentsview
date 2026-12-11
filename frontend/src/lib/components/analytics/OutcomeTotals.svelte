@@ -1,8 +1,9 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { Card } from "@kenn-io/kit-ui";
+  import { Button, Card } from "@kenn-io/kit-ui";
   import type { DbStatsOutcomeStats } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
+  import GithubTokenForm from "../settings/GithubTokenForm.svelte";
   import PanelStatus from "./PanelStatus.svelte";
 
   interface Props {
@@ -63,6 +64,7 @@
 
   const skipped = $derived(stats?.skipped ?? []);
   const canLoad = $derived(backendAvailable === true && !unavailable);
+  let addingToken = $state(false);
 </script>
 
 <div class="outcome-container">
@@ -79,8 +81,30 @@
     {/if}
   </div>
 
-  {#if canLoad && !githubConfigured}
-    <div class="outcome-empty">{m.analytics_outcome_configure_github()}</div>
+  {#if backendAvailable === true && !githubConfigured}
+    <div class="outcome-setup" class:with-action={!addingToken}>
+      <span class="outcome-empty">{m.analytics_outcome_configure_github()}</span>
+      {#if !addingToken}
+        <Button
+          class="outcome-add-token"
+          size="sm"
+          tone="info"
+          surface="soft"
+          label={m.analytics_outcome_add_github_token()}
+          onclick={() => (addingToken = true)}
+        />
+      {/if}
+    </div>
+    {#if addingToken}
+      <div class="outcome-token-form">
+        <GithubTokenForm
+          autofocus
+          onsaved={() => {
+            if (canLoad) onIncludePullRequests();
+          }}
+        />
+      </div>
+    {/if}
   {/if}
 
   {#if backendAvailable === false}
@@ -178,6 +202,31 @@
   .outcome-loading {
     font-size: 11px;
     color: var(--text-muted);
+  }
+
+  .outcome-setup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* The action belongs to the sentence above it, so the larger gap
+     goes below it, before the cards. */
+  .outcome-setup.with-action,
+  .outcome-token-form {
+    margin-bottom: 4px;
+  }
+
+  /* Touch type grows kit-ui's sm text to 15px, louder than the 11px
+     sentence; keep the desktop sm size. */
+  .outcome-setup :global(.outcome-add-token) {
+    font-size: 12px;
+  }
+
+  /* Settings' width for the field, rather than the panel's full width. */
+  .outcome-token-form {
+    max-width: 480px;
   }
 
   .outcome-partial {
