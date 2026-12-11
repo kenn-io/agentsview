@@ -812,6 +812,14 @@
     gap: var(--space-2);
   }
 
+  /* A folder path wraps flush left, without a command's hanging indent. */
+  .chrome-folder :global(.kit-copy-command__text),
+  .chrome-folder :global(.kit-copy-command__text span.first) {
+    width: auto;
+    padding-left: 0;
+    text-indent: 0;
+  }
+
   /* On a phone, the status stays beside the title and the buttons wrap
    * together onto the next row, left-aligned with the title. */
   @media (max-width: 640px) {
