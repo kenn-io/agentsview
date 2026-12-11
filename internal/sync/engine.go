@@ -515,6 +515,9 @@ type Engine struct {
 	// workerCountOverride is a test seam for exercising the production worker
 	// floor and cap independently of the host CPU count.
 	workerCountOverride int
+	// passTurnOverride replaces how long a pass runs after a live handoff
+	// before it hands off again, so tests need not time real handoffs.
+	passTurnOverride func(handoff time.Duration) time.Duration
 	// parseAdmissionObserver is a cardinality-test seam; result admission
 	// reports results seen and still held for the current source.
 	parseAdmissionObserver func(yielded, retained int)
@@ -9255,6 +9258,9 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 	pauseAt := -1
 	paused := false
+	// turnEnded fires when the running time the pass is owed after its last
+	// handoff runs out while live work waits, so the pass then hands off.
+	var turnEnded <-chan time.Time
 	resumeGate := func() {
 		if paused {
 			gate.resumeAll()
@@ -9298,7 +9304,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		var r syncJob
 		for {
-			if gate != nil && e.syncMu.liveWaiting() && len(pending) > 0 {
+			if gate != nil && e.syncMu.liveWaiting() && len(pending) > 0 && gate.pass.turnLeft() <= 0 {
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
@@ -9313,9 +9319,25 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !archiveRetention && len(pending) > 0 {
 				pressure = budget.pressureSignal()
 			}
+			// Every pass shares one arrivals channel, so live work that ran
+			// during a handoff can consume a signal meant for this pass. Check
+			// the queue directly so waiting live work always gets a turn.
+			if gate != nil && pauseAt < 0 && turnEnded == nil && e.syncMu.liveWaiting() {
+				if wait := gate.pass.turnLeft(); wait > 0 {
+					turnEnded = time.After(wait)
+				} else {
+					e.syncMu.signalLive()
+				}
+			}
 			select {
 			case <-arrivals:
 				if pauseAt >= 0 {
+					continue
+				}
+				if wait := gate.pass.turnLeft(); wait > 0 {
+					if turnEnded == nil {
+						turnEnded = time.After(wait)
+					}
 					continue
 				}
 				pauseAt = gate.stop()
@@ -9331,6 +9353,11 @@ func (e *Engine) collectAndBatchWithOptions(
 					handoff()
 					turn.drop()
 				}
+				continue
+			case <-turnEnded:
+				turnEnded = nil
+				// Recheck through arrivals; the live waiter may be gone.
+				e.syncMu.signalLive()
 				continue
 			case <-ctx.Done():
 				resumeGate()
@@ -9984,7 +10011,7 @@ flush:
 		)
 	}
 	flushPending()
-	if gate != nil && ctx.Err() == nil {
+	if gate != nil && ctx.Err() == nil && gate.pass.turnLeft() <= 0 {
 		handoff()
 		if err := turn.hold(ctx); err != nil {
 			resumeGate()
