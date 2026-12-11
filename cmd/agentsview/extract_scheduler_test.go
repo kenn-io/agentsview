@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -567,6 +569,91 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	more, err = scan(ctx)
 	require.NoError(t, err)
 	assert.False(t, more, "an empty page asks for no further pass")
+}
+
+func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "test.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	seed := func(id string) {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "proj", Machine: "m", Agent: "claude",
+			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+		}))
+	}
+	// The failing sessions sort first and fill a whole page.
+	for i := range extractScanPage {
+		seed(fmt.Sprintf("a-bad%03d", i))
+	}
+	for i := range 10 {
+		seed(fmt.Sprintf("b-ok%03d", i))
+	}
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { raw.Close() })
+	_, err = raw.ExecContext(ctx, `CREATE TRIGGER fail_scan
+		BEFORE UPDATE OF secrets_rules_version ON sessions
+		WHEN NEW.id LIKE 'a-bad%'
+		BEGIN SELECT RAISE(ABORT, 'scan write failed'); END`)
+	require.NoError(t, err)
+
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
+	scanned := func() int {
+		var n int
+		require.NoError(t, raw.QueryRowContext(ctx,
+			"SELECT count(*) FROM sessions WHERE secrets_rules_version = ?",
+			secrets.RulesVersion()).Scan(&n))
+		return n
+	}
+
+	// The scan runs a few passes, as the scheduler does while it reports
+	// more work; the 200 failures must not keep the later sessions out.
+	for range 3 {
+		_, err := scan(ctx)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 10, scanned(), "sessions behind a full page of failures get scanned")
+}
+
+func TestFullSecretScanContinuesWhenItsAnchorSessionIsDeleted(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	for i := range extractScanPage + 10 {
+		id := fmt.Sprintf("s%03d", i)
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "proj", Machine: "m", Agent: "claude",
+			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+		}))
+	}
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
+	more, err := scan(ctx)
+	require.NoError(t, err)
+	require.True(t, more)
+	// The page's last session disappears before the next page.
+	require.NoError(t, database.DeleteSession(ctx, fmt.Sprintf("s%03d", extractScanPage-1)))
+
+	more, err = scan(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+		Fingerprint:  "test",
+		QuietCutoff:  time.Now().Add(-time.Hour),
+		ScanVersions: []string{secrets.RulesVersion()},
+	})
+	require.NoError(t, err)
+	assert.Len(t, ids, extractScanPage+9, "the sessions behind the deleted anchor got scanned")
 }
 
 // seedScanVersionSession adds a settled session and stamps it with a scan
