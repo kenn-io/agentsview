@@ -289,6 +289,25 @@ func TestSaveRecallExtractKeyFileCleanup(t *testing.T) {
 		}},
 		{"insights", shared("[insights]", false), retained},
 		{"insights home", shared("[insights]", true), retained},
+		{"remote relative token", func(t *testing.T, cfg *Config) string {
+			t.Helper()
+			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+			t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
+			path := generated(t, cfg)
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			extra := fmt.Sprintf("\n[remote]\nurl = \"https://example.test\"\ntoken_file = %q\n", filepath.Base(path))
+			require.NoError(t, os.WriteFile(cfg.configPath(), append(data, extra...), 0o600))
+			return path
+		}, func(t *testing.T, cfg *Config, path string) {
+			t.Helper()
+			remote, err := LoadRemote()
+			require.NoError(t, err)
+			assert.Equal(t, path, remote.TokenFile)
+			key, err := remote.ReadToken()
+			require.NoError(t, err)
+			assert.Equal(t, "first", key)
+		}},
 		{"hand written", func(t *testing.T, cfg *Config) string {
 			t.Helper()
 			path := filepath.Join(testutil.PrivateTempDir(t), "box.key")
