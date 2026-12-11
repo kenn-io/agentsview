@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -582,21 +581,17 @@ func printReport(w io.Writer, report compareReport) {
 	}
 	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	header := []string{"client", "scope"}
-	for _, b := range report.Builds {
-		for _, col := range []string{"right", "no direct reads", "failed", "median calls", "tokens"} {
-			header = append(header, b.Label+" "+col)
-		}
-	}
-	fmt.Fprintln(tw, strings.Join(header, "\t"))
+	fmt.Fprintln(tw, "client\tscope\tbuild\tright\tno direct reads\tfailed\tmedian calls\ttokens")
 	for _, row := range report.Rows {
-		cells := []string{string(row.Client), row.Scope}
-		for _, t := range row.Builds {
-			cells = append(cells,
-				fmt.Sprintf("%d/%d", t.Right, t.Runs), fmt.Sprintf("%d/%d", t.NoDirectReads, t.Runs-t.Failed),
-				strconv.Itoa(t.Failed), fmt.Sprintf("%.1f", t.MedianCalls), strconv.FormatInt(t.Tokens, 10))
+		for i, t := range row.Builds {
+			label := ""
+			if i < len(report.Builds) {
+				label = report.Builds[i].Label
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d/%d\t%d/%d\t%d\t%.1f\t%d\n",
+				row.Client, row.Scope, label, t.Right, t.Runs, t.NoDirectReads, t.Runs-t.Failed,
+				t.Failed, t.MedianCalls, t.Tokens)
 		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
 	}
 	_ = tw.Flush()
 	for _, r := range report.Runs {
@@ -606,15 +601,26 @@ func printReport(w io.Writer, report compareReport) {
 	}
 }
 
-// progressLine reports one finished run. A failed run's reads were not
-// established, so they print as unknown rather than as direct reads.
+// progressLine reports one finished run on one short line. A failed run's
+// reads were not established, so they print as unknown rather than as direct
+// reads.
 func progressLine(r attemptResult) string {
-	reads := strconv.FormatBool(r.NoDirectReads)
-	if r.Failed != "" {
-		reads = "unknown"
+	verdict, reads := "wrong", "unknown"
+	if r.Right {
+		verdict = "right"
 	}
-	return strings.TrimRight(fmt.Sprintf("%-6s %-24s run %d %-10s right=%-5v no-direct-reads=%-7s %s",
-		r.Client, r.Question, r.Attempt, r.Build, r.Right, reads, r.Failed), " ")
+	if r.Failed == "" {
+		reads = map[bool]string{true: "no", false: "yes"}[r.NoDirectReads]
+	}
+	line := fmt.Sprintf("%s %s run %d %s: %s, direct reads %s", r.Client, r.Question, r.Attempt, r.Build, verdict, reads)
+	if r.Failed != "" {
+		failed := strings.Join(strings.Fields(r.Failed), " ")
+		if len(failed) > 60 {
+			failed = failed[:57] + "..."
+		}
+		line += " (" + failed + ")"
+	}
+	return line
 }
 
 func buildLabels(paths []string) []string {

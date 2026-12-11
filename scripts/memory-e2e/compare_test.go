@@ -151,29 +151,29 @@ func TestPrintReportRatesReadsOverFinishedRuns(t *testing.T) {
 		}}},
 	})
 	fields := strings.Fields(strings.Split(out.String(), "\n")[3])
-	assert.Equal(t, []string{"claude", "total", "1/3", "1/2", "1"}, fields[:5])
+	assert.Equal(t, []string{"claude", "total", "x", "1/3", "1/2", "1"}, fields[:6])
 }
 
-func TestPrintReportLabelsEveryBuildColumn(t *testing.T) {
+func TestPrintReportKeepsLinesNarrowWithTwoBuilds(t *testing.T) {
 	var out strings.Builder
 	printReport(&out, compareReport{
 		Builds: []buildInfo{{Label: "x"}, {Label: "y"}},
 		Rows:   []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{{Runs: 1}, {Runs: 1}}}},
 	})
-	header := strings.Split(out.String(), "\n")[3]
-	for _, label := range []string{"x", "y"} {
-		for _, col := range []string{"right", "no direct reads", "failed", "median calls", "tokens"} {
-			assert.Contains(t, header, label+" "+col)
-		}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")[3:]
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[1], "x")
+	assert.Contains(t, lines[2], "y")
+	for _, line := range lines {
+		assert.LessOrEqual(t, len(line), 100)
 	}
 }
 
 func TestProgressLineLeavesReadsUnknownForFailedRuns(t *testing.T) {
-	failed := progressLine(attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Failed: "agent: timeout"})
-	assert.Contains(t, failed, "no-direct-reads=unknown")
-	assert.NotContains(t, failed, "no-direct-reads=false")
+	failed := progressLine(attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Failed: "agent: timeout\nafter 5m"})
+	assert.Equal(t, "claude q run 1 b: wrong, direct reads unknown (agent: timeout after 5m)", failed)
 	finished := progressLine(attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Right: true})
-	assert.Contains(t, finished, "no-direct-reads=false")
+	assert.Equal(t, "claude q run 1 b: right, direct reads yes", finished)
 }
 
 func TestPreflight(t *testing.T) {
