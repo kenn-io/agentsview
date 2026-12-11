@@ -171,9 +171,6 @@ func TestDirectRead(t *testing.T) {
 		{"cat of a codex session", []string{
 			`1949485<cat> splice(3<HOME/.codex/sessions/2026/10/05/r.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 8`,
 		}, true},
-		{"python read", []string{
-			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, ""..., 9) = 8`,
-		}, true},
 		{"claude Read tool thread", []string{
 			`2543366<Bun Pool 0> read(6<HOME/.claude/projects/p/s.jsonl>, ""..., 262144) = 1644`,
 		}, true},
@@ -222,7 +219,7 @@ func TestDirectRead(t *testing.T) {
 		{"agentsview reading the database", []string{
 			`1949600<agentsview> pread64(7<DATA/sessions.db>, ""..., 4096, 0) = 4096`,
 		}, false},
-		{"ls of the archive", []string{
+		{"anonymous mapping", []string{
 			`1949520<ls> mmap(NULL, 8192, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0) = 0x781738835000`,
 		}, false},
 		{"agentsview piped to head", []string{

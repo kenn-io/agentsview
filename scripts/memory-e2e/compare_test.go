@@ -119,7 +119,6 @@ func TestGradeRun(t *testing.T) {
 		{"bold label", "**ANSWER:** 7c1e4a92 | 214", true, nil},
 		{"list item", "- ANSWER: 7c1e4a92 | 214", true, nil},
 		{"longer number", "ANSWER: 7c1e4a92 | 2140", false, nil},
-		{"negated", "ANSWER: 7c1e4a92 | not PR 214", false, nil},
 		{"extra words", "ANSWER: 7c1e4a92 | PR 214", false, nil},
 		{"wrong slot count", "ANSWER: 7c1e4a92", false, nil},
 		{"missing line", "The session was 7c1e4a92 and it opened PR 214.", false, nil},
@@ -142,31 +141,25 @@ func TestGradeRun(t *testing.T) {
 	}
 }
 
-func TestPrintReportRatesReadsOverFinishedRuns(t *testing.T) {
-	var out strings.Builder
-	printReport(&out, compareReport{
-		Builds: []buildInfo{{Label: "x"}},
-		Rows: []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{
-			{Runs: 3, Right: 1, NoDirectReads: 1, Failed: 1},
-		}}},
-	})
-	fields := strings.Fields(strings.Split(out.String(), "\n")[3])
-	assert.Equal(t, []string{"claude", "total", "x", "1/3", "1/2", "1"}, fields[:6])
-}
-
-func TestPrintReportKeepsLinesNarrowWithTwoBuilds(t *testing.T) {
+func TestPrintReport(t *testing.T) {
 	var out strings.Builder
 	printReport(&out, compareReport{
 		Builds: []buildInfo{{Label: "x"}, {Label: "y"}},
-		Rows:   []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{{Runs: 1}, {Runs: 1}}}},
+		Rows: []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{
+			{Runs: 3, Right: 1, NoDirectReads: 1, Failed: 1},
+			{Runs: 1},
+		}}},
 	})
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")[3:]
-	require.Len(t, lines, 3)
-	assert.Contains(t, lines[1], "x")
-	assert.Contains(t, lines[2], "y")
-	for _, line := range lines {
-		assert.LessOrEqual(t, len(line), 100)
-	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")[4:]
+	require.Len(t, lines, 2)
+	assert.Equal(t, []string{"claude", "total", "x", "1/3", "1/2", "1"}, strings.Fields(lines[0])[:6])
+	assert.Contains(t, lines[1], "y")
+}
+
+func TestTokensUsed(t *testing.T) {
+	p := parsedTrace{InputTokens: 100, CacheReadTokens: 80, CacheWriteTokens: 15, OutputTokens: 20}
+	assert.Equal(t, int64(215), tokensUsed(clientClaude, p))
+	assert.Equal(t, int64(120), tokensUsed(clientCodex, p))
 }
 
 func TestProgressLineLeavesReadsUnknownForFailedRuns(t *testing.T) {

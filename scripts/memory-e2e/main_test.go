@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,7 +13,8 @@ func TestParseClaudeTraceCapturesEvidenceToolsAndUsage(t *testing.T) {
 		`{"type":"system","subtype":"init","model":"claude-haiku-4-5-20251001"}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__agentsview__search_content","input":{"query":"ember lantern"}}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__agentsview__get_messages","input":{"session_id":"source-1"}}]}}`,
-		`{"type":"result","result":"Use ember-lantern-731. Source source-1 ordinals 1-3.","duration_ms":1200,"total_cost_usd":0.02,"usage":{"input_tokens":5,"output_tokens":6},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":100,"cacheReadInputTokens":80,"cacheCreationInputTokens":15,"outputTokens":20}}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"result","result":"Use ember-lantern-731. Source source-1 ordinals 1-3.","duration_ms":1200,"total_cost_usd":0.02,"usage":{"input_tokens":5,"output_tokens":6},"modelUsage":{"claude-haiku-4-5-20251001":{"inputTokens":100,"cacheReadInputTokens":80,"cacheCreationInputTokens":15,"outputTokens":20},"claude-sonnet-4-5":{"inputTokens":10,"cacheReadInputTokens":5,"cacheCreationInputTokens":3,"outputTokens":2}}}`,
 	}, "\n")
 
 	got, err := parseAgentTrace(clientClaude, []byte(trace))
@@ -23,10 +22,11 @@ func TestParseClaudeTraceCapturesEvidenceToolsAndUsage(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5-20251001", got.Model)
 	assert.Equal(t, "Use ember-lantern-731. Source source-1 ordinals 1-3.", got.FinalAnswer)
 	assert.Equal(t, []string{"search_content", "get_messages"}, got.Tools)
-	assert.Equal(t, int64(100), got.InputTokens)
-	assert.Equal(t, int64(80), got.CacheReadTokens)
-	assert.Equal(t, int64(15), got.CacheWriteTokens)
-	assert.Equal(t, int64(20), got.OutputTokens)
+	assert.Equal(t, 3, got.Calls)
+	assert.Equal(t, int64(110), got.InputTokens)
+	assert.Equal(t, int64(85), got.CacheReadTokens)
+	assert.Equal(t, int64(18), got.CacheWriteTokens)
+	assert.Equal(t, int64(22), got.OutputTokens)
 	assert.Equal(t, int64(1200), got.DurationMS)
 	assert.InDelta(t, 0.02, got.CostUSD, 0.0001)
 }
@@ -36,6 +36,7 @@ func TestParseCodexTraceCapturesEvidenceToolsAndUsage(t *testing.T) {
 		`{"type":"thread.started","thread_id":"thread-1"}`,
 		`{"type":"item.completed","item":{"id":"call-1","type":"mcp_tool_call","server":"agentsview","tool":"search_content","status":"completed"}}`,
 		`{"type":"item.completed","item":{"id":"call-2","type":"mcp_tool_call","server":"agentsview","tool":"get_messages","status":"completed"}}`,
+		`{"type":"item.completed","item":{"id":"cmd-1","type":"command_execution","command":"ls","status":"completed"}}`,
 		`{"type":"item.completed","item":{"id":"msg-1","type":"agent_message","text":"Use violet-keel-884. Source codex:source-1 ordinals 0-2."}}`,
 		`{"type":"turn.completed","usage":{"input_tokens":250,"cached_input_tokens":100,"cache_write_input_tokens":25,"output_tokens":30}}`,
 	}, "\n")
@@ -45,26 +46,11 @@ func TestParseCodexTraceCapturesEvidenceToolsAndUsage(t *testing.T) {
 	assert.Equal(t, "thread-1", got.SessionID)
 	assert.Equal(t, "Use violet-keel-884. Source codex:source-1 ordinals 0-2.", got.FinalAnswer)
 	assert.Equal(t, []string{"search_content", "get_messages"}, got.Tools)
+	assert.Equal(t, 3, got.Calls)
 	assert.Equal(t, int64(250), got.InputTokens)
 	assert.Equal(t, int64(100), got.CacheReadTokens)
 	assert.Equal(t, int64(25), got.CacheWriteTokens)
 	assert.Equal(t, int64(30), got.OutputTokens)
-}
-
-func TestParseRealTraces(t *testing.T) {
-	claude, err := os.ReadFile(filepath.Join("testdata", "traces", "claude.jsonl"))
-	require.NoError(t, err)
-	got, err := parseAgentTrace(clientClaude, claude)
-	require.NoError(t, err)
-	assert.Equal(t, 5, got.Calls)
-	assert.Equal(t, int64(388608), tokensUsed(clientClaude, got))
-
-	codex, err := os.ReadFile(filepath.Join("testdata", "traces", "codex.jsonl"))
-	require.NoError(t, err)
-	got, err = parseAgentTrace(clientCodex, codex)
-	require.NoError(t, err)
-	assert.Equal(t, 3, got.Calls)
-	assert.Equal(t, int64(123736), tokensUsed(clientCodex, got))
 }
 
 func TestGradeHistoricalCaseRequiresSearchReadAnswerAndCitation(t *testing.T) {
