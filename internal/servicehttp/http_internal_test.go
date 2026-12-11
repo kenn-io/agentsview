@@ -375,12 +375,14 @@ func TestSearchContentForwardsConceptsAndSemanticIntent(t *testing.T) {
 
 func TestSyncClassifiesOnlyNeverStartedConflict(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		status    int
-		body      string
-		wantRetry bool
+		name         string
+		status       int
+		body         string
+		wantRetry    bool
+		wantNotFound bool
 	}{
 		{name: "parent lock refused", status: 409, body: `{"code":"session_refresh_not_started","error":"session refresh did not start: sync already in progress"}`, wantRetry: true},
+		{name: "session not found", status: 409, body: `{"code":"session_not_found","error":"sync: no file_path recorded"}`, wantNotFound: true},
 		{name: "other conflict", status: 409, body: `{"error":"busy"}`},
 		{name: "server error", status: 500, body: `{"code":"session_refresh_not_started"}`},
 		{name: "interrupted response", status: 200, body: `{"id":`},
@@ -396,6 +398,7 @@ func TestSyncClassifiesOnlyNeverStartedConflict(t *testing.T) {
 			_, err := NewHTTPBackend(ts.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: "session-a", Subagents: true, UsageRefresh: true})
 			require.Error(t, err)
 			assert.Equal(t, tc.wantRetry, errors.Is(err, syncpkg.ErrSessionRefreshNotStarted))
+			assert.Equal(t, tc.wantNotFound, errors.Is(err, service.ErrSessionNotFound))
 			if tc.wantRetry {
 				assert.Equal(t, "POST /api/v1/sessions/sync: HTTP 409: "+tc.body, err.Error())
 				statusErr, ok := errors.AsType[*httpStatusError](err)

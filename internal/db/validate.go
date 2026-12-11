@@ -358,6 +358,7 @@ func SanitizeSession(s *Session) ValidationStats {
 		sanitizeStringField(&s.PRLinks[i].Repository, &stats)
 	}
 	sanitizeStringField(&s.SourceSessionID, &stats)
+	sanitizeStringField(&s.ForkedFromSessionID, &stats)
 	sanitizeStringField(&s.SourceVersion, &stats)
 	sanitizeStringField(&s.TranscriptFidelity, &stats)
 	sanitizeStringPtrField(s.FirstMessage, &stats)

@@ -4,7 +4,7 @@ title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
 
-Use `agentsview mcp` to run a read-only
+Use `agentsview mcp` to run a
 [Model Context Protocol](https://modelcontextprotocol.io) server for your
 session archive. From any MCP-capable assistant, you can search past sessions,
 preview a session before opening it, read message slices, search raw content,
@@ -34,14 +34,18 @@ like these:
 - "How much agent time and cost did this week take, and where did agents
   struggle?"
 
-Every MCP tool is read-only. You can inspect session history and usage data, but
-the tools never modify the archive or resync files directly.
+MCP tools never edit or delete session history. When you look up a session the
+server hasn't indexed yet, such as one started a few minutes ago, the server
+indexes it from its transcript on disk first, the same way a sync would. A
+server started with `--no-sync` skips this and returns "session not found".
 
 When a call includes an unknown argument, its error lists the accepted
 arguments.
 
 Each tool declares read-only, non-destructive, and idempotent hints to help
-clients classify calls, though those hints do not authorize access.
+clients classify calls, though those hints do not authorize access. The
+read-only hint stays even though a lookup may index a new session, because that
+adds only what AgentsView's own sync would add.
 `search_content` and `query_recall` declare open-world hints because their
 semantic search modes can send queries to your configured embedding provider,
 and `get_session_file_references` does the same because it queries your
@@ -144,8 +148,8 @@ reporting, so an empty `models` list there means unknown. Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 98 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98.5 KB.
+With Docbank and every optional tool enabled, the full tool list is about 99 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 99 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -248,6 +252,10 @@ any session whose activity overlaps the requested UTC days. Either bound can be
 omitted, and omitting both keeps date matching unrestricted. Malformed dates or
 a `date_from` after `date_to` return an error.
 
+`search_sessions` also takes a T3 Code thread link or thread ID as `session_id`
+on the machine that ran T3 Code, and returns the session that ran in that
+thread (the latest one for a resumed delegated thread).
+
 When a browser address is available, HTTP-backed session and search results
 include a `web_url` field that preserves the server's base path. Use that URL
 when citing a session. Direct PostgreSQL reads omit `web_url`.
@@ -282,8 +290,9 @@ excluded active matches, the response includes `hints` with
 `retry_with: {"include_active": true}`. If you are recalling from a known
 conversation, pass a full stored ID or a raw UUID as `current_session_id` so
 `search_content` excludes only that session before the result limit without
-hiding other recent work. If the ID is not indexed yet, the search uses it as
-given. Ambiguous raw UUIDs return an error.
+hiding other recent work. If the ID is not indexed yet, the server indexes it
+first when its transcript is on disk; otherwise the search uses it as given.
+Ambiguous raw UUIDs return an error.
 
 Set `session_id` to a raw UUID or full stored session ID when you need one
 session. The lookup returns one metadata row, includes active sessions, ignores
@@ -498,9 +507,10 @@ Totals include any subagent sessions that the session started; pass
 `own_only: true` to report only its own transcript, matching `--own-only`. If
 any model lacks a known price, `has_cost` is false and `unpriced_models` lists
 those models, while `by_model` still shows the cost of every priced model.
-Unlike the CLI, this tool does not refresh source files first and reads the
-archive as stored, like `agentsview session usage --no-sync`. It omits the CLI's
-deprecated `cost_usd`, `server_running`, and `refresh_incomplete` fields.
+A session not yet indexed is indexed first. An indexed session is read as
+stored, without the CLI's refresh, like `agentsview session usage --no-sync`.
+It omits the CLI's deprecated `cost_usd`, `server_running`, and
+`refresh_incomplete` fields.
 
 `get_activity_report` returns the same totals as `agentsview report activity`:
 agent minutes, sessions, tokens, and cost, peak concurrent agents, and
@@ -574,7 +584,7 @@ reads under the same daemon policy as the desktop app and prevents a
 long-running MCP process from holding its own archive handle.
 
 Native conversation-memory packages can run `agentsview memory session-start` on
-startup, resume, and clear events. It makes sure the writable local daemon is
+startup, resume, clear, and compact events. It makes sure the writable local daemon is
 available, queues a debounced background reconciliation, and returns within two
 seconds without waiting for the archive pass. With `--hook`, it skips the
 request when no server is running and still records the launcher link. Parallel
@@ -718,7 +728,7 @@ session archive:
 - Keep HTTP binds on loopback unless the endpoint sits behind a trusted network
   or authenticating proxy.
 - Use bearer tokens for any non-loopback or forwarded HTTP endpoint.
-- Keep in mind that read-only MCP tools can still expose sensitive data.
+- Keep in mind that MCP tools can still expose sensitive data.
 
 For every flag, see [`agentsview mcp`](/docs/commands/#agentsview-mcp) in the
 CLI reference.

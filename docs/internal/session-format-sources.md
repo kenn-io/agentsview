@@ -153,6 +153,19 @@ the retained result body. Missing content, nonterminal statuses, and these
 non-text results remain unknown. These classifications describe retained
 evidence; they do not establish whether a tool helped the task.
 
+## Harness Deliveries
+
+A harness can store its own text as a user message. The Claude and Codex
+parsers, and the providers that share them, mark a message `harness_message`
+when its first line opens a Codex stop-hook reply (`<hook_prompt
+hook_run_id="stop:`), a T3 Code sender note (`[T3 Code: ... not the user.]`), a
+T3 delegated-task report (`Delegated task node:delegated-task:`), or a T3 Code
+pull-request watch notice. Only the opening line counts, read unchanged: a
+leading space, BOM, or `Context handoff` prefix keeps a message typed, as does a
+quoted marker later in a prompt. Only the Activity chart skips marked messages;
+transcripts, search, and session counts keep them. Commands and skills an agent
+sends through T3 Code carry no header and count as typed.
+
 ## Claude Code (`claude`)
 
 - **Starting folder:** Claude-format transcript records can carry a top-level
@@ -790,6 +803,12 @@ fixtures retain this field; missing identities remain source-local.
   the generated worktree path after that checkout is deleted, so Agentsview
   recognizes the anchored layout and attributes it to `REPO`. Evidence remains
   `no-public-source`.
+
+  The launcher replaces the fork source as the parent, so a launched fork keeps
+  its source in `forked_from_session_id`. Reverified 2026-12-10 with Claude
+  Code 2.1.345: a launched fork records its `fork` entry before its
+  `subprocess` entry, and a fresh process that the fork launches records only
+  its own `subprocess` entry.
 
 ## OpenClaude (`openclaude`)
 
@@ -6243,6 +6262,28 @@ schemas keep their existing ordering behavior.
   leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
   of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
   unverified against recorded data. Evidence remains `no-public-source`.
+
+- **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
+  0.1.13 and a local `userdata/statev2.sqlite` (11,337 provider-thread rows).
+  `orchestration_v2_projection_provider_threads` holds one row per run, with
+  `thread_id` (stored verbatim, including literal `%3A` in delegated-task IDs
+  such as `thread:delegated-task:command%3Amcp%3A...`), a nullable
+  `last_run_ordinal`, and `payload_json` whose `nativeThreadRef.nativeId` is
+  the agent's own session ID. T3 also queues a placeholder row for a resumed
+  thread's next run (`isQueuedProviderThreadPlaceholder` in T3's
+  `packages/contracts/src/orchestrationV2.ts`: status `not_loaded`, null
+  `firstRunOrdinal`, null `nativeThreadRef`, null `providerSessionId`); it has
+  a NULL ordinal and no native ID and sits beside the real runs. The local
+  database shows a different NULL-ordinal state: 2,485 rows (all codex) each
+  hold a native ID and sit alone in their thread, and no row lacks a native
+  ID. The lookup reads both, so a lone NULL-ordinal row resolves to its native
+  ID, and the placeholder-beside-runs case is taken from the producer source.
+  T3's client builds thread links as
+  `/threads/<encodeURIComponent(environmentId)>/<encodeURIComponent(threadId)>`
+  and decodes the thread segment once, so a delegated-task link carries
+  `%253A`. `internal/t3code/threads.go` unescapes the segment once and reads
+  the row with the highest ordinal (NULL last), live and read-only. Evidence
+  remains `no-public-source`.
 
 ## iFlow CLI (`iflow`)
 

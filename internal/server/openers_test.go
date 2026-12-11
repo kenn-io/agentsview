@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,4 +120,92 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
+}
+
+func TestFindOpenersMacEditorBundles(t *testing.T) {
+	// Expected bundles are listed here, apart from the candidate
+	// table, so dropping one from the table fails this test.
+	want := []struct{ id, bundle string }{
+		{"cursor", "Cursor.app"},
+		{"cursor", "Grok Build.app"},
+		{"vscode", "Visual Studio Code.app"},
+		{"zed", "Zed.app"},
+		{"sublime", "Sublime Text.app"},
+	}
+	// shipped returns the table's entry for id, looking for apps
+	// under root instead of /Applications.
+	shipped := func(t *testing.T, id, root string) openerCandidate {
+		t.Helper()
+		var cand openerCandidate
+		for _, c := range darwinOpenerCandidates {
+			if c.id == id {
+				cand = c
+			}
+		}
+		require.NotEmpty(t, cand.id)
+		bins := make([]string, len(cand.bins))
+		for i, b := range cand.bins {
+			bins[i] = strings.Replace(b, "/Applications", root, 1)
+		}
+		cand.bins = bins
+		return cand
+	}
+	for _, w := range want {
+		t.Run(w.id+"/"+w.bundle, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("PATH", t.TempDir())
+			bundle := filepath.Join(root, w.bundle)
+			require.NoError(t, os.MkdirAll(bundle, 0o755))
+			got := findOpeners([]openerCandidate{shipped(t, w.id, root)})
+			require.Len(t, got, 1)
+			assert.Equal(t, root+"/"+w.bundle, got[0].Bin)
+		})
+	}
+	t.Run("PATH command wins over bundle", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("test fixture uses a POSIX executable script")
+		}
+		root := t.TempDir()
+		bindir := t.TempDir()
+		t.Setenv("PATH", bindir)
+		subl := filepath.Join(bindir, "subl")
+		require.NoError(t, os.WriteFile(subl, []byte("#!/bin/sh\n"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "Sublime Text.app"), 0o755))
+		got := findOpeners([]openerCandidate{shipped(t, "sublime", root)})
+		require.Len(t, got, 1)
+		assert.Equal(t, subl, got[0].Bin)
+	})
+}
+
+func TestLaunchOpenerEditorBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	fakeOpen := func(t *testing.T, script string) {
+		t.Helper()
+		bindir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(bindir, "open"), []byte(script), 0o755))
+		t.Setenv("PATH", bindir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+
+	t.Run("uses open -a", func(t *testing.T) {
+		root := t.TempDir()
+		out := filepath.Join(root, "args")
+		fakeOpen(t, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+out+"\"\n")
+		dir := filepath.Join(t.TempDir(), "my project")
+		require.NoError(t, os.Mkdir(dir, 0o755))
+		bundle := "/Applications/Visual Studio Code.app"
+		require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
+		got, err := os.ReadFile(out)
+		require.NoError(t, err)
+		assert.Equal(t, "-a\n"+bundle+"\n"+dir+"\n", string(got))
+	})
+
+	t.Run("reports open failure", func(t *testing.T) {
+		fakeOpen(t, "#!/bin/sh\necho 'Unable to find application' >&2\nexit 1\n")
+		err := launchOpener(t.Context(),
+			Opener{Kind: "editor", Bin: "/Applications/Gone.app"}, t.TempDir())
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+	})
 }

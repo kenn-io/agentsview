@@ -475,6 +475,10 @@ func printSessionDetailHuman(w io.Writer, s *service.SessionDetail) error {
 			sanitizeTerminal(*s.ParentSessionID),
 			sanitizeTerminal(orEmDash(s.RelationshipType)))
 	}
+	if s.ForkedFromSessionID != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Forked From"),
+			sanitizeTerminal(s.ForkedFromSessionID))
+	}
 	if len(s.Labels) > 0 {
 		fmt.Fprintf(w, "%s %s\n", label("Labels"),
 			sanitizeTerminal(strings.Join(s.Labels, ", ")))

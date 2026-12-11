@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -61,6 +62,37 @@ func TestFindSessionIDsByRawSuffixTrashedExact(t *testing.T) {
 	ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), "abc", 5)
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
 	assert.Empty(t, ids)
+}
+
+func TestFindSessionIDsByRawSuffixT3Thread(t *testing.T) {
+	const (
+		thread = "3b8f2a61-1111-4222-8333-444455556666"
+		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	statePath := t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native},
+		t3test.Row{ThreadID: "unarchived", Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: "never-synced"},
+	)
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "antigravity-cli:"+native, "p1")
+	svc := service.NewDirectBackend(d, nil, service.WithT3Code(statePath))
+
+	for _, tc := range []struct{ name, input, want string }{
+		{"bare thread", thread, "antigravity-cli:" + native},
+		{"unarchived", "unarchived", ""},
+		{"unknown", "unknown-thread", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids, err := svc.FindSessionIDsByRawSuffix(t.Context(), tc.input, 2)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Empty(t, ids)
+				return
+			}
+			assert.Equal(t, []string{tc.want}, ids)
+		})
+	}
 }
 
 type cursorCommitFixture struct {
@@ -1007,7 +1039,12 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 			if tc.mode == "removed" {
 				require.NoError(t, os.Remove(paths[1]))
 			}
-			detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+			var opts []service.DirectBackendOption
+			if tc.mode == "unstored" {
+				// A --no-sync server still syncs a full Codex ID it hasn't stored.
+				opts = append(opts, service.WithoutUnindexedSync())
+			}
+			detail, err := service.NewDirectBackend(d, engine, opts...).Sync(t.Context(), input)
 			if tc.mode == "unconfigured" {
 				require.ErrorContains(t, err, "no session found")
 				assert.Nil(t, detail)
@@ -1811,4 +1848,61 @@ func TestValidateUsageRefreshRequiresCombinedID(t *testing.T) {
 	} {
 		require.ErrorIs(t, service.ValidateUsageRefresh(input), service.ErrInvalidUsageRefresh)
 	}
+}
+
+// Sync by an ID the archive hasn't stored indexes the session from its
+// transcript, while an excluded session whose transcript still exists stays
+// out.
+func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
+	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	const freebuffID = "project-0:2026-07-15T10-00-00.000Z"
+	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	d := dbtest.OpenTestDB(t)
+	claudeRoot, codebuffRoot := t.TempDir(), t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude:   {claudeRoot},
+			parser.AgentCodebuff: {codebuffRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	backend := service.NewDirectBackend(d, engine)
+
+	writeClaude := func(id string) string {
+		t.Helper()
+		path := filepath.Join(claudeRoot, "-work-project", id+".jsonl")
+		dbtest.WriteTestFile(t, path, []byte(testjsonl.ClaudeUserWithSessionIDJSON("started minutes ago", "2026-12-10T12:00:00Z", id, "/work/project")+"\n"))
+		return path
+	}
+	writeClaude(claudeID)
+	chat := filepath.Join(codebuffRoot, "project-0", "chats", "2026-07-15T10-00-00.000Z")
+	dbtest.WriteTestFile(t, filepath.Join(chat, "chat-messages.json"),
+		[]byte(`[{"id":"user-1","variant":"user","content":"started minutes ago","timestamp":"03:04 PM"}]`))
+	dbtest.WriteTestFile(t, filepath.Join(chat, "run-state.json"),
+		[]byte(`{"sessionState":{"mainAgentState":{"agentType":"base2-free-deepseek"}}}`))
+
+	for _, tc := range []struct{ name, raw, stored string }{
+		{"Claude raw UUID", claudeID, claudeID},
+		// Found through the Codebuff folder but stored under freebuff:.
+		{"Freebuff raw ID", freebuffID, "freebuff:" + freebuffID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail, err := backend.Sync(t.Context(), service.SyncInput{ID: tc.raw})
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, tc.stored, detail.ID)
+		})
+	}
+
+	t.Run("excluded", func(t *testing.T) {
+		_, err := backend.Sync(t.Context(), service.SyncInput{Path: writeClaude(excludedID)})
+		require.NoError(t, err)
+		require.NoError(t, d.DeleteSession(t.Context(), excludedID))
+
+		detail, err := backend.Sync(t.Context(), service.SyncInput{ID: excludedID})
+		require.ErrorIs(t, err, service.ErrSessionNotFound)
+		require.ErrorContains(t, err, "was not found after sync")
+		assert.Nil(t, detail)
+	})
 }
