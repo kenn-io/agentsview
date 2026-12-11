@@ -586,13 +586,13 @@
             {#if activeHost}
               <p class="hint">{m.import_claude_desktop_note()}</p>
             {:else if chromeState === "disconnected"}
-              <p class="hint">{m.import_sync_open_chrome()}</p>
+              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_open_chrome()}</p>
             {:else if chromeState === "connected"}
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
             {:else if chromeState === "extension-update" && !chromeSetup.folder}
-              <p class="hint">{m.import_sync_update_app()}</p>
+              <p class="hint">{chromeStatus?.launcher_program_missing ? m.import_sync_launcher_missing() : m.import_sync_update_app()}</p>
             {/if}
             {#if needsSetup && chromeSetup.folder}
               <div class="chrome-folder">

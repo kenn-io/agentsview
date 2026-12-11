@@ -290,4 +290,9 @@ func warnStaleChromeLauncher(dataDir, socket string) {
 	if !chromehost.LauncherTargets(string(launcher), socket, runtime.GOOS) {
 		log.Printf("Chrome sync will not connect: %s points to a different socket than %s. Run `agentsview source chrome setup`, then reload the extension at chrome://extensions", path, socket)
 	}
+	if program, err := chromehost.MissingProgram(dataDir); err != nil {
+		log.Printf("Chrome host launcher: %v", err)
+	} else if program != "" {
+		log.Printf("Chrome sync will not connect: %s no longer exists. Restart your computer, open AgentsView from where it is now, then choose ChatGPT in Import conversations and click Set up Chrome", program)
+	}
 }

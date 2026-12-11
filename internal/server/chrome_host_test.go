@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -198,6 +199,32 @@ func TestClaudeAIChromeStatus(t *testing.T) {
 			assert.Equal(t, http.StatusOK, response.Code)
 			assert.JSONEq(t, tt.want, response.Body.String())
 		})
+	}
+}
+
+func TestClaudeAIChromeStatusMissingProgram(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	srv.cfg.DataDir = t.TempDir()
+	program := filepath.Join(srv.cfg.DataDir, "agentsview")
+	launcher := chromehost.LauncherPath(srv.cfg.DataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o700))
+	require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, "socket", runtime.GOOS)), 0o600))
+	for _, tt := range []struct {
+		existing bool
+		want     string
+	}{
+		{false, `{"connected":false,"launcher_program_missing":true}`},
+		{true, `{"connected":false}`},
+	} {
+		if tt.existing {
+			require.NoError(t, os.WriteFile(program, nil, 0o600))
+		}
+		response := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/import/claude-ai/chrome", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		srv.mux.ServeHTTP(response, req)
+		assert.Equal(t, http.StatusOK, response.Code)
+		assert.JSONEq(t, tt.want, response.Body.String())
 	}
 }
 

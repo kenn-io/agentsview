@@ -1,11 +1,50 @@
 package chromehost
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestMissingProgram(t *testing.T) {
+	dir := t.TempDir()
+	program := filepath.Join(dir, "bin's agentsview")
+	path := LauncherPath(dir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	write := func(body string) { t.Helper(); require.NoError(t, os.WriteFile(path, []byte(body), 0o600)) }
+	write(BuildLauncher(program, "socket", runtime.GOOS))
+	got, err := MissingProgram(dir)
+	require.NoError(t, err)
+	assert.Equal(t, program, got)
+	require.NoError(t, os.WriteFile(program, nil, 0o600))
+	got, err = MissingProgram(dir)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	write(BuildLauncher(program, "socket", runtime.GOOS) + "# custom\n")
+	got, err = MissingProgram(dir)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	require.NoError(t, os.Remove(path))
+	got, err = MissingProgram(dir)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	if runtime.GOOS != "windows" {
+		write(BuildLauncher(filepath.Join(program, "child"), "socket", runtime.GOOS))
+		got, err = MissingProgram(dir)
+		require.NoError(t, err)
+		assert.Empty(t, got) // ENOTDIR is not proof that the program is absent.
+	}
+}
+
+func TestLauncherProgramWindows(t *testing.T) {
+	program := `C:\bin 100%\agentsview.exe`
+	assert.Equal(t, program, launcherProgram(BuildLauncher(program, `C:\data 100%\host.sock`, "windows"), "windows"))
+	assert.Empty(t, launcherProgram(BuildLauncher(program, "socket", "windows")+"custom", "windows"))
+}
 
 func TestLauncher(t *testing.T) {
 	for _, tt := range []struct{ platform, executable, socket, body string }{

@@ -2,12 +2,15 @@ package chromehost
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/google/shlex"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -21,6 +24,55 @@ func ConfigRoot(home string) string {
 		return filepath.Join(root, "google-chrome")
 	}
 	return filepath.Join(home, ".config", "google-chrome")
+}
+
+// MissingProgram reports a missing executable in an unmodified generated launcher.
+func MissingProgram(dataDir string) (string, error) {
+	launcher, err := os.ReadFile(LauncherPath(dataDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	program := launcherProgram(string(launcher), runtime.GOOS)
+	if program != "" {
+		if _, err := os.Stat(program); errors.Is(err, fs.ErrNotExist) {
+			return program, nil
+		}
+	}
+	return "", nil
+}
+
+func launcherProgram(launcher, platform string) string {
+	var program, socket string
+	if platform == "windows" {
+		line, ok := strings.CutPrefix(launcher, "@echo off\r\n\"")
+		if !ok {
+			return ""
+		}
+		program, line, ok = strings.Cut(line, "\" chrome-host --socket \"")
+		if !ok || !strings.HasSuffix(line, "\"\r\n") {
+			return ""
+		}
+		socket = strings.TrimSuffix(line, "\"\r\n")
+		program = strings.ReplaceAll(program, "%%", "%")
+		socket = strings.ReplaceAll(socket, "%%", "%")
+	} else {
+		line, ok := strings.CutPrefix(launcher, "#!/bin/sh\nexec ")
+		if !ok {
+			return ""
+		}
+		args, err := shlex.Split(line)
+		if err != nil || len(args) != 4 || args[1] != "chrome-host" || args[2] != "--socket" {
+			return ""
+		}
+		program, socket = args[0], args[3]
+	}
+	if program == "" || BuildLauncher(program, socket, platform) != launcher {
+		return ""
+	}
+	return program
 }
 
 func ManifestPath(dataDir, home string) string {
