@@ -478,7 +478,7 @@ func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
 	home := filepath.Join(dir, "home")
 	executable := chromeTestExecutable(t)
 	register := func(string) error { return nil }
-	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1"}
+	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "lib/a.js": "l1"}
 	folder, err := setupChrome(dir, home, executable, chromeTestAssets(v1), register)
 	require.NoError(t, err)
 
