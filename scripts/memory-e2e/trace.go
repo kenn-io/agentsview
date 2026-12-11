@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,11 +47,11 @@ func traceArgs(log string, argv []string) []string {
 // every transcript it found but skipped or failed to parse, their SQLite
 // sidecars, and the build's own database. The archive covers the files a
 // provider reads beside a transcript without a list of them per provider; the
-// indexed paths cover sources a symlink in the archive leads out of it. A
-// database written by a newer AgentsView is an error, since its paths may
-// decode differently. Paths are resolved through symlinks so they match the
-// kernel paths strace prints. An index with no session file is an error,
-// since every run would then look read-free.
+// indexed paths and the targets of the archive's symlinks cover what a link
+// leads out of it. A database written by a newer AgentsView is an error,
+// since its paths may decode differently. Paths are resolved through symlinks
+// so they match the kernel paths strace prints. An index with no session file
+// is an error, since every run would then look read-free.
 func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, error) {
 	conn, err := parser.OpenSQLiteReadOnly(dbPath, 0)
 	if err != nil {
@@ -108,10 +109,34 @@ func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, erro
 		return nil, errors.New("memory-e2e compare: the build indexed no session files from --archive")
 	}
 	out = append(out, resolvePath(archive))
+	links, err := archiveLinkTargets(archive)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, links...)
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		out = append(out, filepath.Join(resolvePath(filepath.Dir(dbPath)), filepath.Base(dbPath)+suffix))
 	}
 	return out, nil
+}
+
+// archiveLinkTargets returns where each symlink in the archive leads, so a
+// read through a link out of the archive, indexed or not, counts as a direct
+// read. A link to a missing target is skipped.
+func archiveLinkTargets(archive string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(archive, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			if target, err := filepath.EvalSymlinks(path); err == nil {
+				out = append(out, target)
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // sourceFile maps one stored source path to the file it reads: the path

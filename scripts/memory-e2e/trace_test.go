@@ -27,6 +27,7 @@ func indexedArchive(t *testing.T) (string, string) {
 	outside := filepath.Join(root, "outside")
 	require.NoError(t, os.MkdirAll(outside, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "ext.jsonl"), []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "saved-result.txt"), []byte("x"), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(realHome, ".claude/projects"), 0o700))
 	require.NoError(t, os.Symlink(outside, filepath.Join(realHome, ".claude/projects/ext")))
 	for _, rel := range []string{
@@ -127,9 +128,11 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	} {
 		assert.True(t, protected.has(filepath.Join(realHome, filepath.FromSlash(rel))), rel)
 	}
-	// Indexed sources a symlink in the archive leads out of it stay covered.
+	// Files a symlink in the archive leads out of it stay covered, indexed or
+	// not, and nothing else outside the archive is.
 	assert.True(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "ext.jsonl")))
-	assert.False(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "other.jsonl")))
+	assert.True(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "saved-result.txt")))
+	assert.False(t, protected.has(filepath.Join(filepath.Dir(realHome), "elsewhere", "other.jsonl")))
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
 }

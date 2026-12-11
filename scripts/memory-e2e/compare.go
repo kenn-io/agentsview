@@ -316,7 +316,7 @@ func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) 
 		server.stop()
 		return nil, err
 	}
-	installEnv := append(os.Environ(), "AGENTSVIEW_DATA_DIR="+b.dataDir, "AGENTSVIEW_NO_DAEMON=1", "DO_NOT_TRACK=1")
+	installEnv := scratchEnv(os.Environ(), "AGENTSVIEW_DATA_DIR="+b.dataDir, "AGENTSVIEW_NO_DAEMON=1", "DO_NOT_TRACK=1")
 	if out, err := runCommand(ctx, b.projectDir, installEnv, entry,
 		"skills", "install", "--project", "--server", server.url); err != nil {
 		server.stop()

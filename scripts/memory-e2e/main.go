@@ -612,7 +612,7 @@ func startFixtureServer(
 	}
 	cmd := consolewindow.CommandContext(ctx, bin, "serve", "--host", "127.0.0.1",
 		"--port", strconv.Itoa(port), "--no-browser", "--no-sync", "--no-update-check")
-	cmd.Env = append(os.Environ(), "AGENTSVIEW_DATA_DIR="+dataDir, "DO_NOT_TRACK=1")
+	cmd.Env = scratchEnv(os.Environ(), "AGENTSVIEW_DATA_DIR="+dataDir, "DO_NOT_TRACK=1")
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
@@ -714,6 +714,19 @@ func runBehaviorSession(
 	started := time.Now()
 	stdout, stderr, err := executeAgent(ctx, projectDir, env, string(client), args...)
 	return stdout, stderr, time.Since(started), err
+}
+
+// scratchEnv returns base without any AGENTSVIEW_ variable, plus extra, so
+// the caller's deployment settings, such as required authentication, never
+// reach a scratch server or the commands that talk to it.
+func scratchEnv(base []string, extra ...string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		if !strings.HasPrefix(kv, "AGENTSVIEW_") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, extra...)
 }
 
 func executeAgent(

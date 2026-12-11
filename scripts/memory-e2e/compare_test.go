@@ -257,6 +257,17 @@ func TestSyncEnvPassesOnlyPath(t *testing.T) {
 	}, env)
 }
 
+func TestScratchEnvDropsAgentsViewSettings(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin", "HOME=/home/u", "AGENTSVIEW_REQUIRE_AUTH=1",
+		"AGENTSVIEW_AUTH_TOKEN=secret", "AGENTSVIEW_MODE=serve", "AGENTSVIEW_DATA_DIR=/ambient/data",
+	}
+	env := scratchEnv(base, "AGENTSVIEW_DATA_DIR=/scratch/data", "DO_NOT_TRACK=1")
+	assert.ElementsMatch(t, []string{
+		"PATH=/usr/bin", "HOME=/home/u", "AGENTSVIEW_DATA_DIR=/scratch/data", "DO_NOT_TRACK=1",
+	}, env)
+}
+
 func TestParseCompareConfigResolvesPaths(t *testing.T) {
 	cfg, err := parseCompareConfig([]string{
 		"--live", "--build", "main-agentsview", "--build", "../branch-agentsview", "--output", "out",
