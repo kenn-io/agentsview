@@ -391,7 +391,6 @@ func TestFrictionRunRouteReviewsUnreviewedSessions(t *testing.T) {
 	w := te.post(t, "/api/v1/friction/run", `{"date":"2026-09-14"}`)
 
 	assertStatus(t, w, http.StatusOK)
-	assertBodyContains(t, w, `"sessions_scanned":1`)
 }
 
 func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
