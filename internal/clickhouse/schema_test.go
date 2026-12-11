@@ -75,7 +75,7 @@ func TestSessionFingerprintCoversEveryMirroredColumn(t *testing.T) {
 
 // Labels and PR links live only on the session row, so a change to either
 // alone must change the fingerprint or the push would skip the session.
-func TestSnapshotFingerprintTracksLabelsAndPRLinks(t *testing.T) {
+func TestSnapshotFingerprintTracksOptionalSessionFields(t *testing.T) {
 	s := &Sync{machine: "m"}
 	fingerprint := func(sess db.Session) string {
 		t.Helper()

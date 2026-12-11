@@ -808,24 +808,7 @@ func TestMatchRawParityCandidates(t *testing.T) {
 }
 
 func TestCompareRawParityScopedHostPrefixSourceSessionID(t *testing.T) {
-	t.Run("scoped match strips only the matched host prefix from legacy source_session_id", func(t *testing.T) {
-		legacy := sampleRawParitySnapshot()
-		hosted := sampleRawParitySnapshot()
-		legacy.Session.ID = "laptop-a~sess-1"
-		legacy.Session.SourceSessionID = "laptop-a~sess-1"
-		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
-		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
-		hosted.Session.ID = "raw-row-abc"
-		hosted.Session.SourceSessionID = "sess-1"
-		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
-		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
-
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), true)
-		require.NoError(t, err)
-		assert.Empty(t, diff.Differing)
-	})
-
-	t.Run("scoped match strips the matched host prefix from legacy forked_from_session_id", func(t *testing.T) {
+	t.Run("scoped match strips only the matched host prefix from legacy source and fork source IDs", func(t *testing.T) {
 		legacy := sampleRawParitySnapshot()
 		hosted := sampleRawParitySnapshot()
 		legacy.Session.ID = "laptop-a~sess-1"
