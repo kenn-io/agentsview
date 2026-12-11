@@ -97,7 +97,7 @@ func launcherSplit(launcher, programArg, socketArg, platform string) string {
 		return ""
 	}
 	program, socket := unquoteLauncherArg(programArg, platform), unquoteLauncherArg(socketArg, platform)
-	if program == "" || BuildLauncher(program, socket, platform) != launcher {
+	if BuildLauncher(program, socket, platform) != launcher {
 		return ""
 	}
 	return program

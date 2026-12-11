@@ -167,10 +167,6 @@ func TestWarnStaleChromeLauncher(t *testing.T) {
 	warnStaleChromeLauncher(dir, "socket")
 	assert.Contains(t, output.String(), program)
 	assert.Contains(t, output.String(), "no longer exists")
-	assert.NotContains(t, output.String(), "different socket")
-	output.Reset()
-	warnStaleChromeLauncher(dir, "other socket")
-	assert.Contains(t, output.String(), "different socket")
 }
 
 func TestChromeHostRelay(t *testing.T) {

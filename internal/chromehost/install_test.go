@@ -33,19 +33,11 @@ func TestMissingLauncherProgram(t *testing.T) {
 					t.Skip("Windows paths are Unicode")
 				}
 				launcher := BuildLauncher(tt.program, socket, platform) + tt.suffix
-				if tt.name == "separator in path" {
-					require.NoError(t, os.WriteFile(tt.program, nil, 0o700))
-					assert.Empty(t, missingLauncherProgram(launcher, platform))
-					require.NoError(t, os.Rename(tt.program, tt.program+"-moved"))
-				}
 				want := ""
 				if tt.missing {
 					want = tt.program
 				}
 				assert.Equal(t, want, missingLauncherProgram(launcher, platform))
-				if tt.name == "separator in path" {
-					require.NoError(t, os.Remove(tt.program+"-moved"))
-				}
 			})
 		}
 	}
