@@ -477,6 +477,7 @@ func runAttempt(
 		result.Failed = "no answer"
 	case traceErr != nil:
 		result.Failed = "trace: " + traceErr.Error()
+		result.Right = gradeRun(parsed.FinalAnswer, q.Expected)
 	default:
 		result.Right = gradeRun(parsed.FinalAnswer, q.Expected)
 		result.NoDirectReads = !direct
@@ -530,14 +531,14 @@ func summarize(runs []attemptResult, labels []string, clients []clientName, ques
 				}
 				t.Runs++
 				t.Tokens += r.Tokens
+				if r.Right {
+					t.Right++
+				}
 				if r.Failed != "" {
 					t.Failed++
 					continue
 				}
 				calls = append(calls, r.Calls)
-				if r.Right {
-					t.Right++
-				}
 				if r.NoDirectReads {
 					t.NoDirectReads++
 				}
@@ -655,8 +656,8 @@ func runAttempts(
 						if err := record(result); err != nil {
 							return err
 						}
-						fmt.Printf("%s %-24s run %d %-10s right=%v no-direct-reads=%v %s\n", client, q.Name,
-							attempt, b.label, result.Right, result.NoDirectReads, result.Failed)
+						fmt.Println(strings.TrimRight(fmt.Sprintf("%-6s %-24s run %d %-10s right=%-5v no-direct-reads=%-5v %s", client, q.Name,
+							attempt, b.label, result.Right, result.NoDirectReads, result.Failed), " "))
 					}
 					return nil
 				})

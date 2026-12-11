@@ -197,6 +197,7 @@ func TestSummarize(t *testing.T) {
 		{Client: clientClaude, Question: "a", Set: "tune", Build: "x", Right: true, NoDirectReads: true, Calls: 2, Tokens: 10},
 		{Client: clientClaude, Question: "a", Set: "tune", Build: "x", Calls: 6, Tokens: 10},
 		{Client: clientClaude, Question: "a", Set: "tune", Build: "x", Failed: "agent: timeout", Calls: 40, Tokens: 5},
+		{Client: clientClaude, Question: "a", Set: "tune", Build: "x", Right: true, Failed: "trace: unreadable", Calls: 9, Tokens: 4},
 		{Client: clientClaude, Question: "b", Set: "heldout", Build: "x", Right: true, Calls: 3, Tokens: 1},
 		{Client: clientClaude, Question: "a", Set: "tune", Build: "y", Right: true, NoDirectReads: true, Calls: 1},
 	}
@@ -206,9 +207,9 @@ func TestSummarize(t *testing.T) {
 		scopes = append(scopes, row.Scope)
 	}
 	assert.Equal(t, []string{"a", "b", "set tune", "set heldout", "total"}, scopes)
-	assert.Equal(t, tally{Runs: 3, Right: 1, NoDirectReads: 1, Failed: 1, MedianCalls: 4, Tokens: 25}, rows[0].Builds[0])
+	assert.Equal(t, tally{Runs: 4, Right: 2, NoDirectReads: 1, Failed: 2, MedianCalls: 4, Tokens: 29}, rows[0].Builds[0])
 	assert.Equal(t, tally{Runs: 1, Right: 1, NoDirectReads: 1, MedianCalls: 1}, rows[0].Builds[1])
-	assert.Equal(t, tally{Runs: 4, Right: 2, NoDirectReads: 1, Failed: 1, MedianCalls: 3, Tokens: 26}, rows[4].Builds[0])
+	assert.Equal(t, tally{Runs: 5, Right: 3, NoDirectReads: 1, Failed: 2, MedianCalls: 3, Tokens: 30}, rows[4].Builds[0])
 }
 
 func TestBuildOrderAlternates(t *testing.T) {
