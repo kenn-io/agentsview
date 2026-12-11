@@ -375,7 +375,7 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 	})
 }
 
-func TestMemorySessionStartRecordsLauncherFromLateInput(t *testing.T) {
+func TestMemorySessionStartFindsLauncherWhileInputIsLate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		original := runMemorySessionStart
 		t.Cleanup(func() { runMemorySessionStart = original })
@@ -387,38 +387,9 @@ func TestMemorySessionStartRecordsLauncherFromLateInput(t *testing.T) {
 		stubLaunchProcesses(t, fakeProcess{name: "sh"},
 			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
 			fakeProcess{name: "claude"})
-		input, harness := io.Pipe()
-		defer input.Close()
-		go func() {
-			// The input deadline starts after the refresh.
-			time.Sleep(memoryHookInputTimeout + 500*time.Millisecond)
-			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
-			_ = harness.Close()
-		}()
-		cmd := newRootCommand()
-		cmd.SetIn(input)
-		cmd.SetErr(&bytes.Buffer{})
-		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
-		require.NoError(t, cmd.Execute())
-		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-		require.NoError(t, err)
-		assert.Equal(t, claudeLauncherID, link.ParentSessionID)
-	})
-}
-
-func TestMemorySessionStartFindsLauncherWhileInputIsLate(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		original := runMemorySessionStart
-		t.Cleanup(func() { runMemorySessionStart = original })
-		database := stubLaunchArchive(t)
-		runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
-			return errors.New("refresh failed")
-		}
-		stubLaunchProcesses(t, fakeProcess{name: "sh"},
-			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
-			fakeProcess{name: "claude"})
 		// Each process lookup takes a while, and the input lands just
-		// before the deadline: the lookup has to be done by then.
+		// before the deadline, which starts after the refresh: the lookup
+		// has to be done by then.
 		lookup := lookupLaunchProcess
 		lookupLaunchProcess = func(ctx context.Context, pid int32) (launchProcess, error) {
 			time.Sleep(200 * time.Millisecond)
@@ -427,7 +398,7 @@ func TestMemorySessionStartFindsLauncherWhileInputIsLate(t *testing.T) {
 		input, harness := io.Pipe()
 		defer input.Close()
 		go func() {
-			time.Sleep(memoryHookInputTimeout - 100*time.Millisecond)
+			time.Sleep(memorySessionStartTimeout + memoryHookInputTimeout - 100*time.Millisecond)
 			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
 			_ = harness.Close()
 		}()

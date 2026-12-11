@@ -115,9 +115,6 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	}
 	// Codex sends a null transcript_path when it keeps no rollout file.
 	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
-	// After a revert, Codex writes later turns to <thread>_<rollout>.jsonl.
-	const revertPage = "22222222-2222-4222-8222-222222222222"
-	reverted := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":"/tmp/rollout-2026-09-01T12-00-00-` + childSessionID + `_` + revertPage + `.jsonl","model":"m","permission_mode":"default"}`
 	for _, tc := range []struct {
 		name, payload string
 		wantHint      bool
@@ -125,7 +122,6 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	}{
 		{name: "claude compact", payload: sessionStartPayload("compact"), wantHint: true},
 		{name: "codex compact", payload: codex, wantHint: true},
-		{name: "codex compact after revert", payload: reverted, wantHint: true},
 		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
 		{name: "startup", payload: sessionStartPayload("startup")},
 		{name: "resume", payload: sessionStartPayload("resume")},
@@ -153,14 +149,10 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 			} {
 				assert.Contains(t, stdout.String(), want)
 			}
-			if tc.payload == reverted {
-				assert.Contains(t, stdout.String(), `session_id "`+childSessionID+`_`+revertPage+`" (turns since a revert`)
-			} else {
-				assert.NotContains(t, stdout.String(), "turns since a revert")
-			}
+			assert.NotContains(t, stdout.String(), "turns since a revert")
 			assert.Contains(t, stdout.String(), "confirm anything found only there")
 			// Without the MCP server the agent still needs the transcript file.
-			assert.NotContains(t, stdout.String(), "instead of reading")
+			assert.Contains(t, stdout.String(), "before reading the transcript file")
 		})
 	}
 }

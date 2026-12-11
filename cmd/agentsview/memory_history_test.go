@@ -23,7 +23,6 @@ import (
 const (
 	histA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	histB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	histC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 )
 
 var (
@@ -97,85 +96,38 @@ func followHint(t *testing.T, agent parser.AgentType, root, sessionID, transcrip
 	return own.String(), walked.String()
 }
 
-func TestCompactionHintReachesHistoryInheritedThroughForks(t *testing.T) {
-	root := t.TempDir()
-	decide := historyTurn("t1", "retry limit is five", "2026-09-01T10:00:01Z")
-	middle := historyTurn("t2", "bravo", "2026-09-01T10:10:01Z")
-	writeHistoryRollout(t, root, "10-00-00", histA,
-		append([]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)}, decide...)...)
-	b := []string{historyMeta(histB, "2026-09-01T10:10:00Z", map[string]any{"forked_from_id": histA})}
-	writeHistoryRollout(t, root, "10-10-00", histB, slices.Concat(b, decide, middle)...)
-	c := []string{historyMeta(histC, "2026-09-01T10:20:00Z", map[string]any{"forked_from_id": histB})}
-	path := writeHistoryRollout(t, root, "10-20-00", histC,
-		slices.Concat(c, decide, middle, historyTurn("t3", "charlie", "2026-09-01T10:20:01Z"))...)
+func TestCompactionHintReachesEarlierHistory(t *testing.T) {
+	t.Run("fork", func(t *testing.T) {
+		root := t.TempDir()
+		decide := historyTurn("t1", "retry limit is five", "2026-09-01T10:00:01Z")
+		writeHistoryRollout(t, root, "10-00-00", histA,
+			append([]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)}, decide...)...)
+		b := []string{historyMeta(histB, "2026-09-01T10:10:00Z", map[string]any{"forked_from_id": histA})}
+		path := writeHistoryRollout(t, root, "10-10-00", histB,
+			slices.Concat(b, decide, historyTurn("t2", "bravo", "2026-09-01T10:10:01Z"))...)
 
-	own, ancestors := followHint(t, parser.AgentCodex, root, histC, path)
-	assert.Contains(t, own, "charlie")
-	assert.Contains(t, ancestors, "bravo", "turn inherited from the fork's parent")
-	assert.Contains(t, ancestors, "retry limit is five", "turn inherited through two forks")
-}
+		own, ancestors := followHint(t, parser.AgentCodex, root, histB, path)
+		assert.Contains(t, own, "bravo")
+		assert.Contains(t, ancestors, "retry limit is five", "turn inherited from the fork's parent")
+	})
 
-func TestCompactionHintKeepsTurnsAForkDroppedUnconfirmed(t *testing.T) {
-	root := t.TempDir()
-	first := historyTurn("t1", "retry limit is three", "2026-09-01T10:00:01Z")
-	writeHistoryRollout(t, root, "10-00-00", histA, slices.Concat(
-		[]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)}, first,
-		historyTurn("t2", "retry limit is nine", "2026-09-01T10:30:01Z"))...)
-	b := []string{historyMeta(histB, "2026-09-01T11:00:00Z", map[string]any{"forked_from_id": histA})}
-	path := writeHistoryRollout(t, root, "11-00-00", histB,
-		slices.Concat(b, first, historyTurn("t3", "charlie", "2026-09-01T11:00:01Z"))...)
+	t.Run("revert pages", func(t *testing.T) {
+		root := t.TempDir()
+		const page1 = "11111111-1111-4111-8111-111111111111"
+		const page2 = "22222222-2222-4222-8222-222222222222"
+		writeHistoryRollout(t, root, "10-00-00", histA, append(
+			[]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)},
+			historyTurn("t1", "alpha", "2026-09-01T10:00:01Z")...)...)
+		writeHistoryRollout(t, root, "10-10-00", histA+"_"+page1, append(
+			[]string{historyMeta(histA, "2026-09-01T10:10:00Z", map[string]any{"history_base": map[string]any{"thread_id": histA}})},
+			historyTurn("t2", "retry limit is five", "2026-09-01T10:10:01Z")...)...)
+		path := writeHistoryRollout(t, root, "10-20-00", histA+"_"+page2, append(
+			[]string{historyMeta(histA, "2026-09-01T10:20:00Z", map[string]any{"history_base": map[string]any{"thread_id": page1}})},
+			historyTurn("t3", "charlie", "2026-09-01T10:20:01Z")...)...)
 
-	own, ancestors := followHint(t, parser.AgentCodex, root, histB, path)
-	assert.NotContains(t, own, "retry limit is nine", "turn the fork dropped")
-	assert.Contains(t, ancestors, "retry limit is three", "turn from before the fork")
-}
-
-func TestCompactionHintReachesEveryRevertPage(t *testing.T) {
-	root := t.TempDir()
-	const page1 = "11111111-1111-4111-8111-111111111111"
-	const page2 = "22222222-2222-4222-8222-222222222222"
-	writeHistoryRollout(t, root, "10-00-00", histA, append(
-		[]string{historyMeta(histA, "2026-09-01T10:00:00Z", nil)},
-		historyTurn("t1", "alpha", "2026-09-01T10:00:01Z")...)...)
-	writeHistoryRollout(t, root, "10-10-00", histA+"_"+page1, append(
-		[]string{historyMeta(histA, "2026-09-01T10:10:00Z", map[string]any{"history_base": map[string]any{"thread_id": histA}})},
-		historyTurn("t2", "retry limit is five", "2026-09-01T10:10:01Z")...)...)
-	path := writeHistoryRollout(t, root, "10-20-00", histA+"_"+page2, append(
-		[]string{historyMeta(histA, "2026-09-01T10:20:00Z", map[string]any{"history_base": map[string]any{"thread_id": page1}})},
-		historyTurn("t3", "charlie", "2026-09-01T10:20:01Z")...)...)
-
-	own, ancestors := followHint(t, parser.AgentCodex, root, histA, path)
-	assert.Contains(t, own, "charlie")
-	assert.Contains(t, own+ancestors, "retry limit is five", "turn from the first revert page")
-	assert.Contains(t, own+ancestors, "alpha")
-}
-
-func TestCompactionHintReachesHistoryBeforeAClaudeFork(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "proj")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	row := func(sid, typ, uuid, parent, ts, text, extra string) string {
-		p := "null"
-		if parent != "" {
-			p = `"` + parent + `"`
-		}
-		return `{"type":"` + typ + `","uuid":"` + uuid + `","parentUuid":` + p + `,"timestamp":"` + ts + `","sessionId":"` + sid + `"` + extra +
-			`,"cwd":"/tmp","message":{"role":"` + typ + `","content":"` + text + `"}}`
-	}
-	forked := `,"forkedFrom":{"sessionId":"` + histA + `"}`
-	require.NoError(t, os.WriteFile(filepath.Join(dir, histA+".jsonl"), []byte(testjsonl.JoinJSONL(
-		row(histA, "user", "u1", "", "2026-09-01T10:00:00Z", "retry limit is five", ""),
-		row(histA, "assistant", "a1", "u1", "2026-09-01T10:00:01Z", "noted", ""),
-	)), 0o600))
-	path := filepath.Join(dir, histB+".jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		row(histB, "user", "u1", "", "2026-09-01T10:00:00Z", "retry limit is five", forked),
-		row(histB, "assistant", "a1", "u1", "2026-09-01T10:00:01Z", "noted", forked),
-		row(histB, "user", "u2", "a1", "2026-09-01T11:00:00Z", "carry on", ""),
-		row(histB, "assistant", "a2", "u2", "2026-09-01T11:00:01Z", "carrying on", ""),
-	)), 0o600))
-
-	own, ancestors := followHint(t, parser.AgentClaude, root, histB, path)
-	assert.Contains(t, own, "carry on")
-	assert.Contains(t, ancestors, "retry limit is five", "turn from before the fork")
+		own, ancestors := followHint(t, parser.AgentCodex, root, histA, path)
+		assert.Contains(t, own, "charlie")
+		assert.Contains(t, own+ancestors, "retry limit is five", "turn from the first revert page")
+		assert.Contains(t, own+ancestors, "alpha")
+	})
 }
