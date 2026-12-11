@@ -72,21 +72,45 @@ func CheckProgram(program string) error {
 }
 
 func launcherProgram(launcher, platform string) string {
-	prefix, suffix, escaped, unescaped := "#!/bin/sh\nexec ", "\n", "'\"'\"'", "'"
+	prefix, suffix := "#!/bin/sh\nexec ", "\n"
 	if platform == "windows" {
-		prefix, suffix, escaped, unescaped = "@echo off\r\n", "\r\n", "%%", "%"
+		prefix, suffix = "@echo off\r\n", "\r\n"
 	}
 	middle := strings.TrimSuffix(strings.TrimPrefix(launcher, prefix), suffix)
-	programArg, socketArg, ok := strings.Cut(middle, " chrome-host --socket ")
-	if !ok || len(programArg) < 2 || len(socketArg) < 2 {
+	for i := range middle {
+		if !strings.HasPrefix(middle[i:], launcherSocketFlag) {
+			continue
+		}
+		programArg, socketArg := middle[:i], middle[i+len(launcherSocketFlag):]
+		if program := launcherSplit(launcher, programArg, socketArg, platform); program != "" {
+			return program
+		}
+	}
+	return ""
+}
+
+const launcherSocketFlag = " chrome-host --socket "
+
+// launcherSplit returns the program when launcher is exactly what BuildLauncher
+// writes for the two quoted arguments. A path may itself contain the flag, so
+// the caller tries every split.
+func launcherSplit(launcher, programArg, socketArg, platform string) string {
+	if len(programArg) < 2 || len(socketArg) < 2 {
 		return ""
 	}
-	program := strings.ReplaceAll(programArg[1:len(programArg)-1], escaped, unescaped)
-	socket := strings.ReplaceAll(socketArg[1:len(socketArg)-1], escaped, unescaped)
+	program, socket := unquoteLauncherArg(programArg, platform), unquoteLauncherArg(socketArg, platform)
 	if program == "" || BuildLauncher(program, socket, platform) != launcher {
 		return ""
 	}
 	return program
+}
+
+func unquoteLauncherArg(arg, platform string) string {
+	escaped, unescaped := "'\"'\"'", "'"
+	if platform == "windows" {
+		escaped, unescaped = "%%", "%"
+	}
+	return strings.ReplaceAll(arg[1:len(arg)-1], escaped, unescaped)
 }
 
 func ManifestPath(dataDir, home string) string {
