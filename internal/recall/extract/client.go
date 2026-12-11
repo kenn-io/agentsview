@@ -483,11 +483,10 @@ func (c *Client) distill(
 		// parsed before CheckRedirect runs and echoed raw by its parse
 		// error, and a malformed HTTP response is quoted verbatim — so
 		// the detail is withheld for credentialed endpoints and
-		// control-stripped and bounded otherwise. Classification needs
-		// nothing from the chain here: everything but a redirect
+		// control-stripped and bounded otherwise. Everything but a redirect
 		// refusal is transient.
 		return nil, Usage{}, &transientError{err: fmt.Errorf(
-			"posting distill request to %s: %s",
+			"%w: posting distill request to %s: %s", ErrModelServerUnreachable,
 			config.RedactedEndpoint(endpoint.String()),
 			c.transportErrorDetail(cause))}
 	}

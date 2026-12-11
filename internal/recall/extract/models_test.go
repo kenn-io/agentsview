@@ -52,3 +52,25 @@ func TestListModelsReportsRefusedKey(t *testing.T) {
 	_, err := client.ListModels(t.Context())
 	require.ErrorIs(t, err, ErrModelServerRefusedKey)
 }
+
+func TestListModelsWithholdsMalformedRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://example.test/%zzsecret-key")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(server.Close)
+
+	client := &Client{BaseURL: server.URL + "/v1", APIKey: "secret-key"}
+	_, err := client.ListModels(t.Context())
+	require.ErrorIs(t, err, ErrModelServerUnreachable)
+	assert.NotContains(t, err.Error(), "secret-key")
+}
+
+func TestDistillClassifiesTransportFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Close()
+	client := testClient(server.URL)
+	_, _, err := client.DistillWithRecovery(t.Context(), "prompt", "text", 1)
+	require.Error(t, err)
+	assert.Equal(t, CallUnreachable, ClassifyCallFailure(err))
+}
