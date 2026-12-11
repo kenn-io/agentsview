@@ -1,0 +1,9 @@
+{
+  "version": 224,
+  "digest": "3ee4541d46f8b62922bcd5b2912ad71b72b2327006b24d7ce2c88b0a5682718d",
+  "providers": {
+    "claude": {
+      "project/accepted_plan.jsonl": "f887b8ba4219a0bff72c0c668f3d4750fe7a12aead6e804c61b3442799f0109c"
+    }
+  }
+}
