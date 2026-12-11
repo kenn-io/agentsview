@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +21,12 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // fixedNow is the deterministic clock used in tests so the 10-minute
@@ -2893,4 +2898,94 @@ func TestSearchContentTimeoutAdvice(t *testing.T) {
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ErrorContains(t, err, "date_from, project, or session_id")
+}
+
+// newUnindexedToolset returns a toolset over a sync engine whose Claude and
+// Codex folders are empty when the engine starts, so transcripts written
+// afterwards stand in for sessions started after the last sync.
+func newUnindexedToolset(t *testing.T) (ts *toolset, d *db.DB, claudeRoot, codexRoot string) {
+	t.Helper()
+	d = dbtest.OpenTestDB(t)
+	claudeRoot, codexRoot = t.TempDir(), t.TempDir()
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
+			parser.AgentCodex:  {codexRoot},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	return &toolset{svc: service.NewDirectBackend(d, engine), now: time.Now}, d, claudeRoot, codexRoot
+}
+
+func writeClaudeTranscript(t *testing.T, root, id, text string) string {
+	t.Helper()
+	path := filepath.Join(root, "-work-project", id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	content := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserWithSessionIDJSON(text, "2026-12-10T12:00:00Z", id, "/work/project"),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "text", "text": "Done."}}, "2026-12-10T12:00:05Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func writeCodexTranscript(t *testing.T, root, id, text string) {
+	t.Helper()
+	path := filepath.Join(root, "2026", "12", "10", "rollout-2026-12-10T12-00-00-"+id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_cli_rs", "2026-12-10T12:00:00Z"),
+		testjsonl.CodexMsgJSON("user", text, "2026-12-10T12:00:01Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// A session whose transcript was written after the last sync is indexed when
+// a session tool asks for it by plain UUID.
+func TestSessionToolsIndexUnindexedSession(t *testing.T) {
+	const claudeID = "0b5e8c1a-4f2d-4a6b-9c3e-1d2f3a4b5c6d"
+	const codexID = "7e6d5c4b-3a29-4180-8f7e-6d5c4b3a2918"
+	ts, _, claudeRoot, codexRoot := newUnindexedToolset(t)
+	writeClaudeTranscript(t, claudeRoot, claudeID, "Claude started minutes ago")
+	writeCodexTranscript(t, codexRoot, codexID, "Codex started minutes ago")
+
+	for _, tc := range []struct{ raw, stored, text string }{
+		{claudeID, claudeID, "Claude started minutes ago"},
+		{codexID, "codex:" + codexID, "Codex started minutes ago"},
+	} {
+		t.Run(tc.stored, func(t *testing.T) {
+			_, overview, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: tc.raw})
+			require.NoError(t, err)
+			assert.Equal(t, tc.stored, overview.Session.SessionID)
+			assert.Equal(t, tc.text, overview.FirstMessage)
+
+			_, messages, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: tc.raw})
+			require.NoError(t, err)
+			require.NotEmpty(t, messages.Messages)
+			assert.Equal(t, tc.text, messages.Messages[0].Content)
+		})
+	}
+}
+
+// IDs with no transcript, and excluded or trashed sessions whose transcripts
+// still exist, keep returning "session not found".
+func TestSessionToolsUnindexedLookupKeepsRefusals(t *testing.T) {
+	const excludedID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	const trashedID = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+	ts, d, claudeRoot, _ := newUnindexedToolset(t)
+	for _, id := range []string{excludedID, trashedID} {
+		path := writeClaudeTranscript(t, claudeRoot, id, "indexed once")
+		_, err := ts.svc.Sync(t.Context(), service.SyncInput{Path: path})
+		require.NoError(t, err)
+	}
+	require.NoError(t, d.DeleteSession(t.Context(), excludedID))
+	require.NoError(t, d.SoftDeleteSession(t.Context(), trashedID))
+
+	for _, id := range []string{"3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f", excludedID, trashedID} {
+		_, _, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: id})
+		require.ErrorContains(t, err, "session not found", id)
+		_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id})
+		require.ErrorContains(t, err, "session not found", id)
+	}
 }

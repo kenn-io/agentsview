@@ -304,7 +304,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"source, models with no known price, input, output, and cache read and write tokens and " +
 				"cost per model, and a page of per-request rows (breakdown_sort cost puts the most " +
 				"expensive requests first). Totals include subagent sessions unless own_only is set. " +
-				"Reads the archive as stored without refreshing source files.",
+				"A session not yet indexed is indexed first; an indexed one is read as stored.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 

@@ -115,7 +115,15 @@ func (t *toolset) resolveSession(
 		}
 	}
 	if detail == nil {
-		return nil, fmt.Errorf("%w: %s", service.ErrSessionNotFound, id)
+		// The archive may not have indexed a session started minutes ago;
+		// index it from its transcript if the server can read one.
+		detail, err = t.svc.Sync(ctx, service.SyncInput{ID: id})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if err != nil || detail == nil {
+			return nil, fmt.Errorf("%w: %s", service.ErrSessionNotFound, id)
+		}
 	}
 	return detail, nil
 }
@@ -305,7 +313,7 @@ type listRecallIn struct {
 	Scope           string `json:"scope,omitempty"`
 	Status          string `json:"status,omitempty"`
 	ExtractorMethod string `json:"extractor_method,omitempty"`
-	SourceSessionID string `json:"source_session_id,omitempty" jsonschema:"Filter by full session ID or unique raw UUID. An unindexed or trashed ID is used as given."`
+	SourceSessionID string `json:"source_session_id,omitempty" jsonschema:"Filter by full session ID or unique raw UUID. An unindexed ID is indexed from its transcript if one exists, else used as given, as is a trashed ID."`
 	SourceRunID     string `json:"source_run_id,omitempty"`
 	TrustedOnly     bool   `json:"trusted_only,omitempty"`
 	Cursor          string `json:"cursor,omitempty" jsonschema:"Cursor from a previous next_cursor."`
@@ -998,7 +1006,7 @@ type searchContentIn struct {
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
 	Failed           bool     `json:"failed,omitempty" jsonschema:"Only failed tool results."`
 	Tool             string   `json:"tool,omitempty" jsonschema:"Only calls to this exact tool."`
-	CurrentSessionID string   `json:"current_session_id,omitempty" jsonschema:"Exclude this full session ID or unique raw UUID instead of using recent activity. An unindexed ID is excluded as given."`
+	CurrentSessionID string   `json:"current_session_id,omitempty" jsonschema:"Exclude this full session ID or unique raw UUID instead of using recent activity. An unindexed ID is indexed from its transcript if one exists, else excluded as given."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo           string   `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
 	Limit            int      `json:"limit,omitempty" jsonschema:"Max matches, default 10, max 50."`

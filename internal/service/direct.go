@@ -683,9 +683,7 @@ func (b *directBackend) Sync(
 		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
 		if storedPath == "" {
-			return nil, fmt.Errorf(
-				"sync: no file_path recorded for session %q", in.ID,
-			)
+			return b.syncUnindexed(ctx, in.ID)
 		}
 		// Visual Studio Copilot stores file_path as a
 		// <traceFile>#<conversationID> virtual key. Stripping it to the
@@ -753,6 +751,28 @@ func (b *directBackend) Sync(
 		return nil, syncSessionNotFoundError(id)
 	}
 	return detail, nil
+}
+
+// syncUnindexed indexes a session the archive has never seen, such as one
+// started minutes ago, from the first candidate ID whose transcript is on disk.
+func (b *directBackend) syncUnindexed(
+	ctx context.Context, id string,
+) (*SessionDetail, error) {
+	for _, candidate := range parser.SessionIDCandidates(id) {
+		if b.engine.FindSourceFile(ctx, candidate) == "" {
+			continue
+		}
+		syncErr := b.engine.SyncSessionWithSubagentsContext(ctx, candidate)
+		detail, err := b.Get(ctx, candidate)
+		if err != nil || detail != nil {
+			return detail, err
+		}
+		if syncErr != nil {
+			return nil, syncErr
+		}
+		return nil, syncSessionNotFoundError(candidate)
+	}
+	return nil, fmt.Errorf("sync: no file_path recorded for session %q", id)
 }
 
 func syncSessionNotFoundError(id string) error {
