@@ -3343,6 +3343,7 @@
   "settings_recall_model_placeholder": "按一下「測試」載入模型",
   "settings_recall_model_choose": "選擇模型",
   "settings_recall_model_none": "沒有符合的模型",
+  "settings_recall_model_type_hint": "輸入模型名稱，然後測試。",
   "settings_recall_test": "測試",
   "settings_recall_testing": "正在測試",
   "settings_recall_test_failed": "無法連線到模型伺服器。",

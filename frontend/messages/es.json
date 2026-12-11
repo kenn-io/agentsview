@@ -3493,6 +3493,7 @@
   "settings_recall_model_placeholder": "Haz clic en Probar para cargar los modelos",
   "settings_recall_model_choose": "Elige un modelo",
   "settings_recall_model_none": "No hay modelos que coincidan",
+  "settings_recall_model_type_hint": "Escribe el nombre del modelo y luego pruébalo.",
   "settings_recall_test": "Probar",
   "settings_recall_testing": "Probando",
   "settings_recall_test_failed": "No se pudo conectar con el servidor de modelos.",

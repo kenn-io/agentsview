@@ -3346,6 +3346,7 @@
   "settings_recall_model_placeholder": "테스트를 눌러 모델 불러오기",
   "settings_recall_model_choose": "모델 선택",
   "settings_recall_model_none": "일치하는 모델 없음",
+  "settings_recall_model_type_hint": "모델 이름을 입력한 뒤 테스트하세요.",
   "settings_recall_test": "테스트",
   "settings_recall_testing": "테스트 중",
   "settings_recall_test_failed": "모델 서버에 연결하지 못했습니다.",

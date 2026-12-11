@@ -3456,6 +3456,7 @@
   "settings_recall_model_placeholder": "Modelləri yükləmək üçün Yoxla düyməsini basın",
   "settings_recall_model_choose": "Model seçin",
   "settings_recall_model_none": "Uyğun model yoxdur",
+  "settings_recall_model_type_hint": "Modelin adını yazın, sonra Yoxla düyməsini basın.",
   "settings_recall_test": "Yoxla",
   "settings_recall_testing": "Yoxlanılır",
   "settings_recall_test_failed": "Model serverinə qoşulmaq alınmadı.",

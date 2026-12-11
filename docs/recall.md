@@ -312,14 +312,15 @@ automated, secret-bearing, and project-excluded sessions.
    shows a saved server as its address with the rest hidden, such as
    `http://localhost:11434/…`. Select **Remove saved key** to drop a key the
    server no longer needs.
-1. Select **Test** to list the server's models, and pick one.
+1. Select **Test** to list the server's models, and pick one. If the server
+   can't list its models, type the model's name instead.
 1. Select **Test** again to send the model one short extraction request. A model
    that can't extract, such as an embedding model, fails here. Recall turns on
    only after this check passes.
 1. Turn on **Turn on Recall**. AgentsView saves `[recall.extract]`, restarts
-   itself, and the Recall page then shows extraction progress. Where
-   AgentsView can't restart itself, Settings says to restart it the way you
-   started it.
+   itself, and the Recall page then shows extraction progress, updating every
+   15 seconds while it stays open. Where AgentsView can't restart itself,
+   Settings says to restart it the way you started it.
 
 While Recall is on, change a field, check the model with **Test**, and select
 **Save** to apply it. Changing the model later builds a new generation of

@@ -3493,6 +3493,7 @@
   "settings_recall_model_placeholder": "Cliquez sur Tester pour charger les modèles",
   "settings_recall_model_choose": "Choisissez un modèle",
   "settings_recall_model_none": "Aucun modèle correspondant",
+  "settings_recall_model_type_hint": "Saisissez le nom du modèle, puis testez-le.",
   "settings_recall_test": "Tester",
   "settings_recall_testing": "Test en cours",
   "settings_recall_test_failed": "Impossible de joindre le serveur de modèles.",

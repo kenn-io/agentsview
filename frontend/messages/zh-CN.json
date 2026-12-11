@@ -3340,6 +3340,7 @@
   "settings_recall_model_placeholder": "点击“测试”加载模型",
   "settings_recall_model_choose": "选择模型",
   "settings_recall_model_none": "没有匹配的模型",
+  "settings_recall_model_type_hint": "输入模型名称，然后测试。",
   "settings_recall_test": "测试",
   "settings_recall_testing": "正在测试",
   "settings_recall_test_failed": "无法连接到模型服务器。",

@@ -3416,6 +3416,7 @@
   "settings_recall_model_placeholder": "「テスト」をクリックしてモデルを読み込む",
   "settings_recall_model_choose": "モデルを選択",
   "settings_recall_model_none": "一致するモデルはありません",
+  "settings_recall_model_type_hint": "モデル名を入力して、テストしてください。",
   "settings_recall_test": "テスト",
   "settings_recall_testing": "テスト中",
   "settings_recall_test_failed": "モデルサーバーに接続できませんでした。",

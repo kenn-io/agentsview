@@ -61,6 +61,7 @@
     generation: RecallExtractGeneration;
   };
 
+  const ENTRIES_PAGE = 200;
   let entries = $state<RecallEntry[]>([]);
   let nextCursor = $state("");
   let resultCap = $state(0);
@@ -203,7 +204,7 @@
     let load: LoadTiming | null = null;
     try {
       const page = await RecallService.getApiV1RecallEntries({
-        limit: 200,
+        limit: ENTRIES_PAGE,
         q: query || undefined,
         project: project || undefined,
         type: entryType || undefined,
@@ -269,6 +270,31 @@
       return null;
     } finally {
       if (statusRead.finish(signal)) statusLoading = false;
+    }
+  }
+
+  // Extraction passes run in the background, so the counts and the first
+  // page of entries follow them while the page is open and visible. A
+  // failed check keeps what is shown; Refresh reports errors.
+  const STATUS_POLL_MS = 15_000;
+
+  async function pollStatus() {
+    if (document.hidden || statusLoading) return;
+    const signal = statusRead.begin();
+    try {
+      const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
+      if (!statusRead.isCurrent(signal)) return;
+      const entriesChanged = next.stats?.entries !== status?.stats?.entries;
+      status = next;
+      statusUpdatedAt = Date.now();
+      // Leave a list the user paged past its first page alone.
+      if (entriesChanged && !entriesLoading && entries.length <= ENTRIES_PAGE) {
+        void loadEntries();
+      }
+    } catch {
+      // Refresh shows the reason.
+    } finally {
+      statusRead.finish(signal);
     }
   }
 
@@ -510,6 +536,13 @@
       statusRead.cancel();
       progressRead.cancel();
     };
+  });
+
+  const configured = $derived(status?.configured ?? false);
+  $effect(() => {
+    if (!configured) return;
+    const timer = setInterval(() => void pollStatus(), STATUS_POLL_MS);
+    return () => clearInterval(timer);
   });
 
   $effect(() => {

@@ -3467,6 +3467,7 @@
   "settings_recall_model_placeholder": "Click Test to load models",
   "settings_recall_model_choose": "Choose a model",
   "settings_recall_model_none": "No matching models",
+  "settings_recall_model_type_hint": "Type the model's name, then Test it.",
   "settings_recall_test": "Test",
   "settings_recall_testing": "Testing",
   "settings_recall_test_failed": "Couldn't reach the model server.",

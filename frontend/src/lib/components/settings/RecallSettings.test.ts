@@ -324,6 +324,37 @@ describe("RecallSettings", () => {
     ).toBeTruthy();
   });
 
+  it("takes a typed model name when the server can't list its models", async () => {
+    save.mockResolvedValue(true);
+    render(RecallSettings);
+    await fireEvent.input(serverInput(), { target: { value: "https://models.example.test/v1" } });
+    testRoute.mockRejectedValueOnce(
+      apiError("This address doesn't list models. Check it; most end in /v1."),
+    );
+    await fireEvent.click(testButton());
+    await screen.findByText("This address doesn't list models. Check it; most end in /v1.");
+
+    const modelInput = screen.getByLabelText("Model") as HTMLInputElement;
+    await fireEvent.input(modelInput, { target: { value: "deployed-model" } });
+    expect(toggle().disabled).toBe(true);
+    await checkModel();
+    expect(testRoute).toHaveBeenLastCalledWith({
+      endpoint: "https://models.example.test/v1",
+      model: "deployed-model",
+    });
+
+    await fireEvent.click(toggle());
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        recall_extract: {
+          enabled: true,
+          model: "deployed-model",
+          endpoint: "https://models.example.test/v1",
+        },
+      }),
+    );
+  });
+
   it("disables the panel on a server that can't change Recall", async () => {
     settings.recallExtract = saved({ available: false });
     render(RecallSettings);
