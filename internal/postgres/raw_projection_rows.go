@@ -397,6 +397,9 @@ func refreshRawSessionAutomation(s db.Session, messages []db.Message, usageOnly 
 	if db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) {
 		return true
 	}
+	if db.IsUserApprovedSession(s.SessionKind, s.Entrypoint) {
+		return false
+	}
 	if usageOnly || !rawPayloadHasPromptText(s, messages) {
 		return s.IsAutomated
 	}

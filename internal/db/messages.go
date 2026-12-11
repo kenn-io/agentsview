@@ -2870,8 +2870,9 @@ func sessionAutomationStateTx(
 		)
 	}
 
-	want = IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
-		isAutomatedFromTextCandidates(userMsgCount, firstUserMessage, firstMessage)
+	want = !IsUserApprovedSession(sessionKind, entrypoint) &&
+		(IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
+			isAutomatedFromTextCandidates(userMsgCount, firstUserMessage, firstMessage))
 	return want, rowAutomated, true, nil
 }
 

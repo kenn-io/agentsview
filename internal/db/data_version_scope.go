@@ -115,6 +115,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	217:                    {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
 	218:                    {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent},
 	219:                    {parser.AgentClaude},
+	220:                    {parser.AgentClaude, parser.AgentIcodemate},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -124,6 +125,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 var dataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
+	220: transcriptContains("planContent"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

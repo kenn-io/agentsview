@@ -764,6 +764,12 @@ func auditAutomatedMatchingHashPG(
 			}
 			continue
 		}
+		if db.IsUserApprovedSession(sessionKind, entrypoint) {
+			if ids != nil || rowAutomated {
+				verdicts = append(verdicts, automationVerdictPG{id, version, false, rowAutomated})
+			}
+			continue
+		}
 		// SQLite keeps the stored verdict when usage-only storage discarded prompt evidence.
 		if promptEvidenceDiscarded {
 			if ids != nil {
@@ -861,6 +867,12 @@ func scanFullAutomationCandidatesPG(
 		if db.IsAutomatedSessionMetadata(sessionKind, entrypoint) {
 			if includeUnchanged || !rowAutomated {
 				verdicts = append(verdicts, automationVerdictPG{id, version, true, !rowAutomated})
+			}
+			continue
+		}
+		if db.IsUserApprovedSession(sessionKind, entrypoint) {
+			if includeUnchanged || rowAutomated {
+				verdicts = append(verdicts, automationVerdictPG{id, version, false, rowAutomated})
 			}
 			continue
 		}

@@ -1501,3 +1501,56 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 	assert.Nil(t, after.HealthScore)
 	assert.Nil(t, after.HealthGrade)
 }
+
+func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	// The marker sits past the bounded prefix, so the audit also reads full text.
+	prompt := "Implement the following plan:\n\n" + strings.Repeat("x", automationAuditPrefixBytes) +
+		" invoked by roborev to perform this review"
+	insertSession(t, d, "accepted", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionKind = parser.SessionKindAcceptedPlan
+		s.FirstMessage = &prompt
+		s.UserMessageCount = 1
+	})
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "accepted", Role: "user", Content: prompt}}))
+	assertVisible := func(database *DB, step string) {
+		t.Helper()
+		session, err := database.GetSession(ctx, "accepted")
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.False(t, session.IsAutomated, step)
+	}
+	hide := func() {
+		t.Helper()
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, automation_audit = 1`)
+		require.NoError(t, err)
+	}
+	backfill := func() {
+		t.Helper()
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
+	}
+	assertVisible(d, "insert")
+
+	hide()
+	backfill()
+	assertVisible(d, "matching-hash audit")
+
+	hide()
+	_, err := d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	require.NoError(t, err)
+	backfill()
+	assertVisible(d, "full audit")
+
+	hide()
+	path := d.Path()
+	require.NoError(t, d.Close())
+	usage, err := OpenWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	defer usage.Close()
+	require.NoError(t, usage.InsertMessages(ctx, []Message{{SessionID: "accepted", Ordinal: 1, Role: "assistant", Content: "Done."}}))
+	assertVisible(usage, "usage-only archive")
+}

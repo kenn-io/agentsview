@@ -80,6 +80,13 @@ func IsAutomatedSessionMetadata(sessionKind, entrypoint string) bool {
 		entrypoint == parser.SessionKindRoborev
 }
 
+// IsUserApprovedSession reports whether provider metadata shows a person
+// started the session by accepting a plan, which outranks the prompt text rules.
+func IsUserApprovedSession(sessionKind, entrypoint string) bool {
+	return sessionKind == parser.SessionKindAcceptedPlan &&
+		!IsAutomatedSessionMetadata(sessionKind, entrypoint)
+}
+
 var (
 	userPatternsMu   sync.RWMutex
 	userPrefixes     []string

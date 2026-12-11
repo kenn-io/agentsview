@@ -1595,6 +1595,10 @@ const SessionKindNonInteractive = "non-interactive"
 // is the roborev feature tag (`codex exec --thread-source roborev`).
 const SessionKindRoborev = "roborev"
 
+// SessionKindAcceptedPlan marks a Claude session whose prompt Claude Code
+// wrote when a person accepted a plan.
+const SessionKindAcceptedPlan = "accepted-plan"
+
 // SessionKindMuseBackground marks a Muse Personal scheduled job or upkeep
 // pass that Muse started itself, rather than a conversation with the person.
 const SessionKindMuseBackground = "muse-background"

@@ -875,3 +875,32 @@ func TestAutomationAuditPGIgnoresPushedTranscriptReference(t *testing.T) {
 	assert.True(t, automated)
 	assert.Empty(t, relationship, "the replica must match SQLite")
 }
+
+func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	ps, err := New(t.Context(), pgURL, "agentsview", testDB(t), "accepted-plan-machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	defer ps.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, ps.EnsureSchema(ctx))
+	// The roborev text sits within the bounded prefix for one row and past it
+	// for another, so both audit loops see an accepted plan.
+	const marker = "invoked by roborev to perform this review"
+	_, err = ps.DB().ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, first_message, user_message_count, is_automated, prompt_evidence_discarded) VALUES
+		('short', 'other-machine', 'project', 'claude', 'accepted-plan', $1, 1, true, false),
+		('long', 'other-machine', 'project', 'claude', 'accepted-plan', $2, 1, true, false),
+		('discarded', 'other-machine', 'project', 'claude', 'accepted-plan', NULL, 1, true, true)`,
+		"Implement the following plan: "+marker,
+		"Implement the following plan: "+strings.Repeat("x", db.AutomationEvidencePrefixBytes)+" "+marker)
+	require.NoError(t, err)
+	require.NoError(t, EnsureSchema(ctx, ps.DB(), "agentsview"))
+	for _, id := range []string{"short", "long", "discarded"} {
+		var automated bool
+		require.NoError(t, ps.DB().QueryRowContext(ctx,
+			`SELECT is_automated FROM sessions WHERE id = $1`, id,
+		).Scan(&automated))
+		assert.False(t, automated, id)
+	}
+}

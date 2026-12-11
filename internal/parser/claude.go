@@ -191,6 +191,7 @@ func claudeParseFile(
 		agentLabel       string
 		entrypoint       string
 		sessionKind      string
+		acceptedPlan     bool
 		prLinks          prLinkCollector
 		foundParentSID   bool
 		uploadSessionID  string
@@ -309,6 +310,9 @@ func claudeParseFile(
 			if value := gjson.GetBytes(lineBytes, "sessionKind").Str; strings.TrimSpace(value) != "" {
 				sessionKind = strings.Clone(value)
 			}
+		}
+		if !kept && claudeAcceptedPlanLine(lineBytes) {
+			acceptedPlan = true
 		}
 
 		// Extract source version from first line that has it.
@@ -563,6 +567,10 @@ func claudeParseFile(
 	if displayName == "" && !renameSeen && opts.subagentMetaTitle {
 		displayName = ReadClaudeSubagentMetaDescription(path)
 		metaTitleOnly = displayName != ""
+	}
+
+	if acceptedPlan && sessionKind != SessionKindRoborev {
+		sessionKind = SessionKindAcceptedPlan
 	}
 
 	meta := claudeSessionMeta{
@@ -1390,7 +1398,8 @@ func claudeParseSessionFrom(
 // never be changed by an append; gating on the stored values keeps routine
 // appends incremental even though real CLI transcripts carry a top-level
 // entrypoint on most message lines. A derived-from record names the
-// session's launcher, so it always counts.
+// session's launcher, so it always counts. An accepted plan's prompt replaces
+// any other stored session kind.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
 	// A fork's copied lead-in can still be arriving when an earlier sync
 	// stored the file; only the full parser trims copied rows.
@@ -1406,8 +1415,20 @@ func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool 
 		strings.TrimSpace(gjson.Get(line, "entrypoint").Str) != "" {
 		return true
 	}
+	if stored.sessionKind != SessionKindAcceptedPlan &&
+		claudeAcceptedPlanLine([]byte(line)) {
+		return true
+	}
 	return stored.sessionKind == "" &&
 		strings.TrimSpace(gjson.Get(line, "sessionKind").Str) != ""
+}
+
+// claudeAcceptedPlanLine reports whether a line is the prompt Claude Code
+// writes when a person accepts a plan.
+func claudeAcceptedPlanLine(line []byte) bool {
+	plan := gjson.GetBytes(line, "planContent")
+	return plan.Type == gjson.String && plan.Str != "" &&
+		gjson.GetBytes(line, "type").Str == "user"
 }
 
 func isHiddenClaudeMeta(line string) bool {

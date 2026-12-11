@@ -674,6 +674,11 @@ fixtures retain this field; missing identities remain source-local.
   `promptSource` (per user turn, e.g. `"typed"`, `"queued"`, `"system"`,
   `"sdk"`). Neither key is documented upstream or covered by the codeburn
   notes; the evidence remains local observation under `no-public-source`.
+  Verified 2026-12-10 against local transcripts from Claude Code 2.1.341 and
+  2.1.345: the `user` record Claude Code writes when a person accepts a plan
+  and clears context carries the plan text in a top-level `planContent` string.
+  The parser records such a session's kind as `accepted-plan`, which keeps it
+  out of automated sessions. Evidence remains `no-public-source`.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a

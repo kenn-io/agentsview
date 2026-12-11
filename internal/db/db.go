@@ -791,9 +791,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // and session identities are unchanged.)
 // (219: drop a marked Claude fork's copied lead-in and link subprocess
 // launchers; reparse Claude in place.)
+// (220: mark sessions started by accepting a Claude plan so they are no longer
+// classified as automated. Re-parse Claude and iCodeMate sources in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 219
+	dataVersion                         = 220
 )
 
 const archiveOnlyVersionBase = 1 << 20

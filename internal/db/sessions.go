@@ -1809,6 +1809,9 @@ const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
 
 func sessionIsAutomated(s Session) bool {
+	if IsUserApprovedSession(s.SessionKind, s.Entrypoint) {
+		return false
+	}
 	return s.IsAutomated ||
 		IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
 		(s.UserMessageCount <= 1 &&

@@ -248,6 +248,12 @@ func auditAutomatedMatchingHash(ctx context.Context,
 			)
 			continue
 		}
+		if IsUserApprovedSession(sessionKind, entrypoint) {
+			setIDs, clearIDs = AppendAutomationFlagChange(
+				setIDs, clearIDs, id, rowAutomated, false,
+			)
+			continue
+		}
 
 		want, conclusive := patterns.verdictFromEvidence(
 			userMessageCount, firstUser.evidence(), firstMessage.evidence(),
@@ -340,10 +346,11 @@ func scanFullAutomationCandidates(
 				"scanning automated audit candidate: %w", err,
 			)
 		}
-		want := IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
-			patterns.matchesTextCandidates(
-				userCount, firstUser, firstMessage,
-			)
+		want := !IsUserApprovedSession(sessionKind, entrypoint) &&
+			(IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
+				patterns.matchesTextCandidates(
+					userCount, firstUser, firstMessage,
+				))
 		setIDs, clearIDs = AppendAutomationFlagChange(
 			setIDs, clearIDs, id, rowAutomated, want,
 		)
