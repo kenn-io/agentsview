@@ -231,7 +231,7 @@ func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) er
 			"include_one_shot: true, and include_automated: true. "+
 			"For turns from before a fork or revert, repeat up the chain with each "+
 			"parent_session_id whose relationship is fork or continuation (a call with "+
-			"only session_id shows both); a parent may hold turns this session dropped, "+
+			"only session_id and exclude_system: false shows both); a parent may hold turns this session dropped, "+
 			"so confirm anything found only there before relying on it.\n", ids)
 	return err
 }
