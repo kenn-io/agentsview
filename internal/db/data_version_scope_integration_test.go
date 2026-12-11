@@ -3277,6 +3277,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			root := t.TempDir()
 			line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
 			dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "fix-request.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"# Fix Request\n\nAdd dark mode"}}`+"\n"))
 			dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
 			dbtest.WriteTestFile(t, filepath.Join(root, "project", "unrelated.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"unrelated","message":{"role":"user","content":"Ordinary prompt"}}`+"\n"))
 
@@ -3288,12 +3289,12 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 				DisableFilesystemProjectDiscovery: true,
 			}
 			engine := sync.NewEngine(ctx, database, cfg)
-			require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+			require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 
 			// Put the archive back in the state the version 222 parser left.
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1 WHERE id IN ('accepted', 'pasted')`); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1 WHERE id IN ('accepted', 'pasted', 'fix-request')`); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 222`); err != nil {
@@ -3315,8 +3316,12 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, 2, stats.Synced)
 			assert.Equal(t, 2, stats.Skipped)
+			fixRequest, err := database.GetSession(ctx, "fix-request")
+			require.NoError(t, err)
+			require.NotNil(t, fixRequest)
+			assert.False(t, fixRequest.IsAutomated)
 
 			session, err := database.GetSession(ctx, "accepted")
 			require.NoError(t, err)
