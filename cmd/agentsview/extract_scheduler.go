@@ -316,28 +316,21 @@ func enableExtractScan(
 // Sessions are scanned newest ended first, the order extraction takes them in,
 // so the first page covers the newest sessions rather than the oldest.
 //
-// Each call resumes after the last session the previous one attempted, so a
-// page of sessions that fail to scan cannot hold back the ones behind it. A
-// failed session stays unscanned; the scan returns to the start once it
-// reaches the end, and tries it again then. A failed or canceled scan leaves
-// the position where it was.
+// A scanned session leaves the stale set, so the next page starts past it.
+// More is reported while a page comes back full with at least one session
+// scanned; a page that all failed stops there, and the next pass retries it.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
 	page int,
 ) func(context.Context) (bool, error) {
-	var after, afterKey string
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill: true, EndedBefore: time.Now().Add(-quiet),
 			Projects: cfg.Projects, ExcludeProjects: cfg.ExcludeProjects,
 			ExcludeAutomated: true, Limit: page, NewestEndedFirst: true,
-			AfterID: after, AfterSortKey: afterKey,
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)
-		if err == nil {
-			after, afterKey = sum.LastID, sum.LastSortKey
-		}
-		return err == nil && after != "", err
+		return sum.Listed == page && sum.Scanned > 0, err
 	}
 }
 

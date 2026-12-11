@@ -28,36 +28,14 @@ type SecretScanCandidateFilter struct {
 	ExcludeAutomated bool
 	// Limit caps the number of IDs returned; zero returns all.
 	Limit int
-	// AfterSortKey and AfterID resume after that position in the result
-	// order, so a caller can page past sessions whose scan failed, even
-	// when the session itself has since been deleted. Take both from a
-	// returned candidate.
-	AfterSortKey string
-	AfterID      string
 	// ReplaceableVersions, when non-nil, limits the scan to sessions never
 	// scanned or stamped with one of these versions. Versions are hashes with
 	// no order, so a session stamped with any other version may come from
 	// rules newer than this binary; a scan that would replace it skips it.
 	ReplaceableVersions []string
 	// NewestEndedFirst orders candidates by when they ended, newest first, as
-	// Recall extraction does, instead of by start, oldest first. SortKey then
-	// holds the end time.
+	// Recall extraction does, instead of by start, oldest first.
 	NewestEndedFirst bool
-}
-
-// order returns the sort key, its direction, and the comparison that resumes
-// after a position in that order.
-func (f SecretScanCandidateFilter) order() (key, dir, after string) {
-	if f.NewestEndedFirst {
-		return "strftime('%Y-%m-%dT%H:%M:%fZ', ended_at)", "DESC", "<"
-	}
-	return "COALESCE(NULLIF(started_at, ''), created_at)", "ASC", ">"
-}
-
-// SecretScanCandidate is a session to scan with its position in scan order.
-type SecretScanCandidate struct {
-	ID      string
-	SortKey string
 }
 
 // SecretScanCandidates returns session IDs needing a secret scan, oldest started
@@ -66,22 +44,6 @@ type SecretScanCandidate struct {
 func (db *DB) SecretScanCandidates(
 	ctx context.Context, f SecretScanCandidateFilter,
 ) ([]string, error) {
-	rows, err := db.SecretScanCandidateRows(ctx, f)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = r.ID
-	}
-	return ids, nil
-}
-
-// SecretScanCandidateRows is SecretScanCandidates with each session's sort
-// key, which a caller pages on with AfterSortKey.
-func (db *DB) SecretScanCandidateRows(
-	ctx context.Context, f SecretScanCandidateFilter,
-) ([]SecretScanCandidate, error) {
 	preds := []string{"message_count > 0", "deleted_at IS NULL"}
 	var args []any
 	if f.OnlyStale {
@@ -128,10 +90,9 @@ func (db *DB) SecretScanCandidateRows(
 	if f.ExcludeAutomated {
 		preds = append(preds, "is_automated = 0")
 	}
-	orderKey, dir, cmp := f.order()
-	if f.AfterSortKey != "" {
-		preds = append(preds, "("+orderKey+", id) "+cmp+" (?, ?)")
-		args = append(args, f.AfterSortKey, f.AfterID)
+	order := " ORDER BY COALESCE(NULLIF(started_at, ''), created_at) ASC, id ASC"
+	if f.NewestEndedFirst {
+		order = " ORDER BY ended_at DESC, id DESC"
 	}
 	limit := ""
 	if f.Limit > 0 {
@@ -139,20 +100,19 @@ func (db *DB) SecretScanCandidateRows(
 		args = append(args, f.Limit)
 	}
 	rows, err := db.getReader().QueryContext(ctx,
-		"SELECT id, "+orderKey+" FROM sessions WHERE "+strings.Join(preds, " AND ")+
-			" ORDER BY "+orderKey+" "+dir+", id "+dir+limit,
+		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+order+limit,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("secret scan candidates: %w", err)
 	}
 	defer rows.Close()
-	out := make([]SecretScanCandidate, 0)
+	ids := make([]string, 0)
 	for rows.Next() {
-		var c SecretScanCandidate
-		if err := rows.Scan(&c.ID, &c.SortKey); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, fmt.Errorf("scan candidate id: %w", err)
 		}
-		out = append(out, c)
+		ids = append(ids, id)
 	}
-	return out, rows.Err()
+	return ids, rows.Err()
 }

@@ -351,35 +351,6 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
 }
 
-func TestSecretScanCandidatesKeysetPaging(t *testing.T) {
-	d := testDB(t)
-	for _, id := range []string{"a", "b", "c"} {
-		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
-	}
-	ctx := t.Context()
-	filter := SecretScanCandidateFilter{CurrentVersion: "vCur", OnlyStale: true}
-	all, err := d.SecretScanCandidateRows(ctx, filter)
-	require.NoError(t, err)
-	require.Len(t, all, 3)
-
-	filter.AfterID, filter.AfterSortKey, filter.Limit = all[0].ID, all[0].SortKey, 1
-	got, err := d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Equal(t, []string{all[1].ID}, got, "resumes after the cursor")
-
-	filter.AfterID, filter.AfterSortKey, filter.Limit = all[2].ID, all[2].SortKey, 0
-	got, err = d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Empty(t, got, "nothing follows the last session")
-
-	// The position holds after its session is deleted.
-	require.NoError(t, d.DeleteSession(ctx, all[0].ID))
-	filter.AfterID, filter.AfterSortKey = all[0].ID, all[0].SortKey
-	got, err = d.SecretScanCandidates(ctx, filter)
-	require.NoError(t, err)
-	assert.Equal(t, []string{all[1].ID, all[2].ID}, got)
-}
-
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"never", "inline", "other", "cleanOther"} {
@@ -584,7 +555,7 @@ func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
 			"ORDER BY otc.id may be missing from orphan copy)")
 }
 
-func TestSecretScanCandidatesNewestEndedFirstPaging(t *testing.T) {
+func TestSecretScanCandidatesNewestEndedFirst(t *testing.T) {
 	d := testDB(t)
 	// Start order and end order disagree, so only the end time orders them.
 	for id, ended := range map[string]string{
@@ -599,13 +570,12 @@ func TestSecretScanCandidatesNewestEndedFirstPaging(t *testing.T) {
 	filter := SecretScanCandidateFilter{
 		CurrentVersion: "vCur", OnlyStale: true, NewestEndedFirst: true,
 	}
-	all, err := d.SecretScanCandidateRows(ctx, filter)
+	all, err := d.SecretScanCandidates(ctx, filter)
 	require.NoError(t, err)
-	require.Len(t, all, 3)
-	assert.Equal(t, []string{"a", "c", "b"}, []string{all[0].ID, all[1].ID, all[2].ID})
+	assert.Equal(t, []string{"a", "c", "b"}, all)
 
-	filter.AfterID, filter.AfterSortKey, filter.Limit = all[0].ID, all[0].SortKey, 1
+	filter.Limit = 2
 	got, err := d.SecretScanCandidates(ctx, filter)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"c"}, got, "resumes after the cursor, toward older sessions")
+	assert.Equal(t, []string{"a", "c"}, got, "a page holds the newest")
 }
