@@ -1,6 +1,6 @@
 module go.kenn.io/agentsview
 
-go 1.27.4
+go 1.27.5
 
 // Keep Go files shipped in npm packages out of ./... patterns.
 ignore node_modules
