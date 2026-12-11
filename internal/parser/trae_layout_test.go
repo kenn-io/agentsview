@@ -33,6 +33,8 @@ func TestClassifyTraeLayout(t *testing.T) {
 	}{
 		{name: "supported", root: root, snapshot: traeSessionSnapshot{records: []traeSessionRecord{{SessionID: "one"}}}, want: traeLayoutSupported},
 		{name: "valid empty", root: root, snapshot: traeSessionSnapshot{authoritative: true, complete: true}, want: traeLayoutValidEmpty},
+		{name: "encrypted stubs", root: root, snapshot: traeSessionSnapshot{authoritative: true, complete: true, messageless: true}, want: traeLayoutUnsupported},
+		{name: "legacy drafts", root: traeProfileRoot(t), snapshot: traeSessionSnapshot{authoritative: true, complete: true, messageless: true}, want: traeLayoutValidEmpty},
 		{name: "unsupported", root: root, snapshot: traeSessionSnapshot{complete: false}, want: traeLayoutUnsupported},
 		{name: "malformed", root: root, snapshot: traeSessionSnapshot{complete: false, malformed: true}, want: traeLayoutIncomplete},
 		{name: "incomplete without evidence", root: filepath.Join(t.TempDir(), "custom", "User"), snapshot: traeSessionSnapshot{complete: false}, want: traeLayoutIncomplete},

@@ -25,7 +25,7 @@ func classifyTraeLayout(root string, snapshot traeSessionSnapshot) traeLayoutSta
 	if snapshot.malformed {
 		return traeLayoutIncomplete
 	}
-	if snapshot.authoritative && snapshot.complete {
+	if snapshot.authoritative && traeSnapshotComplete(root, snapshot) {
 		return traeLayoutValidEmpty
 	}
 	if traeEncryptedModularData(root) {
@@ -68,7 +68,14 @@ func traeEncryptedModularData(root string) bool {
 	if product != "trae" && product != "trae cn" && product != "trae solo cn" {
 		return false
 	}
-	path := filepath.Join(filepath.Dir(profile), "ModularData", "ai-agent", "database.db")
+	return traeEncryptedStoreBeside(profile)
+}
+
+// traeEncryptedStoreBeside reports whether an encrypted, non-SQLite
+// ModularData/ai-agent/database.db sits beside the profile root, whatever the
+// directories are named.
+func traeEncryptedStoreBeside(root string) bool {
+	path := filepath.Join(filepath.Dir(filepath.Clean(root)), "ModularData", "ai-agent", "database.db")
 	file, err := os.Open(path)
 	if err != nil {
 		return false
