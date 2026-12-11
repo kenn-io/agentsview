@@ -210,7 +210,7 @@ func TestClaudeAIChromeStatusMissingProgram(t *testing.T) {
 	socket, err := chromehost.SocketPath(srv.cfg.DataDir)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o700))
-	require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, socket, runtime.GOOS)), 0o600))
+	require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, socket+"-old", runtime.GOOS)), 0o600))
 	for _, tt := range []struct {
 		existing bool
 		want     string

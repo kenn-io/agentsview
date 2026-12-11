@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,6 +43,24 @@ func TestMissingProgram(t *testing.T) {
 	}
 }
 
+func TestMissingProgramWithoutUsableSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses a different temporary directory environment")
+	}
+	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 100))
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("TMPDIR", dir)
+	_, err := SocketPath(dir)
+	require.Error(t, err)
+	path := LauncherPath(dir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	program := filepath.Join(dir, "missing")
+	require.NoError(t, os.WriteFile(path, []byte(BuildLauncher(program, "old socket", runtime.GOOS)), 0o600))
+	got, err := MissingProgram(dir)
+	require.NoError(t, err)
+	assert.Equal(t, program, got)
+}
+
 func TestMissingLauncherProgram(t *testing.T) {
 	dir := t.TempDir()
 	socket, err := SocketPath(dir)
@@ -62,7 +81,8 @@ func TestMissingLauncherProgram(t *testing.T) {
 			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), launcherSocket: socket, missing: true, unixOnly: true},
 			{name: "parent is file", program: filepath.Join(present, "child"), launcherSocket: socket, missing: true},
 			{name: "unreadable parent", program: filepath.Join(unreadable, "child"), launcherSocket: socket, permission: true},
-			{name: "different socket", program: filepath.Join(dir, "missing"), launcherSocket: socket + "-other"},
+			{name: "different socket", program: filepath.Join(dir, "missing"), launcherSocket: socket + "-other", missing: true},
+			{name: "marker in paths", program: filepath.Join(dir, "a' chrome-host --socket 'b"), launcherSocket: "a' chrome-host --socket 'b", missing: true, unixOnly: true},
 			{name: "edited", program: filepath.Join(dir, "missing"), launcherSocket: socket, suffix: "custom"},
 		} {
 			t.Run(platform+"/"+tt.name, func(t *testing.T) {
@@ -80,7 +100,7 @@ func TestMissingLauncherProgram(t *testing.T) {
 				if tt.missing {
 					want = tt.program
 				}
-				assert.Equal(t, want, missingLauncherProgram(launcher, socket, platform))
+				assert.Equal(t, want, missingLauncherProgram(launcher, platform))
 			})
 		}
 	}
