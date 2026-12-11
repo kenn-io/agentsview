@@ -179,7 +179,7 @@ func TestDirectSearchContentConceptsRejectInvalidRequests(t *testing.T) {
 		req  service.ContentSearchRequest
 		want string
 	}{
-		{"pattern", service.ContentSearchRequest{Pattern: "x", Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"pattern", service.ContentSearchRequest{Pattern: "x", Concepts: []string{"a", "b"}}, "search: pattern and concepts are mutually exclusive"},
 		{"one", service.ContentSearchRequest{Concepts: []string{"a"}}, "between 2 and 5"},
 		{"six", service.ContentSearchRequest{Concepts: []string{"a", "b", "c", "d", "e", "f"}}, "between 2 and 5"},
 		{"blank", service.ContentSearchRequest{Concepts: []string{"a", " "}}, "must not be blank"},

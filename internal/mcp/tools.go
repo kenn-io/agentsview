@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -989,14 +988,14 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          string   `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text. Mutually exclusive with concepts."`
-	Query            string   `json:"query,omitempty" jsonschema:"Same as pattern."`
-	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern."`
+	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text."`
+	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
+	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
-	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
+	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern, query, or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
 	Failed           bool     `json:"failed,omitempty" jsonschema:"Only failed tool results."`
 	Tool             string   `json:"tool,omitempty" jsonschema:"Only calls to this exact tool."`
@@ -1153,44 +1152,35 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 	}
 }
 
-// checkQueryAlias rejects a call that sends different pattern and query values.
-// It reads the raw argument names because searchContentIn cannot tell an empty
-// value from an omitted one.
-func checkQueryAlias(req *mcp.CallToolRequest, in searchContentIn) error {
-	if req == nil || len(req.Params.Arguments) == 0 {
-		return nil
+// searchPattern returns the text to search for, sent as pattern or query.
+func searchPattern(in searchContentIn) (string, error) {
+	if in.Pattern != nil && in.Query != nil && *in.Pattern != *in.Query {
+		return "", fmt.Errorf("pattern %q and query %q differ: pass only one", *in.Pattern, *in.Query)
 	}
-	var sent map[string]jsontext.Value
-	if err := json.Unmarshal(req.Params.Arguments, &sent,
-		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
-		return fmt.Errorf("decoding arguments: %w", err)
+	pattern := *cmp.Or(in.Pattern, in.Query, new(""))
+	if len(in.Concepts) > 0 && strings.TrimSpace(pattern) != "" {
+		return "", errors.New("query/pattern and concepts are mutually exclusive")
 	}
-	_, hasPattern := sent["pattern"]
-	_, hasQuery := sent["query"]
-	if hasPattern && hasQuery && in.Pattern != in.Query {
-		return fmt.Errorf("pattern %q and query %q differ: pass only one", in.Pattern, in.Query)
-	}
-	return nil
+	return pattern, nil
 }
 
 func (t *toolset) searchContent(
-	ctx context.Context, call *mcp.CallToolRequest, in searchContentIn,
+	ctx context.Context, _ *mcp.CallToolRequest, in searchContentIn,
 ) (*mcp.CallToolResult, searchContentOut, error) {
 	if in.Cursor < 0 {
 		return nil, searchContentOut{}, errors.New("cursor must not be negative")
 	}
-	if err := checkQueryAlias(call, in); err != nil {
+	pattern, err := searchPattern(in)
+	if err != nil {
 		return nil, searchContentOut{}, err
 	}
-	in.Pattern = cmp.Or(in.Pattern, in.Query)
-	listing := strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
+	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
-		in.Pattern, in.Mode = "^", "regex"
+		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
-	} else if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
+	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
 		return nil, searchContentOut{}, errors.New("pattern or concepts required")
 	}
-	var err error
 	in.SessionID, err = t.resolveOptionalSessionID(ctx, in.SessionID)
 	if err != nil {
 		return nil, searchContentOut{}, err
@@ -1198,7 +1188,7 @@ func (t *toolset) searchContent(
 	limit := clampLimit(in.Limit, defaultSearchLimit, maxContentSearchLimit)
 	excludeSystem := in.ExcludeSystem == nil || *in.ExcludeSystem
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
-		Pattern: in.Pattern, Concepts: in.Concepts, Mode: in.Mode,
+		Pattern: pattern, Concepts: in.Concepts, Mode: in.Mode,
 		Limit: limit, Cursor: in.Cursor,
 	})
 	if err != nil {
@@ -1241,7 +1231,7 @@ func (t *toolset) searchContent(
 		}
 	}
 	req := service.ContentSearchRequest{
-		Pattern:            in.Pattern,
+		Pattern:            pattern,
 		Concepts:           in.Concepts,
 		Mode:               mode,
 		KeywordFallback:    mode == "hybrid",
