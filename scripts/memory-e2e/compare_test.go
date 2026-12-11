@@ -252,7 +252,8 @@ func TestSyncEnvPassesOnlyPath(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"PATH=/usr/bin", "HOME=/archive", "AGENTSVIEW_DATA_DIR=/scratch/data",
 		"AGENTSVIEW_NO_DAEMON=1", "DO_NOT_TRACK=1",
-		"XDG_CACHE_HOME=/scratch/cache", "XDG_CONFIG_HOME=/scratch/config",
+		"XDG_CACHE_HOME=" + filepath.Join("/scratch", "cache"),
+		"XDG_CONFIG_HOME=" + filepath.Join("/scratch", "config"),
 	}, env)
 }
 
