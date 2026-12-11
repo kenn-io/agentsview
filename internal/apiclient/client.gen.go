@@ -34631,20 +34631,23 @@ func (s SettingsResponse) Validate() error {
 }
 
 type SettingsUpdateRequest struct {
-	AgentHomes                     map[string][]string                   `json:"agent_homes,omitempty"`
-	ArchiveContent                 *SettingsUpdateRequestArchiveContent  `json:"archive_content,omitempty"`
-	AuthToken                      *string                               `json:"auth_token,omitempty"`
-	BackgroundSyncInterval         *string                               `json:"background_sync_interval,omitempty"`
-	ChartPalette                   *string                               `json:"chart_palette,omitempty"`
-	DisabledAgents                 []string                              `json:"disabled_agents,omitempty"`
-	FrictionEnabled                *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
-	RequireAuth                    *bool                                 `json:"require_auth,omitempty"`
-	ResetScanDirs                  []string                              `json:"reset_scan_dirs,omitempty"`
-	ResultContentBlockedCategories []string                              `json:"result_content_blocked_categories,omitempty"`
-	ScanDirs                       map[string][]string                   `json:"scan_dirs,omitempty"`
-	SyncIncludeCwdPrefixes         []string                              `json:"sync_include_cwd_prefixes,omitempty"`
-	SyncInterval                   *string                               `json:"sync_interval,omitempty"`
-	Terminal                       *TerminalResponse                     `json:"terminal,omitempty"`
+	AgentHomes             map[string][]string                   `json:"agent_homes,omitempty"`
+	ArchiveContent         *SettingsUpdateRequestArchiveContent  `json:"archive_content,omitempty"`
+	AuthToken              *string                               `json:"auth_token,omitempty"`
+	BackgroundSyncInterval *string                               `json:"background_sync_interval,omitempty"`
+	ChartPalette           *string                               `json:"chart_palette,omitempty"`
+	DisabledAgents         []string                              `json:"disabled_agents,omitempty"`
+	FrictionEnabled        *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
+
+	// FrictionRunDate With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
+	FrictionRunDate                *string             `json:"friction_run_date,omitempty"`
+	RequireAuth                    *bool               `json:"require_auth,omitempty"`
+	ResetScanDirs                  []string            `json:"reset_scan_dirs,omitempty"`
+	ResultContentBlockedCategories []string            `json:"result_content_blocked_categories,omitempty"`
+	ScanDirs                       map[string][]string `json:"scan_dirs,omitempty"`
+	SyncIncludeCwdPrefixes         []string            `json:"sync_include_cwd_prefixes,omitempty"`
+	SyncInterval                   *string             `json:"sync_interval,omitempty"`
+	Terminal                       *TerminalResponse   `json:"terminal,omitempty"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages *SettingsUpdateRequestToolResultImages `json:"tool_result_images,omitempty"`

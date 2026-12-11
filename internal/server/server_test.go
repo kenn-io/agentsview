@@ -6477,6 +6477,31 @@ func TestFrictionEnableCapability(t *testing.T) {
 			}
 		})
 	}
+	t.Run("run date is checked before saving", func(t *testing.T) {
+		today := time.Now().UTC().Format(time.DateOnly)
+		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
+		for _, tc := range []struct {
+			name, body string
+			status     int
+		}{
+			{"future", `{"friction_enabled":true,"friction_run_date":"` + today + `"}`, http.StatusBadRequest},
+			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
+			{"malformed", `{"friction_enabled":true,"friction_run_date":"yesterday"}`, http.StatusBadRequest},
+			{"without enabling", `{"friction_run_date":"` + past + `"}`, http.StatusBadRequest},
+			{"complete day", `{"friction_enabled":true,"friction_run_date":"` + past + `"}`, http.StatusOK},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{restart})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				assertStatus(t, w, tc.status)
+				_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
+				assert.Equal(t, tc.status == http.StatusOK, err == nil)
+			})
+		}
+	})
 	t.Run("false is rejected", func(t *testing.T) {
 		te := setupWithServerOpts(t, []server.Option{restart})
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":false}`))

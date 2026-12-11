@@ -198,6 +198,17 @@ func (s *Server) humaUpdateSettings(
 		if !s.frictionCanEnable() {
 			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
 		}
+		if in.Body.FrictionRunDate != nil {
+			loc, err := review.ResolveLocation(s.cfg.Friction.Timezone, s.db.ReadOnly())
+			if err != nil {
+				return nil, serverError(err)
+			}
+			if err := review.CheckRunDate(*in.Body.FrictionRunDate, time.Now(), loc); err != nil {
+				return nil, apiError(http.StatusBadRequest, err.Error())
+			}
+		}
+	} else if in.Body.FrictionRunDate != nil {
+		return nil, apiError(http.StatusBadRequest, "friction_run_date requires friction_enabled")
 	}
 	if in.Body.Terminal != nil {
 		return nil, apiError(http.StatusBadRequest,

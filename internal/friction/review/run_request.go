@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // ErrInvalidRunDate marks a malformed date or a day not yet complete locally.
@@ -33,7 +37,40 @@ func CheckDateFormat(date string) error {
 // back one calendar date rather than 24 hours of wall clock, which a
 // skipped midnight would carry two dates back.
 func (r *Runner) LatestCompleteDate() string {
-	return addDays(localDate(r.now(), r.loc()), -1)
+	return latestCompleteDate(r.now(), r.loc())
+}
+
+func latestCompleteDate(now time.Time, loc *time.Location) string {
+	return addDays(localDate(now, loc), -1)
+}
+
+// ResolveLocation returns the time zone friction days use: the
+// AGENTSVIEW_FRICTION_TZ override, else the configured zone, else UTC for a
+// read-only store (so hub processes agree) or the host zone.
+func ResolveLocation(configured string, readOnly bool) (*time.Location, error) {
+	zone := strings.TrimSpace(os.Getenv("AGENTSVIEW_FRICTION_TZ"))
+	if zone == "" {
+		zone = strings.TrimSpace(configured)
+	}
+	if zone != "" {
+		return time.LoadLocation(zone)
+	}
+	if readOnly {
+		return time.UTC, nil
+	}
+	return timeutil.LocalLocation(), nil
+}
+
+// CheckRunDate rejects a malformed date or one that is not yet a complete
+// day in loc, so a caller can refuse a run before changing any setting.
+func CheckRunDate(date string, now time.Time, loc *time.Location) error {
+	if err := CheckDateFormat(date); err != nil {
+		return err
+	}
+	if latest := latestCompleteDate(now, loc); date > latest {
+		return fmt.Errorf("%w: %s is not a complete local day (latest is %s)", ErrInvalidRunDate, date, latest)
+	}
+	return nil
 }
 
 // Run catches up when called with no options, or builds one requested date.

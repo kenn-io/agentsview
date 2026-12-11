@@ -198,6 +198,21 @@ func TestFrictionRunRejectsFutureDateBeforeEnabling(t *testing.T) {
 	assert.False(t, savedFrictionEnabled(t, dataDir))
 }
 
+func TestFrictionRunRejectsFutureDateOnServerBeforeEnabling(t *testing.T) {
+	atFrictionTerminal(t)
+	dataDir, url, restarts := startFrictionDaemon(t, true)
+	// Past UTC's next day, so the client-side check cannot be what refuses it
+	// in the server's zone: today is never complete anywhere.
+	today := time.Now().UTC().Format(time.DateOnly)
+
+	for _, args := range [][]string{{"--server", url}, {}} {
+		_, err := runFrictionRun(t, "y\n", append([]string{"--date", today}, args...)...)
+		require.Error(t, err)
+		assert.EqualValues(t, 0, restarts.Load())
+		assert.False(t, savedFrictionEnabled(t, dataDir))
+	}
+}
+
 func TestFrictionRunExplainsRestartFailure(t *testing.T) {
 	atFrictionTerminal(t)
 	dataDir := testDataDir(t)

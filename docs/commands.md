@@ -3005,7 +3005,8 @@ agentsview friction unlink <fingerprint>
   in the background. It doesn't ask with `--dry-run`, `--json`, or
   `--format json`, when the server can't restart itself, or when the archive
   can't build digests; the error then says how to turn Friction Log on, or that
-  the archive doesn't support it.
+  the archive doesn't support it. A `--date` that isn't a complete day in the
+  server's Friction Log time zone is refused before anything is turned on.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks

@@ -168,7 +168,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 		}
 		remote = strings.TrimSpace(remote)
 		if ask {
-			if err := offerFrictionOnDaemon(cmd, remote, token); err != nil {
+			if err := offerFrictionOnDaemon(cmd, remote, token, req.Date); err != nil {
 				return nil, err
 			}
 		}
@@ -186,7 +186,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	}
 	if tr.Mode == transportHTTP {
 		if ask {
-			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken); err != nil {
+			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken, req.Date); err != nil {
 				return nil, err
 			}
 		}
@@ -203,13 +203,12 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	supported := review.Supported(database, database.ReadOnly())
 	if ask && supported && !cfg.Friction.Enabled && req.Date != "" {
 		// Refuse a date that is not complete yet before changing any setting.
-		probe := cfg
-		probe.Friction.Enabled = true
-		if runner, err := newFrictionRunner(probe, database, time.Now); err != nil {
+		loc, err := review.ResolveLocation(cfg.Friction.Timezone, database.ReadOnly())
+		if err != nil {
 			return nil, err
-		} else if runner != nil && req.Date > runner.LatestCompleteDate() {
-			return nil, fmt.Errorf("%w: %s is not a complete local day (latest is %s)",
-				review.ErrInvalidRunDate, req.Date, runner.LatestCompleteDate())
+		}
+		if err := review.CheckRunDate(req.Date, time.Now(), loc); err != nil {
+			return nil, err
 		}
 	}
 	if ask && supported && !cfg.Friction.Enabled && confirmFrictionEnable(cmd) {
@@ -262,7 +261,7 @@ const frictionRestartPoll = 250 * time.Millisecond
 // offerFrictionOnDaemon does what the Friction Log page's Turn on button does:
 // save the setting, restart the daemon, and wait for its replacement. It does
 // nothing when the daemon cannot turn Friction Log on or the answer is no.
-func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token string) error {
+func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) error {
 	ctx := cmd.Context()
 	api, err := apiclient.NewHTTPClient(baseURL, token, &http.Client{})
 	if err != nil {
@@ -287,9 +286,12 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token string) error {
 			daemonErrorMessage(before.StatusCode, before.Body))
 	}
 	enabled := apiclient.SettingsUpdateRequestFrictionEnabled(true)
-	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{
-		Body: &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled},
-	})
+	body := &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled}
+	if runDate != "" {
+		// The server checks the date in its own time zone before saving.
+		body.FrictionRunDate = &runDate
+	}
+	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{Body: body})
 	if saved != nil && saved.StatusCode != http.StatusOK {
 		return fmt.Errorf("turning on Friction Log: %s",
 			daemonErrorMessage(saved.StatusCode, saved.Body))

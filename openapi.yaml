@@ -8927,6 +8927,9 @@ components:
           enum:
             - true
           type: boolean
+        friction_run_date:
+          description: With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
+          type: string
         require_auth:
           type: boolean
         reset_scan_dirs:
