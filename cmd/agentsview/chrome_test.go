@@ -524,6 +524,7 @@ func TestPublishChromeExtension(t *testing.T) {
 		return string(got)
 	}
 	unlock := func(t *testing.T, dir string) {
+		t.Helper()
 		t.Cleanup(func() {
 			_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 				if err == nil && entry.IsDir() {
@@ -534,6 +535,7 @@ func TestPublishChromeExtension(t *testing.T) {
 		})
 	}
 	setup := func(t *testing.T, previous, next map[string]string) (tmp, folder string) {
+		t.Helper()
 		dir := t.TempDir()
 		folder = filepath.Join(dir, "extension")
 		tmp = filepath.Join(dir, "tmp")
