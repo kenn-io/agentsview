@@ -1112,6 +1112,7 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
 		toolCalls   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{}}]}}`
 		firstResult = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"alpha"}]}}`
+		newPrompt   = `{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:04Z","message":{"role":"user","content":"Never mind, do something else"}}`
 		note        = `{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","subtype":"info","content":"note"}`
 		compact     = `{"type":"user","isCompactSummary":true,"uuid":"c1","parentUuid":"a1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","content":"Summary of the conversation so far"}}`
 		partial     = `{"type":"user","uuid":"u2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","con`
@@ -1128,6 +1129,7 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 		want     *TerminationStatus
 	}{
 		{"one of two parallel calls answered", prompt + "\n" + toolCalls + "\n", "a1", firstResult + "\n", unknown},
+		{"plain prompt after a pending call", prompt + "\n" + toolCalls + "\n", "a1", newPrompt + "\n", unknown},
 		{"compact summary keeps the stored status", prompt + "\n" + toolCalls + "\n", "a1", compact + "\n", nil},
 		{"bookkeeping record keeps the stored status", prompt + "\n" + toolCalls + "\n", "a1", note + "\n", nil},
 		{"half-written prompt after a bookkeeping record", prompt + "\n" + toolCalls + "\n", "a1", note + "\n" + partial, unknown},
