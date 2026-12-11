@@ -182,6 +182,18 @@ func (s *Server) frictionCanEnable() bool {
 	return s.restartSupported() && !s.cfg.HostedRawMode() && s.db != nil && review.Supported(s.db, s.db.ReadOnly())
 }
 
+// frictionEnableError explains why this caller can't turn on the Friction Log,
+// or returns nil when it can.
+func (s *Server) frictionEnableError(ctx context.Context) error {
+	if !s.frictionCanEnable() {
+		return apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
+	}
+	if !s.frictionRunAllowed(ctx) {
+		return apiError(http.StatusForbidden, "friction review runs require auth or a localhost request")
+	}
+	return nil
+}
+
 func (s *Server) humaUpdateSettings(
 	ctx context.Context,
 	in *settingsInput,
@@ -195,8 +207,8 @@ func (s *Server) humaUpdateSettings(
 			"settings cannot be modified in read-only mode")
 	}
 	if in.Body.FrictionEnabled != nil {
-		if !s.frictionCanEnable() {
-			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
+		if err := s.frictionEnableError(ctx); err != nil {
+			return nil, err
 		}
 		if in.Body.FrictionRunDate != nil {
 			loc, err := review.ResolveLocation(s.cfg.Friction.Timezone, s.db.ReadOnly())

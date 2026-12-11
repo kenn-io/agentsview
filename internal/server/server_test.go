@@ -6486,6 +6486,24 @@ func TestFrictionEnableCapability(t *testing.T) {
 		assertStatus(t, w, http.StatusOK)
 		assert.False(t, decode[server.VersionInfo](t, w).FrictionCanEnable)
 	})
+	t.Run("remote caller without auth cannot turn it on", func(t *testing.T) {
+		restarted := false
+		te := setupWithServerOpts(t, []server.Option{
+			server.WithDaemonRestart(func(context.Context, config.Config) error {
+				restarted = true
+				return nil
+			}),
+		})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "203.0.113.9:4000"
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		assertStatus(t, w, http.StatusForbidden)
+		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
+		assert.True(t, os.IsNotExist(err))
+		assert.False(t, restarted)
+	})
 	t.Run("run date is checked before saving", func(t *testing.T) {
 		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
 		for _, tc := range []struct {
