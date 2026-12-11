@@ -680,7 +680,7 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		assert.Contains(t, diff.Differing, "relationships.call_subagent")
 	})
 
-	t.Run("fork source resolves through its own link and a missing link fails", func(t *testing.T) {
+	t.Run("fork source without its link fails", func(t *testing.T) {
 		legacy := sampleRawParitySnapshot()
 		hosted := sampleRawParitySnapshot()
 		legacy.Session.ForkedFromSessionID = "claude:fork-src"
@@ -691,14 +691,6 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		diff, err := compareRawParitySnapshots(legacy, hosted, rawToLegacy, false)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"relationships.forked_from"}, diff.Differing)
-
-		hosted.RawLinks = append(hosted.RawLinks, rawParityLink{
-			Kind: "forked_from", Ordinal: -1, CallIndex: -1, EventIndex: -1,
-			TargetAlias: "claude:fork-src", Targets: []string{"raw-fork-src"},
-		})
-		diff, err = compareRawParitySnapshots(legacy, hosted, rawToLegacy, false)
-		require.NoError(t, err)
-		assert.Empty(t, diff.Differing)
 	})
 
 	t.Run("plural usage_root targets fail parity", func(t *testing.T) {

@@ -506,7 +506,7 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
 }
 
-func TestGetSessionOverview_ForkSourceAndChronologicalTail(t *testing.T) {
+func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
 	first := "open the door"

@@ -3790,7 +3790,8 @@ func TestPushMirrorsForkSource(t *testing.T) {
 	require.NoError(t, err)
 	session.ForkedFromSessionID = "original"
 	require.NoError(t, local.UpsertSession(ctx, *session))
-	pgKeptPush(t, syncer, true)
+	require.NoError(t, local.BumpLocalModifiedAt(ctx, "fork"))
+	pgKeptPush(t, syncer, false)
 
 	got, err := (&Store{pg: syncer.pg}).GetSessionFull(ctx, "fork")
 	require.NoError(t, err)
