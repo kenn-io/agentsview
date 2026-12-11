@@ -2210,6 +2210,7 @@
   "settings_embeddings_loading": "埋め込みステータスの読み込み中...",
   "settings_embeddings_unavailable": "このサーバーではセマンティック検索の埋め込みは利用できません。",
   "settings_embeddings_load_failed": "埋め込みステータスのロードに失敗しました",
+  "settings_embeddings_retry_build": "ビルドを再試行",
   "settings_embeddings_model_label": "モデル",
   "settings_embeddings_dimension_label": "次元",
   "settings_embeddings_scanning_hint": "セッションの変更をスキャンしています - 総作業量はまだわかりません。",
