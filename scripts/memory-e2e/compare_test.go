@@ -204,7 +204,9 @@ func TestPreflight(t *testing.T) {
 		err = preflight("linux", found, writeLog, filepath.Join(t.TempDir(), "p.log"), archive, parent, clientDirs)
 		require.ErrorContains(t, err, "inside --archive", parent)
 	}
-	t.Setenv("TMPDIR", archive)
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, archive)
+	}
 	assert.Equal(t, archive, outputParent(""))
 	assert.Equal(t, filepath.Join(archive, "nested"), outputParent(filepath.Join(archive, "nested", "out")))
 
