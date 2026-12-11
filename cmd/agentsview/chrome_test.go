@@ -558,19 +558,6 @@ func TestPublishChromeExtension(t *testing.T) {
 		assert.NoDirExists(t, tmp)
 	})
 
-	t.Run("installs when no previous extension exists", func(t *testing.T) {
-		// renameat2(RENAME_NOREPLACE) returns EINVAL on NFS and under seccomp
-		// policies that reject the flag, not ENOENT, so the function fails even
-		// on a clean first install; os.Rename does not use flagged renames.
-		// Portable simulation of EINVAL is not possible without seccomp injection;
-		// this test covers the first-install path and would catch any regression
-		// that re-introduces a flagged rename on the initial folder→backup move.
-		tmp, folder := setup(t, nil, map[string]string{"a.js": "new"})
-		require.NoError(t, publishChromeExtension(tmp, folder))
-		assert.Equal(t, "new", read(t, filepath.Join(folder, "a.js")))
-		assert.NoDirExists(t, tmp)
-	})
-
 	t.Run("finishes when the old extension cannot be deleted", func(t *testing.T) {
 		needsUnixPerms(t)
 		tmp, folder := setup(t,

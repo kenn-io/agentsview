@@ -178,7 +178,7 @@ func (r chromeHostSocketReader) Read(p []byte) (int, error) {
 func publishChromeExtension(tmp, folder string) error {
 	backup := filepath.Join(tmp, "old")
 	moved := true
-	if err := os.Rename(folder, backup); err != nil {
+	if err := atomicfile.Replace(folder, backup); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			_ = os.RemoveAll(tmp)
 			if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
@@ -188,9 +188,9 @@ func publishChromeExtension(tmp, folder string) error {
 		}
 		moved = false
 	}
-	if err := os.Rename(filepath.Join(tmp, "new"), folder); err != nil {
+	if err := atomicfile.Replace(filepath.Join(tmp, "new"), folder); err != nil {
 		if moved {
-			if restoreErr := os.Rename(backup, folder); restoreErr != nil {
+			if restoreErr := atomicfile.Replace(backup, folder); restoreErr != nil {
 				return fmt.Errorf("%w; restoring the previous extension failed: %w; it is kept in %s", err, restoreErr, backup)
 			}
 		}

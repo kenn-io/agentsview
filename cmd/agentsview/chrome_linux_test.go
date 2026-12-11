@@ -27,12 +27,10 @@ const chromeSeccompChildEnv = "AGENTSVIEW_CHROME_SECCOMP_CHILD"
 func installChromeNoRenameFlagsSeccomp() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	// seccomp_data layout: nr@0, arch@4, ip@8, args[0..5]@16 (8 bytes each).
-	// renameat2 arg[4] (flags) is at offset 16+4*8=48; BPF_W loads low 32 bits.
+	// seccomp_data holds the syscall number at offset 0 and args from 16, 8
+	// bytes each, so renameat2's flags (arg 4) start at 48. The filter skips an
+	// arch check because it only runs in this 64-bit test binary.
 	f := []unix.SockFilter{
-		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: chromeTestAuditArch, Jt: 1, Jf: 0},
-		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
 		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 0},
 		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: uint32(unix.SYS_RENAMEAT2), Jt: 1, Jf: 0},
 		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
@@ -54,13 +52,8 @@ func installChromeNoRenameFlagsSeccomp() error {
 	return nil
 }
 
-// TestPublishChromeExtensionNoRenameFlags proves that:
-//  1. atomicfile.RenameNoReplace (which calls renameat2 RENAME_NOREPLACE) fails
-//     with EINVAL when flagged renameat2 is blocked — the old code path's failure mode.
-//  2. publishChromeExtension succeeds in the same environment because it uses
-//     os.Rename (which calls rename(2), not renameat2) instead.
-//
-// The filter runs in a subprocess so TSYNC does not affect the parent test process.
+// TestPublishChromeExtensionNoRenameFlags swaps the extension where flagged
+// renames fail, as on NFS. It runs in a child so the filter spares this process.
 func TestPublishChromeExtensionNoRenameFlags(t *testing.T) {
 	if os.Getenv(chromeSeccompChildEnv) != "1" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0],
@@ -84,18 +77,12 @@ func TestPublishChromeExtensionNoRenameFlags(t *testing.T) {
 
 	require.NoError(t, installChromeNoRenameFlagsSeccomp())
 
-	// RenameNoReplace calls renameat2(RENAME_NOREPLACE) → EINVAL under filter.
-	// This is the failure mode that broke first-install on NFS and under some seccomp policies.
+	// The filter is active: a flagged rename fails.
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	require.NoError(t, os.WriteFile(src, []byte("x"), 0o600))
-	err := atomicfile.RenameNoReplace(src, filepath.Join(dir, "dst"))
-	require.Error(t, err, "RenameNoReplace must fail under flagged-rename filter")
-	var linkErr *os.LinkError
-	require.ErrorAs(t, err, &linkErr)
-	assert.ErrorIs(t, linkErr.Err, syscall.EINVAL, "expected EINVAL from flagged renameat2 rejection")
+	require.ErrorIs(t, atomicfile.RenameNoReplace(src, filepath.Join(dir, "dst")), syscall.EINVAL)
 
-	// publishChromeExtension uses os.Rename → calls rename(2), not renameat2 → succeeds.
 	base := t.TempDir()
 	tmp := filepath.Join(base, "ext-stage")
 	folder := filepath.Join(base, "extension")
