@@ -697,6 +697,42 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 	assert.Equal(t, []string{"clean"}, scanEligibleIDs(t, database))
 }
 
+// With more unscanned sessions than one page holds, the first page goes to the
+// newest ended session, as extraction itself orders its work, so recent
+// sessions do not wait behind a long backlog of old ones.
+func TestFullSecretScanScansNewestEndedSessionFirst(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+
+	base := time.Now().Add(-48 * time.Hour).UTC()
+	for _, tc := range []struct {
+		id         string
+		start, end time.Time
+	}{
+		{"old", base, base.Add(time.Hour)},
+		{"new", base.Add(24 * time.Hour), base.Add(25 * time.Hour)},
+	} {
+		started := tc.start.Format(time.RFC3339)
+		ended := tc.end.Format(time.RFC3339)
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: tc.id, Project: "proj", Machine: "m", Agent: "claude",
+			StartedAt: &started, EndedAt: &ended,
+			MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, tc.id, []db.Message{
+			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+		}))
+	}
+
+	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, 1)(ctx)
+	require.NoError(t, err)
+	require.True(t, more)
+	assert.Equal(t, []string{"new"}, scanEligibleIDs(t, database),
+		"the first page scans the newest ended session")
+}
+
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
