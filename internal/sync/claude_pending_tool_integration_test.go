@@ -107,3 +107,57 @@ func TestIncrementalSync_ClaudeTruncatedClearedByBookkeepingAppend(t *testing.T)
 	env.engine.SyncPaths([]string{path})
 	assert.Empty(t, status())
 }
+
+// A bookkeeping record keeps the stored status, unless a prompt is half written
+// after it: that append can't be judged yet, so the stored status goes unknown.
+func TestIncrementalSync_ClaudeBookkeepingBeforePartialPrompt(t *testing.T) {
+	const (
+		prompt  = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Hi"}}`
+		reply   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Hello"}]}}`
+		note    = `{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","subtype":"info","content":"note"}`
+		partial = `{"type":"user","uuid":"u2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","con`
+		rest    = `tent":"Next"}}`
+	)
+	sessionStatus := func(t *testing.T, env *testEnv, id string) string {
+		s, err := env.db.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		if s.TerminationStatus == nil {
+			return ""
+		}
+		return *s.TerminationStatus
+	}
+	appendTo := func(t *testing.T, path, chunk string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(chunk)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+
+	t.Run("partial prompt clears the status, then the prompt completes", func(t *testing.T) {
+		env := setupTestEnv(t)
+		path := env.writeClaudeSession(t, "proj", "partial.jsonl", prompt+"\n"+reply+"\n")
+		env.engine.SyncAll(t.Context(), nil)
+		require.Equal(t, "awaiting_user", sessionStatus(t, env, "partial"))
+
+		appendTo(t, path, note+"\n"+partial)
+		env.engine.SyncPaths([]string{path})
+		assert.Empty(t, sessionStatus(t, env, "partial"))
+
+		appendTo(t, path, rest+"\n")
+		env.engine.SyncPaths([]string{path})
+		assert.Equal(t, "clean", sessionStatus(t, env, "partial"))
+	})
+
+	t.Run("complete tail keeps the status", func(t *testing.T) {
+		env := setupTestEnv(t)
+		path := env.writeClaudeSession(t, "proj", "complete.jsonl", prompt+"\n"+reply+"\n")
+		env.engine.SyncAll(t.Context(), nil)
+		require.Equal(t, "awaiting_user", sessionStatus(t, env, "complete"))
+
+		appendTo(t, path, note+"\n")
+		env.engine.SyncPaths([]string{path})
+		assert.Equal(t, "awaiting_user", sessionStatus(t, env, "complete"))
+	})
+}
