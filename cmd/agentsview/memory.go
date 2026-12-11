@@ -223,18 +223,12 @@ func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) er
 	// After a revert, Codex writes the thread's later turns to a file that
 	// AgentsView stores as its own session.
 	if page != "" && page != in.SessionID {
-		sessions[0] = fmt.Sprintf("session_id %q (turns since a revert, which "+
-			"override the other sessions where they disagree)", page)
+		sessions[0] = fmt.Sprintf("session_id %q (turns since a revert), then with "+
+			"each parent_session_id up the chain from it (a call with only session_id "+
+			"shows it; newer sessions override older ones, and the revert may have "+
+			"removed turns those still hold, so confirm anything found only there "+
+			"before relying on it)", page)
 		sessions = append(sessions, fmt.Sprintf("session_id %q", in.SessionID))
-	}
-	// A Codex fork stores only its own turns; the rest is in the thread it
-	// was forked from, up to the fork.
-	if page != "" {
-		if origin, forkedAt, err := parser.CodexForkOrigin(in.TranscriptPath); err == nil &&
-			origin != "" && origin != in.SessionID {
-			sessions = append(sessions, fmt.Sprintf("session_id %q (the session "+
-				"this one was forked from: only its matches before %s)", origin, forkedAt))
-		}
 	}
 	_, err := fmt.Fprintf(w,
 		"This session's history from before compaction is in AgentsView: "+

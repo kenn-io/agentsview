@@ -165,14 +165,13 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 			}
 			if tc.payload == reverted {
 				assert.Contains(t, stdout.String(), `session_id "`+childSessionID+`_`+revertPage+`" (turns since a revert`)
+				assert.Contains(t, stdout.String(), "each parent_session_id up the chain")
+				assert.Contains(t, stdout.String(), "confirm anything found only there")
 			} else {
 				assert.NotContains(t, stdout.String(), "revert")
 			}
-			if tc.payload == forked {
-				assert.Contains(t, stdout.String(), `session_id "`+forkParent+`" (the session this one was forked from: only its matches before 2026-09-01T11:00:00Z)`)
-			} else {
-				assert.NotContains(t, stdout.String(), "forked")
-			}
+			// A fork's parent holds turns the fork dropped, so it isn't named.
+			assert.NotContains(t, stdout.String(), forkParent)
 			// Without the MCP server the agent still needs the transcript file.
 			assert.NotContains(t, stdout.String(), "instead of reading")
 		})

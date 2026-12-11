@@ -1,47 +1,15 @@
 package parser
 
 import (
-	"bufio"
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/tidwall/gjson"
 )
-
-// codexSessionMetaLineLimit bounds the first rollout line, which carries the
-// session's instructions.
-const codexSessionMetaLineLimit = 8 << 20
-
-// CodexForkOrigin returns the thread a Codex rollout was forked from and when
-// the fork was made, from the rollout's session_meta line. It returns "" for a
-// rollout that isn't a fork.
-func CodexForkOrigin(path string) (parentID, forkedAt string, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", "", err
-	}
-	defer f.Close()
-	line, err := bufio.NewReader(io.LimitReader(f, codexSessionMetaLineLimit)).ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", "", err
-	}
-	meta := gjson.ParseBytes(line)
-	if meta.Get("type").Str != "session_meta" {
-		return "", "", nil
-	}
-	parentID = strings.TrimSpace(meta.Get("payload.forked_from_id").Str)
-	if parentID == "" {
-		return "", "", nil
-	}
-	return parentID, meta.Get("timestamp").Str, nil
-}
 
 // CodexMetadata is an immutable snapshot of the metadata directories for each
 // transcript root. Each provider owns its snapshot; imports use their own paths.
