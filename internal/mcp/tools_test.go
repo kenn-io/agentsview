@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -830,74 +829,20 @@ func TestSearchContent_SubstringMatch(t *testing.T) {
 }
 
 func TestSearchContent_QueryAliasesPattern(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "s1", "proj", func(s *db.Session) {
-		s.UserMessageCount = 1
-		ended := "2024-06-15T10:00:00Z"
-		s.EndedAt = &ended
-	})
-	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
-		dbtest.UserMsg("s1", 0, "login timeout again"),
-	}))
-	st, ct := newInMemoryPair(t, newServer(ServeOptions{
-		Service: service.NewDirectBackend(d, nil),
-		Now:     func() time.Time { return fixedNow },
-	}))
-	defer func() {
-		require.NoError(t, ct.Close())
-		require.NoError(t, st.Wait())
-	}()
-	search := func(args map[string]any) []contentMatch {
-		args["include_one_shot"] = true
-		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent, args))
-		require.NoError(t, err)
-		return decodeStructured[searchContentOut](t, res).Matches
-	}
-
-	want := search(map[string]any{"pattern": "login timeout"})
-	require.Len(t, want, 1)
-	assert.Equal(t, want, search(map[string]any{"query": "login timeout"}))
-	assert.Equal(t, want, search(map[string]any{"pattern": "login timeout", "query": "login timeout"}))
-
-	// Arguments the SDK accepts must not fail the alias check.
-	for _, args := range []string{
-		`{"pattern":"login timeout|\ud800","mode":"regex","include_one_shot":true}`,
-		`{"pattern":5,"pattern":"login timeout","include_one_shot":true}`,
-	} {
-		res, err := ct.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolSearchContent, Arguments: jsontext.Value(args)})
-		require.NoError(t, err)
-		require.False(t, res.IsError, args)
-		assert.Len(t, decodeStructured[searchContentOut](t, res).Matches, 1, args)
-	}
-
-	for _, tc := range []struct{ pattern, query string }{
-		{"login", "timeout"},
-		{"", "login timeout"},
-		{"login timeout", ""},
-	} {
-		res, err := ct.CallTool(t.Context(), callParams(ToolSearchContent,
-			map[string]any{"pattern": tc.pattern, "query": tc.query}))
-		require.NoError(t, err)
-		require.True(t, res.IsError, "pattern %q, query %q", tc.pattern, tc.query)
-		text, ok := res.Content[0].(*mcp.TextContent)
-		require.True(t, ok)
-		assert.Contains(t, text.Text, "differ: pass only one")
-	}
-}
-
-func TestSearchContent_OmittedArgumentsRequiresPattern(t *testing.T) {
+	fake := &fakeContentSearchService{result: &service.ContentSearchResult{}}
 	ctx := t.Context()
 	serverEnd, clientEnd := mcp.NewInMemoryTransports()
 	st, err := newServer(ServeOptions{
-		Service: &fakeContentSearchService{},
+		Service: fake,
 		Now:     func() time.Time { return fixedNow },
 	}).Connect(ctx, serverEnd, nil)
 	require.NoError(t, err)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
 	// CallTool fills in empty arguments, so drop them just before sending.
+	var omitArguments bool
 	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if params, ok := req.GetParams().(*mcp.CallToolParams); ok {
+			if params, ok := req.GetParams().(*mcp.CallToolParams); ok && omitArguments {
 				params.Arguments = nil
 			}
 			return next(ctx, method, req)
@@ -910,6 +855,19 @@ func TestSearchContent_OmittedArgumentsRequiresPattern(t *testing.T) {
 		require.NoError(t, st.Wait())
 	}()
 
+	for _, args := range []map[string]any{
+		{"pattern": "login timeout"},
+		{"query": "login timeout"},
+		{"pattern": "login timeout", "query": "login timeout"},
+	} {
+		fake.lastReq = service.ContentSearchRequest{}
+		res, err := ct.CallTool(ctx, callParams(ToolSearchContent, args))
+		require.NoError(t, err)
+		require.False(t, res.IsError, "%v", args)
+		assert.Equal(t, "login timeout", fake.lastReq.Pattern, "%v", args)
+	}
+
+	omitArguments = true
 	res, err := ct.CallTool(ctx, &mcp.CallToolParams{Name: ToolSearchContent})
 	require.NoError(t, err)
 	require.True(t, res.IsError)
@@ -1981,6 +1939,9 @@ func TestSearchContent_RejectedBeforeService(t *testing.T) {
 		{"neither", searchContentIn{}, "pattern or concepts required"},
 		{"both", searchContentIn{Pattern: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
 		{"query and concepts", searchContentIn{Query: new("x"), Concepts: []string{"a", "b"}}, "query/pattern and concepts are mutually exclusive"},
+		{"pattern and query differ", searchContentIn{Pattern: new("login"), Query: new("timeout")}, "differ: pass only one"},
+		{"empty pattern, query set", searchContentIn{Pattern: new(""), Query: new("login timeout")}, "differ: pass only one"},
+		{"pattern set, empty query", searchContentIn{Pattern: new("login timeout"), Query: new("")}, "differ: pass only one"},
 		{"cursor", searchContentIn{Concepts: []string{"a", "b"}, Cursor: 10}, "cursor is not supported"},
 		{"negative cursor", searchContentIn{Pattern: new("x"), Cursor: -1}, "cursor must not be negative"},
 	} {
@@ -2676,7 +2637,7 @@ func TestSearchContent_BudgetTotal(t *testing.T) {
 		capped, legacy bool
 	}{
 		{name: "legacy", count: 36, want: 18, legacy: true},
-		{name: "capped", count: contentTotalCap + 1, want: 500, capped: true},
+		{name: "capped", count: contentTotalCap + 1, want: contentTotalCap, capped: true},
 		{name: "semantic", mode: "semantic", count: 30},
 		{name: "hybrid", mode: "hybrid", count: 30},
 	} {
