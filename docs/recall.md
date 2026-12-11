@@ -394,9 +394,9 @@ with secret findings of any confidence, a session that has never been scanned,
 or one covered only by the fast inline sync scan never reaches the model. While
 extraction is on, the daemon runs the full scan before each background pass on
 sessions in Recall's projects that ended before the quiet period, 200 sessions
-per pass, oldest first, so extraction starts while older history is still being
-scanned. It skips this on battery power. Before a manual
-`agentsview recall extract run` without the daemon, run
+per pass, starting with the most recently ended sessions, so extraction starts
+while older history is still being scanned. It skips this on battery power.
+Before a manual `agentsview recall extract run` without the daemon, run
 `agentsview secrets scan --backfill`. AgentsView sends session content only to
 the endpoints you configure.
 
