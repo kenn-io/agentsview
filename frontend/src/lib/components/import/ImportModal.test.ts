@@ -439,21 +439,20 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
       await fireEvent.focus(window);
       await waitFor(() => expect(syncButton().disabled).toBe(true));
       expect(screen.getByText("Update needed")).toBeTruthy();
-      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
       chromeSetup.mockResolvedValue({ folder });
       await fireEvent.click(setupButton());
+      // The extension is already loaded, so setup asks for a reload.
       await waitFor(() =>
         expect(
-          screen.getByText(
-            "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
-          ),
+          screen.getByText("Open chrome://extensions and click Reload on the AgentsView extension."),
         ).toBeTruthy(),
       );
+      expect(screen.queryByText(/Load unpacked/)).toBeNull();
+      expect(screen.queryByText(/Restart AgentsView/)).toBeNull();
       expect(screen.getByRole("button", { name: m.import_sync_copy_folder() })).toBeTruthy();
       chromeStatus.mockResolvedValue(ready);
       await fireEvent.focus(window);
       await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
-      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
     }
     expect(syncButton().disabled).toBe(false);
     await clickSync();
