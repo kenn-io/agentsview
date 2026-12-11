@@ -99,19 +99,12 @@ type chromeStatusOutput struct {
 	}
 }
 
-func (s *Server) chromeArchiveError() error {
+func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatusOutput, error) {
 	if s.db.ReadOnly() {
-		return apiError(http.StatusNotImplemented, "import not available in read-only mode")
+		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
 	}
 	if _, ok := s.db.(*db.DB); !ok {
-		return apiError(http.StatusNotImplemented, "sync requires a local archive")
-	}
-	return nil
-}
-
-func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatusOutput, error) {
-	if err := s.chromeArchiveError(); err != nil {
-		return nil, err
+		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
 	}
 	out := &chromeStatusOutput{}
 	out.Body.Connected = s.chrome.Connected()
@@ -125,14 +118,10 @@ type chromeSetupOutput struct {
 }
 
 func (s *Server) humaChromeSetup(_ context.Context, _ *struct{}) (*chromeSetupOutput, error) {
-	if err := s.chromeArchiveError(); err != nil {
-		return nil, err
-	}
+	// Replica servers have no archive to set Chrome up for.
 	if s.chrome.setup == nil {
 		return nil, apiError(http.StatusNotImplemented, "Chrome setup is not available from this server")
 	}
-	s.chrome.setupMu.Lock()
-	defer s.chrome.setupMu.Unlock()
 	folder, err := s.chrome.setup()
 	if err != nil {
 		return nil, apiError(http.StatusInternalServerError, err.Error())

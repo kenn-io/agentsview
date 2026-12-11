@@ -1154,7 +1154,7 @@ func archiveWriteRequest(r *http.Request) bool {
 		return !startupOnly
 	case "/api/v1/recall/import":
 		return r.URL.Query().Get("dry_run") != "true"
-	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/import/claude-ai/chrome", "/api/v1/recall/query", "/api/v1/commits/sessions", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
+	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/commits/sessions", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
 		return false
 	}
 	for _, prefix := range []string{"/api/v1/config/", "/api/v1/telemetry/", "/api/v1/remote-sync/", "/api/v1/embeddings/", "/api/v1/raw-sync/uploads", "/api/v1/import/claude-ai/sync/results/"} {
@@ -2002,8 +2002,7 @@ func WithDaemonPersistence(publish func() error) Option {
 }
 
 // WithChromeSetup installs the Chrome setup that the Import window runs. It
-// writes Chrome's files, starts listening for the extension, and returns the
-// extension folder.
+// writes Chrome's files and returns the extension folder.
 func WithChromeSetup(setup func() (folder string, err error)) Option {
 	return func(s *Server) { s.chrome.setup = setup }
 }

@@ -88,16 +88,16 @@
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
     browserSync.running ? "connected" :
+    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     !activeHost && !chromeStatus ? "checking" :
     !activeHost && !chromeStatus?.connected ? "disconnected" :
-    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
   const needsSetup = $derived(!activeHost && (chromeState === "disconnected" || chromeState === "extension-update"));
   const syncDisabled = $derived(
     busy ||
       (syncProvider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
-      ["checking", "disconnected"].includes(chromeState),
+      (!activeHost && !chromeStatus?.connected),
   );
 
   async function loadProjects() {
@@ -265,10 +265,9 @@
     chromeStatus = null;
     chromeRefused = false;
     signInError = null;
-    // Closing hides a running Sync or setup; its outcome waits for the next open.
+    // Closing hides a running Sync; its outcome waits for the next open.
     untrack(() => {
       if (!browserSync.running) browserSync.dismiss();
-      if (!chromeSetup.running) chromeSetup = { running: false };
     });
   });
 
@@ -574,7 +573,7 @@
               {#if activeHost || chromeState === "signed-out"}
                 <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
               {/if}
-              {#if needsSetup || (!activeHost && chromeSetup.error)}
+              {#if needsSetup}
                 <Button size="sm" label={m.import_sync_setup()} tone={chromeSetup.folder ? "neutral" : "info"} surface={chromeSetup.folder ? "outline" : "soft"} disabled={chromeSetup.running} onclick={setUpChrome} />
               {/if}
               <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || needsSetup ? "neutral" : "info"} surface={chromeState === "signed-out" || needsSetup ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
@@ -583,7 +582,7 @@
           <div class="chrome-body">
             {#if activeHost}
               <p class="hint">{m.import_claude_desktop_note()}</p>
-            {:else if chromeState === "disconnected" && !chromeSetup.folder}
+            {:else if chromeState === "disconnected"}
               <p class="hint">{m.import_sync_open_chrome()}</p>
             {:else if chromeState === "connected"}
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>

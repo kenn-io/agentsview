@@ -33,29 +33,14 @@ type chromeHost struct {
 	// stop closes the endpoint and removes its files; nil until served.
 	stop   func()
 	closed bool
-	// socket is the file the endpoint created, to notice it being replaced.
-	socket os.FileInfo
-	// setupMu keeps two setup requests from both binding the endpoint.
-	setupMu sync.Mutex
-	setup   func() (string, error)
+	setup  func() (string, error)
 }
 
 // ServeChromeHost binds the private endpoint before starting its accept loop.
-// It does nothing when this server already listens, and fails when the socket
-// file it created was since deleted or replaced. The endpoint closes when ctx
-// ends or the server shuts down. Closing removes the socket, its lock file,
-// and the socket directory if this call created it.
+// The endpoint closes when ctx ends or the server shuts down. Closing removes
+// the socket, its lock file, and the socket directory if this call created it.
 func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 	if _, local := s.db.(*db.DB); !local || s.db.ReadOnly() {
-		return nil
-	}
-	s.chrome.mu.Lock()
-	serving, socket := s.chrome.stop != nil, s.chrome.socket
-	s.chrome.mu.Unlock()
-	if serving {
-		if current, err := os.Lstat(socketPath); err != nil || !os.SameFile(socket, current) {
-			return errChromeSocketReplaced
-		}
 		return nil
 	}
 	dir := filepath.Dir(socketPath)
@@ -66,12 +51,6 @@ func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 	}
 	listener, err := daemon.Listen(ctx, daemon.Endpoint{Network: daemon.NetworkUnix, Address: socketPath})
 	if err != nil {
-		return err
-	}
-	socket, err = os.Lstat(socketPath)
-	if err != nil {
-		_ = listener.Close()
-		removeChromeHostFiles(socketPath, createdDir)
 		return err
 	}
 	stop := sync.OnceFunc(func() {
@@ -89,14 +68,11 @@ func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 	})
 	s.chrome.mu.Lock()
 	s.chrome.stop = stop
-	s.chrome.socket = socket
 	s.chrome.mu.Unlock()
 	context.AfterFunc(ctx, stop)
 	go s.acceptChromeHost(ctx, listener)
 	return nil
 }
-
-var errChromeSocketReplaced = errors.New("the file Chrome connects through was deleted or replaced; restart AgentsView")
 
 func (h *chromeHost) shutdown() {
 	h.mu.Lock()

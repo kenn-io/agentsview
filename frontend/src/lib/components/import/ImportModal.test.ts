@@ -116,14 +116,17 @@ it("sets up Chrome from the card when disconnected", async () => {
     render(ImportModal, props());
     await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
     expect(syncButton().disabled).toBe(true);
-    expect(screen.getByText("Open Chrome with the AgentsView extension enabled.")).toBeTruthy();
     expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
     await fireEvent.click(setupButton());
     expect(setupButton().disabled).toBe(true);
     resolve({ folder });
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
     expect(setupButton().disabled).toBe(false);
-    expect(screen.queryByText("Open Chrome with the AgentsView extension enabled.")).toBeNull();
+    expect(
+      screen.getByText(
+        "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
+      ),
+    ).toBeTruthy();
     expect(
       screen.getByText(
         "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
@@ -154,62 +157,6 @@ it("shows the server's error when Chrome setup fails", async () => {
   expect(screen.getByText(m.import_sync_setup_failed())).toBeTruthy();
   expect(setupButton().disabled).toBe(false);
   expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
-});
-
-it.each([
-  ["folder", () => ({ folder }), () => screen.getByText(m.import_sync_extension_folder()), false],
-  [
-    "error",
-    () => {
-      throw new ApiError(500, "extension assets missing");
-    },
-    () => screen.getByText(m.import_sync_setup_failed()),
-    true,
-  ],
-])("keeps the setup %s when Chrome connects while setup runs", async (_, result, shown, retry) => {
-  chromeStatus.mockResolvedValue({ connected: false });
-  let finish!: () => void;
-  chromeSetup.mockReturnValue(
-    new Promise<void>((r) => {
-      finish = r;
-    }).then(result),
-  );
-  render(ImportModal, props());
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  chromeStatus.mockResolvedValue(ready);
-  await fireEvent.focus(window);
-  await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
-  finish();
-  await waitFor(() => expect(shown()).toBeTruthy());
-  if (retry) expect(setupButton().disabled).toBe(false);
-  else expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
-});
-
-it("keeps a setup running across close and reopen, and clears its result on the next close", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
-  let resolve!: (out: { folder: string }) => void;
-  chromeSetup.mockReturnValue(
-    new Promise((r) => {
-      resolve = r;
-    }),
-  );
-  const p = props();
-  const view = render(ImportModal, p);
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  await fireEvent.click(setupButton());
-  await view.rerender({ ...p, open: false });
-  await view.rerender({ ...p, open: true });
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(setupButton().disabled).toBe(true);
-  resolve({ folder });
-  await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
-  expect(setupButton().disabled).toBe(false);
-  await view.rerender({ ...p, open: false });
-  await view.rerender({ ...p, open: true });
-  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-  expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
-  expect(chromeSetup).toHaveBeenCalledTimes(1);
 });
 
 it("syncs ChatGPT through Chrome above the ZIP upload and opens ChatGPT sign-in after auth failure", async () => {
@@ -490,8 +437,9 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
     if (code === "chrome_host_update_required") {
       chromeStatus.mockResolvedValue({ connected: false });
       await fireEvent.focus(window);
-      await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-      expect(syncButton().disabled).toBe(true);
+      await waitFor(() => expect(syncButton().disabled).toBe(true));
+      expect(screen.getByText("Update needed")).toBeTruthy();
+      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
       chromeSetup.mockResolvedValue({ folder });
       await fireEvent.click(setupButton());
       await waitFor(() =>

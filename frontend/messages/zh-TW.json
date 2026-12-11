@@ -2688,7 +2688,7 @@
   "import_sync_extension_folder": "擴充功能資料夾：",
   "import_sync_copy_folder": "複製擴充功能資料夾",
   "import_sync_setup_load": "開啟 {url}，啟用開發人員模式，選擇載入未封裝項目，再選取此資料夾。",
-  "import_sync_open_chrome": "開啟 Chrome 並啟用 AgentsView 擴充功能。",
+  "import_sync_open_chrome": "開啟 Chrome 並啟用 AgentsView 擴充功能。如果你在啟動 AgentsView 之後執行了設定，請重新啟動 AgentsView。",
   "import_sync_tab_note": "如果沒有開啟 {site} 分頁，同步會在背景開啟一個。同步後，該分頁會保持開啟。",
   "import_sync_signed_out": "請在安裝了 AgentsView 擴充功能的 Chrome 設定檔中登入 {site}。請僅在一個 Chrome 設定檔中啟用擴充功能。同步會使用最先連線的設定檔。",
   "import_sync_update_app": "如果你升級了 AgentsView，請重新啟動它。",
