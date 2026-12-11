@@ -170,21 +170,18 @@
           oninput={editedServer}
         />
         {#if saved.api_key_source === "saved"}
-          <div class="key-saved">
-            <p class="setting-hint">
-              {removeKey ? m.settings_recall_key_removing() : m.settings_recall_key_saved()}
-            </p>
-            <Button
-              size="sm"
-              disabled={unavailable || busy}
-              onclick={() => {
-                removeKey = !removeKey;
-                editedServer();
-              }}
-            >
-              {removeKey ? m.settings_recall_key_keep() : m.settings_recall_key_remove()}
-            </Button>
-          </div>
+          <p class="setting-hint">
+            {removeKey ? m.settings_recall_key_removing() : m.settings_recall_key_saved()}
+          </p>
+          <Button
+            disabled={unavailable || busy}
+            onclick={() => {
+              removeKey = !removeKey;
+              editedServer();
+            }}
+          >
+            {removeKey ? m.settings_recall_key_keep() : m.settings_recall_key_remove()}
+          </Button>
         {:else if saved.api_key_source === "env"}
           <p class="setting-hint">{m.settings_recall_key_env()}</p>
         {/if}
@@ -233,10 +230,10 @@
         <Toggle
           checked={saved.enabled}
           disabled={unavailable || busy || (!saved.enabled && !canTurnOn)}
-          ariaLabel={m.settings_recall_turn_on()}
+          ariaLabel={m.settings_recall_toggle_label()}
           onchange={(on) => void save(on)}
         >
-          {m.settings_recall_turn_on()}
+          {saved.enabled ? m.appearance_on() : m.appearance_off()}
         </Toggle>
       {/key}
     </div>
@@ -274,6 +271,9 @@
 <style>
   /* Rows use the shared settings grid from SettingsPage. */
   .recall-settings {
+    /* Every control keeps the settings page's control text size, which
+       touch type would otherwise grow by different amounts. */
+    --typeahead-control-font-size: var(--kit-control-font-size);
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -307,13 +307,8 @@
     opacity: 0.7;
   }
 
-  /* On a narrow screen the button drops under its hint instead of
-     drifting to the far edge. */
-  .key-saved {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-3);
+  .toggle-row :global(.kit-toggle__label) {
+    font-size: var(--kit-control-font-size);
   }
 
   .test-row {

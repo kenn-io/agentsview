@@ -25,7 +25,7 @@ function saved(over: Partial<RecallExtractSettings> = {}): RecallExtractSettings
 }
 
 const serverInput = () => screen.getByLabelText("Model server") as HTMLInputElement;
-const toggle = () => screen.getByRole("switch", { name: "Turn on Recall" }) as HTMLInputElement;
+const toggle = () => screen.getByRole("switch", { name: "Recall" }) as HTMLInputElement;
 const testButton = () => screen.getByRole("button", { name: "Test" });
 
 async function listModels(models: string[]): Promise<void> {
@@ -137,6 +137,17 @@ describe("RecallSettings", () => {
     render(RecallSettings);
 
     expect(toggle().disabled).toBe(false);
+  });
+
+  it("labels the switch with its state", () => {
+    settings.recallExtract = saved({ enabled: true, model: "qwen3:8b" });
+    const { unmount } = render(RecallSettings);
+    expect(toggle().closest("label")?.textContent?.trim()).toBe("On");
+    unmount();
+
+    settings.recallExtract = saved({ model: "qwen3:8b" });
+    render(RecallSettings);
+    expect(toggle().closest("label")?.textContent?.trim()).toBe("Off");
   });
 
   it("shows one hint under a saved server", () => {
