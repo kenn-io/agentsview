@@ -29,6 +29,7 @@
   import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../../icons.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
@@ -624,6 +625,16 @@
         <p class="status-state">
           {m.recall_page_extraction_unconfigured()}
         </p>
+        {#if !sync.readOnly}
+          <Button
+            class="status-setup"
+            size="sm"
+            surface="solid"
+            tone="info"
+            label={m.recall_page_set_up()}
+            onclick={() => router.navigate("settings", { panel: "recall" })}
+          />
+        {/if}
       {:else if status.stats}
         <div class="status-metrics">
           <span>{m.recall_page_status_done({
@@ -1153,6 +1164,10 @@
   .status-state {
     padding-bottom: 0;
     text-align: left;
+  }
+
+  .extraction-content :global(.status-setup) {
+    margin-top: var(--space-3);
   }
 
   .provenance-revoked {

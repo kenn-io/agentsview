@@ -55,8 +55,9 @@ model. A session is eligible only when all of the following hold:
   candidate-confidence secrets, so a session it cleared may still carry them.
   An unscanned session — leak count zero but no recorded scan version — is
   excluded, and the candidates query refuses to run without scan versions at
-  all: the boundary fails closed. In practice this means sessions need
-  `secrets scan --backfill` before they become eligible;
+  all: the boundary fails closed. While extraction is enabled, the scheduler
+  runs that scan before each AC-power pass on sessions in the configured
+  projects that ended before the quiet cutoff;
 - it has zero recorded secret findings **of any confidence**. The leak count
   only counts definite findings; a candidate finding (a JWT, a high-entropy
   blob) is exactly the material that must not reach the model either, so the

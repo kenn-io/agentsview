@@ -1,0 +1,338 @@
+<!-- Recall's model server, key, and model. Test lists the server's models,
+     then checks the chosen one. The saved server shows only masked, and a
+     saved key never comes back. -->
+<script lang="ts">
+  import { Button, Spinner, TextInput, Toggle, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { ConfigService } from "../../api/generated/index";
+  import { generatedErrorMessage } from "../../api/runtime.js";
+  import { m } from "../../i18n/index.js";
+  import { settings, type RecallExtractSave } from "../../stores/settings.svelte.js";
+  import { formatCount } from "../../utils/format.js";
+  import RestartAction from "./RestartAction.svelte";
+
+  const DEFAULT_SERVER = "http://localhost:11434/v1";
+
+  const saved = $derived(settings.recallExtract);
+  const unavailable = $derived(!saved?.available || settings.readOnly);
+
+  let endpointInput = $state(settings.recallExtract?.endpoint ? "" : DEFAULT_SERVER);
+  let keyInput = $state("");
+  // Set when the user asks to drop the saved key; a typed key wins.
+  let removeKey = $state(false);
+  let model = $state(settings.recallExtract?.model ?? "");
+  let models = $state<string[]>([]);
+  let testState = $state<"idle" | "testing" | "listed" | "works" | "failed">("idle");
+  let testError = $state("");
+  let saving = $state(false);
+  let saveError = $state("");
+  // Remounts the switch after a failed save, since it flips itself on click.
+  let toggleRevision = $state(0);
+  // Set while a save restarts the daemon itself, so the manual restart
+  // notice stays hidden.
+  let autoRestarting = $state(false);
+
+  const busy = $derived(saving || settings.restarting || testState === "testing");
+  const endpoint = $derived(endpointInput.trim());
+  const canTest = $derived(!!endpoint || !!saved?.endpoint);
+  // An omitted key keeps the saved one; an empty one removes it.
+  const keyUpdate = $derived(keyInput ? { api_key: keyInput } : removeKey ? { api_key: "" } : {});
+  // While Recall is on, any edit needs Save to take effect.
+  const dirty = $derived(
+    !!saved?.enabled && (!!endpoint || !!keyInput || removeKey || (!!model && model !== saved.model)),
+  );
+  // Before a Test, the saved model is the only choice.
+  const modelChoices = $derived(models.length > 0 ? models : saved?.model ? [saved.model] : []);
+  const modelOptions: TypeaheadOption[] = $derived(modelChoices.map((name) => ({ name, label: name })));
+  const modelPlaceholder = $derived(
+    models.length > 0 ? m.settings_recall_model_choose() : m.settings_recall_model_placeholder(),
+  );
+
+  function clearTest(): void {
+    testState = "idle";
+    testError = "";
+  }
+
+  // A model list from another server or key no longer applies.
+  function editedServer(): void {
+    clearTest();
+    models = [];
+    model = saved?.model ?? "";
+  }
+
+  function chooseModel(name: string): void {
+    model = name;
+    if (testState !== "listed") clearTest();
+    else testState = "idle";
+  }
+
+  async function test(): Promise<void> {
+    if (!canTest || busy) return;
+    // The first Test lists models; once one is picked, Test checks it.
+    const checkModel = models.length > 0 && !!model;
+    testState = "testing";
+    testError = "";
+    try {
+      const res = await ConfigService.postApiV1ConfigRecallTest({
+        ...(endpoint ? { endpoint } : {}),
+        ...keyUpdate,
+        ...(checkModel ? { model } : {}),
+      });
+      if (checkModel) {
+        testState = "works";
+        return;
+      }
+      models = res.models ?? [];
+      if (!models.includes(model)) model = models.length === 1 ? models[0]! : "";
+      testState = "listed";
+    } catch (e) {
+      testError = generatedErrorMessage(e) || m.settings_recall_test_failed();
+      testState = "failed";
+    }
+  }
+
+  async function save(enabled: boolean): Promise<void> {
+    if (saving || !saved) return;
+    saving = true;
+    saveError = "";
+    const body: RecallExtractSave = enabled
+      ? { enabled, model, ...(endpoint ? { endpoint } : {}), ...keyUpdate }
+      : { enabled };
+    const ok = await settings.save({ recall_extract: body });
+    saving = false;
+    if (!ok) {
+      saveError = settings.saveError ?? m.settings_recall_save_failed();
+      toggleRevision++;
+      return;
+    }
+    if (enabled) {
+      endpointInput = "";
+      keyInput = "";
+      removeKey = false;
+      editedServer();
+    }
+    if (settings.restartRequired && settings.restartSupported) {
+      autoRestarting = true;
+      try {
+        await settings.restartDaemon(null);
+      } finally {
+        autoRestarting = false;
+      }
+    }
+  }
+</script>
+
+<div class="recall-settings">
+  {#if !saved}
+    <p class="setting-hint">{m.settings_recall_unavailable()}</p>
+  {:else}
+    {#if unavailable}
+      <p class="setting-hint">{m.settings_recall_unavailable()}</p>
+    {/if}
+    <div class="setting-row">
+      <span class="setting-label">{m.settings_recall_server_label()}</span>
+      <div class="control-stack">
+        <TextInput
+          class="setting-input"
+          size="md"
+          type="url"
+          block
+          placeholder={saved.endpoint || DEFAULT_SERVER}
+          ariaLabel={m.settings_recall_server_label()}
+          disabled={unavailable || busy}
+          bind:value={endpointInput}
+          oninput={editedServer}
+        />
+        {#if saved.endpoint}
+          <p class="setting-hint">{m.settings_recall_server_keep()}</p>
+        {/if}
+        <p class="setting-hint">{m.settings_recall_server_hint()}</p>
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">{m.settings_recall_key_label()}</span>
+      <div class="control-stack">
+        <TextInput
+          class="setting-input"
+          size="md"
+          type="password"
+          block
+          autocomplete="off"
+          placeholder={m.settings_recall_key_placeholder()}
+          ariaLabel={m.settings_recall_key_label()}
+          disabled={unavailable || busy}
+          bind:value={keyInput}
+          oninput={editedServer}
+        />
+        {#if saved.api_key_source === "saved"}
+          <div class="key-saved">
+            <p class="setting-hint">
+              {removeKey ? m.settings_recall_key_removing() : m.settings_recall_key_saved()}
+            </p>
+            <Button
+              size="sm"
+              disabled={unavailable || busy}
+              onclick={() => {
+                removeKey = !removeKey;
+                editedServer();
+              }}
+            >
+              {removeKey ? m.settings_recall_key_keep() : m.settings_recall_key_remove()}
+            </Button>
+          </div>
+        {:else if saved.api_key_source === "env"}
+          <p class="setting-hint">{m.settings_recall_key_env()}</p>
+        {/if}
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label">{m.settings_recall_model_label()}</span>
+      <div class="control-stack">
+        <Typeahead
+          options={modelOptions}
+          value={model}
+          disabled={unavailable || busy || modelChoices.length === 0}
+          fallbackLabel={model || modelPlaceholder}
+          placeholder={modelPlaceholder}
+          title={m.settings_recall_model_label()}
+          emptyLabel={m.settings_recall_model_none()}
+          onselect={chooseModel}
+        />
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <span class="setting-label"></span>
+      <div class="test-row" role="status" aria-live="polite">
+        <Button disabled={unavailable || busy || !canTest} onclick={() => void test()}>
+          {m.settings_recall_test()}
+        </Button>
+        {#if testState === "testing"}
+          <Spinner size={14} label={m.settings_recall_testing()} />
+        {:else if testState === "listed"}
+          <span class="test-ok">
+            {m.settings_recall_test_found({ count: models.length, countLabel: formatCount(models.length) })}
+          </span>
+        {:else if testState === "works"}
+          <span class="test-ok">{m.settings_recall_test_works()}</span>
+        {:else if testState === "failed"}
+          <span class="setting-error">{testError}</span>
+        {/if}
+      </div>
+    </div>
+
+    <div class="setting-row toggle-row">
+      <span class="setting-label">{m.settings_recall_toggle_label()}</span>
+      {#key toggleRevision}
+        <Toggle
+          checked={saved.enabled}
+          disabled={unavailable || busy || (!saved.enabled && !model)}
+          ariaLabel={m.settings_recall_turn_on()}
+          onchange={(on) => void save(on)}
+        >
+          {m.settings_recall_turn_on()}
+        </Toggle>
+      {/key}
+    </div>
+
+    {#if dirty || saveError}
+      <div class="setting-row">
+        <span class="setting-label"></span>
+        <div class="control-stack">
+          {#if dirty}
+            <Button
+              tone="info"
+              surface="solid"
+              disabled={unavailable || busy || !model}
+              onclick={() => void save(true)}
+            >
+              {saving ? m.settings_recall_saving() : m.settings_recall_save()}
+            </Button>
+          {/if}
+          {#if saveError}
+            <p class="setting-error" role="alert">{saveError}</p>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if settings.restartRequired && !autoRestarting}
+      <div class="setting-row">
+        <span class="setting-label"></span>
+        <RestartAction notice={m.settings_privacy_restart_notice()} />
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  /* Rows use the shared settings grid from SettingsPage. */
+  .recall-settings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+
+  .setting-row:not(.toggle-row) > .setting-label,
+  .control-stack {
+    align-self: baseline;
+  }
+
+  .control-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+  }
+
+  .control-stack :global(.setting-input.kit-text-input) {
+    max-width: 360px;
+    font-family: var(--font-mono, monospace);
+  }
+
+  /* A placeholder reads as a hint, never as a typed value. */
+  .control-stack :global(.setting-input.kit-text-input input::placeholder) {
+    color: var(--text-muted);
+    opacity: 0.7;
+  }
+
+  /* On a narrow screen the button drops under its hint instead of
+     drifting to the far edge. */
+  .key-saved {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .test-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .setting-hint,
+  .setting-error,
+  .test-ok {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .setting-hint {
+    color: var(--text-muted);
+  }
+
+  .setting-error {
+    color: var(--accent-red, #ef4444);
+    overflow-wrap: anywhere;
+  }
+
+  .test-ok {
+    color: var(--accent-green, #22c55e);
+  }
+</style>

@@ -1,0 +1,215 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vite-plus/test";
+
+import RecallSettings from "./RecallSettings.svelte";
+import { ConfigService } from "../../api/generated/index";
+import { ApiError } from "../../api/runtime.js";
+import { settings, type RecallExtractSettings } from "../../stores/settings.svelte.js";
+
+vi.mock("../../api/generated/index", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../api/generated/index")>();
+  return { ...orig, ConfigService: { postApiV1ConfigRecallTest: vi.fn() } };
+});
+
+const testRoute = ConfigService.postApiV1ConfigRecallTest as unknown as ReturnType<typeof vi.fn>;
+
+function saved(over: Partial<RecallExtractSettings> = {}): RecallExtractSettings {
+  return {
+    enabled: false,
+    endpoint: "",
+    model: "",
+    api_key_source: "none",
+    available: true,
+    ...over,
+  } as RecallExtractSettings;
+}
+
+const serverInput = () => screen.getByLabelText("Model server") as HTMLInputElement;
+const toggle = () => screen.getByRole("switch", { name: "Turn on Recall" }) as HTMLInputElement;
+const testButton = () => screen.getByRole("button", { name: "Test" });
+
+async function listModels(models: string[]): Promise<void> {
+  testRoute.mockResolvedValueOnce({ models });
+  await fireEvent.click(testButton());
+  await screen.findByText(`Found ${models.length} ${models.length === 1 ? "model" : "models"}`);
+}
+
+function apiError(message: string): ApiError {
+  return new ApiError(400, message);
+}
+
+describe("RecallSettings", () => {
+  let save: MockInstance<typeof settings.save>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    settings.recallExtract = saved();
+    settings.readOnly = false;
+    settings.restartSupported = true;
+    settings.restartRequired = false;
+    settings.restarting = false;
+    settings.saveError = null;
+    vi.spyOn(settings, "restartDaemon").mockResolvedValue();
+    save = vi.spyOn(settings, "save");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("lists models from the default server, then checks the chosen one", async () => {
+    render(RecallSettings);
+    expect(serverInput().value).toBe("http://localhost:11434/v1");
+
+    await listModels(["llama3.2", "qwen3:8b"]);
+    expect(testRoute).toHaveBeenLastCalledWith({ endpoint: "http://localhost:11434/v1" });
+
+    await fireEvent.click(screen.getByTitle("Model"));
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "qwen3:8b" }));
+    testRoute.mockResolvedValueOnce({});
+    await fireEvent.click(testButton());
+
+    expect(await screen.findByText("Model works")).toBeTruthy();
+    expect(testRoute).toHaveBeenLastCalledWith({
+      endpoint: "http://localhost:11434/v1",
+      model: "qwen3:8b",
+    });
+  });
+
+  it("shows the server's reason when Test fails", async () => {
+    render(RecallSettings);
+    testRoute.mockRejectedValueOnce(apiError("This model can't finish an answer. Pick another."));
+    await fireEvent.click(testButton());
+
+    expect(
+      await screen.findByText("This model can't finish an answer. Pick another."),
+    ).toBeTruthy();
+  });
+
+  it("clears the Test result when a field changes", async () => {
+    render(RecallSettings);
+    await listModels(["qwen3:8b"]);
+
+    await fireEvent.input(serverInput(), { target: { value: "http://127.0.0.1:8080/v1" } });
+
+    expect(screen.queryByText("Found 1 model")).toBeNull();
+    expect(screen.getAllByText("Click Test to load models").length).toBeGreaterThan(0);
+  });
+
+  it("needs a model before Recall can turn on", async () => {
+    render(RecallSettings);
+    expect(toggle().disabled).toBe(true);
+
+    await listModels(["qwen3:8b"]);
+
+    expect(toggle().disabled).toBe(false);
+  });
+
+  it("saves then restarts when Recall turns on", async () => {
+    save.mockImplementation(async () => {
+      settings.recallExtract = saved({
+        enabled: true,
+        endpoint: "http://localhost:11434/…",
+        model: "qwen3:8b",
+      });
+      settings.restartRequired = true;
+      return true;
+    });
+    render(RecallSettings);
+    await listModels(["qwen3:8b"]);
+    await fireEvent.click(toggle());
+
+    await waitFor(() => expect(settings.restartDaemon).toHaveBeenCalledWith(null));
+    expect(save).toHaveBeenCalledWith({
+      recall_extract: { enabled: true, model: "qwen3:8b", endpoint: "http://localhost:11434/v1" },
+    });
+    expect(serverInput().value).toBe("");
+    expect(serverInput().placeholder).toBe("http://localhost:11434/…");
+  });
+
+  it("leaves the switch off with the error when turning on fails", async () => {
+    save.mockImplementation(async () => {
+      settings.saveError = "model server address must use https";
+      return false;
+    });
+    render(RecallSettings);
+    await listModels(["qwen3:8b"]);
+    await fireEvent.click(toggle());
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "model server address must use https",
+    );
+    expect(toggle().checked).toBe(false);
+    expect(settings.restartDaemon).not.toHaveBeenCalled();
+  });
+
+  it("leaves the switch on when turning off fails, and turns off with enabled alone", async () => {
+    settings.recallExtract = saved({
+      enabled: true,
+      endpoint: "http://localhost:11434/…",
+      model: "qwen3:8b",
+    });
+    save.mockImplementation(async () => {
+      settings.saveError = "config.toml is not writable";
+      return false;
+    });
+    render(RecallSettings);
+    await fireEvent.click(toggle());
+
+    expect(await screen.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "config.toml is not writable",
+    );
+    expect(toggle().checked).toBe(true);
+    expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: false } });
+  });
+
+  it("offers Save for an edit while Recall is on, keeping the saved key", async () => {
+    settings.recallExtract = saved({
+      enabled: true,
+      endpoint: "http://localhost:11434/…",
+      model: "qwen3:8b",
+      api_key_source: "saved",
+    });
+    save.mockResolvedValue(true);
+    render(RecallSettings);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+    await listModels(["llama3.2", "qwen3:8b"]);
+    await fireEvent.click(screen.getByTitle("Model"));
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "llama3.2" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: true, model: "llama3.2" } });
+  });
+
+  it("removes the saved key on save when asked", async () => {
+    settings.recallExtract = saved({
+      enabled: true,
+      endpoint: "https://api.example.test/…",
+      model: "qwen3:8b",
+      api_key_source: "saved",
+    });
+    save.mockResolvedValue(true);
+    render(RecallSettings);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
+    expect(screen.getByText("The saved key is removed when you save.")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(save).toHaveBeenCalledWith({
+      recall_extract: { enabled: true, model: "qwen3:8b", api_key: "" },
+    });
+  });
+
+  it("disables the panel on a server that can't change Recall", async () => {
+    settings.recallExtract = saved({ available: false });
+    render(RecallSettings);
+
+    expect(screen.getByText("Recall can't be changed on this server.")).toBeTruthy();
+    expect(serverInput().disabled).toBe(true);
+    expect((testButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+});

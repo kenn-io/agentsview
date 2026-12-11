@@ -3397,5 +3397,42 @@
   "settings_privacy_save": "保存",
   "settings_privacy_saving": "保存中…",
   "settings_privacy_discard": "破棄",
-  "settings_privacy_restart_notice": "保存した変更は AgentsView の再起動後に適用されます。"
+  "settings_privacy_restart_notice": "保存した変更は AgentsView の再起動後に適用されます。",
+  "settings_recall_description": "終了したセッションをリコールのエントリーに変えるモデルを選びます。",
+  "settings_search_keywords_recall": "リコール 抽出 モデル サーバー ollama api キー 教訓",
+  "settings_recall_unavailable": "このサーバーではリコールを変更できません。",
+  "settings_recall_server_label": "モデルサーバー",
+  "settings_recall_server_keep": "保存済みのサーバーを使うには空欄のままにします",
+  "settings_recall_server_hint": "セッションのテキストはこのサーバーに送信されます。",
+  "settings_recall_key_label": "API キー",
+  "settings_recall_key_placeholder": "Ollama では不要",
+  "settings_recall_key_saved": "保存済みのキー",
+  "settings_recall_key_remove": "保存済みのキーを削除",
+  "settings_recall_key_keep": "保存済みのキーを残す",
+  "settings_recall_key_removing": "保存すると保存済みのキーが削除されます。",
+  "settings_recall_key_env": "環境変数から取得",
+  "settings_recall_model_label": "モデル",
+  "settings_recall_model_placeholder": "「テスト」をクリックしてモデルを読み込む",
+  "settings_recall_model_choose": "モデルを選択",
+  "settings_recall_model_none": "一致するモデルはありません",
+  "settings_recall_test": "テスト",
+  "settings_recall_testing": "テスト中",
+  "settings_recall_test_failed": "モデルサーバーに接続できませんでした。",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "モデルが {countLabel} 件見つかりました",
+        "countPlural=other": "モデルが {countLabel} 件見つかりました"
+      }
+    }
+  ],
+  "settings_recall_test_works": "モデルは動作します",
+  "settings_recall_toggle_label": "リコール",
+  "settings_recall_turn_on": "リコールをオンにする",
+  "settings_recall_save": "保存",
+  "settings_recall_saving": "保存中…",
+  "settings_recall_save_failed": "リコールの設定を保存できませんでした。",
+  "recall_page_set_up": "リコールを設定"
 }

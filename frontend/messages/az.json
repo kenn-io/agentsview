@@ -3437,5 +3437,42 @@
   "settings_privacy_save": "Saxla",
   "settings_privacy_saving": "Saxlanılır…",
   "settings_privacy_discard": "Ləğv et",
-  "settings_privacy_restart_notice": "Saxlanmış dəyişikliklər AgentsView yenidən başladıqdan sonra tətbiq olunur."
+  "settings_privacy_restart_notice": "Saxlanmış dəyişikliklər AgentsView yenidən başladıqdan sonra tətbiq olunur.",
+  "settings_recall_description": "Bitmiş sessiyaları yada salma qeydlərinə çevirən modeli seçin.",
+  "settings_search_keywords_recall": "yada salma çıxarma model server ollama api açar dərslər",
+  "settings_recall_unavailable": "Bu serverdə yada salmanı dəyişmək olmur.",
+  "settings_recall_server_label": "Model serveri",
+  "settings_recall_server_keep": "Saxlanmış serveri saxlamaq üçün boş buraxın",
+  "settings_recall_server_hint": "Sessiya mətni bu serverə göndərilir.",
+  "settings_recall_key_label": "API açarı",
+  "settings_recall_key_placeholder": "Ollama üçün lazım deyil",
+  "settings_recall_key_saved": "Saxlanmış açar",
+  "settings_recall_key_remove": "Saxlanmış açarı sil",
+  "settings_recall_key_keep": "Saxlanmış açarı saxla",
+  "settings_recall_key_removing": "Saxlanmış açar yadda saxlayanda silinir.",
+  "settings_recall_key_env": "Mühit dəyişənindən",
+  "settings_recall_model_label": "Model",
+  "settings_recall_model_placeholder": "Modelləri yükləmək üçün Yoxla düyməsini basın",
+  "settings_recall_model_choose": "Model seçin",
+  "settings_recall_model_none": "Uyğun model yoxdur",
+  "settings_recall_test": "Yoxla",
+  "settings_recall_testing": "Yoxlanılır",
+  "settings_recall_test_failed": "Model serverinə qoşulmaq alınmadı.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} model tapıldı",
+        "countPlural=other": "{countLabel} model tapıldı"
+      }
+    }
+  ],
+  "settings_recall_test_works": "Model işləyir",
+  "settings_recall_toggle_label": "Yada salma",
+  "settings_recall_turn_on": "Yada salmanı aç",
+  "settings_recall_save": "Saxla",
+  "settings_recall_saving": "Saxlanılır…",
+  "settings_recall_save_failed": "Yada salma ayarlarını saxlamaq alınmadı.",
+  "recall_page_set_up": "Yada salmanı qur"
 }

@@ -3448,5 +3448,42 @@
   "settings_privacy_save": "Save",
   "settings_privacy_saving": "Saving…",
   "settings_privacy_discard": "Discard",
-  "settings_privacy_restart_notice": "Saved changes apply after AgentsView restarts."
+  "settings_privacy_restart_notice": "Saved changes apply after AgentsView restarts.",
+  "settings_recall_description": "Choose the model that turns finished sessions into Recall entries.",
+  "settings_search_keywords_recall": "recall extraction model server ollama api key lessons",
+  "settings_recall_unavailable": "Recall can't be changed on this server.",
+  "settings_recall_server_label": "Model server",
+  "settings_recall_server_keep": "Leave empty to keep the saved server",
+  "settings_recall_server_hint": "Session text is sent to this server.",
+  "settings_recall_key_label": "API key",
+  "settings_recall_key_placeholder": "Not needed for Ollama",
+  "settings_recall_key_saved": "Saved key",
+  "settings_recall_key_remove": "Remove saved key",
+  "settings_recall_key_keep": "Keep saved key",
+  "settings_recall_key_removing": "The saved key is removed when you save.",
+  "settings_recall_key_env": "From environment variable",
+  "settings_recall_model_label": "Model",
+  "settings_recall_model_placeholder": "Click Test to load models",
+  "settings_recall_model_choose": "Choose a model",
+  "settings_recall_model_none": "No matching models",
+  "settings_recall_test": "Test",
+  "settings_recall_testing": "Testing",
+  "settings_recall_test_failed": "Couldn't reach the model server.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Found {countLabel} model",
+        "countPlural=other": "Found {countLabel} models"
+      }
+    }
+  ],
+  "settings_recall_test_works": "Model works",
+  "settings_recall_toggle_label": "Recall",
+  "settings_recall_turn_on": "Turn on Recall",
+  "settings_recall_save": "Save",
+  "settings_recall_saving": "Saving…",
+  "settings_recall_save_failed": "Couldn't save Recall settings.",
+  "recall_page_set_up": "Set up recall"
 }

@@ -3324,5 +3324,42 @@
   "settings_privacy_save": "儲存",
   "settings_privacy_saving": "正在儲存…",
   "settings_privacy_discard": "捨棄",
-  "settings_privacy_restart_notice": "儲存的變更會在 AgentsView 重新啟動後生效。"
+  "settings_privacy_restart_notice": "儲存的變更會在 AgentsView 重新啟動後生效。",
+  "settings_recall_description": "選擇將已結束工作階段轉換為召回條目的模型。",
+  "settings_search_keywords_recall": "召回 擷取 模型 伺服器 ollama api 金鑰 經驗",
+  "settings_recall_unavailable": "無法在此伺服器上變更召回設定。",
+  "settings_recall_server_label": "模型伺服器",
+  "settings_recall_server_keep": "留空以保留已儲存的伺服器",
+  "settings_recall_server_hint": "工作階段文字會傳送到此伺服器。",
+  "settings_recall_key_label": "API 金鑰",
+  "settings_recall_key_placeholder": "Ollama 不需要",
+  "settings_recall_key_saved": "已儲存金鑰",
+  "settings_recall_key_remove": "移除已儲存金鑰",
+  "settings_recall_key_keep": "保留已儲存金鑰",
+  "settings_recall_key_removing": "儲存時將移除已儲存的金鑰。",
+  "settings_recall_key_env": "來自環境變數",
+  "settings_recall_model_label": "模型",
+  "settings_recall_model_placeholder": "按一下「測試」載入模型",
+  "settings_recall_model_choose": "選擇模型",
+  "settings_recall_model_none": "沒有符合的模型",
+  "settings_recall_test": "測試",
+  "settings_recall_testing": "正在測試",
+  "settings_recall_test_failed": "無法連線到模型伺服器。",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "找到 {countLabel} 個模型",
+        "countPlural=other": "找到 {countLabel} 個模型"
+      }
+    }
+  ],
+  "settings_recall_test_works": "模型可用",
+  "settings_recall_toggle_label": "召回",
+  "settings_recall_turn_on": "開啟召回",
+  "settings_recall_save": "儲存",
+  "settings_recall_saving": "正在儲存…",
+  "settings_recall_save_failed": "無法儲存召回設定。",
+  "recall_page_set_up": "設定召回"
 }

@@ -3474,5 +3474,42 @@
   "settings_privacy_save": "Enregistrer",
   "settings_privacy_saving": "Enregistrement…",
   "settings_privacy_discard": "Annuler les modifications",
-  "settings_privacy_restart_notice": "Les modifications enregistrées s’appliquent après le redémarrage d’AgentsView."
+  "settings_privacy_restart_notice": "Les modifications enregistrées s’appliquent après le redémarrage d’AgentsView.",
+  "settings_recall_description": "Choisissez le modèle qui transforme les sessions terminées en entrées de rappel.",
+  "settings_search_keywords_recall": "rappel extraction modèle serveur ollama clé api leçons",
+  "settings_recall_unavailable": "Le rappel ne peut pas être modifié sur ce serveur.",
+  "settings_recall_server_label": "Serveur de modèles",
+  "settings_recall_server_keep": "Laissez vide pour garder le serveur enregistré",
+  "settings_recall_server_hint": "Le texte des sessions est envoyé à ce serveur.",
+  "settings_recall_key_label": "Clé API",
+  "settings_recall_key_placeholder": "Inutile pour Ollama",
+  "settings_recall_key_saved": "Clé enregistrée",
+  "settings_recall_key_remove": "Supprimer la clé enregistrée",
+  "settings_recall_key_keep": "Garder la clé enregistrée",
+  "settings_recall_key_removing": "La clé enregistrée sera supprimée à l’enregistrement.",
+  "settings_recall_key_env": "Depuis une variable d’environnement",
+  "settings_recall_model_label": "Modèle",
+  "settings_recall_model_placeholder": "Cliquez sur Tester pour charger les modèles",
+  "settings_recall_model_choose": "Choisissez un modèle",
+  "settings_recall_model_none": "Aucun modèle correspondant",
+  "settings_recall_test": "Tester",
+  "settings_recall_testing": "Test en cours",
+  "settings_recall_test_failed": "Impossible de joindre le serveur de modèles.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} modèle trouvé",
+        "countPlural=other": "{countLabel} modèles trouvés"
+      }
+    }
+  ],
+  "settings_recall_test_works": "Le modèle fonctionne",
+  "settings_recall_toggle_label": "Rappel",
+  "settings_recall_turn_on": "Activer le rappel",
+  "settings_recall_save": "Enregistrer",
+  "settings_recall_saving": "Enregistrement…",
+  "settings_recall_save_failed": "Impossible d’enregistrer les réglages du rappel.",
+  "recall_page_set_up": "Configurer le rappel"
 }

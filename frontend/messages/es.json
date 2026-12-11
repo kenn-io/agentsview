@@ -3474,5 +3474,42 @@
   "settings_privacy_save": "Guardar",
   "settings_privacy_saving": "Guardando…",
   "settings_privacy_discard": "Descartar",
-  "settings_privacy_restart_notice": "Los cambios guardados se aplican cuando AgentsView se reinicia."
+  "settings_privacy_restart_notice": "Los cambios guardados se aplican cuando AgentsView se reinicia.",
+  "settings_recall_description": "Elige el modelo que convierte las sesiones terminadas en entradas de Recordar.",
+  "settings_search_keywords_recall": "recordar extracción modelo servidor ollama clave api lecciones",
+  "settings_recall_unavailable": "Recordar no se puede cambiar en este servidor.",
+  "settings_recall_server_label": "Servidor de modelos",
+  "settings_recall_server_keep": "Déjalo vacío para mantener el servidor guardado",
+  "settings_recall_server_hint": "El texto de las sesiones se envía a este servidor.",
+  "settings_recall_key_label": "Clave de API",
+  "settings_recall_key_placeholder": "No hace falta para Ollama",
+  "settings_recall_key_saved": "Clave guardada",
+  "settings_recall_key_remove": "Quitar clave guardada",
+  "settings_recall_key_keep": "Conservar clave guardada",
+  "settings_recall_key_removing": "La clave guardada se quita al guardar.",
+  "settings_recall_key_env": "De una variable de entorno",
+  "settings_recall_model_label": "Modelo",
+  "settings_recall_model_placeholder": "Haz clic en Probar para cargar los modelos",
+  "settings_recall_model_choose": "Elige un modelo",
+  "settings_recall_model_none": "No hay modelos que coincidan",
+  "settings_recall_test": "Probar",
+  "settings_recall_testing": "Probando",
+  "settings_recall_test_failed": "No se pudo conectar con el servidor de modelos.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Se encontró {countLabel} modelo",
+        "countPlural=other": "Se encontraron {countLabel} modelos"
+      }
+    }
+  ],
+  "settings_recall_test_works": "El modelo funciona",
+  "settings_recall_toggle_label": "Recordar",
+  "settings_recall_turn_on": "Activar Recordar",
+  "settings_recall_save": "Guardar",
+  "settings_recall_saving": "Guardando…",
+  "settings_recall_save_failed": "No se pudo guardar la configuración de Recordar.",
+  "recall_page_set_up": "Configurar Recordar"
 }

@@ -316,7 +316,7 @@ describe("SettingsPage", () => {
 
     // Every destination carries an icon so the list scans by shape.
     const navItems = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item"));
-    expect(navItems).toHaveLength(8);
+    expect(navItems).toHaveLength(9);
     for (const item of navItems) {
       expect(
         item.querySelector(".kit-settings__nav-icon svg"),
@@ -491,7 +491,7 @@ describe("SettingsPage", () => {
     restoredSearch.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
-    expect(restoredNav.querySelectorAll("button")).toHaveLength(8);
+    expect(restoredNav.querySelectorAll("button")).toHaveLength(9);
     expect(
       document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
     ).toBe(false);
@@ -528,6 +528,50 @@ describe("SettingsPage", () => {
       const labels = Array.from(nav.querySelectorAll("button")).map((b) => b.textContent ?? "");
       expect(
         labels.some((label) => label.includes("Privacy & storage")),
+        word,
+      ).toBe(true);
+    }
+
+    unmount(component);
+  });
+
+  it("lists Recall under Data after Search by meaning and finds it by keyword", async () => {
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+      tool_result_images: "keep",
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
+    const labels = () =>
+      Array.from(nav.querySelectorAll<HTMLElement>(".kit-settings__nav-item")).map(
+        (item) =>
+          item.querySelector(".kit-settings__nav-label")?.textContent?.trim() ??
+          item.textContent?.trim() ??
+          "",
+      );
+    const all = labels();
+    const meaning = all.findIndex((label) => label.startsWith("Search by meaning"));
+    expect(all[meaning + 1]).toMatch(/^Recall/);
+
+    const search = document.body.querySelector<HTMLInputElement>(
+      'input[type="search"][aria-label="Search settings"]',
+    )!;
+    for (const word of ["ollama", "extraction", "model server"]) {
+      search.value = word;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      expect(
+        labels().some((label) => label.startsWith("Recall")),
         word,
       ).toBe(true);
     }
