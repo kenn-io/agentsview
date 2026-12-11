@@ -361,8 +361,11 @@ enum BackendRecoveryAction {
 /// (Chrome native messaging), exec the sibling `agentsview` Go binary with
 /// those args so Tauri does not open a window.
 #[cfg(target_os = "linux")]
-fn chrome_host_target(exe: &Path, args: &[String]) -> Option<(PathBuf, Vec<String>)> {
-    if args.first().map(|s| s.as_str()) != Some("chrome-host") {
+fn chrome_host_target(
+    exe: &Path,
+    args: &[std::ffi::OsString],
+) -> Option<(PathBuf, Vec<std::ffi::OsString>)> {
+    if args.first().map(|s| s.as_os_str()) != Some(std::ffi::OsStr::new("chrome-host")) {
         return None;
     }
     let sibling = exe.parent()?.join("agentsview");
@@ -376,7 +379,7 @@ fn chrome_host_target(exe: &Path, args: &[String]) -> Option<(PathBuf, Vec<Strin
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         if let Ok(exe) = std::env::current_exe() {
             if let Some((target, target_args)) = chrome_host_target(&exe, &args) {
                 use std::os::unix::process::CommandExt;
@@ -7906,14 +7909,16 @@ mod claude_sync_tests {
 #[cfg(target_os = "linux")]
 mod chrome_host_tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
 
     #[test]
     fn chrome_host_resolves_to_sibling_with_args() {
         let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
         let args = vec![
-            "chrome-host".to_string(),
-            "--socket".to_string(),
-            "/run/user/1000/agentsview.sock".to_string(),
+            OsString::from("chrome-host"),
+            OsString::from("--socket"),
+            OsString::from("/run/user/1000/agentsview.sock"),
         ];
         let (target, target_args) = chrome_host_target(exe, &args).unwrap();
         assert_eq!(target, Path::new("/usr/lib/agentsview-desktop/agentsview"));
@@ -7929,7 +7934,27 @@ mod chrome_host_tests {
     #[test]
     fn chrome_host_other_first_arg_returns_none() {
         let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
-        let args = vec!["serve".to_string()];
+        let args = vec![OsString::from("serve")];
         assert!(chrome_host_target(exe, &args).is_none());
+    }
+
+    #[test]
+    fn chrome_host_non_utf8_socket_path_resolves() {
+        // A socket path with a non-UTF-8 byte (valid on Linux) must not panic.
+        // args_os() preserves it as OsString; the previous args() call would have
+        // panicked when collecting these bytes into Vec<String>.
+        let exe = Path::new("/usr/lib/agentsview-desktop/agentsview-desktop");
+        let socket_arg = OsString::from_vec(b"/run/user/caf\xe9/agentsview.sock".to_vec());
+        let args = vec![
+            OsString::from("chrome-host"),
+            OsString::from("--socket"),
+            socket_arg,
+        ];
+        let (target, target_args) = chrome_host_target(exe, &args).unwrap();
+        assert_eq!(target, Path::new("/usr/lib/agentsview-desktop/agentsview"));
+        assert_eq!(
+            target_args[2].as_encoded_bytes(),
+            b"/run/user/caf\xe9/agentsview.sock"
+        );
     }
 }
