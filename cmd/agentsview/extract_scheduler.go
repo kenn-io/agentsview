@@ -296,11 +296,11 @@ func enableExtractScan(
 		})
 		closeEngine = engine.Close
 	}
-	sched.beforePass = fullSecretScan(engine, cfg.Recall.Extract, quiet)
+	sched.beforePass = fullSecretScan(engine, cfg.Recall.Extract, quiet, extractScanPage)
 	return closeEngine
 }
 
-// fullSecretScan runs the full secret scan on up to extractScanPage sessions
+// fullSecretScan runs the full secret scan on up to page sessions
 // in Recall's projects that ended before the quiet period and lack a current
 // scan, and reports more when the page filled. Extraction accepts no others,
 // and sync runs only the definite rules. Skipping sessions still inside the
@@ -320,13 +320,14 @@ func enableExtractScan(
 // the position where it was.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
+	page int,
 ) func(context.Context) (bool, error) {
 	var after, afterKey string
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill: true, EndedBefore: time.Now().Add(-quiet),
 			Projects: cfg.Projects, ExcludeProjects: cfg.ExcludeProjects,
-			ExcludeAutomated: true, Limit: extractScanPage,
+			ExcludeAutomated: true, Limit: page,
 			AfterID: after, AfterSortKey: afterKey,
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)

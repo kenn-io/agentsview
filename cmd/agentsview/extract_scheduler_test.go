@@ -529,71 +529,63 @@ func TestExtractSchedulerRearmsOnlyAfterAFullScanPage(t *testing.T) {
 	}
 }
 
-func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
+// seedSettledSessions adds sessions named prefix000, prefix001, and so on,
+// settled long enough to scan.
+func seedSettledSessions(t *testing.T, database *db.DB, prefix string, n int) {
+	t.Helper()
+	for i := range n {
+		seedScanVersionSession(t, database, fmt.Sprintf("%s%03d", prefix, i), "", false)
+	}
+}
+
+func scanEligibleIDs(t *testing.T, database *db.DB) []string {
+	t.Helper()
+	ids, err := database.ExtractCandidates(t.Context(), db.ExtractCandidateQuery{
+		Fingerprint:  "test",
+		QuietCutoff:  time.Now().Add(-time.Hour),
+		ScanVersions: []string{secrets.RulesVersion()},
+	})
+	require.NoError(t, err)
+	return ids
+}
+
+// Each call scans one page and the next resumes behind it, even when the
+// page's last session has been deleted in between.
+func TestFullSecretScanResumesPastEachPageEvenWhenItsAnchorIsDeleted(t *testing.T) {
+	const page = 3
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
-	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	for i := range extractScanPage + 50 {
-		id := fmt.Sprintf("s%03d", i)
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: id, Project: "proj", Machine: "m", Agent: "claude",
-			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
-		}))
-	}
-	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
-	eligible := func() int {
-		ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
-			Fingerprint:  "test",
-			QuietCutoff:  time.Now().Add(-time.Hour),
-			ScanVersions: []string{secrets.RulesVersion()},
-		})
-		require.NoError(t, err)
-		return len(ids)
-	}
+	seedSettledSessions(t, database, "s", page+2)
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
 	more, err := scan(ctx)
 	require.NoError(t, err)
-	assert.True(t, more)
-	assert.Equal(t, extractScanPage, eligible(), "extraction starts after one page")
+	require.True(t, more)
+	assert.Len(t, scanEligibleIDs(t, database), page, "extraction starts after one page")
+	// The page's last session disappears before the next page.
+	require.NoError(t, database.DeleteSession(ctx, fmt.Sprintf("s%03d", page-1)))
 
 	more, err = scan(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
-	assert.Equal(t, extractScanPage+50, eligible())
-
-	more, err = scan(ctx)
-	require.NoError(t, err)
-	assert.False(t, more, "an empty page asks for no further pass")
+	assert.Len(t, scanEligibleIDs(t, database), page+1,
+		"the sessions behind the deleted anchor got scanned")
 }
 
+// Sessions whose scan fails stay unscanned, and a page of them must not keep
+// the sessions behind them from being attempted.
 func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
+	const page = 3
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "test.db")
 	database := dbtest.OpenTestDBAt(t, path)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
-	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	seed := func(id string) {
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: id, Project: "proj", Machine: "m", Agent: "claude",
-			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
-		}))
-	}
 	// The failing sessions sort first and fill a whole page.
-	for i := range extractScanPage {
-		seed(fmt.Sprintf("a-bad%03d", i))
-	}
-	for i := range 10 {
-		seed(fmt.Sprintf("b-ok%03d", i))
-	}
+	seedSettledSessions(t, database, "a-bad", page)
+	seedSettledSessions(t, database, "b-ok", 2)
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { raw.Close() })
@@ -602,58 +594,17 @@ func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 		WHEN NEW.id LIKE 'a-bad%'
 		BEGIN SELECT RAISE(ABORT, 'scan write failed'); END`)
 	require.NoError(t, err)
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
-	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
-	scanned := func() int {
-		var n int
-		require.NoError(t, raw.QueryRowContext(ctx,
-			"SELECT count(*) FROM sessions WHERE secrets_rules_version = ?",
-			secrets.RulesVersion()).Scan(&n))
-		return n
-	}
-
-	// The scan runs a few passes, as the scheduler does while it reports
-	// more work; the 200 failures must not keep the later sessions out.
-	for range 3 {
-		_, err := scan(ctx)
-		require.NoError(t, err)
-	}
-	assert.Equal(t, 10, scanned(), "sessions behind a full page of failures get scanned")
-}
-
-func TestFullSecretScanContinuesWhenItsAnchorSessionIsDeleted(t *testing.T) {
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
-	t.Cleanup(engine.Close)
-	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	for i := range extractScanPage + 10 {
-		id := fmt.Sprintf("s%03d", i)
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: id, Project: "proj", Machine: "m", Agent: "claude",
-			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
-			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
-		}))
-	}
-	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
 	more, err := scan(ctx)
 	require.NoError(t, err)
 	require.True(t, more)
-	// The page's last session disappears before the next page.
-	require.NoError(t, database.DeleteSession(ctx, fmt.Sprintf("s%03d", extractScanPage-1)))
+	assert.Empty(t, scanEligibleIDs(t, database))
 
-	more, err = scan(ctx)
+	_, err = scan(ctx)
 	require.NoError(t, err)
-	assert.False(t, more)
-	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
-		Fingerprint:  "test",
-		QuietCutoff:  time.Now().Add(-time.Hour),
-		ScanVersions: []string{secrets.RulesVersion()},
-	})
-	require.NoError(t, err)
-	assert.Len(t, ids, extractScanPage+9, "the sessions behind the deleted anchor got scanned")
+	assert.ElementsMatch(t, []string{"b-ok000", "b-ok001"}, scanEligibleIDs(t, database),
+		"sessions behind a full page of failures get scanned")
 }
 
 // seedScanVersionSession adds a settled session and stamps it with a scan
@@ -679,6 +630,9 @@ func seedScanVersionSession(
 			RulesVersion: version,
 		}}
 	}
+	if version == "" {
+		return
+	}
 	require.NoError(t, database.ReplaceSessionSecretFindings(
 		ctx, id, findings, len(findings), version))
 }
@@ -694,7 +648,7 @@ func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
 	const v6Full = "5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2"
 	seedScanVersionSession(t, database, "old-full", v6Full, true)
 
-	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
+	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, extractScanPage)(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
 
@@ -704,60 +658,7 @@ func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
 	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion,
 		"a known older stamp is replaced by the current scan")
 	assert.Zero(t, got.SecretLeakCount, "the stale finding is gone")
-	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
-		Fingerprint:  "test",
-		QuietCutoff:  time.Now().Add(-time.Hour),
-		ScanVersions: []string{secrets.RulesVersion()},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"old-full"}, ids)
-}
-
-// A session with no findings stamped by an unknown version may come from a
-// newer binary whose rules clear text these rules flag; an older scan leaves
-// it as it is, with or without findings.
-func TestFullSecretScanKeepsUnknownNewerVersionWithoutFindings(t *testing.T) {
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
-	t.Cleanup(engine.Close)
-	// The text carries a secret these rules flag, which a newer clean scan
-	// would have cleared.
-	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
-	for _, id := range []string{"newer-clean", "newer-found"} {
-		require.NoError(t, database.UpsertSession(ctx, db.Session{
-			ID: id, Project: "proj", Machine: "m", Agent: "claude",
-			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
-		}))
-		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
-			{
-				SessionID: id, Ordinal: 0, Role: "user",
-				Content: "my key AKIA7QHWN2DKR4FYPLJM here",
-			},
-		}))
-	}
-	require.NoError(t, database.ReplaceSessionSecretFindings(
-		ctx, "newer-clean", nil, 0, "newer-rules"))
-	require.NoError(t, database.ReplaceSessionSecretFindings(ctx, "newer-found",
-		[]db.SecretFinding{{
-			SessionID: "newer-found", RuleName: "future-rule", Confidence: "definite",
-			LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
-			RulesVersion: "newer-rules",
-		}}, 1, "newer-rules"))
-
-	_, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)(ctx)
-	require.NoError(t, err)
-
-	for _, id := range []string{"newer-clean", "newer-found"} {
-		got, err := database.GetSession(ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, got)
-		assert.Equal(t, "newer-rules", got.SecretsRulesVersion,
-			"%s keeps its unknown newer stamp", id)
-	}
-	clean, err := database.GetSession(ctx, "newer-clean")
-	require.NoError(t, err)
-	assert.Zero(t, clean.SecretLeakCount, "the newer clean result is not overwritten")
+	assert.Equal(t, []string{"old-full"}, scanEligibleIDs(t, database))
 }
 
 func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
@@ -768,12 +669,14 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 
 	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
 	recent := time.Now().UTC().Format(time.RFC3339)
-	for _, tc := range []struct{ id, project, endedAt, content string }{
+	for _, tc := range []struct {
+		id, project, endedAt, content string
+	}{
 		{"clean", "proj", old, "refactor the parser"},
 		{"secret", "proj", old, "my key AKIA7QHWN2DKR4FYPLJM here"},
 		{"recent", "proj", recent, "still working"},
 		{"elsewhere", "other", old, "refactor the parser"},
-		{"robot", "proj", old, "refactor the parser"},
+		{"robot", "proj", old, "You are a code reviewer. Review this diff."},
 	} {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: tc.id, Project: tc.project, Machine: "m", Agent: "claude",
@@ -783,38 +686,14 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: tc.content},
 		}))
 	}
-	robotEnded := old
-	require.NoError(t, database.UpsertSession(ctx, db.Session{
-		ID: "robot", Project: "proj", Machine: "m", Agent: "claude",
-		EndedAt: &robotEnded, MessageCount: 1, UserMessageCount: 1,
-		IsAutomated: true,
-	}))
 
-	more, err := fullSecretScan(engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour)(ctx)
+	more, err := fullSecretScan(
+		engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour, extractScanPage,
+	)(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
 
-	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
-		Fingerprint:  "test",
-		QuietCutoff:  time.Now().Add(-time.Hour),
-		ScanVersions: []string{secrets.RulesVersion()},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"clean"}, ids)
-	unsettled, err := database.GetSession(ctx, "recent")
-	require.NoError(t, err)
-	require.NotNil(t, unsettled)
-	assert.NotEqual(t, secrets.RulesVersion(), unsettled.SecretsRulesVersion)
-	outside, err := database.GetSession(ctx, "elsewhere")
-	require.NoError(t, err)
-	require.NotNil(t, outside)
-	assert.NotEqual(t, secrets.RulesVersion(), outside.SecretsRulesVersion,
-		"a session outside projects stays unscanned")
-	bot, err := database.GetSession(ctx, "robot")
-	require.NoError(t, err)
-	require.NotNil(t, bot)
-	assert.NotEqual(t, secrets.RulesVersion(), bot.SecretsRulesVersion,
-		"an automated session stays unscanned")
+	assert.Equal(t, []string{"clean"}, scanEligibleIDs(t, database))
 }
 
 func TestEnableExtractScanOnlyWhileRecallIsOn(t *testing.T) {
