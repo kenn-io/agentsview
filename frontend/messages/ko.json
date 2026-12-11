@@ -2688,7 +2688,7 @@
   "import_sync_stop": "중지",
   "import_sync_setup": "Chrome 설정",
   "import_sync_setup_failed": "설정 실패",
-  "import_sync_extension_folder": "확장 프로그램 폴더:",
+  "import_sync_extension_folder": "확장 프로그램 폴더",
   "import_sync_copy_folder": "확장 프로그램 폴더 복사",
   "import_sync_setup_load": "{url}을 열고 개발자 모드를 켠 뒤 압축해제된 확장 프로그램을 로드합니다를 선택하고 이 폴더를 선택하세요.",
   "import_sync_setup_reload": "{url}을 열고 AgentsView 확장 프로그램에서 새로고침을 클릭하세요.",

@@ -2757,7 +2757,7 @@
   "import_sync_stop": "停止",
   "import_sync_setup": "Chrome をセットアップ",
   "import_sync_setup_failed": "セットアップに失敗しました",
-  "import_sync_extension_folder": "拡張機能フォルダー:",
+  "import_sync_extension_folder": "拡張機能フォルダー",
   "import_sync_copy_folder": "拡張機能フォルダーをコピー",
   "import_sync_setup_load": "{url} を開き、デベロッパー モードをオンにして「パッケージ化されていない拡張機能を読み込む」を選び、このフォルダーを選択してください。",
   "import_sync_setup_reload": "{url} を開き、AgentsView 拡張機能の「再読み込み」をクリックしてください。",

@@ -2801,7 +2801,7 @@
   "import_sync_stop": "Arrêter",
   "import_sync_setup": "Configurer Chrome",
   "import_sync_setup_failed": "Échec de la configuration",
-  "import_sync_extension_folder": "Dossier de l’extension :",
+  "import_sync_extension_folder": "Dossier de l’extension",
   "import_sync_copy_folder": "Copier le dossier de l’extension",
   "import_sync_setup_load": "Ouvrez {url}, activez le Mode développeur, choisissez Charger l’extension non empaquetée et sélectionnez ce dossier.",
   "import_sync_setup_reload": "Ouvrez {url} et cliquez sur Actualiser dans l’extension AgentsView.",
