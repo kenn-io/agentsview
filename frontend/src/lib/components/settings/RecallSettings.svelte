@@ -45,9 +45,11 @@
   );
   // Recall turns on, or a change saves, only once Test says the chosen model
   // works on this server and key. Turning back on with the saved setup
-  // unchanged needs no Test.
+  // unchanged needs no Test, unless a Test has just failed.
   const canTurnOn = $derived(
-    !!model && (testState === "works" || (!endpoint && !keyInput && !removeKey && model === saved?.model)),
+    !!model &&
+      (testState === "works" ||
+        (testState !== "failed" && !endpoint && !keyInput && !removeKey && model === saved?.model)),
   );
   // A chosen model that Test hasn't checked is why the switch and Save wait.
   // The key's removal hint already says so while only the key is dropped.
