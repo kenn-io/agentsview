@@ -185,7 +185,9 @@ it("follows live status for the missing launcher after setup", async () => {
   expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
   expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
   await fireEvent.click(setupButton());
-  await waitFor(() => expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy());
+  await waitFor(() =>
+    expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy(),
+  );
   await waitFor(() => expect(screen.queryByText(m.import_sync_launcher_missing())).toBeNull());
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   await fireEvent.focus(window);
