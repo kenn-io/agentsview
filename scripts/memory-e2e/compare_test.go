@@ -154,6 +154,28 @@ func TestPrintReportRatesReadsOverFinishedRuns(t *testing.T) {
 	assert.Equal(t, []string{"claude", "total", "1/3", "1/2", "1"}, fields[:5])
 }
 
+func TestPrintReportLabelsEveryBuildColumn(t *testing.T) {
+	var out strings.Builder
+	printReport(&out, compareReport{
+		Builds: []buildInfo{{Label: "x"}, {Label: "y"}},
+		Rows:   []scopeRow{{Client: clientClaude, Scope: "total", Builds: []tally{{Runs: 1}, {Runs: 1}}}},
+	})
+	header := strings.Split(out.String(), "\n")[3]
+	for _, label := range []string{"x", "y"} {
+		for _, col := range []string{"right", "no direct reads", "failed", "median calls", "tokens"} {
+			assert.Contains(t, header, label+" "+col)
+		}
+	}
+}
+
+func TestProgressLineLeavesReadsUnknownForFailedRuns(t *testing.T) {
+	failed := progressLine(attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Failed: "agent: timeout"})
+	assert.Contains(t, failed, "no-direct-reads=unknown")
+	assert.NotContains(t, failed, "no-direct-reads=false")
+	finished := progressLine(attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Right: true})
+	assert.Contains(t, finished, "no-direct-reads=false")
+}
+
 func TestPreflight(t *testing.T) {
 	found := func(string) (string, error) { return "/usr/bin/strace", nil }
 	writeLog := func(argv []string) error {

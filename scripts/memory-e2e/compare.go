@@ -584,7 +584,9 @@ func printReport(w io.Writer, report compareReport) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	header := []string{"client", "scope"}
 	for _, b := range report.Builds {
-		header = append(header, b.Label+" right", "no direct reads", "failed", "median calls", "tokens")
+		for _, col := range []string{"right", "no direct reads", "failed", "median calls", "tokens"} {
+			header = append(header, b.Label+" "+col)
+		}
 	}
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, row := range report.Rows {
@@ -602,6 +604,17 @@ func printReport(w io.Writer, report compareReport) {
 			fmt.Fprintf(w, "failed: %s %s run %d %s: %s\n", r.Client, r.Question, r.Attempt, r.Build, r.Failed)
 		}
 	}
+}
+
+// progressLine reports one finished run. A failed run's reads were not
+// established, so they print as unknown rather than as direct reads.
+func progressLine(r attemptResult) string {
+	reads := strconv.FormatBool(r.NoDirectReads)
+	if r.Failed != "" {
+		reads = "unknown"
+	}
+	return strings.TrimRight(fmt.Sprintf("%-6s %-24s run %d %-10s right=%-5v no-direct-reads=%-7s %s",
+		r.Client, r.Question, r.Attempt, r.Build, r.Right, reads, r.Failed), " ")
 }
 
 func buildLabels(paths []string) []string {
@@ -656,8 +669,7 @@ func runAttempts(
 						if err := record(result); err != nil {
 							return err
 						}
-						fmt.Println(strings.TrimRight(fmt.Sprintf("%-6s %-24s run %d %-10s right=%-5v no-direct-reads=%-5v %s", client, q.Name,
-							attempt, b.label, result.Right, result.NoDirectReads, result.Failed), " "))
+						fmt.Println(progressLine(result))
 					}
 					return nil
 				})
