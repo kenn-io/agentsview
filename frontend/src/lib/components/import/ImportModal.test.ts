@@ -130,15 +130,12 @@ it.each([
   {
     state: "disconnected",
     disconnected: true,
-    steps:
-      "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
   },
   {
     state: "extension-update",
     disconnected: false,
-    steps: "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
   },
-])("sets up Chrome from the card when $state", async ({ disconnected, steps }) => {
+])("sets up Chrome from the card when $state", async ({ disconnected }) => {
   let resolve!: (out: { folder: string }) => void;
   chromeSetup.mockReturnValue(
     new Promise((r) => {
@@ -167,7 +164,7 @@ it.each([
     resolve({ folder });
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
     expect(setupButton().getAttribute("aria-busy")).toBeNull();
-    expect(screen.getByText(steps)).toBeTruthy();
+    expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
     if (!disconnected) {
       expect(screen.queryByText(/Set up Chrome to update it/)).toBeNull();
     }
