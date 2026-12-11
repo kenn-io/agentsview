@@ -467,6 +467,75 @@ describe("RecallCorpusPanel", () => {
     }
   });
 
+  it("refetches entries on a later poll when a list load was in flight as the count changed", async () => {
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    let statusRequests = 0;
+    let entryRequests = 0;
+    const slowEntries: { release: () => void } = { release: () => {} };
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        const done = statusRequests > 1 ? 2 : 0;
+        return json({
+          configured: true,
+          fingerprint: "generation-active",
+          source_runs: ["generation-active"],
+          generations: [],
+          stats: {
+            pending: 3 - done,
+            partial: 0,
+            done,
+            failed: 0,
+            units_done: 0,
+            units_total: 0,
+            entries: done,
+          },
+          eligible_backlog: 3,
+        });
+      }
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        if (entryRequests === 1) {
+          // Snapshot from before extraction wrote its entries.
+          await new Promise<void>((resolve) => {
+            slowEntries.release = resolve;
+          });
+          return json({ entries: [], trusted_only: false });
+        }
+        return json({
+          entries: [reviewFixture({ id: "recall-first", title: "First distilled entry" })],
+          trusted_only: false,
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+
+      // The poll sees the new count while the list load is still running.
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(statusRequests).toBe(2));
+      expect(entryRequests).toBe(1);
+
+      slowEntries.release();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lets a slow status poll finish instead of cancelling it on the next tick", async () => {
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let statusRequests = 0;
