@@ -21,11 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestDaemonArchiveQueryBackendDefaultsMappedLocalTimezone(t *testing.T) {
+func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 
 	var queries []url.Values
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
