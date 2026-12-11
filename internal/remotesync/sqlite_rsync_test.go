@@ -135,7 +135,7 @@ func TestRsyncSQLiteSnapshotsFallsBackToArchive(t *testing.T) {
 		body  string
 		entry ManifestEntry
 	}{
-		{"nonzero exit", "exit 3", ManifestEntry{Size: int64(len(data))}},
+		{"nonzero exit after a complete copy", fmt.Sprintf(`cp "$FAKE_ORIGIN" "$REPLICA"; echo "total size %d"; exit 3`, len(data)), ManifestEntry{Size: int64(len(data))}},
 		{"exit zero without a synced size", `cp "$FAKE_ORIGIN" "$REPLICA"`, ManifestEntry{Size: int64(len(data))}},
 		{"origin grew mid-copy", `cp "$FAKE_ORIGIN" "$REPLICA"; echo "total size 8192"`, ManifestEntry{Size: 4096}},
 		{"replica one page short of its header", fmt.Sprintf(`head -c 4096 "$FAKE_ORIGIN" > "$REPLICA"; echo "total size 4096"`), ManifestEntry{Size: 4096}},
