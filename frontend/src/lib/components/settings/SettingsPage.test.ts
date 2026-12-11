@@ -535,7 +535,7 @@ describe("SettingsPage", () => {
     unmount(component);
   });
 
-  it("lists Recall under Data after Search by meaning and finds it by keyword", async () => {
+  it("lists Recall after Search by meaning and finds it by keyword", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
       chart_palette: "agentsview",

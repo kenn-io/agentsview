@@ -758,36 +758,12 @@ describe("RecallCorpusPanel", () => {
     );
   });
 
-  it("links an unconfigured extraction card to Recall settings", async () => {
+  it.each([
+    { name: "links", serverVersion: null, shown: true },
+    { name: "hides", serverVersion: { read_only: true }, shown: false },
+  ])("$name Set up Recall on an unconfigured extraction card", async ({ serverVersion, shown }) => {
+    sync.serverVersion = serverVersion as typeof sync.serverVersion;
     const navigate = vi.spyOn(router, "navigate").mockImplementation(() => true);
-    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
-    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = requestUrl(input);
-      if (url.includes("/recall/extraction/status")) {
-        return new Response(JSON.stringify({ configured: false, source_runs: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return defaultFetch(input);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    component = mount(RecallCorpusPanel, { target: document.body });
-    const button = await vi.waitFor(() => {
-      const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-        (item) => item.textContent?.trim() === "Set up Recall",
-      );
-      expect(found).toBeDefined();
-      return found!;
-    });
-    button.click();
-
-    expect(navigate).toHaveBeenCalledWith("settings", { panel: "recall" });
-  });
-
-  it("hides Set up Recall on a read-only server", async () => {
-    sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = requestUrl(input);
@@ -805,8 +781,13 @@ describe("RecallCorpusPanel", () => {
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("Recall extraction is not configured.");
     });
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (item) => item.textContent?.trim() === "Set up Recall",
+    );
 
-    expect(document.body.textContent).not.toContain("Set up Recall");
+    expect(button !== undefined).toBe(shown);
+    button?.click();
+    expect(navigate.mock.calls).toEqual(shown ? [["settings", { panel: "recall" }]] : []);
   });
 
   it("activates a configured retired generation and retires an abandoned build", async () => {
