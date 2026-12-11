@@ -111,7 +111,7 @@ it.each([
   {
     state: "extension-update",
     chip: "Update needed",
-    steps: "Open chrome://extensions and click Reload on the AgentsView extension.",
+    steps: "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
   },
 ])("sets up Chrome from the card when $state", async ({ state, chip, steps }) => {
   let resolve!: (out: { folder: string }) => void;
@@ -143,7 +143,12 @@ it.each([
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
     expect(setupButton().getAttribute("aria-busy")).toBeNull();
     expect(screen.getByText(steps)).toBeTruthy();
-    if (state === "extension-update") expect(screen.queryByText(/Load unpacked/)).toBeNull();
+    if (state === "extension-update") {
+      expect(screen.queryByText(/Load unpacked/)).toBeNull();
+      expect(screen.queryByText(/Set up Chrome to update it/)).toBeNull();
+      expect(syncButton().className).toContain("kit-button--info");
+      expect(setupButton().className).not.toContain("kit-button--info");
+    }
     await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
     expect(writeText).toHaveBeenCalledWith(folder);
     if (state === "disconnected") {
@@ -151,7 +156,8 @@ it.each([
       await fireEvent.focus(window);
       await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
       expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
-      expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
+      expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
+      expect(screen.queryByText(/Load unpacked/)).toBeNull();
     }
   } finally {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
@@ -480,10 +486,17 @@ it("keeps the extension update step after close and reopen", async () => {
   await waitFor(() => expect(chromeStatus.mock.calls.length).toBeGreaterThan(reads));
   await tick();
   expect(screen.getByText("Update needed")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "The AgentsView extension in Chrome didn't match this version at the last Sync. Set up Chrome to update it, then Sync again.",
+    ),
+  ).toBeTruthy();
   await fireEvent.click(setupButton());
   await waitFor(() =>
     expect(
-      screen.getByText("Open chrome://extensions and click Reload on the AgentsView extension."),
+      screen.getByText(
+        "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
+      ),
     ).toBeTruthy(),
   );
   expect(screen.queryByText(/Load unpacked/)).toBeNull();
