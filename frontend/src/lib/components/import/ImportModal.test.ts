@@ -54,7 +54,7 @@ const setupButton = () =>
   screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
 const folder = "/home/me/.agentsview/chrome/extension";
 const setupSteps =
-  "Open chrome://extensions. If AgentsView is listed and loaded from this folder, click Reload on it. If it's loaded from another folder, remove it first. Then turn on Developer mode, choose Load unpacked, and select this folder.";
+  "Open chrome://extensions. If AgentsView is listed and loaded from this folder, click Reload on it. Otherwise, remove any copy loaded from another folder, turn on Developer mode, choose Load unpacked, and select this folder. Once it's loaded, click Sync.";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
@@ -188,14 +188,21 @@ it.each([
   }
 });
 
-it("clears the missing-launcher hint after setup and keeps the instruction through a reconnect", async () => {
+it("follows live status for the missing launcher after setup and keeps the instruction through a reconnect", async () => {
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
-  chromeSetup.mockResolvedValue({ folder });
+  chromeSetup.mockImplementation(async () => {
+    chromeStatus.mockResolvedValue({ connected: false });
+    return { folder };
+  });
   render(ImportModal, props());
   await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
   await fireEvent.click(setupButton());
   await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
   expect(screen.queryByText(m.import_sync_launcher_missing())).toBeNull();
+  chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
+  await fireEvent.focus(window);
+  await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
+  expect(screen.getByText(setupSteps)).toBeTruthy();
   chromeStatus.mockResolvedValue(ready);
   await fireEvent.focus(window);
   await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());

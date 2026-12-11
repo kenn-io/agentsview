@@ -2788,7 +2788,7 @@
   "import_sync_setup_failed": "Setup failed",
   "import_sync_extension_folder": "Extension folder",
   "import_sync_copy_folder": "Copy extension folder",
-  "import_sync_setup_load": "Open {url}. If AgentsView is listed and loaded from this folder, click Reload on it. If it's loaded from another folder, remove it first. Then turn on Developer mode, choose Load unpacked, and select this folder.",
+  "import_sync_setup_load": "Open {url}. If AgentsView is listed and loaded from this folder, click Reload on it. Otherwise, remove any copy loaded from another folder, turn on Developer mode, choose Load unpacked, and select this folder. Once it's loaded, click Sync.",
   "import_sync_launcher_missing": "Chrome Sync points to an AgentsView program that's no longer there, such as an AppImage that moved. Click Set up Chrome to fix it.",
   "import_sync_open_chrome": "Open Chrome with the AgentsView extension enabled.",
   "import_sync_tab_note": "Sync opens a background {site} tab if none is open. The tab stays open after Sync.",

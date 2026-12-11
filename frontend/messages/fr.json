@@ -2803,7 +2803,7 @@
   "import_sync_setup_failed": "Échec de la configuration",
   "import_sync_extension_folder": "Dossier de l’extension",
   "import_sync_copy_folder": "Copier le dossier de l’extension",
-  "import_sync_setup_load": "Ouvrez {url}. Si AgentsView figure dans la liste et provient de ce dossier, cliquez sur Actualiser. S’il provient d’un autre dossier, supprimez-le d’abord. Ensuite, activez le Mode développeur, choisissez Charger l’extension non empaquetée et sélectionnez ce dossier.",
+  "import_sync_setup_load": "Ouvrez {url}. Si AgentsView figure dans la liste et provient de ce dossier, cliquez sur Actualiser. Sinon, supprimez toute copie chargée depuis un autre dossier, activez le Mode développeur, choisissez Charger l’extension non empaquetée et sélectionnez ce dossier. Une fois l’extension chargée, cliquez sur Synchroniser.",
   "import_sync_launcher_missing": "Chrome Sync utilise un programme AgentsView qui n’existe plus à cet emplacement, par exemple une AppImage déplacée. Cliquez sur Configurer Chrome pour corriger cela.",
   "import_sync_open_chrome": "Ouvrez Chrome avec l’extension AgentsView activée.",
   "import_sync_tab_note": "La synchronisation ouvre un onglet {site} en arrière-plan si aucun n'est ouvert. L'onglet reste ouvert après la synchronisation.",
