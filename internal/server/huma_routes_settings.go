@@ -207,7 +207,7 @@ func (s *Server) humaUpdateSettings(
 				return nil, apiError(http.StatusBadRequest, err.Error())
 			}
 		}
-	} else if in.Body.FrictionRunDate != nil {
+	} else if in.Body.FrictionRunDate != nil && !s.cfg.Friction.Enabled {
 		return nil, apiError(http.StatusBadRequest, "friction_run_date requires friction_enabled")
 	}
 	if in.Body.Terminal != nil {
