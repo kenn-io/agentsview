@@ -180,7 +180,7 @@ func preflight(
 		return errors.New("memory-e2e compare: strace left no log")
 	}
 	for _, dir := range configDirs {
-		if isProtected(resolvePath(dir), []string{archive}) {
+		if newPathSet([]string{archive}).has(resolvePath(dir)) {
 			return fmt.Errorf("memory-e2e compare: --archive contains client config %s; pass a copy laid out as a home", dir)
 		}
 	}

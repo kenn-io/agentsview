@@ -15,6 +15,13 @@ func (s JSONLSourceSet) companionFiles(transcriptPath string) []string {
 	return s.options.CompanionFiles(transcriptPath)
 }
 
+func (s singleFileSourceSet) companionFiles(sourcePath string) []string {
+	if s.cfg.companions == nil {
+		return nil
+	}
+	return s.cfg.companions(sourcePath)
+}
+
 func (p *SourceSetProvider) companionFiles(transcriptPath string) []string {
 	if lister, ok := p.sources.(companionFileLister); ok {
 		return lister.companionFiles(transcriptPath)

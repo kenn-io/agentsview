@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +27,8 @@ func indexedArchive(t *testing.T) (string, string) {
 	for _, rel := range []string{
 		".claude/projects/p/s.jsonl",
 		".claude/projects/p/notes.md",
+		".claude/projects/p/empty.jsonl",
+		".codex/sessions/2026/10/05/bad.jsonl",
 		".claude/projects/p/s/subagents/agent-1.jsonl",
 		".claude/projects/a#b/c.jsonl",
 		".claude/projects/p/x#y.jsonl",
@@ -97,6 +101,14 @@ func indexedArchive(t *testing.T) (string, string) {
 	result, err := database.WriteSessionBatchContext(t.Context(), writes)
 	require.NoError(t, err)
 	require.Equal(t, len(sessions), result.WrittenSessions)
+	// Sync persists the transcripts it found but skipped or failed to parse.
+	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{
+		*at(".claude/projects/p/empty.jsonl") + db.ProviderAgentSkipMarker + "claude": 1,
+		*at(".claude/projects/p/gone.jsonl") + db.ProviderAgentSkipMarker + "claude":  1,
+	}))
+	require.NoError(t, database.ReplaceSourceFailures(t.Context(), map[string]db.SourceFailure{
+		*at(".codex/sessions/2026/10/05/bad.jsonl") + db.ProviderAgentSkipMarker + "codex?v=1": {MTimeNS: 1},
+	}))
 	require.NoError(t, database.Close())
 	return realHome, dbPath
 }
@@ -114,9 +126,11 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		".claude/projects/p/s.jsonl",
 		".claude/projects/p/s/subagents/agent-1.jsonl",
+		".claude/projects/p/empty.jsonl",
 		".claude/projects/a#b/c.jsonl",
 		".claude/projects/p/x#y.jsonl",
 		".codex/sessions/2026/10/05/r.jsonl",
+		".codex/sessions/2026/10/05/bad.jsonl",
 		".local/share/goose/sessions/sessions.db",
 		".local/share/goose/sessions/sessions.db-wal",
 		".hermes/profiles/profile#one/state.db",
@@ -132,6 +146,17 @@ func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	}, rels)
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
+}
+
+func TestProtectedPathsRejectNewerDatabase(t *testing.T) {
+	_, dbPath := indexedArchive(t)
+	conn, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = conn.Exec(fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()+1))
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	_, err = protectedPaths(t.Context(), dbPath)
+	require.ErrorContains(t, err, "newer than this checkout")
 }
 
 func TestProtectedPathsRejectEmptyIndex(t *testing.T) {
@@ -257,12 +282,19 @@ func TestDirectRead(t *testing.T) {
 			`1949600<agentsview> read(7<DATA/sessions.db>, ""..., 4096) = 4096`,
 			`1949601<head> read(0<pipe:[1766979940]>, ""..., 4096) = 4096`,
 		}, false},
-		{"node ring setup beside ordinary reads", []string{
-			`3238913<node-MainThread> clone3({flags=CLONE_VM|CLONE_THREAD|CLONE_SETTLS, exit_signal=0} => {parent_tid=[3239041<node>]}, 88) = 3239041<node>`,
-			`3239041<DelayedTaskSche> io_uring_enter(11<anon_inode:[io_uring]>, 2, 2, IORING_ENTER_GETEVENTS, NULL, 0) = 2`,
+		{"node ring setup refused", []string{
+			`3238913<node-MainThread> io_uring_setup(256, {flags=0, sq_thread_cpu=0, sq_thread_idle=0}) = -1 ENOSYS (Function not implemented) (INJECTED)`,
 			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
-			`1949503<python3> read(3<HOME/.claude/projects/p/s.jsonl>, ""..., 9) = 8`,
+		}, false},
+		{"cat of a transcript the build skipped", []string{
+			`1949485<cat> splice(3<HOME/.claude/projects/p/empty.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 1`,
 		}, true},
+		{"cat of a transcript that failed to parse", []string{
+			`1949485<cat> splice(3<HOME/.codex/sessions/2026/10/05/bad.jsonl>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 1`,
+		}, true},
+		{"cat of an unrelated archive file", []string{
+			`1949485<cat> splice(3<HOME/.claude/projects/p/notes.md>, NULL, 5<pipe:[1767055575]>, NULL, 1048576, 0) = 1`,
+		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -281,9 +313,9 @@ func TestDirectReadReportsUnobservedRuns(t *testing.T) {
 		name  string
 		lines []string
 	}{
-		{"io_uring submission with no later file read", []string{
-			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
+		{"io_uring submission followed by an ordinary read", []string{
 			`3238913<node-MainThread> io_uring_enter(11<anon_inode:[io_uring]>, 2, 2, IORING_ENTER_GETEVENTS, NULL, 0) = 2`,
+			`3238913<node-MainThread> read(20</opt/codex/bin/codex.js>, ""..., 9290) = 9290`,
 		}},
 		{"unparsable line for a protected path", []string{
 			`1949503<python3> read(3</archive/.claude/projects/p/s.jsonl>, ""..., 9) = ? <unavailable>`,

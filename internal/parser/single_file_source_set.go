@@ -58,6 +58,8 @@ type singleFileConfig struct {
 	// clean no-session. The full ParseRequest is passed so the closure can apply
 	// its own fingerprint stamping and project-hint fallback.
 	parseFile func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
+	// companions lists the files beside a source that parseFile also reads.
+	companions func(sourcePath string) []string
 	// alwaysComplete reports the result set as complete even when parseFile
 	// yields nothing, instead of emitting SkipNoSession. Providers whose parse
 	// drives session removal through exclusions (cowork) set this.
@@ -122,6 +124,12 @@ func WithFileStoredSourceHintScope(
 	fn func(root, path string) (StoredSourceHintScope, bool),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.storedSourceHintScope = fn }
+}
+
+// WithFileCompanions registers the files beside a source that the parser
+// also reads as part of its transcript.
+func WithFileCompanions(fn func(sourcePath string) []string) SingleFileOption {
+	return func(c *singleFileConfig) { c.companions = fn }
 }
 
 // WithAlwaysCompleteResultSet reports the result set as complete even when a

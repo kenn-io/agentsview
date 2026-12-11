@@ -36,6 +36,16 @@ func TestSourceCompanionPaths(t *testing.T) {
 		path:  wire,
 		want:  kimiTitleCompanionFiles(wire),
 	}, {
+		name:  "grok summary",
+		agent: AgentGrok,
+		path:  filepath.Join(root, "grok", "cwd", "s1", "summary.json"),
+		want: []string{
+			filepath.Join(root, "grok", "cwd", "s1", "chat_history.jsonl"),
+			filepath.Join(root, "grok", "cwd", "s1", "prompt_context.json"),
+			filepath.Join(root, "grok", "cwd", "s1", "signals.json"),
+			filepath.Join(root, "grok", "cwd", "s1", "updates.jsonl"),
+		},
+	}, {
 		name:  "no companions",
 		agent: AgentCodex,
 		path:  filepath.Join(root, "r.jsonl"),

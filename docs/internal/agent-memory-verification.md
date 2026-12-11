@@ -90,21 +90,22 @@ harness traces each agent's process tree with `strace`, so `compare` needs
 Linux, `strace` on `PATH`, and a `kernel.yama.ptrace_scope` that lets you trace
 your own children; macOS and Windows users need a Linux host. It checks this
 before any model runs. A read mapping counts as a read, so the count can run
-high. A run whose reads the trace can't show is unobserved and counts as failed,
-never as read-free: a missing or empty log, a line for a protected file that
-doesn't parse, or a process that submits io_uring entries and then reads no file
-with ordinary read calls. A crashed, timed-out, answerless, or unobserved run is
-listed after the table.
+high. The trace refuses io_uring setup, so clients read files with calls strace
+shows. A run whose reads the trace can't show is unobserved and counts as
+failed, never as read-free: a missing or empty log, a line for a protected file
+that doesn't parse, or any io_uring submission. A crashed, timed-out,
+answerless, or unobserved run is listed after the table.
 
 `--archive` takes a home-shaped copy whose transcripts sit in each agent's
 default location, such as `.claude/projects`, `.codex/sessions`,
 `.hermes/profiles`, and `.t3/userdata/providers/antigravity`. A read counts only
-when it takes bytes from a file or database the build indexed from it, or from a
-transcript file its provider reads beside one, such as Roo Code's
-`ui_messages.json`, Antigravity's trajectory and brain files, or a Claude
-subagent file. A read of any other file in the archive does not count, and
-neither does a source file the indexer found but skipped as empty or
-unparseable. You make the copy and decide what it holds; the only check is that
+when it takes bytes from a file or database the build indexed from it or found
+but skipped as empty or unparseable, or from a transcript file its provider
+reads beside one, such as Roo Code's `ui_messages.json`, Grok's
+`chat_history.jsonl`, Antigravity's trajectory and brain files, or a Claude
+subagent file. A read of any other file in the archive does not count. `compare`
+refuses a build whose database is newer than the checkout running it, since
+its source paths may decode differently. You make the copy and decide what it holds; the only check is that
 it doesn't contain your own Claude Code or Codex config directory. `--questions`
 takes a file shaped like the checked-in one. Artifacts, including
 `compare-result.json`, go to a new `memory-e2e-*` temp directory, or to
