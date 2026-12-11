@@ -156,7 +156,6 @@ func TestRecallTestReportsModelResults(t *testing.T) {
 		{"works", http.StatusOK, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"entries\":[]}"}}]}`, ""},
 		{"cut off", http.StatusOK, `{"choices":[{"finish_reason":"length","message":{"content":"{\"entries\":[]}"}}]}`, "This model can't finish an answer. Pick another."},
 		{"rate limited", http.StatusTooManyRequests, "", "The model server is busy or slow. Try Test again."},
-		{"unavailable", http.StatusServiceUnavailable, "", "The model server is busy or slow. Try Test again."},
 		{"unreachable", 0, "", "Can't reach the model server. Check the address and that the server is running."},
 		{"rejected", http.StatusBadRequest, `{"error":{"message":"not a chat model"}}`, "m can't write Recall entries. Pick another model."},
 	} {

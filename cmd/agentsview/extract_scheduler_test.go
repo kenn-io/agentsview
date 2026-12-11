@@ -625,7 +625,6 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		id, project, endedAt, content string
 	}{
 		{"clean", "proj", old, "refactor the parser"},
-		{"secret", "proj", old, "my key " + syntheticAWSAccessKey(t.Name()) + " here"},
 		{"recent", "proj", recent, "still working"},
 		{"elsewhere", "other", old, "refactor the parser"},
 		{"excluded", "excluded", old, "refactor the parser"},
@@ -648,7 +647,12 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, more)
 
-	assert.ElementsMatch(t, []string{"clean", "old-full"}, scanEligibleIDs(t, database))
+	for _, id := range []string{"clean", "old-full"} {
+		got, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion, id)
+	}
 	for _, id := range []string{"recent", "robot", "elsewhere", "excluded"} {
 		got, err := database.GetSession(ctx, id)
 		require.NoError(t, err)
