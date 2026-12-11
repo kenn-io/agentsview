@@ -158,17 +158,23 @@ describe("OutcomeTotals", () => {
     expect(metric(target, "Commits")).toBe("");
   });
 
-  it("explains unsupported filters without showing totals or offering a lookup", async () => {
-    const target = await render({
-      unavailable: true,
-      stats: { repos_active: 1, commits: 7, loc_added: 0, loc_removed: 0, files_changed: 1 },
-    });
-    expect(target.textContent).toContain(
-      "Clear machine, model, termination, minimum-message, recent-activity, and time-of-day filters",
-    );
-    expect(metric(target, "Commits")).toBe("");
-    expect(target.querySelector(".outcome-load-prs")).toBeNull();
-  });
+  it.each([true, false])(
+    "explains unsupported filters without totals, a lookup, or a token form (githubConfigured: %s)",
+    async (githubConfigured) => {
+      const target = await render({
+        githubConfigured,
+        unavailable: true,
+        stats: { repos_active: 1, commits: 7, loc_added: 0, loc_removed: 0, files_changed: 1 },
+      });
+      expect(target.textContent).toContain(
+        "Clear machine, model, termination, minimum-message, recent-activity, and time-of-day filters",
+      );
+      expect(target.textContent).not.toContain("Add a GitHub token to load pull-request totals.");
+      expect(metric(target, "Commits")).toBe("");
+      expect(target.querySelector(".outcome-load-prs")).toBeNull();
+      expect(target.querySelector(".outcome-add-token")).toBeNull();
+    },
+  );
 
   it("explains how to enable PR totals while keeping Git totals visible", async () => {
     const target = await render({
@@ -178,12 +184,6 @@ describe("OutcomeTotals", () => {
     expect(target.textContent).toContain("Add a GitHub token to load pull-request totals.");
     expect(target.querySelector(".outcome-load-prs")).toBeNull();
     expect(metric(target, "Commits")).toBe("7");
-  });
-
-  it("offers no token form while filters block totals", async () => {
-    const target = await render({ githubConfigured: false, unavailable: true, stats: null });
-    expect(target.textContent).not.toContain("Add a GitHub token to load pull-request totals.");
-    expect(target.querySelector(".outcome-add-token")).toBeNull();
   });
 
   it("keeps a rejected token and its error across a filter change", async () => {

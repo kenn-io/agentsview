@@ -16,7 +16,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
-import { ConfigService, MetadataService } from "../../api/generated/index.js";
+import { MetadataService } from "../../api/generated/index.js";
 
 async function flushEffects() {
   await tick();
@@ -222,24 +222,11 @@ describe("AnalyticsPage outcome window", () => {
     expect(document.querySelector(".outcome-load-prs")).not.toBeNull();
   });
 
-  async function saveTokenFromPanel() {
-    document.querySelector<HTMLButtonElement>(".outcome-add-token")!.click();
-    await flushEffects();
-    const input = document.querySelector<HTMLInputElement>(
-      '.outcome-container input[type="password"]',
-    )!;
-    input.value = "ghp_example";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await flushEffects();
-    document.querySelector<HTMLButtonElement>(".outcome-token-form button")!.click();
-  }
-
-  it("adds a GitHub token in place and loads pull-request totals", async () => {
+  it("sends one pull-request request when the token arrives and totals load", async () => {
     const load = await start();
     load.mockRestore();
     settings.githubConfigured = false;
     await flushEffects();
-    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
       Response.json({
         outcome_stats: {
@@ -255,7 +242,9 @@ describe("AnalyticsPage outcome window", () => {
       }),
     );
 
-    await saveTokenFromPanel();
+    settings.githubConfigured = true;
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>(".outcome-load-prs")!.click();
 
     await vi.waitFor(() =>
       expect(document.querySelector(".outcome-container")?.textContent).toContain(
