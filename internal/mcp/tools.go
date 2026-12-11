@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -1163,7 +1164,8 @@ func checkQueryAlias(req *mcp.CallToolRequest) error {
 		Pattern *string `json:"pattern"`
 		Query   *string `json:"query"`
 	}
-	if err := json.Unmarshal(req.Params.Arguments, &sent); err != nil {
+	if err := json.Unmarshal(req.Params.Arguments, &sent,
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
 		return fmt.Errorf("decoding arguments: %w", err)
 	}
 	if sent.Pattern != nil && sent.Query != nil && *sent.Pattern != *sent.Query {

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -856,6 +857,17 @@ func TestSearchContent_QueryAliasesPattern(t *testing.T) {
 	require.Len(t, want, 1)
 	assert.Equal(t, want, search(map[string]any{"query": "login timeout"}))
 	assert.Equal(t, want, search(map[string]any{"pattern": "login timeout", "query": "login timeout"}))
+
+	// Arguments the SDK accepts must not fail the alias check.
+	for _, args := range []string{
+		`{"pattern":"login timeout|\ud800","mode":"regex"}`,
+		`{"pattern":"first","pattern":"login timeout"}`,
+	} {
+		res, err := ct.CallTool(t.Context(), &mcp.CallToolParams{Name: ToolSearchContent, Arguments: jsontext.Value(args)})
+		require.NoError(t, err)
+		require.False(t, res.IsError, args)
+		assert.Len(t, decodeStructured[searchContentOut](t, res).Matches, 1, args)
+	}
 
 	for _, tc := range []struct{ pattern, query string }{
 		{"login", "timeout"},
