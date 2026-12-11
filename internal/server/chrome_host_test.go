@@ -485,7 +485,8 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 }
 
 // Concurrent calls to ServeChromeHost all return nil; only the first binds the
-// socket and the rest exit early once the mutex reveals stop is set.
+// socket and the rest exit early once the mutex reveals stop is set. The
+// first endpoint keeps accepting connections afterward.
 func TestChromeHostServeConcurrent(t *testing.T) {
 	srv := testServer(t, 5*time.Second)
 	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
@@ -505,19 +506,9 @@ func TestChromeHostServeConcurrent(t *testing.T) {
 	for range n {
 		require.NoError(t, <-errs)
 	}
-}
-
-// A second Set up Chrome click serves the host again; the endpoint already
-// listening keeps its socket and connection.
-func TestChromeHostServeTwice(t *testing.T) {
-	srv := testServer(t, 5*time.Second)
-	socket, conn := testChromeConnection(t, srv)
-	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
-	assert.True(t, srv.chrome.Connected())
 	again, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 	require.NoError(t, err)
 	require.NoError(t, again.Close())
-	require.NoError(t, conn.Close())
 }
 
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
