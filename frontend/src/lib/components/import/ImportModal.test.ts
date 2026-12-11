@@ -101,8 +101,19 @@ it("disables Sync while checking, then shows the live connection", async () => {
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
-it("sets up Chrome from the card when disconnected", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
+it.each([
+  {
+    state: "disconnected",
+    chip: "Not connected",
+    steps:
+      "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
+  },
+  {
+    state: "extension-update",
+    chip: "Update needed",
+    steps: "Open chrome://extensions and click Reload on the AgentsView extension.",
+  },
+])("sets up Chrome from the card when $state", async ({ state, chip, steps }) => {
   let resolve!: (out: { folder: string }) => void;
   chromeSetup.mockReturnValue(
     new Promise((r) => {
@@ -113,32 +124,35 @@ it("sets up Chrome from the card when disconnected", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
-    render(ImportModal, props());
-    await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-    expect(syncButton().disabled).toBe(true);
+    if (state === "disconnected") {
+      chromeStatus.mockResolvedValue({ connected: false });
+      render(ImportModal, props());
+    } else {
+      syncBrowser.mockRejectedValueOnce(
+        new ApiError(0, "Server error text", "chrome_host_update_required"),
+      );
+      render(ImportModal, props());
+      await clickSync();
+    }
+    await waitFor(() => expect(screen.getByText(chip)).toBeTruthy());
+    expect(syncButton().disabled).toBe(state === "disconnected");
     expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
     await fireEvent.click(setupButton());
     expect(setupButton().disabled).toBe(true);
     resolve({ folder });
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
     expect(setupButton().disabled).toBe(false);
-    expect(
-      screen.getByText(
-        "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
-      ),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(steps)).toBeTruthy();
+    if (state === "extension-update") expect(screen.queryByText(/Load unpacked/)).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
     expect(writeText).toHaveBeenCalledWith(folder);
-    chromeStatus.mockResolvedValue(ready);
-    await fireEvent.focus(window);
-    await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
-    expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
-    expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
+    if (state === "disconnected") {
+      chromeStatus.mockResolvedValue(ready);
+      await fireEvent.focus(window);
+      await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
+      expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull();
+      expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
+    }
   } finally {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
@@ -439,22 +453,10 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
       await fireEvent.focus(window);
       await waitFor(() => expect(syncButton().disabled).toBe(true));
       expect(screen.getByText("Update needed")).toBeTruthy();
-      chromeSetup.mockResolvedValue({ folder });
-      await fireEvent.click(setupButton());
-      // The extension is already loaded, so setup asks for a reload.
-      await waitFor(() =>
-        expect(
-          screen.getByText("Open chrome://extensions and click Reload on the AgentsView extension."),
-        ).toBeTruthy(),
-      );
-      expect(screen.queryByText(/Load unpacked/)).toBeNull();
-      expect(screen.queryByText(/Restart AgentsView/)).toBeNull();
-      expect(screen.getByRole("button", { name: m.import_sync_copy_folder() })).toBeTruthy();
       chromeStatus.mockResolvedValue(ready);
       await fireEvent.focus(window);
-      await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
+      await waitFor(() => expect(syncButton().disabled).toBe(false));
     }
-    expect(syncButton().disabled).toBe(false);
     await clickSync();
     await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
     expect(screen.queryByText("Signed out")).toBeNull();

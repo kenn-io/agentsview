@@ -2686,7 +2686,7 @@
   "import_sync_copy_folder": "复制扩展程序文件夹",
   "import_sync_setup_load": "打开 {url}，开启开发者模式，选择加载已解压的扩展程序，再选择此文件夹。",
   "import_sync_setup_reload": "打开 {url}，在 AgentsView 扩展程序上点击“重新加载”。",
-  "import_sync_open_chrome": "打开 Chrome 并启用 AgentsView 扩展程序。如果你在启动 AgentsView 之后运行了设置，请重启 AgentsView。",
+  "import_sync_open_chrome": "打开 Chrome 并启用 AgentsView 扩展程序。",
   "import_sync_tab_note": "如果没有打开 {site} 标签页，同步会在后台打开一个。同步后，该标签页会保持打开。",
   "import_sync_signed_out": "请在安装了 AgentsView 扩展程序的 Chrome 个人资料中登录 {site}。请仅在一个 Chrome 个人资料中启用扩展程序。同步会使用最先连接的个人资料。",
   "import_sync_update_app": "Chrome 中的 AgentsView 扩展程序与此版本不匹配。请设置 Chrome 以更新它。",

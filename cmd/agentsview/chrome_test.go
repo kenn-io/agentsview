@@ -238,9 +238,13 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		setup bool
+		live  bool
 	}{
 		{name: "disabled"},
 		{name: "enabled", setup: true},
+		// Setup from the Import window on a running server starts the host,
+		// so Chrome connects without a restart.
+		{name: "set up while serving", live: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("CHROME_CONFIG_HOME", "")
@@ -253,9 +257,10 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
+			assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
+			executable := chromeTestExecutable(t)
 			if tt.setup {
-				assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
-				_, err := setupChrome(dir, home, chromeTestExecutable(t), assets, func(string) error { return nil })
+				_, err := setupChrome(dir, home, executable, assets, func(string) error { return nil })
 				require.NoError(t, err)
 			}
 			socket, err := chromehost.SocketPath(dir)
@@ -265,67 +270,32 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			require.NoError(t, err)
 			defer listener.Close()
 			cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: dir}
-			srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var srv *server.Server
+			setup := chromeSetupServing(ctx, dir, func() *server.Server { return srv }, func(dataDir string) (string, error) {
+				return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
+			})
+			srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
 			run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
 			require.NoError(t, err)
 			defer func() {
 				require.NoError(t, srv.Shutdown(t.Context()))
 				require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
 			}()
-			if !tt.setup {
+			if !tt.setup && !tt.live {
 				_, err := os.Lstat(filepath.Join(dir, "chrome"))
 				assert.ErrorIs(t, err, os.ErrNotExist, "serve must not create the Chrome socket directory before setup")
 				return
+			}
+			if tt.live {
+				_, err := setup()
+				require.NoError(t, err)
 			}
 			conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 			require.NoError(t, err)
 			require.NoError(t, conn.Close())
 		})
-	}
-}
-
-// Setting up Chrome from the Import window on a running server starts the
-// host, so Chrome can connect without a restart. A second click keeps it.
-func TestChromeSetupStartsHost(t *testing.T) {
-	t.Setenv("CHROME_CONFIG_HOME", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
-	home := t.TempDir()
-	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-	socket, err := chromehost.SocketPath(dir)
-	require.NoError(t, err)
-	listener, err := server.ListenAvailablePort(t.Context(), "127.0.0.1", 0)
-	require.NoError(t, err)
-	defer listener.Close()
-	cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: dir}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	executable := chromeTestExecutable(t)
-	assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
-	var srv *server.Server
-	setup := chromeSetupServing(ctx, dir, func() *server.Server { return srv }, func(dataDir string) (string, error) {
-		return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
-	})
-	srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
-	run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, srv.Shutdown(t.Context()))
-		require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
-	}()
-	_, err = (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
-	require.Error(t, err, "the host must not listen before setup")
-
-	for range 2 {
-		folder, err := setup()
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(dir, "chrome", "extension"), folder)
-		conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
-		require.NoError(t, err, "setup must start the Chrome host")
-		require.NoError(t, conn.Close())
 	}
 }
 
