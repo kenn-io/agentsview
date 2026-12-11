@@ -693,9 +693,9 @@ func loadRawParitySnapshot(ctx context.Context, tx *sql.Tx, id string) (rawParit
 	snap.Session = sess
 	snap.RawPRLinks = rawPRLinks
 
-	// 2. Messages: reuse pgMessageCols plus persisted usage counters, keeping raw token_usage verbatim.
+	// 2. Messages: compare persisted counters and raw token_usage, not derived dialogue.
 	if err := queryParityRows(ctx, tx,
-		`SELECT `+pgMessageCols+`, usage_output_tokens, usage_web_search_requests FROM messages WHERE session_id = $1 ORDER BY ordinal`,
+		`SELECT `+pgMessageBaseCols+`, usage_output_tokens, usage_web_search_requests FROM messages WHERE session_id = $1 ORDER BY ordinal`,
 		id,
 		func(rows *sql.Rows) error {
 			var m db.Message

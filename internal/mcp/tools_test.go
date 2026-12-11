@@ -583,6 +583,58 @@ func TestGetMessages_RoleFilterAndTruncation(t *testing.T) {
 	assert.Len(t, first.Content, 10)
 }
 
+func TestGetMessages_TextMode(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "text-modes"
+	const rendered = "[Thinking] plan\n[Bash] echo hi\nHello"
+	const toolOnly = "[Bash] echo hi"
+	const legacy = "[Thinking] old plan\nLegacy answer"
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", []db.Message{
+		{SessionID: sessionID, Ordinal: 0, Role: "assistant", Content: rendered, ThinkingText: "plan", DialogueText: new("Hello"), HasThinking: true, HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: toolOnly, DialogueText: new(""), HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 2, Role: "assistant", Content: legacy, ThinkingText: "old plan", HasThinking: true},
+	}, dbtest.WithMessageCounts(3, 0))
+
+	_, visible, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, visible.Messages, 2)
+	assert.Equal(t, 1, visible.Filtered)
+	assert.Equal(t, "Hello", visible.Messages[0].Content)
+	assert.True(t, visible.Messages[0].HasToolUse)
+	assert.Empty(t, visible.Messages[0].Gap)
+	assert.Equal(t, 2, visible.Messages[1].Ordinal)
+	assert.Equal(t, legacy, visible.Messages[1].Content)
+	assert.Equal(t, "visible_text_unavailable", visible.Messages[1].Gap)
+
+	// A trailing tool-only turn was scanned and counted in the window;
+	// continuing from next_from must not count it a second time.
+	_, around, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: sessionID, TextMode: "visible", Around: new(0), Before: new(0), After: new(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, visible.Messages[:1], around.Messages)
+	assert.Equal(t, 1, around.Filtered)
+	assert.Equal(t, new(2), around.NextFrom)
+
+	_, implicit, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID})
+	require.NoError(t, err)
+	_, stored, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "stored"})
+	require.NoError(t, err)
+	assert.Equal(t, implicit, stored)
+	require.Len(t, stored.Messages, 3)
+	assert.Zero(t, stored.Filtered)
+	for i, want := range []string{rendered, toolOnly, legacy} {
+		assert.Equal(t, want, stored.Messages[i].Content)
+		assert.Empty(t, stored.Messages[i].Gap)
+	}
+	body, err := json.Marshal(stored)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), `"gap"`)
+
+	_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "unknown"})
+	require.ErrorContains(t, err, "text_mode must be stored or visible")
+}
+
 func TestGetMessages_BodyCursorContinuesUnicodeMessage(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "body", "proj", func(s *db.Session) {
@@ -2535,6 +2587,52 @@ func TestGetMessages_BudgetPages(t *testing.T) {
 				assert.Equal(t, want, ordinal)
 			}
 			assert.Equal(t, 101, len(ordinals)+filtered)
+		})
+	}
+}
+
+func TestGetMessages_VisibleBudgetCountsFilteredOnce(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "visible-budget"
+	messages := make([]db.Message, 9)
+	for i := range messages {
+		projection := ""
+		if i%2 != 0 {
+			projection = strings.Repeat("界", 1700)
+		}
+		messages[i] = db.Message{SessionID: sessionID, Ordinal: i, Role: "assistant", Content: "[Bash] tool output\n" + projection, DialogueText: &projection}
+	}
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", messages, dbtest.WithMessageCounts(len(messages), 0))
+	for _, direction := range []string{"asc", "desc"} {
+		t.Run(direction, func(t *testing.T) {
+			in := getMessagesIn{SessionID: sessionID, Direction: direction, TextMode: "visible"}
+			var ordinals []int
+			filtered := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages), "message pagination did not end")
+				_, page, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), page))
+				if i == 0 {
+					assert.Positive(t, page.Omitted)
+					assert.Equal(t, len(messages), page.MessageCount)
+				}
+				filtered += page.Filtered
+				for _, m := range page.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+					assert.Empty(t, m.BodyCursor)
+				}
+				in.From = page.NextFrom
+				if in.From == nil {
+					break
+				}
+			}
+			want := []int{1, 3, 5, 7}
+			if direction == "desc" {
+				want = []int{7, 5, 3, 1}
+			}
+			assert.Equal(t, want, ordinals)
+			assert.Equal(t, len(messages), len(ordinals)+filtered)
 		})
 	}
 }

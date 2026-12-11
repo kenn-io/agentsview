@@ -246,14 +246,9 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: ToolGetMessages,
-		Description: "Read a slice of one session's transcript. Choose linear pagination (from/direction/" +
-			"limit) or a symmetric window centered on an ordinal (around, with before/after sizing each " +
-			"side, default 5; mutually exclusive with from/direction). Defaults return only user and " +
-			"assistant messages, each truncated to 2000 characters; truncated messages are flagged so you " +
-			"can re-fetch with a higher max_chars_per_message. Each page reports how many scanned messages " +
-			"the role/system filter dropped as filtered, so across a full pagination sweep, returned plus " +
-			"filtered messages add up to the session's message_count (which counts all stored messages, " +
-			"system included).",
+		Description: "Read one session's transcript by page or around an ordinal. " +
+			"Use visible text mode to omit inline thinking and tool renderings where available. " +
+			"Follow body_cursor before advancing with next_from.",
 		Annotations: readOnly,
 	}, t.getMessages)
 

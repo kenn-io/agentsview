@@ -528,6 +528,7 @@ type getMessagesIn struct {
 	Before             *int     `json:"before,omitempty" jsonschema:"Messages of context before the around anchor, default 5. Requires around; replaces limit on that path."`
 	After              *int     `json:"after,omitempty" jsonschema:"Messages of context after the around anchor, default 5. Requires around; replaces limit on that path."`
 	Roles              []string `json:"roles,omitempty" jsonschema:"Roles to include, e.g. tool. Default: user and assistant only. System messages are always excluded."`
+	TextMode           string   `json:"text_mode,omitempty" jsonschema:"stored (default) returns archived text; visible returns conversation text without inline thinking or tool renderings where available."`
 	MaxCharsPerMessage int      `json:"max_chars_per_message,omitempty" jsonschema:"Truncate each message to this many characters, default 2000, max 20000."`
 	ExpectedRevision   string   `json:"expected_revision,omitempty" jsonschema:"Revision from search, file references, or an earlier read. Search and file references require the full session ID. Returns source_changed on mismatch."`
 	BodyCursor         string   `json:"body_cursor,omitempty" jsonschema:"Opaque continuation for the remainder of one oversized message. Use before advancing next_from."`
@@ -540,6 +541,7 @@ type messageOut struct {
 	Timestamp  string `json:"timestamp,omitempty"`
 	Model      string `json:"model,omitempty"`
 	HasToolUse bool   `json:"has_tool_use,omitempty"`
+	Gap        string `json:"gap,omitempty" jsonschema:"visible_text_unavailable when visible mode falls back to stored text."`
 	FullLength int    `json:"full_length,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	BodyCursor string `json:"body_cursor,omitempty"`
@@ -549,7 +551,7 @@ type getMessagesOut struct {
 	Messages     []messageOut `json:"messages"`
 	Omitted      int          `json:"omitted,omitempty"`
 	MessageCount int          `json:"message_count,omitempty" jsonschema:"Session message count when cut."`
-	Filtered     int          `json:"filtered,omitempty" jsonschema:"Scanned messages excluded by role/system filter. Across all pages, filtered plus returned messages equals message_count."`
+	Filtered     int          `json:"filtered,omitempty" jsonschema:"Scanned messages excluded by role/system filters or because visible text is empty. Across linear pages, filtered plus returned messages equals message_count."`
 	// NextFrom is set off the last scanned ordinal (not the last visible
 	// one), so paging stays reliable even though filtering can make a page
 	// return fewer than the limit.
@@ -566,6 +568,7 @@ type messageBodyCursor struct {
 	Offset         int      `json:"p"`
 	NextFrom       *int     `json:"n,omitempty"`
 	Roles          []string `json:"l,omitempty"`
+	TextMode       string   `json:"m,omitempty"` // Absent in stored-mode and legacy v2 cursors.
 }
 
 func encodeMessageBodyCursor(cursor messageBodyCursor) string {
@@ -581,7 +584,7 @@ func decodeMessageBodyCursor(raw string) (messageBodyCursor, error) {
 	var cursor messageBodyCursor
 	if err := json.Unmarshal(payload, &cursor); err != nil || cursor.Version != 2 ||
 		cursor.EvidenceSource == "" || cursor.SessionID == "" || cursor.Revision == "" ||
-		cursor.Ordinal < 0 || cursor.Offset <= 0 {
+		cursor.Ordinal < 0 || cursor.Offset <= 0 || !validMessageTextMode(cursor.TextMode) {
 		return messageBodyCursor{}, errors.New("invalid body_cursor")
 	}
 	return cursor, nil
@@ -605,17 +608,31 @@ func unbindMessageRevision(sessionID, revision string) (string, error) {
 	return value, nil
 }
 
-// filterAndMapMessage applies the get_messages role/system contract to one
-// message -- always drop system content (IsSystem or a legacy system
-// content prefix), then require its role to be in roles (nil/empty roles
-// falls back to user+assistant via roleAllowed) -- and shapes the survivor
-// into a messageOut truncated to maxChars. ok is false when the message was
-// filtered, so the caller can count it.
-func filterAndMapMessage(m db.Message, roles []string, maxChars int) (messageOut, bool) {
+func validMessageTextMode(mode string) bool {
+	return mode == "" || mode == "stored" || mode == "visible"
+}
+
+// messageText applies the same filters and chooses the same body for an
+// initial page, its byte-budget accounting, and a body continuation.
+func messageText(m db.Message, roles []string, mode string) (text, gap string, ok bool) {
 	if isSystemMessage(m) || !roleAllowed(m.Role, roles) {
+		return "", "", false
+	}
+	if mode != "visible" {
+		return m.Content, "", true
+	}
+	if m.DialogueText == nil {
+		return m.Content, "visible_text_unavailable", true
+	}
+	return *m.DialogueText, "", *m.DialogueText != ""
+}
+
+func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int) (messageOut, bool) {
+	text, gap, ok := messageText(m, roles, mode)
+	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(m.Content, maxChars)
+	content, cut := truncate(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,
@@ -623,10 +640,11 @@ func filterAndMapMessage(m db.Message, roles []string, maxChars int) (messageOut
 		Timestamp:  m.Timestamp,
 		Model:      m.Model,
 		HasToolUse: m.HasToolUse,
+		Gap:        gap,
 		Truncated:  cut,
 	}
 	if cut {
-		mo.FullLength = utf8.RuneCountInString(m.Content)
+		mo.FullLength = utf8.RuneCountInString(text)
 	}
 	return mo, true
 }
@@ -656,6 +674,12 @@ func (t *toolset) resolveMessageRead(ctx context.Context, in *getMessagesIn) err
 func (t *toolset) getMessages(
 	ctx context.Context, _ *mcp.CallToolRequest, in getMessagesIn,
 ) (*mcp.CallToolResult, getMessagesOut, error) {
+	if !validMessageTextMode(in.TextMode) {
+		return nil, getMessagesOut{}, errors.New("text_mode must be stored or visible")
+	}
+	if in.TextMode == "stored" {
+		in.TextMode = "" // Keep stored cursor encoding unchanged.
+	}
 	if in.BodyCursor != "" {
 		return t.getMessageBodyContinuation(ctx, in)
 	}
@@ -690,7 +714,7 @@ func (t *toolset) getMessages(
 		TranscriptRevision: res.TranscriptRevision,
 	}
 	for _, m := range res.Messages {
-		mo, ok := filterAndMapMessage(m, in.Roles, maxChars)
+		mo, ok := filterAndMapMessage(m, in.Roles, in.TextMode, maxChars)
 		if !ok {
 			out.Filtered++
 			continue
@@ -727,9 +751,8 @@ func (t *toolset) getMessages(
 // anchor row regardless of role, so it is subject to the same
 // filterAndMapMessage post-filter as every other message; a suppressed
 // anchor is counted in Filtered like any other dropped message. next_from
-// is anchored on the last returned ordinal (there is no scan direction in a
-// symmetric window), and Limit/Before/After select the window, not the
-// linear path's Limit.
+// is anchored on the last returned ordinal in stored mode. In visible mode
+// it skips past all scanned rows, including trailing empty projections.
 func (t *toolset) getMessagesAround(
 	ctx context.Context, in getMessagesIn,
 ) (*mcp.CallToolResult, getMessagesOut, error) {
@@ -756,14 +779,17 @@ func (t *toolset) getMessagesAround(
 		TranscriptRevision: res.TranscriptRevision,
 	}
 	for _, m := range res.Messages {
-		mo, ok := filterAndMapMessage(m, roles, maxChars)
+		mo, ok := filterAndMapMessage(m, roles, in.TextMode, maxChars)
 		if !ok {
 			out.Filtered++
 			continue
 		}
 		out.Messages = append(out.Messages, mo)
 	}
-	if len(out.Messages) > 0 {
+	if in.TextMode == "visible" && len(res.Messages) > 0 {
+		next := res.Messages[len(res.Messages)-1].Ordinal + 1
+		out.NextFrom = &next
+	} else if len(out.Messages) > 0 {
 		next := out.Messages[len(out.Messages)-1].Ordinal + 1
 		out.NextFrom = &next
 	}
@@ -778,7 +804,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	revision := out.TranscriptRevision
 	out.TranscriptRevision = bindMessageRevision(in.SessionID, revision)
 	items, baseNext, filtered := out.Messages, out.NextFrom, out.Filtered
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -804,7 +830,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 				if m.Ordinal == last {
 					break
 				}
-				if isSystemMessage(m) || !roleAllowed(m.Role, in.Roles) {
+				if _, _, ok := messageText(m, in.Roles, in.TextMode); !ok {
 					out.Filtered++
 				}
 			}
@@ -812,7 +838,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	}
 	n := fitPrefix(len(items), func(k int) bool {
 		cut(k)
-		attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+		attachBodyCursors(out, source, revision, in)
 		return fitsResponse(ctx, out)
 	})
 	if i := anchorBeyond(items, in.Around, n); i >= 0 {
@@ -844,7 +870,7 @@ func anchorBeyond(items []messageOut, around *int, n int) int {
 // continues from next.
 func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
 	out.Messages, out.NextFrom = msgs, next
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -853,9 +879,12 @@ func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next
 		roles = []string{msgs[0].Role}
 	}
 	out.Messages, out.NextFrom = msgs[:0], next
-	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{EvidenceSource: source, SessionID: in.SessionID, Revision: revision, Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles})
+	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
+		EvidenceSource: source, SessionID: in.SessionID, Revision: revision,
+		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode,
+	})
 	out.Messages = msgs
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if !progress || !fitsResponse(ctx, out) {
 		return errors.New("message metadata exceeds response budget")
 	}
@@ -881,7 +910,7 @@ func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, c
 }
 
 func attachBodyCursors(
-	out *getMessagesOut, evidenceSource, sessionID, revision string, roles []string,
+	out *getMessagesOut, evidenceSource, revision string, in getMessagesIn,
 ) {
 	nextFrom := out.NextFrom
 	hasBodyCursor := false
@@ -899,15 +928,15 @@ func attachBodyCursors(
 			continue
 		}
 		hasBodyCursor = true
-		cursorRoles := roles
-		if len(roles) > 0 {
+		cursorRoles := in.Roles
+		if len(in.Roles) > 0 {
 			cursorRoles = []string{out.Messages[i].Role}
 		}
 		out.Messages[i].BodyCursor = encodeMessageBodyCursor(messageBodyCursor{
-			Version: 2, EvidenceSource: evidenceSource, SessionID: sessionID,
+			Version: 2, EvidenceSource: evidenceSource, SessionID: in.SessionID,
 			Revision: revision, Ordinal: out.Messages[i].Ordinal,
 			Offset: utf8.RuneCountInString(out.Messages[i].Content), NextFrom: nextFrom,
-			Roles: cursorRoles,
+			Roles: cursorRoles, TextMode: in.TextMode,
 		})
 	}
 	if hasBodyCursor {
@@ -944,17 +973,13 @@ func (t *toolset) getMessageBodyContinuation(
 	}
 	message := res.Messages[0]
 	maxChars := clampLimit(in.MaxCharsPerMessage, defaultMaxCharsPerMessage, maxMaxCharsPerMessage)
-	// A body continuation must honor the same role/system visibility
-	// contract as the listing path: never surface content that
-	// filterAndMapMessage would have filtered, whatever the cursor
-	// claims. The issuing roles ride inside the cursor, so an
-	// explicit-role listing continues under exactly the roles that made
-	// the message visible. The message is still sliced from the raw
-	// content below, so the mapped output is intentionally discarded.
-	if _, ok := filterAndMapMessage(message, cursor.Roles, maxChars); !ok {
+	// The issuing roles and text mode keep the cursor's offset in the
+	// same projection as the initial read, even if the request omits them.
+	text, gap, ok := messageText(message, cursor.Roles, cursor.TextMode)
+	if !ok {
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited message is not available", service.ErrSourceChanged)
 	}
-	runes := []rune(message.Content)
+	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
@@ -962,7 +987,7 @@ func (t *toolset) getMessageBodyContinuation(
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,
-		FullLength: len(runes), Truncated: end < len(runes),
+		Gap: gap, FullLength: len(runes), Truncated: end < len(runes),
 	}
 	out := getMessagesOut{Messages: []messageOut{mo}, TranscriptRevision: bindMessageRevision(in.SessionID, res.TranscriptRevision)}
 	if end < len(runes) {
