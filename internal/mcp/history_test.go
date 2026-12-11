@@ -3,10 +3,13 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,13 +118,13 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 		toolCallMsg("s1", 2, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "docs/c.md"}),
 	)
 
-	_, out, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "INTERNAL/", Limit: 1})
+	_, out, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "INTERNAL/", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, out.Files, 1)
 	require.NotNil(t, out.NextCursor)
 	assert.Equal(t, 1, *out.NextCursor)
 
-	_, next, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "internal/", Limit: 1, Cursor: 1})
+	_, next, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "internal/", Limit: 1, Cursor: 1})
 	require.NoError(t, err)
 	require.Len(t, next.Files, 1)
 	assert.Nil(t, next.NextCursor)
@@ -130,10 +133,145 @@ func TestGetRecentEdits_PagesByFile(t *testing.T) {
 	require.Len(t, next.Files[0].Edits, 1)
 	assert.Equal(t, "s1", next.Files[0].Edits[0].SessionID)
 
-	_, none, err := ts.recentEdits(t.Context(), nil, recentEditsIn{Path: "nothing-matches"})
+	_, none, err := ts.recentEdits(t.Context(), nil, recentFilesIn{Path: "nothing-matches"})
 	require.NoError(t, err)
 	assert.NotNil(t, none.Files)
 	assert.Empty(t, none.Files)
+}
+
+func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
+	// The inline cap can hide other sessions.
+	cappedSessions := slices.Repeat([]string{"s1"}, 20)
+	for _, tc := range []struct {
+		name        string
+		apiVersion  int
+		editCount   int
+		sessionIDs  []string
+		truncated   bool
+		serverCount int
+		wantCount   int
+	}{
+		{name: "legacy complete", apiVersion: 76, editCount: 3, sessionIDs: []string{"s1", "s1", "s2"}, wantCount: 2},
+		{name: "legacy truncated", apiVersion: 76, editCount: 21, sessionIDs: cappedSessions, truncated: true},
+		{name: "legacy short list", apiVersion: 76, editCount: 2, sessionIDs: []string{"s1"}},
+		{name: "legacy missing session ID", apiVersion: 76, editCount: 2, sessionIDs: []string{"s1", ""}},
+		{name: "modern truncated", apiVersion: 77, editCount: 21, sessionIDs: cappedSessions, truncated: true, serverCount: 2, wantCount: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edits := make([]db.RecentEdit, len(tc.sessionIDs))
+			for i, id := range tc.sessionIDs {
+				edits[i] = db.RecentEdit{SessionID: id, Ordinal: len(edits) - i, ToolName: "Edit", Category: "Edit"}
+			}
+			file := map[string]any{
+				"project": "proj", "file_path": "a.go", "last_session_id": "s1",
+				"edit_count": tc.editCount, "edits": edits, "edits_truncated": tc.truncated,
+			}
+			if tc.serverCount != 0 {
+				file["session_count"] = tc.serverCount
+			}
+			body, err := json.Marshal(map[string]any{"files": []any{file}, "has_more": false})
+			require.NoError(t, err)
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/api/v1/recent-edits", r.URL.Path)
+				assert.False(t, r.URL.Query().Has("category"))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			t.Cleanup(h.Close)
+
+			backend := servicehttp.NewHTTPBackendForServer(h.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: tc.apiVersion})
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: backend}))
+			t.Cleanup(func() {
+				assert.NoError(t, ct.Close())
+				assert.NoError(t, st.Wait())
+			})
+			res, err := ct.CallTool(t.Context(), callParams(ToolGetRecentEdits, map[string]any{}))
+			require.NoError(t, err)
+			out := decodeStructured[struct {
+				Files []struct {
+					FilePath       string          `json:"file_path"`
+					EditCount      int             `json:"edit_count"`
+					Edits          []db.RecentEdit `json:"edits"`
+					EditsTruncated bool            `json:"edits_truncated"`
+					SessionCount   jsontext.Value  `json:"session_count"`
+				} `json:"files"`
+			}](t, res)
+			require.Len(t, out.Files, 1)
+			got := out.Files[0]
+			assert.Equal(t, "a.go", got.FilePath)
+			assert.Equal(t, tc.editCount, got.EditCount)
+			assert.Equal(t, edits, got.Edits)
+			assert.Equal(t, tc.truncated, got.EditsTruncated)
+			if tc.wantCount == 0 {
+				assert.Nil(t, got.SessionCount, "unknown counts must be absent")
+			} else {
+				assert.Equal(t, strconv.Itoa(tc.wantCount), string(got.SessionCount))
+			}
+		})
+	}
+}
+
+func TestGetRecentReads_PagesByFile(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "old", "proj")
+	dbtest.SeedSession(t, d, "recent", "proj")
+	dbtest.SeedMessages(t, d,
+		toolCallMsg("old", 0, db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/a.go"}),
+		toolCallMsg("old", 1, db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/b.go"}),
+		toolCallMsg("recent", 0, db.ToolCall{ToolName: "Edit", Category: "Edit", FilePath: "internal/a.go"}),
+		toolCallMsg("recent", 1, db.ToolCall{ToolName: "Write", Category: "Write", FilePath: "internal/write-only.go"}),
+	)
+	for i := range 21 {
+		dbtest.SeedMessages(t, d, toolCallMsg("recent", i+2,
+			db.ToolCall{ToolName: "Read", Category: "Read", FilePath: "internal/a.go"}))
+	}
+	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)})
+	st, ct := newInMemoryPair(t, srv)
+	defer func() {
+		require.NoError(t, ct.Close())
+		require.NoError(t, st.Wait())
+	}()
+
+	res, err := ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{
+		"path": "INTERNAL/", "project": "proj", "limit": 1,
+	}))
+	require.NoError(t, err)
+	first := decodeStructured[recentReadsOut](t, res)
+	require.Len(t, first.Files, 1)
+	require.NotNil(t, first.NextCursor)
+	assert.Equal(t, 1, *first.NextCursor)
+	f := first.Files[0]
+	assert.Equal(t, "proj", f.Project)
+	assert.Equal(t, "internal/a.go", f.FilePath)
+	assert.Equal(t, 22, f.ReadCount)
+	assert.Equal(t, 2, f.SessionCount, "includes the session outside the inline cap")
+	assert.Equal(t, "recent", f.LastSessionID)
+	assert.Equal(t, "2024-06-01T10:00:00Z", f.LastReadAt)
+	assert.True(t, f.ReadsTruncated)
+	require.Len(t, f.Reads, 20)
+	for _, read := range f.Reads {
+		assert.Equal(t, "Read", read.Category)
+		assert.Equal(t, "recent", read.SessionID)
+	}
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{
+		"path": "internal/", "project": "proj", "limit": 1, "cursor": *first.NextCursor,
+	}))
+	require.NoError(t, err)
+	next := decodeStructured[recentReadsOut](t, res)
+	require.Len(t, next.Files, 1)
+	assert.Equal(t, "internal/b.go", next.Files[0].FilePath)
+	assert.Equal(t, 1, next.Files[0].ReadCount)
+	assert.Equal(t, 1, next.Files[0].SessionCount)
+	assert.False(t, next.Files[0].ReadsTruncated)
+	assert.Nil(t, next.NextCursor, "write-only paths do not create further pages")
+
+	res, err = ct.CallTool(t.Context(), callParams(ToolGetRecentReads, map[string]any{"path": "write-only"}))
+	require.NoError(t, err)
+	empty := decodeStructured[recentReadsOut](t, res)
+	assert.Equal(t, []recentReadFile{}, empty.Files)
+	assert.Nil(t, empty.NextCursor)
 }
 
 func TestGetChildSessions_ListsChildrenWithRelationship(t *testing.T) {

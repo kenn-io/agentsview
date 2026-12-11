@@ -26792,6 +26792,9 @@ type GetAPIV1RecentEditsQuery struct {
 
 	// Search Filter by file path substring (case-insensitive)
 	Search *string `json:"search,omitempty"`
+
+	// Category Exact tool call category (e.g. Read); omit to include Edit and Write
+	Category *string `json:"category,omitempty"`
 }
 
 func (g GetAPIV1RecentEditsQuery) Validate() error {
@@ -32795,6 +32798,7 @@ type DBRecentEditFile struct {
 	LastEditedAt   *string        `json:"last_edited_at,omitempty"`
 	LastSessionID  string         `json:"last_session_id" validate:"required"`
 	Project        string         `json:"project" validate:"required"`
+	SessionCount   *int64         `json:"session_count,omitempty"`
 }
 
 func (d DBRecentEditFile) Validate() error {

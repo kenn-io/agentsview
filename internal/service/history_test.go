@@ -34,6 +34,11 @@ func seedEditHistory(t *testing.T, d *db.DB) {
 		edit("parent", 1, "internal/app/util.go", "2024-06-01T10:01:00Z"),
 	)
 	dbtest.SeedMessages(t, d, edit("other", 0, "internal/app/main.go", "2024-06-01T11:00:00Z"))
+	read := dbtest.AsstMsg("parent", 2, "[Read: internal/app/main.go]")
+	read.Timestamp = "2024-06-01T12:00:00Z"
+	read.HasToolUse = true
+	read.ToolCalls = []db.ToolCall{{SessionID: "parent", ToolName: "Read", Category: "Read", FilePath: "internal/app/main.go"}}
+	dbtest.SeedMessages(t, d, read)
 	for _, child := range []struct{ id, relationship, started string }{
 		{"child-sub", "subagent", "2024-06-01T10:05:00Z"},
 		{"child-fork", "fork", "2024-06-01T10:06:00Z"},
@@ -108,6 +113,14 @@ func TestRecentEditsBothBackends(t *testing.T) {
 			require.Len(t, page.Files, 1)
 			assert.Equal(t, "internal/app/main.go", page.Files[0].FilePath)
 			assert.False(t, page.HasMore)
+
+			reads, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Search: "MAIN.go", Category: "Read"})
+			require.NoError(t, err)
+			require.Len(t, reads.Files, 1)
+			assert.Equal(t, "proj", reads.Files[0].Project)
+			assert.Equal(t, 1, reads.Files[0].SessionCount)
+			require.Len(t, reads.Files[0].Edits, 1)
+			assert.Equal(t, "Read", reads.Files[0].Edits[0].Category)
 		})
 	}
 }

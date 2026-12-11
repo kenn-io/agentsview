@@ -107,6 +107,7 @@ client sees these tools:
 | `get_session_file_references` | Find retained image bytes in Docbank, including prior versions and trash                                  |
 | `get_tool_calls`              | List tool calls, inputs, result sizes, and optional result text                                           |
 | `get_recent_edits`            | Find which sessions edited a file, newest edit first                                                      |
+| `get_recent_reads`            | Find which sessions read a path, newest read first                                                        |
 | `get_child_sessions`          | List the sub-agent and fork sessions started from one session                                             |
 | `compare_usage`               | Compare token usage and cost between two models or two projects                                           |
 | `get_activity_report`         | Report agent time, sessions, and cost for a day, week, month, or range                                    |
@@ -185,8 +186,8 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 104 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 104 KB.
+With Docbank and all optional tools, the full tool list is about 106 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 106 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -540,6 +541,16 @@ from `get_tool_calls` with `include_results`.
 paths, or lists every recently edited file if you omit `path`. Files come back
 newest edit first at 10 per page (maximum 50), and each file includes up to 20
 of its newest Edit and Write calls along with the session that made each one.
+
+`get_recent_reads` uses the same path, project, and pagination options for
+Read calls. Supply `path` to narrow the results; Read calls are common and
+include directory listings. Each path includes `read_count`, up to 20 recent
+`reads`, and `reads_truncated` if more calls matched. With daemon API version
+77 or later, both tools report `session_count`: the number of distinct sessions
+across all matching calls for that project and path, even when the list of
+calls is truncated. On older daemons, `get_recent_edits` counts sessions from
+complete inline edit lists and omits `session_count` for incomplete lists.
+`get_recent_reads` requires daemon API version 77 or later.
 
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.

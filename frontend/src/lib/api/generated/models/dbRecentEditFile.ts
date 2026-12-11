@@ -11,4 +11,5 @@ export interface DbRecentEditFile {
   last_edited_at?: string;
   last_session_id: string;
   project: string;
+  session_count?: number;
 }

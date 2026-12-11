@@ -30,6 +30,18 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
 }
 
+func TestClickHouseRecentEditsCategoryAndSessionCounts(t *testing.T) {
+	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
+	query := BuildRecentEditsQuery(NormalizeRecentEditsParams(RecentEditsParams{
+		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
+	}), b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal")
+
+	assert.Contains(t, query, "tc.category = ?")
+	assert.NotContains(t, query, "tc.category IN")
+	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, file_path")
+	assert.Equal(t, []any{"Read", "proj", "%src/%", 2, 2, 20}, b.Args())
+}
+
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 	got, _ := BuildSessionFilterSQL(SessionFilter{
 		DateFrom: "2026-06-01", Timezone: "UTC",

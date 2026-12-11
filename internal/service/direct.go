@@ -651,6 +651,7 @@ func (b *directBackend) RecentEdits(
 	res, err := b.db.RecentEdits(ctx, db.RecentEditsParams{
 		Project:         f.Project,
 		Search:          f.Search,
+		Category:        f.Category,
 		Limit:           f.Limit,
 		Offset:          f.Offset,
 		MaxEditsPerFile: recentEditsPerFile,

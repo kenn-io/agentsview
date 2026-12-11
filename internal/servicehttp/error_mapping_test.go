@@ -384,6 +384,29 @@ func TestFindSessionIDsByRawSuffixVersionGate(t *testing.T) {
 	}
 }
 
+func TestRecentEditsCategoryVersionGate(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		assert.Equal(t, "/api/v1/recent-edits", r.URL.Path)
+		assert.False(t, r.URL.Query().Has("category"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"files":[{"file_path":"edited.go","edit_count":1,"edits":[]}],"has_more":false}`))
+	}))
+	t.Cleanup(srv.Close)
+	svc := NewHTTPBackendForServer(srv.URL, "", HTTPServerCapabilities{APIVersion: 76})
+
+	reads, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{Category: "Read"})
+	require.ErrorContains(t, err, "server API version 76 does not support recent file activity category filtering")
+	assert.Nil(t, reads)
+	assert.Zero(t, requests.Load())
+
+	edits, err := svc.RecentEdits(t.Context(), service.RecentEditsFilter{})
+	require.NoError(t, err)
+	require.Len(t, edits.Files, 1)
+	assert.Equal(t, "edited.go", edits.Files[0].FilePath)
+}
+
 func TestSessionUsageVersionGateAndMissingSession(t *testing.T) {
 	t.Run("old server cannot combine subagent usage", func(t *testing.T) {
 		srv, requests := fixedServer(t, http.StatusOK, `{}`)

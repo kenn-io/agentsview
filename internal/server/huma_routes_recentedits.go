@@ -9,10 +9,11 @@ import (
 )
 
 type recentEditsInput struct {
-	Limit   int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"Max files per page"`
-	Offset  int    `query:"offset" minimum:"0" default:"0" doc:"Files to skip"`
-	Project string `query:"project" doc:"Filter by project"`
-	Search  string `query:"search" doc:"Filter by file path substring (case-insensitive)"`
+	Limit    int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"Max files per page"`
+	Offset   int    `query:"offset" minimum:"0" default:"0" doc:"Files to skip"`
+	Project  string `query:"project" doc:"Filter by project"`
+	Search   string `query:"search" doc:"Filter by file path substring (case-insensitive)"`
+	Category string `query:"category" doc:"Exact tool call category (e.g. Read); omit to include Edit and Write"`
 }
 
 func (s *Server) registerRecentEditsRoutes() {
@@ -27,6 +28,7 @@ func (s *Server) humaRecentEdits(
 	res, err := s.db.RecentEdits(ctx, db.RecentEditsParams{
 		Project:         in.Project,
 		Search:          in.Search,
+		Category:        in.Category,
 		Limit:           in.Limit,
 		Offset:          in.Offset,
 		MaxEditsPerFile: 20,

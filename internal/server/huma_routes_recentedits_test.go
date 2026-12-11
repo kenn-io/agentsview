@@ -67,7 +67,64 @@ func TestRecentEditsReturnsFiles(t *testing.T) {
 	assert.Equal(t, "proj", result.Files[0].Project)
 	assert.Equal(t, "main.go", result.Files[0].FilePath)
 	assert.Equal(t, 1, result.Files[0].EditCount)
+	assert.Equal(t, 1, result.Files[0].SessionCount)
 	assert.False(t, result.HasMore)
+}
+
+func TestRecentEditsCategory(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"first", "second"} {
+		dbtest.SeedSession(t, d, id, "proj")
+	}
+	for _, row := range []struct {
+		id       string
+		ordinal  int
+		category string
+	}{
+		{"first", 0, "Read"},
+		{"first", 1, "Read"},
+		{"second", 0, "Read"},
+		{"first", 2, "Edit"},
+		{"first", 3, "Write"},
+	} {
+		msg := dbtest.AsstMsg(row.id, row.ordinal, "tool call")
+		msg.HasToolUse = true
+		msg.ToolCalls = []db.ToolCall{{SessionID: row.id, ToolName: row.category, Category: row.category, FilePath: "main.go"}}
+		dbtest.SeedMessages(t, d, msg)
+	}
+	s := newRoutedTestServerWithStore(t, d)
+	for _, tc := range []struct {
+		name       string
+		query      string
+		categories []string
+		sessions   int
+	}{
+		{"default includes edits and writes", "", []string{"Edit", "Write"}, 1},
+		{"reads only", "?category=Read", []string{"Read", "Read", "Read"}, 2},
+		{"exact match", "?category=read", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serveGet(t, s, "/api/v1/recent-edits"+tc.query)
+			assertRecorderStatus(t, w, http.StatusOK)
+
+			var res db.RecentEditsResult
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+			if len(tc.categories) == 0 {
+				assert.Equal(t, []db.RecentEditFile{}, res.Files)
+				return
+			}
+			require.Len(t, res.Files, 1)
+			f := res.Files[0]
+			assert.Equal(t, "main.go", f.FilePath)
+			assert.Equal(t, len(tc.categories), f.EditCount)
+			assert.Equal(t, tc.sessions, f.SessionCount)
+			got := make([]string, 0, len(f.Edits))
+			for _, call := range f.Edits {
+				got = append(got, call.Category)
+			}
+			assert.ElementsMatch(t, tc.categories, got)
+		})
+	}
 }
 
 // TestRecentEditsHasMoreTrue confirms has_more is true when the number of

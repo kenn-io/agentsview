@@ -440,10 +440,10 @@ func redactToolInput(raw string, maxChars int) (string, bool) {
 	return out.String(), true
 }
 
-// --- get_recent_edits ---
+// --- get_recent_edits and get_recent_reads ---
 
-type recentEditsIn struct {
-	Path    string `json:"path,omitempty" jsonschema:"Case-insensitive file path substring, e.g. internal/mcp/server.go. Omit to list every recently edited file."`
+type recentFilesIn struct {
+	Path    string `json:"path,omitempty" jsonschema:"Case-insensitive file path substring, e.g. internal/mcp/server.go. Omit to match all paths."`
 	Project string `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Max files, default 10, max 50."`
 	Cursor  int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
@@ -455,32 +455,78 @@ type recentEditsOut struct {
 }
 
 func (t *toolset) recentEdits(
-	ctx context.Context, _ *mcp.CallToolRequest, in recentEditsIn,
+	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
 ) (*mcp.CallToolResult, recentEditsOut, error) {
-	if in.Cursor < 0 {
-		return nil, recentEditsOut{}, errors.New("cursor must not be negative")
-	}
-	if utf8.RuneCountInString(in.Path) > maxRecentEditsPathLength {
-		return nil, recentEditsOut{}, fmt.Errorf("path must be at most %d characters", maxRecentEditsPathLength)
-	}
-	res, err := t.svc.RecentEdits(ctx, service.RecentEditsFilter{
-		Project: in.Project,
-		Search:  in.Path,
-		Limit:   clampLimit(in.Limit, defaultRecentEditsLimit, maxRecentEditsLimit),
-		Offset:  in.Cursor,
-	})
+	files, next, err := t.recentFilePage(ctx, in, "")
 	if err != nil {
 		return nil, recentEditsOut{}, err
 	}
-	out := recentEditsOut{Files: res.Files}
-	if out.Files == nil {
-		out.Files = []db.RecentEditFile{}
+	return nil, recentEditsOut{Files: files, NextCursor: next}, nil
+}
+
+type recentReadFile struct {
+	Project        string          `json:"project"`
+	FilePath       string          `json:"file_path"`
+	ReadCount      int             `json:"read_count"`
+	SessionCount   int             `json:"session_count"`
+	LastReadAt     string          `json:"last_read_at,omitempty"`
+	LastSessionID  string          `json:"last_session_id"`
+	Reads          []db.RecentEdit `json:"reads"`
+	ReadsTruncated bool            `json:"reads_truncated"`
+}
+
+type recentReadsOut struct {
+	Files      []recentReadFile `json:"files" jsonschema:"Paths read, most recent read first. Each lists up to 20 of its newest reads with the session that made them."`
+	NextCursor *int             `json:"next_cursor,omitempty"`
+}
+
+func (t *toolset) recentReads(
+	ctx context.Context, _ *mcp.CallToolRequest, in recentFilesIn,
+) (*mcp.CallToolResult, recentReadsOut, error) {
+	files, next, err := t.recentFilePage(ctx, in, "Read")
+	if err != nil {
+		return nil, recentReadsOut{}, err
 	}
-	if res.HasMore {
-		next := in.Cursor + len(res.Files)
-		out.NextCursor = &next
+	out := recentReadsOut{Files: make([]recentReadFile, 0, len(files)), NextCursor: next}
+	for _, f := range files {
+		out.Files = append(out.Files, recentReadFile{
+			Project: f.Project, FilePath: f.FilePath,
+			ReadCount: f.EditCount, SessionCount: f.SessionCount,
+			LastReadAt: f.LastEditedAt, LastSessionID: f.LastSessionID,
+			Reads: f.Edits, ReadsTruncated: f.EditsTruncated,
+		})
 	}
 	return nil, out, nil
+}
+
+func (t *toolset) recentFilePage(
+	ctx context.Context, in recentFilesIn, category string,
+) ([]db.RecentEditFile, *int, error) {
+	if in.Cursor < 0 {
+		return nil, nil, errors.New("cursor must not be negative")
+	}
+	if utf8.RuneCountInString(in.Path) > maxRecentEditsPathLength {
+		return nil, nil, fmt.Errorf("path must be at most %d characters", maxRecentEditsPathLength)
+	}
+	res, err := t.svc.RecentEdits(ctx, service.RecentEditsFilter{
+		Project:  in.Project,
+		Search:   in.Path,
+		Category: category,
+		Limit:    clampLimit(in.Limit, defaultRecentEditsLimit, maxRecentEditsLimit),
+		Offset:   in.Cursor,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	files := res.Files
+	if files == nil {
+		files = []db.RecentEditFile{}
+	}
+	var next *int
+	if res.HasMore {
+		next = new(in.Cursor + len(files))
+	}
+	return files, next, nil
 }
 
 // --- get_child_sessions ---

@@ -11,12 +11,13 @@ import (
 type RecentEditsParams struct {
 	Project         string // optional project filter ("" = all)
 	Search          string // optional case-insensitive file_path substring ("" = all)
+	Category        string // exact tool category ("" = Edit and Write)
 	Limit           int    // max file groups per page
 	Offset          int    // file groups to skip
 	MaxEditsPerFile int    // K: inline cap of recent edits per file
 }
 
-// RecentEdit is one Edit/Write tool call inlined under its file.
+// RecentEdit is one matching tool call inlined under its file.
 type RecentEdit struct {
 	SessionID string `json:"session_id"`
 	Ordinal   int    `json:"ordinal"`
@@ -32,6 +33,7 @@ type RecentEditFile struct {
 	Project        string       `json:"project"`
 	FilePath       string       `json:"file_path"`
 	EditCount      int          `json:"edit_count"`
+	SessionCount   int          `json:"session_count,omitzero"` // Zero means the count is unavailable.
 	LastEditedAt   string       `json:"last_edited_at,omitempty"`
 	LastSessionID  string       `json:"last_session_id"`
 	Edits          []RecentEdit `json:"edits"`
@@ -85,7 +87,7 @@ func (db *DB) RecentEdits(
 // ScanRecentEdits groups the flat (file × edit) result rows into files,
 // preserving row order, and applies has_more and per-file truncation. Shared
 // by all three backends. Rows must be selected in this exact order: project,
-// file_path, edit_count, last_edited_at, last_session_id, session_id, ordinal,
+// file_path, edit_count, session_count, last_edited_at, last_session_id, session_id, ordinal,
 // tool_use_id, call_index, tool_name, category, timestamp.
 func ScanRecentEdits(
 	rows *sql.Rows, p RecentEditsParams,
@@ -99,12 +101,13 @@ func ScanRecentEdits(
 	for rows.Next() {
 		var (
 			project, filePath, lastSessionID string
-			editCount, ordinal, callIndex    int
+			editCount, sessionCount          int
+			ordinal, callIndex               int
 			sessionID, toolName, cat         string
 			toolUseID                        sql.NullString
 			lastEditedAt, timestamp          sql.NullString
 		)
-		if err := rows.Scan(&project, &filePath, &editCount, &lastEditedAt,
+		if err := rows.Scan(&project, &filePath, &editCount, &sessionCount, &lastEditedAt,
 			&lastSessionID, &sessionID, &ordinal, &toolUseID, &callIndex,
 			&toolName, &cat, &timestamp); err != nil {
 			return RecentEditsResult{}, fmt.Errorf("scanning recent edit: %w", err)
@@ -116,6 +119,7 @@ func ScanRecentEdits(
 				Project:        project,
 				FilePath:       filePath,
 				EditCount:      editCount,
+				SessionCount:   sessionCount,
 				LastEditedAt:   lastEditedAt.String,
 				LastSessionID:  lastSessionID,
 				Edits:          []RecentEdit{},
@@ -148,6 +152,10 @@ func ScanRecentEdits(
 
 // BuildRecentEditsQuery renders normalized parameters with the backend-owned message join.
 func BuildRecentEditsQuery(p RecentEditsParams, b *QueryBuilder, messageJoin string) string {
+	categoryClause := "tc.category IN ('Edit','Write')"
+	if p.Category != "" {
+		categoryClause = "tc.category = " + b.Add(p.Category)
+	}
 	projectClause, searchClause := "", ""
 	if p.Project != "" {
 		projectClause = "AND s.project = " + b.Add(p.Project)
@@ -158,10 +166,12 @@ func BuildRecentEditsQuery(p RecentEditsParams, b *QueryBuilder, messageJoin str
 	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxEditsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
 	countExpr := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"
+	sessionCountExpr := "COUNT(DISTINCT session_id)"
 	lastEdited, timestamp := "fp.last_edited_at", "r.timestamp"
 	if b.dialect.signedWindowCounts {
 		rowNumber, rowSuffix = "toInt64(row_number()", ")"
 		countExpr = "toInt64(count() OVER (PARTITION BY s.project, tc.file_path))"
+		sessionCountExpr = "toInt64(uniqExact(session_id))"
 	}
 	if b.dialect.recentEditTimestamp != nil {
 		lastEdited, timestamp = b.dialect.recentEditTimestamp(lastEdited), b.dialect.recentEditTimestamp(timestamp)
@@ -181,23 +191,31 @@ WITH ranked AS (
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
-  WHERE tc.category IN ('Edit','Write')
+  WHERE ` + categoryClause + `
     AND tc.file_path IS NOT NULL AND tc.file_path <> ''
     AND s.deleted_at IS NULL
     ` + projectClause + `
     ` + searchClause + `
 ),
-file_page AS (
-  SELECT project, file_path, edit_count,
-         timestamp AS last_edited_at, session_id AS last_session_id,
-         ordinal AS last_ordinal, call_index AS last_call_index
+session_counts AS (
+  SELECT project, file_path, ` + sessionCountExpr + ` AS session_count
   FROM ranked
-  WHERE rn = 1
+  GROUP BY project, file_path
+),
+file_page AS (
+  SELECT latest.project AS project, latest.file_path AS file_path,
+         latest.edit_count AS edit_count, sc.session_count AS session_count,
+         latest.timestamp AS last_edited_at,
+         latest.session_id AS last_session_id, latest.ordinal AS last_ordinal,
+         latest.call_index AS last_call_index
+  FROM ranked latest
+  JOIN session_counts sc ON sc.project = latest.project AND sc.file_path = latest.file_path
+  WHERE latest.rn = 1
   ORDER BY last_edited_at DESC NULLS LAST, last_session_id DESC,
            last_ordinal DESC, last_call_index DESC, file_path DESC
   LIMIT ` + limitPH + ` OFFSET ` + offsetPH + `
 )
-SELECT fp.project, fp.file_path, fp.edit_count, ` + lastEdited + `,
+SELECT fp.project, fp.file_path, fp.edit_count, fp.session_count, ` + lastEdited + `,
        fp.last_session_id, r.session_id, r.ordinal, r.tool_use_id,
        r.call_index, r.tool_name, r.category, ` + timestamp + `
 FROM file_page fp

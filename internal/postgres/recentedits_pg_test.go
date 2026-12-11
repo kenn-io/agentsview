@@ -69,11 +69,11 @@ func reInsertMessage(
 	require.NoError(t, err, "insert message %s/%d", sessionID, ordinal)
 }
 
-// reInsertToolCall inserts one Edit tool_call row.
+// reInsertToolCall inserts one tool_call row.
 func reInsertToolCall(
 	t *testing.T, pg *sql.DB,
 	sessionID string, msgOrdinal, callIndex int,
-	filePath, ts string,
+	filePath, category string,
 ) {
 	t.Helper()
 	var fp any
@@ -84,8 +84,8 @@ func reInsertToolCall(
 		INSERT INTO tool_calls
 			(session_id, tool_name, category, call_index,
 			 message_ordinal, file_path)
-		VALUES ($1, 'Edit', 'Edit', $2, $3, $4)
-	`, sessionID, callIndex, msgOrdinal, fp)
+		VALUES ($1, $5, $5, $2, $3, $4)
+	`, sessionID, callIndex, msgOrdinal, fp, category)
 	require.NoError(t, err,
 		"insert tool_call %s/%d ci=%d fp=%s", sessionID, msgOrdinal, callIndex, filePath)
 }
@@ -100,7 +100,7 @@ func reSeedEdit(
 	t.Helper()
 	reInsertSession(t, pg, sessionID, project, "")
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
 // reSeedEditTrashed seeds a trashed session.
@@ -114,7 +114,7 @@ func reSeedEditTrashed(
 	deletedAt := time.Now().UTC().Format(time.RFC3339)
 	reInsertSession(t, pg, sessionID, project, deletedAt)
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
 }
 
 func reNewStore(t *testing.T, pgURL string) *Store {
@@ -147,7 +147,43 @@ func reAddEdit(
 ) {
 	t.Helper()
 	reInsertMessage(t, pg, sessionID, ordinal, ts)
-	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, ts)
+	reInsertToolCall(t, pg, sessionID, ordinal, callIndex, filePath, "Edit")
+}
+
+func TestPGRecentEditsCategoryAndSessionCount(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+
+	const path = "config.go"
+	reSeedEdit(t, pg, "proj", "first", 1, 0, path, "2026-06-24T10:00:00Z")
+	reInsertToolCall(t, pg, "first", 1, 1, path, "Read")
+	reInsertToolCall(t, pg, "first", 1, 2, path, "Read")
+	reInsertSession(t, pg, "second", "proj", "")
+	reInsertMessage(t, pg, "second", 1, "2026-06-24T09:00:00Z")
+	reInsertToolCall(t, pg, "second", 1, 0, path, "Read")
+
+	store := reNewStore(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	reads, err := store.RecentEdits(t.Context(), db.RecentEditsParams{Category: "Read", MaxEditsPerFile: 1})
+	require.NoError(t, err)
+	require.Len(t, reads.Files, 1)
+	f := reads.Files[0]
+	assert.Equal(t, 3, f.EditCount)
+	assert.Equal(t, 2, f.SessionCount)
+	assert.True(t, f.EditsTruncated)
+	require.Len(t, f.Edits, 1)
+	assert.Equal(t, "Read", f.Edits[0].Category)
+	assert.Equal(t, "first", f.Edits[0].SessionID)
+	assert.Equal(t, 2, f.Edits[0].CallIndex)
+
+	edits, err := store.RecentEdits(t.Context(), db.RecentEditsParams{})
+	require.NoError(t, err)
+	require.Len(t, edits.Files, 1)
+	assert.Equal(t, 1, edits.Files[0].EditCount)
+	assert.Equal(t, 1, edits.Files[0].SessionCount)
 }
 
 // TestPGRecentEditsGroupingAndOrdering mirrors TestRecentEditsGroupingAndOrdering.
@@ -369,8 +405,8 @@ func TestPGRecentEditsTieByCallIndex(t *testing.T) {
 	ts := "2026-06-24T10:00:00Z"
 	reInsertMessage(t, pg, "sTie", 1, ts)
 	// Two tool_calls at same ordinal with different call_index.
-	reInsertToolCall(t, pg, "sTie", 1, 0, "tie.go", ts)
-	reInsertToolCall(t, pg, "sTie", 1, 1, "tie.go", ts)
+	reInsertToolCall(t, pg, "sTie", 1, 0, "tie.go", "Edit")
+	reInsertToolCall(t, pg, "sTie", 1, 1, "tie.go", "Edit")
 
 	store := reNewStore(t, pgURL)
 	defer store.Close()

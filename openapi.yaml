@@ -2907,6 +2907,9 @@ components:
           type: string
         project:
           type: string
+        session_count:
+          format: int64
+          type: integer
       required:
         - project
         - file_path
@@ -21146,6 +21149,13 @@ paths:
           name: search
           schema:
             description: Filter by file path substring (case-insensitive)
+            type: string
+        - description: Exact tool call category (e.g. Read); omit to include Edit and Write
+          explode: false
+          in: query
+          name: category
+          schema:
+            description: Exact tool call category (e.g. Read); omit to include Edit and Write
             type: string
       responses:
         "200":
