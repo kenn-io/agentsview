@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // extractModelStub answers every /chat/completions call with one fact entry.
@@ -482,7 +483,8 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 
 	cfg.Enabled = false
 	_, err = resolveExtractDistillation(cfg)
-	require.Error(t, err, "disabled extraction cannot resolve")
+	require.EqualError(t, err, "recall extraction is off; turn it on in AgentsView Settings > Recall, "+
+		"or set enabled = true under [recall.extract]")
 
 	cfg.Enabled = true
 	cfg.BackstopInterval = "off"
@@ -608,4 +610,25 @@ func TestRecallExtractDoctorRedactsEndpointCredentials(t *testing.T) {
 		"a Basic-auth password must never reach the terminal")
 	assert.NotContains(t, out, "tester:",
 		"URL userinfo must be dropped, not just the password")
+}
+
+// A Settings save is all a fresh install needs: the config the restarted
+// daemon loads extracts an ended session.
+func TestRecallExtractRunsAfterSettingsSave(t *testing.T) {
+	dataDir := testutil.PrivateTempDir(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+	server := extractModelStub(t)
+	seedExtractCLISession(t, dataDir)
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveRecallExtract(config.RecallExtractSetup{
+		Enabled: true, Endpoint: server.URL, Model: "test-model", APIKey: new("sekret"),
+	}))
+	// The seeded session ended an hour ago, past the default quiet period.
+
+	_, err = executeCommand(newRootCommand(), "recall", "extract", "run")
+	require.NoError(t, err)
+	out, err := executeCommand(newRootCommand(), "recall", "extract", "status", "--json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"done":1`)
 }

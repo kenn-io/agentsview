@@ -153,6 +153,7 @@ func (s *Server) humaGetSettings(
 		ResultContentBlockedCategories: append([]string{}, s.cfg.ResultContentBlockedCategories...),
 		ToolResultImages:               toolResultImagesValue(s.cfg.ToolResultImages),
 		InsightDefaultAgent:            resolvedInsightDefaultAgent(s.cfg),
+		RecallExtract:                  s.recallExtractSettings(),
 		RequireAuth:                    s.cfg.RequireAuth,
 		ReadOnly:                       s.db.ReadOnly(),
 		RestartSupported:               s.restartSupported(),
@@ -165,6 +166,7 @@ func (s *Server) humaGetSettings(
 	resp.RestartRequired = resp.RestartRequired || archiveContentValue(s.cfg.ArchiveContent) != archiveContentValue(s.activeArchiveContent) ||
 		!slices.Equal(slices.Compact(slices.Sorted(slices.Values(s.cfg.SyncIncludeCwdPrefixes))), slices.Compact(slices.Sorted(slices.Values(s.activeCwdPrefixes)))) ||
 		!slices.Equal(slices.Sorted(slices.Values(s.cfg.ResultContentBlockedCategories)), slices.Sorted(slices.Values(s.activeBlockedCategories)))
+	resp.RestartRequired = resp.RestartRequired || s.recallRestartRequired()
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
 	}
@@ -267,9 +269,17 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.RequireAuth != nil {
 		patch["require_auth"] = *in.Body.RequireAuth
 	}
-	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
+	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil || in.Body.RecallExtract != nil {
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
+		if in.Body.RecallExtract != nil {
+			if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
+				return nil, err
+			}
+		}
+		if len(patch) == 0 && in.Body.ScanDirs == nil && in.Body.ResetScanDirs == nil {
+			return s.humaGetSettings(ctx, &emptyInput{})
+		}
 		s.mu.Lock()
 		if in.Body.RequireAuth != nil && !*in.Body.RequireAuth && s.cfg.AcceptSessionPush {
 			s.mu.Unlock()

@@ -4,19 +4,26 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // SecretScanCandidateFilter selects sessions to scan. When OnlyStale is true,
 // only sessions whose secrets_rules_version != CurrentVersion are returned
 // (resumable backfill); otherwise all sessions matching the project/agent/date
 // filters are returned (forced rescan). Sessions with no messages are excluded.
+// A non-zero EndedBefore keeps only sessions that ended at or before it.
+// Projects and ExcludeProjects limit the scan to or away from exact project
+// names, like extraction's own filters.
 type SecretScanCandidateFilter struct {
-	CurrentVersion string
-	OnlyStale      bool
-	Project        string
-	Agent          string
-	DateFrom       string
-	DateTo         string
+	CurrentVersion  string
+	OnlyStale       bool
+	Project         string
+	Agent           string
+	DateFrom        string
+	DateTo          string
+	EndedBefore     time.Time
+	Projects        []string
+	ExcludeProjects []string
 }
 
 // SecretScanCandidates returns session IDs needing a secret scan, oldest first
@@ -45,6 +52,15 @@ func (db *DB) SecretScanCandidates(
 	if f.DateTo != "" {
 		preds = append(preds, "date(COALESCE(NULLIF(started_at, ''), created_at)) <= ?")
 		args = append(args, f.DateTo)
+	}
+	if !f.EndedBefore.IsZero() {
+		// A NULL or empty ended_at yields NULL here and is excluded.
+		preds = append(preds, "strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?")
+		args = append(args, f.EndedBefore.UTC().Format(extractTimeLayout))
+	}
+	if scope, scopeArgs := projectScopeSQL("project", f.Projects, f.ExcludeProjects); scope != "" {
+		preds = append(preds, scope)
+		args = append(args, scopeArgs...)
 	}
 	rows, err := db.getReader().QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+strings.Join(preds, " AND ")+

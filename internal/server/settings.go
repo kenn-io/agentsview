@@ -27,6 +27,7 @@ type settingsResponse struct {
 	ResultContentBlockedCategories []string                  `json:"result_content_blocked_categories"`
 	ToolResultImages               string                    `json:"tool_result_images" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
 	InsightDefaultAgent            string                    `json:"insight_default_agent" doc:"Agent CLI used when an insight generation request does not choose one"`
+	RecallExtract                  recallExtractResponse     `json:"recall_extract"`
 	AuthToken                      string                    `json:"auth_token,omitempty"`
 	RequireAuth                    bool                      `json:"require_auth"`
 	ReadOnly                       bool                      `json:"read_only"`
@@ -61,17 +62,18 @@ type terminalResponse struct {
 // settingsUpdateRequest is the JSON body for PUT /api/v1/settings.
 // All fields are optional; only non-nil fields are applied.
 type settingsUpdateRequest struct {
-	FrictionEnabled                *bool             `json:"friction_enabled,omitempty" enum:"true"`
-	Terminal                       *terminalResponse `json:"terminal,omitempty"`
-	AuthToken                      *string           `json:"auth_token,omitempty"`
-	RequireAuth                    *bool             `json:"require_auth,omitempty"`
-	ChartPalette                   *string           `json:"chart_palette,omitempty"`
-	ZoomLevel                      *config.ZoomLevel `json:"zoom_level,omitempty"`
-	ArchiveContent                 *string           `json:"archive_content,omitempty" enum:"full,transcripts,usage"`
-	SyncIncludeCwdPrefixes         *[]string         `json:"sync_include_cwd_prefixes,omitempty"`
-	ResultContentBlockedCategories *[]string         `json:"result_content_blocked_categories,omitempty"`
-	ToolResultImages               *string           `json:"tool_result_images,omitempty" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
-	DisabledAgents                 *[]string         `json:"disabled_agents,omitempty"`
+	FrictionEnabled                *bool                `json:"friction_enabled,omitempty" enum:"true"`
+	Terminal                       *terminalResponse    `json:"terminal,omitempty"`
+	AuthToken                      *string              `json:"auth_token,omitempty"`
+	RequireAuth                    *bool                `json:"require_auth,omitempty"`
+	ChartPalette                   *string              `json:"chart_palette,omitempty"`
+	ZoomLevel                      *config.ZoomLevel    `json:"zoom_level,omitempty"`
+	ArchiveContent                 *string              `json:"archive_content,omitempty" enum:"full,transcripts,usage"`
+	SyncIncludeCwdPrefixes         *[]string            `json:"sync_include_cwd_prefixes,omitempty"`
+	ResultContentBlockedCategories *[]string            `json:"result_content_blocked_categories,omitempty"`
+	ToolResultImages               *string              `json:"tool_result_images,omitempty" enum:"keep,drop,offload" doc:"Inline tool-result image retention applied to ingestion after a daemon restart"`
+	DisabledAgents                 *[]string            `json:"disabled_agents,omitempty"`
+	RecallExtract                  *recallExtractUpdate `json:"recall_extract,omitempty"`
 	// AgentHomes replaces the alternate home list for each listed provider.
 	// An empty list clears that provider's homes.
 	AgentHomes *map[string][]string `json:"agent_homes,omitempty"`
@@ -87,7 +89,7 @@ type settingsUpdateRequest struct {
 func (r settingsUpdateRequest) displayOnly() bool {
 	return r.Terminal == nil && r.AuthToken == nil && r.RequireAuth == nil &&
 		r.ArchiveContent == nil && r.SyncIncludeCwdPrefixes == nil && r.ResultContentBlockedCategories == nil &&
-		r.ToolResultImages == nil && r.DisabledAgents == nil && r.AgentHomes == nil &&
+		r.ToolResultImages == nil && r.DisabledAgents == nil && r.RecallExtract == nil && r.AgentHomes == nil &&
 		r.ScanDirs == nil && r.ResetScanDirs == nil && r.SyncInterval == nil && r.BackgroundSyncInterval == nil
 }
 

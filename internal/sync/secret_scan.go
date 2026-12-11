@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync/atomic"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -152,6 +153,12 @@ type SecretScanInput struct {
 	Agent    string
 	DateFrom string
 	DateTo   string
+	// EndedBefore, when set, skips sessions still running or ended after it.
+	EndedBefore time.Time
+	// Projects and ExcludeProjects restrict the scan to or away from exact
+	// project names.
+	Projects        []string
+	ExcludeProjects []string
 }
 
 // SecretScanProgress is one progress tick.
@@ -191,6 +198,8 @@ func (e *Engine) ScanSecrets(
 		CurrentVersion: ver, OnlyStale: in.Backfill,
 		Project: in.Project, Agent: in.Agent,
 		DateFrom: in.DateFrom, DateTo: in.DateTo,
+		EndedBefore: in.EndedBefore,
+		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
@@ -250,14 +259,23 @@ func (e *Engine) scanOneSession(
 	if err != nil || sess == nil {
 		return 0, 0, false
 	}
+	// Read before the messages: a change after this point shows as a
+	// different revision when the findings save.
+	revision := sess.TranscriptRevision
 	msgs, err := e.db.GetAllMessages(ctx, id)
 	if err != nil {
 		return 0, 0, false
 	}
 	projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
 	findings, leak := scanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
-	if err := e.db.ReplaceSessionSecretFindings(ctx, id, findings, leak, ver); err != nil {
+	saved, err := e.db.ReplaceSessionSecretFindingsAtRevision(
+		ctx, id, findings, leak, ver, revision)
+	if err != nil {
 		log.Printf("secrets scan: persist %s: %v", id, err)
+		return 0, 0, false
+	}
+	if !saved {
+		// The transcript changed during the scan; a later scan retries.
 		return 0, 0, false
 	}
 	return len(findings), leak, true

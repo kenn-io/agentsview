@@ -83,6 +83,9 @@ type RecallExtractServerConfig struct {
 	// APIKeyFile names a private file holding the API key, read when the
 	// [recall.extract] section loads. It is the alternative to APIKeyEnv.
 	APIKeyFile string `toml:"api_key_file" json:"api_key_file,omitempty"`
+	// Key is the API key written inline, which Settings saves. It is the
+	// alternative to APIKeyEnv and APIKeyFile and never leaves the config.
+	Key string `toml:"api_key" json:"-"`
 	// Timeout is a parseable duration string applied to each model call.
 	// Distillation calls on local models are slow; default "120s".
 	Timeout string `toml:"timeout" json:"timeout"`
@@ -106,6 +109,9 @@ type RecallExtractServerConfig struct {
 // [recall.extract] scope has not read yet, or the environment variable
 // APIKeyEnv names. It returns "" when no key is set.
 func (s RecallExtractServerConfig) APIKey() (string, error) {
+	if s.Key != "" {
+		return s.Key, nil
+	}
 	if s.apiKey != "" {
 		return s.apiKey, nil
 	}
@@ -291,17 +297,15 @@ func (s RecallExtractServerConfig) validate(name string) error {
 		return fmt.Errorf(
 			"[recall.extract.servers.%s] endpoint is required", name)
 	}
-	u, err := url.Parse(s.Endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf(
-			"[recall.extract.servers.%s] endpoint %q must be an http(s) URL",
-			name, RedactedEndpoint(s.Endpoint))
-	}
-	if err := ValidateExtractTransport(u, s.AllowHTTP); err != nil {
+	if err := ValidateExtractEndpoint(s.Endpoint, s.AllowHTTP); err != nil {
 		return fmt.Errorf("[recall.extract.servers.%s] %w", name, err)
 	}
-	if err := oneSecretSource(fmt.Sprintf("[recall.extract.servers.%s]", name),
-		"api_key_env", s.APIKeyEnv, "api_key_file", s.APIKeyFile); err != nil {
+	section := fmt.Sprintf("[recall.extract.servers.%s]", name)
+	if err := errors.Join(
+		oneSecretSource(section, "api_key_env", s.APIKeyEnv, "api_key_file", s.APIKeyFile),
+		oneSecretSource(section, "api_key", s.Key, "api_key_env", s.APIKeyEnv),
+		oneSecretSource(section, "api_key", s.Key, "api_key_file", s.APIKeyFile),
+	); err != nil {
 		return err
 	}
 	timeout, err := time.ParseDuration(s.Timeout)
@@ -402,6 +406,16 @@ var safeEndpointParams = map[string]bool{
 	"api-version": true,
 }
 
+// ValidateExtractEndpoint requires an http(s) URL with a host that passes
+// ValidateExtractTransport.
+func ValidateExtractEndpoint(raw string, allowHTTP bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("endpoint %q must be an http(s) URL", RedactedEndpoint(raw))
+	}
+	return ValidateExtractTransport(u, allowHTTP)
+}
+
 // ValidateExtractTransport enforces the extraction transport privacy rule
 // shared by config validation and the model client's redirect policy:
 // transcript content only travels in plaintext to loopback hosts, unless
@@ -427,11 +441,21 @@ func ValidateExtractTransport(u *url.URL, allowHTTP bool) error {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf(
+	return insecureEndpointError{fmt.Errorf(
 		"endpoint %q sends transcript content over plaintext http to a "+
 			"non-loopback host; use https, or set allow_http = true to "+
-			"accept that risk explicitly", redactedEndpointURL(u))
+			"accept that risk explicitly", redactedEndpointURL(u))}
 }
+
+// ErrInsecureEndpoint marks an endpoint ValidateExtractTransport rejects for
+// using plaintext http to another computer.
+var ErrInsecureEndpoint = errors.New("insecure extraction endpoint")
+
+type insecureEndpointError struct{ error }
+
+func (e insecureEndpointError) Unwrap() error { return e.error }
+
+func (insecureEndpointError) Is(target error) bool { return target == ErrInsecureEndpoint }
 
 // normalizedRecallExtractServers fills each named server's unset transport
 // fields with their defaults (timeout "120s", concurrency 1). meta.IsDefined
@@ -462,6 +486,125 @@ func sortedRecallServerNames(
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ErrInvalidRecallSetup marks settings SaveRecallExtract rejects, as opposed
+// to failures reading or writing files.
+var ErrInvalidRecallSetup = errors.New("invalid recall setup")
+
+type invalidRecallSetupError struct{ error }
+
+func (e invalidRecallSetupError) Unwrap() error { return e.error }
+
+func (invalidRecallSetupError) Is(target error) bool { return target == ErrInvalidRecallSetup }
+
+// RecallExtractSetup is the part of [recall.extract] that Settings edits.
+type RecallExtractSetup struct {
+	Enabled bool
+	// Endpoint is the model server's base URL. Empty keeps the saved one.
+	Endpoint string
+	Model    string
+	// APIKey replaces the saved key; "" removes it. Nil keeps the saved key
+	// unless the endpoint changes, so a key never follows to a new server.
+	APIKey *string
+	// Check runs the startup checks this package cannot, such as prompt
+	// resolution, on the config a save would write. Optional.
+	Check func(RecallExtractConfig) error
+}
+
+// recallSettingsServer names the server a save creates when none exists.
+const recallSettingsServer = "settings"
+
+// SaveRecallExtract validates and saves a Settings change to [recall.extract],
+// leaving other servers and keys alone. It edits the selected server, else
+// the only one, else one named "settings", and selects it. A new address
+// drops that server's key sources and allow_http. Turning extraction off
+// changes only enabled.
+func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		existing, err := c.readConfigMap()
+		if err != nil {
+			return err
+		}
+		extract := childTable(childTable(existing, "recall"), "extract")
+		extract["enabled"] = in.Enabled
+		if in.Enabled {
+			extract["model"] = strings.TrimSpace(in.Model)
+			servers := childTable(extract, "servers")
+			name, _ := extract["server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
+			}
+			if name == "" {
+				name = recallSettingsServer
+			}
+			extract["server"] = name
+			server := childTable(servers, name)
+			previous, _ := server["endpoint"].(string)
+			endpoint := strings.TrimSpace(in.Endpoint)
+			if endpoint == "" {
+				endpoint = previous
+			}
+			server["endpoint"] = endpoint
+			moved := endpoint != previous
+			if moved {
+				delete(server, "allow_http")
+			}
+			if in.APIKey != nil || moved {
+				delete(server, "api_key")
+				delete(server, "api_key_env")
+				delete(server, "api_key_file")
+			}
+			if in.APIKey != nil && *in.APIKey != "" {
+				server["api_key"] = *in.APIKey
+			}
+		}
+		candidate, err := c.recallExtractCandidate(existing)
+		if err == nil && in.Check != nil {
+			err = in.Check(candidate)
+		}
+		if err != nil {
+			return invalidRecallSetupError{err}
+		}
+		if err := c.writeConfigMap(existing); err != nil {
+			return err
+		}
+		c.Recall.Extract = candidate
+		return nil
+	})
+}
+
+// recallExtractCandidate decodes the [recall.extract] section that writing
+// existing would produce and runs the checks loading it at startup runs.
+func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractConfig, error) {
+	encoded, err := toml.Marshal(existing)
+	if err != nil {
+		return RecallExtractConfig{}, err
+	}
+	candidate, err := Default()
+	if err != nil {
+		return RecallExtractConfig{}, err
+	}
+	candidate.DataDir = c.DataDir
+	if err := candidate.applyConfigTOML(string(encoded)); err != nil {
+		return RecallExtractConfig{}, err
+	}
+	extract := candidate.Recall.Extract
+	return extract, resolveRecallExtractSecrets(&extract)
+}
+
+// childTable returns the table at parent[key], creating it when absent.
+func childTable(parent map[string]any, key string) map[string]any {
+	table, ok := parent[key].(map[string]any)
+	if !ok {
+		table = make(map[string]any)
+		parent[key] = table
+	}
+	return table
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section

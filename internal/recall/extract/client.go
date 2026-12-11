@@ -389,6 +389,19 @@ func (c *Client) distillWithRecovery(
 	)
 }
 
+// routeURL joins route onto the parsed endpoint path so query parameters
+// (Azure-style ?api-version=...) survive.
+func (c *Client) routeURL(route string) (*url.URL, error) {
+	endpoint, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+	}
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + route
+	endpoint.RawPath = ""
+	return endpoint, nil
+}
+
 func (c *Client) distill(
 	ctx context.Context, systemPrompt, text string, types []string,
 ) ([]Entry, Usage, error) {
@@ -421,12 +434,10 @@ func (c *Client) distill(
 	// The route joins the parsed endpoint path so query parameters
 	// (Azure-style ?api-version=...) survive; string concatenation would
 	// land the route inside the query value.
-	endpoint, err := url.Parse(c.BaseURL)
+	endpoint, err := c.routeURL("/chat/completions")
 	if err != nil {
-		return nil, Usage{}, fmt.Errorf(
-			"invalid endpoint %s", config.RedactedEndpoint(c.BaseURL))
+		return nil, Usage{}, err
 	}
-	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/chat/completions"
 	request, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body),
 	)
