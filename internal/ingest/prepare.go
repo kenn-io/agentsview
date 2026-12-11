@@ -199,13 +199,12 @@ func ApplySessionMessageDerivedFieldsContext(
 		session.MessageCount = len(messages)
 		session.UserMessageCount = user
 	}
-	session.IsAutomated = !db.IsUserApprovedSession(
-		session.SessionKind, session.Entrypoint,
-	) && (db.IsAutomatedSessionMetadata(
+	session.SetAcceptedPlanPrompt(db.IsAcceptedPlanSession(messages))
+	session.IsAutomated = db.IsAutomatedSessionMetadata(
 		session.SessionKind, session.Entrypoint,
 	) || db.IsAutomatedTranscript(
 		session.UserMessageCount, messages, session.FirstMessage,
-	))
+	)
 	return ctx.Err()
 }
 

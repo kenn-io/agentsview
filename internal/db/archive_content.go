@@ -137,11 +137,11 @@ func ProjectSessionForStoragePolicy(
 	case config.ArchiveContentUsage:
 		// Some importers do not precompute IsAutomated. Classify from the raw
 		// messages before the storage projection drops user text.
+		session.SetAcceptedPlanPrompt(IsAcceptedPlanSession(messages))
 		session.IsAutomated = sessionIsAutomated(session) ||
-			(!IsUserApprovedSession(session.SessionKind, session.Entrypoint) &&
-				IsAutomatedTranscript(
-					session.UserMessageCount, messages, session.FirstMessage,
-				))
+			IsAutomatedTranscript(
+				session.UserMessageCount, messages, session.FirstMessage,
+			)
 		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, usageBoundaryAgent(session.Agent), codexUsageAgent(session.Agent))
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
@@ -584,7 +584,7 @@ func updateUsageOnlyAutomationTx(
 		}
 		return setSessionAutomationTx(tx, sessionID, true)
 	}
-	if IsUserApprovedSession(sessionKind, entrypoint) || userMessageCount > 1 {
+	if userMessageCount > 1 {
 		if !automated {
 			return nil
 		}

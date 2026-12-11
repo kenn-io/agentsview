@@ -191,7 +191,6 @@ func claudeParseFile(
 		agentLabel       string
 		entrypoint       string
 		sessionKind      string
-		acceptedPlan     bool
 		prLinks          prLinkCollector
 		foundParentSID   bool
 		uploadSessionID  string
@@ -310,9 +309,6 @@ func claudeParseFile(
 			if value := gjson.GetBytes(lineBytes, "sessionKind").Str; strings.TrimSpace(value) != "" {
 				sessionKind = strings.Clone(value)
 			}
-		}
-		if !kept && claudeAcceptedPlanLine(lineBytes) {
-			acceptedPlan = true
 		}
 
 		// Extract source version from first line that has it.
@@ -569,10 +565,6 @@ func claudeParseFile(
 		metaTitleOnly = displayName != ""
 	}
 
-	if acceptedPlan && sessionKind != SessionKindRoborev {
-		sessionKind = SessionKindAcceptedPlan
-	}
-
 	meta := claudeSessionMeta{
 		sourceSessionID: sourceSessionID,
 		sourceVersion:   sourceVersion,
@@ -750,7 +742,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [10]claudeCompactField
+	top           [11]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -773,6 +765,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "promptSource"},
 			{name: "turnOrigin"},
 			{name: "effort"},
+			{name: "planContent"},
 		},
 		snapshot: [...]claudeCompactField{{name: "timestamp"}},
 		message: [...]claudeCompactField{
@@ -1398,8 +1391,7 @@ func claudeParseSessionFrom(
 // never be changed by an append; gating on the stored values keeps routine
 // appends incremental even though real CLI transcripts carry a top-level
 // entrypoint on most message lines. A derived-from record names the
-// session's launcher, so it always counts. An accepted plan's prompt replaces
-// any other stored session kind.
+// session's launcher, so it always counts.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
 	// A fork's copied lead-in can still be arriving when an earlier sync
 	// stored the file; only the full parser trims copied rows.
@@ -1415,20 +1407,21 @@ func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool 
 		strings.TrimSpace(gjson.Get(line, "entrypoint").Str) != "" {
 		return true
 	}
-	if stored.sessionKind != SessionKindAcceptedPlan &&
-		claudeAcceptedPlanLine([]byte(line)) {
-		return true
-	}
 	return stored.sessionKind == "" &&
 		strings.TrimSpace(gjson.Get(line, "sessionKind").Str) != ""
 }
 
-// claudeAcceptedPlanLine reports whether a line is the prompt Claude Code
-// writes when a person accepts a plan.
-func claudeAcceptedPlanLine(line []byte) bool {
-	plan := gjson.GetBytes(line, "planContent")
-	return plan.Type == gjson.String && plan.Str != "" &&
-		gjson.GetBytes(line, "type").Str == "user"
+// claudeAcceptedPlanSubtype tags the prompt Claude Code writes when a person
+// accepts a plan with the context cleared, which it marks with planContent.
+func claudeAcceptedPlanSubtype(e dagEntry) string {
+	if e.entryType != "user" {
+		return ""
+	}
+	plan := gjson.Get(e.line, "planContent")
+	if plan.Type != gjson.String || strings.TrimSpace(plan.Str) == "" {
+		return ""
+	}
+	return SourceSubtypeAcceptedPlan
 }
 
 func isHiddenClaudeMeta(line string) bool {
@@ -1774,6 +1767,7 @@ func extractMessagesFrom(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -3269,6 +3263,7 @@ func extractMessagesContext(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),

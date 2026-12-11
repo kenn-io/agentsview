@@ -677,8 +677,11 @@ fixtures retain this field; missing identities remain source-local.
   Verified 2026-12-10 against local transcripts from Claude Code 2.1.341 and
   2.1.345: the `user` record Claude Code writes when a person accepts a plan
   and clears context carries the plan text in a top-level `planContent` string.
-  The parser records such a session's kind as `accepted-plan`, which keeps it
-  out of automated sessions. Evidence remains `no-public-source`.
+  The parser stores that prompt with `source_subtype` `accepted_plan` and
+  leaves the session kind alone. Automation rules then skip the built-in
+  patterns for it, because its `Implement the following plan:` opening is
+  Claude Code's wrapper; rules the user configured still apply. Evidence
+  remains `no-public-source`.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a

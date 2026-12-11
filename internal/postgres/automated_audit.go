@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type automatedAuditPGProgress struct {
@@ -35,7 +36,18 @@ const fullAutomationCandidatesPG = `SELECT
 		  AND btrim(m.content) <> ''
 		ORDER BY m.ordinal
 		LIMIT 1
-	) AS first_user_message
+	) AS first_user_message,
+	(
+		SELECT m.source_subtype
+		FROM messages m
+		WHERE m.session_id = s.id
+		  AND m.role = 'user'
+		  AND m.source_subtype <> 'tool_result'
+		  AND m.is_system = false
+		  AND btrim(m.content) <> ''
+		ORDER BY m.ordinal
+		LIMIT 1
+	) AS first_user_subtype
  FROM sessions s`
 
 func backfillIsAutomatedPGWithProgress(
@@ -692,6 +704,7 @@ func auditAutomatedMatchingHashPG(
 			CASE WHEN s.user_message_count <= 1
 				THEN octet_length(first_user.content)
 			END AS first_user_length,
+			first_user.source_subtype AS first_user_subtype,
 			CASE
 				WHEN s.user_message_count <= 1
 				 AND s.first_message IS NOT NULL
@@ -706,7 +719,7 @@ func auditAutomatedMatchingHashPG(
 			END AS first_message_length
 		 FROM sessions s
 		 LEFT JOIN LATERAL (
-			SELECT m.content
+			SELECT m.content, m.source_subtype
 			FROM messages m
 			WHERE m.session_id = s.id
 			  AND s.user_message_count <= 1
@@ -737,6 +750,7 @@ func auditAutomatedMatchingHashPG(
 			promptEvidenceDiscarded bool
 			firstUserPrefix         []byte
 			firstUserLength         sql.NullInt64
+			firstUserSubtype        sql.NullString
 			firstMessagePrefix      []byte
 			firstMessageLength      sql.NullInt64
 		)
@@ -749,6 +763,7 @@ func auditAutomatedMatchingHashPG(
 			&promptEvidenceDiscarded,
 			&firstUserPrefix,
 			&firstUserLength,
+			&firstUserSubtype,
 			&firstMessagePrefix,
 			&firstMessageLength,
 		); err != nil {
@@ -764,12 +779,6 @@ func auditAutomatedMatchingHashPG(
 			}
 			continue
 		}
-		if db.IsUserApprovedSession(sessionKind, entrypoint) {
-			if ids != nil || rowAutomated {
-				verdicts = append(verdicts, automationVerdictPG{id, version, false, rowAutomated})
-			}
-			continue
-		}
 		// SQLite keeps the stored verdict when usage-only storage discarded prompt evidence.
 		if promptEvidenceDiscarded {
 			if ids != nil {
@@ -782,6 +791,7 @@ func auditAutomatedMatchingHashPG(
 			userMessageCount,
 			automationEvidencePG(firstUserPrefix, firstUserLength),
 			automationEvidencePG(firstMessagePrefix, firstMessageLength),
+			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
 		)
 		if !conclusive {
 			unresolved = append(unresolved, id)
@@ -851,6 +861,7 @@ func scanFullAutomationCandidatesPG(
 			entrypoint              string
 			firstMessage            sql.NullString
 			firstUser               sql.NullString
+			firstUserSubtype        sql.NullString
 			userCount               int
 			rowAutomated            bool
 			promptEvidenceDiscarded bool
@@ -858,6 +869,7 @@ func scanFullAutomationCandidatesPG(
 		if err := rows.Scan(
 			&id, &version, &sessionKind, &entrypoint,
 			&firstMessage, &userCount, &rowAutomated, &promptEvidenceDiscarded, &firstUser,
+			&firstUserSubtype,
 		); err != nil {
 			return nil, count, fmt.Errorf(
 				"scanning PG automated audit candidate: %w", err,
@@ -870,12 +882,6 @@ func scanFullAutomationCandidatesPG(
 			}
 			continue
 		}
-		if db.IsUserApprovedSession(sessionKind, entrypoint) {
-			if includeUnchanged || rowAutomated {
-				verdicts = append(verdicts, automationVerdictPG{id, version, false, rowAutomated})
-			}
-			continue
-		}
 		// SQLite keeps the stored verdict when usage-only storage discarded prompt evidence.
 		if promptEvidenceDiscarded {
 			if includeUnchanged {
@@ -885,6 +891,7 @@ func scanFullAutomationCandidatesPG(
 		}
 		want := classifier.IsAutomatedFromTextCandidates(
 			userCount, firstUser, firstMessage,
+			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
 		)
 		if includeUnchanged || want != rowAutomated {
 			verdicts = append(verdicts, automationVerdictPG{id, version, want, want != rowAutomated})

@@ -1580,6 +1580,11 @@ const (
 // tool output can recognize them.
 const SourceSubtypeToolResult = "tool_result"
 
+// SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
+// accepts a plan with the context cleared. It stays on the stored message so
+// the session keeps its provider-owned session kind.
+const SourceSubtypeAcceptedPlan = "accepted_plan"
+
 // Transcript fidelity values for ParsedSession.TranscriptFidelity. Empty
 // is treated as full (no degradation signalled).
 const (
@@ -1594,10 +1599,6 @@ const SessionKindNonInteractive = "non-interactive"
 // SessionKindRoborev marks a Codex session whose session_meta thread_source
 // is the roborev feature tag (`codex exec --thread-source roborev`).
 const SessionKindRoborev = "roborev"
-
-// SessionKindAcceptedPlan marks a Claude session whose prompt Claude Code
-// wrote when a person accepted a plan.
-const SessionKindAcceptedPlan = "accepted-plan"
 
 // SessionKindMuseBackground marks a Muse Personal scheduled job or upkeep
 // pass that Muse started itself, rather than a conversation with the person.

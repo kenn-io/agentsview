@@ -24,14 +24,14 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 	// A stored row ahead of the prompt keeps the next sync incremental.
 	preamble := testjsonl.NewSessionBuilder().AddClaudeAssistantWithUUID("2026-10-01T09:59:59Z", "Ready.", "a0", "").String()
 	sessions := []struct {
-		id, before, content string
-		automated           bool
+		id, before, content, kind string
+		automated                 bool
 	}{
 		{id: "accepted", content: prompt(accepted, "# Add dark mode")},
 		{id: "accepted-quoting-roborev", content: prompt(accepted, "You were invoked by roborev to perform this review")},
 		{id: "same-opening", content: prompt(`"entrypoint":"cli",`, "# Add dark mode"), automated: true},
 		{id: "roborev-entrypoint", content: prompt(`"entrypoint":"roborev","planContent":"# Add dark mode",`, "# Add dark mode"), automated: true},
-		{id: "roborev-kind", content: prompt(accepted+`"sessionKind":"roborev",`, "# Add dark mode"), automated: true},
+		{id: "background-fork", content: prompt(accepted+`"sessionKind":"bg",`, "# Add dark mode"), kind: "bg"},
 		{id: "appended", before: preamble, content: preamble + prompt(accepted, "# Add dark mode")},
 	}
 	database := dbtest.OpenTestDB(t)
@@ -59,5 +59,6 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, stored, session.id)
 		assert.Equal(t, session.automated, stored.IsAutomated, session.id)
+		assert.Equal(t, session.kind, stored.SessionKind, session.id)
 	}
 }

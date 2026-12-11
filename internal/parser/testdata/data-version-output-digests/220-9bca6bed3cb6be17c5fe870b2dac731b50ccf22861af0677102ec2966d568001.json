@@ -1,7 +1,7 @@
 {
   "version": 220,
   "bump": true,
-  "digest": "20e8126b62c5fe1351e97b721feb5a3b0ad8bc62d763855b217f65a371b9193b",
+  "digest": "9bca6bed3cb6be17c5fe870b2dac731b50ccf22861af0677102ec2966d568001",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -32,7 +32,7 @@
       "state.db#20260910_075655_ca54ab": "e987e2afd33234732c2ab2ce8fd525628a9137464ad36e580a3e34b5a41f471a"
     },
     "claude": {
-      "project/accepted_plan.jsonl": "9f05e365b47fc77c413c2fafea5ddf2d42240b6665bebfbbc6e5ee74f31f0bbb",
+      "project/accepted_plan.jsonl": "f887b8ba4219a0bff72c0c668f3d4750fe7a12aead6e804c61b3442799f0109c",
       "project/blank_thinking_usage.jsonl": "2180b97b53829c442555f14be2d40d171f6d06c2499e8bef60df969bf59e3a5f",
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",

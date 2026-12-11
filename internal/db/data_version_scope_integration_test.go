@@ -3229,7 +3229,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 
 	// Put the archive back in the state the version 219 parser left.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET session_kind = '', is_automated = 1, data_version = 219`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1, data_version = 219`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 219`)

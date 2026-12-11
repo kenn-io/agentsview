@@ -2829,6 +2829,7 @@ func sessionAutomationStateTx(
 	var (
 		firstMessage     sql.NullString
 		firstUserMessage sql.NullString
+		firstUserSubtype sql.NullString
 		userMsgCount     int
 		sessionKind      string
 		entrypoint       string
@@ -2850,7 +2851,18 @@ func sessionAutomationStateTx(
 				  AND TRIM(m.content) <> ''
 				ORDER BY m.ordinal
 				LIMIT 1
-			) AS first_user_message
+			) AS first_user_message,
+			(
+				SELECT m.source_subtype
+				FROM messages m
+				WHERE m.session_id = s.id
+				  AND m.role = 'user'
+				  AND m.source_subtype <> 'tool_result'
+				  AND m.is_system = 0
+				  AND TRIM(m.content) <> ''
+				ORDER BY m.ordinal
+				LIMIT 1
+			) AS first_user_subtype
 		FROM sessions s
 		WHERE s.id = ?`,
 		sessionID,
@@ -2858,7 +2870,7 @@ func sessionAutomationStateTx(
 		&sessionKind,
 		&entrypoint,
 		&firstMessage, &userMsgCount,
-		&rowAutomated, &firstUserMessage,
+		&rowAutomated, &firstUserMessage, &firstUserSubtype,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, false, nil
@@ -2870,9 +2882,11 @@ func sessionAutomationStateTx(
 		)
 	}
 
-	want = !IsUserApprovedSession(sessionKind, entrypoint) &&
-		(IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
-			isAutomatedFromTextCandidates(userMsgCount, firstUserMessage, firstMessage))
+	want = IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
+		isAutomatedFromTextCandidates(
+			userMsgCount, firstUserMessage, firstMessage,
+			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
+		)
 	return want, rowAutomated, true, nil
 }
 

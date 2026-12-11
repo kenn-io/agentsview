@@ -1506,23 +1506,34 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	// The marker sits past the bounded prefix, so the audit also reads full text.
-	prompt := "Implement the following plan:\n\n" + strings.Repeat("x", automationAuditPrefixBytes) +
+	long := "Implement the following plan:\n\n" + strings.Repeat("x", automationAuditPrefixBytes) +
 		" invoked by roborev to perform this review"
-	insertSession(t, d, "accepted", "project-a", func(s *Session) {
-		s.Agent = "claude"
-		s.SessionKind = parser.SessionKindAcceptedPlan
-		s.FirstMessage = &prompt
-		s.UserMessageCount = 1
-	})
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "accepted", Role: "user", Content: prompt}}))
-	assertVisible := func(database *DB, step string) {
+	short := "Implement the following plan:\n\n# Run nightly maintenance"
+	for id, prompt := range map[string]string{"long": long, "short": short, "pasted": short} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "claude"
+			// A background fork's kind survives alongside the accepted plan.
+			s.SessionKind = "bg"
+			s.FirstMessage = &prompt
+			s.UserMessageCount = 1
+		})
+		subtype := parser.SourceSubtypeAcceptedPlan
+		if id == "pasted" {
+			subtype = ""
+		}
+		require.NoError(t, d.InsertMessages(ctx, []Message{{
+			SessionID: id, Role: "user", Content: prompt, SourceSubtype: subtype,
+		}}))
+	}
+	automated := func(database *DB, id string) bool {
 		t.Helper()
-		session, err := database.GetSession(ctx, "accepted")
+		session, err := database.GetSession(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, session)
-		assert.False(t, session.IsAutomated, step)
+		assert.Equal(t, "bg", session.SessionKind, id)
+		return session.IsAutomated
 	}
-	hide := func() {
+	setStale := func() {
 		t.Helper()
 		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, automation_audit = 1`)
 		require.NoError(t, err)
@@ -1533,24 +1544,44 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 		defer d.mu.Unlock()
 		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
 	}
-	assertVisible(d, "insert")
+	assertAudit := func(step string) {
+		t.Helper()
+		assert.False(t, automated(d, "long"), step)
+		assert.False(t, automated(d, "short"), step)
+		assert.True(t, automated(d, "pasted"), step)
+	}
 
-	hide()
+	setStale()
 	backfill()
-	assertVisible(d, "matching-hash audit")
+	assertAudit("matching-hash audit")
 
-	hide()
+	setStale()
 	_, err := d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
 	backfill()
-	assertVisible(d, "full audit")
+	assertAudit("full audit")
 
-	hide()
-	path := d.Path()
-	require.NoError(t, d.Close())
-	usage, err := OpenWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+	// The user's own rules still apply to an accepted plan.
+	SetUserAutomationSubstrings([]string{"nightly maintenance"})
+	t.Cleanup(func() { SetUserAutomationSubstrings(nil) })
+	setStale()
+	_, err = d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
-	defer usage.Close()
-	require.NoError(t, usage.InsertMessages(ctx, []Message{{SessionID: "accepted", Ordinal: 1, Role: "assistant", Content: "Done."}}))
-	assertVisible(usage, "usage-only archive")
+	backfill()
+	assert.False(t, automated(d, "long"), "user rule")
+	assert.True(t, automated(d, "short"), "user rule")
+}
+
+func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
+	prompt := "Implement the following plan:\n\n# Add dark mode"
+	project := func(subtype string) Session {
+		session, _ := ProjectSessionForStoragePolicy(
+			Session{ID: "s", Agent: "claude", FirstMessage: &prompt, UserMessageCount: 1},
+			[]Message{{SessionID: "s", Role: "user", Content: prompt, SourceSubtype: subtype}},
+			config.ArchiveContentUsage,
+		)
+		return session
+	}
+	assert.False(t, project(parser.SourceSubtypeAcceptedPlan).IsAutomated)
+	assert.True(t, project("").IsAutomated)
 }

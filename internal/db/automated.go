@@ -80,13 +80,6 @@ func IsAutomatedSessionMetadata(sessionKind, entrypoint string) bool {
 		entrypoint == parser.SessionKindRoborev
 }
 
-// IsUserApprovedSession reports whether provider metadata shows a person
-// started the session by accepting a plan, which outranks the prompt text rules.
-func IsUserApprovedSession(sessionKind, entrypoint string) bool {
-	return sessionKind == parser.SessionKindAcceptedPlan &&
-		!IsAutomatedSessionMetadata(sessionKind, entrypoint)
-}
-
 var (
 	userPatternsMu   sync.RWMutex
 	userPrefixes     []string
@@ -235,13 +228,20 @@ func normalizeUserAutomationPatterns(in []string, builtIns []string) []string {
 // IsAutomatedSession returns true if the first message
 // matches a known automated review/fix prompt pattern.
 func IsAutomatedSession(firstMessage string) bool {
-	return snapshotAutomationPatterns().matches(firstMessage)
+	return snapshotAutomationPatterns().matches(firstMessage, false)
 }
 
-func (patterns automationPatternSnapshot) matches(firstMessage string) bool {
-	for _, prefix := range automatedPrefixes {
-		if strings.HasPrefix(firstMessage, prefix) {
-			return true
+// matches reports whether firstMessage matches an automation pattern.
+// userRulesOnly skips the built-in patterns, for an accepted plan whose
+// opening line is Claude Code's own wrapper rather than a script's prompt.
+func (patterns automationPatternSnapshot) matches(
+	firstMessage string, userRulesOnly bool,
+) bool {
+	if !userRulesOnly {
+		for _, prefix := range automatedPrefixes {
+			if strings.HasPrefix(firstMessage, prefix) {
+				return true
+			}
 		}
 	}
 	for _, prefix := range patterns.userPrefixes {
@@ -249,9 +249,11 @@ func (patterns automationPatternSnapshot) matches(firstMessage string) bool {
 			return true
 		}
 	}
-	for _, sub := range automatedSubstrings {
-		if strings.Contains(firstMessage, sub) {
-			return true
+	if !userRulesOnly {
+		for _, sub := range automatedSubstrings {
+			if strings.Contains(firstMessage, sub) {
+				return true
+			}
 		}
 	}
 	for _, sub := range patterns.userSubstrings {
@@ -260,13 +262,10 @@ func (patterns automationPatternSnapshot) matches(firstMessage string) bool {
 		}
 	}
 	trimmed := strings.TrimSpace(firstMessage)
-	if slices.Contains(automatedExactMatches, trimmed) {
+	if !userRulesOnly && slices.Contains(automatedExactMatches, trimmed) {
 		return true
 	}
-	if slices.Contains(patterns.userExactMatches, trimmed) {
-		return true
-	}
-	return false
+	return slices.Contains(patterns.userExactMatches, trimmed)
 }
 
 // AutomationVerdictFromPrefix classifies bounded byte evidence. A visible
@@ -277,16 +276,18 @@ func AutomationVerdictFromPrefix(
 	prefix []byte, fullByteLength int64,
 ) (matched, conclusive bool) {
 	return snapshotAutomationPatterns().verdictFromPrefix(
-		prefix, fullByteLength,
+		prefix, fullByteLength, false,
 	)
 }
 
 func (patterns automationPatternSnapshot) verdictFromPrefix(
-	prefix []byte, fullByteLength int64,
+	prefix []byte, fullByteLength int64, userRulesOnly bool,
 ) (matched, conclusive bool) {
-	for _, pattern := range automatedPrefixBytes {
-		if bytes.HasPrefix(prefix, pattern) {
-			return true, true
+	if !userRulesOnly {
+		for _, pattern := range automatedPrefixBytes {
+			if bytes.HasPrefix(prefix, pattern) {
+				return true, true
+			}
 		}
 	}
 	for _, pattern := range patterns.userPrefixBytes {
@@ -294,9 +295,11 @@ func (patterns automationPatternSnapshot) verdictFromPrefix(
 			return true, true
 		}
 	}
-	for _, pattern := range automatedSubstringBytes {
-		if bytes.Contains(prefix, pattern) {
-			return true, true
+	if !userRulesOnly {
+		for _, pattern := range automatedSubstringBytes {
+			if bytes.Contains(prefix, pattern) {
+				return true, true
+			}
 		}
 	}
 	for _, pattern := range patterns.userSubstringBytes {
@@ -308,7 +311,8 @@ func (patterns automationPatternSnapshot) verdictFromPrefix(
 		return false, false
 	}
 	trimmed := strings.TrimSpace(string(prefix))
-	return slices.Contains(automatedExactMatches, trimmed) ||
+	return (!userRulesOnly &&
+		slices.Contains(automatedExactMatches, trimmed)) ||
 		slices.Contains(patterns.userExactMatches, trimmed), true
 }
 
@@ -321,18 +325,22 @@ type AutomationTextEvidence struct {
 }
 
 // VerdictFromEvidence classifies bounded evidence using this snapshot.
+// userRulesOnly applies only the user's own patterns, for a session whose
+// first prompt is an accepted plan.
 func (classifier AutomationClassifier) VerdictFromEvidence(
 	userMessageCount int,
 	firstUser, firstMessage AutomationTextEvidence,
+	userRulesOnly bool,
 ) (matched, conclusive bool) {
 	return classifier.patterns.verdictFromEvidence(
-		userMessageCount, firstUser, firstMessage,
+		userMessageCount, firstUser, firstMessage, userRulesOnly,
 	)
 }
 
 func (patterns automationPatternSnapshot) verdictFromEvidence(
 	userMessageCount int,
 	firstUser, firstMessage AutomationTextEvidence,
+	userRulesOnly bool,
 ) (matched, conclusive bool) {
 	if userMessageCount > 1 {
 		return false, true
@@ -344,7 +352,7 @@ func (patterns automationPatternSnapshot) verdictFromEvidence(
 			continue
 		}
 		matched, conclusive := patterns.verdictFromPrefix(
-			candidate.Prefix, candidate.FullByteLength,
+			candidate.Prefix, candidate.FullByteLength, userRulesOnly,
 		)
 		if matched {
 			return true, true
@@ -368,16 +376,30 @@ func IsAutomatedTranscript(
 	if userMessageCount > 1 {
 		return false
 	}
-	if firstUser, ok := FirstUserMessageContent(msgs); ok &&
-		IsAutomatedSession(firstUser) {
+	patterns := snapshotAutomationPatterns()
+	first, ok := firstUserMessage(msgs)
+	userRulesOnly := ok && first.SourceSubtype == parser.SourceSubtypeAcceptedPlan
+	if ok && patterns.matches(first.Content, userRulesOnly) {
 		return true
 	}
-	return firstMessage != nil && IsAutomatedSession(*firstMessage)
+	return firstMessage != nil && patterns.matches(*firstMessage, userRulesOnly)
 }
 
 // FirstUserMessageContent returns the content of the first non-system,
 // non-tool-result user message with non-whitespace text.
 func FirstUserMessageContent(msgs []Message) (string, bool) {
+	m, ok := firstUserMessage(msgs)
+	return m.Content, ok
+}
+
+// IsAcceptedPlanSession reports whether the first prompt in msgs is one a
+// person started by accepting a plan.
+func IsAcceptedPlanSession(msgs []Message) bool {
+	m, ok := firstUserMessage(msgs)
+	return ok && m.SourceSubtype == parser.SourceSubtypeAcceptedPlan
+}
+
+func firstUserMessage(msgs []Message) (Message, bool) {
 	for _, m := range msgs {
 		if m.Role != "user" || m.IsSystem || m.SourceSubtype == parser.SourceSubtypeToolResult {
 			continue
@@ -385,28 +407,32 @@ func FirstUserMessageContent(msgs []Message) (string, bool) {
 		if strings.TrimSpace(m.Content) == "" {
 			continue
 		}
-		return m.Content, true
+		return m, true
 	}
-	return "", false
+	return Message{}, false
 }
 
 func isAutomatedFromTextCandidates(
 	userMessageCount int,
 	firstUserMessage, firstMessage sql.NullString,
+	userRulesOnly bool,
 ) bool {
 	return IsAutomatedFromTextCandidates(
-		userMessageCount, firstUserMessage, firstMessage,
+		userMessageCount, firstUserMessage, firstMessage, userRulesOnly,
 	)
 }
 
 // IsAutomatedFromTextCandidates applies the authoritative transcript fallback
 // order to storage values shared by the SQLite and PostgreSQL audits.
+// userRulesOnly applies only the user's own patterns, for a session whose
+// first prompt is an accepted plan.
 func IsAutomatedFromTextCandidates(
 	userMessageCount int,
 	firstUserMessage, firstMessage sql.NullString,
+	userRulesOnly bool,
 ) bool {
 	return SnapshotAutomationClassifier().IsAutomatedFromTextCandidates(
-		userMessageCount, firstUserMessage, firstMessage,
+		userMessageCount, firstUserMessage, firstMessage, userRulesOnly,
 	)
 }
 
@@ -415,23 +441,26 @@ func IsAutomatedFromTextCandidates(
 func (classifier AutomationClassifier) IsAutomatedFromTextCandidates(
 	userMessageCount int,
 	firstUserMessage, firstMessage sql.NullString,
+	userRulesOnly bool,
 ) bool {
 	return classifier.patterns.matchesTextCandidates(
-		userMessageCount, firstUserMessage, firstMessage,
+		userMessageCount, firstUserMessage, firstMessage, userRulesOnly,
 	)
 }
 
 func (patterns automationPatternSnapshot) matchesTextCandidates(
 	userMessageCount int,
 	firstUserMessage, firstMessage sql.NullString,
+	userRulesOnly bool,
 ) bool {
 	if userMessageCount > 1 {
 		return false
 	}
 	if firstUserMessage.Valid &&
 		strings.TrimSpace(firstUserMessage.String) != "" &&
-		patterns.matches(firstUserMessage.String) {
+		patterns.matches(firstUserMessage.String, userRulesOnly) {
 		return true
 	}
-	return firstMessage.Valid && patterns.matches(firstMessage.String)
+	return firstMessage.Valid &&
+		patterns.matches(firstMessage.String, userRulesOnly)
 }

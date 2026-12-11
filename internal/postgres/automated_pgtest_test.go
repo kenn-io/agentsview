@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -886,21 +887,46 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	defer cancel()
 	require.NoError(t, ps.EnsureSchema(ctx))
 	// The roborev text sits within the bounded prefix for one row and past it
-	// for another, so both audit loops see an accepted plan.
+	// for another, so the audit reads full text for the second.
 	const marker = "invoked by roborev to perform this review"
-	_, err = ps.DB().ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, first_message, user_message_count, is_automated, prompt_evidence_discarded) VALUES
-		('short', 'other-machine', 'project', 'claude', 'accepted-plan', $1, 1, true, false),
-		('long', 'other-machine', 'project', 'claude', 'accepted-plan', $2, 1, true, false),
-		('discarded', 'other-machine', 'project', 'claude', 'accepted-plan', NULL, 1, true, true)`,
-		"Implement the following plan: "+marker,
-		"Implement the following plan: "+strings.Repeat("x", db.AutomationEvidencePrefixBytes)+" "+marker)
+	const wrapper = "Implement the following plan: "
+	rows := []struct {
+		id, text, subtype string
+		discarded         bool
+		automated         bool
+	}{
+		{id: "short", text: wrapper + marker, subtype: parser.SourceSubtypeAcceptedPlan},
+		{id: "long", text: wrapper + strings.Repeat("x", db.AutomationEvidencePrefixBytes) + " " + marker, subtype: parser.SourceSubtypeAcceptedPlan},
+		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
+	}
+	for _, row := range rows {
+		_, err = ps.DB().ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, first_message, user_message_count, is_automated, prompt_evidence_discarded)
+			VALUES ($1, 'other-machine', 'project', 'claude', 'bg', $2, 1, NOT $3, false)`,
+			row.id, row.text, row.automated)
+		require.NoError(t, err)
+		_, err = ps.DB().ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content, content_length, source_subtype)
+			VALUES ($1, 1, 'user', $2, $3, $4)`, row.id, row.text, len(row.text), row.subtype)
+		require.NoError(t, err)
+	}
+	check := func(step string) {
+		t.Helper()
+		for _, row := range rows {
+			var automated bool
+			require.NoError(t, ps.DB().QueryRowContext(ctx,
+				`SELECT is_automated FROM sessions WHERE id = $1`, row.id,
+			).Scan(&automated))
+			assert.Equal(t, row.automated, automated, step+" "+row.id)
+		}
+	}
+	// A matching classifier hash runs the bounded audit.
+	require.NoError(t, backfillIsAutomatedPG(ctx, ps.DB()))
+	check("bounded audit")
+
+	// A changed hash makes the audit reread every row.
+	_, err = ps.DB().ExecContext(ctx, `UPDATE sessions SET is_automated = true WHERE id IN ('short', 'long')`)
+	require.NoError(t, err)
+	_, err = ps.DB().ExecContext(ctx, `INSERT INTO sync_metadata(key,value) VALUES($1,'old') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, db.ClassifierHashKey)
 	require.NoError(t, err)
 	require.NoError(t, EnsureSchema(ctx, ps.DB(), "agentsview"))
-	for _, id := range []string{"short", "long", "discarded"} {
-		var automated bool
-		require.NoError(t, ps.DB().QueryRowContext(ctx,
-			`SELECT is_automated FROM sessions WHERE id = $1`, id,
-		).Scan(&automated))
-		assert.False(t, automated, id)
-	}
+	check("full audit")
 }
