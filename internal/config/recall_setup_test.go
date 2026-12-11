@@ -83,6 +83,17 @@ func TestSaveRecallExtractKeepsUnrelatedServersAndSettings(t *testing.T) {
 	assert.Equal(t, "OTHER_KEY", saved.Servers["other"].APIKeyEnv)
 }
 
+func TestSaveRecallExtractExpandsPromptDirectory(t *testing.T) {
+	home := canonicalTempDir(t)
+	setTestHome(t, home)
+	cfg := recallSetupConfig(t, "[recall.extract.prompts]\ndir = \"~/recall-prompts\"\n")
+	require.NoError(t, cfg.SaveRecallExtract(localSetup(nil)))
+	assert.Equal(t, filepath.Join(home, "recall-prompts"), cfg.Recall.Extract.Prompts.Dir)
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "~/recall-prompts")
+}
+
 func TestSaveRecallExtractReplacesOtherKeySources(t *testing.T) {
 	cfg := recallSetupConfig(t, handWrittenRecall)
 	require.NoError(t, cfg.SaveRecallExtract(RecallExtractSetup{

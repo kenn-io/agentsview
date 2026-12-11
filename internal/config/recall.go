@@ -637,6 +637,9 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	if err := candidate.applyConfigTOML(string(encoded)); err != nil {
 		return RecallExtractConfig{}, err
 	}
+	if err := expandLocalPaths(&candidate); err != nil {
+		return RecallExtractConfig{}, err
+	}
 	extract := candidate.Recall.Extract
 	return extract, resolveRecallExtractSecrets(&extract)
 }

@@ -17,8 +17,7 @@ import (
 // missing or wrong API key.
 var ErrModelServerRefusedKey = errors.New("model server refused the API key")
 
-// ErrModelServerUnreachable marks a model list request that never got an
-// answer.
+// ErrModelServerUnreachable marks a request that never got an answer.
 var ErrModelServerUnreachable = errors.New("model server unreachable")
 
 // CallFailure is why a call to a model server failed, in terms a person can
@@ -75,7 +74,7 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 			}
 			return nil, fmt.Errorf("could not reach %s: %w", redacted, err)
 		}
-		return nil, fmt.Errorf("%w: could not reach %s: %w", ErrModelServerUnreachable, redacted, err)
+		return nil, fmt.Errorf("%w: could not reach %s: %s", ErrModelServerUnreachable, redacted, c.transportErrorDetail(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {

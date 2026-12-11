@@ -108,6 +108,7 @@ func TestRecallSettingsRefusedWhenNotWritable(t *testing.T) {
 	}{
 		{"read-only mirror", setupPGMode, false},
 		{"usage-only archive", func(t *testing.T) *testEnv {
+			t.Helper()
 			return setup(t, func(c *config.Config) {
 				c.ArchiveContent = config.ArchiveContentUsage
 			})
