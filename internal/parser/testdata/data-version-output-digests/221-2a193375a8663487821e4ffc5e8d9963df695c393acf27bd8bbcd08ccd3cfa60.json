@@ -1,7 +1,7 @@
 {
   "version": 221,
   "bump": true,
-  "digest": "a77de45ccd7664544527b901c1040b209419a4a0597800f9079d69f0542a14ac",
+  "digest": "2a193375a8663487821e4ffc5e8d9963df695c393acf27bd8bbcd08ccd3cfa60",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -37,6 +37,7 @@
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
+      "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
       "project/launched_run.jsonl": "ebc974f7f81901c257d7407681738e5f3667f2531c7eb0f3f76ce7c4fd7683d6",
       "project/lineage_child.jsonl": "3b66c28cc0405c6393a848ae2c1f725642dabbbef52f5334a62f2a389d51daf9",
       "project/lineage_fork.jsonl": "ee27c2de2cf7a86c3c8092ddac8fdfc70365507881cb908e8ec1934f253933b5",
@@ -128,8 +129,8 @@
       "demo/desktop-v2.db#demo-thread": "a416eef2b93d58c06fa8fa0d3af98210a152f5c728f0a994582abf89ea362dd6"
     },
     "fx": {
-      "child-session/events.jsonl": "99edf276d27119a5700d2d3a1dd9743f3e7c8b195012088eb422e2b56e9f978c",
-      "parent-session/events.jsonl": "77eac5d5c5792c8ea05a27d6db12e891418ce6d16946983bd45edfac0bc003bd"
+      "child-session/events.jsonl": "af656e09c9c2acfad2bf1e1fb9b05d5b61097f28612d666a948de9348a949491",
+      "parent-session/events.jsonl": "0639eb030fc0840fd41ed4cdcd4104ed91b77c6844cd4e480976f73ddf23fb76"
     },
     "gemini": {
       "tmp/project/chats/session-2026-06-19T12-00-session.json": "dcc53f0ff3ab778241e723eb50a86ac7bbe97834db319e86fbbdee9f96fb1a67"

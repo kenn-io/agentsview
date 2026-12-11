@@ -438,7 +438,7 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
-	const oldVersion, newVersion = 220, 221
+	const oldVersion, newVersion = 221, 222
 	const sessionID = "fx:retry-session"
 	ctx := t.Context()
 	assert.Equal(t, []parser.AgentType{parser.AgentFx}, db.ScopedDataVersionProviders(oldVersion, newVersion))
@@ -456,7 +456,7 @@ func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
 	source := database.GetSessionFilePath(ctx, sessionID)
 	require.NotEmpty(t, source)
 
-	// Model a 220 archive of the same unchanged transcript without the parser's
+	// Model a 221 archive of the same unchanged transcript without the parser's
 	// file-result evidence. Keep its source freshness and session identity.
 	require.NoError(t, database.SetSessionDataVersion(ctx, sessionID, oldVersion))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
@@ -507,7 +507,8 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-family sessions with token_usage_record.
 		{"unpromoted version 218", 218, 0, true, false}, // Version 219 reparses Claude sessions.
 		{"unpromoted version 219", 219, 0, true, false}, // Version 220 reparses Claude and Codex family sessions.
-		{"unpromoted version 220", 220, 0, true, false}, // Version 221 reparses fx sessions.
+		{"unpromoted version 220", 220, 0, true, false}, // Version 221 reparses Claude sessions.
+		{"unpromoted version 221", 221, 0, true, false}, // Version 222 reparses fx sessions.
 		{"unpromoted empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

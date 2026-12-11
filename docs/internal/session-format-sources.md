@@ -804,6 +804,12 @@ fixtures retain this field; missing identities remain source-local.
   recognizes the anchored layout and attributes it to `REPO`. Evidence remains
   `no-public-source`.
 
+  The launcher replaces the fork source as the parent, so a launched fork keeps
+  its source in `forked_from_session_id`. Reverified 2026-12-10 with Claude
+  Code 2.1.345: a launched fork records its `fork` entry before its
+  `subprocess` entry, and a fresh process that the fork launches records only
+  its own `subprocess` entry.
+
 ## OpenClaude (`openclaude`)
 
 - **Format:** OpenClaude JSONL with Claude-compatible message content and usage
@@ -7323,7 +7329,7 @@ schemas keep their existing ordering behavior.
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
   results and status attach to calls without separate transcript rows.
-  For Friction Log retry links, data version 221 marks the result source
+  For Friction Log retry links, data version 222 marks the result source
   only for local `read_file` and `edit_file` calls with a unique valid call
   identity, valid JSON arguments, and a single matching explicit success or
   failure. The complete nonempty text must fit in the recorded preview and

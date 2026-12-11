@@ -189,27 +189,29 @@ func readHookInput(ctx context.Context, r io.Reader) ([]byte, error) {
 	}
 }
 
-// captureLaunchParent links a newly started session to the Claude Code or
-// Codex session whose command started it. It records nothing for a session
-// with no agent launcher, and only on startup, so a resume or clear cannot
-// restore a link the user removed.
-func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.Time) error {
+// launchParent is the Claude Code or Codex session whose command started this
+// one, found from the process chain.
+type launchParent struct{ childAgent, parentID string }
+
+// findLaunchParent identifies the launcher of a one-shot session. It needs no
+// hook input, so it runs while the harness is still writing that input.
+func findLaunchParent(ctx context.Context) (launchParent, error) {
 	child, childAgent, _, launcher, err := launchAgents(ctx, int32(os.Getppid()))
 	if childAgent == "" || !oneShotRun(ctx, child, childAgent) {
-		return err
+		return launchParent{}, err
 	}
 	env, envErr := processEnv(ctx, child)
 	if envErr != nil {
 		if launcher != "" {
-			return nil
+			return launchParent{}, nil
 		}
-		return envErr
+		return launchParent{}, envErr
 	}
 	if launcher == "" {
 		claude := env["CLAUDE_CODE_SESSION_ID"] != ""
 		codex := env["CODEX_THREAD_ID"] != "" || env["CODEX_SESSION_ID"] != ""
 		if claude == codex {
-			return nil
+			return launchParent{}, nil
 		} else if claude {
 			launcher = "claude"
 		} else {
@@ -218,32 +220,47 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.T
 	}
 	native, err := launcherSessionID(env, launcher)
 	if err != nil || native == "" {
-		return err
-	}
-
-	data, err := readHookInput(ctx, cmd.InOrStdin())
-	if err != nil || len(data) == 0 {
-		return err
-	}
-	capture := &sessionStartCapture{}
-	if err := agenthook.Handle(
-		ctx, agenthook.Agent(childAgent), bytes.NewReader(data), io.Discard, capture,
-	); err != nil {
-		return err
-	}
-	in := capture.input
-	if in == nil || in.Source != agenthook.SessionSourceStartup || in.AgentID != "" {
-		return nil
-	}
-	childID, err := storedSessionID(childAgent, in.SessionID)
-	if err != nil {
-		return err
+		return launchParent{}, err
 	}
 	parentID := native
 	if launcher == "codex" {
 		parentID = "codex:" + native
 	}
-	return recordLaunchParent(ctx, cmd, childID, parentID, started)
+	return launchParent{childAgent: childAgent, parentID: parentID}, nil
+}
+
+// record links the session in names to its launcher. It records nothing for
+// a session with no agent launcher, and only on startup, so a resume or clear
+// cannot restore a link the user removed.
+func (p launchParent) record(
+	ctx context.Context, cmd *cobra.Command, in *agenthook.SessionStartInput, started time.Time,
+) error {
+	if p.parentID == "" || in == nil || in.Source != agenthook.SessionSourceStartup || in.AgentID != "" {
+		return nil
+	}
+	childID, err := storedSessionID(p.childAgent, in.SessionID)
+	if err != nil {
+		return err
+	}
+	return recordLaunchParent(ctx, cmd, childID, p.parentID, started)
+}
+
+// readSessionStartInput reads and parses the hook input. It returns nil when
+// the harness sent none.
+func readSessionStartInput(
+	ctx context.Context, r io.Reader, agent agenthook.Agent,
+) (*agenthook.SessionStartInput, error) {
+	data, err := readHookInput(ctx, r)
+	if err != nil || len(data) == 0 {
+		return nil, err
+	}
+	capture := &sessionStartCapture{}
+	if err := agenthook.Handle(
+		ctx, agent, bytes.NewReader(data), io.Discard, capture,
+	); err != nil {
+		return nil, err
+	}
+	return capture.input, nil
 }
 
 // recordLaunchParent queues a link when the archive cannot accept it, and

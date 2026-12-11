@@ -680,6 +680,19 @@ func TestCompareRawParityRelationships(t *testing.T) {
 		assert.Contains(t, diff.Differing, "relationships.call_subagent")
 	})
 
+	t.Run("fork source without its link fails", func(t *testing.T) {
+		legacy := sampleRawParitySnapshot()
+		hosted := sampleRawParitySnapshot()
+		legacy.Session.ForkedFromSessionID = "claude:fork-src"
+		hosted.Session.ForkedFromSessionID = "claude:fork-src"
+		rawToLegacy := sampleRawToLegacyMap()
+		rawToLegacy["raw-fork-src"] = "claude:fork-src"
+
+		diff, err := compareRawParitySnapshots(legacy, hosted, rawToLegacy, false)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"relationships.forked_from"}, diff.Differing)
+	})
+
 	t.Run("plural usage_root targets fail parity", func(t *testing.T) {
 		legacy := sampleRawParitySnapshot()
 		hosted := sampleRawParitySnapshot()
@@ -787,19 +800,27 @@ func TestMatchRawParityCandidates(t *testing.T) {
 }
 
 func TestCompareRawParityScopedHostPrefixSourceSessionID(t *testing.T) {
-	t.Run("scoped match strips only the matched host prefix from legacy source_session_id", func(t *testing.T) {
+	t.Run("scoped match strips only the matched host prefix from legacy source and fork source IDs", func(t *testing.T) {
 		legacy := sampleRawParitySnapshot()
 		hosted := sampleRawParitySnapshot()
 		legacy.Session.ID = "laptop-a~sess-1"
 		legacy.Session.SourceSessionID = "laptop-a~sess-1"
+		legacy.Session.ForkedFromSessionID = "laptop-a~fork-src"
 		legacy.Friction[0].Title = "[friction/correction] laptop-a~sess-1: retried twice"
 		legacy.Friction[0].Fingerprint = friction.FingerprintTitle(legacy.Friction[0].Title)
 		hosted.Session.ID = "raw-row-abc"
 		hosted.Session.SourceSessionID = "sess-1"
+		hosted.Session.ForkedFromSessionID = "fork-src"
+		hosted.RawLinks = append(hosted.RawLinks, rawParityLink{
+			Kind: "forked_from", Ordinal: -1, CallIndex: -1, EventIndex: -1,
+			TargetAlias: "fork-src", Targets: []string{"raw-fork-src"},
+		})
 		hosted.Friction[0].Title = "[friction/correction] raw-row-abc: retried twice"
 		hosted.Friction[0].Fingerprint = friction.FingerprintTitle(hosted.Friction[0].Title)
+		rawToLegacy := sampleRawToLegacyMap()
+		rawToLegacy["raw-fork-src"] = "laptop-a~fork-src"
 
-		diff, err := compareRawParitySnapshots(legacy, hosted, sampleRawToLegacyMap(), true)
+		diff, err := compareRawParitySnapshots(legacy, hosted, rawToLegacy, true)
 		require.NoError(t, err)
 		assert.Empty(t, diff.Differing)
 	})

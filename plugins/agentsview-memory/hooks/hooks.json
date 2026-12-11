@@ -1,9 +1,9 @@
 {
-  "description": "Keep the selected AgentsView memory target available when a session starts or resumes.",
+  "description": "Keep the selected AgentsView memory target available when a session starts or resumes, and point a compacted session to its earlier history.",
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear",
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
           {
             "type": "command",
