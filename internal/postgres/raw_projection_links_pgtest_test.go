@@ -523,6 +523,7 @@ func TestHostedForkSource(t *testing.T) {
 		}
 		child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
 		fork := linkChildOutcome()
+		fork.Outcome.Results[0].Result.Session.ParentSessionID = "codex:launcher"
 		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
 
