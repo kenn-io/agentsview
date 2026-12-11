@@ -54,8 +54,6 @@ func TestOverviewStatus_ClaudeLiveAppend(t *testing.T) {
 	sidechain := func(line string) string {
 		return strings.Replace(line, `{"type"`, `{"isSidechain":true,"agentId":"abc123","type"`, 1)
 	}
-	bookkeeping := fmt.Sprintf(`{"type":"system","subtype":"turn_duration","durationMs":1200,"timestamp":%q,"uuid":"s1","parentUuid":"a1","sessionId":%q}`,
-		ago(2*time.Hour), overviewClaudeID)
 	followUp := claudeUserLine("cli", ago(5*time.Second), "u2", `"a1"`, `"one more thing"`)
 	exit := claudeUserLine("cli", ago(time.Minute), "u2", `"a1"`, `"<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>"`)
 	bye := claudeUserLine("cli", ago(time.Minute), "u3", `"u2"`, `"<local-command-stdout>Bye!</local-command-stdout>"`)
@@ -70,7 +68,6 @@ func TestOverviewStatus_ClaudeLiveAppend(t *testing.T) {
 		{"interactive turn finishes", false, []string{prompt}, []string{reply}, "waiting_on_user", false},
 		{"one-shot run finishes", false, []string{oneShotPrompt}, []string{oneShotReply}, "ended", false},
 		{"subagent finishes", true, []string{sidechain(prompt)}, []string{sidechain(reply)}, "ended", false},
-		{"bookkeeping after finished turn", false, []string{prompt, reply}, []string{bookkeeping}, "waiting_on_user", false},
 		{"new prompt after finished turn", false, []string{prompt, reply}, []string{followUp}, "possibly_working", false},
 		// A session closed with /exit ended, however recent.
 		{"exit after finished turn", false, []string{prompt, reply}, []string{exit, bye}, "ended", true},

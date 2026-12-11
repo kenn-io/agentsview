@@ -509,14 +509,7 @@ type sessionOverviewOut struct {
 func (t *toolset) sessionOverview(
 	ctx context.Context, _ *mcp.CallToolRequest, in sessionOverviewIn,
 ) (*mcp.CallToolResult, sessionOverviewOut, error) {
-	first, err := t.resolveSession(ctx, in.SessionID)
-	if err != nil {
-		return nil, sessionOverviewOut{}, err
-	}
-	// Tail of the conversation: how did it end? desc returns
-	// newest-first; collect the newest few then restore chronological
-	// order for display.
-	msgs, detail, err := t.overviewTail(ctx, first.ID)
+	detail, err := t.resolveSession(ctx, in.SessionID)
 	if err != nil {
 		return nil, sessionOverviewOut{}, err
 	}
@@ -525,6 +518,16 @@ func (t *toolset) sessionOverview(
 		CWD:          detail.Cwd,
 		IsAutomated:  detail.IsAutomated,
 		FirstMessage: strval(detail.FirstMessage),
+	}
+	// Tail of the conversation: how did it end? desc returns
+	// newest-first; collect the newest few then restore chronological
+	// order for display.
+	msgs, err := t.svc.Messages(ctx, detail.ID, service.MessageFilter{
+		Direction: "desc",
+		Limit:     overviewTailFetch,
+	})
+	if err != nil {
+		return nil, sessionOverviewOut{}, err
 	}
 	for _, m := range msgs.Messages {
 		if isSystemMessage(m) || !roleAllowed(m.Role, nil) {
@@ -545,10 +548,8 @@ func (t *toolset) sessionOverview(
 	if len(msgs.Messages) > 0 {
 		out.LastMessageAt = msgs.Messages[0].Timestamp
 	}
-	// A changed revision means the user may have resumed after /exit.
 	exited := false
-	if n := len(out.LastMessages); n > 0 &&
-		strval(detail.TranscriptRevision) == msgs.TranscriptRevision {
+	if n := len(out.LastMessages); n > 0 {
 		last := out.LastMessages[n-1]
 		exited = last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
 	}
@@ -559,38 +560,13 @@ func (t *toolset) sessionOverview(
 	return nil, out, nil
 }
 
-// overviewTail reads a session's newest messages, then its record. Sync
-// saves the record no later than its messages, so a record read after them
-// is at least as new. A changed revision means messages landed in between,
-// so it reads both once more, and only once: a busy session may never match.
-func (t *toolset) overviewTail(
-	ctx context.Context, id string,
-) (*service.MessageList, *service.SessionDetail, error) {
-	for attempt := 1; ; attempt++ {
-		msgs, err := t.svc.Messages(ctx, id, service.MessageFilter{
-			Direction: "desc",
-			Limit:     overviewTailFetch,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		detail, err := t.resolveSession(ctx, id)
-		if err != nil {
-			return nil, nil, err
-		}
-		if attempt == 2 || strval(detail.TranscriptRevision) == msgs.TranscriptRevision {
-			return msgs, detail, nil
-		}
-	}
-}
-
 // nobodyCanReply reports whether a session has no user to answer it:
 // a subagent, or a run its tool or launch marks as automated.
 func nobodyCanReply(s db.Session) bool {
 	return s.RelationshipType == string(parser.RelSubagent) ||
 		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
-		(s.IsAutomated && (s.SessionKind == parser.SessionKindNonInteractive ||
-			s.Entrypoint == "sdk-cli"))
+		s.SessionKind == parser.SessionKindNonInteractive ||
+		(s.IsAutomated && s.Entrypoint == "sdk-cli")
 }
 
 // sessionStatus judges whether a session may still be working from how
@@ -607,9 +583,7 @@ func sessionStatus(
 	case termination == string(parser.TerminationAwaitingUser):
 		return "waiting_on_user", "the turn finished; background work may still be running, or the run may be over"
 	}
-	// A time far in the future isn't recent.
-	at, err := time.Parse(time.RFC3339, lastActivity)
-	recent := err == nil && now.Sub(at).Abs() < activeExclusionWindow
+	recent := isActiveSince(lastActivity, now)
 	switch {
 	case recent && termination == string(parser.TerminationToolCallPending):
 		return "possibly_working", "a tool call or turn is unfinished; it may be running or waiting for approval"
