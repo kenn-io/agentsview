@@ -1870,7 +1870,7 @@ func TestDirectBackend_Sync_UnindexedID(t *testing.T) {
 
 		detail, err := backend.Sync(t.Context(), service.SyncInput{ID: excludedID})
 		require.ErrorIs(t, err, service.ErrSessionNotFound)
-		assert.ErrorContains(t, err, "was not found after sync")
+		require.ErrorContains(t, err, "was not found after sync")
 		assert.Nil(t, detail)
 	})
 }
