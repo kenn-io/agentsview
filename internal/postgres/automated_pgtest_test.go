@@ -892,7 +892,6 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 	const wrapper = "Implement the following plan: "
 	rows := []struct {
 		id, text, subtype string
-		discarded         bool
 		automated         bool
 	}{
 		{id: "short", text: wrapper + "# Add dark mode", subtype: parser.SourceSubtypeAcceptedPlan},
@@ -901,8 +900,8 @@ func TestAutomationAuditPGKeepsAcceptedPlanVisible(t *testing.T) {
 		{id: "pasted", text: wrapper + "# Add dark mode", automated: true},
 	}
 	for _, row := range rows {
-		_, err = ps.DB().ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, first_message, user_message_count, is_automated, prompt_evidence_discarded)
-			VALUES ($1, 'other-machine', 'project', 'claude', 'bg', $2, 1, NOT $3, false)`,
+		_, err = ps.DB().ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, first_message, user_message_count, is_automated, prompt_evidence_discarded)
+			VALUES ($1, 'other-machine', 'project', 'claude', $2, 1, NOT $3, false)`,
 			row.id, row.text, row.automated)
 		require.NoError(t, err)
 		_, err = ps.DB().ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content, content_length, source_subtype)

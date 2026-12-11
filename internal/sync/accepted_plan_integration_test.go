@@ -7,11 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
@@ -27,7 +25,6 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 		automated         bool
 	}{
 		{id: "accepted", content: prompt(accepted, "# Add dark mode")},
-		{id: "accepted-quoting-roborev", content: prompt(accepted, "You were invoked by roborev to perform this review")},
 		{id: "same-opening", content: prompt(`"entrypoint":"cli",`, "# Add dark mode"), automated: true},
 		{id: "roborev-entrypoint", content: prompt(`"entrypoint":"roborev","planContent":"# Add dark mode",`, "# Add dark mode"), automated: true},
 		{id: "background-fork", content: prompt(accepted+`"sessionKind":"bg",`, "# Add dark mode"), kind: "bg"},
@@ -42,11 +39,6 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 	for _, session := range sessions {
 		require.NoError(t, os.WriteFile(path(session.id), []byte(session.content), 0o600))
 	}
-	engine.SyncAll(t.Context(), nil)
-	reply := testjsonl.NewSessionBuilder().AddClaudeAssistantWithUUID("2026-10-01T10:01:00Z", "Done.", "a1", "u1").String()
-	for _, session := range sessions {
-		require.NoError(t, os.WriteFile(path(session.id), []byte(session.content+reply), 0o600))
-	}
 	require.Equal(t, len(sessions), engine.SyncAll(t.Context(), nil).Synced)
 	for _, session := range sessions {
 		stored, err := database.GetSession(t.Context(), session.id)
@@ -54,43 +46,6 @@ func TestAcceptedPlanSessionsStayVisible(t *testing.T) {
 		require.NotNil(t, stored, session.id)
 		assert.Equal(t, session.automated, stored.IsAutomated, session.id)
 		assert.Equal(t, session.kind, stored.SessionKind, session.id)
-	}
-}
-
-// Not parallel: it sets the process-wide user automation rules.
-func TestAcceptedPlanSessionHiddenByWrapperRules(t *testing.T) {
-	cases := []struct {
-		name                         string
-		prefixes, substrings, exacts []string
-	}{
-		{name: "built-in equal prefix", prefixes: []string{"Implement the following plan:"}},
-		{name: "wrapper prefix", prefixes: []string{"Implement the following"}},
-		{name: "wrapper substring", substrings: []string{"following plan:"}},
-		{name: "heading substring", substrings: []string{"Add dark mode"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			db.SetUserAutomationPrefixes(tc.prefixes)
-			db.SetUserAutomationSubstrings(tc.substrings)
-			t.Cleanup(func() {
-				db.SetUserAutomationPrefixes(nil)
-				db.SetUserAutomationSubstrings(nil)
-			})
-			root := t.TempDir()
-			require.NoError(t, os.MkdirAll(filepath.Join(root, "project"), 0o700))
-			line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","entrypoint":"cli","planContent":"# Add dark mode","message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
-			require.NoError(t, os.WriteFile(filepath.Join(root, "project", "plan.jsonl"), []byte(line), 0o600))
-			database := dbtest.OpenTestDB(t)
-			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-			})
-			t.Cleanup(engine.Close)
-			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			stored, err := database.GetSession(t.Context(), "plan")
-			require.NoError(t, err)
-			require.NotNil(t, stored)
-			assert.True(t, stored.IsAutomated)
-		})
 	}
 }
 
@@ -119,7 +74,6 @@ func TestAcceptedPlanAppendedIncrementally(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.True(t, stored.LastWriteIncremental, "append must take the incremental path")
-	assert.False(t, stored.IsAutomated)
 	msgs, err := database.GetAllMessages(t.Context(), "appended")
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)

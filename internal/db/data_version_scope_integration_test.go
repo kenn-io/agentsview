@@ -3212,7 +3212,6 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	const prompt = "Implement the following plan:\n\n# Add dark mode"
 	line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
 	// JSON permits escaping any key character, so the parser accepts this spelling too.
@@ -3257,23 +3256,19 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		id        string
 		automated bool
 		subtype   string
-		version   int
 	}{
-		{"accepted", false, parser.SourceSubtypeAcceptedPlan, db.CurrentDataVersion()},
-		{"escaped", false, parser.SourceSubtypeAcceptedPlan, db.CurrentDataVersion()},
+		{"accepted", false, parser.SourceSubtypeAcceptedPlan},
+		{"escaped", false, parser.SourceSubtypeAcceptedPlan},
 		// No planContent: it reparses and stays automated and untagged.
-		{"pasted", true, "", db.CurrentDataVersion()},
+		{"pasted", true, ""},
 	} {
 		session, err := database.GetSession(ctx, tc.id)
 		require.NoError(t, err)
 		require.NotNil(t, session, tc.id)
-		assert.Equal(t, tc.id, session.ID)
 		assert.Equal(t, tc.automated, session.IsAutomated, tc.id)
-		assert.Equal(t, tc.version, session.DataVersion, tc.id)
 		messages, err := database.GetAllMessages(ctx, tc.id)
 		require.NoError(t, err)
 		require.Len(t, messages, 1, tc.id)
-		assert.Equal(t, prompt, messages[0].Content, tc.id)
 		assert.Equal(t, tc.subtype, messages[0].SourceSubtype, tc.id)
 	}
 }

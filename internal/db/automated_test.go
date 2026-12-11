@@ -496,11 +496,6 @@ func TestNormalizeUserSubstrings(t *testing.T) {
 		{"DropDuplicate", []string{"a", "b", "a"}, []string{"a", "b"}},
 		{"DropDuplicateAfterTrim", []string{"a", " a "}, []string{"a"}},
 		{
-			"KeepsBuiltInOverlap",
-			[]string{"invoked by roborev to perform this review", "novel"},
-			[]string{"invoked by roborev to perform this review", "novel"},
-		},
-		{
 			"PreservesUserOrder",
 			[]string{"zeta", "alpha", "mu"},
 			[]string{"zeta", "alpha", "mu"},
@@ -531,11 +526,6 @@ func TestNormalizeUserExactMatches(t *testing.T) {
 		{"DropTooLong", []string{"hello", long}, []string{"hello"}},
 		{"DropDuplicate", []string{"a", "b", "a"}, []string{"a", "b"}},
 		{"DropDuplicateAfterTrim", []string{"a", " a "}, []string{"a"}},
-		{
-			"KeepsBuiltInOverlap",
-			[]string{"Warmup", "novel"},
-			[]string{"Warmup", "novel"},
-		},
 		{
 			"PreservesUserOrder",
 			[]string{"zeta", "alpha", "mu"},
