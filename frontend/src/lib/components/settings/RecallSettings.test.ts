@@ -288,6 +288,28 @@ describe("RecallSettings", () => {
     });
   });
 
+  it("drops the saved key hint once a new key or server is typed", async () => {
+    settings.recallExtract = saved({
+      enabled: true,
+      endpoint: "https://api.example.test/…",
+      model: "qwen3:8b",
+      api_key_source: "saved",
+    });
+    render(RecallSettings);
+    const keyInput = screen.getByLabelText("API key") as HTMLInputElement;
+
+    await fireEvent.input(keyInput, { target: { value: "sk-new" } });
+    expect(screen.queryByText("Saved key")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
+
+    await fireEvent.input(keyInput, { target: { value: "" } });
+    expect(screen.getByText("Saved key")).toBeTruthy();
+
+    await fireEvent.input(serverInput(), { target: { value: "https://other.example.test/v1" } });
+    expect(screen.queryByText("Saved key")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
+  });
+
   it("hides file paths in a Test error", async () => {
     render(RecallSettings);
     testRoute.mockRejectedValueOnce(
