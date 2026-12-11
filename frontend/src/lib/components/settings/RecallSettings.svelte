@@ -49,6 +49,14 @@
   const canTurnOn = $derived(
     !!model && (testState === "works" || (!endpoint && !keyInput && !removeKey && model === saved?.model)),
   );
+  // A chosen model that Test hasn't checked is why the switch and Save wait.
+  // The key's removal hint already says so while only the key is dropped.
+  const needsTest = $derived(
+    !!model &&
+      (testState === "idle" || testState === "listed") &&
+      !canTurnOn &&
+      !(removeKey && !keyInput && !endpoint),
+  );
   // Before a Test, the saved model is the only choice.
   const modelChoices = $derived(models.length > 0 ? models : saved?.model ? [saved.model] : []);
   const modelOptions: TypeaheadOption[] = $derived(modelChoices.map((name) => ({ name, label: name })));
@@ -233,7 +241,7 @@
       </div>
     </div>
 
-    <div class="setting-row">
+    <div class="setting-row test-setting-row">
       <span class="setting-label"></span>
       <div class="test-row" role="status" aria-live="polite">
         <Button disabled={unavailable || busy || !canTest} onclick={() => void test()}>
@@ -251,6 +259,9 @@
           <span class="test-ok">{m.settings_recall_test_works()}</span>
         {:else if testState === "failed"}
           <span class="setting-error">{testError}</span>
+        {/if}
+        {#if needsTest}
+          <span class="setting-hint">{m.settings_recall_test_needed()}</span>
         {/if}
       </div>
     </div>
@@ -345,6 +356,11 @@
   .control-stack :global(.setting-input.kit-text-input input::placeholder) {
     color: var(--text-muted);
     opacity: 0.7;
+  }
+
+  /* Test sits closer to the fields it checks than to the switch below. */
+  .test-setting-row {
+    margin-top: calc(var(--space-3) - var(--space-5));
   }
 
   .toggle-row :global(.kit-toggle__label) {
