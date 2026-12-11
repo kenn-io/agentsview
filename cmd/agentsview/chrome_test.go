@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -536,4 +537,55 @@ func TestPublishChromeExtensionRestoresPrevious(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(folder, "a.js"))
 	require.NoError(t, err)
 	assert.Equal(t, "v1", string(got))
+}
+
+func TestChromeSetupKeepsGoingWhenOldExtensionCannotBeDeleted(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix directory permissions")
+	}
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	manifest := `{"key":"dGVzdA=="}`
+	folder, err := setupChrome(dir, home, executable, chromeTestAssets(map[string]string{"manifest.json": manifest, "lib/a.js": "a1"}), register)
+	require.NoError(t, err)
+	lib := filepath.Join(folder, "lib")
+	require.NoError(t, os.Chmod(lib, 0o500))
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+	folder, err = setupChrome(dir, home, executable, chromeTestAssets(map[string]string{"manifest.json": manifest, "lib/a.js": "a2"}), register)
+	require.NoError(t, err)
+	got, err := os.ReadFile(filepath.Join(folder, "lib", "a.js"))
+	require.NoError(t, err)
+	assert.Equal(t, "a2", string(got))
+}
+
+func TestChromeSetupNamesExtensionWhenItCannotMove(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix directory permissions")
+	}
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	assets := chromeTestAssets(map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1"})
+	folder, err := setupChrome(dir, home, executable, assets, register)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(folder, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	_, err = setupChrome(dir, home, executable, assets, register)
+	require.ErrorIs(t, err, fs.ErrPermission)
+	assert.Contains(t, err.Error(), folder)
+	assert.NotContains(t, err.Error(), ".extension-")
 }

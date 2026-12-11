@@ -173,29 +173,34 @@ func (r chromeHostSocketReader) Read(p []byte) (int, error) {
 
 // publishChromeExtension swaps the staged extension in tmp/new into folder.
 // If the swap fails, the previous release is moved back; if that also fails,
-// it stays in tmp/old and the error names it.
+// it stays in tmp/old and the error names it. Once the swap succeeds, a failed
+// delete of tmp leaves only a hidden scratch folder, so setup goes on.
 func publishChromeExtension(tmp, folder string) error {
 	backup := filepath.Join(tmp, "old")
 	moved := true
-	if err := os.Rename(folder, backup); err != nil {
+	if err := atomicfile.RenameNoReplace(folder, backup); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			_ = os.RemoveAll(tmp)
-			return err
+			if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+				err = linkErr.Err
+			}
+			return fmt.Errorf("replace extension %s: %w", folder, err)
 		}
 		moved = false
 	}
-	if err := os.Rename(filepath.Join(tmp, "new"), folder); err != nil {
+	if err := atomicfile.RenameNoReplace(filepath.Join(tmp, "new"), folder); err != nil {
 		if !moved {
 			_ = os.RemoveAll(tmp)
 			return err
 		}
-		if restoreErr := os.Rename(backup, folder); restoreErr != nil {
+		if restoreErr := atomicfile.RenameNoReplace(backup, folder); restoreErr != nil {
 			return fmt.Errorf("%w; restoring the previous extension failed: %w; it is kept in %s", err, restoreErr, backup)
 		}
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	return os.RemoveAll(tmp)
+	_ = os.RemoveAll(tmp)
+	return nil
 }
 
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {
