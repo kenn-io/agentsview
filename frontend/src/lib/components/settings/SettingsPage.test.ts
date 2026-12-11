@@ -100,7 +100,9 @@ describe("SettingsPage", () => {
       await tick();
       await tick();
       const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-      expect(visible.textContent).toContain("Token used to publish Gists and load pull-request totals.");
+      expect(visible.textContent).toContain(
+        "Token used to publish Gists and load pull-request totals.",
+      );
     } finally {
       unmount(component);
     }
