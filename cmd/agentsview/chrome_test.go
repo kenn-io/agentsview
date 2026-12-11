@@ -461,3 +461,79 @@ func TestChromeImportArguments(t *testing.T) {
 		})
 	}
 }
+
+func chromeTestAssets(files map[string]string) fstest.MapFS {
+	assets := fstest.MapFS{}
+	for name, data := range files {
+		assets["chrome-extension/"+name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	return assets
+}
+
+func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "b.js": "b1"}
+	folder, err := setupChrome(dir, home, executable, chromeTestAssets(v1), register)
+	require.NoError(t, err)
+
+	v2 := map[string]string{
+		"manifest.json":                  `{"key":"dGVzdA==","v":2}`,
+		"a.js":                           "a2",
+		"b.js":                           "b2",
+		strings.Repeat("z", 256) + ".js": "too long",
+	}
+	_, err = setupChrome(dir, home, executable, chromeTestAssets(v2), register)
+	require.Error(t, err)
+	for name, want := range v1 {
+		got, err := os.ReadFile(filepath.Join(folder, name))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got), name)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "chrome"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), ".extension-"), entry.Name())
+	}
+}
+
+func TestChromeSetupReplacesExtension(t *testing.T) {
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	manifest := `{"key":"dGVzdA=="}`
+	_, err := setupChrome(dir, home, executable, chromeTestAssets(map[string]string{"manifest.json": manifest, "old_only.js": "old", "a.js": "a1"}), register)
+	require.NoError(t, err)
+	folder, err := setupChrome(dir, home, executable, chromeTestAssets(map[string]string{"manifest.json": manifest, "a.js": "a2"}), register)
+	require.NoError(t, err)
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	assert.ElementsMatch(t, []string{"manifest.json", "a.js"}, names)
+	got, err := os.ReadFile(filepath.Join(folder, "a.js"))
+	require.NoError(t, err)
+	assert.Equal(t, "a2", string(got))
+}
+
+func TestPublishChromeExtensionRestoresPrevious(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "extension")
+	require.NoError(t, os.Mkdir(folder, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "a.js"), []byte("v1"), 0o600))
+	tmp := filepath.Join(dir, "tmp")
+	require.NoError(t, os.Mkdir(tmp, 0o700))
+	require.Error(t, publishChromeExtension(tmp, folder))
+	got, err := os.ReadFile(filepath.Join(folder, "a.js"))
+	require.NoError(t, err)
+	assert.Equal(t, "v1", string(got))
+}
