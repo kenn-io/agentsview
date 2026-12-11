@@ -574,6 +574,58 @@ func buildLabels(paths []string) []string {
 	return labels
 }
 
+type attemptRunner func(context.Context, compareConfig, clientName, question, int, *buildEnv) (attemptResult, error)
+
+// runAttempts runs every client, question, attempt, and build, appending each
+// result to results.jsonl in the output directory as it finishes, so a failed
+// or interrupted batch keeps the runs it paid for.
+func runAttempts(
+	ctx context.Context, cfg compareConfig, clients []clientName, questions []question,
+	builds []*buildEnv, run attemptRunner,
+) ([]attemptResult, error) {
+	log, err := os.OpenFile(filepath.Join(cfg.outputDir, "results.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer log.Close()
+	var mu sync.Mutex
+	var runs []attemptResult
+	record := func(result attemptResult) error {
+		line, err := json.Marshal(result)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		runs = append(runs, result)
+		_, err = log.Write(append(line, '\n'))
+		return err
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(cfg.parallel)
+	for _, client := range clients {
+		for _, q := range questions {
+			for attempt := 1; attempt <= cfg.runs; attempt++ {
+				group.Go(func() error {
+					for _, b := range buildOrder(builds, attempt) {
+						result, err := run(groupCtx, cfg, client, q, attempt, b)
+						if err != nil {
+							return err
+						}
+						if err := record(result); err != nil {
+							return err
+						}
+						fmt.Printf("%s %-24s run %d %-10s right=%v no-direct-reads=%v %s\n", client, q.Name,
+							attempt, b.label, result.Right, result.NoDirectReads, result.Failed)
+					}
+					return nil
+				})
+			}
+		}
+	}
+	return runs, group.Wait()
+}
+
 func runCompare(ctx context.Context, cfg compareConfig) error {
 	probeDir, err := os.MkdirTemp("", "memory-e2e-probe-*")
 	if err != nil {
@@ -627,30 +679,7 @@ func runCompare(ctx context.Context, cfg compareConfig) error {
 		})
 	}
 	clients, _ := selectedClients(cfg.clients)
-	var mu sync.Mutex
-	group, groupCtx := errgroup.WithContext(ctx)
-	group.SetLimit(cfg.parallel)
-	for _, client := range clients {
-		for _, q := range questions {
-			for attempt := 1; attempt <= cfg.runs; attempt++ {
-				group.Go(func() error {
-					for _, b := range buildOrder(builds, attempt) {
-						result, err := runAttempt(groupCtx, cfg, client, q, attempt, b)
-						if err != nil {
-							return err
-						}
-						mu.Lock()
-						report.Runs = append(report.Runs, result)
-						mu.Unlock()
-						fmt.Printf("%s %-24s run %d %-10s right=%v no-direct-reads=%v %s\n", client, q.Name,
-							attempt, b.label, result.Right, result.NoDirectReads, result.Failed)
-					}
-					return nil
-				})
-			}
-		}
-	}
-	if err := group.Wait(); err != nil {
+	if report.Runs, err = runAttempts(ctx, cfg, clients, questions, builds, runAttempt); err != nil {
 		return err
 	}
 	report.FinishedAt = time.Now().UTC()

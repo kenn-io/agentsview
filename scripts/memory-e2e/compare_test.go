@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -331,4 +333,26 @@ func TestBuildEnvRefusesExistingDirectory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, string(got))
 	}
+}
+
+func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
+	dir := t.TempDir()
+	cfg := compareConfig{config: config{outputDir: dir, runs: 2}, parallel: 1}
+	builds := []*buildEnv{{label: "b"}}
+	questions := []question{{Name: "q", Set: "tune"}}
+	run := func(_ context.Context, _ compareConfig, client clientName, q question, attempt int, b *buildEnv) (attemptResult, error) {
+		if attempt == 2 {
+			return attemptResult{}, errors.New("disk full")
+		}
+		return attemptResult{Client: client, Question: q.Name, Attempt: attempt, Build: b.label, Right: true}, nil
+	}
+	_, err := runAttempts(context.Background(), cfg, []clientName{clientClaude}, questions, builds, run)
+	require.ErrorContains(t, err, "disk full")
+	body, err := os.ReadFile(filepath.Join(dir, "results.jsonl"))
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	require.Len(t, lines, 1)
+	var got attemptResult
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &got))
+	assert.Equal(t, attemptResult{Client: clientClaude, Question: "q", Attempt: 1, Build: "b", Right: true}, got)
 }

@@ -110,7 +110,9 @@ its source paths may decode differently. You make the copy and decide what it ho
 it doesn't contain your own Claude Code or Codex config directory. `--questions`
 takes a file shaped like the checked-in one. Artifacts, including
 `compare-result.json`, go to a new `memory-e2e-*` temp directory, or to
-`--output`, which must not exist yet.
+`--output`, which must not exist yet. Each run's result is appended to `results.jsonl`
+as it finishes, so a batch that fails or is interrupted keeps the runs it
+finished.
 
 To build the emptied-descriptions control, check out the build to compare in a
 throwaway worktree, set every MCP tool's `Description` in `internal/mcp` to
