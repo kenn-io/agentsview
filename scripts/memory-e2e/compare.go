@@ -304,7 +304,7 @@ func startBuild(ctx context.Context, cfg compareConfig, dir, label, bin string) 
 		return nil, fmt.Errorf("memory-e2e compare: index archive for %s: %w: %s", label, err, out)
 	}
 	b.indexTime = time.Since(started)
-	if b.protected, err = protectedPaths(ctx, filepath.Join(b.dataDir, "sessions.db")); err != nil {
+	if b.protected, err = protectedPaths(ctx, filepath.Join(b.dataDir, "sessions.db"), cfg.archive); err != nil {
 		return nil, fmt.Errorf("memory-e2e compare: %s: %w", label, err)
 	}
 	server, err := startFixtureServer(ctx, entry, b.dataDir, dir)

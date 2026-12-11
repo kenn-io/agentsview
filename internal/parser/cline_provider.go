@@ -42,7 +42,6 @@ func newClineProviderFactory(def AgentDef) ProviderFactory {
 					return clineFingerprintSource(ctx, src.Path)
 				}),
 				WithFileStoredSourceHintScope(clineStoredSourceHintScope),
-				WithFileCompanions(clineTranscriptCompanions),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return clineParseFile(ctx, src, req)
 				}),
@@ -250,24 +249,6 @@ func clineSessionPathParts(
 		return "", "", "", false
 	}
 	return sessionDir, sessionID, filename, true
-}
-
-// clineTranscriptCompanions lists the session's messages file and each
-// teammate transcript beside its <id>.json source.
-func clineTranscriptCompanions(metaPath string) []string {
-	sessionDir := filepath.Dir(metaPath)
-	sessionID := filepath.Base(sessionDir)
-	out := []string{filepath.Join(sessionDir, sessionID+".messages.json")}
-	entries, err := os.ReadDir(sessionDir)
-	if err != nil {
-		return out
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() && IsClineTeammateMessagesFile(sessionID, entry.Name()) {
-			out = append(out, filepath.Join(sessionDir, entry.Name()))
-		}
-	}
-	return out
 }
 
 func isClineSessionFileName(sessionID, filename string) bool {

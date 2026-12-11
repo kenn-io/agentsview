@@ -24,6 +24,11 @@ func indexedArchive(t *testing.T) (string, string) {
 	home := filepath.Join(root, "home")
 	require.NoError(t, os.MkdirAll(realHome, 0o700))
 	require.NoError(t, os.Symlink(realHome, home))
+	outside := filepath.Join(root, "outside")
+	require.NoError(t, os.MkdirAll(outside, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "ext.jsonl"), []byte("x"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(realHome, ".claude/projects"), 0o700))
+	require.NoError(t, os.Symlink(outside, filepath.Join(realHome, ".claude/projects/ext")))
 	for _, rel := range []string{
 		".claude/projects/p/s.jsonl",
 		".claude/projects/p/notes.md",
@@ -61,6 +66,7 @@ func indexedArchive(t *testing.T) (string, string) {
 		path  *string
 	}{
 		{"claude", at(".claude/projects/p/s.jsonl")},
+		{"claude", at(".claude/projects/ext/ext.jsonl")},
 		{"claude", at(".claude/projects/a#b/c.jsonl")},
 		{"claude", at(".claude/projects/p/x#y.jsonl")},
 		{"codex", at(".codex/sessions/2026/10/05/r.jsonl")},
@@ -106,31 +112,23 @@ func indexedArchive(t *testing.T) (string, string) {
 
 func TestProtectedPathsComeFromTheIndex(t *testing.T) {
 	realHome, dbPath := indexedArchive(t)
-	got, err := protectedPaths(t.Context(), dbPath)
+	got, err := protectedPaths(t.Context(), dbPath, realHome)
 	require.NoError(t, err)
-	var rels []string
-	for _, path := range got {
-		if rel, err := filepath.Rel(realHome, path); err == nil && !strings.HasPrefix(rel, "..") {
-			rels = append(rels, filepath.ToSlash(rel))
-		}
-	}
-	assert.ElementsMatch(t, []string{
+	protected := newPathSet(got)
+	// The archive covers every file in it, whether or not the build indexed it
+	// or knows it as a companion of one that it did.
+	for _, rel := range []string{
 		".claude/projects/p/s.jsonl",
-		".claude/projects/p/s/subagents/agent-1.jsonl",
-		".claude/projects/p/empty.jsonl",
-		".claude/projects/a#b/c.jsonl",
-		".claude/projects/p/x#y.jsonl",
-		".codex/sessions/2026/10/05/r.jsonl",
-		".codex/sessions/2026/10/05/bad.jsonl",
-		".local/share/goose/sessions/sessions.db",
-		".local/share/goose/sessions/sessions.db-wal",
-		".hermes/profiles/profile#one/state.db",
-		"roo/tasks/t1/history_item.json",
-		"roo/tasks/t1/ui_messages.json",
+		".claude/projects/p/notes.md",
 		".claude/projects/p/s/tool-results/out.txt",
-		"cline/sessions/s1/s1.json",
 		"cline/sessions/s1/s1.messages.json",
-	}, rels)
+		"roo/tasks/t1/ui_messages.json",
+	} {
+		assert.True(t, protected.has(filepath.Join(realHome, filepath.FromSlash(rel))), rel)
+	}
+	// Indexed sources a symlink in the archive leads out of it stay covered.
+	assert.True(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "ext.jsonl")))
+	assert.False(t, protected.has(filepath.Join(filepath.Dir(realHome), "outside", "other.jsonl")))
 	assert.Contains(t, got, dbPath)
 	assert.Contains(t, got, dbPath+"-wal")
 }
@@ -157,7 +155,7 @@ func TestProtectedPathsRejectUnusableIndex(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}
-			_, err = protectedPaths(t.Context(), dbPath)
+			_, err = protectedPaths(t.Context(), dbPath, t.TempDir())
 			require.ErrorContains(t, err, tt.want)
 		})
 	}

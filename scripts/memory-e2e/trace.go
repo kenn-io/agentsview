@@ -42,15 +42,17 @@ func traceArgs(log string, argv []string) []string {
 }
 
 // protectedPaths lists the files a direct read would take session data
-// from: every source file and session database the build indexed, as its
-// sessions.db records them, every transcript it found but skipped or failed
-// to parse, the transcript companions each provider reads beside them, their
-// SQLite sidecars, and the build's own database. A database written by a
-// newer AgentsView is an error, since its paths may decode differently. Paths
-// are resolved through symlinks so they match the kernel paths strace
-// prints. An index with no session file is an error, since every run would
-// then look read-free.
-func protectedPaths(ctx context.Context, dbPath string) ([]string, error) {
+// from: the whole archive, which holds only session data, every source file
+// and session database the build indexed, as its sessions.db records them,
+// every transcript it found but skipped or failed to parse, their SQLite
+// sidecars, and the build's own database. The archive covers the files a
+// provider reads beside a transcript without a list of them per provider; the
+// indexed paths cover sources a symlink in the archive leads out of it. A
+// database written by a newer AgentsView is an error, since its paths may
+// decode differently. Paths are resolved through symlinks so they match the
+// kernel paths strace prints. An index with no session file is an error,
+// since every run would then look read-free.
+func protectedPaths(ctx context.Context, dbPath, archive string) ([]string, error) {
 	conn, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro")
 	if err != nil {
 		return nil, err
@@ -65,13 +67,13 @@ func protectedPaths(ctx context.Context, dbPath string) ([]string, error) {
 			version, db.CurrentDataVersion())
 	}
 	rows, err := conn.QueryContext(ctx, `
-		SELECT agent, file_path FROM sessions WHERE COALESCE(file_path, '') != ''
+		SELECT file_path, 0 FROM sessions WHERE COALESCE(file_path, '') != ''
 		UNION ALL
-		SELECT ?, file_path FROM claude_subagent_sources
+		SELECT file_path, 0 FROM claude_subagent_sources
 		UNION ALL
-		SELECT '', file_path FROM skipped_files
+		SELECT file_path, 1 FROM skipped_files
 		UNION ALL
-		SELECT '', cache_key FROM source_failures`, string(parser.AgentClaude))
+		SELECT cache_key, 1 FROM source_failures`)
 	if err != nil {
 		return nil, fmt.Errorf("memory-e2e compare: read indexed sources: %w", err)
 	}
@@ -88,17 +90,16 @@ func protectedPaths(ctx context.Context, dbPath string) ([]string, error) {
 		}
 	}
 	for rows.Next() {
-		var agent, stored string
-		if err := rows.Scan(&agent, &stored); err != nil {
+		var stored string
+		var isKey bool
+		if err := rows.Scan(&stored, &isKey); err != nil {
 			return nil, err
 		}
-		if agent == "" {
-			agent, stored = splitSkipKey(stored)
+		if isKey {
+			stored = skipKeyPath(stored)
 		}
-		for _, path := range sourceFiles(parser.AgentType(agent), stored) {
-			for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-				add(path + suffix)
-			}
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			add(sourceFile(stored) + suffix)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -107,35 +108,31 @@ func protectedPaths(ctx context.Context, dbPath string) ([]string, error) {
 	if len(out) == 0 {
 		return nil, errors.New("memory-e2e compare: the build indexed no session files from --archive")
 	}
+	out = append(out, resolvePath(archive))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		out = append(out, filepath.Join(resolvePath(filepath.Dir(dbPath)), filepath.Base(dbPath)+suffix))
 	}
 	return out, nil
 }
 
-// sourceFiles maps one stored source path to the files it reads: the path
+// sourceFile maps one stored source path to the file it reads: the path
 // itself when it is a file, else the container of a virtual source such as
-// a database row (<db>#<id>), plus the provider's transcript companions.
-// Checking the literal path first keeps a '#' in a real directory or file
-// name intact.
-func sourceFiles(agent parser.AgentType, stored string) []string {
+// a database row (<db>#<id>). Checking the literal path first keeps a '#' in a
+// real directory or file name intact.
+func sourceFile(stored string) string {
 	if _, err := os.Stat(stored); err != nil {
 		if container, _, ok := parser.ParseVirtualSourcePath(stored); ok {
-			return []string{container}
+			return container
 		}
 	}
-	return append([]string{stored}, parser.SourceCompanionPaths(agent, stored)...)
+	return stored
 }
 
-// splitSkipKey splits a skip or failure cache key, <path>?agent=<agent>
-// with an optional ?suffix, into its agent and path.
-func splitSkipKey(key string) (string, string) {
-	path, qualified, ok := strings.Cut(key, db.ProviderAgentSkipMarker)
-	if !ok {
-		return "", key
-	}
-	agent, _, _ := strings.Cut(qualified, "?")
-	return agent, path
+// skipKeyPath returns the path of a skip or failure cache key,
+// <path>?agent=<agent> with an optional ?suffix.
+func skipKeyPath(key string) string {
+	path, _, _ := strings.Cut(key, db.ProviderAgentSkipMarker)
+	return path
 }
 
 func resolvePath(path string) string {

@@ -27,7 +27,6 @@ func newGrokProviderFactory(def AgentDef) ProviderFactory {
 				}),
 				WithFileFingerprint(grokFingerprintSource),
 				WithFileParse(grokParseFile),
-				WithFileCompanions(grokTranscriptCompanions),
 			)
 		},
 	)
@@ -273,25 +272,6 @@ func grokCompanionFiles(summaryPath string) map[string]string {
 		"updates":        filepath.Join(dir, "updates.jsonl"),
 		"prompt_context": filepath.Join(dir, "prompt_context.json"),
 	}
-}
-
-// grokTranscriptCompanions lists the files beside summary.json that the
-// parser reads, in sorted label order, plus a subagent's parent meta file.
-func grokTranscriptCompanions(summaryPath string) []string {
-	companions := grokCompanionFiles(summaryPath)
-	labels := make([]string, 0, len(companions))
-	for label := range companions {
-		labels = append(labels, label)
-	}
-	sort.Strings(labels)
-	out := make([]string, 0, len(labels)+1)
-	for _, label := range labels {
-		out = append(out, companions[label])
-	}
-	if metaPath := grokParentSubagentMetaPath(summaryPath); metaPath != "" {
-		out = append(out, metaPath)
-	}
-	return out
 }
 
 func grokParseFile(

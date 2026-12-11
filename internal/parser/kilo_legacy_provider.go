@@ -42,7 +42,6 @@ func newKiloLegacyProviderFactory(def AgentDef) ProviderFactory {
 				WithFileFingerprint(func(ctx context.Context, src singleFileSource) (SourceFingerprint, error) {
 					return kiloLegacyFingerprintSource(ctx, src.Path)
 				}),
-				WithFileCompanions(kiloLegacyTranscriptCompanions),
 				WithFileParse(func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error) {
 					return kiloLegacyParseFile(ctx, src, req)
 				}),
@@ -211,16 +210,6 @@ func kiloLegacyParseFile(
 		Messages:    msgs,
 		UsageEvents: sess.UsageEvents,
 	}}, nil, nil
-}
-
-// kiloLegacyTranscriptCompanions lists the task files beside
-// task_metadata.json that the parser reads.
-func kiloLegacyTranscriptCompanions(metadataPath string) []string {
-	taskDir := filepath.Dir(metadataPath)
-	return []string{
-		filepath.Join(taskDir, "ui_messages.json"),
-		filepath.Join(taskDir, "api_conversation_history.json"),
-	}
 }
 
 func kiloLegacyProviderCapabilities() Capabilities {

@@ -1066,15 +1066,6 @@ func (s openCodeFormatSourceSet) sourceMtimeWithComposite(ctx context.Context,
 	return mtime, "", false, err
 }
 
-// companionFiles lists a file-backed session's message and part files. A
-// database-backed session has none beside its container.
-func (s openCodeFormatSourceSet) companionFiles(sessionPath string) []string {
-	if _, _, sqlite := s.spec.parseVirtual(sessionPath); sqlite {
-		return nil
-	}
-	return openCodeStorageSessionInputs(sessionPath)
-}
-
 func (s openCodeFormatSourceSet) Fingerprint(
 	ctx context.Context,
 	source SourceRef,

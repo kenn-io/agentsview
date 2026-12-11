@@ -2524,41 +2524,6 @@ func openCodeStorageSessionMtime(
 	return fileMtime, nil
 }
 
-// openCodeStorageSessionInputs lists the message and part files a parse of the
-// file-backed session at sessionPath reads.
-func openCodeStorageSessionInputs(sessionPath string) []string {
-	root := filepath.Dir(filepath.Dir(filepath.Dir(
-		filepath.Dir(sessionPath),
-	)))
-	sessionID := strings.TrimSuffix(
-		filepath.Base(sessionPath), filepath.Ext(sessionPath),
-	)
-	var out []string
-	messageDir := filepath.Join(root, "storage", "message", sessionID)
-	for _, msg := range openCodeStorageJSONFiles(messageDir) {
-		out = append(out, msg)
-		messageID := strings.TrimSuffix(filepath.Base(msg), ".json")
-		out = append(out, openCodeStorageJSONFiles(
-			filepath.Join(root, "storage", "part", messageID),
-		)...)
-	}
-	return out
-}
-
-func openCodeStorageJSONFiles(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
-			out = append(out, filepath.Join(dir, entry.Name()))
-		}
-	}
-	return out
-}
-
 func mustEntryMtime(entry os.DirEntry) int64 {
 	info, err := entry.Info()
 	if err != nil {

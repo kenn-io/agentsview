@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -32,7 +31,6 @@ func newVibeProviderFactory(def AgentDef) ProviderFactory {
 				}),
 				WithFileFingerprint(vibeFingerprintSource),
 				WithFileParse(vibeParseFile),
-				WithFileCompanions(vibeTranscriptCompanions),
 			)}
 		},
 	)}
@@ -74,21 +72,6 @@ func (p *vibeProvider) ParseSourceSize(ctx context.Context, source SourceRef) (i
 		size += info.Size()
 	}
 	return size, nil
-}
-
-// vibeTranscriptCompanions lists the files a parse reads besides the stored
-// source: meta.json for a flat session, every generation, chunk, and journal
-// file for a unified one.
-func vibeTranscriptCompanions(sourcePath string) []string {
-	sessionDir := filepath.Dir(sourcePath)
-	paths := []string{filepath.Join(sessionDir, "meta.json")}
-	if _, unified := VibeUnifiedSessionID(sourcePath); unified {
-		var err error
-		if paths, err = vibeUnifiedParseInputs(sessionDir); err != nil {
-			return nil
-		}
-	}
-	return slices.DeleteFunc(paths, func(path string) bool { return path == sourcePath })
 }
 
 type vibeSourceSet struct{ singleFileSourceSet }
