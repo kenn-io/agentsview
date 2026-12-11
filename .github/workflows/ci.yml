@@ -359,7 +359,7 @@ jobs:
         uses: $/.github/actions/go-cache-restore
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
-          owner: &test-cache-owner ${{ matrix.testSet != 'lint' && (runner.os != 'Linux' || matrix.testSet == 'other') }}
+          owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
 
@@ -505,7 +505,7 @@ jobs:
 
       - name: Resolve linter version
         id: linter_version
-        if: runner.os == 'macOS' || (runner.os == 'Windows' && matrix.testSet == 'lint')
+        if: (runner.os == 'macOS' && matrix.testSet != 'cli') || (runner.os == 'Windows' && matrix.testSet == 'lint')
         shell: bash
         run: |
           version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
@@ -559,20 +559,25 @@ jobs:
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
 
-      - name: Run archive, CLI, signing, and volume identity tests (macOS)
-        if: runner.os == 'macOS'
+      - name: Run archive, signing, and volume identity tests (macOS)
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
+        env:
+          CGO_ENABLED: "1"
+
+      - name: Run CLI tests (macOS)
+        if: runner.os == 'macOS' && matrix.testSet == 'cli'
         run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=10m
           # The full CLI suite can exceed its package timer before parallel tests start.
           # Use the same complementary name groups as Windows, keeping every test.
           cli_prefix='^Test[A-P]'
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-cli-a-p.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-cli-a-p-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-cli-rest.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-cli-rest-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-a-p.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-a-p-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-rest.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-rest-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
       - name: Run file identity and signing race tests (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-race-reruns.txt --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
@@ -588,12 +593,13 @@ jobs:
           name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
           path: |
             gotestsum/${{ matrix.suite }}.json
-            gotestsum/${{ matrix.suite }}-cli-*.json
+            gotestsum/${{ matrix.suite }}-a-p.json
+            gotestsum/${{ matrix.suite }}-rest.json
           retention-days: 14
           if-no-files-found: ignore
 
       - name: Upload gotestsum macos-race results
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && matrix.testSet != 'cli'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-macos-race-attempt-${{ github.run_attempt }}
@@ -615,15 +621,15 @@ jobs:
         if: *test-cache-owner
         uses: $/.github/actions/go-cache-save
 
-      # Save the test group before the linter restore replaces GO_CACHE_*.
+      # The CLI shard owns the shared macOS test cache; this shard owns the macOS linter cache.
       - name: Restore macOS linter cache
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         uses: $/.github/actions/go-cache-restore
         with: *linter-cache
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         run: |
           export PATH="$GOBIN:$PATH"
           # The cache key validates the binary without checkout timestamps.
@@ -637,7 +643,7 @@ jobs:
           GOBIN: ${{ runner.temp }}/golangci-lint/bin
 
       - name: Run Go linters (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         run: '"$GOBIN/custom-gcl" run ./internal/volumeid ./internal/rawcapture ./internal/requestsign'
         env:
           CGO_ENABLED: "1"
@@ -645,7 +651,7 @@ jobs:
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
 
       - name: Save macOS linter cache
-        if: ${{ !cancelled() && runner.os == 'macOS' && steps.prepare_macos_linter.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.testSet != 'cli' && steps.prepare_macos_linter.outcome == 'success' }}
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
 
@@ -684,6 +690,11 @@ jobs:
             name: macos-latest
             suite: macos
             timeout: 29
+          - os: macos-latest
+            name: macos-latest, CLI
+            testSet: cli
+            suite: macos-cli
+            timeout: 30
     steps: *go-test-steps
 
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
