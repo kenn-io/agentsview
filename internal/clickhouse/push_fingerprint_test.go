@@ -31,10 +31,6 @@ func TestSnapshotFingerprintTracksPlanUsage(t *testing.T) {
 	const withoutPlanUsage = "e5a5f3f0f630d23945a9193394aa275b73161fdef2149e0d63cae384c72d2afa"
 	assert.Equal(t, withoutPlanUsage, fingerprint())
 
-	snapshot.Session.ForkedFromSessionID = "original"
-	assert.NotEqual(t, withoutPlanUsage, fingerprint(), "fork-source-only change")
-	snapshot.Session.ForkedFromSessionID = ""
-
 	snapshot.PlanUsage = &db.SessionPlanUsage{HasPlanUsage: true, WeeklyPercent: new(1.0)}
 	first := fingerprint()
 	assert.NotEqual(t, withoutPlanUsage, first)

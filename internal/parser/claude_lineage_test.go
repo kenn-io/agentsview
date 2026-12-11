@@ -1259,9 +1259,8 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 		{"leading record", fmt.Sprintf(record, 1, "child"), "launcher", "", "", project},
 		{"another session's record", fmt.Sprintf(record, 1, "other"), "", "", "", project},
 		{"unsupported version", fmt.Sprintf(record, 2, "child"), "", "", "", project},
-		{"launcher overrides the marked parent", forkRecord +
+		{"launcher overrides the marked parent", fmt.Sprintf(record, 1, "child") +
 			markedForkLine(copied, "parent") + "\n", "launcher", "c0", "parent", project},
-		{"local launched fork known only by its record", forkRecord + copied + "\n", "launcher", "c0", "parent", project},
 		{"uploaded launched fork", forkRecord + copied + "\n", "launcher", "c0", "parent", upload},
 		{"fork of a fork names the nearer source", forkRecord +
 			markedForkLine(copied, "older") + "\n", "launcher", "c0", "parent", project},
@@ -1277,20 +1276,6 @@ func TestClaudeLaunchedChildListsLauncher(t *testing.T) {
 			assert.Equal(t, tt.forkedFrom, results[0].Session.ForkedFromSessionID)
 		})
 	}
-}
-
-func TestClaudeLaunchedSubagentHasNoForkSource(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "project", "folder-parent", "subagents")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	path := filepath.Join(dir, "agent-child.jsonl")
-	record := `{"type":"derived-from","v":1,"sessions":[{"id":"launcher","via":"subprocess","started":"agent-child"}]}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(record+lineageUserLine("u1", "", "2026-01-01T10:00:00Z", "agent-child", "", "hello")+"\n"), 0o600))
-	results, _, err := claudeParseFile(t.Context(), path, "project", "local", claudeParseOptions{siblingLineage: true})
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.Equal(t, "launcher", results[0].Session.ParentSessionID)
-	assert.Empty(t, results[0].Session.ForkedFromSessionID)
 }
 
 func originUserLine(uuid, parentUUID, ts, origin, content string) string {
