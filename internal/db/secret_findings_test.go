@@ -583,3 +583,29 @@ func TestOrphanCopyPreservesToolCallIndex(t *testing.T) {
 		"SecretFindingSource (call_index=1 resolved to wrong tool call; "+
 			"ORDER BY otc.id may be missing from orphan copy)")
 }
+
+func TestSecretScanCandidatesNewestEndedFirstPaging(t *testing.T) {
+	d := testDB(t)
+	// Start order and end order disagree, so only the end time orders them.
+	for id, ended := range map[string]string{
+		"a": "2026-01-01T03:00:00Z", "b": "2026-01-01T01:00:00Z", "c": "2026-01-01T02:00:00Z",
+	} {
+		insertSession(t, d, id, "proj", func(s *Session) {
+			s.MessageCount = 1
+			s.EndedAt = &ended
+		})
+	}
+	ctx := t.Context()
+	filter := SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, NewestEndedFirst: true,
+	}
+	all, err := d.SecretScanCandidateRows(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	assert.Equal(t, []string{"a", "c", "b"}, []string{all[0].ID, all[1].ID, all[2].ID})
+
+	filter.AfterID, filter.AfterSortKey, filter.Limit = all[0].ID, all[0].SortKey, 1
+	got, err := d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c"}, got, "resumes after the cursor, toward older sessions")
+}

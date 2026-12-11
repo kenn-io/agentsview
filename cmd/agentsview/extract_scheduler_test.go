@@ -583,7 +583,7 @@ func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{
 		Ephemeral: true,
 		AfterSecretScanRead: func(ctx context.Context, id string) {
-			if !strings.HasPrefix(id, "a-bad") {
+			if !strings.HasPrefix(id, "z-bad") {
 				return
 			}
 			require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{
@@ -592,9 +592,10 @@ func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	// The failing sessions sort first and fill a whole page.
-	seedSettledSessions(t, database, "a-bad", page)
-	seedSettledSessions(t, database, "b-ok", 2)
+	// The failing sessions ended last, so the newest-first scan reaches them
+	// first, and they fill a whole page.
+	seedSettledSessions(t, database, "y-ok", 2)
+	seedSettledSessions(t, database, "z-bad", page)
 	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
 
 	more, err := scan(ctx)
@@ -604,7 +605,7 @@ func TestFullSecretScanAttemptsLaterSessionsPastAPageOfFailures(t *testing.T) {
 
 	_, err = scan(ctx)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"b-ok000", "b-ok001"}, scanEligibleIDs(t, database),
+	assert.ElementsMatch(t, []string{"y-ok000", "y-ok001"}, scanEligibleIDs(t, database),
 		"sessions behind a full page of failures get scanned")
 }
 
