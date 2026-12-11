@@ -76,12 +76,8 @@ describe("RecallSettings", () => {
     await listModels(["llama3.2", "qwen3:8b"]);
     expect(testRoute).toHaveBeenLastCalledWith({ endpoint: "http://localhost:11434/v1" });
 
-    await fireEvent.click(screen.getByTitle("Model"));
-    await fireEvent.mouseDown(await screen.findByRole("option", { name: "qwen3:8b" }));
-    testRoute.mockResolvedValueOnce({});
-    await fireEvent.click(testButton());
-
-    expect(await screen.findByText("Model works")).toBeTruthy();
+    await pick("qwen3:8b");
+    await checkModel();
     expect(testRoute).toHaveBeenLastCalledWith({
       endpoint: "http://localhost:11434/v1",
       model: "qwen3:8b",
@@ -108,8 +104,8 @@ describe("RecallSettings", () => {
     expect(screen.getAllByText("Click Test to load models").length).toBeGreaterThan(0);
   });
 
-  it("turns on only after Test says the chosen model works", async () => {
-    render(RecallSettings);
+  it("turns on only after Test says the chosen model works, or with the saved setup", async () => {
+    const { unmount } = render(RecallSettings);
     expect(toggle().disabled).toBe(true);
 
     await listModels(["nomic-embed-text", "qwen3:8b"]);
@@ -130,12 +126,10 @@ describe("RecallSettings", () => {
 
     await pick("nomic-embed-text");
     expect(toggle().disabled).toBe(true);
-  });
+    unmount();
 
-  it("turns back on with the saved setup without a Test", () => {
     settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
     render(RecallSettings);
-
     expect(toggle().disabled).toBe(false);
   });
 
@@ -185,44 +179,42 @@ describe("RecallSettings", () => {
     expect(serverInput().placeholder).toBe("http://localhost:11434/…");
   });
 
-  it("leaves the switch off with the error when turning on fails", async () => {
-    save.mockImplementation(async () => {
-      settings.saveError = "model server address must use https";
-      return false;
-    });
-    render(RecallSettings);
-    await listModels(["qwen3:8b"]);
-    await checkModel();
-    await fireEvent.click(toggle());
-
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      "model server address must use https",
-    );
-    expect(toggle().checked).toBe(false);
-    expect(settings.restartDaemon).not.toHaveBeenCalled();
-  });
-
-  it("leaves the switch on when turning off fails, and turns off with enabled alone", async () => {
-    settings.recallExtract = saved({
+  it.each([
+    {
+      name: "on",
+      enabled: false,
+      error: "model server address must use https",
+      saves: { enabled: true, model: "qwen3:8b", endpoint: "http://localhost:11434/v1" },
+    },
+    {
+      name: "off",
       enabled: true,
-      endpoint: "http://localhost:11434/…",
-      model: "qwen3:8b",
-    });
-    save.mockImplementation(async () => {
-      settings.saveError = "config.toml is not writable";
-      return false;
-    });
-    render(RecallSettings);
-    await fireEvent.click(toggle());
+      error: "config.toml is not writable",
+      saves: { enabled: false },
+    },
+  ])(
+    "leaves the switch as it was with the error when turning $name fails",
+    async ({ enabled, error, saves }) => {
+      settings.recallExtract = saved(
+        enabled ? { enabled, endpoint: "http://localhost:11434/…", model: "qwen3:8b" } : {},
+      );
+      save.mockImplementation(async () => {
+        settings.saveError = error;
+        return false;
+      });
+      render(RecallSettings);
+      if (!enabled) {
+        await listModels(["qwen3:8b"]);
+        await checkModel();
+      }
+      await fireEvent.click(toggle());
 
-    expect(await screen.findByRole("alert")).toHaveProperty(
-      "textContent",
-      "config.toml is not writable",
-    );
-    expect(toggle().checked).toBe(true);
-    expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: false } });
-  });
+      expect(await screen.findByRole("alert")).toHaveProperty("textContent", error);
+      expect(toggle().checked).toBe(enabled);
+      expect(save).toHaveBeenCalledWith({ recall_extract: saves });
+      expect(settings.restartDaemon).not.toHaveBeenCalled();
+    },
+  );
 
   it("offers Save for an edit while Recall is on, keeping the saved key", async () => {
     settings.recallExtract = saved({
@@ -245,9 +237,16 @@ describe("RecallSettings", () => {
     expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: true, model: "llama3.2" } });
   });
 
-  it("removes the saved key after one Test of the saved model", async () => {
+  it.each([
+    { name: "Save", enabled: true, hint: "Click Test, then Save to remove the saved key." },
+    {
+      name: "the switch",
+      enabled: false,
+      hint: "Click Test, then turn Recall on to remove the saved key.",
+    },
+  ])("removes the saved key with one Test, then $name", async ({ enabled, hint }) => {
     settings.recallExtract = saved({
-      enabled: true,
+      enabled,
       endpoint: "https://api.example.test/…",
       model: "qwen3:8b",
       api_key_source: "saved",
@@ -256,32 +255,11 @@ describe("RecallSettings", () => {
     render(RecallSettings);
 
     await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
-    expect(screen.getByText("Click Test, then Save to remove the saved key.")).toBeTruthy();
+    expect(screen.getByText(hint)).toBeTruthy();
+    if (!enabled) expect(toggle().disabled).toBe(true);
     await checkModel();
     expect(testRoute).toHaveBeenLastCalledWith({ api_key: "", model: "qwen3:8b" });
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(save).toHaveBeenCalledWith({
-      recall_extract: { enabled: true, model: "qwen3:8b", api_key: "" },
-    });
-  });
-
-  it("removes the saved key by turning Recall on while it is off", async () => {
-    settings.recallExtract = saved({
-      endpoint: "https://api.example.test/…",
-      model: "qwen3:8b",
-      api_key_source: "saved",
-    });
-    save.mockResolvedValue(true);
-    render(RecallSettings);
-
-    await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
-    expect(
-      screen.getByText("Click Test, then turn Recall on to remove the saved key."),
-    ).toBeTruthy();
-    expect(toggle().disabled).toBe(true);
-    await checkModel();
-    await fireEvent.click(toggle());
+    await fireEvent.click(enabled ? screen.getByRole("button", { name: "Save" }) : toggle());
 
     expect(save).toHaveBeenCalledWith({
       recall_extract: { enabled: true, model: "qwen3:8b", api_key: "" },
