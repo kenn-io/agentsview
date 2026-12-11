@@ -354,8 +354,10 @@ func TestSecretScanCandidates(t *testing.T) {
 	old := "2020-01-01T00:00:00Z"
 	recent := "2022-01-01T00:00:00Z"
 	for _, tc := range []struct{ id, project, ended string }{
-		{"old", "included", old}, {"recent", "included", recent},
-		{"elsewhere", "other", old}, {"excluded", "excluded", old},
+		{"old", "included", old},
+		{"recent", "included", recent},
+		{"elsewhere", "other", old},
+		{"excluded", "excluded", old},
 	} {
 		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
 	}

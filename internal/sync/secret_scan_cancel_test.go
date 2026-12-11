@@ -2,7 +2,7 @@ package sync
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -83,7 +83,7 @@ func TestScanSecretsCountsSessionPersistedBeforeCancellation(t *testing.T) {
 			return false, err
 		}
 		if s == nil {
-			return false, fmt.Errorf("session s1 is missing")
+			return false, errors.New("session s1 is missing")
 		}
 		return s.SecretsRulesVersion == ver, nil
 	}}
