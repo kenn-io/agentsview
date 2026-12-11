@@ -520,34 +520,35 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		session func(*db.Session)
 		last    string
 		status  string
+		guess   string
 	}{
-		{"clean quiet two hours", state("clean", old), "", "unknown"},
+		{"clean quiet two hours", state("clean", old), "", "unknown", "waiting for approval"},
 		{"finished turn automated-looking prompt", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.IsAutomated = true
-		}, "", "waiting_on_user"},
+		}, "", "waiting_on_user", "the turn finished"},
 		{"finished turn non-interactive run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
 			s.IsAutomated = true
-		}, "", "ended"},
+		}, "", "ended", "nobody to reply"},
 		{"finished turn automated sdk-cli run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.Entrypoint, s.IsAutomated = "sdk-cli", true
-		}, "", "ended"},
+		}, "", "ended", "nobody to reply"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.RelationshipType = "subagent"
-		}, "", "ended"},
+		}, "", "ended", "nobody to reply"},
 		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
 		{"plain exit prompt outside Claude", func(s *db.Session) {
 			state(string(parser.TerminationToolCallPending), recent)(s)
 			s.Agent = string(parser.AgentCodex)
-		}, "/exit", "possibly_working"},
+		}, "/exit", "possibly_working", "tool call or turn is unfinished"},
 		// A just-started session with no end time is judged by its start.
 		{"no end, recent start", func(s *db.Session) {
 			s.StartedAt = new(recent)
-		}, "", "possibly_working"},
+		}, "", "possibly_working", "how recent the last recorded activity"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -559,7 +560,7 @@ func TestGetSessionOverview_Status(t *testing.T) {
 			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
 			require.NoError(t, err)
 			assert.Equal(t, tc.status, out.Status)
-			assert.NotEmpty(t, out.StatusGuess)
+			assert.Contains(t, out.StatusGuess, tc.guess)
 		})
 	}
 }
@@ -576,7 +577,7 @@ func TestGetSessionOverview(t *testing.T) {
 		s.ForkedFromSessionID = "original"
 	})
 	closed := dbtest.AsstMsg("s1", 3, "closed")
-	closed.Timestamp = fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	closed.Timestamp = "2024-06-15T10:00:00Z"
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		dbtest.UserMsg("s1", 0, "open the door"),
 		dbtest.AsstMsg("s1", 1, "opening"),
