@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,6 +34,23 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 			require.Len(t, results, 1)
 			assert.Equal(t, tc.want, results[0].Session.TerminationStatus, "full parse")
 			assert.Equal(t, "stop_sequence", results[0].Messages[1].StopReason, "stored stop reason")
+
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			require.True(t, ok)
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "stop"})
+			require.NoError(t, err)
+			require.True(t, found)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
+				SessionID: "stop", Offset: int64(len(prompt)), StartOrdinal: 1,
+				LastEntryUUID: "u1", StoredUserMessageCount: 1,
+			})
+			require.NoError(t, err)
+			require.Equal(t, IncrementalApplied, status)
+			require.NotNil(t, outcome.TerminationStatus, "incremental parse")
+			assert.Equal(t, tc.want, *outcome.TerminationStatus, "incremental parse")
 		})
 	}
 

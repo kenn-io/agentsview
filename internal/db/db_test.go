@@ -8843,17 +8843,28 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 	tests := []struct {
 		name              string
 		terminationStatus *string
+		replaceFrom       *int
 		wantStatus        string
-		wantNull          bool
 	}{
 		{
-			name:              "stores authoritative status",
+			name:              "append stores new status",
 			terminationStatus: new("awaiting_user"),
 			wantStatus:        "awaiting_user",
 		},
 		{
-			name:     "nil clears status",
-			wantNull: true,
+			name:       "append without status keeps stored one",
+			wantStatus: "tool_call_pending",
+		},
+		{
+			name:              "ranged replacement stores new status",
+			terminationStatus: new("awaiting_user"),
+			replaceFrom:       new(0),
+			wantStatus:        "awaiting_user",
+		},
+		{
+			name:        "ranged replacement without status keeps stored one",
+			replaceFrom: new(0),
+			wantStatus:  "tool_call_pending",
 		},
 	}
 
@@ -8866,20 +8877,17 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 				TerminationStatus: new("tool_call_pending"),
 			}), "seed session")
 
-			update := IncrementalSessionUpdate{
-				TerminationStatus: tt.terminationStatus,
-			}
-			require.NoError(t, d.UpdateSessionIncremental(t.Context(),
-				"incremental-status", update,
-			), "update session incrementally")
+			_, err := d.WriteSessionIncremental(t.Context(), "incremental-status", nil,
+				IncrementalSessionUpdate{
+					TerminationStatus:  tt.terminationStatus,
+					ReplaceFromOrdinal: tt.replaceFrom,
+				},
+			)
+			require.NoError(t, err, "write session incrementally")
 
 			got, err := d.GetSessionFull(t.Context(), "incremental-status")
 			require.NoError(t, err, "read updated session")
 			require.NotNil(t, got, "updated session")
-			if tt.wantNull {
-				assert.Nil(t, got.TerminationStatus, "termination_status")
-				return
-			}
 			require.NotNil(t, got.TerminationStatus, "termination_status")
 			assert.Equal(t, tt.wantStatus, *got.TerminationStatus, "termination_status")
 		})
