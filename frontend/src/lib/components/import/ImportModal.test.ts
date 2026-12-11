@@ -464,6 +464,31 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
   },
 );
 
+it("keeps the extension update step after close and reopen", async () => {
+  syncBrowser.mockRejectedValueOnce(
+    new ApiError(0, "Server error text", "chrome_host_update_required"),
+  );
+  chromeSetup.mockResolvedValue({ folder });
+  const p = props();
+  const view = render(ImportModal, p);
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
+  await view.rerender({ ...p, open: false });
+  chromeStatus.mockResolvedValue({ connected: false });
+  const reads = chromeStatus.mock.calls.length;
+  await view.rerender({ ...p, open: true });
+  await waitFor(() => expect(chromeStatus.mock.calls.length).toBeGreaterThan(reads));
+  await tick();
+  expect(screen.getByText("Update needed")).toBeTruthy();
+  await fireEvent.click(setupButton());
+  await waitFor(() =>
+    expect(
+      screen.getByText("Open chrome://extensions and click Reload on the AgentsView extension."),
+    ).toBeTruthy(),
+  );
+  expect(screen.queryByText(/Load unpacked/)).toBeNull();
+});
+
 it("clears a Sync conflict after closing while status hangs", async () => {
   syncBrowser.mockRejectedValueOnce(
     new ApiError(409, "Server conflict text", "chrome_sync_running"),
