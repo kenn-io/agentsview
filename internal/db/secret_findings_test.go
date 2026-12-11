@@ -351,6 +351,33 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
 }
 
+func TestSecretScanCandidatesAfterID(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"a", "b", "c"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+	}
+	ctx := t.Context()
+	filter := SecretScanCandidateFilter{CurrentVersion: "vCur", OnlyStale: true}
+	all, err := d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+
+	filter.AfterID, filter.Limit = all[0], 1
+	got, err := d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, []string{all[1]}, got, "resumes after the cursor")
+
+	filter.AfterID, filter.Limit = all[2], 0
+	got, err = d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Empty(t, got, "nothing follows the last session")
+
+	filter.AfterID = "gone"
+	got, err = d.SecretScanCandidates(ctx, filter)
+	require.NoError(t, err)
+	assert.Empty(t, got, "an unknown cursor ends the page")
+}
+
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
