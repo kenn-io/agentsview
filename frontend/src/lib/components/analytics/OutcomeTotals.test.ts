@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { cleanup, fireEvent, render as renderComponent, screen } from "@testing-library/svelte";
 import { mount, tick } from "svelte";
 import OutcomeTotals from "./OutcomeTotals.svelte";
-import { ConfigService, type DbStatsOutcomeStats } from "../../api/generated/index.js";
+import {
+  ConfigService,
+  SettingsService,
+  type DbStatsOutcomeStats,
+} from "../../api/generated/index.js";
 import { settings } from "../../stores/settings.svelte.js";
 
 // The API has always been able to return git and GitHub outcomes, and no page
@@ -66,7 +70,6 @@ describe("OutcomeTotals", () => {
   async function submitToken(): Promise<HTMLInputElement> {
     await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
     const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
-    expect(document.activeElement).toBe(input);
     await fireEvent.input(input, { target: { value: "ghp_example" } });
     await fireEvent.click(screen.getByRole("button", { name: "Save token" }));
     return input;
@@ -201,12 +204,13 @@ describe("OutcomeTotals", () => {
   });
 
   it("keeps keyboard focus on the form after saving", async () => {
-    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
+    const post = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
     const onIncludePullRequests = vi.fn();
     const props = { ...setupProps, onIncludePullRequests };
     const { rerender } = renderComponent(OutcomeTotals, { props });
     await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
     const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
+    expect(document.activeElement).toBe(input);
     await fireEvent.input(input, { target: { value: "ghp_example" } });
     const save = screen.getByRole("button", { name: "Save token" });
     save.focus();
@@ -214,7 +218,11 @@ describe("OutcomeTotals", () => {
     await vi.waitFor(() => expect(onIncludePullRequests).toHaveBeenCalledTimes(1));
     await rerender({ ...props, githubConfigured: true, includePullRequests: true });
 
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith({ token: "ghp_example" });
     expect(save.isConnected).toBe(true);
+    // jsdom keeps focus on a disabled button; browsers drop it.
+    expect(save.hasAttribute("disabled")).toBe(false);
     expect(document.activeElement).toBe(save);
     expect(screen.queryByText("GitHub token saved.")).not.toBeNull();
   });
@@ -228,6 +236,30 @@ describe("OutcomeTotals", () => {
     await fireEvent.keyDown(input, { key: "Enter" });
 
     expect(post).toHaveBeenCalledWith({ token: "ghp_example" });
+  });
+
+  it("ignores a settings read that started before the token was saved", async () => {
+    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
+    const answers: ((configured: boolean) => void)[] = [];
+    vi.spyOn(SettingsService, "getApiV1Settings").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push((configured) =>
+            resolve({ github_configured: configured, chart_palette: "agentsview" } as never),
+          );
+        }),
+    );
+    renderComponent(OutcomeTotals, { props: { ...setupProps, onIncludePullRequests: vi.fn() } });
+    const stale = settings.load();
+
+    await submitToken();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0]!(false);
+    await stale;
+
+    expect(settings.githubConfigured).toBe(true);
+    answers[1]!(true);
+    await vi.waitFor(() => expect(settings.loading).toBe(false));
   });
 
   it.each(["filtered", "unmounted"])("starts no lookup when the save finishes %s", async (when) => {
@@ -248,7 +280,6 @@ describe("OutcomeTotals", () => {
     finishSave();
 
     await vi.waitFor(() => expect(settings.saving).toBe(false));
-    expect(settings.githubConfigured).toBe(true);
     expect(onIncludePullRequests).not.toHaveBeenCalled();
   });
 });

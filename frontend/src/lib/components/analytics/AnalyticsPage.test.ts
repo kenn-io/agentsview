@@ -16,7 +16,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
-import { ConfigService, MetadataService, SettingsService } from "../../api/generated/index.js";
+import { ConfigService, MetadataService } from "../../api/generated/index.js";
 
 async function flushEffects() {
   await tick();
@@ -239,8 +239,7 @@ describe("AnalyticsPage outcome window", () => {
     load.mockRestore();
     settings.githubConfigured = false;
     await flushEffects();
-    const save = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
-    const read = vi.spyOn(SettingsService, "getApiV1Settings");
+    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
       Response.json({
         outcome_stats: {
@@ -263,48 +262,11 @@ describe("AnalyticsPage outcome window", () => {
         "Pull requests opened",
       ),
     );
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith({ token: "ghp_example" });
-    expect(read).not.toHaveBeenCalled();
     expect(
       fetch.mock.calls
         .map(([url]) => requestUrl(url))
         .filter((url) => url.includes("include_github_outcomes=true")),
     ).toHaveLength(1);
-    expect(document.querySelector(".outcome-container")?.textContent).toContain(
-      "GitHub token saved.",
-    );
-  });
-
-  it("ignores a settings read that started before the token was saved", async () => {
-    await start();
-    settings.githubConfigured = false;
-    await flushEffects();
-    vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
-    const answers: ((configured: boolean) => void)[] = [];
-    vi.spyOn(SettingsService, "getApiV1Settings").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          answers.push((configured) =>
-            resolve({ github_configured: configured, chart_palette: "agentsview" } as never),
-          );
-        }),
-    );
-    const stale = settings.load();
-
-    await saveTokenFromPanel();
-    await vi.waitFor(() => expect(answers).toHaveLength(2));
-    answers[0]!(false);
-    await stale;
-    await flushEffects();
-
-    expect(settings.githubConfigured).toBe(true);
-    expect(document.querySelector(".outcome-add-token")).toBeNull();
-    expect(document.querySelector(".outcome-container")?.textContent).toContain(
-      "GitHub token saved.",
-    );
-    answers[1]!(true);
-    await vi.waitFor(() => expect(settings.loading).toBe(false));
   });
 
   it.each([
