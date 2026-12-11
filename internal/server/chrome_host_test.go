@@ -518,11 +518,24 @@ func TestChromeHostServeTwice(t *testing.T) {
 	socket, conn := testChromeConnection(t, srv)
 	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
 	assert.True(t, srv.chrome.Connected())
-	// A dropped connection reads EOF; a kept one times out.
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
-	_, err := conn.Read(make([]byte, 1))
-	timeout, ok := errors.AsType[net.Error](err)
-	require.True(t, ok && timeout.Timeout(), "connection dropped: %v", err)
+	// The extension still answers requests over its original connection.
+	finished := make(chan error, 1)
+	go func() {
+		response, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+		if err == nil {
+			assert.Equal(t, "[]", string(response.Body))
+		}
+		finished <- err
+	}()
+	id, path := readChromeRequest(t, conn)
+	require.Equal(t, "/api/organizations", path)
+	writeChromeReply(t, conn, id, 200, "[]")
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "fetch did not finish over the existing connection")
+	}
 }
 
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {
