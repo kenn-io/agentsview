@@ -3,6 +3,7 @@ package db
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -349,6 +350,21 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.NoError(t, err, "SecretScanCandidates forced")
 	// Forced rescan ignores version but still requires messages.
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
+
+	old := "2020-01-01T00:00:00Z"
+	recent := "2022-01-01T00:00:00Z"
+	for _, tc := range []struct{ id, project, ended string }{
+		{"old", "included", old}, {"recent", "included", recent},
+		{"elsewhere", "other", old}, {"excluded", "excluded", old},
+	} {
+		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
+	}
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		EndedBefore: time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
+		Projects:    []string{"included", "excluded"}, ExcludeProjects: []string{"excluded"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old"}, got)
 }
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {

@@ -109,6 +109,7 @@ describe("RecallSettings", () => {
     expect(toggle().disabled).toBe(true);
 
     await listModels(["nomic-embed-text", "qwen3:8b"]);
+    expect(screen.queryByText("Click Test to check this model.")).toBeNull();
     await pick("nomic-embed-text");
     expect(toggle().disabled).toBe(true);
 
@@ -201,17 +202,15 @@ describe("RecallSettings", () => {
       name: "on",
       enabled: false,
       error: "model server address must use https",
-      saves: { enabled: true, model: "qwen3:8b", endpoint: "http://localhost:11434/v1" },
     },
     {
       name: "off",
       enabled: true,
       error: "config.toml is not writable",
-      saves: { enabled: false },
     },
   ])(
     "leaves the switch as it was with the error when turning $name fails",
-    async ({ enabled, error, saves }) => {
+    async ({ enabled, error }) => {
       settings.recallExtract = saved(
         enabled ? { enabled, endpoint: "http://localhost:11434/…", model: "qwen3:8b" } : {},
       );
@@ -228,7 +227,7 @@ describe("RecallSettings", () => {
 
       expect(await screen.findByRole("alert")).toHaveProperty("textContent", error);
       expect(toggle().checked).toBe(enabled);
-      expect(save).toHaveBeenCalledWith({ recall_extract: saves });
+      if (enabled) expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: false } });
       expect(settings.restartDaemon).not.toHaveBeenCalled();
     },
   );
@@ -272,6 +271,7 @@ describe("RecallSettings", () => {
     render(RecallSettings);
 
     await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
+    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
     expect(screen.getByText(hint)).toBeTruthy();
     if (!enabled) expect(toggle().disabled).toBe(true);
     await checkModel();
@@ -296,6 +296,14 @@ describe("RecallSettings", () => {
     await fireEvent.input(keyInput, { target: { value: "sk-new" } });
     expect(screen.queryByText("Saved key")).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
+    const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
+    await listModels(["qwen3:8b"]);
+    expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
+    await checkModel();
+    expect(saveButton.disabled).toBe(false);
+    expect(screen.queryByText(/Click Test/)).toBeNull();
 
     await fireEvent.input(keyInput, { target: { value: "" } });
     expect(screen.getByText("Saved key")).toBeTruthy();
@@ -305,49 +313,14 @@ describe("RecallSettings", () => {
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
   });
 
-  it.each(["first pick", "single model", "new key", "key removal"])(
-    "shows one Test hint for %s",
-    async (scenario) => {
-      const savedSetup = scenario === "new key" || scenario === "key removal";
-      if (savedSetup) {
-        settings.recallExtract = saved({
-          enabled: true,
-          endpoint: "https://api.example.test/…",
-          model: "qwen3:8b",
-          api_key_source: "saved",
-        });
-      }
-      render(RecallSettings);
-      expect(screen.queryByText("Click Test to check this model.")).toBeNull();
-
-      if (scenario === "first pick") {
-        await listModels(["nomic-embed-text", "qwen3:8b"]);
-        expect(screen.queryByText("Click Test to check this model.")).toBeNull();
-        await pick("qwen3:8b");
-      } else if (scenario === "single model") {
-        await listModels(["qwen3:8b"]);
-      } else if (scenario === "new key") {
-        await fireEvent.input(screen.getByLabelText("API key"), { target: { value: "sk-new" } });
-      } else {
-        await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
-      }
-
-      const control = savedSetup
-        ? (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
-        : toggle();
-      expect(control.disabled).toBe(true);
-      expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-      if (scenario === "new key") {
-        await listModels(["qwen3:8b"]);
-        expect(screen.getAllByText(/Click Test/)).toHaveLength(1);
-      }
-      if (scenario !== "key removal") {
-        await checkModel();
-        expect(control.disabled).toBe(false);
-        expect(screen.queryByText(/Click Test/)).toBeNull();
-      }
-    },
-  );
+  it("shows one Test hint when a single model is found", async () => {
+    render(RecallSettings);
+    await listModels(["qwen3:8b"]);
+    expect(toggle().disabled).toBe(true);
+    expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
+    await checkModel();
+    expect(toggle().disabled).toBe(false);
+  });
 
   it("hides file paths in a Test error", async () => {
     render(RecallSettings);

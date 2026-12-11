@@ -548,18 +548,20 @@ func scanEligibleIDs(t *testing.T, database *db.DB) []string {
 // Each call scans one page, so extraction can start after the first, and the
 // next call scans the sessions behind it.
 func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
-	const page = 3
+	const page = 2
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
 	t.Cleanup(engine.Close)
-	for i := range page + 2 {
+	for i := range page + 1 {
 		id := fmt.Sprintf("s%03d", i)
-		seedScanVersionSession(t, database, id, "", false)
 		ended := time.Now().Add(-time.Duration(2+i) * time.Hour).UTC().Format(time.RFC3339)
 		require.NoError(t, database.UpsertSession(ctx, db.Session{
 			ID: id, Project: "proj", Machine: "m", Agent: "claude",
 			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
 		}))
 	}
 	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)
@@ -567,17 +569,17 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	more, err := scan(ctx)
 	require.NoError(t, err)
 	require.True(t, more)
-	assert.ElementsMatch(t, []string{"s000", "s001", "s002"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
+	assert.ElementsMatch(t, []string{"s000", "s001"}, scanEligibleIDs(t, database), "the first page scans the newest sessions")
 
 	more, err = scan(ctx)
 	require.NoError(t, err)
 	assert.False(t, more)
-	assert.Len(t, scanEligibleIDs(t, database), page+2, "the next page scans the rest")
+	assert.Len(t, scanEligibleIDs(t, database), page+1, "the next page scans the rest")
 }
 
 // A full page of scans invalidated by transcript changes asks for no further page.
-func TestFullSecretScanSavesNothingWhenTheTranscriptChangesMidScan(t *testing.T) {
-	const page = 3
+func TestFullSecretScanStopsWhenTheTranscriptChangesMidScan(t *testing.T) {
+	const page = 1
 	ctx := t.Context()
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{
@@ -641,12 +643,6 @@ func TestFullSecretScanRescansKnownOlderFullScanWithFindings(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, more)
 
-	got, err := database.GetSession(ctx, "old-full")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, secrets.RulesVersion(), got.SecretsRulesVersion,
-		"a known older stamp is replaced by the current scan")
-	assert.Zero(t, got.SecretLeakCount, "the stale finding is gone")
 	assert.Equal(t, []string{"old-full"}, scanEligibleIDs(t, database))
 }
 

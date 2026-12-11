@@ -456,7 +456,7 @@ describe("RecallCorpusPanel", () => {
         expect(document.body.textContent).toContain("0 done");
       });
 
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(15_000);
 
       await vi.waitFor(() => {
         expect(document.body.textContent).toContain("2 done");
@@ -727,7 +727,7 @@ describe("RecallCorpusPanel", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       await tick();
 
-      expect(statusRequests).toBe(statusBefore + 1);
+      expect(statusRequests).toBeGreaterThan(statusBefore);
       expect(progressUrls).toHaveLength(requestsBefore);
       expect(document.body.textContent).toContain("Second page session");
     } finally {

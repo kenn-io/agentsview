@@ -169,6 +169,8 @@ func TestSaveRecallExtractRejectsWithoutWriting(t *testing.T) {
 		{"plaintext to another computer", "", RecallExtractSetup{
 			Enabled: true, Model: "m", Endpoint: "http://box.example/v1",
 		}, "plaintext http"},
+		{"no address", "", RecallExtractSetup{Enabled: true, Model: "m"}, "endpoint is required"},
+		{"not a url", "", RecallExtractSetup{Enabled: true, Model: "m", Endpoint: "localhost"}, "must be an http(s) URL"},
 		{"no model", "", RecallExtractSetup{
 			Enabled: true, Endpoint: "http://localhost:1/v1",
 		}, "model is required"},
