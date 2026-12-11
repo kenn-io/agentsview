@@ -34,6 +34,17 @@ async function listModels(models: string[]): Promise<void> {
   await screen.findByText(`Found ${models.length} ${models.length === 1 ? "model" : "models"}`);
 }
 
+async function checkModel(): Promise<void> {
+  testRoute.mockResolvedValueOnce({});
+  await fireEvent.click(testButton());
+  await screen.findByText("Model works");
+}
+
+async function pick(name: string): Promise<void> {
+  await fireEvent.click(screen.getByTitle("Model"));
+  await fireEvent.mouseDown(await screen.findByRole("option", { name }));
+}
+
 function apiError(message: string): ApiError {
   return new ApiError(400, message);
 }
@@ -97,33 +108,35 @@ describe("RecallSettings", () => {
     expect(screen.getAllByText("Click Test to load models").length).toBeGreaterThan(0);
   });
 
-  it("needs a model before Recall can turn on", async () => {
+  it("turns on only after Test says the chosen model works", async () => {
     render(RecallSettings);
     expect(toggle().disabled).toBe(true);
 
-    await listModels(["qwen3:8b"]);
-
-    expect(toggle().disabled).toBe(false);
-  });
-
-  it("keeps Recall off for a model that failed its Test until another is picked", async () => {
-    render(RecallSettings);
     await listModels(["nomic-embed-text", "qwen3:8b"]);
-    await fireEvent.click(screen.getByTitle("Model"));
-    await fireEvent.mouseDown(await screen.findByRole("option", { name: "nomic-embed-text" }));
-    testRoute.mockRejectedValueOnce(apiError("nomic-embed-text can't write Recall entries. Pick another model."));
+    await pick("nomic-embed-text");
+    expect(toggle().disabled).toBe(true);
+
+    testRoute.mockRejectedValueOnce(
+      apiError("nomic-embed-text can't write Recall entries. Pick another model."),
+    );
     await fireEvent.click(testButton());
     await screen.findByText("nomic-embed-text can't write Recall entries. Pick another model.");
-
     expect(toggle().disabled).toBe(true);
 
-    await fireEvent.click(screen.getByTitle("Model"));
-    await fireEvent.mouseDown(await screen.findByRole("option", { name: "qwen3:8b" }));
+    await pick("qwen3:8b");
+    expect(toggle().disabled).toBe(true);
+    await checkModel();
     expect(toggle().disabled).toBe(false);
 
-    await fireEvent.click(screen.getByTitle("Model"));
-    await fireEvent.mouseDown(await screen.findByRole("option", { name: "nomic-embed-text" }));
+    await pick("nomic-embed-text");
     expect(toggle().disabled).toBe(true);
+  });
+
+  it("turns back on with the saved setup without a Test", () => {
+    settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
+    render(RecallSettings);
+
+    expect(toggle().disabled).toBe(false);
   });
 
   it("shows one hint under a saved server", () => {
@@ -131,7 +144,9 @@ describe("RecallSettings", () => {
     render(RecallSettings);
 
     expect(
-      screen.getByText("Session text is sent to this server. Leave empty to keep the saved server."),
+      screen.getByText(
+        "Session text is sent to this server. Leave empty to keep the saved server.",
+      ),
     ).toBeTruthy();
     expect(screen.queryByText("Session text is sent to this server.")).toBeNull();
   });
@@ -148,6 +163,7 @@ describe("RecallSettings", () => {
     });
     render(RecallSettings);
     await listModels(["qwen3:8b"]);
+    await checkModel();
     await fireEvent.click(toggle());
 
     await waitFor(() => expect(settings.restartDaemon).toHaveBeenCalledWith(null));
@@ -165,6 +181,7 @@ describe("RecallSettings", () => {
     });
     render(RecallSettings);
     await listModels(["qwen3:8b"]);
+    await checkModel();
     await fireEvent.click(toggle());
 
     expect(await screen.findByRole("alert")).toHaveProperty(
@@ -208,9 +225,11 @@ describe("RecallSettings", () => {
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 
     await listModels(["llama3.2", "qwen3:8b"]);
-    await fireEvent.click(screen.getByTitle("Model"));
-    await fireEvent.mouseDown(await screen.findByRole("option", { name: "llama3.2" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await pick("llama3.2");
+    const saveButton = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+    await checkModel();
+    await fireEvent.click(saveButton);
 
     expect(save).toHaveBeenCalledWith({ recall_extract: { enabled: true, model: "llama3.2" } });
   });
@@ -227,6 +246,8 @@ describe("RecallSettings", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Remove saved key" }));
     expect(screen.getByText("The saved key is removed when you save.")).toBeTruthy();
+    await listModels(["qwen3:8b"]);
+    await checkModel();
     await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(save).toHaveBeenCalledWith({

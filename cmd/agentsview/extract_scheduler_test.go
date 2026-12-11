@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -500,9 +501,9 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	mgr, reconciler := &fakePassManager{}, &fakePassManager{}
 	s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
 	var callsAtPrepare []int
-	s.beforePass = func(context.Context) error {
+	s.beforePass = func(context.Context) (bool, error) {
 		callsAtPrepare = append(callsAtPrepare, mgr.callCount())
-		return errors.New("scan failed")
+		return false, errors.New("scan failed")
 	}
 
 	_, _, err := s.tryPassWithLease(t.Context(), reconciler, extract.PassOptions{})
@@ -513,6 +514,59 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, started, "a failed scan must not block the pass")
 	assert.Equal(t, []int{0}, callsAtPrepare, "scan runs before the pass")
+}
+
+func TestExtractSchedulerRearmsOnlyAfterAFullScanPage(t *testing.T) {
+	for _, more := range []bool{true, false} {
+		mgr := &fakePassManager{}
+		s := newExtractScheduler(mgr, time.Hour, 0, 0, nil)
+		s.beforePass = func(context.Context) (bool, error) { return more, nil }
+		_, _, err := s.tryPassWithLease(t.Context(), mgr, extract.PassOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, more, len(s.dirty) == 1, "more=%v", more)
+	}
+}
+
+func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Ephemeral: true})
+	t.Cleanup(engine.Close)
+	ended := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	for i := range extractScanPage + 50 {
+		id := fmt.Sprintf("s%03d", i)
+		require.NoError(t, database.UpsertSession(ctx, db.Session{
+			ID: id, Project: "proj", Machine: "m", Agent: "claude",
+			EndedAt: &ended, MessageCount: 1, UserMessageCount: 1,
+		}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
+		}))
+	}
+	scan := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour)
+	eligible := func() int {
+		ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
+			Fingerprint:  "test",
+			QuietCutoff:  time.Now().Add(-time.Hour),
+			ScanVersions: []string{secrets.RulesVersion()},
+		})
+		require.NoError(t, err)
+		return len(ids)
+	}
+
+	more, err := scan(ctx)
+	require.NoError(t, err)
+	assert.True(t, more)
+	assert.Equal(t, extractScanPage, eligible(), "extraction starts after one page")
+
+	more, err = scan(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
+	assert.Equal(t, extractScanPage+50, eligible())
+
+	more, err = scan(ctx)
+	require.NoError(t, err)
+	assert.False(t, more, "an empty page asks for no further pass")
 }
 
 func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
@@ -545,7 +599,9 @@ func TestFullSecretScanMakesOnlyCleanSettledSessionsEligible(t *testing.T) {
 		IsAutomated: true,
 	}))
 
-	require.NoError(t, fullSecretScan(engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour)(ctx))
+	more, err := fullSecretScan(engine, config.RecallExtractConfig{Projects: []string{"proj"}}, time.Hour)(ctx)
+	require.NoError(t, err)
+	assert.False(t, more)
 
 	ids, err := database.ExtractCandidates(ctx, db.ExtractCandidateQuery{
 		Fingerprint:  "test",

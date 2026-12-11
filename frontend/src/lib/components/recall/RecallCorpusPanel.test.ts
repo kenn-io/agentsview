@@ -717,7 +717,7 @@ describe("RecallCorpusPanel", () => {
     component = mount(RecallCorpusPanel, { target: document.body });
     const button = await vi.waitFor(() => {
       const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-        (item) => item.textContent?.trim() === "Set up recall",
+        (item) => item.textContent?.trim() === "Set up Recall",
       );
       expect(found).toBeDefined();
       return found!;
@@ -727,7 +727,7 @@ describe("RecallCorpusPanel", () => {
     expect(navigate).toHaveBeenCalledWith("settings", { panel: "recall" });
   });
 
-  it("hides Set up recall on a read-only server", async () => {
+  it("hides Set up Recall on a read-only server", async () => {
     sync.serverVersion = { read_only: true } as typeof sync.serverVersion;
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -747,7 +747,7 @@ describe("RecallCorpusPanel", () => {
       expect(document.body.textContent).toContain("Recall extraction is not configured.");
     });
 
-    expect(document.body.textContent).not.toContain("Set up recall");
+    expect(document.body.textContent).not.toContain("Set up Recall");
   });
 
   it("activates a configured retired generation and retires an abandoned build", async () => {

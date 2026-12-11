@@ -220,7 +220,7 @@ func openWritableExtractDB(
 			return nil, nil, errors.New("the AgentsView daemon is running and extracts Recall entries " +
 				"itself; run 'agentsview daemon stop' first to run this command")
 		}
-		return nil, nil, errors.New("Recall is off; turn it on in AgentsView Settings > Recall and the " +
+		return nil, nil, errors.New("extraction is off; turn on Recall in AgentsView Settings > Recall and the " +
 			"running daemon extracts entries itself, or run 'agentsview daemon stop' first to run this command")
 	}
 	if tr.Mode == transportDirect && tr.DirectReadOnly {

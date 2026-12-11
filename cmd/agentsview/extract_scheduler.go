@@ -23,6 +23,11 @@ const extractDebounceInterval = 30 * time.Second
 
 const batteryRecheckInterval = time.Minute
 
+// extractScanPage is how many sessions the secret scan before each pass
+// visits, so extraction starts on a large archive without waiting for the
+// whole archive to be scanned.
+const extractScanPage = 200
+
 // extractPassManager is the subset of *extract.Manager the scheduler needs,
 // letting tests substitute a fake that records TryPass calls.
 type extractPassManager interface {
@@ -49,9 +54,10 @@ type extractScheduler struct {
 	onPassFinished func()
 	onBattery      func() bool
 	onBatteryMgr   extractPassManager
-	// beforePass prepares sessions for extraction ahead of each pass of mgr.
-	// Battery passes skip it.
-	beforePass func(context.Context) error
+	// beforePass prepares sessions for extraction ahead of each pass of mgr,
+	// reporting more when sessions are left for a later pass. Battery passes
+	// skip it.
+	beforePass func(context.Context) (more bool, err error)
 
 	dirty chan struct{}
 	stop  chan struct{}
@@ -248,14 +254,20 @@ func (s *extractScheduler) tryPassWithLease(
 		return false, false, nil
 	}
 	defer release()
+	more := false
 	if s.beforePass != nil && mgr == s.mgr {
 		// A failed scan leaves its sessions ineligible, so the pass can
 		// still extract the ones already cleared.
-		if err := s.beforePass(ctx); err != nil {
-			log.Printf("extract scheduler: preparing pass: %v", err)
+		var scanErr error
+		if more, scanErr = s.beforePass(ctx); scanErr != nil {
+			log.Printf("extract scheduler: preparing pass: %v", scanErr)
 		}
 	}
 	started, _, err = mgr.TryPass(ctx, opts)
+	if more {
+		// The next debounced pass scans the next page.
+		s.Notify()
+	}
 	if started && s.onPassFinished != nil {
 		s.onPassFinished()
 	}
@@ -287,24 +299,26 @@ func enableExtractScan(
 	return closeEngine
 }
 
-// fullSecretScan runs the full secret scan on sessions in Recall's projects
-// that ended before the quiet period and lack a current scan. Extraction
+// fullSecretScan runs the full secret scan on up to extractScanPage sessions
+// in Recall's projects that ended before the quiet period and lack a current
+// scan, and reports more when it filled the page. Extraction
 // accepts no others, and sync runs only the definite rules. Skipping sessions
 // still inside the quiet period keeps a growing session from being rescanned
 // on every pass. Automated sessions are skipped because extraction rejects
 // them.
 func fullSecretScan(
 	engine *sync.Engine, cfg config.RecallExtractConfig, quiet time.Duration,
-) func(context.Context) error {
-	return func(ctx context.Context) error {
-		_, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
+) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill:         true,
 			EndedBefore:      time.Now().Add(-quiet),
 			Projects:         cfg.Projects,
 			ExcludeProjects:  cfg.ExcludeProjects,
 			ExcludeAutomated: true,
+			Limit:            extractScanPage,
 		}, nil)
-		return err
+		return sum.Scanned == extractScanPage, err
 	}
 }
 

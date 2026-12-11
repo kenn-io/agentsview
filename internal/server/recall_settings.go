@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"maps"
 	"net/http"
@@ -81,7 +80,7 @@ func (s *Server) recallExtractSettings() recallExtractResponse {
 			resp.Endpoint = config.DisplayEndpoint(server.Endpoint)
 		}
 		switch {
-		case server.Key != "" || server.APIKeyFile != "":
+		case server.APIKeyFile != "":
 			resp.APIKeySource = recallKeySaved
 		case server.APIKeyEnv != "":
 			resp.APIKeySource = recallKeyEnv
@@ -102,6 +101,11 @@ func (s *Server) saveRecallExtract(in recallExtractUpdate) error {
 	if !s.recallWritable() {
 		return apiError(http.StatusNotImplemented, "Recall can't be changed on this server.")
 	}
+	if in.Enabled {
+		if _, _, err := s.recallEndpoint(in.Endpoint); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	err := s.cfg.SaveRecallExtract(config.RecallExtractSetup{
 		Enabled:  in.Enabled,
@@ -115,9 +119,6 @@ func (s *Server) saveRecallExtract(in recallExtractUpdate) error {
 	})
 	s.mu.Unlock()
 	switch {
-	case errors.Is(err, config.ErrInsecureEndpoint):
-		return apiError(http.StatusBadRequest,
-			"Use an https address for a model server on another computer.")
 	case errors.Is(err, config.ErrInvalidRecallSetup):
 		return apiError(http.StatusBadRequest, err.Error())
 	case err != nil:
@@ -155,33 +156,39 @@ func (s *Server) humaTestRecall(
 	return &jsonOutput[recallTestResponse]{}, nil
 }
 
-// recallTarget returns the address and key a Test would use: the typed
-// address, else the saved one, and the typed key, else the saved key only
-// while the address is unchanged.
-func (s *Server) recallTarget(endpoint string, apiKey *string) (string, string, error) {
+// recallEndpoint returns the typed address, else the saved one, and the
+// saved server, once the address passes the check loading the config runs.
+// Plain http to another computer passes only while the address is the saved
+// one and that server sets allow_http.
+func (s *Server) recallEndpoint(typed string) (string, config.RecallExtractServerConfig, error) {
 	s.mu.RLock()
 	// No saved server leaves saved empty.
 	_, saved, _ := s.cfg.Recall.Extract.ResolvedServer()
 	s.mu.RUnlock()
-	endpoint = strings.TrimSpace(endpoint)
+	endpoint := strings.TrimSpace(typed)
 	if endpoint == "" {
 		endpoint = saved.Endpoint
 	}
-	unchanged := endpoint == saved.Endpoint
-	if err := config.ValidateExtractEndpoint(endpoint, unchanged && saved.AllowHTTP); err != nil {
-		if errors.Is(err, config.ErrInsecureEndpoint) {
-			return "", "", apiError(http.StatusBadRequest,
-				"Use an https address for a model server on another computer.")
-		}
-		return "", "", apiError(http.StatusBadRequest,
-			"Enter a model server address that starts with http:// or https://.")
+	if err := config.ValidateExtractEndpoint(endpoint, endpoint == saved.Endpoint && saved.AllowHTTP); err != nil {
+		return "", saved, apiError(http.StatusBadRequest,
+			"Enter an https:// address, or an http:// address on this computer.")
+	}
+	return endpoint, saved, nil
+}
+
+// recallTarget returns the address and key a Test would use: the typed
+// address, else the saved one, and the typed key, else the saved key only
+// while the address is unchanged.
+func (s *Server) recallTarget(endpoint string, apiKey *string) (string, string, error) {
+	endpoint, saved, err := s.recallEndpoint(endpoint)
+	if err != nil {
+		return "", "", err
 	}
 	var key string
 	switch {
 	case apiKey != nil:
 		key = *apiKey
-	case unchanged:
-		var err error
+	case endpoint == saved.Endpoint:
 		if key, err = saved.APIKey(); err != nil {
 			return "", "", apiError(http.StatusBadRequest, err.Error())
 		}
@@ -211,7 +218,7 @@ func (s *Server) probeRecallModel(ctx context.Context, endpoint, key, model stri
 		return apiError(http.StatusBadGateway, "This model can't finish an answer. Pick another.")
 	case err != nil:
 		return recallCallError(err, key,
-			fmt.Sprintf("%s can't write Recall entries. Pick another model.", model))
+			model+" can't write Recall entries. Pick another model.")
 	}
 	return nil
 }
@@ -221,14 +228,14 @@ func (s *Server) probeRecallModel(ctx context.Context, endpoint, key, model stri
 // The server's own reply stays in the log.
 func recallCallError(err error, key, rejected string) error {
 	log.Printf("recall test: %v", err)
-	message := rejected
+	var message string
 	switch extract.ClassifyCallFailure(err) {
+	case extract.CallRejected:
+		message = rejected
 	case extract.CallUnreachable:
 		message = "Can't reach the model server. Check the address and that the server is running."
 	case extract.CallRefusedKey:
 		message = recallRefusedKeyMessage(key)
-	case extract.CallBusy:
-		message = "The model server is busy. Try again in a moment."
 	}
 	return apiError(http.StatusBadGateway, message)
 }

@@ -196,6 +196,22 @@ func (s *Server) humaUpdateSettings(
 		return nil, apiError(http.StatusNotImplemented,
 			"settings cannot be modified in read-only mode")
 	}
+	if in.Body.RecallExtract != nil {
+		// Recall saves alone, so a rejected Recall change never leaves
+		// other settings half-applied, or the reverse.
+		rest := in.Body
+		rest.RecallExtract = nil
+		if rest != (settingsUpdateRequest{}) {
+			return nil, apiError(http.StatusBadRequest,
+				"recall_extract must be the only field in its request")
+		}
+		s.settingsApplyMu.Lock()
+		defer s.settingsApplyMu.Unlock()
+		if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
+			return nil, err
+		}
+		return s.humaGetSettings(ctx, &emptyInput{})
+	}
 	if in.Body.FrictionEnabled != nil {
 		if !s.frictionCanEnable() {
 			return nil, apiError(http.StatusNotImplemented, "friction cannot be enabled on this server")
@@ -269,15 +285,9 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.RequireAuth != nil {
 		patch["require_auth"] = *in.Body.RequireAuth
 	}
-	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil || in.Body.RecallExtract != nil {
+	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
-		if len(patch) == 0 && in.Body.ScanDirs == nil && in.Body.ResetScanDirs == nil {
-			if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
-				return nil, err
-			}
-			return s.humaGetSettings(ctx, &emptyInput{})
-		}
 		s.mu.Lock()
 		if in.Body.RequireAuth != nil && !*in.Body.RequireAuth && s.cfg.AcceptSessionPush {
 			s.mu.Unlock()
@@ -312,13 +322,6 @@ func (s *Server) humaUpdateSettings(
 			}
 			s.mu.Lock()
 			patch["agent_dirs"] = dirs
-		}
-		if in.Body.RecallExtract != nil {
-			s.mu.Unlock()
-			if err := s.saveRecallExtract(*in.Body.RecallExtract); err != nil {
-				return nil, err
-			}
-			s.mu.Lock()
 		}
 		rollback := s.ingestionRollbackLocked(patch)
 		err := s.cfg.SaveSettings(patch)

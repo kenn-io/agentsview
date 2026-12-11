@@ -23,8 +23,6 @@
   let models = $state<string[]>([]);
   let testState = $state<"idle" | "testing" | "listed" | "works" | "failed">("idle");
   let testError = $state("");
-  // The model whose last check failed on this server and key.
-  let failedModel = $state("");
   let saving = $state(false);
   let saveError = $state("");
   // Remounts the switch after a failed save, since it flips itself on click.
@@ -34,9 +32,6 @@
   let autoRestarting = $state(false);
 
   const busy = $derived(saving || settings.restarting || testState === "testing");
-  // A failed Test blocks turning on and saving until the server or key
-  // changes or another model is picked.
-  const failed = $derived(testState === "failed" || (!!failedModel && model === failedModel));
   const endpoint = $derived(endpointInput.trim());
   const canTest = $derived(!!endpoint || !!saved?.endpoint);
   // An omitted key keeps the saved one; an empty one removes it.
@@ -44,6 +39,12 @@
   // While Recall is on, any edit needs Save to take effect.
   const dirty = $derived(
     !!saved?.enabled && (!!endpoint || !!keyInput || removeKey || (!!model && model !== saved.model)),
+  );
+  // Recall turns on, or a change saves, only once Test says the chosen model
+  // works on this server and key. Turning back on with the saved setup
+  // unchanged needs no Test.
+  const canTurnOn = $derived(
+    !!model && (testState === "works" || (!endpoint && !keyInput && !removeKey && model === saved?.model)),
   );
   // Before a Test, the saved model is the only choice.
   const modelChoices = $derived(models.length > 0 ? models : saved?.model ? [saved.model] : []);
@@ -60,7 +61,6 @@
   // A model list from another server or key no longer applies.
   function editedServer(): void {
     clearTest();
-    failedModel = "";
     models = [];
     model = saved?.model ?? "";
   }
@@ -84,7 +84,6 @@
         ...(checkModel ? { model } : {}),
       });
       if (checkModel) {
-        failedModel = "";
         testState = "works";
         return;
       }
@@ -94,7 +93,6 @@
     } catch (e) {
       testError = generatedErrorMessage(e) || m.settings_recall_test_failed();
       testState = "failed";
-      if (checkModel) failedModel = model;
     }
   }
 
@@ -234,7 +232,7 @@
       {#key toggleRevision}
         <Toggle
           checked={saved.enabled}
-          disabled={unavailable || busy || (!saved.enabled && (!model || failed))}
+          disabled={unavailable || busy || (!saved.enabled && !canTurnOn)}
           ariaLabel={m.settings_recall_turn_on()}
           onchange={(on) => void save(on)}
         >
@@ -251,7 +249,7 @@
             <Button
               tone="info"
               surface="solid"
-              disabled={unavailable || busy || !model || failed}
+              disabled={unavailable || busy || !canTurnOn}
               onclick={() => void save(true)}
             >
               {saving ? m.settings_recall_saving() : m.settings_recall_save()}
@@ -287,6 +285,9 @@
   }
 
   .control-stack {
+    /* The model picker matches the text fields above it. */
+    --typeahead-min-width: 360px;
+    --typeahead-max-width: 360px;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -337,6 +338,11 @@
   .setting-error {
     color: var(--accent-red, #ef4444);
     overflow-wrap: anywhere;
+  }
+
+  /* A Test error of any length starts on its own line. */
+  .test-row .setting-error {
+    flex-basis: 100%;
   }
 
   .test-ok {
