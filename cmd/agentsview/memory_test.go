@@ -122,7 +122,7 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	codexResume := func(records ...string) string {
 		path := filepath.Join(t.TempDir(), "rollout.jsonl")
 		require.NoError(t, os.WriteFile(path, []byte(strings.Join(records, "\n")+"\n"), 0o600))
-		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + path + `","model":"m","permission_mode":"default"}`
+		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + filepath.ToSlash(path) + `","model":"m","permission_mode":"default"}`
 	}
 	userTurn := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`
 	compacted := `{"type":"compacted","payload":{"message":"","replacement_history":[]}}`
