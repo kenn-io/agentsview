@@ -2983,7 +2983,9 @@ agentsview friction unlink <fingerprint>
   review, a dry run says its preview is incomplete and how many sessions it
   leaves out, on the day's line or, with `--json`, on stderr. The HTTP API
   reports the count as `sessions_pending`. A dry run against a server too old
-  to report it fails.
+  to report it fails. On a PostgreSQL hub, sessions the hub can't review
+  because their source never reviewed or skipped them aren't counted as left
+  out.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks
