@@ -1580,6 +1580,11 @@ const (
 // tool output can recognize them.
 const SourceSubtypeToolResult = "tool_result"
 
+// SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
+// accepts a plan with the context cleared. It stays on the stored message so
+// the session keeps its provider-owned session kind.
+const SourceSubtypeAcceptedPlan = "accepted_plan"
+
 // Transcript fidelity values for ParsedSession.TranscriptFidelity. Empty
 // is treated as full (no degradation signalled).
 const (

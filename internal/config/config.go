@@ -786,8 +786,7 @@ func (c VectorEmbedConfig) RunAfterSyncEnabled() bool {
 
 // AutomatedConfig holds user-supplied additions to the
 // automated-session classifier. Parse-only; all semantic
-// normalization (trim, dedupe, length cap, built-in overlap
-// drop) happens inside the db setters.
+// normalization (trim, dedupe, length cap) happens inside the db setters.
 type AutomatedConfig struct {
 	Prefixes     []string `toml:"prefixes" json:"prefixes,omitempty"`
 	Substrings   []string `toml:"substrings" json:"substrings,omitempty"`

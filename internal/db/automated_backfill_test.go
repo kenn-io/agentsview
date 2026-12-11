@@ -1501,3 +1501,91 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 	assert.Nil(t, after.HealthScore)
 	assert.Nil(t, after.HealthGrade)
 }
+
+func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	short := "Implement the following plan:\n\n# Run nightly maintenance"
+	for id, prompt := range map[string]string{"short": short, "pasted": short} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "claude"
+			s.FirstMessage = &prompt
+			s.UserMessageCount = 1
+		})
+		subtype := parser.SourceSubtypeAcceptedPlan
+		if id == "pasted" {
+			subtype = ""
+		}
+		require.NoError(t, d.InsertMessages(ctx, []Message{{
+			SessionID: id, Role: "user", Content: prompt, SourceSubtype: subtype,
+		}}))
+	}
+	automated := func(database *DB, id string) bool {
+		t.Helper()
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		return session.IsAutomated
+	}
+	setStale := func() {
+		t.Helper()
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET is_automated = 1, automation_audit = 1`)
+		require.NoError(t, err)
+	}
+	backfill := func() {
+		t.Helper()
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.getWriter()))
+	}
+	assertAudit := func(step string) {
+		t.Helper()
+		assert.False(t, automated(d, "short"), step)
+		assert.True(t, automated(d, "pasted"), step)
+	}
+
+	setStale()
+	backfill()
+	assertAudit("matching-hash audit")
+
+	setStale()
+	_, err := d.getWriter().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
+	require.NoError(t, err)
+	backfill()
+	assertAudit("full audit")
+}
+
+func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
+	const wrapper = "Implement the following plan:"
+	plain := snapshotAutomationPatterns()
+	userSub := "invoked by roborev to perform this review"
+	subRule := automationPatternSnapshot{
+		userSubstrings:     []string{userSub},
+		userSubstringBytes: automationPatternsAsBytes([]string{userSub}),
+	}
+	exactRule := automationPatternSnapshot{userExactMatches: []string{"Warmup"}}
+	withRule := automationPatternSnapshot{
+		userPrefixes:    []string{wrapper},
+		userPrefixBytes: automationPatternsAsBytes([]string{wrapper}),
+	}
+	for _, tc := range []struct {
+		name     string
+		patterns automationPatternSnapshot
+		text     string
+		plan     bool
+		want     bool
+	}{
+		{"wrapper, accepted", plain, wrapper + "\n\n# Do it", true, false},
+		{"user wrapper rule, accepted", withRule, wrapper + "\n\n# Do it", true, true},
+		{"other prefix", plain, "# Fix Request\nx", true, false},
+		{"quoted marker", plain, wrapper + " invoked by roborev to perform this review", true, false},
+		{"exact", plain, "Warmup", true, false},
+		{"user substring rule equal to built-in, accepted", subRule, "x " + userSub, true, true},
+		{"user exact rule equal to built-in, accepted", exactRule, "Warmup", true, true},
+	} {
+		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
+		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)
+		assert.True(t, conclusive, tc.name)
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+}

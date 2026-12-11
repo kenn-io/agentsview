@@ -3269,3 +3269,71 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 	}
 	assert.Equal(t, 450, totalOutput)
 }
+
+func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "fix-request.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"# Fix Request\n\nAdd dark mode"}}`+"\n"))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "unrelated.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"unrelated","message":{"role":"user","content":"Ordinary prompt"}}`+"\n"))
+
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(policy)
+			cfg := sync.EngineConfig{
+				Machine:                           "local",
+				AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+				DisableFilesystemProjectDiscovery: true,
+			}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Put the archive back in the state the version 222 parser left.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1 WHERE id IN ('accepted', 'pasted', 'fix-request')`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 222`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_subtype = ''`); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, `PRAGMA user_version = 222`)
+				return err
+			}))
+			dbPath := database.Path()
+			require.NoError(t, database.Close())
+
+			database, err := db.OpenIsolatedWithArchiveContent(ctx, dbPath, policy)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 2, stats.Synced)
+			assert.Equal(t, 2, stats.Skipped)
+			fixRequest, err := database.GetSession(ctx, "fix-request")
+			require.NoError(t, err)
+			require.NotNil(t, fixRequest)
+			assert.False(t, fixRequest.IsAutomated)
+
+			session, err := database.GetSession(ctx, "accepted")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.False(t, session.IsAutomated)
+			if policy == config.ArchiveContentUsage {
+				return
+			}
+			messages, err := database.GetAllMessages(ctx, "accepted")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, parser.SourceSubtypeAcceptedPlan, messages[0].SourceSubtype)
+		})
+	}
+}

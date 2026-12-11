@@ -798,9 +798,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // forked_from_session_id; reparse Claude in place.)
 // (222: preserve evidence of complete local file-tool results in fx. Re-parse
 // fx sources in place; source and session identities are unchanged.)
+// (223: tag accepted Claude plan prompts; reparse Claude, Cowork, Qoder, and
+// Icodemate in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 222
+	dataVersion                         = 223
 )
 
 const archiveOnlyVersionBase = 1 << 20

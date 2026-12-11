@@ -473,6 +473,11 @@ type Session struct {
 	// PreserveStoredAutomation is transient write intent set by the usage-only
 	// projection when metadata cannot reclassify a one-turn session.
 	PreserveStoredAutomation bool `json:"-"`
+	// acceptedPlanPrompt is transient write intent: the session's first prompt
+	// is one a person started by accepting a plan, so the built-in automation
+	// patterns skip its first-message preview. The stored source_subtype of
+	// that message keeps the fact across audits.
+	acceptedPlanPrompt bool
 	// UsageAutomationProjected keeps repeated projections from treating the
 	// prompt they already discarded as missing classification evidence.
 	UsageAutomationProjected bool `json:"-"`
@@ -1810,12 +1815,21 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
 
+// SetAcceptedPlanPrompt records that the session's first prompt is an
+// accepted plan, so its first-message preview skips the built-in automation
+// patterns when the session is written.
+func (s *Session) SetAcceptedPlanPrompt(accepted bool) {
+	s.acceptedPlanPrompt = accepted
+}
+
 func sessionIsAutomated(s Session) bool {
 	return s.IsAutomated ||
 		IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
 		(s.UserMessageCount <= 1 &&
 			s.FirstMessage != nil &&
-			IsAutomatedSession(*s.FirstMessage))
+			SnapshotAutomationClassifier().patterns.matches(
+				*s.FirstMessage, s.acceptedPlanPrompt,
+			))
 }
 
 func parserParentSessionID(s Session) *string {
