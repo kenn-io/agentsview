@@ -304,10 +304,7 @@
             {/snippet}
             {m.header_actions_toggle_theme()}
           </MenuItem>
-          <MenuItem
-            onselect={() => router.navigate("settings")}
-            disabled={router.route === "settings"}
-          >
+          <MenuItem onselect={() => router.navigate("settings")}>
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
             {m.header_actions_settings()}
           </MenuItem>
@@ -343,30 +340,30 @@
     {/if}
 
     {#if !compact.current}
-    <span class="header-divider"></span>
+      <span class="header-divider"></span>
 
-    <button
-      class="header-btn"
-      onclick={() => ui.toggleTheme()}
-      title={m.header_actions_toggle_theme()}
-      aria-label={m.header_actions_toggle_theme()}
-    >
-      {#if ui.theme === "light"}
-        <MoonIcon size="16" aria-hidden="true" />
-      {:else}
-        <SunIcon size="16" aria-hidden="true" />
-      {/if}
-    </button>
+      <button
+        class="header-btn"
+        onclick={() => ui.toggleTheme()}
+        title={m.header_actions_toggle_theme()}
+        aria-label={m.header_actions_toggle_theme()}
+      >
+        {#if ui.theme === "light"}
+          <MoonIcon size="16" aria-hidden="true" />
+        {:else}
+          <SunIcon size="16" aria-hidden="true" />
+        {/if}
+      </button>
 
-    <button
-      class="header-btn"
-      class:active={router.route === "settings"}
-      onclick={() => router.navigate("settings")}
-      title={m.header_actions_settings()}
-      aria-label={m.header_actions_settings()}
-    >
-      <SettingsIcon size="16" aria-hidden="true" />
-    </button>
+      <button
+        class="header-btn"
+        class:active={router.route === "settings"}
+        onclick={() => router.navigate("settings")}
+        title={m.header_actions_settings()}
+        aria-label={m.header_actions_settings()}
+      >
+        <SettingsIcon size="16" aria-hidden="true" />
+      </button>
     {/if}
 
     <button

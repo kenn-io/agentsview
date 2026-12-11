@@ -648,10 +648,6 @@ describe("AppHeader export actions", () => {
       menuItem("Settings")!.click();
       await tick();
       expect(router.route).toBe("settings");
-
-      // On Settings the item is disabled, as the current page.
-      await openMoreActions();
-      expect(menuItem("Settings")!.getAttribute("aria-disabled")).toBe("true");
     });
 
     it("keeps Theme and Settings as buttons on wide screens", async () => {
