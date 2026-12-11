@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -86,6 +87,17 @@ func (t *toolset) lookupActivity(
 	return "", false
 }
 
+// lookupSyncID sends a local Codex ID's raw UUID, since the server indexes an
+// explicit sync of a full Codex ID even when it doesn't collect, while a raw
+// UUID respects that setting.
+func lookupSyncID(id string) string {
+	host, _ := parser.StripHostPrefix(id)
+	if def, ok := parser.AgentByPrefix(id); host == "" && ok && def.Type == parser.AgentCodex {
+		return strings.TrimPrefix(id, def.IDPrefix)
+	}
+	return id
+}
+
 // resolveSession looks up a session by its full stored ID or by a raw
 // UUID that matches exactly one stored ID. Missing and ambiguous IDs are
 // errors.
@@ -117,9 +129,13 @@ func (t *toolset) resolveSession(
 	if detail == nil {
 		// The archive may not have indexed a session started minutes ago;
 		// index it from its transcript if the server can read one.
-		detail, err = t.svc.Sync(ctx, service.SyncInput{ID: id})
+		syncID := lookupSyncID(id)
+		detail, err = t.svc.Sync(ctx, service.SyncInput{ID: syncID})
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
+		}
+		if detail != nil && syncID != id && detail.ID != id {
+			detail = nil
 		}
 		if err != nil || detail == nil {
 			return nil, errors.Join(fmt.Errorf("%w: %s", service.ErrSessionNotFound, id), err)

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -3015,4 +3016,43 @@ func TestSessionLookupReportsSyncFailure(t *testing.T) {
 	_, err := ts.resolveSession(t.Context(), "6f7a8b9c-0d1e-4f2a-8b3c-5d6e7f8091a2")
 	require.ErrorIs(t, err, service.ErrSessionNotFound)
 	assert.ErrorContains(t, err, "archive is stale")
+}
+
+// A lookup by full Codex ID indexes the session only on a server that
+// collects; an explicit sync of that ID still indexes it on a --no-sync one.
+func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
+	const id = "8f7e6d5c-4b3a-4291-8e7f-6d5c4b3a2910"
+	for _, noSync := range []bool{false, true} {
+		t.Run("no_sync="+strconv.FormatBool(noSync), func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			codexRoot := t.TempDir()
+			writeCodexTranscript(t, codexRoot, id, "Codex started minutes ago")
+			httpServer := httptest.NewUnstartedServer(nil)
+			srv := server.New(config.Config{
+				Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port,
+				DataDir: t.TempDir(), WriteTimeout: 30 * time.Second, NoSync: noSync,
+				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {codexRoot}},
+			}, d, nil)
+			httpServer.Config.Handler = srv.Handler()
+			httpServer.Start()
+			t.Cleanup(httpServer.Close)
+			ts := &toolset{svc: servicehttp.NewHTTPBackend(httpServer.URL, "", false, ""), now: time.Now}
+
+			_, overview, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "codex:" + id})
+			stored, getErr := d.GetSession(t.Context(), "codex:"+id)
+			require.NoError(t, getErr)
+			if noSync {
+				require.ErrorContains(t, err, "session not found")
+				assert.Nil(t, stored)
+
+				detail, err := ts.svc.Sync(t.Context(), service.SyncInput{ID: "codex:" + id})
+				require.NoError(t, err)
+				assert.Equal(t, "codex:"+id, detail.ID)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "Codex started minutes ago", overview.FirstMessage)
+				assert.NotNil(t, stored)
+			}
+		})
+	}
 }
