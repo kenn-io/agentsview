@@ -76,6 +76,50 @@ func mwOrdinalsOf(msgs []db.Message) []int {
 	return out
 }
 
+func TestPGGetMessagesWindow_Dialogue(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, mwTestSchema)
+	pg := mwEnsureSchema(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	store := mwNewStore(t, pgURL)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	ctx := t.Context()
+	_, err := pg.ExecContext(ctx, `INSERT INTO sessions
+		(id, machine, project, agent, message_count, user_message_count, transcript_revision)
+		VALUES ('dialogue', 'test', 'proj', 'claude', 4, 1, '7')`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `INSERT INTO messages
+		(session_id, ordinal, role, content, thinking_text, dialogue_text)
+		VALUES
+		('dialogue', 0, 'user', 'question', '', NULL),
+		('dialogue', 1, 'assistant', '[Thinking] plan. Answer.', 'plan', 'Answer.'),
+		('dialogue', 2, 'assistant', '[Bash] echo hi', '', ''),
+		('dialogue', 3, 'assistant', '[Thinking] old plan. Legacy.', 'old plan', NULL)`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		window db.MessageWindow
+	}{
+		{name: "unbound", window: db.MessageWindow{Asc: true, Limit: 4}},
+		{name: "linear", window: db.MessageWindow{Asc: true, Limit: 4, ObservedRevision: new("")}},
+		{name: "around", window: db.MessageWindow{Around: new(1), Before: 1, After: 2, ObservedRevision: new("")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs, err := store.GetMessagesWindow(t.Context(), "dialogue", tc.window)
+			require.NoError(t, err)
+			require.Len(t, msgs, 4)
+			assert.Equal(t, new("question"), msgs[0].DialogueText)
+			assert.Equal(t, new("Answer."), msgs[1].DialogueText)
+			assert.Equal(t, new(""), msgs[2].DialogueText)
+			assert.Nil(t, msgs[3].DialogueText)
+			assert.Equal(t, "[Thinking] plan. Answer.", msgs[1].Content)
+			if tc.window.ObservedRevision != nil {
+				assert.Equal(t, "7", *tc.window.ObservedRevision)
+			}
+		})
+	}
+}
+
 // TestPGGetMessagesWindow_AroundMidSession mirrors
 // TestGetMessagesWindow_AroundMidSession.
 func TestPGGetMessagesWindow_AroundMidSession(t *testing.T) {
