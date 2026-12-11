@@ -145,7 +145,7 @@ func TestProtectedPathsRejectUnusableIndex(t *testing.T) {
 			if tt.userVersion != 0 {
 				conn, err := sql.Open("sqlite3", dbPath)
 				require.NoError(t, err)
-				_, err = conn.Exec(fmt.Sprintf("PRAGMA user_version = %d", tt.userVersion))
+				_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tt.userVersion))
 				require.NoError(t, err)
 				require.NoError(t, conn.Close())
 			}

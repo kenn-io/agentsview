@@ -287,7 +287,7 @@ func TestParseCompareConfigResolvesPaths(t *testing.T) {
 
 func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
 	dir := t.TempDir()
-	cfg := compareConfig{config: config{outputDir: dir, runs: 2}, parallel: 1}
+	cfg := compareConfig{outputDir: dir, runs: 2, parallel: 1}
 	builds := []*buildEnv{{label: "b"}}
 	questions := []question{{Name: "q", Set: "tune"}}
 	run := func(_ context.Context, _ compareConfig, client clientName, q question, attempt int, b *buildEnv) (attemptResult, error) {
@@ -296,7 +296,7 @@ func TestRunAttemptsKeepsFinishedResultsWhenARunFails(t *testing.T) {
 		}
 		return attemptResult{Client: client, Question: q.Name, Attempt: attempt, Build: b.label, Right: true}, nil
 	}
-	_, err := runAttempts(context.Background(), cfg, []clientName{clientClaude}, questions, builds, run)
+	_, err := runAttempts(t.Context(), cfg, []clientName{clientClaude}, questions, builds, run)
 	require.ErrorContains(t, err, "disk full")
 	body, err := os.ReadFile(filepath.Join(dir, "results.jsonl"))
 	require.NoError(t, err)
