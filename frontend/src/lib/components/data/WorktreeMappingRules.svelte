@@ -162,6 +162,7 @@
     const signal = mappingsRead.begin();
     loading = true;
     mappingsLoaded = false;
+    error = "";
     try {
       const res = await DataService.getApiV1DataProjectRules({
             machine: requestedMachine || undefined,

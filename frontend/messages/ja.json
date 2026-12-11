@@ -1254,7 +1254,6 @@
   "data_reclassify_session_preview_next": "次のセッション",
   "data_reclassify_session_preview_loading": "セッションプレビューを読み込み中…",
   "data_reclassify_session_preview_failed": "セッションプレビューを読み込めませんでした",
-  "data_reclassify_session_preview_more_failed": "さらにセッションを読み込めませんでした",
   "data_reclassify_session_preview_no_message": "表示できるセッションメッセージがありません",
   "data_reclassify_session_preview_current_project": "現在のプロジェクト",
   "data_reclassify_session_preview_next_project": "修正後",

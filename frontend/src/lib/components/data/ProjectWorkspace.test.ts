@@ -405,14 +405,14 @@ describe("ProjectWorkspace", () => {
     const next = m.data_reclassify_session_preview_next();
     await press(next);
     await press(next);
-    expect(screen.getByText(m.data_reclassify_session_preview_more_failed())).toBeTruthy();
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
     expect(screen.getByText("2 of 3")).toBeTruthy();
 
     await press(m.data_reclassify_session_preview_previous());
     failNext = false;
     await press(m.shared_retry());
     expect(api.listSessions.mock.lastCall?.[1]).toMatchObject({ cursor: "next-page" });
-    expect(screen.queryByText(m.data_reclassify_session_preview_more_failed())).toBeNull();
+    expect(screen.queryByText(m.data_reclassify_session_preview_failed())).toBeNull();
     expect(screen.getByText("1 of 3")).toBeTruthy();
 
     await press(next);

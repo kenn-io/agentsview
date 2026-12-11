@@ -80,9 +80,7 @@
       return true;
     } catch (error) {
       if (isAbortError(error) || !sessionsRead.isCurrent(signal)) return false;
-      loadError = append
-        ? m.data_reclassify_session_preview_more_failed()
-        : m.data_reclassify_session_preview_failed();
+      loadError = m.data_reclassify_session_preview_failed();
       nextPageFailed = append;
       return false;
     } finally {

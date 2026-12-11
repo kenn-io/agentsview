@@ -1194,7 +1194,6 @@
   "data_reclassify_session_preview_next": "다음 세션",
   "data_reclassify_session_preview_loading": "세션 미리보기 불러오는 중…",
   "data_reclassify_session_preview_failed": "세션 미리보기를 불러오지 못했습니다",
-  "data_reclassify_session_preview_more_failed": "세션을 더 불러오지 못했습니다",
   "data_reclassify_session_preview_no_message": "사용 가능한 세션 메시지가 없습니다",
   "data_reclassify_session_preview_current_project": "현재 프로젝트",
   "data_reclassify_session_preview_next_project": "수정 후",

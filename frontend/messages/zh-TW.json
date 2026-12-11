@@ -1192,7 +1192,6 @@
   "data_reclassify_session_preview_next": "下一個工作階段",
   "data_reclassify_session_preview_loading": "正在載入工作階段預覽…",
   "data_reclassify_session_preview_failed": "無法載入工作階段預覽",
-  "data_reclassify_session_preview_more_failed": "無法載入更多工作階段",
   "data_reclassify_session_preview_no_message": "沒有可用的工作階段訊息",
   "data_reclassify_session_preview_current_project": "目前專案",
   "data_reclassify_session_preview_next_project": "更正後",

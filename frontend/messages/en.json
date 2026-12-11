@@ -1270,7 +1270,6 @@
   "data_reclassify_session_preview_next": "Next session",
   "data_reclassify_session_preview_loading": "Loading session preview…",
   "data_reclassify_session_preview_failed": "Failed to load session preview",
-  "data_reclassify_session_preview_more_failed": "Failed to load more sessions",
   "data_reclassify_session_preview_no_message": "No session message available",
   "data_reclassify_session_preview_current_project": "Current project",
   "data_reclassify_session_preview_next_project": "After correction",

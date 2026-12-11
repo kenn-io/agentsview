@@ -1273,7 +1273,6 @@
   "data_reclassify_session_preview_next": "Sesión siguiente",
   "data_reclassify_session_preview_loading": "Cargando la vista previa de la sesión…",
   "data_reclassify_session_preview_failed": "No se pudo cargar la vista previa de la sesión",
-  "data_reclassify_session_preview_more_failed": "No se pudieron cargar más sesiones",
   "data_reclassify_session_preview_no_message": "No hay ningún mensaje de sesión disponible",
   "data_reclassify_session_preview_current_project": "Proyecto actual",
   "data_reclassify_session_preview_next_project": "Después de la corrección",
