@@ -23,25 +23,16 @@ const overviewClaudeID = "11111111-1111-4111-8111-111111111111"
 
 func ago(d time.Duration) string { return fixedNow.Add(-d).Format(time.RFC3339) }
 
-func claudeUserLine(entry, ts, uuid, parent, content string) string {
-	return fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":%q,"parentUuid":%s,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":%q,"message":{"role":"user","content":%s}}`,
-		ts, uuid, parent, overviewClaudeID, entry, content)
-}
-
-func claudeAsstLine(entry, ts, uuid, parent, stop, content string) string {
-	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"uuid":%q,"parentUuid":%q,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":%q,"message":{"id":"msg_%s","role":"assistant","model":"claude-x","stop_reason":%q,"content":%s}}`,
-		ts, uuid, parent, overviewClaudeID, entry, uuid, stop, content)
-}
-
 // Each transcript goes through a full sync before the overview reads it.
 func TestOverviewStatus_ClaudeTranscripts(t *testing.T) {
-	prompt := claudeUserLine("cli", ago(3*time.Hour), "u1", "null", `"fix the login timeout"`)
-	reply := claudeAsstLine("cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
+	prompt := testjsonl.ClaudeUserJSON("fix the login timeout", ago(3*time.Hour))
+	reply := testjsonl.ClaudeAssistantJSON([]map[string]string{{"type": "text", "text": "Fixed."}}, ago(2*time.Hour))
 	oneShotPrompt := fmt.Sprintf(`{"type":"user","timestamp":%q,"uuid":"u1","parentUuid":null,"sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","turnOrigin":"sdk","message":{"role":"user","content":"You are a code reviewer. Check the login timeout fix."}}`,
 		ago(3*time.Hour), overviewClaudeID)
-	oneShotReply := claudeAsstLine("sdk-cli", ago(2*time.Hour), "a1", "u1", "end_turn", `[{"type":"text","text":"Fixed."}]`)
-	exit := claudeUserLine("cli", ago(time.Minute), "u2", `"a1"`, `"<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>"`)
-	bye := claudeUserLine("cli", ago(time.Minute), "u3", `"u2"`, `"<local-command-stdout>Bye!</local-command-stdout>"`)
+	oneShotReply := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"uuid":"a1","parentUuid":"u1","sessionId":%q,"cwd":"/tmp/proj","entrypoint":"sdk-cli","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Fixed."}]}}`,
+		ago(2*time.Hour), overviewClaudeID)
+	exit := testjsonl.ClaudeUserJSON("<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>", ago(time.Minute))
+	bye := testjsonl.ClaudeUserJSON("<local-command-stdout>Bye!</local-command-stdout>", ago(time.Minute))
 
 	tests := []struct {
 		name    string
