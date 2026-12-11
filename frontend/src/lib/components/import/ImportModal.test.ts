@@ -150,7 +150,9 @@ it.each([
     if (state === "disconnected") {
       chromeStatus.mockResolvedValue(ready);
       await fireEvent.focus(window);
-      await waitFor(() => expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull(),
+      );
       expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
       expect(screen.queryByText(/Load unpacked/)).toBeNull();
     }
