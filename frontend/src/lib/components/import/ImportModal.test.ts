@@ -115,7 +115,7 @@ it("shows recovery for a missing launcher after an extension update", async () =
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   await fireEvent.focus(window);
   await expectMissingLauncher();
-  expect(setupButton()).toBeTruthy();
+  expect(screen.getByText("Update needed")).toBeTruthy();
 });
 
 it.each([
