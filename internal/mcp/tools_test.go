@@ -506,7 +506,7 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
 }
 
-func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
+func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
 	first := "open the door"
@@ -515,6 +515,7 @@ func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
 		s.UserMessageCount = 2
 		s.Cwd = cwd
 		s.FirstMessage = &first
+		s.ForkedFromSessionID = "original"
 	})
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		dbtest.UserMsg("s1", 0, "open the door"),
@@ -528,6 +529,7 @@ func TestGetSessionOverview_ChronologicalTail(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "s1", out.Session.SessionID)
+	assert.Equal(t, "original", out.Session.ForkedFromID)
 	assert.Equal(t, cwd, out.CWD)
 	assert.Equal(t, "open the door", out.FirstMessage)
 	require.NotEmpty(t, out.LastMessages)

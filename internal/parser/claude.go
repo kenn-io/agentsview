@@ -520,9 +520,13 @@ func claudeParseFile(
 		}
 	}
 
+	var recordedForkParent string
 	for _, record := range lineageRecords {
 		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
 			launcherSessionID = id
+		}
+		if id := claudeDerivedFromForkParent(record); id != "" && id != sessionID {
+			recordedForkParent = id
 		}
 	}
 	if launcherSessionID != "" {
@@ -654,6 +658,15 @@ func claudeParseFile(
 	// fork relationship to the main branch.
 	if lineage != nil && len(results) > 0 {
 		results[0].Session.RelationshipType = RelContinuation
+	}
+	// A launcher takes the parent link, so keep the fork source apart.
+	if launcherSessionID != "" && len(results) > 0 {
+		switch {
+		case recordedForkParent != "":
+			results[0].Session.ForkedFromSessionID = recordedForkParent
+		case lineage != nil:
+			results[0].Session.ForkedFromSessionID = lineage.parentSessionID
+		}
 	}
 
 	// Classify termination status for each result. All forks

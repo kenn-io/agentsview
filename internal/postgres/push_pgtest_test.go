@@ -3777,3 +3777,24 @@ func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
 	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
 	assert.Empty(t, parent)
 }
+
+func TestPushMirrorsForkSource(t *testing.T) {
+	t.Parallel()
+	local, syncer, _ := newUsageJournalFixture(t)
+	ctx := t.Context()
+	pgKeptSession(t, local, "fork", "project-a", "2026-06-14")
+	pgKeptPush(t, syncer, true)
+
+	// A later push updates a fork source added to a mirrored session.
+	session, err := local.GetSessionFull(ctx, "fork")
+	require.NoError(t, err)
+	session.ForkedFromSessionID = "original"
+	require.NoError(t, local.UpsertSession(ctx, *session))
+	require.NoError(t, local.BumpLocalModifiedAt(ctx, "fork"))
+	pgKeptPush(t, syncer, false)
+
+	got, err := (&Store{pg: syncer.pg}).GetSessionFull(ctx, "fork")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "original", got.ForkedFromSessionID)
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -88,6 +90,19 @@ func stubLaunchArchive(t *testing.T) *db.DB {
 		return service.NewDirectBackend(database, nil).(service.SessionAnnotator), func() {}, nil
 	}
 	return database
+}
+
+// captureLaunchParent runs the hook's launcher steps alone.
+func captureLaunchParent(ctx context.Context, cmd *cobra.Command, started time.Time) error {
+	parent, err := findLaunchParent(ctx)
+	if err != nil || parent.parentID == "" {
+		return err
+	}
+	in, err := readSessionStartInput(ctx, cmd.InOrStdin(), agenthook.Agent(parent.childAgent))
+	if err != nil {
+		return err
+	}
+	return parent.record(ctx, cmd, in, started)
 }
 
 func runLaunchHook(t *testing.T, payload string) (string, error) {
@@ -349,11 +364,26 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		stubLaunchProcesses(t, fakeProcess{name: "sh"},
 			fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
 			fakeProcess{name: "claude"})
+		// Each process lookup takes a while, and the input lands just
+		// before the deadline, which starts after the refresh: the lookup
+		// has to be done by then.
+		lookup := lookupLaunchProcess
+		lookupLaunchProcess = func(ctx context.Context, pid int32) (launchProcess, error) {
+			time.Sleep(200 * time.Millisecond)
+			return lookup(ctx, pid)
+		}
+		input, harness := io.Pipe()
+		defer input.Close()
+		go func() {
+			time.Sleep(memorySessionStartTimeout + memoryHookInputTimeout - 100*time.Millisecond)
+			_, _ = io.WriteString(harness, sessionStartPayload("startup"))
+			_ = harness.Close()
+		}()
 		cmd := newRootCommand()
-		cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+		cmd.SetIn(input)
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs([]string{"memory", "session-start", "--hook"})
-		_ = cmd.Execute()
+		require.NoError(t, cmd.Execute())
 		link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 		require.NoError(t, err)
 		assert.Equal(t, claudeLauncherID, link.ParentSessionID)

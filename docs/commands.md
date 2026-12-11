@@ -2901,6 +2901,16 @@ existing debounce, credentials, embedding work, and push cadence.
 PostgreSQL read target without starting a local archive or claiming to refresh
 hosted data.
 
+When a Claude Code or Codex session compacts, `--hook` also prints one line
+telling the agent to search that session's earlier history with
+`search_content` before reading its transcript file. Codex reports a manual
+compaction at the start of the next turn, so a Codex session closed right after
+one gets the line when it resumes. For a Codex thread that was
+reverted, the line also names the session holding its turns since the revert.
+For turns from before a fork or revert, it tells the agent to search each parent
+session up the chain and to confirm anything found only there, since a parent
+may hold turns the fork or revert dropped.
+
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
 If a link cannot be written, AgentsView queues it for up to seven days and retries it when a writable daemon or direct archive writer starts; setting or clearing the parent cancels an older queued link.

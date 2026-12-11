@@ -148,8 +148,8 @@ reporting, so an empty `models` list there means unknown. Connection
 instructions use the `pr` filter before `search_content` finds references in
 tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 98 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98.5 KB.
+With Docbank and every optional tool enabled, the full tool list is about 99 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 99 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -584,7 +584,7 @@ reads under the same daemon policy as the desktop app and prevents a
 long-running MCP process from holding its own archive handle.
 
 Native conversation-memory packages can run `agentsview memory session-start` on
-startup, resume, and clear events. It makes sure the writable local daemon is
+startup, resume, clear, and compact events. It makes sure the writable local daemon is
 available, queues a debounced background reconciliation, and returns within two
 seconds without waiting for the archive pass. With `--hook`, it skips the
 request when no server is running and still records the launcher link. Parallel

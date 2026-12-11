@@ -585,6 +585,9 @@ func exportLoadedSessionToStore(
 		version = manifestPlanUsageVersion
 	}
 	if codexCloudAccount != "" {
+		version = manifestCodexCloudVersion
+	}
+	if wireSession.ForkedFromSessionID != "" {
 		version = manifestFormatVersion
 	}
 	m := manifest{
