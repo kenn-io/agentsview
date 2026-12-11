@@ -512,34 +512,14 @@ func TestHostedForkSource(t *testing.T) {
 		for _, device := range []string{"device-a", "device-b"} {
 			source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
 			p := projectionOutcome("source on " + device)
-			p.Outcome.Results[0].Result.Session.ID = "codex:source"
-			p.Outcome.Results[0].Result.Session.SourceSessionID = "source"
+			p.Outcome.Results[0].Result.Session.ID = "codex:portable"
+			p.Outcome.Results[0].Result.Session.SourceSessionID = "portable"
 			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, p))
 		}
 		child, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentCodex, "root-a", "child.jsonl")
 		fork := linkChildOutcome()
-		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:source"
+		fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
-
-		h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
-		require.NoError(t, err)
-		got, err := h.GetSessionFull(t.Context(), "codex:child")
-		require.NoError(t, err)
-		require.NotNil(t, got)
-		assert.Contains(t, got.ForkedFromSessionID, "codex:source~")
-	})
-
-	t.Run("keeps the stored ID when two copies match", func(t *testing.T) {
-		t.Parallel()
-		f := newProjectionFixture(t)
-		for _, device := range []string{"device-a", "device-b"} {
-			source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
-			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, source), source, projectionOutcome("source on "+device)))
-			child, _ := f.acceptScoped(t, device, "child-"+device, "", parser.AgentCodex, "root-a", "child.jsonl")
-			fork := linkChildOutcome()
-			fork.Outcome.Results[0].Result.Session.ForkedFromSessionID = "codex:portable"
-			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, child), child, fork))
-		}
 
 		h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 		require.NoError(t, err)

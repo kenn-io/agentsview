@@ -70,8 +70,7 @@ func TestClaudeLaunchedForkStoresForkSource(t *testing.T) {
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o700))
 	fork := `{"type":"derived-from","v":1,"sessions":[{"id":"original","via":"fork"},{"id":"launcher","via":"subprocess","started":"fork"}]}` + "\n" +
-		claudeForkTestLine("user", "u1", "null", "fork", "00", `"forkedFrom":{"sessionId":"original"},`) +
-		claudeForkTestLine("user", "u2", `"u1"`, "fork", "03", "")
+		claudeForkTestLine("user", "u1", "null", "fork", "00", "")
 	require.NoError(t, os.WriteFile(filepath.Join(project, "fork.jsonl"), []byte(fork), 0o600))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
