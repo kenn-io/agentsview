@@ -2351,10 +2351,9 @@ user message:
 | `exact_matches` | trims the first user message, then compares the whole string |
 
 AgentsView trims and deduplicates entries, and drops any entry longer than 1024
-bytes. Entries that duplicate a built-in pattern in the same category are
-silently dropped. The exception is a prefix equal to
-`Implement the following plan:`. AgentsView skips that built-in for sessions
-started by accepting a Claude plan, so your rule is kept and hides them.
+bytes. AgentsView skips every built-in pattern for sessions
+started by accepting a Claude plan, so your own copy of a built-in pattern is
+kept and still hides them.
 
 **Reclassification on config change.** AgentsView stores a hash of the active
 classifier (built-in patterns plus your configured patterns) in the database.

@@ -679,9 +679,8 @@ fixtures retain this field; missing identities remain source-local.
   and clears context carries the plan text in a top-level `planContent` string.
   The parser stores that prompt with `source_subtype` `accepted_plan` and
   leaves the session kind alone and the text unchanged. Automation rules skip
-  only the built-in `Implement the following plan:` prefix for it, because
-  that opening is Claude Code's wrapper; every other built-in pattern and every
-  rule the user configured still applies. Evidence remains `no-public-source`.
+  every built-in pattern for it, because the plan body is the user's text;
+  every rule the user configured still applies. Evidence remains `no-public-source`.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a
