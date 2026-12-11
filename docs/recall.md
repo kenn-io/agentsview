@@ -303,27 +303,29 @@ automated, secret-bearing, and project-excluded sessions.
 
 1. Open **Settings → Recall**, or select **Set up recall** on the Recall page.
 1. Enter the model server's OpenAI-compatible base URL. The field starts as
-   `http://localhost:11434/v1`, Ollama's address on this computer. Session text
-   goes to this server, and a server on another computer needs an `https://`
-   address.
-1. Enter an API key if the server needs one. AgentsView saves it as the
-   server's `api_key` in `config.toml`. Settings never shows a saved key, and
-   shows a saved server with its path, credentials, and query values masked.
-   Select **Remove saved key** to drop a key the server no longer needs.
+   `http://localhost:11434/v1`, Ollama's address on this computer. Session
+   text goes to this server, and a server on another computer needs an
+   `https://` address.
+1. Enter an API key if the server needs one. AgentsView saves it as the server's
+   `api_key` in `config.toml`. Settings never shows a saved key, and shows a
+   saved server with its credentials, query values, and any path part other
+   than an API version or route (such as `/v1`) masked. Select **Remove saved
+   key** to drop a key the server no longer needs.
 1. Select **Test** to list the server's models, and pick one.
 1. Select **Test** again to send the model one short extraction request. A model
-   that can't extract, such as an embedding model, fails here with the
-   server's reason.
+   that can't extract, such as an embedding model, fails here, and Recall
+   can't be turned on with it.
 1. Turn on **Turn on Recall**. AgentsView saves `[recall.extract]`, restarts
-   itself, and the Recall page then shows extraction progress. Where AgentsView
-   can't restart itself, Settings says to restart it the way you started it.
+   itself, and the Recall page then shows extraction progress. Where
+   AgentsView can't restart itself, Settings says to restart it the way you
+   started it.
 
 While Recall is on, change a field and select **Save** to apply it. Changing the
 model later builds a new generation of entries. Turning Recall off changes only
-`enabled`. Settings edits only the selected server, or the only one, or adds
-one named `settings`; a new address drops that server's key and `allow_http`.
-Every other key below stays as you wrote it. On a read-only or hosted server,
-Recall settings can't be changed from the web UI.
+`enabled`. Settings edits only the selected server, or the only one, or adds one
+named `settings`; a new address drops that server's key and `allow_http`. Every
+other key below stays as you wrote it. On a read-only or hosted server, Recall
+settings can't be changed from the web UI.
 
 ### Configure extraction in config.toml
 

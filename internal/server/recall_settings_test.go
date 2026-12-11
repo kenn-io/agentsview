@@ -58,7 +58,7 @@ func TestRecallSettingsSaveNeverReturnsKeyOrPath(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "secret-path")
 	got = decode[recallSettingsResponse](t, w)
 	assert.Equal(t, recallSettingsBody{
-		Enabled: true, Endpoint: server.URL + "/REDACTED", Model: "m",
+		Enabled: true, Endpoint: server.URL + "/REDACTED/v1", Model: "m",
 		APIKeySource: "saved", Available: true,
 	}, got.RecallExtract)
 	assert.True(t, got.RestartRequired, "the running daemon still has the old setup")
@@ -93,7 +93,7 @@ func TestRecallSettingsTurnOffKeepsSetup(t *testing.T) {
 	got := decode[recallSettingsResponse](t, w).RecallExtract
 	assert.False(t, got.Enabled)
 	assert.Equal(t, "m", got.Model)
-	assert.Equal(t, server.URL+"/REDACTED", got.Endpoint)
+	assert.Equal(t, server.URL+"/v1", got.Endpoint)
 }
 
 func TestRecallSettingsRefusedWhenReadOnly(t *testing.T) {
@@ -162,6 +162,26 @@ func TestRecallTestMasksAddressInErrors(t *testing.T) {
 	assertStatus(t, w, http.StatusBadGateway)
 	assert.NotContains(t, w.Body.String(), "token-in-path")
 	assert.NotContains(t, w.Body.String(), "sekret")
+	assert.Contains(t, w.Body.String(),
+		"Can't reach the model server. Check the address and that the server is running.")
+	assert.NotContains(t, w.Body.String(), "connection refused")
+}
+
+func TestRecallTestExplainsRejectedModelPlainly(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"\"embedder\" does not support chat"}}`))
+	}))
+	t.Cleanup(server.Close)
+
+	w := te.post(t, "/api/v1/config/recall/test",
+		`{"endpoint":"`+server.URL+`/v1","model":"embedder"}`)
+	assertStatus(t, w, http.StatusBadGateway)
+	assert.Contains(t, w.Body.String(), "embedder can't write Recall entries. Pick another model.")
+	assert.NotContains(t, w.Body.String(), "HTTP 400")
+	assert.NotContains(t, w.Body.String(), "does not support chat")
 }
 
 func TestRecallSettingsNotSavedWhenRequestRejected(t *testing.T) {

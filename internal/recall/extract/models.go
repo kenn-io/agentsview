@@ -11,11 +11,51 @@ import (
 	"slices"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/httputil"
 )
 
 // ErrModelServerRefusedKey marks a model list the server refused for a
 // missing or wrong API key.
 var ErrModelServerRefusedKey = errors.New("model server refused the API key")
+
+// ErrModelServerUnreachable marks a model list request that never got an
+// answer.
+var ErrModelServerUnreachable = errors.New("model server unreachable")
+
+// CallFailure is why a call to a model server failed, in terms a person can
+// act on.
+type CallFailure int
+
+const (
+	// CallRejected means the server answered, but the model can't do the job.
+	CallRejected CallFailure = iota
+	CallUnreachable
+	CallRefusedKey
+	CallBusy
+)
+
+// ClassifyCallFailure sorts a ListModels or DistillWithRecovery error.
+func ClassifyCallFailure(err error) CallFailure {
+	switch {
+	case errors.Is(err, ErrModelServerRefusedKey):
+		return CallRefusedKey
+	case errors.Is(err, ErrModelServerUnreachable):
+		return CallUnreachable
+	}
+	if rejection, ok := errors.AsType[*requestStatusError](err); ok &&
+		(rejection.status == http.StatusUnauthorized || rejection.status == http.StatusForbidden) {
+		return CallRefusedKey
+	}
+	if transient, ok := errors.AsType[*transientError](err); ok {
+		switch {
+		case transient.unreachable:
+			return CallUnreachable
+		case transient.status != 0:
+			return CallBusy
+		}
+	}
+	return CallRejected
+}
 
 // ListModels returns the sorted model IDs the server offers at GET /models.
 // It reuses the extraction client's redirect refusal and keeps credentials
@@ -39,17 +79,24 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
-		if errors.Is(err, errRedirectRefused) && c.credentialedEndpoint() {
-			err = errRedirectRefused
+		if errors.Is(err, errRedirectRefused) {
+			if c.credentialedEndpoint() {
+				err = errRedirectRefused
+			}
+			return nil, fmt.Errorf("could not reach %s: %w", redacted, err)
 		}
-		return nil, fmt.Errorf("could not reach %s: %w", redacted, err)
+		return nil, fmt.Errorf("%w: could not reach %s: %w", ErrModelServerUnreachable, redacted, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		return nil, fmt.Errorf("%w (%s returned HTTP %d)", ErrModelServerRefusedKey, redacted, response.StatusCode)
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s returned HTTP %d", redacted, response.StatusCode)
+		statusErr := fmt.Errorf("%s returned HTTP %d", redacted, response.StatusCode)
+		if httputil.IsTransientStatus(response.StatusCode) {
+			return nil, &transientError{err: statusErr, status: response.StatusCode}
+		}
+		return nil, statusErr
 	}
 	var body struct {
 		Data []struct {

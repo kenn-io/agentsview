@@ -23,6 +23,8 @@
   let models = $state<string[]>([]);
   let testState = $state<"idle" | "testing" | "listed" | "works" | "failed">("idle");
   let testError = $state("");
+  // The model whose last check failed on this server and key.
+  let failedModel = $state("");
   let saving = $state(false);
   let saveError = $state("");
   // Remounts the switch after a failed save, since it flips itself on click.
@@ -32,6 +34,9 @@
   let autoRestarting = $state(false);
 
   const busy = $derived(saving || settings.restarting || testState === "testing");
+  // A failed Test blocks turning on and saving until the server or key
+  // changes or another model is picked.
+  const failed = $derived(testState === "failed" || (!!failedModel && model === failedModel));
   const endpoint = $derived(endpointInput.trim());
   const canTest = $derived(!!endpoint || !!saved?.endpoint);
   // An omitted key keeps the saved one; an empty one removes it.
@@ -55,6 +60,7 @@
   // A model list from another server or key no longer applies.
   function editedServer(): void {
     clearTest();
+    failedModel = "";
     models = [];
     model = saved?.model ?? "";
   }
@@ -78,6 +84,7 @@
         ...(checkModel ? { model } : {}),
       });
       if (checkModel) {
+        failedModel = "";
         testState = "works";
         return;
       }
@@ -87,6 +94,7 @@
     } catch (e) {
       testError = generatedErrorMessage(e) || m.settings_recall_test_failed();
       testState = "failed";
+      if (checkModel) failedModel = model;
     }
   }
 
@@ -142,10 +150,9 @@
           bind:value={endpointInput}
           oninput={editedServer}
         />
-        {#if saved.endpoint}
-          <p class="setting-hint">{m.settings_recall_server_keep()}</p>
-        {/if}
-        <p class="setting-hint">{m.settings_recall_server_hint()}</p>
+        <p class="setting-hint">
+          {saved.endpoint ? m.settings_recall_server_keep() : m.settings_recall_server_hint()}
+        </p>
       </div>
     </div>
 
@@ -227,7 +234,7 @@
       {#key toggleRevision}
         <Toggle
           checked={saved.enabled}
-          disabled={unavailable || busy || (!saved.enabled && !model)}
+          disabled={unavailable || busy || (!saved.enabled && (!model || failed))}
           ariaLabel={m.settings_recall_turn_on()}
           onchange={(on) => void save(on)}
         >
@@ -244,7 +251,7 @@
             <Button
               tone="info"
               surface="solid"
-              disabled={unavailable || busy || !model}
+              disabled={unavailable || busy || !model || failed}
               onclick={() => void save(true)}
             >
               {saving ? m.settings_recall_saving() : m.settings_recall_save()}
