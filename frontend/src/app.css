@@ -326,6 +326,49 @@
   background: color-mix(in srgb, var(--accent-orange) 72%, var(--text-primary));
 }
 
+/* kit-ui computes control corner ratios as tan(atan2(a, b)). WebKitGTK 2.52
+ * (the Linux desktop window) returns atan2 in degrees when a or b is
+ * font-relative, and tan reads them as radians, so small buttons grew 265px
+ * wider and the Import window scrolled sideways. Engines that divide
+ * lengths get the same ratio as a / b. */
+@supports (width: calc(1px * (1px / 1px))) {
+  :root .kit-button.kit-button {
+    --kit-button-ratio-start: calc(
+      min(var(--kit-button-radius-start), var(--kit-button-half)) / var(--kit-button-half)
+    );
+    --kit-button-ratio-end: calc(
+      min(var(--kit-button-radius-end), var(--kit-button-half)) / var(--kit-button-half)
+    );
+  }
+
+  :root .kit-segmented.kit-segmented {
+    --kit-segmented-ratio: calc(
+      min(var(--kit-segmented-radius), var(--kit-segmented-half)) / var(--kit-segmented-half)
+    );
+  }
+
+  :root .kit-select-dropdown__trigger.kit-select-dropdown__trigger {
+    --kit-select-dropdown-ratio: calc(
+      min(var(--kit-select-dropdown-radius), var(--kit-select-dropdown-half)) /
+        var(--kit-select-dropdown-half)
+    );
+  }
+
+  :root .kit-menu__trigger.kit-menu__trigger {
+    --kit-menu-trigger-ratio: calc(
+      min(var(--kit-menu-trigger-radius), var(--kit-menu-trigger-half)) /
+        var(--kit-menu-trigger-half)
+    );
+  }
+
+  :root .kit-filter-dropdown__btn.kit-filter-dropdown__btn {
+    --kit-filter-dropdown-ratio: calc(
+      min(var(--kit-filter-dropdown-radius), var(--kit-filter-dropdown-half)) /
+        var(--kit-filter-dropdown-half)
+    );
+  }
+}
+
 html,
 body {
   height: 100%;
