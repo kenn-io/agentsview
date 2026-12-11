@@ -1,5 +1,21 @@
 .DEFAULT_GOAL := help
 
+# Run the Go toolchain directly, not through a version-manager shim named `go`.
+# scripts/lib/go-toolchain.sh explains why. A nested make or script inherits
+# AGENTSVIEW_GOROOT_BIN and PATH, so GOROOT is looked up once per top-level make.
+ifeq ($(origin AGENTSVIEW_GOROOT_BIN),undefined)
+AGENTSVIEW_GOROOT_BIN := $(shell goroot=$$(go env GOROOT 2>/dev/null) && [ "$$(printf %.1s "$$goroot")" = / ] && [ -x "$$goroot/bin/go" ] && printf '%s/bin' "$$goroot")
+ifneq ($(AGENTSVIEW_GOROOT_BIN),)
+export AGENTSVIEW_GOROOT_BIN
+export PATH := $(AGENTSVIEW_GOROOT_BIN):$(PATH)
+endif
+endif
+# GNU make before 4.4 does not pass exported variables to $(shell), so the
+# parse-time `go` calls below set PATH themselves. They use make's own PATH,
+# the one recipes get, so a `go` a caller put ahead of the toolchain on purpose
+# answers both. Apostrophes are escaped for the single-quoted assignment.
+GO_SHELL_PATH := $(if $(AGENTSVIEW_GOROOT_BIN),PATH='$(subst ','\'',$(PATH))'; export PATH;)
+
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -34,7 +50,7 @@ CUSTOM_GCL := ./custom-gcl
 # release is missing from the checksum database. `go tool` builds only the
 # pinned graph.
 KIT_TOOL := go tool -modfile=tools/go.mod
-GOEXE := $(shell go env GOEXE)
+GOEXE := $(shell $(GO_SHELL_PATH) go env GOEXE)
 PRICING_SNAPSHOT_FILE := internal/pricing/snapshot/litellm_snapshot.json.gz
 
 # sqlite-vec's cgo bindings #include "sqlite3.h". Without an override the
@@ -50,8 +66,8 @@ SQLITE_INCLUDE_DIR := .sqlite-include
 
 export CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR) $(CGO_CFLAGS)
 
-GOPATH_FIRST := $(shell go env GOPATH | cut -d: -f1)
-AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
+GOPATH_FIRST := $(shell $(GO_SHELL_PATH) go env GOPATH | cut -d: -f1)
+AIR_BIN := $(shell $(GO_SHELL_PATH) if command -v air >/dev/null 2>&1; then command -v air; \
 	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/air" ]; then printf "%s" "$$(go env GOBIN)/air"; \
 	elif [ -x "$(GOPATH_FIRST)/bin/air" ]; then printf "%s" "$(GOPATH_FIRST)/bin/air"; \
 	fi)
@@ -62,7 +78,7 @@ AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
 # export. GOFLAGS=-trimpath=false opts out. Debuggers need a source mapping:
 # README.md#shared-go-build-cache.
 ifeq ($(origin GOFLAGS),undefined)
-GOFLAGS := $(shell go env GOFLAGS)
+GOFLAGS := $(shell $(GO_SHELL_PATH) go env GOFLAGS)
 endif
 ifeq ($(filter -trimpath -trimpath=%,$(GOFLAGS)),)
 override GOFLAGS += -trimpath

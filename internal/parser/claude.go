@@ -71,6 +71,20 @@ type dagEntry struct {
 	timestamp  time.Time
 	// outputs holds the saved tool outputs that blocks of line name by index.
 	outputs *claudeSavedOutputs
+	// hidden marks copied ancestry a marked fork keeps only as branch
+	// history, whatever the row's own type or origin.
+	hidden bool
+}
+
+// firstOwnCwd returns the working directory of the first row that is not
+// hidden ancestry.
+func firstOwnCwd(entries []dagEntry) string {
+	for _, e := range entries {
+		if !e.hidden {
+			return e.cwd
+		}
+	}
+	return ""
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -128,15 +142,20 @@ func claudeParseFile(
 
 	sessionID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 
-	// Background-fork lineage: when the transcript records the session
-	// it forked from, or is a bg-marked fork that replays a sibling,
-	// drop the replayed prefix and link the fork to its parent.
+	// Background-fork lineage: when the transcript marks its copied
+	// prefix (forkedFrom), records the session it forked from, or is a
+	// bg-marked fork that replays a sibling, drop the replayed prefix
+	// and link the fork to its parent.
 	// Whether the fork is still an exact copy of the parent is decided
 	// after parsing: uuid-less fork-own records (a prompt queued at
 	// handoff) can carry the fork's only message.
 	var lineage *claudeLineagePlan
-	if opts.siblingLineage {
-		lineage, err = claudeResolveSiblingLineage(ctx, path)
+	recordedLineage := opts.siblingLineage || opts.recordedLineage
+	if recordedLineage {
+		lineage, err = claudeResolveMarkedForkLineage(ctx, path)
+		if lineage == nil && err == nil && opts.siblingLineage {
+			lineage, err = claudeResolveSiblingLineage(ctx, path)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -150,6 +169,8 @@ func claudeParseFile(
 
 	// First pass: collect all valid lines with metadata.
 	attachmentParents := make(map[string]string)
+	var launcherSessionID string
+	var lineageRecords [][]byte
 	var (
 		entries          = make([]dagEntry, 0)
 		savedOutputs     = newClaudeSavedOutputs()
@@ -193,6 +214,27 @@ func claudeParseFile(
 		parentSessionID = lineage.parentSessionID
 	}
 
+	// noteUploadEvidence records the identity an uploaded transcript's
+	// message rows state. Rows a lineage plan drops still count: a pure copy
+	// has no other row to name its session.
+	noteUploadEvidence := func(lineBytes []byte) {
+		sid := gjson.GetBytes(lineBytes, "sessionId").Str
+		if sid == "" || !isValidClaudeUploadIdentity(sid) ||
+			(uploadSessionID != "" && uploadSessionID != sid) {
+			uploadEvidence = false
+		} else if uploadSessionID == "" {
+			uploadSessionID = strings.Clone(sid)
+		}
+		marker := gjson.GetBytes(lineBytes, "isSidechain")
+		if marker.Type != gjson.True && marker.Type != gjson.False {
+			uploadEvidence = false
+		} else if marker.Bool() {
+			uploadSidechain = true
+		} else {
+			uploadRoot = true
+		}
+	}
+
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
 	lastLineFailed := false
@@ -213,19 +255,32 @@ func claudeParseFile(
 		}
 		lastLineFailed = false
 
+		entryType := gjson.GetBytes(lineBytes, "type").Str
+		// kept marks copied ancestry retained as hidden structure only: it
+		// supplies no session metadata or bounds.
+		kept := false
+
 		// Drop the contiguous leading replay region of a background
 		// fork before any metadata, timestamp, or attachment
 		// collection: replayed records belong to the parent session.
-		if lineage != nil &&
-			gjson.GetBytes(lineBytes, "uuid").Str != "" {
-			ordinal := uuidLineOrdinal
-			uuidLineOrdinal++
-			if ordinal < lineage.dropCount {
-				continue
+		if lineage != nil {
+			if uuid := gjson.GetBytes(lineBytes, "uuid").Str; uuid != "" {
+				ordinal := uuidLineOrdinal
+				uuidLineOrdinal++
+				if ordinal < lineage.dropCount {
+					if _, kept = lineage.keep[uuid]; !kept {
+						if opts.uploadIdentity && (entryType == "user" || entryType == "assistant") {
+							noteUploadEvidence(lineBytes)
+						}
+						continue
+					}
+				}
 			}
 		}
 
-		entryType := gjson.GetBytes(lineBytes, "type").Str
+		if recordedLineage && entryType == "derived-from" {
+			lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
+		}
 		if opts.compatibleTitleEvents || opts.aiTitleFallback {
 			if opts.compatibleTitleEvents && compatibleName == "" {
 				compatibleName = strings.Clone(strings.TrimSpace(
@@ -265,7 +320,7 @@ func claudeParseFile(
 
 		// Track global timestamps from all lines for session
 		// bounds, including non-message events.
-		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() {
+		if ts := extractTimestampBytes(lineBytes); !ts.IsZero() && !kept {
 			if globalStart.IsZero() || ts.Before(globalStart) {
 				globalStart = ts
 			}
@@ -385,21 +440,7 @@ func claudeParseFile(
 			continue
 		}
 		if opts.uploadIdentity {
-			sid := gjson.GetBytes(lineBytes, "sessionId").Str
-			if sid == "" || !isValidClaudeUploadIdentity(sid) ||
-				(uploadSessionID != "" && uploadSessionID != sid) {
-				uploadEvidence = false
-			} else if uploadSessionID == "" {
-				uploadSessionID = strings.Clone(sid)
-			}
-			marker := gjson.GetBytes(lineBytes, "isSidechain")
-			if marker.Type != gjson.True && marker.Type != gjson.False {
-				uploadEvidence = false
-			} else if marker.Bool() {
-				uploadSidechain = true
-			} else {
-				uploadRoot = true
-			}
+			noteUploadEvidence(lineBytes)
 		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
@@ -412,10 +453,10 @@ func claudeParseFile(
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
 			collectToolResultAgentID(line, savedOutputs, subagentMap)
-			if cwd == "" {
+			if cwd == "" && !kept {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
 			}
-			if gitBranch == "" {
+			if gitBranch == "" && !kept {
 				gitBranch = strings.Clone(gjson.GetBytes(lineBytes, "gitBranch").Str)
 			}
 		}
@@ -427,7 +468,9 @@ func claudeParseFile(
 			if sid := gjson.GetBytes(lineBytes, "sessionId").Str; sid != "" {
 				foundParentSID = true
 				sourceSessionID = strings.Clone(sid)
-				if sid != sessionID {
+				// A lineage plan names the parent; the fork's own rows then
+				// carry its ID, which is no parent.
+				if sid != sessionID && (lineage == nil || parentSessionID == "") {
 					parentSessionID = strings.Clone(sid)
 				}
 			}
@@ -461,6 +504,7 @@ func claudeParseFile(
 			line:       line,
 			timestamp:  ts,
 			outputs:    savedOutputs,
+			hidden:     kept,
 		})
 		lineIndex++
 	}
@@ -474,6 +518,15 @@ func claudeParseFile(
 		if parentSessionID == sessionID {
 			parentSessionID = ""
 		}
+	}
+
+	for _, record := range lineageRecords {
+		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
+			launcherSessionID = id
+		}
+	}
+	if launcherSessionID != "" {
+		parentSessionID = launcherSessionID
 	}
 
 	// Detect truncation: last line is non-empty, invalid JSON,
@@ -546,6 +599,14 @@ func claudeParseFile(
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 		)
+		if lineage != nil && !hasAnyUUID {
+			// A trim that left no uuid rows says nothing about linearity:
+			// later own branches may hang off a copied ancestor, so keep
+			// fork detection on for appends.
+			for i := range results {
+				results[i].Session.ClaudeLinearParse = new(false)
+			}
+		}
 	}
 	if parseErr != nil {
 		return nil, nil, parseErr
@@ -602,6 +663,11 @@ func claudeParseFile(
 	// "awaiting_user" can be distinguished from a generic clean
 	// termination.
 	for i := range results {
+		// Every session cut from a subprocess transcript, in-file forks
+		// included, is delegated work.
+		if launcherSessionID != "" {
+			results[i].Session.RelationshipType = RelSubagent
+		}
 		results[i].Session.RelationshipType = PromoteParentlessWorker(
 			results[i].Session.ParentSessionID, results[i].Session.RelationshipType,
 			claudeWorkerMessages(results[i].Session.Entrypoint, results[i].Session.SessionKind, results[i].Messages),
@@ -637,8 +703,8 @@ func claudeParseFile(
 			return nil, nil, err
 		}
 		if isUsageProbeSession(r.Messages) ||
-			(lineage != nil && r.Session.ID == sessionID &&
-				len(r.Messages) == 0) {
+			(lineage != nil && !lineage.marked &&
+				r.Session.ID == sessionID && len(r.Messages) == 0) {
 			excluded = append(excluded, r.Session.ID)
 			continue
 		}
@@ -1323,8 +1389,15 @@ func claudeParseSessionFrom(
 // first-non-empty-wins, so a field whose stored value is already set can
 // never be changed by an append; gating on the stored values keeps routine
 // appends incremental even though real CLI transcripts carry a top-level
-// entrypoint on most message lines.
+// entrypoint on most message lines. A derived-from record names the
+// session's launcher, so it always counts.
 func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool {
+	// A fork's copied lead-in can still be arriving when an earlier sync
+	// stored the file; only the full parser trims copied rows.
+	if gjson.Get(line, "type").Str == "derived-from" ||
+		gjson.Get(line, "forkedFrom.sessionId").Str != "" {
+		return true
+	}
 	if stored.agentLabel == "" &&
 		strings.TrimSpace(gjson.Get(line, "agentSetting").Str) != "" {
 		return true
@@ -1787,9 +1860,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
-	if len(entries) > 0 {
-		sess.StartCwd = entries[0].cwd
-	}
+	sess.StartCwd = firstOwnCwd(entries)
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2023,7 +2094,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
-		sess.StartCwd = entries[b.indices[0]].cwd
+		sess.StartCwd = firstOwnCwd(branchEntries)
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {
@@ -3043,6 +3114,9 @@ func extractMessagesContext(
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, time.Time{}, time.Time{}, err
+		}
+		if e.hidden {
+			continue
 		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {

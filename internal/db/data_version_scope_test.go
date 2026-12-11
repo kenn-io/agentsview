@@ -159,7 +159,9 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(214, 215))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(216, 217))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(217, 218))
-	assert.Equal(t, []parser.AgentType{parser.AgentFx}, ScopedDataVersionProviders(218, 219))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(218, 219))
+	assert.Equal(t, []parser.AgentType{parser.AgentFx}, ScopedDataVersionProviders(219, 220))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(218, 220))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -212,6 +214,8 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	const legacyVersion = 204
+	// Later scoped versions reparse nothing, so no scope entry decides the result.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(legacyVersion))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
 	insertSession(t, d, "complete", "project")

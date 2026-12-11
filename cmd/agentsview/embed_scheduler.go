@@ -198,6 +198,22 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
+	// approvalLogged keeps an unapproved local model download to one log
+	// line until a build succeeds.
+	var approvalLogged bool
+	// awaitApproval reports whether err is an unapproved local model
+	// download. Only an interactive build can approve it, so retrying cannot
+	// help; the next notification or backstop checks again before scanning.
+	awaitApproval := func(err error) bool {
+		if !errors.Is(err, errLocalDownloadNotApproved) {
+			return false
+		}
+		if !approvalLogged {
+			log.Printf("embed scheduler: build skipped: %v", err)
+			approvalLogged = true
+		}
+		return true
+	}
 	var armed bool
 	var waitC <-chan struct{}
 	arm := func(delay time.Duration) {
@@ -291,6 +307,14 @@ func (s *embedScheduler) run(
 			}
 			req := vector.BuildRequest{Backstop: pendingBackstop, IncludeAutomated: s.includeAutomated}
 			started, err := s.mgr.TryBuild(ctx, req)
+			if awaitApproval(err) {
+				if pendingRelease != nil {
+					pendingRelease()
+					pendingRelease = nil
+				}
+				buildErrorRetries = 0
+				continue
+			}
 			if err != nil {
 				log.Printf("embed scheduler: build failed: %v", err)
 				if buildErrorRetries >= embedBuildErrorRetryLimit {
@@ -323,6 +347,7 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
+			approvalLogged = false
 			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
@@ -355,6 +380,11 @@ func (s *embedScheduler) run(
 			}
 			started, err := s.mgr.TryBuild(ctx,
 				vector.BuildRequest{Backstop: true, IncludeAutomated: s.includeAutomated})
+			if awaitApproval(err) {
+				release()
+				pendingBackstop = true
+				continue
+			}
 			if err != nil {
 				log.Printf("embed scheduler: backstop build failed: %v", err)
 				buildErrorRetries++
@@ -379,6 +409,7 @@ func (s *embedScheduler) run(
 			s.setBatteryDeferred(false)
 			release()
 			pendingBackstop = false
+			approvalLogged = false
 			if pendingRelease != nil {
 				// This successful full reconciliation also satisfies work
 				// that was already pending before the backstop began. A

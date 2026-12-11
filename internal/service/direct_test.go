@@ -527,6 +527,7 @@ func TestDirectBackend_List_Empty(t *testing.T) {
 	list, err := svc.List(t.Context(), service.ListFilter{Limit: 10})
 	require.NoError(t, err)
 	assert.Equal(t, 0, list.Total)
+	assert.True(t, list.ModelsAvailable)
 }
 
 func TestDirectBackend_List_HidesStaleSecretIndicators(t *testing.T) {

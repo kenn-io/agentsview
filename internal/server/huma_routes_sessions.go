@@ -119,6 +119,7 @@ type listSessionsInput struct {
 	Flat            bool              `query:"flat" doc:"Match child sessions individually when include_children is true"`
 	ExclusionCounts optionalBoolParam `query:"exclusion_counts" doc:"Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only."`
 	SessionListFilters
+	Model  string `query:"model" doc:"Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index"`
 	IDs    string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
 	IDsSet bool
 }
@@ -307,6 +308,7 @@ func (s *Server) humaListSessions(
 		return nil, err
 	}
 	filter.Flat = in.Flat
+	filter.Model = in.Model
 	filter.ExclusionCounts = optionalBoolValue(in.ExclusionCounts)
 	if in.IDsSet {
 		filter.IDs, err = parseSessionIDs(in.IDs)
@@ -1985,30 +1987,38 @@ func (s *Server) humaResumeSession(
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
 	buildCmd := func(quote func(string) string) string {
-		c := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		cmd := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
 		if session.Agent == "claude" {
 			if req.SkipPermissions {
-				c += " --dangerously-skip-permissions"
+				cmd += " --dangerously-skip-permissions"
 			}
 			if req.ForkSession {
-				c += " --fork-session"
+				cmd += " --fork-session"
 			}
 		}
 		if session.Agent == "cursor" && workspaceDir != "" {
-			c += " --workspace " + quote(workspaceDir)
+			cmd += " --workspace " + quote(workspaceDir)
 		}
-		return c
+		return cmd
 	}
 	cmd := buildCmd(shellQuote)
+	// Users paste the copied command on the recording machine, so it uses that machine's shell.
 	responseCmd := cmd
+	sourcePath := ""
+	if session.FilePath != nil {
+		sourcePath = strings.TrimPrefix(*session.FilePath, host+":")
+	}
+	if windowsPath(launchDir) || windowsPath(sourcePath) {
+		responseCmd = buildCmd(powerShellArg)
+	}
 	switch session.Agent {
 	case "antigravity-cli":
-		responseCmd = commandInWorkspace(cmd, launchDir)
+		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
-			responseCmd = commandWithDir(cmd, launchDir)
+			responseCmd = commandWithDir(responseCmd, launchDir)
 		} else {
-			responseCmd = commandWithCwd(cmd, launchDir)
+			responseCmd = commandWithCwd(responseCmd, launchDir)
 		}
 	}
 	if req.CommandOnly {

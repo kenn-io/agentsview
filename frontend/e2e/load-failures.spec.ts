@@ -8,11 +8,20 @@ const FAILURE = "injected read failure";
 
 type RecoveryWindow = Window & { readRecoveredByRetry?: boolean };
 
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 async function failReads(page: Page, matches: (url: URL) => boolean): Promise<void> {
+  let recovered = false;
   await page.route(
     (url) => matches(url),
     async (route) => {
-      const recovered = await page.evaluate(() => (window as RecoveryWindow).readRecoveredByRetry);
+      if (!recovered) {
+        recovered = Boolean(
+          await page.evaluate(() => (window as RecoveryWindow).readRecoveredByRetry),
+        );
+      }
       if (!recovered && route.request().method() === "GET") {
         await route.fulfill({ status: 500, json: { error: FAILURE } });
         return;

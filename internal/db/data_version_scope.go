@@ -114,7 +114,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	216:                    {parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf, parser.AgentTrae},
 	217:                    {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
 	218:                    {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent},
-	219:                    {parser.AgentFx}, // Preserve complete local file-result evidence.
+	219:                    {parser.AgentClaude},
+	220:                    {parser.AgentFx}, // Preserve complete local file-result evidence.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

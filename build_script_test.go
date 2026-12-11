@@ -18,6 +18,7 @@ func TestDevBackendBuildRestoresPricingSnapshotBeforeBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(t, root, stubs.env(), "bash", "scripts/dev-backend-build.sh")
@@ -36,6 +37,7 @@ func TestDevBackendBuildStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/dev-backend-build.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	stubs := installUnixBuildStubs(t, root)
 
 	out, err := runInWorkspace(
@@ -58,6 +60,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeServerBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -85,6 +88,7 @@ func TestE2EServerRestoresPricingSnapshotBeforeFixtureBuild(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	server := writeServerBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)
@@ -111,6 +115,7 @@ func TestE2EServerStopsWhenPricingSnapshotRestoreFails(t *testing.T) {
 
 	root := t.TempDir()
 	installRepoFile(t, root, "scripts/e2e-server.sh", 0o755)
+	installRepoFile(t, root, "scripts/lib/go-toolchain.sh", 0o644)
 	writeE2EWorkspace(t, root)
 	fixture := writeFixtureBinary(t, root)
 	stubs := installUnixBuildStubs(t, root)

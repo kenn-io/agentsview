@@ -8,6 +8,9 @@ import (
 type passGateKey struct{}
 
 type passGate struct {
+	// pass outlives the gate, which covers one page, and says whether the pass
+	// is still owed running time after a live handoff.
+	pass    *handoffPassState
 	mu      sync.Mutex
 	paused  bool
 	started int
@@ -21,7 +24,7 @@ func (e *Engine) withPassGate(ctx context.Context, mode syncWriteMode) context.C
 	if ctx.Value(handoffPassKey{}) == nil {
 		ctx = withHandoffPass(ctx)
 	}
-	return context.WithValue(ctx, passGateKey{}, &passGate{resume: make(chan struct{})})
+	return context.WithValue(ctx, passGateKey{}, &passGate{pass: handoffPassFrom(ctx), resume: make(chan struct{})})
 }
 
 func passGateFrom(ctx context.Context) *passGate {
@@ -30,10 +33,11 @@ func passGateFrom(ctx context.Context) *passGate {
 }
 
 // admit serializes starting a read with live callers entering the lock queue.
+// While the pass is owed running time, queued live callers do not hold reads.
 func (g *passGate) admit(ctx context.Context, lock *engineSyncLock) {
 	for {
 		lock.state.Lock()
-		live := len(lock.queue) > 0 && lock.queue[0].live
+		live := len(lock.queue) > 0 && lock.queue[0].live && g.pass.turnLeft() <= 0
 		g.mu.Lock()
 		if !g.paused && !live {
 			g.started++

@@ -5,6 +5,9 @@
 
 set -eu
 
+# shellcheck source=SCRIPTDIR/lib/go-toolchain.sh
+. "$(dirname "$0")/lib/go-toolchain.sh"
+
 mkdir -p tmp
 
 mkdir -p internal/web/dist

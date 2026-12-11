@@ -220,6 +220,7 @@ var (
 		"SourceMissingAt":         true,
 		"TrashIncludesCodexPages": true,
 		"Labels":                  true,
+		"Models":                  true, // list-only, derived from messages and usage events
 		"LaunchedRuns":            true, // local launcher links are not carried by hosted raw sync
 		// Version stamps and summary hashes (checked as preconditions, not content)
 		"DataVersion":          true,

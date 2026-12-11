@@ -470,12 +470,15 @@ func (db *DB) getAnalyticsModelsSQLiteSummary(
 // analyticsModelsQuery lists the distinct models of the sessions matching
 // where. It reads messages through idx_messages_analytics_metadata.
 func analyticsModelsQuery(where string) string {
+	// The unary plus keeps idx_messages_model_session, the partial index
+	// behind the session model filter, out of this query: it would scan every
+	// message in the archive instead of only the filtered sessions' rows.
 	return `
 		SELECT DISTINCT m.model
 		FROM sessions s
 		JOIN messages m ON m.session_id = s.id
 		WHERE ` + where + `
-		AND m.model <> ''
+		AND +m.model <> ''
 		ORDER BY m.model`
 }
 

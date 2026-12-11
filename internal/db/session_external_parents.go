@@ -583,7 +583,7 @@ func saveLaunchedRuns(
 	exec func(context.Context, string, ...any) (sql.Result, error),
 	queryRow func(context.Context, string, ...any) rowScanner,
 	parentID string, runs []string,
-) error {
+) (int, error) {
 	var saved []string
 	for _, run := range runs {
 		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false)
@@ -591,12 +591,39 @@ func saveLaunchedRuns(
 			continue
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if stored {
 			saved = append(saved, run)
 		}
 	}
-	_, err := applySessionExternalParentsFor(ctx, exec, queryRow, saved)
-	return err
+	return applySessionExternalParentsFor(ctx, exec, queryRow, saved)
+}
+
+// SaveLaunchedRuns links each run to parentID in one writer transaction,
+// keeping links the runs already have. skip, called under the writer lock,
+// names runs to leave alone. It reports whether any session's parent moved.
+func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []string, skip func(id string) bool) (bool, error) {
+	var moved int
+	err := db.WithSessionParentWriter(ctx, func(*SessionParentWriter) error {
+		tx, err := db.getWriter().BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("beginning launched run links: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+			return tx.QueryRowContext(ctx, query, args...)
+		}
+		var keep []string
+		for _, run := range runs {
+			if skip == nil || !skip(run) {
+				keep = append(keep, run)
+			}
+		}
+		if moved, err = saveLaunchedRuns(ctx, tx.ExecContext, queryRow, parentID, keep); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	return moved > 0, err
 }

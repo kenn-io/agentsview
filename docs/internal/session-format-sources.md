@@ -706,11 +706,18 @@ fixtures retain this field; missing identities remain source-local.
   in a version 1 record before the first chain entry as the parent, unless a
   later `clear` entry started unrelated work, finds its transcript in the
   fork's project directory or another one under the same root, and skips the
-  sibling election. Reverified 2026-08-09 by fork-resuming a transcript
-  containing a uuid-less `queued_command` attachment: only uuid-bearing chain
-  entries are replayed into the fork; uuid-less records (queued commands,
-  queue-operations, ai-title, mode) never appear in the replay region, so
-  every uuid-less line in a fork transcript is the fork's own. Reverified
+  sibling election. A fork whose own entries carry `forkedFrom.sessionId`
+  needs none of that: the leading run of marked entries, up to the first
+  unmarked entry, is copied history, and the last marker in it names the
+  parent when no record does. The trim drops that run, so copied rows reach no
+  table, and re-roots the first own entry. A version 1 `subprocess` entry
+  whose `started` field names the current session identifies its launcher;
+  entries inherited from an earlier session do not. Reverified 2026-08-09 by
+  fork-resuming a transcript containing a uuid-less `queued_command`
+  attachment: only uuid-bearing chain entries are replayed into the fork;
+  uuid-less records (queued commands, queue-operations, ai-title, mode) never
+  appear in the replay region, so every uuid-less line in a fork transcript is
+  the fork's own. Reverified
   2026-08-09 by forking a fully bg-marked transcript with a plain non-bg
   `--fork-session` process: every replayed line in the new transcript carries
   no `sessionKind` — the writer re-stamps the current process's kind on each
@@ -857,6 +864,29 @@ fixtures retain this field; missing identities remain source-local.
   `apply_patch` file headers from those structured `tools.*` arguments without
   inspecting `cmd`/`command` shell text. Data version 213 reparses Codex
   sources in place.
+
+- **Native resume materialization (checked 2026-11-12 at
+  `6b9826e3aa83b1a5947db50f4332cb9c65f1b340`):** The
+  [resolver](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/thread-store/src/local/thread_rollout_resolver.rs)
+  selects native rollout paths, including paths already known to a running
+  writer or the state database. The
+  [lineage reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/thread-store/src/local/rollout_lineage.rs)
+  follows `history_base` across rollout IDs and checks cutoff bounds. The
+  [rollout list](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/list.rs)
+  supplies the dated filename layout, selects the newest thread rollout by
+  timestamp and ID, and searches live before archived rollouts. Its filesystem
+  traversal follows an explicitly linked native root, but skips linked
+  descendant directories and files. The
+  [compression reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/compression.rs)
+  chooses a plain file before its compressed sibling. The
+  [prefix reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/seekable_reader.rs)
+  checks the cutoff against decoded bytes. Materialization preserves the
+  original bytes and installs the newest available page and its ancestors
+  without modifying Codex state or launching Codex. The pinned
+  [CLI resume arguments](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/cli/src/cli_main.rs#L348-L370)
+  and
+  [resume test](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/cli/src/cli_main.rs#L4222-L4261)
+  establish the session ID and `-C` checkout arguments.
 
 - **Imported Claude Code sessions (rechecked 2026-12-05 at
   `c0d47262f33fdb866e2012baad52cf6584e37c03`):** Codex imports sessions from
@@ -3857,6 +3887,21 @@ schemas keep their existing ordering behavior.
   retain emitted members and mark removed members source-missing, missing
   whole containers preserve archived members, and unsupported encrypted
   layouts remain non-authoritative for archive reconciliation.
+- **Sessions without messages (2026-12-10):** Legacy stores list title-only
+  drafts (`sessionId`, `title`, `createdAt`, `updatedAt`, `messages: []`) next
+  to real sessions; issue #3813 found one or more in each of 35 legacy
+  workspace stores. A draft holds no transcript, so the parser omits it and
+  still reports a complete store, and a store that lists only drafts is a
+  valid empty store. The encrypted layout leaves stubs of the same shape
+  (`isCurrent`, `sessionId`, `messages: []`, per issue #1210) and keeps their
+  transcripts in an encrypted `ModularData/ai-agent/database.db` beside the
+  profile. When that file is present, whatever the profile directories are
+  named, a stub keeps its store incomplete, so it never lets sync mark an
+  archived chat missing, and a store that lists only stubs under a default
+  profile root stays the unsupported layout. Coverage:
+  `TestTraeLegacyDraftsKeepContainerComplete`,
+  `TestTraeEncryptedStubKeepsArchivedMemberPresent`, and
+  `TestSyncTraeLegacyDraftsDoNotFailPasses`.
 
 ## Visual Studio Copilot (`visualstudio-copilot`)
 
@@ -6184,6 +6229,21 @@ schemas keep their existing ordering behavior.
   `implicit/` sessions) with precedence `conversation_summaries.title`, then
   `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
 
+- **T3 Code delegation links (checked 2026-12-10):** Verified against T3 Code
+  0.1.14 and a local `~/.t3/userdata/statev2.sqlite`. Its delegate tool writes
+  `orchestration_v2_projection_subagents` rows (`origin = 'app_owned'`,
+  `run_id`, `child_thread_id`, `started_at`), whose run and thread resolve
+  through `orchestration_v2_projection_runs` and
+  `orchestration_v2_projection_provider_threads.payload_json`
+  (`nativeThreadRef.driver` and `nativeId`). Observed drivers on disk are
+  `claudeAgent`, `codex`, and `antigravity`. The 0.1.14 binary also names
+  `kiro`, `cursor`, `grok`, `muse`, `opencode`, `pi`, `acpRegistry`,
+  `openaiCompatible`, `fx`, and `remote` drivers;
+  `parser.T3SessionID` maps every driver that has an AgentsView agent and
+  leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
+  of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
+  unverified against recorded data. Evidence remains `no-public-source`.
+
 ## iFlow CLI (`iflow`)
 
 - **Dialogue projection:** Reverified 2026-10-17 against the observed-format
@@ -7228,7 +7288,7 @@ schemas keep their existing ordering behavior.
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
   results and status attach to calls without separate transcript rows.
-  For Friction Log retry links, data version 219 marks the result source
+  For Friction Log retry links, data version 220 marks the result source
   only for local `read_file` and `edit_file` calls with a unique valid call
   identity, valid JSON arguments, and a single matching explicit success or
   failure. The complete nonempty text must fit in the recorded preview and

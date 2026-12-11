@@ -39,7 +39,7 @@ func newSessionListCommand() *cobra.Command {
 		minToolFailures                         int
 		hasSecret                               bool
 		labels                                  []string
-		pr                                      string
+		pr, model                               string
 		cursor                                  string
 		limit                                   int
 		sort                                    string
@@ -88,6 +88,7 @@ func newSessionListCommand() *cobra.Command {
 				HealthGrade:        healthGrade,
 				HasSecret:          hasSecret,
 				Labels:             labels,
+				Model:              model,
 				PR:                 pr,
 				Cursor:             cursor,
 				Limit:              limit,
@@ -217,6 +218,8 @@ func newSessionListCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&hasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.StringVar(&model, "model", "",
+		"Only sessions with a message or usage event recorded under this exact model name (any time in the session; date filters select by session activity)")
 	flags.StringArrayVar(&labels, "label", nil,
 		"Only sessions carrying this exact label (repeat to require several)")
 	flags.StringVar(&pr, "pr", "",
@@ -330,14 +333,14 @@ func printSessionListHuman(
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tNAME\tCWD")
+	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tMODELS\tNAME\tCWD")
 	for _, s := range list.Sessions {
 		marker := ""
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
 		name := truncName(sessionDisplayName(s), sessionNameWidth)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
 			marker,
 			sanitizeTerminal(s.ID),
 			humanizeSessionAge(s, now),
@@ -345,6 +348,7 @@ func printSessionListHuman(
 			sanitizeTerminal(orEmDash(s.Project)),
 			sanitizeTerminal(orEmDash(s.GitBranch)),
 			s.MessageCount,
+			sanitizeTerminal(sessionModelsCell(s.Models, !list.ModelsAvailable)),
 			sanitizeTerminal(name),
 			sanitizeTerminal(collapseHome(s.Cwd, home)),
 		)

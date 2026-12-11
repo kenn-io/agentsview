@@ -438,22 +438,25 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
-	const oldVersion = 218
+	const oldVersion, newVersion = 219, 220
 	const sessionID = "fx:retry-session"
 	ctx := t.Context()
-	assert.Equal(t, []parser.AgentType{parser.AgentFx}, db.ScopedDataVersionProviders(oldVersion, oldVersion+1))
+	assert.Equal(t, []parser.AgentType{parser.AgentFx}, db.ScopedDataVersionProviders(oldVersion, newVersion))
 	database := dbtest.OpenTestDB(t)
 	root := filepath.Join("..", "parser", "testdata", "fx-retry")
 	cfg := sync.EngineConfig{
 		Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, FrictionEnabled: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	_, err := engine.BackfillFriction(ctx)
+	require.NoError(t, err)
 	engine.Close()
 	source := database.GetSessionFilePath(ctx, sessionID)
 	require.NotEmpty(t, source)
 
-	// Model a 218 archive of the same unchanged transcript without the parser's
+	// Model a 219 archive of the same unchanged transcript without the parser's
 	// file-result evidence. Keep its source freshness and session identity.
 	require.NoError(t, database.SetSessionDataVersion(ctx, sessionID, oldVersion))
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
@@ -472,6 +475,11 @@ func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	require.False(t, reopened.NeedsResync(), "fx must reparse in place")
 	assert.Equal(t, oldVersion, reopened.GetSessionDataVersion(ctx, sessionID))
+	filter := db.FrictionFindingFilter{SessionID: sessionID, Kind: "error"}
+	before, _, err := reopened.ListFrictionFindings(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, before, 3)
+	assert.Nil(t, before[0].Retry)
 	engine = sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
@@ -479,7 +487,7 @@ func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, source, reopened.GetSessionFilePath(ctx, sessionID))
 	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, sessionID))
-	findings, _, err := reopened.ListFrictionFindings(ctx, db.FrictionFindingFilter{SessionID: sessionID, Kind: "error"})
+	findings, _, err := reopened.ListFrictionFindings(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, findings, 3)
 	assert.Equal(t, &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}, findings[0].Retry)
@@ -497,7 +505,8 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", 204, 0, true, false},
 		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-family sessions with token_usage_record.
-		{"unpromoted version 218", 218, 0, true, false}, // Version 219 reparses fx sessions.
+		{"unpromoted version 218", 218, 0, true, false}, // Version 219 reparses Claude sessions.
+		{"unpromoted version 219", 219, 0, true, false}, // Version 220 reparses fx sessions.
 		{"unpromoted empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

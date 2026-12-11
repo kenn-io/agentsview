@@ -789,11 +789,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // parsers so legacy remote imports link cross-directory parents by header ID.
 // Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
 // and session identities are unchanged.)
-// (219: preserve evidence of complete local file-tool results in fx. Re-parse
+// (219: drop a marked Claude fork's copied lead-in and link subprocess
+// launchers; reparse Claude in place.)
+// (220: preserve evidence of complete local file-tool results in fx. Re-parse
 // fx sources in place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 219
+	dataVersion                         = 220
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1193,6 +1195,12 @@ type Reader interface {
 	QueryRowContext(
 		ctx context.Context, query string, args ...any,
 	) *sql.Row
+}
+
+// BeginReadTx borrows a guarded reader connection for a coherent read.
+// The caller must close the transaction before the database is reopened.
+func (db *DB) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	return db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 type readerHandle struct {

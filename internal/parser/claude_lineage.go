@@ -48,7 +48,10 @@ import (
 // session with via:"fork". That record replaces the sibling election:
 // the named session is the parent, and the trim runs against that one
 // transcript, which can sit in another project directory when the fork
-// runs from a different working directory.
+// runs from a different working directory. A fork whose own entries carry
+// forkedFrom markers needs no comparison: the leading marked run, up to
+// the first unmarked entry, is a copy, and the trim drops it from
+// that transcript alone.
 
 const (
 	// claudeLineageSniffMaxLines bounds how many leading lines are
@@ -101,6 +104,9 @@ type claudeParseOptions struct {
 	// siblingLineage enables background-fork lineage resolution
 	// against sibling transcripts in the same directory.
 	siblingLineage bool
+	// recordedLineage enables the lineage a transcript records itself, the
+	// marked-fork trim and the launcher link, for sources with no sibling files.
+	recordedLineage bool
 	// uploadIdentity enables adoption of explicit rooted transcript IDs.
 	uploadIdentity bool
 	// compatibleTitleEvents enables the sessionName and ai-title fields
@@ -118,14 +124,23 @@ type claudeParseOptions struct {
 }
 
 // claudeLineagePlan describes an established fork lineage: the leading
-// dropCount uuid-bearing lines of the fork transcript are a replay of
-// the parent transcript and are dropped from the parse.
+// dropCount uuid-bearing lines of the fork transcript are a copy of
+// earlier history and are dropped from the parse.
 type claudeLineagePlan struct {
 	parentSessionID string
 	dropCount       int
-	// dropUUIDs holds the replayed uuids so retained entries whose
+	// dropUUIDs holds the dropped uuids so retained entries whose
 	// parentUuid points into the dropped region can be re-rooted.
 	dropUUIDs map[string]struct{}
+	// keep holds the copied rows a branched marked fork retains: every
+	// ancestor of a branch point, so the DAG keeps one root and each branch
+	// stays attached where it was. Their content is hidden so a copied
+	// prompt is not counted again.
+	keep map[string]struct{}
+	// marked is true when the copied prefix is identified by forkedFrom
+	// markers, so it is dropped even at a branched boundary and the fork
+	// stays listed with its parent before it writes anything of its own.
+	marked bool
 }
 
 func claudeSniffHead(
@@ -608,6 +623,125 @@ func claudeResolveRecordedForkLineage(
 		plan.dropUUIDs = dropUUIDs
 	}
 	return plan, nil
+}
+
+// claudeDerivedFromLauncher returns the launcher recorded for this session.
+func claudeDerivedFromLauncher(line []byte, sessionID string) string {
+	if gjson.GetBytes(line, "v").Raw != "1" {
+		return ""
+	}
+	var parent string
+	gjson.GetBytes(line, "sessions").ForEach(func(_, s gjson.Result) bool {
+		if s.Get("via").Str == "subprocess" && s.Get("started").Str == sessionID && s.Get("id").Str != sessionID {
+			parent = strings.Clone(s.Get("id").Str)
+		}
+		return true
+	})
+	return parent
+}
+
+// claudeResolveMarkedForkLineage plans the trim of a fork whose copied
+// entries carry forkedFrom markers, or returns nil when the head shows none.
+// The copied run is the leading uuid-bearing lines up to the first unmarked
+// one, so it needs no parent transcript; the last marker names the parent. A
+// branched boundary keeps the ancestors of each branch point as hidden rows.
+func claudeResolveMarkedForkLineage(
+	ctx context.Context, path string,
+) (*claudeLineagePlan, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil
+	}
+	defer f.Close()
+	lr := newLineReaderContext(ctx, f, maxLineSize)
+	defer releaseLineReader(lr)
+	var parent, parentRowID string
+	var uuidLines, markedThrough int
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		line, ok := lr.nextBytes()
+		if !ok {
+			break
+		}
+		if !gjson.ValidBytes(line) || gjson.GetBytes(line, "uuid").Str == "" {
+			continue
+		}
+		uuidLines++
+		marker := gjson.GetBytes(line, "forkedFrom.sessionId").Str
+		if marker == "" {
+			break
+		}
+		markedThrough, parent = uuidLines, strings.Clone(marker)
+		parentRowID = gjson.GetBytes(line, "sessionId").Str
+	}
+	// A marker naming the transcript's own session marks no copy. The
+	// session is the one its rows state; the file name stands in only for
+	// rows that state none, since an upload can carry any name.
+	if parentRowID == "" {
+		parentRowID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	}
+	if markedThrough == 0 || parent == parentRowID {
+		return nil, nil
+	}
+	plan := &claudeLineagePlan{parentSessionID: parent, marked: true}
+	var forkSeq []claudeForkLine
+	complete, err := claudeScanUUIDs(ctx, path, func(line claudeForkLine) {
+		forkSeq = append(forkSeq, line)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !complete || len(forkSeq) < markedThrough {
+		return plan, nil
+	}
+	// The markers identify the copies, so they are dropped even at a
+	// branched boundary. There every ancestor of a branch point stays as
+	// hidden ancestry, so the DAG keeps one root and each branch stays
+	// attached where it was.
+	var ok bool
+	plan.dropCount = markedThrough
+	plan.dropUUIDs, ok = claudeReplayTrim(forkSeq, markedThrough)
+	if !ok {
+		plan.keep = claudeBranchAncestry(forkSeq, markedThrough)
+		for uuid := range plan.keep {
+			delete(plan.dropUUIDs, uuid)
+		}
+	}
+	return plan, nil
+}
+
+// claudeBranchAncestry returns the copied chain rows among the first run
+// lines of forkSeq that are an ancestor of, or are, a row a retained chain
+// entry hangs off.
+func claudeBranchAncestry(forkSeq []claudeForkLine, run int) map[string]struct{} {
+	copied := make(map[string]claudeForkLine, run)
+	for _, line := range forkSeq[:run] {
+		copied[line.uuid] = line
+	}
+	keep := make(map[string]struct{})
+	seen := make(map[string]struct{})
+	for _, line := range forkSeq[run:] {
+		if !line.chainEntry {
+			continue
+		}
+		for uuid := line.parentUUID; ; {
+			row, ok := copied[uuid]
+			if !ok {
+				break
+			}
+			if _, dup := seen[uuid]; dup {
+				break
+			}
+			seen[uuid] = struct{}{}
+			if row.chainEntry {
+				keep[uuid] = struct{}{}
+			}
+			uuid = row.parentUUID
+		}
+	}
+	return keep
 }
 
 // claudeReplayTrim returns the uuids of the leading run lines of

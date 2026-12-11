@@ -581,7 +581,10 @@ func vectorSpace(c config.VectorEmbeddingsConfig, gen kitvec.Generation) embedmo
 }
 
 type vectorEncoder struct {
-	Encode   kitvec.EncodeFunc
+	Encode kitvec.EncodeFunc
+	// Prepare, when set, fails before a build scans its source if the
+	// encoder cannot run; see vector.ManagedEncoder.Prepare.
+	Prepare  func(context.Context) error
 	Endpoint func(context.Context) (string, error)
 }
 
@@ -644,9 +647,8 @@ func newVectorQueryEncoder(
 // rather than aborting the whole build.
 func newVectorDocumentEncoder(
 	c config.VectorEmbeddingsConfig, serverName string,
-) (kitvec.EncodeFunc, error) {
-	encoder, err := newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
-	return encoder.Encode, err
+) (vectorEncoder, error) {
+	return newVectorEncoder(c, serverName, embedconfig.RoleDocument, true)
 }
 
 // vectorDocumentEncoderSet builds one document encoder per available
@@ -669,7 +671,8 @@ func vectorDocumentEncoderSet(c config.VectorEmbeddingsConfig) (vector.EncoderSe
 		}
 		batchSize, concurrency := server.FillShape()
 		set.ByName[name] = vector.ManagedEncoder{
-			Encode: enc,
+			Encode:  enc.Encode,
+			Prepare: enc.Prepare,
 			Settings: vector.EncodeSettings{
 				BatchSize:          batchSize,
 				ModelContextTokens: c.ModelContextTokens,

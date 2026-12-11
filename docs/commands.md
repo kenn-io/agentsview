@@ -2446,26 +2446,43 @@ agentsview session parent <id> <parent>  # record the launching session
 `session export` can locate the source through saved rows during a scoped
 parser upgrade. It reads the current source file.
 
-`session materialize <id> --cwd <path>` installs the original Claude Code or Pi
-transcript, and Claude's native companions, for an existing local checkout,
-then prints a resume command. It reads the local archive without starting a
-daemon and finds originals in configured local roots, remote mirrors,
-configured S3 roots, or, for Claude, configured archive snapshots
-(`[[archive_sources]]` with `snapshot` and `repository`). For a
-snapshot-backed Claude session, it installs the transcript and companions kept
-by that snapshot without changing the archive or keeping an on-disk cache, and
-refuses when the snapshot is unconfigured, missing, or busy, or when saved
-records are ambiguous. Directory captures cannot materialize native sessions,
-Pi sessions are not installed from snapshots, and Codex is not yet supported.
-Archive-only Claude fork sessions cannot be installed; select a
-session with a native Claude UUID. The transcript and companions together are
-limited to 512 MiB. `--server`, `--server-token-file`, and `--pg` are
-unavailable. Use `--json` for the source, installed paths, checkout, command,
-and installed or unchanged status. Claude's native home and supported
-environment overrides determine the destination, independently of discovery
-roots. Local companions must resolve inside the configured root when the
-transcript is inside it; an externally linked project is confined to that
-project. Remote mirror files must remain inside the mirror root.
+`session materialize <id> --cwd <path>` installs an original Claude Code
+transcript with its native companions, a Pi transcript, or a Codex thread with
+its history for an existing local checkout, then prints a resume command. It
+reads the local archive without starting a daemon and finds originals in
+configured local roots, remote mirrors, or configured S3 roots. Claude and
+Codex also support configured archive snapshots (`[[archive_sources]]` with
+`snapshot` and `repository`), the local retained archive, and configured
+directory attachments that own the session; Pi has no retained captures and
+uses none of these archive sources. For local sessions, configured originals
+are tried first; a retained original is used when the configured source is
+unavailable. A seeded local session can use a uniquely matching recorded source
+without reparsing. If an owning snapshot is unavailable before selection, an
+equivalent configured directory attachment can be used. Recovery installs the
+saved files without changing the archive or keeping an on-disk cache. It
+refuses ambiguous saved records or a busy owning snapshot.
+
+Retained and directory recovery needs an idle, prepared raw vault. Stop the
+owner and retry if the vault is busy; an unprepared vault or an uncheckpointed
+directory database requires its owner to prepare it first. Directory recovery
+takes the existing application lock in shared read-only mode; attach the
+directory or start its owner once to create the lock before using recovery.
+Reconstruction requires temporary scratch space. Snapshot recovery also needs
+scratch space for a saved archive database of up to 16 GiB and holds a
+snapshot repository lease; if the repository is busy, retry after the other
+operation finishes.
+
+Archive-only Claude fork sessions cannot be installed; select a session with a
+native Claude UUID. The transcript and companions together are limited to 512
+MiB and are buffered in memory. `--server`, `--server-token-file`, and `--pg`
+are unavailable. Use `--json` for the source, installed paths, checkout,
+command, and installed or unchanged status. Archive recovery reports
+`snapshot:<id>`, `directory:<archive-id>`, or `retained:<archive-id>` as its
+source. Claude's native home and supported environment overrides determine the
+destination, independently of discovery roots. Local companions must resolve
+inside the configured root when the transcript is inside it; an externally
+linked project is confined to that project. Remote mirror files must remain
+inside the mirror root.
 An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
 command preserves its spelling so Claude uses the same credentials.
 
@@ -2494,6 +2511,19 @@ Materialize after Claude and any S3 uploader finish; S3 files can otherwise
 reflect different upload moments.
 If the destination is a configured Claude source root, a later sync may also
 discover the installed copy as a separate local session.
+
+For Codex, the command installs the newest available page of the thread and its
+complete `history_base` chain under the Codex sessions directory, keeping their
+original names and bytes, including compressed files. It prefers live over
+archived originals and plain over compressed copies, and refuses two
+equal-ranked copies of one page. Different bytes already installed for the same
+rollout are refused before anything is written; when the newest page already
+holds this session with appended turns, the error includes its resume command.
+The printed `codex resume <thread> -C <checkout>` command resumes the thread in
+the requested checkout; when `CODEX_HOME` is set, the command sets it to the
+absolute Codex home the thread was installed in. Codex may still pick an
+already-running thread, a path from its own index, or a newer rollout of the
+thread before the installed files; materialization does not update its index.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same

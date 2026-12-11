@@ -160,11 +160,41 @@
     return String(v.toFixed(0));
   }
 
+  function hiddenNote() {
+    const cost = usage.hiddenCost;
+    if (!cost) return undefined;
+    const value = formatMoney(cost, { exactCents: true });
+    const { automated, oneShot } = usage.hiddenKinds;
+    const both = automated && oneShot;
+    const kind = both ? "both" : automated ? "automated" : "oneShot";
+    return usage.hiddenCounted
+      ? {
+          prefix: m.usage_hidden_counted({ value }),
+          action: m.usage_hidden_hide(),
+          title: {
+            both: m.usage_hidden_hide_title_both(),
+            automated: m.usage_hidden_hide_title_automated(),
+            oneShot: m.usage_hidden_hide_title_one_shot(),
+          }[kind],
+          onAction: () => usage.hideHiddenSessions(),
+        }
+      : {
+          action: m.usage_hidden_cost({ value }),
+          title: {
+            both: m.usage_hidden_title_both(),
+            automated: m.usage_hidden_title_automated(),
+            oneShot: m.usage_hidden_title_one_shot(),
+          }[kind],
+          onAction: () => usage.countHiddenSessions(),
+        };
+  }
+
   interface Card {
     label: () => string;
     value: () => string;
     sub?: () => string;
     featured?: boolean;
+    note?: () => { prefix?: string; action: string; title: string; onAction: () => void } | undefined;
     /** Context counts (projects, models, days) read one step quieter. */
     context?: boolean;
   }
@@ -233,6 +263,7 @@
         label: () => m.usage_summary_total_cost(),
         value: () => formatMoney(usage.summary?.totals.totalCost ?? ZERO_MONEY),
         sub: () => vsPrior ?? "",
+        note: hiddenNote,
         featured: true,
       },
       ...(usage.colorSummary?.totals.copilotAICredits
@@ -306,6 +337,7 @@
       sub={card.sub?.() ?? ""}
       tier={card.featured ? "lead" : card.context ? "context" : "standard"}
       featured={card.featured}
+      note={card.note?.()}
       error={hideValues}
     />
   {/each}

@@ -643,7 +643,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if !database.ReadOnly() {
 		jobs = append(jobs, conversationPruneJob(database, idleTracker), launchParentJob(cfg.DataDir, database, emitter, idleTracker))
 		if engine != nil && ingestion != nil && !cfg.NoSync && !archiveOnly {
-			jobs = append(jobs, codexRetryLogJob(engine, idleTracker, ingestion.Active))
+			jobs = append(jobs,
+				codexRetryLogJob(engine, idleTracker, ingestion.Active),
+				t3DelegationsJob(config.T3StateDBPath(), cfg.DataDir, database, emitter, idleTracker, ingestion.Active),
+			)
 		}
 	}
 	scheduler := poller.Start(ctx, jobs...)
@@ -2237,6 +2240,17 @@ func openWriteDBWith(
 	if !runningAsSyncWorker() {
 		if err := launchParentJob(cfg.DataDir, database, nil, nil).Run(ctx); err != nil {
 			log.Printf("replay launcher links: %v", err)
+		}
+		// Same gate as runServe: no_sync and archive-only archives never
+		// read T3 state.
+		if archiveOnly, err := database.IsArchiveOnly(ctx); err != nil {
+			log.Printf("read archive mode for T3 links: %v", err)
+		} else if !cfg.NoSync && !archiveOnly {
+			if err := t3DelegationsJob(
+				config.T3StateDBPath(), cfg.DataDir, database, nil, nil, nil,
+			).Run(ctx); err != nil {
+				log.Printf("link T3 delegated runs: %v", err)
+			}
 		}
 	}
 	return database, lock, nil

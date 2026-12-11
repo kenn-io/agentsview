@@ -580,6 +580,164 @@ func TestTraeMixedLegacyAndEmptyStubPreservesInlineSession(t *testing.T) {
 	assert.Equal(t, SkipNone, outcome.SkipReason)
 }
 
+// Legacy Trae lists title-only drafts with an empty messages array beside its
+// real sessions. A draft holds no transcript, so it does not make the
+// container incomplete.
+func TestTraeLegacyDraftsKeepContainerComplete(t *testing.T) {
+	draft := func(id string) map[string]any {
+		return map[string]any{
+			"sessionId": id,
+			"title":     "draft",
+			"createdAt": 1758350670000,
+			"updatedAt": 1758350745000,
+			"messages":  []any{},
+		}
+	}
+	session := map[string]any{
+		"sessionId": "real",
+		"title":     "chat",
+		"createdAt": 1758353197000,
+		"updatedAt": 1758354372000,
+		"messages": []any{
+			map[string]any{"role": "user", "content": "prompt"},
+			map[string]any{"role": "assistant", "content": ""},
+		},
+	}
+	tests := []struct {
+		name     string
+		list     []any
+		wantIDs  []string
+		wantSkip SkipReason
+	}{
+		{
+			name:     "draft beside session",
+			list:     []any{session, draft("draft-1")},
+			wantIDs:  []string{"trae:real"},
+			wantSkip: SkipNone,
+		},
+		{
+			name:     "drafts only",
+			list:     []any{draft("draft-1"), draft("draft-2")},
+			wantSkip: SkipNoSession,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := traeProfileRoot(t)
+			path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
+			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
+
+			factory, ok := ProviderFactoryByType(AgentTrae)
+			require.True(t, ok)
+			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			var ids []string
+			for _, result := range outcome.Results {
+				ids = append(ids, result.Result.Session.ID)
+			}
+			assert.Equal(t, test.wantIDs, ids)
+			assert.Equal(t, test.wantSkip, outcome.SkipReason)
+			assert.True(t, outcome.ResultSetComplete)
+			assert.True(t, outcome.ForceReplace)
+			assert.Empty(t, outcome.SourceErrors)
+		})
+	}
+}
+
+// The encrypted layout leaves a stub with no messages where a chat's inline
+// transcript used to be, and keeps the transcript in its encrypted store. The
+// stub cannot prove an archived chat is gone, so the container must not let
+// sync mark that chat missing, alone or beside a readable chat, under the
+// default profile root or a custom one.
+func TestTraeEncryptedStubKeepsArchivedMemberPresent(t *testing.T) {
+	stub := map[string]any{"isCurrent": true, "sessionId": "archived", "messages": []any{}}
+	readable := map[string]any{
+		"sessionId": "readable",
+		"createdAt": 1715340600000,
+		"messages":  []any{map[string]any{"role": "user", "content": "inline"}},
+	}
+	customRoot := func(t *testing.T) string {
+		t.Helper()
+		return filepath.Join(t.TempDir(), "trae-backup", "profile")
+	}
+	tests := []struct {
+		name         string
+		root         func(t *testing.T) string
+		list         []any
+		wantIDs      []string
+		wantSkip     SkipReason
+		wantComplete bool
+	}{
+		{
+			// The unsupported-layout skip does not fail the pass, and sync
+			// never lets it mark stored members missing.
+			name:         "stub alone",
+			root:         traeProfileRoot,
+			list:         []any{stub},
+			wantSkip:     SkipUnsupportedSource,
+			wantComplete: true,
+		},
+		{
+			name:     "stub beside readable chat",
+			root:     traeProfileRoot,
+			list:     []any{readable, stub},
+			wantIDs:  []string{"trae:readable"},
+			wantSkip: SkipNone,
+		},
+		{
+			name:     "stub alone under custom root",
+			root:     customRoot,
+			list:     []any{stub},
+			wantSkip: SkipNoSession,
+		},
+		{
+			name:     "stub beside readable chat under custom root",
+			root:     customRoot,
+			list:     []any{readable, stub},
+			wantIDs:  []string{"trae:readable"},
+			wantSkip: SkipNone,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := test.root(t)
+			path := filepath.Join(root, "workspaceStorage", "hash", traeStateDBName)
+			writeTraeDB(t, path, traeStoreValue(t, test.list), "memento/unrelated-chat-storage")
+			writeTraeModularData(t, root, "encrypted header")
+
+			factory, ok := ProviderFactoryByType(AgentTrae)
+			require.True(t, ok)
+			provider := factory.NewProvider(ProviderConfig{Roots: []string{root}})
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			var ids []string
+			for _, result := range outcome.Results {
+				ids = append(ids, result.Result.Session.ID)
+			}
+			assert.Equal(t, test.wantIDs, ids)
+			assert.Equal(t, test.wantSkip, outcome.SkipReason)
+			assert.Equal(t, test.wantComplete, outcome.ResultSetComplete)
+
+			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+				WatchRoot:         filepath.Join(root, "workspaceStorage"),
+				Path:              path,
+				StoredSourcePaths: []string{traeVirtualPath(path, "archived")},
+			})
+			require.NoError(t, err)
+			require.Len(t, changed, 1)
+			assert.Equal(t, path, changed[0].Key)
+		})
+	}
+}
+
 func TestTraeUnparseableSessionStatesKeepContainerIncomplete(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -98,6 +98,35 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"terminal", "Terminal", "terminal", nil, "/System/Applications/Utilities/Terminal.app"},
 }
 
+// openerCandidatesFor returns the candidates to detect on goos.
+// Windows gets Explorer in place of the Linux file managers. Explorer
+// is looked up under SystemRoot because the desktop app can replace
+// PATH with one that leaves out the Windows folder.
+func openerCandidatesFor(goos string) []openerCandidate {
+	switch goos {
+	case "darwin":
+		return darwinOpenerCandidates
+	case "windows":
+		systemRoot := os.Getenv("SystemRoot")
+		if systemRoot == "" {
+			systemRoot = `C:\Windows`
+		}
+		candidates := []openerCandidate{{
+			"explorer", "Explorer", "files",
+			[]string{systemRoot + `\explorer.exe`},
+			"",
+		}}
+		for _, c := range openerCandidates {
+			if c.kind != "files" {
+				candidates = append(candidates, c)
+			}
+		}
+		return candidates
+	default:
+		return openerCandidates
+	}
+}
+
 // cachedOpeners stores detected openers with a TTL.
 var (
 	openerCache    []Opener
@@ -114,13 +143,8 @@ func detectOpeners() []Opener {
 		return openerCache
 	}
 
-	candidates := openerCandidates
-	if runtime.GOOS == "darwin" {
-		candidates = darwinOpenerCandidates
-	}
-
 	var result []Opener
-	for _, c := range candidates {
+	for _, c := range openerCandidatesFor(runtime.GOOS) {
 		// Try app bundle path first (macOS GUI apps).
 		if c.appPath != "" {
 			if _, err := os.Stat(c.appPath); err == nil {
@@ -171,7 +195,7 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 		if runtime.GOOS == "darwin" {
 			cmd = consolewindow.CommandContext(ctx, "open", dir)
 		} else {
-			cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
+			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)

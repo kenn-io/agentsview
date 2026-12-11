@@ -53,20 +53,8 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 		var paths []string
 		for _, entry := range entries {
 			path := filepath.Join(dir, entry.Name())
-			switch filepath.Ext(path) {
-			case ".json":
+			if filepath.Ext(path) == ".json" {
 				paths = append(paths, path)
-			case ".edit":
-				if info, err := entry.Info(); err != nil || time.Since(info.ModTime()) <= service.PendingLauncherLifetime {
-					continue
-				}
-				_ = database.WithSessionParentWriter(ctx, func(*db.SessionParentWriter) error {
-					info, err := os.Stat(path)
-					if err == nil && time.Since(info.ModTime()) > service.PendingLauncherLifetime {
-						return removePendingLaunch(path)
-					}
-					return nil
-				})
 			}
 		}
 		if len(paths) == 0 {

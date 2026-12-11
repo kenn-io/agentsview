@@ -351,7 +351,9 @@ type listSessionsIn struct {
 	ActiveSince      string   `json:"active_since,omitempty" jsonschema:"Only sessions active since this RFC3339 timestamp."`
 	IncludeOneShot   *bool    `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions (a single user message). Default false."`
 	IncludeAutomated *bool    `json:"include_automated,omitempty" jsonschema:"Include automated runs identified by roborev tags or matching prompt patterns. Default false."`
+	IncludeChildren  *bool    `json:"include_children,omitempty" jsonschema:"Include child sessions."`
 	Labels           []string `json:"labels,omitempty" jsonschema:"Only sessions carrying every one of these exact labels, such as ticket=example."`
+	Model            string   `json:"model,omitempty" jsonschema:"Exact model name, e.g. gpt-6.1-sol. Matches any time in the session; date filters select by session activity."`
 	PR               string   `json:"pr,omitempty" jsonschema:"Only sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR."`
 	Limit            int      `json:"limit,omitempty" jsonschema:"Max results, default 20, max 100."`
 	Cursor           string   `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
@@ -374,6 +376,7 @@ type sessionRow struct {
 	GitBranch        string      `json:"git_branch,omitempty"`
 	ParentSessionID  string      `json:"parent_session_id,omitempty"`
 	Labels           []string    `json:"labels,omitempty"`
+	Models           []string    `json:"models,omitempty"`
 	PullRequests     []db.PRLink `json:"pull_requests,omitempty" jsonschema:"Pull or merge requests the session's transcript linked to."`
 }
 
@@ -381,6 +384,8 @@ type listSessionsOut struct {
 	Sessions   []sessionRow `json:"sessions"`
 	Total      int          `json:"total"`
 	NextCursor string       `json:"next_cursor,omitempty"`
+	// ModelsAvailable is false when the server is too old to report models.
+	ModelsAvailable bool `json:"models_available"`
 }
 
 func (t *toolset) listSessions(
@@ -397,7 +402,9 @@ func (t *toolset) listSessions(
 		OneShotFilterSet:   in.IncludeOneShot != nil,
 		IncludeAutomated:   in.IncludeAutomated != nil && *in.IncludeAutomated,
 		AutomatedFilterSet: in.IncludeAutomated != nil,
+		IncludeChildren:    in.IncludeChildren != nil && *in.IncludeChildren,
 		Labels:             in.Labels,
+		Model:              in.Model,
 		PR:                 in.PR,
 		Cursor:             in.Cursor,
 		Limit:              clampLimit(in.Limit, defaultListLimit, maxListLimit),
@@ -406,9 +413,10 @@ func (t *toolset) listSessions(
 		return nil, listSessionsOut{}, err
 	}
 	out := listSessionsOut{
-		Sessions:   make([]sessionRow, 0, len(res.Sessions)),
-		Total:      res.Total,
-		NextCursor: res.NextCursor,
+		Sessions:        make([]sessionRow, 0, len(res.Sessions)),
+		Total:           res.Total,
+		NextCursor:      res.NextCursor,
+		ModelsAvailable: res.ModelsAvailable,
 	}
 	for _, s := range res.Sessions {
 		out.Sessions = append(out.Sessions, toSessionRow(s))
@@ -439,6 +447,7 @@ func toSessionRow(s db.Session) sessionRow {
 		GitBranch:        s.GitBranch,
 		ParentSessionID:  strval(s.ParentSessionID),
 		Labels:           s.Labels,
+		Models:           s.Models,
 		PullRequests:     s.PRLinks,
 	}
 }
