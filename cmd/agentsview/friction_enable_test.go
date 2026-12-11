@@ -389,6 +389,24 @@ func TestFrictionRunRefusesNewerServerBeforeAsking(t *testing.T) {
 	assert.NotContains(t, stdout, frictionPrompt)
 }
 
+func TestFrictionRunRefusesDateOnOlderServerBeforeAsking(t *testing.T) {
+	atFrictionTerminal(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !assert.Equal(t, "/api/v1/version", r.URL.Path, "nothing past the version check") {
+			http.Error(w, "unexpected", http.StatusTeapot)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":` + strconv.Itoa(server.FrictionRunDateAPIVersion-1) + `,"friction_can_enable":true}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	stdout, err := runFrictionRun(t, "y\n", "--server", ts.URL)
+
+	require.ErrorContains(t, err, "upgrade the server")
+	assert.NotContains(t, stdout, frictionPrompt)
+}
+
 func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -277,6 +277,9 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	if ver.JSON200.APIVersion > server.APIVersion {
 		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
 	}
+	if runDate != "" && ver.JSON200.APIVersion < server.FrictionRunDateAPIVersion {
+		return fmt.Errorf("server API version %d can't turn on Friction Log for --date; restart or upgrade the server", ver.JSON200.APIVersion)
+	}
 	if !confirmFrictionEnable(cmd) {
 		return nil
 	}
