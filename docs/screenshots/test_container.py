@@ -69,6 +69,54 @@ class ContainerTest(unittest.TestCase):
             self.assertEqual(stderr, b"2 failed\n")
             self.assertEqual((root / "job.log").read_bytes(), b"2 failed\n")
 
+    def test_failed_run_stops_the_other_runs_container(self):
+        # A real job.run_together with a fake docker. Run 2 starts a container
+        # that would sleep for 60 seconds; run 1 fails only once run 2 is up.
+        script = textwrap.dedent("""
+            import subprocess, sys
+            from pathlib import Path
+            sys.path.insert(0, sys.argv[1])
+            from job import run_together
+            from container import run
+            root = Path(sys.argv[2])
+            def task(number):
+                directory = root / str(number)
+                directory.mkdir()
+                run(["docker", "run", str(number)], directory / "container.id",
+                    directory / "job.log", f"run {number}")
+            try:
+                run_together(task, (1, 2))
+            except subprocess.CalledProcessError as error:
+                print("failed:", error.cmd[-1])
+        """)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            docker = bin_dir / "docker"
+            docker.write_text(textwrap.dedent(f"""\
+                #!/bin/sh
+                if [ "$1" = rm ]; then echo "$3" >> {root}/removed; exit 0; fi
+                if [ "$5" = 2 ]; then
+                  printf '%064d' 2 > "$4"
+                  touch {root}/run-2-started
+                  exec sleep 60
+                fi
+                while [ ! -e {root}/run-2-started ]; do sleep 0.05; done
+                printf '%064d' 1 > "$4"
+                echo "run 1 failed"
+                exit 4
+            """))
+            docker.chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+            # The 30-second limit is shorter than run 2's container, so the
+            # job only finishes in time if it stops run 2.
+            result = subprocess.run([sys.executable, "-c", script, str(HERE), str(root)],
+                                    capture_output=True, text=True, env=env, timeout=30)
+            removed = sorted((root / "removed").read_text().split())
+        self.assertEqual(result.stdout, "failed: 1\n")
+        self.assertIn("[run 1] run 1 failed\n", result.stderr)
+        self.assertEqual(removed, ["0" * 63 + "1", "0" * 63 + "2"])
 
 if __name__ == "__main__":
     unittest.main()

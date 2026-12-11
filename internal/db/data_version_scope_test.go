@@ -160,6 +160,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate}, ScopedDataVersionProviders(216, 217))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(217, 218))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(218, 219))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter}, ScopedDataVersionProviders(219, 220))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -216,7 +217,7 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	t.Cleanup(EmptyDataVersionScopesAfterForTest(legacyVersion))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "usage key compatibility")
-	insertSession(t, d, "complete", "project")
+	insertSession(t, d, "complete", "project", func(s *Session) { s.Agent = "gemini" })
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		return writeUserVersion(t.Context(), tx, legacyVersion)

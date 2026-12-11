@@ -2138,6 +2138,7 @@
   "settings_embeddings_loading": "正在加载嵌入状态...",
   "settings_embeddings_unavailable": "此服务器不支持语义搜索嵌入。",
   "settings_embeddings_load_failed": "加载嵌入状态失败",
+  "settings_embeddings_retry_build": "重试构建",
   "settings_embeddings_model_label": "模型",
   "settings_embeddings_dimension_label": "维度",
   "settings_embeddings_scanning_hint": "正在扫描会话变更 - 总工作量尚未确定。",

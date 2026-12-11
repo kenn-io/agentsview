@@ -2239,6 +2239,7 @@
   "settings_embeddings_loading": "Loading embeddings status...",
   "settings_embeddings_unavailable": "Semantic search embeddings are not available on this server.",
   "settings_embeddings_load_failed": "Failed to load embeddings status",
+  "settings_embeddings_retry_build": "Retry build",
   "settings_embeddings_model_label": "Model",
   "settings_embeddings_dimension_label": "Dimensions",
   "settings_embeddings_scanning_hint": "Scanning sessions for changes - the total amount of work is not known yet.",

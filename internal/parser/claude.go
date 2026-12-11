@@ -1762,6 +1762,10 @@ func extractMessagesFrom(
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
 
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		}
+
 		if e.entryType == "assistant" {
 			extractClaudeTokenFields(&msg, e.line)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
@@ -2386,13 +2390,17 @@ func queuedCommandMessage(
 			PromptSource:  q.promptSource,
 		}
 	}
+	subtype := "queued_command"
+	if isHarnessMessage(q.prompt) {
+		subtype = SourceSubtypeHarnessMessage
+	}
 	return ParsedMessage{
 		Role:          RoleUser,
 		Content:       q.prompt,
 		Timestamp:     q.timestamp,
 		ContentLength: len(q.prompt),
 		SourceType:    "user",
-		SourceSubtype: "queued_command",
+		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
 }
@@ -3256,6 +3264,10 @@ func extractMessagesContext(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {
