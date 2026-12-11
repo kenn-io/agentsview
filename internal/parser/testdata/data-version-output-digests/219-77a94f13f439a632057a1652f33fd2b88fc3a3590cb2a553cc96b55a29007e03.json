@@ -1,0 +1,9 @@
+{
+  "version": 219,
+  "digest": "77a94f13f439a632057a1652f33fd2b88fc3a3590cb2a553cc96b55a29007e03",
+  "providers": {
+    "claude": {
+      "project/stop_sequence.jsonl": "9b2071ee8728ee180611d02cab01cde593f86e633a4e2c00cc314533127ab78a"
+    }
+  }
+}

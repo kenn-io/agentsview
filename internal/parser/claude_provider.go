@@ -282,7 +282,7 @@ func (p *claudeProvider) Parse(
 		recordedLineage:             materialized,
 		persistedOutputPathResolver: persistedOutputPathResolver,
 		aiTitleFallback:             true,
-		subagentMetaTitle:           true,
+		subagentMetaTitle:           true, claudeCode: true,
 	}
 	results, excludedIDs, err := claudeParseFile(ctx, path, project, machine, opts)
 	if err != nil {
@@ -344,7 +344,7 @@ func (p *claudeProvider) ParseUploadedTranscript(
 	machine = firstNonEmptyJSONLString(machine, p.Config.Machine)
 	results, _, err := claudeParseFile(ctx, path, project, machine, claudeParseOptions{
 		uploadIdentity:  true,
-		recordedLineage: true,
+		recordedLineage: true, claudeCode: true,
 	})
 	if err != nil {
 		return nil, err

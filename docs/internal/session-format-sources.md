@@ -155,6 +155,18 @@ evidence; they do not establish whether a tool helped the task.
 
 ## Claude Code (`claude`)
 
+- **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
+  2.1.341 with an empty config directory exits 1, and its last assistant
+  record has `model: "<synthetic>"`, `stop_reason: "stop_sequence"`,
+  `isApiErrorMessage: true`, and `error: "authentication_failed"`. An
+  unreachable API with retries off ends the same way with
+  `error: "server_error"`. The parser counts a `<synthetic>` `stop_sequence`
+  as a finished turn and leaves the stored stop reason as written. A model's
+  own `stop_sequence` stays `clean`. Cowork, Qoder, and iCodemate share the
+  parser, but none of them was observed writing this record, so the rule
+  applies to Claude Code only. See `claudeStopReason` in
+  `internal/parser/claude.go`.
+
 - **Starting folder:** Claude-format transcript records can carry a top-level
   `cwd`, as in `internal/parser/testdata/claude/valid_session.jsonl`. The
   producer format has no public source; the fixture records the shape the

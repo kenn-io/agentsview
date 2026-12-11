@@ -791,9 +791,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // and session identities are unchanged.)
 // (219: drop a marked Claude fork's copied lead-in and link subprocess
 // launchers; reparse Claude in place.)
+// (220: a Claude transcript ending in a "<synthetic>" stop_sequence marks
+// the session awaiting_user; reparse Claude in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 219
+	dataVersion                         = 220
 )
 
 const archiveOnlyVersionBase = 1 << 20
