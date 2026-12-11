@@ -3337,3 +3337,55 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		})
 	}
 }
+
+func TestSyntheticStopUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "stopped.jsonl"), []byte(
+		`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Summarize the open issues"}}`+"\n"+
+			`{"type":"assistant","uuid":"a1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"Usage limit reached."}],"usage":{"input_tokens":0,"output_tokens":0}}}`+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", "ordinary.jsonl"), []byte(
+		`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Hello"}}`+"\n"))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Put the archive back in the state the version 223 parser left.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 223, termination_status = 'clean'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 223`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	database, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	stopped, err := database.GetSession(ctx, "stopped")
+	require.NoError(t, err)
+	require.NotNil(t, stopped)
+	require.NotNil(t, stopped.TerminationStatus)
+	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
+	ordinary, err := database.GetSession(ctx, "ordinary")
+	require.NoError(t, err)
+	require.NotNil(t, ordinary)
+	require.NotNil(t, ordinary.TerminationStatus)
+	assert.Equal(t, "clean", *ordinary.TerminationStatus)
+}

@@ -130,6 +130,7 @@ var dataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
+	224: transcriptContains("<synthetic>"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
