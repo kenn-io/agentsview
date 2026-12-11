@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"reflect"
@@ -30,7 +31,7 @@ const recallTestTimeout = time.Minute
 // The key and the address's path and credentials never leave the server.
 type recallExtractResponse struct {
 	Enabled      bool            `json:"enabled"`
-	Endpoint     string          `json:"endpoint" doc:"Saved model server with its path, credentials, and query values masked, for display only"`
+	Endpoint     string          `json:"endpoint" doc:"Saved model server with credentials, query values, and path parts other than API versions and routes masked, for display only"`
 	Model        string          `json:"model"`
 	APIKeySource recallKeySource `json:"api_key_source" enum:"none,saved,env"`
 	Available    bool            `json:"available" doc:"False when this server cannot change Recall settings"`
@@ -142,11 +143,9 @@ func (s *Server) humaTestRecall(
 	if model == "" {
 		client := &extract.Client{BaseURL: endpoint, APIKey: key}
 		models, err := client.ListModels(ctx)
-		switch {
-		case errors.Is(err, extract.ErrModelServerRefusedKey):
-			return nil, apiError(http.StatusBadGateway, recallRefusedKeyMessage(key))
-		case err != nil:
-			return nil, apiError(http.StatusBadGateway, err.Error())
+		if err != nil {
+			return nil, recallCallError(err, key,
+				"This address doesn't list models. Check it; most end in /v1.")
 		}
 		return &jsonOutput[recallTestResponse]{Body: recallTestResponse{Models: models}}, nil
 	}
@@ -211,10 +210,27 @@ func (s *Server) probeRecallModel(ctx context.Context, endpoint, key, model stri
 	case errors.Is(err, extract.ErrPersistentTruncation):
 		return apiError(http.StatusBadGateway, "This model can't finish an answer. Pick another.")
 	case err != nil:
-		return apiError(http.StatusBadGateway,
-			fmt.Sprintf("%s can't extract Recall entries: %v", model, err))
+		return recallCallError(err, key,
+			fmt.Sprintf("%s can't write Recall entries. Pick another model.", model))
 	}
 	return nil
+}
+
+// recallCallError turns a failed model server call into one plain sentence;
+// rejected is the sentence for a server that answered but can't do the job.
+// The server's own reply stays in the log.
+func recallCallError(err error, key, rejected string) error {
+	log.Printf("recall test: %v", err)
+	message := rejected
+	switch extract.ClassifyCallFailure(err) {
+	case extract.CallUnreachable:
+		message = "Can't reach the model server. Check the address and that the server is running."
+	case extract.CallRefusedKey:
+		message = recallRefusedKeyMessage(key)
+	case extract.CallBusy:
+		message = "The model server is busy. Try again in a moment."
+	}
+	return apiError(http.StatusBadGateway, message)
 }
 
 func recallRefusedKeyMessage(key string) string {

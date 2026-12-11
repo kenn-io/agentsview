@@ -3442,7 +3442,7 @@
   "settings_search_keywords_recall": "yada salma çıxarma model server ollama api açar dərslər",
   "settings_recall_unavailable": "Bu serverdə yada salmanı dəyişmək olmur.",
   "settings_recall_server_label": "Model serveri",
-  "settings_recall_server_keep": "Saxlanmış serveri saxlamaq üçün boş buraxın",
+  "settings_recall_server_keep": "Sessiya mətni bu serverə göndərilir. Saxlanmış serveri saxlamaq üçün boş buraxın.",
   "settings_recall_server_hint": "Sessiya mətni bu serverə göndərilir.",
   "settings_recall_key_label": "API açarı",
   "settings_recall_key_placeholder": "Ollama üçün lazım deyil",

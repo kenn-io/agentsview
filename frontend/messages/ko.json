@@ -3332,7 +3332,7 @@
   "settings_search_keywords_recall": "리콜 추출 모델 서버 ollama api 키 교훈",
   "settings_recall_unavailable": "이 서버에서는 리콜 설정을 바꿀 수 없습니다.",
   "settings_recall_server_label": "모델 서버",
-  "settings_recall_server_keep": "저장된 서버를 유지하려면 비워 두세요",
+  "settings_recall_server_keep": "세션 텍스트가 이 서버로 전송됩니다. 저장된 서버를 유지하려면 비워 두세요.",
   "settings_recall_server_hint": "세션 텍스트가 이 서버로 전송됩니다.",
   "settings_recall_key_label": "API 키",
   "settings_recall_key_placeholder": "Ollama에는 필요 없음",

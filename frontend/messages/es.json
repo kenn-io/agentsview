@@ -3479,7 +3479,7 @@
   "settings_search_keywords_recall": "recordar extracción modelo servidor ollama clave api lecciones",
   "settings_recall_unavailable": "Recordar no se puede cambiar en este servidor.",
   "settings_recall_server_label": "Servidor de modelos",
-  "settings_recall_server_keep": "Déjalo vacío para mantener el servidor guardado",
+  "settings_recall_server_keep": "El texto de las sesiones se envía a este servidor. Déjalo vacío para mantener el servidor guardado.",
   "settings_recall_server_hint": "El texto de las sesiones se envía a este servidor.",
   "settings_recall_key_label": "Clave de API",
   "settings_recall_key_placeholder": "No hace falta para Ollama",

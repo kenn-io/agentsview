@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -334,8 +335,9 @@ func (s RecallExtractServerConfig) validate(name string) error {
 // capability-style URLs carry bearer tokens in path segments — and these
 // strings land on stderr, in CI logs, and in stored failure messages. The
 // scheme, host, and allowlisted parameters stay visible: they identify
-// which endpoint failed, which is the diagnostic value, while the path is
-// masked whole. Anything that does not parse as an http(s) URL with a
+// which endpoint failed, which is the diagnostic value, as do path segments
+// that name an API version, prefix, or route (/v1, /api, /chat/completions);
+// every other path segment is masked. Anything that does not parse as an http(s) URL with a
 // host fails closed to a constant: url.Parse accepts malformed absolute
 // URLs as relative paths, which can carry the credentials in a component
 // no field-level masking covers.
@@ -354,7 +356,13 @@ func redactedEndpointURL(u *url.URL) string {
 	redacted := *u
 	redacted.User = nil
 	if redacted.Path != "" && redacted.Path != "/" {
-		redacted.Path = "/REDACTED"
+		segments := strings.Split(redacted.Path, "/")
+		for i, segment := range segments {
+			if segment != "" && !safeEndpointSegment(segment) {
+				segments[i] = "REDACTED"
+			}
+		}
+		redacted.Path = strings.Join(segments, "/")
 		redacted.RawPath = ""
 	}
 	if redacted.RawQuery != "" {
@@ -366,6 +374,19 @@ func redactedEndpointURL(u *url.URL) string {
 	}
 	return redacted.String()
 }
+
+// safeEndpointSegment reports whether a path segment is an API version,
+// prefix, or route that model servers share, such as v1, v1beta, api,
+// openai, or models, and so cannot carry a credential.
+func safeEndpointSegment(segment string) bool {
+	switch strings.ToLower(segment) {
+	case "api", "openai", "models", "chat", "completions":
+		return true
+	}
+	return apiVersionSegment.MatchString(segment)
+}
+
+var apiVersionSegment = regexp.MustCompile(`^(?i)v[0-9]{1,2}(alpha|beta)?[0-9]?$`)
 
 // redactedEndpointQuery masks a raw query string, parsing it explicitly:
 // URL.Query() drops the segments it cannot parse along with the error, so

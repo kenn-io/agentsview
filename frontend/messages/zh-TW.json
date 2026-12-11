@@ -3329,7 +3329,7 @@
   "settings_search_keywords_recall": "召回 擷取 模型 伺服器 ollama api 金鑰 經驗",
   "settings_recall_unavailable": "無法在此伺服器上變更召回設定。",
   "settings_recall_server_label": "模型伺服器",
-  "settings_recall_server_keep": "留空以保留已儲存的伺服器",
+  "settings_recall_server_keep": "工作階段文字會傳送到此伺服器。留空以保留已儲存的伺服器。",
   "settings_recall_server_hint": "工作階段文字會傳送到此伺服器。",
   "settings_recall_key_label": "API 金鑰",
   "settings_recall_key_placeholder": "Ollama 不需要",

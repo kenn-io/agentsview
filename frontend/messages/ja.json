@@ -3402,7 +3402,7 @@
   "settings_search_keywords_recall": "リコール 抽出 モデル サーバー ollama api キー 教訓",
   "settings_recall_unavailable": "このサーバーではリコールを変更できません。",
   "settings_recall_server_label": "モデルサーバー",
-  "settings_recall_server_keep": "保存済みのサーバーを使うには空欄のままにします",
+  "settings_recall_server_keep": "セッションのテキストはこのサーバーに送信されます。保存済みのサーバーを使うには空欄のままにします。",
   "settings_recall_server_hint": "セッションのテキストはこのサーバーに送信されます。",
   "settings_recall_key_label": "API キー",
   "settings_recall_key_placeholder": "Ollama では不要",

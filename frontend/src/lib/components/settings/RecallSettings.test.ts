@@ -106,6 +106,36 @@ describe("RecallSettings", () => {
     expect(toggle().disabled).toBe(false);
   });
 
+  it("keeps Recall off for a model that failed its Test until another is picked", async () => {
+    render(RecallSettings);
+    await listModels(["nomic-embed-text", "qwen3:8b"]);
+    await fireEvent.click(screen.getByTitle("Model"));
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "nomic-embed-text" }));
+    testRoute.mockRejectedValueOnce(apiError("nomic-embed-text can't write Recall entries. Pick another model."));
+    await fireEvent.click(testButton());
+    await screen.findByText("nomic-embed-text can't write Recall entries. Pick another model.");
+
+    expect(toggle().disabled).toBe(true);
+
+    await fireEvent.click(screen.getByTitle("Model"));
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "qwen3:8b" }));
+    expect(toggle().disabled).toBe(false);
+
+    await fireEvent.click(screen.getByTitle("Model"));
+    await fireEvent.mouseDown(await screen.findByRole("option", { name: "nomic-embed-text" }));
+    expect(toggle().disabled).toBe(true);
+  });
+
+  it("shows one hint under a saved server", () => {
+    settings.recallExtract = saved({ endpoint: "http://localhost:11434/v1", model: "qwen3:8b" });
+    render(RecallSettings);
+
+    expect(
+      screen.getByText("Session text is sent to this server. Leave empty to keep the saved server."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Session text is sent to this server.")).toBeNull();
+  });
+
   it("saves then restarts when Recall turns on", async () => {
     save.mockImplementation(async () => {
       settings.recallExtract = saved({

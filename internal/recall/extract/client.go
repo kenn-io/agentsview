@@ -144,6 +144,10 @@ func RefuseRedirects(req *http.Request, _ []*http.Request) error {
 type transientError struct {
 	err        error
 	retryAfter time.Duration
+	// status is the HTTP status of a retryable answer; zero otherwise.
+	status int
+	// unreachable is set when the request or its answer never got through.
+	unreachable bool
 }
 
 func (e *transientError) Error() string { return e.err.Error() }
@@ -486,7 +490,7 @@ func (c *Client) distill(
 		// control-stripped and bounded otherwise. Classification needs
 		// nothing from the chain here: everything but a redirect
 		// refusal is transient.
-		return nil, Usage{}, &transientError{err: fmt.Errorf(
+		return nil, Usage{}, &transientError{unreachable: true, err: fmt.Errorf(
 			"posting distill request to %s: %s",
 			config.RedactedEndpoint(endpoint.String()),
 			c.transportErrorDetail(cause))}
@@ -500,6 +504,7 @@ func (c *Client) distill(
 		// line is echoed verbatim — so the detail follows the same policy
 		// as transport errors.
 		return nil, Usage{}, &transientError{
+			unreachable: true,
 			err: fmt.Errorf("reading distill response: %s",
 				c.transportErrorDetail(err)),
 		}
@@ -548,7 +553,8 @@ func (c *Client) distill(
 		)
 		if httputil.IsTransientStatus(response.StatusCode) {
 			return nil, Usage{}, &transientError{
-				err: statusErr,
+				err:    statusErr,
+				status: response.StatusCode,
 				retryAfter: httputil.ParseRetryAfter(
 					response.Header.Get("Retry-After"),
 				),

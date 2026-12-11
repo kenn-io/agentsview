@@ -468,7 +468,7 @@ resolved configuration and fingerprint, then makes one tiny probe call), and
 a silent fallback).
 
 Manual write commands refuse while a daemon owns the archive — a daemon with
-`[recall.extract]` enabled runs passes itself, and there is no extraction HTTP
+Recall on runs passes itself, and there is no extraction HTTP
 seam yet. They also reject `--server` rather than silently operating on the
 local archive while the user targets a remote daemon, and they hold the offline
 writer lock for their lifetime, so a multi-step extraction pass can never

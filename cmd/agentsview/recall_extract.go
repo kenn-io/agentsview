@@ -201,7 +201,7 @@ const extractReconcileDebounce = 2 * time.Second
 
 // openWritableExtractDB opens the archive read-write for manual extraction
 // commands, refusing while a daemon owns it: there is no extraction HTTP
-// seam yet, and a daemon with [recall.extract] enabled runs passes itself.
+// seam yet, and a daemon with Recall on runs passes itself.
 // The returned lock is the offline writer lock; the caller holds it for the
 // command's lifetime so a multi-step extraction pass cannot overlap another
 // direct writer or a resync swapping the database underneath it.
@@ -216,9 +216,12 @@ func openWritableExtractDB(
 		return nil, nil, err
 	}
 	if tr.Mode == transportHTTP {
-		return nil, nil, errors.New("a local daemon is running and owns the archive; a daemon with " +
-			"[recall.extract] enabled runs extraction passes itself — " +
-			"stop it to run extraction manually")
+		if cfg.Recall.Extract.Enabled {
+			return nil, nil, errors.New("the AgentsView daemon is running and extracts Recall entries " +
+				"itself; run 'agentsview daemon stop' first to run this command")
+		}
+		return nil, nil, errors.New("Recall is off; turn it on in AgentsView Settings > Recall and the " +
+			"running daemon extracts entries itself, or run 'agentsview daemon stop' first to run this command")
 	}
 	if tr.Mode == transportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason

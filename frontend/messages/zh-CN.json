@@ -3326,7 +3326,7 @@
   "settings_search_keywords_recall": "召回 提取 模型 服务器 ollama api 密钥 经验",
   "settings_recall_unavailable": "无法在此服务器上更改召回设置。",
   "settings_recall_server_label": "模型服务器",
-  "settings_recall_server_keep": "留空以保留已保存的服务器",
+  "settings_recall_server_keep": "会话文本会发送到此服务器。留空以保留已保存的服务器。",
   "settings_recall_server_hint": "会话文本会发送到此服务器。",
   "settings_recall_key_label": "API 密钥",
   "settings_recall_key_placeholder": "Ollama 无需填写",
