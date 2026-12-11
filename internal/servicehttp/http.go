@@ -725,6 +725,9 @@ func (b *httpBackend) Sync(
 			if json.Unmarshal(response.Body, &body) == nil && body.Code == service.SessionRefreshNotStartedCode {
 				return nil, &sessionRefreshNotStartedError{err}
 			}
+			if body.Code == service.SessionNotFoundCode {
+				return nil, fmt.Errorf("%w: %w", service.ErrSessionNotFound, err)
+			}
 		}
 		return nil, err
 	}

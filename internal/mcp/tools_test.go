@@ -3056,3 +3056,23 @@ func TestSessionLookupFullCodexIDRespectsNoSync(t *testing.T) {
 		})
 	}
 }
+
+// A lookup over HTTP for an ID with no transcript reads as a plain miss.
+func TestSessionLookupMissOverHTTPIsPlain(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	httpServer := httptest.NewUnstartedServer(nil)
+	srv := server.New(config.Config{
+		Host: "127.0.0.1", Port: httpServer.Listener.Addr().(*net.TCPAddr).Port,
+		DataDir: t.TempDir(), WriteTimeout: 30 * time.Second,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {t.TempDir()}},
+	}, d, nil)
+	httpServer.Config.Handler = srv.Handler()
+	httpServer.Start()
+	t.Cleanup(httpServer.Close)
+	ts := &toolset{svc: servicehttp.NewHTTPBackend(httpServer.URL, "", false, ""), now: time.Now}
+
+	const id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+	_, err := ts.resolveSession(t.Context(), id)
+	require.ErrorIs(t, err, service.ErrSessionNotFound)
+	assert.EqualError(t, err, service.ErrSessionNotFound.Error()+": "+id)
+}

@@ -137,6 +137,10 @@ func (t *toolset) resolveSession(
 		if detail != nil && syncID != id && detail.ID != id {
 			detail = nil
 		}
+		if errors.Is(err, service.ErrSessionNotFound) {
+			// The reason adds nothing to a plain miss.
+			err = nil
+		}
 		if err != nil || detail == nil {
 			return nil, errors.Join(fmt.Errorf("%w: %s", service.ErrSessionNotFound, id), err)
 		}
