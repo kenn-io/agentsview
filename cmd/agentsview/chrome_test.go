@@ -527,7 +527,7 @@ func TestPublishChromeExtension(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		folder = filepath.Join(dir, "extension")
-		tmp = filepath.Join(dir, "tmp")
+		tmp = filepath.Join(dir, ".extension-x")
 		require.NoError(t, os.Mkdir(tmp, 0o700))
 		stage(t, folder, previous)
 		stage(t, filepath.Join(tmp, "new"), next)
@@ -555,6 +555,7 @@ func TestPublishChromeExtension(t *testing.T) {
 		tmp, folder := setup(t, map[string]string{"a.js": "v1"}, nil)
 		require.Error(t, publishChromeExtension(tmp, folder))
 		assert.Equal(t, "v1", read(t, filepath.Join(folder, "a.js")))
+		assert.NoDirExists(t, tmp)
 	})
 
 	t.Run("finishes when the old extension cannot be deleted", func(t *testing.T) {
@@ -577,7 +578,8 @@ func TestPublishChromeExtension(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
 		err := publishChromeExtension(tmp, folder)
 		require.ErrorIs(t, err, fs.ErrPermission)
-		assert.Contains(t, err.Error(), folder)
+		assert.True(t, strings.HasPrefix(err.Error(), "replace extension "+folder), err.Error())
 		assert.NotContains(t, err.Error(), ".extension-")
+		assert.NoDirExists(t, tmp)
 	})
 }
