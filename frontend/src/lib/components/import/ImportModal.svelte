@@ -221,12 +221,12 @@
 
   async function setUpChrome() {
     const run = ++chromeSetupRun;
-    chromeSetup = { running: true };
+    chromeSetup = { running: true, folder: chromeSetup.folder };
     try {
       const { folder } = await ImportService.postApiV1ImportClaudeAiChrome();
       if (run === chromeSetupRun) chromeSetup = { running: false, folder };
     } catch (e) {
-      if (run === chromeSetupRun) chromeSetup = { running: false, error: e instanceof Error ? e.message : String(e) };
+      if (run === chromeSetupRun) chromeSetup = { running: false, folder: chromeSetup.folder, error: e instanceof Error ? e.message : String(e) };
     }
   }
 

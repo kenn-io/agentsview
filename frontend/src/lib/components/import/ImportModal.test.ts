@@ -54,7 +54,7 @@ const setupButton = () =>
   screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
 const folder = "/home/me/.agentsview/chrome/extension";
 const setupSteps =
-  "Open chrome://extensions. If AgentsView is listed, click Reload on it. Otherwise turn on Developer mode, choose Load unpacked, and select this folder.";
+  "Open chrome://extensions. If AgentsView is listed and loaded from this folder, click Reload on it. If it's loaded from another folder, remove it first. Then turn on Developer mode, choose Load unpacked, and select this folder.";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
@@ -212,6 +212,30 @@ it("keeps the instruction when Set up Chrome is clicked again", async () => {
   await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
   await fireEvent.click(setupButton());
   await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
+});
+
+it("keeps the last folder while a retry runs and after it fails", async () => {
+  chromeStatus.mockResolvedValue({ connected: false });
+  chromeSetup.mockResolvedValueOnce({ folder });
+  render(ImportModal, props());
+  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
+  await fireEvent.click(setupButton());
+  await waitFor(() => expect(screen.getByText(setupSteps)).toBeTruthy());
+
+  let reject!: (e: Error) => void;
+  chromeSetup.mockReturnValueOnce(
+    new Promise((_, r) => {
+      reject = r;
+    }),
+  );
+  await fireEvent.click(setupButton());
+  expect(screen.getByText(setupSteps)).toBeTruthy();
+  reject(new ApiError(500, "extension assets missing"));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("extension assets missing"),
+  );
+  expect(screen.getByText(setupSteps)).toBeTruthy();
+  expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy();
 });
 
 it("clears the instruction on close and drops a setup response that lands after close", async () => {
