@@ -44,6 +44,8 @@ func TestShippedRulesVersionsStayInHistoricalCatalog(t *testing.T) {
 		"full":     RulesVersion(),
 		"definite": DefiniteRulesVersion(),
 	} {
+		assert.Contains(t, ReplaceableRulesVersions(), current,
+			"the current %s stamp must be replaceable", name)
 		assert.Contains(t, supersededRulesVersions, current,
 			"the current %s stamp must be in the historical catalog so a later rules change still accepts it", name)
 	}

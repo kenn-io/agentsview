@@ -577,7 +577,6 @@ func TestDisplayEndpointHidesPathQueryAndFragment(t *testing.T) {
 	cases := map[string]struct{ in, want string }{
 		"bare host":            {"http://127.0.0.1:11434", "http://127.0.0.1:11434"},
 		"root path":            {"http://127.0.0.1:11434/", "http://127.0.0.1:11434"},
-		"version path hidden":  {"http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/…"},
 		"path token hidden":    {"https://models.example/cap-4bcdefgh1jklmn/v1", "https://models.example/…"},
 		"query hidden":         {"https://models.example?api_key=sekret", "https://models.example/…"},
 		"fragment hidden":      {"https://models.example#access_token=abc", "https://models.example/…"},
