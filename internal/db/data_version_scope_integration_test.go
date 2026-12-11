@@ -3215,6 +3215,9 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
 	dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
+	for i := range 20 {
+		dbtest.WriteTestFile(t, filepath.Join(root, "project", fmt.Sprintf("unrelated-%d.jsonl", i)), fmt.Appendf(nil, line, ""))
+	}
 
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{
@@ -3223,7 +3226,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 22, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
 	// Put the archive back in the state the version 221 parser left.
@@ -3247,8 +3250,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, 2, stats.Synced)
-	assert.Zero(t, stats.Skipped)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 21, stats.Skipped)
 
 	for _, tc := range []struct {
 		id        string
@@ -3256,7 +3259,7 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		subtype   string
 	}{
 		{"accepted", false, parser.SourceSubtypeAcceptedPlan},
-		// No planContent: it reparses and stays automated and untagged.
+		// No planContent: it stays automated and untagged without reparsing.
 		{"pasted", true, ""},
 	} {
 		session, err := database.GetSession(ctx, tc.id)
@@ -3267,5 +3270,12 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, messages, 1, tc.id)
 		assert.Equal(t, tc.subtype, messages[0].SourceSubtype, tc.id)
+	}
+	for i := range 20 {
+		id := fmt.Sprintf("unrelated-%d", i)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session, id)
+		assert.True(t, session.IsAutomated, id)
 	}
 }
