@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
 
 func linkChildOutcome() rawderive.ParsedManifest {
@@ -509,8 +510,12 @@ func TestHostedForkSource(t *testing.T) {
 	t.Run("resolves to the copy on the fork's device", func(t *testing.T) {
 		t.Parallel()
 		f := newProjectionFixture(t)
+		var onFork rawsync.CanonicalManifest
 		for _, device := range []string{"device-a", "device-b"} {
 			source, _ := f.acceptScoped(t, device, "source-"+device, "", parser.AgentCodex, "root-a", "source.jsonl")
+			if device == "device-a" {
+				onFork = source
+			}
 			p := projectionOutcome("source on " + device)
 			p.Outcome.Results[0].Result.Session.ID = "codex:portable"
 			p.Outcome.Results[0].Result.Session.SourceSessionID = "portable"
@@ -526,6 +531,10 @@ func TestHostedForkSource(t *testing.T) {
 		got, err := h.GetSessionFull(t.Context(), "codex:child")
 		require.NoError(t, err)
 		require.NotNil(t, got)
-		assert.Equal(t, "codex:portable", got.ForkedFromSessionID)
+		// Both devices hold the ID, so public IDs carry a branch suffix; the
+		// fork source is the suffixed ID of the copy on the fork's device.
+		group, _ := rawGroupID(onFork, db.Session{ID: "codex:portable", Agent: "codex", SourceSessionID: "portable"})
+		want := "codex:portable~" + rawDigest("branch-v1", group, rawSourceID(onFork))
+		assert.Equal(t, want, got.ForkedFromSessionID)
 	})
 }
