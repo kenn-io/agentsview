@@ -33,14 +33,16 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 	if !ok || !capture.ValidUUID(thread) {
 		return Result{}, errors.New("invalid native Codex session identity")
 	}
+	var owners []db.ArchiveSessionProvenance
 	if database != nil {
-		owners, err := database.ArchiveSessionOwners(ctx, session.ID)
+		var err error
+		owners, err = database.ArchiveSessionOwners(ctx, session.ID)
 		if err != nil {
 			return Result{}, err
 		}
-		if len(owners) > 0 {
-			return materializeCodexSnapshot(ctx, cfg, session, owners, raw, thread, cwd)
-		}
+	}
+	if len(owners) > 0 || useRetained(cfg, session, nil) {
+		return materializeCodexSaved(ctx, cfg, database, session, owners, raw, thread, cwd)
 	}
 	source, err := storedSource(session, host)
 	if err != nil {
@@ -52,23 +54,51 @@ func materializeCodex(ctx context.Context, cfg config.Config, database *db.DB, s
 		}
 		return materializeCodexS3(ctx, cfg, session, raw, thread, source, cwd)
 	}
-	return materializeCodexFilesystem(ctx, cfg, session, host, thread, source, cwd)
+	result, err := materializeCodexFilesystem(ctx, cfg, session, host, thread, source, cwd)
+	if host != "" || !errors.Is(err, errSourceUnavailable) {
+		return result, err
+	}
+	found, lookupErr := archivesource.HasRetainedSession(ctx, cfg, database, session, "codex", raw)
+	if lookupErr != nil {
+		return Result{}, errors.Join(err, lookupErr)
+	}
+	if !found {
+		return result, err
+	}
+	retained, retainedErr := materializeCodexSaved(ctx, cfg, database, session, nil, raw, thread, cwd)
+	if retainedErr != nil {
+		return Result{}, errors.Join(err, retainedErr)
+	}
+	return retained, nil
 }
 
-func materializeCodexSnapshot(ctx context.Context, cfg config.Config, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
-	if owners[0].NativeSessionID != raw || owners[0].Source.DeviceID != session.Machine {
+func materializeCodexSaved(ctx context.Context, cfg config.Config, database *db.DB, session *db.Session, owners []db.ArchiveSessionProvenance, raw, thread, cwd string) (Result, error) {
+	if len(owners) > 0 && (owners[0].NativeSessionID != raw || owners[0].Source.DeviceID != session.Machine) {
 		return Result{}, errors.New("archive session identity differs")
 	}
 	var pages []codexPage
-	snapshot, err := archivesource.ReadCodexSnapshot(ctx, cfg.ArchiveSources, owners, maxSourceBytes, func(archived map[string]bool, names, ancestors []string, read func(context.Context, string, int64) ([]byte, error), resolve archivesource.CodexAncestry) error {
+	use := func(archived map[string]bool, names, ancestors []string, read func(context.Context, string, int64) ([]byte, error), resolve archivesource.CodexAncestry) error {
 		var err error
 		pages, err = codexLineage(ctx, thread, names, ancestors, archived, read, resolve)
 		return err
-	})
-	if err != nil {
-		return Result{}, fmt.Errorf("reading native Codex transcript: %w", err)
 	}
-	return installCodex(ctx, cwd, "snapshot:"+snapshot, thread, pages)
+	var snapshotErr error
+	if len(owners) > 0 && !useRetained(cfg, session, owners) {
+		snapshot, err := archivesource.ReadCodexSnapshot(ctx, cfg.ArchiveSources, owners, maxSourceBytes, use)
+		if err == nil {
+			return installCodex(ctx, cwd, "snapshot:"+snapshot, thread, pages)
+		}
+		if !errors.Is(err, archivesource.ErrSnapshotUnavailable) || !hasDirectoryOwner(owners) {
+			return Result{}, fmt.Errorf("reading native Codex transcript: %w", err)
+		}
+		snapshotErr = err
+	}
+	stored, _ := storedSource(session, "")
+	_, _, source, err := archivesource.Retained(ctx, cfg, database, session.ID, session.Machine, raw, "codex", stored, owners, maxSourceBytes, use)
+	if err != nil {
+		return Result{}, fmt.Errorf("reading native Codex transcript: %w", errors.Join(snapshotErr, err))
+	}
+	return installCodex(ctx, cwd, source, thread, pages)
 }
 
 func materializeCodexS3(ctx context.Context, cfg config.Config, session *db.Session, raw, thread, source, cwd string) (Result, error) {
@@ -194,7 +224,27 @@ func materializeCodexFilesystem(ctx context.Context, cfg config.Config, session 
 			}
 		}
 		if root == "" {
-			return Result{}, errors.New("native Codex source outside configured roots")
+			// A configured path that escapes its root remains a fatal source error.
+			original, err := filepath.Abs(source)
+			if err != nil {
+				return Result{}, err
+			}
+			for _, candidate := range candidates {
+				configured, err := filepath.Abs(candidate)
+				if err != nil {
+					return Result{}, err
+				}
+				rel, err := filepath.Rel(configured, original)
+				if err != nil || !filepath.IsLocal(rel) {
+					continue
+				}
+				if _, err := os.Lstat(original); err == nil && !within(configured, original) {
+					return Result{}, errors.New("native Codex source outside configured root")
+				} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return Result{}, err
+				}
+			}
+			return Result{}, fmt.Errorf("native Codex source outside configured roots: %w", errSourceUnavailable)
 		}
 		// Look the transcript up under the root as configured, as discovery
 		// reports it, rather than through the root's resolved symlinks;

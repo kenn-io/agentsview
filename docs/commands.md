@@ -2450,22 +2450,39 @@ parser upgrade. It reads the current source file.
 transcript with its native companions, a Pi transcript, or a Codex thread with
 its history for an existing local checkout, then prints a resume command. It
 reads the local archive without starting a daemon and finds originals in
-configured local roots, remote mirrors, configured S3 roots, or, for Claude and
-Codex, configured archive snapshots (`[[archive_sources]]` with `snapshot` and
-`repository`). For a snapshot-backed session, it installs the files kept by
-that snapshot without changing the archive or keeping an on-disk cache, and
-refuses when the snapshot is unconfigured, missing, or busy, or when saved
-records are ambiguous. Directory captures cannot materialize native sessions,
-and Pi sessions are not installed from snapshots. Archive-only Claude fork
-sessions cannot be installed; select a session with a native Claude UUID. The
-transcript and companions together are limited to 512 MiB. `--server`,
-`--server-token-file`, and `--pg` are
-unavailable. Use `--json` for the source, installed paths, checkout, command,
-and installed or unchanged status. Claude's native home and supported
-environment overrides determine the destination, independently of discovery
-roots. Local companions must resolve inside the configured root when the
-transcript is inside it; an externally linked project is confined to that
-project. Remote mirror files must remain inside the mirror root.
+configured local roots, remote mirrors, or configured S3 roots. Claude and
+Codex also support configured archive snapshots (`[[archive_sources]]` with
+`snapshot` and `repository`), the local retained archive, and configured
+directory attachments that own the session; Pi has no retained captures and
+uses none of these archive sources. For local sessions, configured originals
+are tried first; a retained original is used when the configured source is
+unavailable. A seeded local session can use a uniquely matching recorded source
+without reparsing. If an owning snapshot is unavailable before selection, an
+equivalent configured directory attachment can be used. Recovery installs the
+saved files without changing the archive or keeping an on-disk cache. It
+refuses ambiguous saved records or a busy owning snapshot.
+
+Retained and directory recovery needs an idle, prepared raw vault. Stop the
+owner and retry if the vault is busy; an unprepared vault or an uncheckpointed
+directory database requires its owner to prepare it first. Directory recovery
+takes the existing application lock in shared read-only mode; attach the
+directory or start its owner once to create the lock before using recovery.
+Reconstruction requires temporary scratch space. Snapshot recovery also needs
+scratch space for a saved archive database of up to 16 GiB and holds a
+snapshot repository lease; if the repository is busy, retry after the other
+operation finishes.
+
+Archive-only Claude fork sessions cannot be installed; select a session with a
+native Claude UUID. The transcript and companions together are limited to 512
+MiB and are buffered in memory. `--server`, `--server-token-file`, and `--pg`
+are unavailable. Use `--json` for the source, installed paths, checkout,
+command, and installed or unchanged status. Archive recovery reports
+`snapshot:<id>`, `directory:<archive-id>`, or `retained:<archive-id>` as its
+source. Claude's native home and supported environment overrides determine the
+destination, independently of discovery roots. Local companions must resolve
+inside the configured root when the transcript is inside it; an externally
+linked project is confined to that project. Remote mirror files must remain
+inside the mirror root.
 An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
 command preserves its spelling so Claude uses the same credentials.
 
