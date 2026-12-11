@@ -219,6 +219,37 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 	return rep, nil
 }
 
+// reviewable keeps the subjects a report can include. It also returns
+// ErrStaleSubjects when a writable store holds sessions saved under other
+// rules, saying to upgrade when they came from a newer AgentsView.
+func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, error) {
+	subjects := make([]db.FrictionSubject, 0, len(all))
+	stale, newer := 0, 0
+	for _, s := range all {
+		switch {
+		case s.RulesVersion == friction.SkippedRulesVersion:
+		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
+		case r.Store.ReadOnly() && s.RulesVersion == "":
+			// A replica cannot review sessions whose source has review disabled.
+		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
+			if friction.RulesVersionCurrent(s.RulesVersion) {
+				newer++
+			} else {
+				stale++
+			}
+		default:
+			subjects = append(subjects, s)
+		}
+	}
+	if newer > 0 {
+		return subjects, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
+	}
+	if stale > 0 {
+		return subjects, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	}
+	return subjects, nil
+}
+
 func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) (Report, error) {
 	loc := r.loc()
 	if !timeutil.IsValidDate(date) {
@@ -244,22 +275,9 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	sortSubjects(all)
-	subjects := make([]db.FrictionSubject, 0, len(all))
-	stale := 0
-	for _, s := range all {
-		switch {
-		case s.RulesVersion == friction.SkippedRulesVersion:
-		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
-		case r.Store.ReadOnly() && s.RulesVersion == "":
-			// A replica cannot review sessions whose source has review disabled.
-		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
-			stale++
-		default:
-			subjects = append(subjects, s)
-		}
-	}
-	if stale > 0 && !opts.DryRun {
-		return Report{}, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	subjects, err := r.reviewable(all, date)
+	if err != nil && !opts.DryRun {
+		return Report{}, err
 	}
 
 	ids := make([]string, len(subjects))
