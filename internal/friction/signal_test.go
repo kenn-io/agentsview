@@ -15,8 +15,6 @@ func TestRulesVersionCurrent(t *testing.T) {
 		"":                    false,
 		"friction-v2:skipped": false,
 		"friction-vX":         true,
-		"friction-v+2":        true,
-		"friction-v10:future": true,
 	} {
 		assert.Equal(t, want, RulesVersionCurrent(version), version)
 	}

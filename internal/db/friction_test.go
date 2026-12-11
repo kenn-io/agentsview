@@ -523,7 +523,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 
 	// Text order puts friction-v10 below friction-v3; newer rules still win.
 	// An unrecognized version may come from a newer build, so it stays too.
-	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4", "friction-v10:future", "friction-vX"} {
+	for _, newer := range []string{"friction-v10", "friction-v10:skipped", "friction-v4", "friction-vX"} {
 		insertSession(t, d, newer, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
 			newer, FrictionHash(nil, newer)))

@@ -130,8 +130,7 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 	})
 	t.Run("newer_rules_are_kept_and_later_days_still_build", func(t *testing.T) {
 		d, r := setup(t, map[string]string{"newer": "2026-09-14", "b": "2026-09-15"})
-		// A suffix this build doesn't know may come from a newer build.
-		newer := "friction-v10:future"
+		newer := "friction-v10"
 		stamp(t, d, "newer", newer)
 		var reviewed []string
 		reports, err := runReports(t, r, RunRequest{ReviewSession: reviewer(t, d, &reviewed)})

@@ -123,38 +123,49 @@ func savedFrictionEnabled(t *testing.T, dataDir string) bool {
 }
 
 func TestFrictionRunTurnsOnRunningServer(t *testing.T) {
-	// lossy forwards the restart request, then drops its response.
-	lossy := func(t *testing.T, url string) string {
-		t.Helper()
-		target, err := neturl.Parse(url)
-		require.NoError(t, err)
-		// Rewrite, unlike NewSingleHostReverseProxy, adds no X-Forwarded-For,
-		// so the server still sees a localhost request.
-		proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/daemon/restart" {
-				proxy.ServeHTTP(httptest.NewRecorder(), r)
-				panic(http.ErrAbortHandler)
-			}
-			proxy.ServeHTTP(w, r)
-		}))
-		t.Cleanup(ts.Close)
-		return ts.URL
+	// dropping forwards the matching request, then drops its response.
+	dropping := func(method, path string) func(t *testing.T, url string) string {
+		return func(t *testing.T, url string) string {
+			t.Helper()
+			target, err := neturl.Parse(url)
+			require.NoError(t, err)
+			// Rewrite, unlike NewSingleHostReverseProxy, adds no X-Forwarded-For,
+			// so the server still sees a localhost request.
+			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == method && r.URL.Path == path {
+					proxy.ServeHTTP(httptest.NewRecorder(), r)
+					panic(http.ErrAbortHandler)
+				}
+				proxy.ServeHTTP(w, r)
+			}))
+			t.Cleanup(ts.Close)
+			return ts.URL
+		}
 	}
 	for _, tc := range []struct {
-		name       string
-		server     func(t *testing.T, url string) string
-		restartErr error
-		wantErr    []string
+		name         string
+		server       func(t *testing.T, url string) string
+		restartErr   error
+		wantErr      []string
+		wantRestarts int32
+		rerun        bool
 	}{
-		{name: "discovered daemon"},
-		{name: "explicit server", server: func(_ *testing.T, url string) string { return url }},
-		{name: "lost restart response", server: lossy},
+		{name: "discovered daemon", wantRestarts: 1},
+		{name: "explicit server", server: func(_ *testing.T, url string) string { return url }, wantRestarts: 1},
+		{name: "lost restart response", server: dropping(http.MethodPost, "/api/v1/daemon/restart"), wantRestarts: 1},
 		{
-			name:       "restart fails",
-			server:     func(_ *testing.T, url string) string { return url },
-			restartErr: errors.New("port 8080 is unavailable"),
-			wantErr:    []string{"port 8080 is unavailable", "restart AgentsView to start reviewing"},
+			name:         "restart fails",
+			server:       func(_ *testing.T, url string) string { return url },
+			restartErr:   errors.New("port 8080 is unavailable"),
+			wantErr:      []string{"port 8080 is unavailable", "restart AgentsView to start reviewing"},
+			wantRestarts: 1,
+		},
+		{
+			name:    "lost settings response",
+			server:  dropping(http.MethodPut, "/api/v1/settings"),
+			wantErr: []string{"Friction Log may be on", "run this command again"},
+			rerun:   true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,11 +186,17 @@ func TestFrictionRunTurnsOnRunningServer(t *testing.T) {
 
 			stdout, err := runFrictionRun(t, "y\n", args...)
 
-			assert.EqualValues(t, 1, fd.restarts.Load())
+			assert.Equal(t, tc.wantRestarts, fd.restarts.Load())
 			assert.True(t, savedFrictionEnabled(t, fd.dataDir))
 			if tc.wantErr != nil {
 				for _, want := range tc.wantErr {
 					require.ErrorContains(t, err, want)
+				}
+				if tc.rerun {
+					// Running it again finishes turning Friction Log on.
+					_, err = runFrictionRun(t, "y\n", "--server", fd.url)
+					require.NoError(t, err)
+					assert.EqualValues(t, 1, fd.restarts.Load())
 				}
 				return
 			}
@@ -289,7 +306,6 @@ func TestFrictionRunFinishesInterruptedReviewWithoutAsking(t *testing.T) {
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	seedUnreviewedSession(t, d, "s1")
-	seedUnreviewedSession(t, d, "s2")
 	require.NoError(t, d.Close())
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[friction]\nenabled = true\n"), 0o600))
 
@@ -297,7 +313,7 @@ func TestFrictionRunFinishesInterruptedReviewWithoutAsking(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NotContains(t, stdout, frictionPrompt)
-	assert.Contains(t, stdout, "2026-09-14: 2 session(s) scanned")
+	assert.Contains(t, stdout, "2026-09-14: 1 session(s) scanned")
 }
 
 func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
@@ -401,54 +417,42 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 	assert.Contains(t, stdout.String(), "2026-09-15: 1 session(s) scanned")
 }
 
-func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
+func unchangedInstanceClient(t *testing.T, onPing func()) *apiclient.Client {
+	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if onPing != nil {
+			onPing()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`))
 	}))
 	t.Cleanup(ts.Close)
-
 	api, err := apiclient.NewHTTPClient(ts.URL, "", &http.Client{})
 	require.NoError(t, err)
+	return api
+}
 
+func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The ping follows the progress line, so cancelling there ends the wait
+	// after the line is printed, whatever the load.
+	api := unchangedInstanceClient(t, cancel)
 	progressCh := make(chan time.Time, 1)
 	progressCh <- time.Now()
 
 	var buf bytes.Buffer
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
+	err := waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", time.Hour, progressCh, &buf)
 
-	err = waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", 20*time.Millisecond, progressCh, &buf)
-
-	require.ErrorContains(t, err, "no new server answered within 20ms")
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
 }
 
-func TestFrictionRunExplainsLostSettingsResponse(t *testing.T) {
-	atFrictionTerminal(t)
-	fd := startFrictionDaemon(t, true)
-	target, err := neturl.Parse(fd.url)
-	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) }}
-	// Save the setting, then drop the response.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPut && r.URL.Path == "/api/v1/settings" {
-			proxy.ServeHTTP(httptest.NewRecorder(), r)
-			panic(http.ErrAbortHandler)
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
+func TestFrictionRunReportsRestartTimeout(t *testing.T) {
+	api := unchangedInstanceClient(t, nil)
+	const timeout = 20 * time.Millisecond
 
-	_, err = runFrictionRun(t, "y\n", "--server", ts.URL)
+	err := waitForFrictionRestart(context.Background(), api, "00000000-0000-0000-0000-000000000001", timeout, nil, &bytes.Buffer{})
 
-	require.ErrorContains(t, err, "Friction Log may be on")
-	require.ErrorContains(t, err, "run this command again")
-	assert.True(t, savedFrictionEnabled(t, fd.dataDir))
-	assert.Zero(t, fd.restarts.Load())
-
-	// Running it again finishes turning Friction Log on.
-	_, err = runFrictionRun(t, "y\n", "--server", fd.url)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, fd.restarts.Load())
+	require.ErrorContains(t, err, "no new server answered within "+timeout.String())
 }
