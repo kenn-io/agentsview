@@ -27,20 +27,20 @@ type metaHarnessRoot struct {
 	Subpath string
 }
 
-var defaultMetaHarnessRoots = []metaHarnessRoot{
-	{
-		// T3 Code launches Antigravity ACP (`agy acp`) with an isolated
-		// `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>`
-		// and `--app-data-dir antigravity-acp`, where `<stateDir>` defaults to
-		// `$T3CODE_HOME/userdata` (or `~/.t3/userdata`). Keeping the stable
-		// providers container as a default root lets `antigravity-cli` discover
-		// and watch instances created after startup without restarting.
-		Agent:       parser.AgentAntigravityCLI,
-		EnvVar:      "T3CODE_HOME",
-		HomeRelBase: ".t3",
-		Subpath:     "userdata/providers/antigravity",
-	},
+var t3CodeRoot = metaHarnessRoot{
+	// T3 Code launches Antigravity ACP (`agy acp`) with an isolated
+	// `--gemini-dir <stateDir>/providers/antigravity/<sha256(instanceId)>`
+	// and `--app-data-dir antigravity-acp`, where `<stateDir>` defaults to
+	// `$T3CODE_HOME/userdata` (or `~/.t3/userdata`). Keeping the stable
+	// providers container as a default root lets `antigravity-cli` discover
+	// and watch instances created after startup without restarting.
+	Agent:       parser.AgentAntigravityCLI,
+	EnvVar:      "T3CODE_HOME",
+	HomeRelBase: ".t3",
+	Subpath:     "userdata/providers/antigravity",
 }
+
+var defaultMetaHarnessRoots = []metaHarnessRoot{t3CodeRoot}
 
 // base returns the meta-harness base directory: the environment override when
 // it is absolute, else HomeRelBase under home.
@@ -60,12 +60,13 @@ func T3StateDBPath() string {
 	if err != nil || home == "" {
 		return ""
 	}
-	for _, entry := range defaultMetaHarnessRoots {
-		if entry.EnvVar == "T3CODE_HOME" {
-			return filepath.Join(entry.base(home), "userdata", "statev2.sqlite")
-		}
-	}
-	return ""
+	return T3CodeStateDB(home)
+}
+
+// T3CodeStateDB returns the path of T3 Code's state database, which holds the
+// thread-to-session mapping. T3CODE_HOME, when absolute, replaces ~/.t3.
+func T3CodeStateDB(home string) string {
+	return filepath.Join(t3CodeRoot.base(home), "userdata", "statev2.sqlite")
 }
 
 func resolveMetaHarnessDefaultDirs(agent parser.AgentType, home string) []string {

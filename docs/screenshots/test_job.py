@@ -89,7 +89,9 @@ class ComparisonTest(unittest.TestCase):
                 second = copy.deepcopy(first)
                 key = next(iter(second[field]))
                 second[field][key] = "different"
-                with self.assertRaises(ValueError):
+                expected = ("generated asset commits differ" if field == "preview"
+                            else f"{field}: {key}$")
+                with self.assertRaisesRegex(ValueError, expected):
                     compare(first, second)
 
 

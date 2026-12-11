@@ -3228,15 +3228,15 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Put the archive back in the state the version 219 parser left.
+	// Put the archive back in the state the version 221 parser left.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1, data_version = 219`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1, data_version = 221`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_subtype = ''`); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 219`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 221`)
 		return err
 	}))
 	dbPath := database.Path()

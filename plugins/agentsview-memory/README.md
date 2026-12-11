@@ -7,7 +7,7 @@ last_edited: 2026-11-16
 This native Claude Code and Codex package recalls relevant conversation history
 through the focused AgentsView MCP profile. It bundles the same generated skill
 used by `agentsview skills install`, plus Claude's bounded search agent and a
-fail-open `SessionStart` hook for `startup`, `resume`, and `clear`.
+fail-open `SessionStart` hook for `startup`, `resume`, `clear`, and `compact`.
 
 ## Install
 

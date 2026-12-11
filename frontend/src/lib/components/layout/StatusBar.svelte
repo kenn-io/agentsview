@@ -205,6 +205,10 @@
         {m.status_bar_remote_unreachable()}
       </button>
       <span class="sep">&middot;</span>
+      <button class="remote-retry" onclick={() => void sync.retryStatus()}>
+        {m.shared_retry()}
+      </button>
+      <span class="sep">&middot;</span>
     {/if}
     {#if sync.statusError}
       <button
@@ -400,7 +404,7 @@
      so the right group, where the failures sit, gets the rest of the bar.
      Below 760px the counts are hidden and the empty section would otherwise
      hold half the bar. The extra class outranks kit-ui's scoped rule. */
-  :global(.kit-status-bar:has(.remote-sync-trigger) .kit-status-bar__section.kit-status-bar__section--left) {
+  :global(.kit-status-bar:has(.remote-sync-trigger, .remote-retry) .kit-status-bar__section.kit-status-bar__section--left) {
     flex: 0 1 auto;
   }
 
@@ -409,7 +413,7 @@
      the rest scrolls in by swipe or keyboard focus instead of being cut off
      out of reach. The Perf toggle's auto margin keeps the group
      right-aligned whenever it fits. */
-  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger)) {
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry)) {
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
@@ -491,7 +495,7 @@
     overflow-wrap: anywhere;
   }
 
-  :global(.kit-status-bar__section--right:has(.remote-sync-trigger)) .perf-toggle {
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger, .remote-retry)) .perf-toggle {
     margin-left: auto;
   }
 
@@ -551,6 +555,20 @@
 
   .remote-warn:hover,
   .backend-warn:hover {
+    text-decoration: underline;
+  }
+
+  /* Retry reads as the bar's muted link, apart from the red warning. */
+  .remote-retry {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .remote-retry:hover {
+    color: var(--text-primary);
     text-decoration: underline;
   }
 

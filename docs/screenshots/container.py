@@ -4,13 +4,32 @@ import re
 import signal
 import subprocess
 import sys
+import threading
+
+_lock = threading.Lock()
+_active = set()
+_stopping = False
 
 
-def run(command, cidfile, log_path):
-    def interrupt(_signum, _frame):
-        raise KeyboardInterrupt
+def stop_all():
+    """Kill every container client and refuse new ones; each run() removes its container."""
+    global _stopping
+    with _lock:
+        _stopping = True
+        for process in _active:
+            process.kill()
 
-    previous = signal.signal(signal.SIGTERM, interrupt)
+
+def interrupt(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+def run(command, cidfile, log_path, label=""):
+    # Only the main thread can install signal handlers. Threads that run
+    # containers rely on the main thread calling stop_all() when interrupted.
+    main = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, interrupt) if main else None
+    prefix = f"[{label}] " if label else ""
     try:
         # Copy each line to stderr as well as the log, so a worker watching the
         # job sees progress while a long build or capture runs.
@@ -18,17 +37,24 @@ def run(command, cidfile, log_path):
             process = subprocess.Popen(
                 command[:2] + ["--pull=never", "--cidfile", str(cidfile)] + command[2:],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            with _lock:
+                _active.add(process)
+                if _stopping:
+                    process.kill()
             try:
                 for line in process.stdout:
                     log.write(line)
-                    sys.stderr.write(line.decode("utf-8", "replace"))
-                    sys.stderr.flush()
+                    with _lock:
+                        sys.stderr.write(prefix + line.decode("utf-8", "replace"))
+                        sys.stderr.flush()
                 returncode = process.wait()
             except BaseException:
                 process.kill()
                 process.wait()
                 raise
             finally:
+                with _lock:
+                    _active.discard(process)
                 process.stdout.close()
         if returncode:
             raise subprocess.CalledProcessError(returncode, process.args)
@@ -41,4 +67,5 @@ def run(command, cidfile, log_path):
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    check=False)
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            if main:
+                signal.signal(signal.SIGTERM, previous)

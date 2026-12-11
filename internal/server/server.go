@@ -79,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 59
+	APIVersion = 61
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -314,7 +314,9 @@ func New(
 	var sessions service.SessionService
 	if local, ok := database.(*db.DB); ok {
 		local.SetArchiveContent(cfg.ArchiveContent)
-		sessions = service.NewDirectBackend(local, engine, backendOptions...)
+		sessions = service.NewDirectBackend(
+			local, engine, append(backendOptions, service.WithT3Code(cfg.T3StateDB))...,
+		)
 	} else {
 		sessions = service.NewReadOnlyBackend(database, backendOptions...)
 	}

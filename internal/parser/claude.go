@@ -520,9 +520,13 @@ func claudeParseFile(
 		}
 	}
 
+	var recordedForkParent string
 	for _, record := range lineageRecords {
 		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
 			launcherSessionID = id
+		}
+		if id := claudeDerivedFromForkParent(record); id != "" && id != sessionID {
+			recordedForkParent = id
 		}
 	}
 	if launcherSessionID != "" {
@@ -654,6 +658,15 @@ func claudeParseFile(
 	// fork relationship to the main branch.
 	if lineage != nil && len(results) > 0 {
 		results[0].Session.RelationshipType = RelContinuation
+	}
+	// A launcher takes the parent link, so keep the fork source apart.
+	if launcherSessionID != "" && len(results) > 0 {
+		switch {
+		case recordedForkParent != "":
+			results[0].Session.ForkedFromSessionID = recordedForkParent
+		case lineage != nil:
+			results[0].Session.ForkedFromSessionID = lineage.parentSessionID
+		}
 	}
 
 	// Classify termination status for each result. All forks
@@ -1777,6 +1790,10 @@ func extractMessagesFrom(
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
 
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
+		}
+
 		if e.entryType == "assistant" {
 			extractClaudeTokenFields(&msg, e.line)
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
@@ -2401,13 +2418,17 @@ func queuedCommandMessage(
 			PromptSource:  q.promptSource,
 		}
 	}
+	subtype := "queued_command"
+	if isHarnessMessage(q.prompt) {
+		subtype = SourceSubtypeHarnessMessage
+	}
 	return ParsedMessage{
 		Role:          RoleUser,
 		Content:       q.prompt,
 		Timestamp:     q.timestamp,
 		ContentLength: len(q.prompt),
 		SourceType:    "user",
-		SourceSubtype: "queued_command",
+		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
 }
@@ -3272,6 +3293,10 @@ func extractMessagesContext(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {

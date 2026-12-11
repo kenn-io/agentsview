@@ -22,6 +22,13 @@ import (
 
 var claudeHookSubtypeSQL = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
 
+// CountsAsPromptSQL excludes tool results and harness deliveries from the
+// messages Activity counts as typed. subtypeColumn is a trusted SQL column
+// reference, optionally qualified.
+func CountsAsPromptSQL(subtypeColumn string) string {
+	return subtypeColumn + " NOT IN ('tool_result', '" + parser.SourceSubtypeHarnessMessage + "')"
+}
+
 // ExcludeClaudeHooksSQL excludes imported hooks while retaining other system rows.
 // subtypeColumn is a trusted SQL column reference, optionally qualified.
 func ExcludeClaudeHooksSQL(subtypeColumn string) string {

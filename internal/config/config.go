@@ -1230,7 +1230,10 @@ type Config struct {
 	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
 	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
 	// config.toml and written by UpdateChatGPT.
-	ChatGPT              ChatGPTConfig               `json:"-" toml:"-"`
+	ChatGPT ChatGPTConfig `json:"-" toml:"-"`
+	// T3StateDB is the path of T3 Code's state database. Empty turns off
+	// T3 thread lookups.
+	T3StateDB            string                      `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -1701,6 +1704,7 @@ func Default() (Config, error) {
 	}
 
 	return Config{
+		T3StateDB:                      T3CodeStateDB(home),
 		Host:                           "127.0.0.1",
 		Port:                           8080,
 		ChartPalette:                   DefaultChartPalette,
