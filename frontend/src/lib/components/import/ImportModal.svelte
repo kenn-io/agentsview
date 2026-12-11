@@ -57,7 +57,7 @@
   let progressStats = $state<ImportStats | null>(null);
   const host = getBrowserHost();
   // The desktop app relays Claude.ai only; other platforms use Chrome there too.
-  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag ? browserSync.provider : provider);
+  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag === "browser_sync_auth_required" ? browserSync.provider : provider);
   const activeHost = $derived(relayHost(syncProvider, host));
   const platform = $derived(browserSyncPlatforms[syncProvider]);
   let chromeRefused = $state(false);
@@ -88,7 +88,7 @@
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
     browserSync.running ? "connected" :
-    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
+    !activeHost && browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     !activeHost && !chromeStatus ? "checking" :
     !activeHost && !chromeStatus?.connected ? "disconnected" :
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
@@ -207,10 +207,16 @@
 
   $effect(() => {
     if (!open || !initialProvider) return;
-    if (!browserSync.running) browserSync.dismiss();
+    dismissOutcome();
     provider = initialProvider;
     initialProvider = null;
   });
+
+  // A running Sync's outcome waits for the next open. Status can't detect an
+  // outdated extension, so its flag stays until Sync succeeds.
+  function dismissOutcome() {
+    if (!browserSync.running && browserSync.flag !== "chrome_host_update_required") browserSync.dismiss();
+  }
 
   async function setUpChrome() {
     chromeSetup = { running: true };
@@ -265,11 +271,7 @@
     chromeStatus = null;
     chromeRefused = false;
     signInError = null;
-    // Closing hides a running Sync; its outcome waits for the next open.
-    // Status can't detect an outdated extension, so its flag survives close.
-    untrack(() => {
-      if (!browserSync.running && browserSync.flag !== "chrome_host_update_required") browserSync.dismiss();
-    });
+    untrack(dismissOutcome);
   });
 
   async function connect() {
@@ -321,8 +323,8 @@
     untrack(() => {
       if (fileInput) fileInput.value = "";
       // Provider pills are disabled while Sync runs, so any outcome here
-      // belongs to the previous provider.
-      if (!browserSync.running) browserSync.dismiss();
+      // belongs to the previous provider; the extension flag belongs to Chrome.
+      dismissOutcome();
       signInError = null;
     });
   });
