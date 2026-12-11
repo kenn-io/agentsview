@@ -365,7 +365,7 @@ func runFrictionReviewHTTP(
 		if decErr != nil {
 			out = nil
 		}
-		return out, frictionRunError(resp.StatusCode, resp.Body, out)
+		return out, frictionRunError(resp.StatusCode, resp.Body)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("friction run: %w", err)
@@ -411,14 +411,8 @@ func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
 }
 
-// frictionRunError names the last day a failed run saved, so the reader knows
-// the failure came after it.
-func frictionRunError(status int, body []byte, saved []frictionRunReport) error {
-	op := "friction run"
-	if len(saved) > 0 {
-		op += " stopped after " + saved[len(saved)-1].Date
-	}
-	err := fmt.Errorf("%s: HTTP %d: %s", op, status, frictionRunErrorText(body))
+func frictionRunError(status int, body []byte) error {
+	err := fmt.Errorf("friction run: HTTP %d: %s", status, frictionRunErrorText(body))
 	if status >= http.StatusInternalServerError {
 		return withCLIHint(err, "check the server's log on the host serving this archive")
 	}

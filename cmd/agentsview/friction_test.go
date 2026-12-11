@@ -338,9 +338,21 @@ func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
 			},
-			wantErr: "friction run stopped after 2026-09-14: HTTP 500: internal error",
+			wantErr: "friction run: HTTP 500: internal error",
 			hint:    "hint: check the server's log on the host serving this archive\n",
 			days:    []string{"2026-09-14"},
+		},
+		{
+			// Catch-up defers a stale earlier day and still saves later ones,
+			// so the error names the stale day without implying a stop point.
+			name: "stale earlier day after a later saved day",
+			serve: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"friction: findings not yet computed for some sessions: 1 session(s) on 2026-09-14","reports":[{"date":"2026-09-15","written":true,"summary":{"date":"2026-09-15"}}]}`))
+			},
+			wantErr: "friction run: HTTP 409: friction: findings not yet computed for some sessions: 1 session(s) on 2026-09-14",
+			days:    []string{"2026-09-15"},
 		},
 		{
 			name:    "plain text body",
