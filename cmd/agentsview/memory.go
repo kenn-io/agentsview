@@ -126,14 +126,10 @@ func runMemorySessionStartCommand(
 	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
 	started := time.Now()
-	if err := applyMemorySessionEnv(cmd); err != nil {
-		return err
-	}
+	err := applyMemorySessionEnv(cmd)
 	mode, _ := cmd.Flags().GetString("mode")
-	if memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
-		if err := applySavedRemote(cmd); err != nil {
-			return err
-		}
+	if err == nil && memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+		err = applySavedRemote(cmd)
 	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
@@ -150,7 +146,9 @@ func runMemorySessionStartCommand(
 		PG:     pg,
 		Hook:   hook,
 	}
-	err := req.validate(strings.TrimSpace(serverTokenFile) != "")
+	if err == nil {
+		err = req.validate(strings.TrimSpace(serverTokenFile) != "")
+	}
 	// Hook input is read after the refresh so a late payload doesn't delay it.
 	// The hint runs even when the refresh settings are rejected, since the
 	// search tool doesn't read them.

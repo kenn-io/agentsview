@@ -118,11 +118,12 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	for _, tc := range []struct {
 		name, payload string
 		wantHint      bool
-		mode          string
+		mode, pg      string
 	}{
 		{name: "claude compact", payload: sessionStartPayload("compact"), wantHint: true},
 		{name: "codex compact", payload: codex, wantHint: true},
 		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
+		{name: "rejected memory setting", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
 		{name: "startup", payload: sessionStartPayload("startup")},
 		{name: "resume", payload: sessionStartPayload("resume")},
 		{name: "clear", payload: sessionStartPayload("clear")},
@@ -130,6 +131,7 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_MEMORY_MODE", tc.mode)
+			t.Setenv("AGENTSVIEW_MEMORY_PG", tc.pg)
 			stubLaunchProcesses(t, fakeProcess{name: "sh"})
 			var stdout bytes.Buffer
 			cmd := newMemorySessionStartCommand()
