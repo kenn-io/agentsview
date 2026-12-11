@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -140,7 +141,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 
 	stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
 	require.NoError(t, err)
-	assert.Equal(t, "2026-09-14: 0 session(s) scanned; 0 correction(s), 0 error(s), 0 workaround(s), "+
+	assert.Equal(t, "2026-09-14: 0 session(s) scanned;\n  0 correction(s), 0 error(s), 0 workaround(s), "+
 		"0 deferral(s), 0 pattern(s), 0 frustration(s), 0 interruption(s); 0 P0 alert(s) (not written)\n", stdout)
 
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--json")
@@ -332,7 +333,11 @@ func TestRunFrictionReviewHTTPKeepsSavedDaysOnServerError(t *testing.T) {
 
 	reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
 
-	require.EqualError(t, err, "friction run: HTTP 500: internal error")
+	require.EqualError(t, err, "friction run stopped after 2026-09-14: HTTP 500: internal error")
+	var stderr bytes.Buffer
+	writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
+	assert.Equal(t, "fatal: friction run stopped after 2026-09-14: HTTP 500: internal error\n"+
+		"hint: check the server's log on the host serving this archive\n", stderr.String())
 	require.Len(t, reports, 1)
 	assert.Equal(t, "2026-09-14", reports[0].Date)
 	assert.True(t, reports[0].Written)

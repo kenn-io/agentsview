@@ -403,7 +403,10 @@ func TestFrictionRunRefusesDateOnOlderServerBeforeAsking(t *testing.T) {
 
 	stdout, err := runFrictionRun(t, "y\n", "--server", ts.URL)
 
-	require.ErrorContains(t, err, "upgrade the server")
+	var stderr bytes.Buffer
+	writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
+	assert.Equal(t, "fatal: this server is too old to turn on Friction Log for a single date\n"+
+		"hint: upgrade AgentsView on the server, then try again\n", stderr.String())
 	assert.NotContains(t, stdout, frictionPrompt)
 }
 

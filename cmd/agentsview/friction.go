@@ -278,7 +278,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
 	}
 	if runDate != "" && ver.JSON200.APIVersion < server.FrictionRunDateAPIVersion {
-		return fmt.Errorf("server API version %d can't turn on Friction Log for --date; restart or upgrade the server", ver.JSON200.APIVersion)
+		return withCLIHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
 	}
 	if !confirmFrictionEnable(cmd) {
 		return nil
@@ -359,12 +359,11 @@ func runFrictionReviewHTTP(
 	}
 	if resp.StatusCode != http.StatusOK {
 		// A failed run still lists the days it saved before failing.
-		httpErr := fmt.Errorf("friction run: HTTP %d: %s", resp.StatusCode, frictionRunErrorText(resp.Body))
 		out, decErr := decodeFrictionRunReports(resp.Body)
-		if decErr != nil || len(out) == 0 {
-			return nil, httpErr
+		if decErr != nil {
+			out = nil
 		}
-		return out, httpErr
+		return out, frictionRunError(resp.StatusCode, resp.Body, out)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("friction run: %w", err)
@@ -410,6 +409,20 @@ func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
 }
 
+// frictionRunError names the last day a failed run saved, so the reader knows
+// the failure came after it.
+func frictionRunError(status int, body []byte, saved []frictionRunReport) error {
+	op := "friction run"
+	if len(saved) > 0 {
+		op += " stopped after " + saved[len(saved)-1].Date
+	}
+	err := fmt.Errorf("%s: HTTP %d: %s", op, status, frictionRunErrorText(body))
+	if status >= http.StatusInternalServerError {
+		return withCLIHint(err, "check the server's log on the host serving this archive")
+	}
+	return err
+}
+
 func frictionRunErrorText(body []byte) string {
 	var apiErr struct {
 		Error string `json:"error"`
@@ -449,7 +462,7 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 		diagnosticCount = fmt.Sprintf(", %d diagnostic(s)", s.Diagnostics)
 	}
 	return fmt.Sprintf(
-		"%s: %d session(s) scanned; %d correction(s), %d error(s), %d workaround(s), "+
+		"%s: %d session(s) scanned;\n  %d correction(s), %d error(s), %d workaround(s), "+
 			"%d deferral(s), %d pattern(s), %d frustration(s), %d interruption(s)%s; %d P0 alert(s) (%s)",
 		r.Date, s.SessionsScanned, s.Corrections, s.Errors, s.Workarounds,
 		s.Deferrals, s.Patterns, s.Frustrations, s.Interruptions, diagnosticCount, len(s.P0Alerts), state,
