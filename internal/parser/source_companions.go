@@ -1,6 +1,9 @@
 package parser
 
-import "path/filepath"
+import (
+	"context"
+	"path/filepath"
+)
 
 // companionFileLister is a source set or provider that knows the sidecar
 // files belonging to one transcript.
@@ -27,6 +30,14 @@ func (p *SourceSetProvider) companionFiles(transcriptPath string) []string {
 		return lister.companionFiles(transcriptPath)
 	}
 	return nil
+}
+
+func (p *claudeProvider) companionFiles(transcriptPath string) []string {
+	files, err := claudeLayoutSidecarFiles(context.Background(), transcriptPath)
+	if err != nil {
+		return nil
+	}
+	return files
 }
 
 func (p *codebuddyProvider) companionFiles(transcriptPath string) []string {
