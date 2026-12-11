@@ -232,17 +232,22 @@ func TestClaudeAIChromeStatusArchiveChecks(t *testing.T) {
 
 func TestClaudeAIChromeSetup(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		opts   []Option
-		status int
-		want   string
+		name     string
+		opts     []Option
+		readOnly bool
+		status   int
+		want     string
 	}{
-		{"folder", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, http.StatusOK, `"folder":"/data/chrome/extension"`},
-		{"failed", []Option{WithChromeSetup(func() (string, error) { return "", errors.New("extension assets missing") })}, http.StatusInternalServerError, "extension assets missing"},
-		{"unavailable", nil, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+		{"folder", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, false, http.StatusOK, `"folder":"/data/chrome/extension"`},
+		{"failed", []Option{WithChromeSetup(func() (string, error) { return "", errors.New("extension assets missing") })}, false, http.StatusInternalServerError, "extension assets missing"},
+		{"unavailable", nil, false, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+		{"read only", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, true, http.StatusNotImplemented, "import not available in read-only mode"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second, tt.opts...)
+			if tt.readOnly {
+				srv.db = chromeStatusStore{Store: srv.db, readOnly: true}
+			}
 			response := httptest.NewRecorder()
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/chrome", nil)
 			req.RemoteAddr = "127.0.0.1:1234"
@@ -477,6 +482,29 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 		assert.Contains(t, output.String(), "temporary accept failure")
 		assert.NotContains(t, output.String(), net.ErrClosed.Error())
 	})
+}
+
+// Concurrent calls to ServeChromeHost all return nil; only the first binds the
+// socket and the rest exit early once the mutex reveals stop is set.
+func TestChromeHostServeConcurrent(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		srv.chrome.shutdown()
+		require.NoError(t, os.RemoveAll(dir))
+	})
+	socket := filepath.Join(dir, "chrome", "host.sock")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	const n = 5
+	errs := make(chan error, n)
+	for range n {
+		go func() { errs <- srv.ServeChromeHost(ctx, socket) }()
+	}
+	for range n {
+		require.NoError(t, <-errs)
+	}
 }
 
 // A second Set up Chrome click serves the host again; the endpoint already
