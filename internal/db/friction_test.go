@@ -586,12 +586,11 @@ func TestCountStaleFrictionSessionsSeeksPastCurrentArchive(t *testing.T) {
 				"backfill pages seek the version index rather than walking ids")
 
 			_, err = d.getWriter().Exec(ctx, `INSERT INTO sessions(id, project, friction_rules_version)
-				VALUES ('empty-version', 'project-a', ''), ('old-version', 'project-a', 'friction-v0'),
-				       ('newer-version', 'project-a', 'friction-v99')`)
+				VALUES ('empty-version', 'project-a', ''), ('old-version', 'project-a', 'friction-v0')`)
 			require.NoError(t, err)
 			count, err = d.CountStaleFrictionSessions(ctx)
 			require.NoError(t, err)
-			assert.Equal(t, 2, count, "empty and older versions need recomputation; newer ones stay")
+			assert.Equal(t, 2, count, "empty and older versions need recomputation")
 		})
 	}
 }

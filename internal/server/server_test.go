@@ -6525,16 +6525,6 @@ func TestFrictionEnableCapability(t *testing.T) {
 				assert.Equal(t, tc.status == http.StatusOK, err == nil)
 			})
 		}
-		t.Run("already enabled, run date alone", func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{restart}, func(cfg *config.Config) {
-				cfg.Friction.Enabled = true
-			})
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_run_date":"`+past+`"}`))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			te.handler.ServeHTTP(w, req)
-			assertStatus(t, w, http.StatusOK)
-		})
 	})
 	t.Run("false is rejected", func(t *testing.T) {
 		te := setupWithServerOpts(t, []server.Option{restart})

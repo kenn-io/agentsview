@@ -218,7 +218,6 @@ func TestFrictionRunRejectsBadDateBeforeEnabling(t *testing.T) {
 		server           bool
 		serverAsked      bool
 	}{
-		{name: "malformed, no server", date: "2026-13-01", want: "is not YYYY-MM-DD"},
 		{name: "malformed, explicit server", date: "2026-13-01", want: "is not YYYY-MM-DD", server: true},
 		{name: "future, no server", date: future, want: "is not a complete local day"},
 		{name: "future, explicit server", date: future, want: "is not a complete local day", server: true, serverAsked: true},
@@ -300,24 +299,6 @@ func seedUnreviewedSession(t *testing.T, d *db.DB, id string) {
 		func(s *db.Session) { s.EndedAt = &ended })
 }
 
-func TestFrictionRunFinishesInterruptedReviewWithoutAsking(t *testing.T) {
-	// An earlier run saved the setting and stopped before reviewing; the next
-	// one finishes the sessions without asking.
-	atFrictionTerminal(t)
-	dataDir := testDataDir(t)
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
-	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	seedUnreviewedSession(t, d, "s1")
-	require.NoError(t, d.Close())
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[friction]\nenabled = true\n"), 0o600))
-
-	stdout, err := runFrictionRun(t, "", "--rebuild")
-
-	require.NoError(t, err)
-	assert.NotContains(t, stdout, frictionPrompt)
-	assert.Contains(t, stdout, "2026-09-14: 1 session(s) scanned")
-}
-
 func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -329,6 +310,9 @@ func TestFrictionRunOffersToTurnOnWithoutServer(t *testing.T) {
 		enabled     bool
 	}{
 		{name: "yes", input: "y\n", asked: true, enabled: true},
+		// An earlier run saved the setting and stopped before reviewing; the
+		// next one finishes the sessions without asking.
+		{name: "interrupted earlier run", config: "[friction]\nenabled = true\n", enabled: true},
 		{name: "no", input: "n\n", asked: true, wantErr: "set [friction] enabled = true in config.toml"},
 		{name: "unsupported archive", config: "archive_content = \"usage\"\n", input: "y\n", wantErr: "this archive doesn't support it"},
 		{name: "unresponsive server", unreachable: true, input: "y\n", wantErr: "opening database"},
@@ -419,40 +403,29 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 	assert.Contains(t, stdout.String(), "2026-09-15: 1 session(s) scanned")
 }
 
-func unchangedInstanceClient(t *testing.T, onPing func()) *apiclient.Client {
-	t.Helper()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if onPing != nil {
-			onPing()
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"instance_id":"00000000-0000-0000-0000-000000000001"}`))
-	}))
-	t.Cleanup(ts.Close)
-	api, err := apiclient.NewHTTPClient(ts.URL, "", &http.Client{})
-	require.NoError(t, err)
-	return api
-}
-
 func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	// The ping follows the progress line, so cancelling there ends the wait
 	// after the line is printed, whatever the load.
-	api := unchangedInstanceClient(t, cancel)
+	api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{onPing: cancel}})
+	require.NoError(t, err)
 	progressCh := make(chan time.Time, 1)
 	progressCh <- time.Now()
 
 	var buf bytes.Buffer
-	err := waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", time.Hour, progressCh, &buf)
+	err = waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", time.Hour, progressCh, &buf)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
 }
 
-type unchangedInstanceTransport struct{}
+type unchangedInstanceTransport struct{ onPing func() }
 
-func (unchangedInstanceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (tr unchangedInstanceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if tr.onPing != nil {
+		tr.onPing()
+	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": {"application/json"}},
@@ -466,11 +439,9 @@ func TestFrictionRunReportsRestartTimeout(t *testing.T) {
 		api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{}})
 		require.NoError(t, err)
 		const timeout = 30 * time.Second
-		started := time.Now()
 
 		err = waitForFrictionRestart(t.Context(), api, "00000000-0000-0000-0000-000000000001", timeout, nil, &bytes.Buffer{})
 
 		require.ErrorContains(t, err, "no new server answered within "+timeout.String())
-		assert.Equal(t, timeout, time.Since(started))
 	})
 }

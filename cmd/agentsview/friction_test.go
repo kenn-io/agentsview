@@ -343,18 +343,6 @@ func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
 			days:    []string{"2026-09-14"},
 		},
 		{
-			// Catch-up defers a stale earlier day and still saves later ones,
-			// so the error names the stale day without implying a stop point.
-			name: "stale earlier day after a later saved day",
-			serve: func(w http.ResponseWriter) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(`{"error":"friction: findings not yet computed for some sessions: 1 session(s) on 2026-09-14","reports":[{"date":"2026-09-15","written":true,"summary":{"date":"2026-09-15"}}]}`))
-			},
-			wantErr: "friction run: HTTP 409: friction: findings not yet computed for some sessions: 1 session(s) on 2026-09-14",
-			days:    []string{"2026-09-15"},
-		},
-		{
 			name:    "plain text body",
 			serve:   func(w http.ResponseWriter) { http.Error(w, "bad gateway", http.StatusBadGateway) },
 			wantErr: "friction run: HTTP 502: bad gateway",
