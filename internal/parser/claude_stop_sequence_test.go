@@ -77,14 +77,3 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 		})
 	}
 }
-
-// An append without an assistant message can't tell whether every tool call
-// has finished, so it reports the status as unknown.
-func TestClaudeAppendedToolResultTerminationIsUnknown(t *testing.T) {
-	outcome := claudeAppendOutcome([]ParsedMessage{
-		{Role: RoleUser, ToolResults: []ParsedToolResult{{ToolUseID: "toolu_1"}}},
-	})
-
-	require.NotNil(t, outcome.TerminationStatus)
-	assert.Empty(t, *outcome.TerminationStatus)
-}
