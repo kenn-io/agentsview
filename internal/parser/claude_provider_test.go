@@ -1104,7 +1104,9 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 
 // A live sync reads only the new lines, so it can't tell whether every tool
 // call has been answered. Tool results turn a "tool call pending" status
-// unknown; so does a plain prompt typed after the call.
+// unknown; so does a plain prompt typed after the call, an assistant turn still
+// being written, or a prompt cut off mid-write after a bookkeeping record. A
+// bookkeeping-only append says nothing and returns no verdict.
 func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 	const (
 		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
@@ -1112,18 +1114,34 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 		firstResult = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"alpha"}]}}`
 		lastResult  = `{"type":"user","uuid":"r2","parentUuid":"r1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"beta"}]}}`
 		newPrompt   = `{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:04Z","message":{"role":"user","content":"Never mind, do something else"}}`
+
+		call   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"a.txt"}}]}}`
+		failed = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":"no such file"}]}}`
+		text   = `{"type":"assistant","uuid":"a2","parentUuid":"r1","timestamp":"2024-01-01T10:00:03Z","message":{"id":"msg_a2","role":"assistant","model":"claude-x","stop_reason":null,"content":[{"type":"text","text":"Let me try another way"}]}}`
+
+		reply   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"end_turn","content":[{"type":"text","text":"Hello"}]}}`
+		note    = `{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","subtype":"info","content":"note"}`
+		partial = `{"type":"user","uuid":"u2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","con`
 	)
+	unknown := new(TerminationStatus(""))
 	for _, tc := range []struct {
-		name    string
-		appends []string // each is parsed on its own, like one live sync
+		name     string
+		initial  []string
+		lastUUID string
+		ordinal  int
+		appends  []string // each is parsed on its own, like one live sync
+		want     *TerminationStatus
 	}{
-		{"parallel calls answered in separate syncs", []string{firstResult, lastResult}},
-		{"plain prompt after a pending call", []string{newPrompt}},
+		{"parallel calls answered in separate syncs", []string{prompt, twoCalls}, "a1", 2, []string{firstResult + "\n", lastResult + "\n"}, unknown},
+		{"plain prompt after a pending call", []string{prompt, twoCalls}, "a1", 2, []string{newPrompt + "\n"}, unknown},
+		{"assistant turn still being written", []string{prompt, call, failed}, "r1", 3, []string{text + "\n"}, unknown},
+		{"bookkeeping record keeps the stored status", []string{prompt, reply}, "a1", 2, []string{note + "\n"}, nil},
+		{"half-written prompt after a bookkeeping record", []string{prompt, reply}, "a1", 2, []string{note + "\n" + partial}, unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "pending.jsonl")
-			content := prompt + "\n" + twoCalls + "\n"
+			content := strings.Join(tc.initial, "\n") + "\n"
 			writeSourceFile(t, path, content)
 			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
@@ -1132,11 +1150,11 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 			require.True(t, found)
 
 			offset := int64(len(content))
-			lastUUID, ordinal := "a1", 2
-			for _, line := range tc.appends {
+			lastUUID, ordinal := tc.lastUUID, tc.ordinal
+			for _, chunk := range tc.appends {
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 				require.NoError(t, err)
-				_, err = f.WriteString(line + "\n")
+				_, err = f.WriteString(chunk)
 				require.NoError(t, err)
 				require.NoError(t, f.Close())
 				info, err := os.Stat(path)
@@ -1149,10 +1167,14 @@ func TestClaudeProviderParseIncrementalPendingToolCalls(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.Equal(t, IncrementalApplied, status)
-				require.NotNil(t, outcome.TerminationStatus)
-				assert.Equal(t, TerminationStatus(""), *outcome.TerminationStatus)
+				if tc.want == nil {
+					assert.Nil(t, outcome.TerminationStatus)
+				} else {
+					require.NotNil(t, outcome.TerminationStatus)
+					assert.Equal(t, *tc.want, *outcome.TerminationStatus)
+				}
 				offset, ordinal = info.Size(), ordinal+len(outcome.Messages)
-				lastUUID = gjson.Get(line, "uuid").String()
+				lastUUID = gjson.Get(chunk, "uuid").String()
 			}
 		})
 	}

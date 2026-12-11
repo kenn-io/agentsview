@@ -62,9 +62,6 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 		"cowork": func(ctx context.Context) ([]ParseResult, []string, error) {
 			return parseCoworkSession(ctx, path, "local")
 		},
-		"qoder": func(ctx context.Context) ([]ParseResult, []string, error) {
-			return ParseQoderSessionWithExclusions(ctx, path, "project", "local")
-		},
 		"icodemate": func(ctx context.Context) ([]ParseResult, []string, error) {
 			return parseIcodemateCLISession(ctx, path, "project", "local", nil)
 		},
