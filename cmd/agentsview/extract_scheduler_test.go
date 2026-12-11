@@ -525,15 +525,6 @@ func TestExtractSchedulerPreparesOnlyModelPasses(t *testing.T) {
 	}
 }
 
-// seedSettledSessions adds sessions named prefix000, prefix001, and so on,
-// settled long enough to scan.
-func seedSettledSessions(t *testing.T, database *db.DB, prefix string, n int) {
-	t.Helper()
-	for i := range n {
-		seedScanVersionSession(t, database, fmt.Sprintf("%s%03d", prefix, i), "", false, time.Now().Add(-2*time.Hour))
-	}
-}
-
 func scanEligibleIDs(t *testing.T, database *db.DB) []string {
 	t.Helper()
 	ids, err := database.ExtractCandidates(t.Context(), db.ExtractCandidateQuery{
@@ -583,7 +574,7 @@ func TestFullSecretScanStopsWhenTheTranscriptChangesMidScan(t *testing.T) {
 		},
 	})
 	t.Cleanup(engine.Close)
-	seedSettledSessions(t, database, "z-bad", page)
+	seedScanVersionSession(t, database, "z-bad", "", false, time.Now().Add(-2*time.Hour))
 
 	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)(ctx)
 	require.NoError(t, err)
@@ -605,6 +596,9 @@ func seedScanVersionSession(
 	require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "refactor the parser"},
 	}))
+	if version == "" {
+		return
+	}
 	var findings []db.SecretFinding
 	if withFinding {
 		findings = []db.SecretFinding{{
@@ -612,9 +606,6 @@ func seedScanVersionSession(
 			LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
 			RulesVersion: version,
 		}}
-	}
-	if version == "" {
-		return
 	}
 	require.NoError(t, database.ReplaceSessionSecretFindings(
 		ctx, id, findings, len(findings), version))

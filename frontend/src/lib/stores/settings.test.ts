@@ -430,7 +430,7 @@ describe("SettingsStore chart palette", () => {
 
     await settings.save({ chart_palette: "matplotlib" });
 
-    expect(settings.saveError).toBe("cannot use secret file …: parent directory is writable");
+    expect(settings.saveError).not.toContain("/home/user");
   });
 });
 

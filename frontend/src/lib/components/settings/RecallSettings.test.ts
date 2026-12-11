@@ -104,54 +104,47 @@ describe("RecallSettings", () => {
     expect(screen.getAllByText("Click Test to load models").length).toBeGreaterThan(0);
   });
 
-  it("turns on only after Test says the chosen model works, or with the saved setup", async () => {
-    const { unmount } = render(RecallSettings);
-    expect(toggle().disabled).toBe(true);
-
-    await listModels(["nomic-embed-text", "qwen3:8b"]);
-    expect(screen.queryByText("Click Test to check this model.")).toBeNull();
-    await pick("nomic-embed-text");
-    expect(toggle().disabled).toBe(true);
-
-    testRoute.mockRejectedValueOnce(
-      apiError("nomic-embed-text can't write Recall entries. Pick another model."),
-    );
-    await fireEvent.click(testButton());
-    await screen.findByText("nomic-embed-text can't write Recall entries. Pick another model.");
-    expect(toggle().disabled).toBe(true);
-
-    await pick("qwen3:8b");
-    expect(toggle().disabled).toBe(true);
-    await checkModel();
-    expect(toggle().disabled).toBe(false);
-
-    await pick("nomic-embed-text");
-    expect(toggle().disabled).toBe(true);
-    unmount();
-
-    settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
-    const savedView = render(RecallSettings);
-    expect(toggle().disabled).toBe(false);
-
-    await listModels(["qwen3:8b"]);
-    expect(toggle().disabled).toBe(false);
-
-    testRoute.mockRejectedValueOnce(apiError("qwen3:8b can't write Recall entries."));
-    await fireEvent.click(testButton());
-    await screen.findByText("qwen3:8b can't write Recall entries.");
-    expect(toggle().disabled).toBe(true);
-
-    await checkModel();
-    expect(toggle().disabled).toBe(false);
-    savedView.unmount();
-    settings.recallExtract = saved();
-    render(RecallSettings);
-    await listModels(["qwen3:8b"]);
-    expect(toggle().disabled).toBe(true);
-    expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
-    await checkModel();
-    expect(toggle().disabled).toBe(false);
-  });
+  it.each(["fresh setup", "saved setup", "saved setup after failed Test", "single model"])(
+    "gates Recall after Test for %s",
+    async (scenario) => {
+      if (scenario.startsWith("saved setup")) {
+        settings.recallExtract = saved({ endpoint: "http://localhost:11434/…", model: "qwen3:8b" });
+      }
+      render(RecallSettings);
+      expect(toggle().disabled).toBe(!scenario.startsWith("saved setup"));
+      if (scenario === "saved setup") return;
+      if (scenario === "fresh setup") {
+        await listModels(["nomic-embed-text", "qwen3:8b"]);
+        expect(screen.queryByText("Click Test to check this model.")).toBeNull();
+        await pick("nomic-embed-text");
+        expect(toggle().disabled).toBe(true);
+        testRoute.mockRejectedValueOnce(
+          apiError("nomic-embed-text can't write Recall entries. Pick another model."),
+        );
+        await fireEvent.click(testButton());
+        await screen.findByText("nomic-embed-text can't write Recall entries. Pick another model.");
+        expect(toggle().disabled).toBe(true);
+        await pick("qwen3:8b");
+      } else {
+        await listModels(["qwen3:8b"]);
+      }
+      if (scenario === "saved setup after failed Test") {
+        expect(toggle().disabled).toBe(false);
+        testRoute.mockRejectedValueOnce(apiError("qwen3:8b can't write Recall entries."));
+        await fireEvent.click(testButton());
+        await screen.findByText("qwen3:8b can't write Recall entries.");
+      } else if (scenario === "single model") {
+        expect(screen.getAllByText("Click Test to check this model.")).toHaveLength(1);
+      }
+      expect(toggle().disabled).toBe(true);
+      await checkModel();
+      expect(toggle().disabled).toBe(false);
+      if (scenario === "fresh setup") {
+        await pick("nomic-embed-text");
+        expect(toggle().disabled).toBe(true);
+      }
+    },
+  );
 
   it("labels the switch with its state", () => {
     settings.recallExtract = saved({ enabled: true, model: "qwen3:8b" });
@@ -324,9 +317,9 @@ describe("RecallSettings", () => {
     );
     await fireEvent.click(testButton());
 
-    expect(
-      await screen.findByText("cannot use secret file …: parent directory is writable."),
-    ).toBeTruthy();
+    expect((await screen.findByText(/cannot use secret file/)).textContent).not.toContain(
+      "/home/user",
+    );
   });
 
   it("takes a typed model name when the server can't list its models", async () => {

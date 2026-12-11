@@ -32,6 +32,32 @@ function reviewFixture(overrides: Partial<RecallEntry> = {}): RecallEntry {
   };
 }
 
+function statusFixture(done: number, entries = done) {
+  return {
+    configured: true,
+    fingerprint: "generation-active",
+    source_runs: ["generation-active"],
+    generations: [],
+    stats: {
+      pending: 3 - done,
+      partial: 0,
+      done,
+      failed: 0,
+      units_done: 0,
+      units_total: 0,
+      entries,
+    },
+    eligible_backlog: 3,
+  };
+}
+
+function entryList(show: boolean) {
+  return {
+    entries: show ? [reviewFixture({ id: "recall-first", title: "First distilled entry" })] : [],
+    trusted_only: false,
+  };
+}
+
 describe("RecallCorpusPanel", () => {
   let component: ReturnType<typeof mount> | undefined;
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -421,30 +447,12 @@ describe("RecallCorpusPanel", () => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
-        return json({
-          configured: true,
-          fingerprint: "generation-active",
-          source_runs: ["generation-active"],
-          generations: [],
-          stats: {
-            pending: statusRequests > 1 ? 1 : 3,
-            partial: 0,
-            done: statusRequests > 1 ? 2 : 0,
-            failed: 0,
-            units_done: 0,
-            units_total: 0,
-            entries: statusRequests > 1 ? 1 : 0,
-          },
-          eligible_backlog: 3,
-        });
+        return json(statusRequests > 1 ? statusFixture(2, 1) : statusFixture(0));
       }
       if (url.includes("/recall/entries?")) {
         entryRequests++;
-        if (entryRequests === 1) return json({ entries: [], trusted_only: false });
-        return json({
-          entries: [reviewFixture({ id: "recall-first", title: "First distilled entry" })],
-          trusted_only: false,
-        });
+        if (entryRequests === 1) return json(entryList(false));
+        return json(entryList(true));
       }
       return defaultFetch(input);
     });
@@ -482,22 +490,7 @@ describe("RecallCorpusPanel", () => {
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
         const done = statusRequests > 1 ? 2 : 0;
-        return json({
-          configured: true,
-          fingerprint: "generation-active",
-          source_runs: ["generation-active"],
-          generations: [],
-          stats: {
-            pending: 3 - done,
-            partial: 0,
-            done,
-            failed: 0,
-            units_done: 0,
-            units_total: 0,
-            entries: done,
-          },
-          eligible_backlog: 3,
-        });
+        return json(statusFixture(done));
       }
       if (url.includes("/recall/entries?")) {
         entryRequests++;
@@ -506,12 +499,9 @@ describe("RecallCorpusPanel", () => {
           await new Promise<void>((resolve) => {
             slowEntries.release = resolve;
           });
-          return json({ entries: [], trusted_only: false });
+          return json(entryList(false));
         }
-        return json({
-          entries: [reviewFixture({ id: "recall-first", title: "First distilled entry" })],
-          trusted_only: false,
-        });
+        return json(entryList(true));
       }
       return defaultFetch(input);
     });
@@ -545,22 +535,6 @@ describe("RecallCorpusPanel", () => {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
-    const statusBody = (done: number) => ({
-      configured: true,
-      fingerprint: "generation-active",
-      source_runs: ["generation-active"],
-      generations: [],
-      stats: {
-        pending: 3 - done,
-        partial: 0,
-        done,
-        failed: 0,
-        units_done: 0,
-        units_total: 0,
-        entries: done,
-      },
-      eligible_backlog: 3,
-    });
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
@@ -570,9 +544,9 @@ describe("RecallCorpusPanel", () => {
             slowPoll.release = resolve;
           });
         }
-        return json(statusBody(statusRequests === 1 ? 0 : 2));
+        return json(statusFixture(statusRequests === 1 ? 0 : 2));
       }
-      if (url.includes("/recall/entries?")) return json({ entries: [], trusted_only: false });
+      if (url.includes("/recall/entries?")) return json(entryList(false));
       return defaultFetch(input);
     });
     vi.stubGlobal("fetch", fetchMock);

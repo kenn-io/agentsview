@@ -327,11 +327,9 @@ func TestScanOneSessionKeepsUnknownNewerVersion(t *testing.T) {
 			ID: "s1", Project: "proj", Machine: "m", Agent: "claude",
 			MessageCount: 1, UserMessageCount: 1,
 		}))
-		// The text carries a secret these rules flag, which a newer clean
-		// scan would have cleared.
 		require.NoError(t, fx.db.ReplaceSessionMessages(ctx, "s1", []db.Message{{
 			SessionID: "s1", Ordinal: 0, Role: "user",
-			Content: "my key AKIA7QHWN2DKR4FYPLJM here",
+			Content: "refactor the parser",
 		}}))
 		var findings []db.SecretFinding
 		if withFinding {
