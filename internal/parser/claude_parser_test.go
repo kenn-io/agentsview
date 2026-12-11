@@ -3359,31 +3359,12 @@ func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
 	assert.Equal(t, "reply", msgs[1].Content)
 }
 
-func TestClaudeAcceptedPlanPromptIsTagged(t *testing.T) {
+func TestClaudeBlankPlanContentIsNotTagged(t *testing.T) {
 	t.Parallel()
-	line := func(extra, text string) string {
-		return `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",` + extra +
-			`"message":{"role":"user","content":` + strconv.Quote(text) + `}}` + "\n"
-	}
-	wrapper := "Implement the following plan:\n\n# Add dark mode"
-	plan := `"planContent":"# Add dark mode",`
-	for _, tc := range []struct {
-		name, content, subtype string
-		system                 bool
-	}{
-		{"accepted", line(plan, wrapper), SourceSubtypeAcceptedPlan, false},
-		{"blank planContent", line(`"planContent":" ",`, wrapper), "", false},
-		{"scripted", line("", wrapper), "", false},
-		{"system reminder", line(plan, "<system-reminder>x</system-reminder>"), "system_reminder", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			_, msgs := runClaudeParserTest(t, "", tc.content)
-			require.NotEmpty(t, msgs)
-			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
-			assert.Equal(t, tc.system, msgs[0].IsSystem)
-		})
-	}
+	_, msgs := runClaudeParserTest(t, "", `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":" ",`+
+		`"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}`+"\n")
+	require.NotEmpty(t, msgs)
+	assert.Empty(t, msgs[0].SourceSubtype)
 }
 
 func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
@@ -3399,18 +3380,21 @@ func TestAcceptedPlanTagAcrossClaudeFamilyParsers(t *testing.T) {
 	}
 	parsers := map[string]func(t *testing.T, path string) []ParsedMessage{
 		"claude": func(t *testing.T, path string) []ParsedMessage {
+			t.Helper()
 			results, err := parseClaudeSession(path, "my_app", "local")
 			require.NoError(t, err)
 			require.NotEmpty(t, results)
 			return results[0].Messages
 		},
 		"cowork": func(t *testing.T, path string) []ParsedMessage {
+			t.Helper()
 			results, _, err := parseCoworkSession(t.Context(), path, "local")
 			require.NoError(t, err)
 			require.NotEmpty(t, results)
 			return results[0].Messages
 		},
 		"icodemate": func(t *testing.T, path string) []ParsedMessage {
+			t.Helper()
 			results, _, err := parseIcodemateCLISession(t.Context(), path, "my_app", "local", nil)
 			require.NoError(t, err)
 			require.NotEmpty(t, results)

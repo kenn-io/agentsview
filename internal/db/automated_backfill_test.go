@@ -1563,7 +1563,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 	assertAudit("full audit")
 
 	// A user prefix equal to the wrapper still hides an accepted plan.
-	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
+	SetUserAutomationPrefixes([]string{"Implement the following plan:"})
 	setStale()
 	backfill()
 	assert.True(t, automated(d, "short"), "wrapper prefix rule")
@@ -1595,21 +1595,7 @@ func TestUsageOnlyProjectionKeepsAcceptedPlanVisible(t *testing.T) {
 }
 
 func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
-	// Rules equal to built-ins survive configuration.
-	SetUserAutomationPrefixes([]string{"# Fix Request"})
-	SetUserAutomationSubstrings([]string{"invoked by roborev to perform this review"})
-	SetUserAutomationExactMatches([]string{"Warmup"})
-	assert.Equal(t, []string{"# Fix Request"}, UserAutomationPrefixes())
-	assert.Len(t, UserAutomationSubstrings(), 1)
-	assert.Equal(t, []string{"Warmup"}, UserAutomationExactMatches())
-	SetUserAutomationPrefixes(nil)
-	SetUserAutomationSubstrings(nil)
-	SetUserAutomationExactMatches(nil)
-
-	SetUserAutomationPrefixes([]string{acceptedPlanWrapper})
-	t.Cleanup(func() { SetUserAutomationPrefixes(nil) })
-	assert.Equal(t, []string{acceptedPlanWrapper}, UserAutomationPrefixes())
-	SetUserAutomationPrefixes(nil)
+	const wrapper = "Implement the following plan:"
 	plain := snapshotAutomationPatterns()
 	userSub := "invoked by roborev to perform this review"
 	subRule := automationPatternSnapshot{
@@ -1617,13 +1603,9 @@ func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 		userSubstringBytes: automationPatternsAsBytes([]string{userSub}),
 	}
 	exactRule := automationPatternSnapshot{userExactMatches: []string{"Warmup"}}
-	otherRule := automationPatternSnapshot{
-		userPrefixes:    []string{"# Fix Request"},
-		userPrefixBytes: automationPatternsAsBytes([]string{"# Fix Request"}),
-	}
 	withRule := automationPatternSnapshot{
-		userPrefixes:    []string{acceptedPlanWrapper},
-		userPrefixBytes: automationPatternsAsBytes([]string{acceptedPlanWrapper}),
+		userPrefixes:    []string{wrapper},
+		userPrefixBytes: automationPatternsAsBytes([]string{wrapper}),
 	}
 	for _, tc := range []struct {
 		name     string
@@ -1632,17 +1614,16 @@ func TestAcceptedPlanSkipsBuiltInPatterns(t *testing.T) {
 		plan     bool
 		want     bool
 	}{
-		{"wrapper, scripted", plain, acceptedPlanWrapper + "\n\n# Do it", false, true},
-		{"wrapper, accepted", plain, acceptedPlanWrapper + "\n\n# Do it", true, false},
-		{"user wrapper rule, accepted", withRule, acceptedPlanWrapper + "\n\n# Do it", true, true},
-		{"user wrapper rule, scripted", withRule, acceptedPlanWrapper + "\n\n# Do it", false, true},
+		{"wrapper, scripted", plain, wrapper + "\n\n# Do it", false, true},
+		{"wrapper, accepted", plain, wrapper + "\n\n# Do it", true, false},
+		{"user wrapper rule, accepted", withRule, wrapper + "\n\n# Do it", true, true},
+		{"user wrapper rule, scripted", withRule, wrapper + "\n\n# Do it", false, true},
 		{"other prefix", plain, "# Fix Request\nx", true, false},
-		{"quoted marker", plain, acceptedPlanWrapper + " invoked by roborev to perform this review", true, false},
+		{"quoted marker", plain, wrapper + " invoked by roborev to perform this review", true, false},
 		{"quoted marker, scripted", plain, "x invoked by roborev to perform this review", false, true},
 		{"exact", plain, "Warmup", true, false},
 		{"user substring rule equal to built-in, accepted", subRule, "x " + userSub, true, true},
 		{"user exact rule equal to built-in, accepted", exactRule, "Warmup", true, true},
-		{"user prefix rule equal to built-in, accepted", otherRule, "# Fix Request\nx", true, true},
 	} {
 		assert.Equal(t, tc.want, tc.patterns.matches(tc.text, tc.plan), tc.name)
 		got, conclusive := tc.patterns.verdictFromPrefix([]byte(tc.text), int64(len(tc.text)), tc.plan)

@@ -14,10 +14,6 @@ import (
 // automated (roborev) sessions. Matched case-sensitively.
 // Combined with the single-turn gate (user_message_count <= 1)
 // to avoid misclassifying interactive sessions.
-// acceptedPlanWrapper is the line Claude Code writes above a plan the user
-// accepted. Scripted implementer prompts open with it too.
-const acceptedPlanWrapper = "Implement the following plan:"
-
 var automatedPrefixes = []string{
 	"You are a code reviewer.",
 	"You are a security code reviewer.",
@@ -42,7 +38,7 @@ var automatedPrefixes = []string{
 	"<user_action>",
 	"Review the code changes introduced by commit ",
 	"Review the code changes in commit ",
-	acceptedPlanWrapper,
+	"Implement the following plan:",
 	"Read the complete task prompt from \"",
 }
 
@@ -104,8 +100,7 @@ func SetUserAutomationPrefixes(prefixes []string) {
 
 // SetUserAutomationSubstrings replaces the user-substring
 // slice with a normalized copy of the input. The same trim,
-// dedupe, and length rules apply; overlap filtering only
-// removes built-in substrings.
+// dedupe, and length rules apply.
 func SetUserAutomationSubstrings(substrings []string) {
 	setUserAutomationPatterns(&userSubstrings, substrings)
 }
