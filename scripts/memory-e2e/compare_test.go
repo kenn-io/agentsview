@@ -229,7 +229,7 @@ func envValue(env []string, name string) (string, bool) {
 
 func TestSyncEnvPassesOnlyPath(t *testing.T) {
 	base := []string{
-		"PATH=/usr/bin", "HOME=/home/u", "AGENTSVIEW_DATA_DIR=/home/u/.agentsview",
+		"PATH=/usr/bin", "HOME=/ambient/home", "AGENTSVIEW_DATA_DIR=/ambient/data",
 		"CODEX_HOME=/x", "CLAUDE_CONFIG_DIR=/x", "T3CODE_HOME=/x", "XDG_DATA_HOME=/x",
 	}
 	env := syncEnv(base, "/archive", "/scratch/data", "/scratch")
@@ -306,7 +306,7 @@ func TestNewBuildEnv(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, resolvePath(bin), target)
 
-			env := append([]string{"AGENTSVIEW_DATA_DIR=/home/u/.agentsview"}, agentEnv(b, "/usr/bin")...)
+			env := append([]string{"AGENTSVIEW_DATA_DIR=/ambient/data"}, agentEnv(b, "/usr/bin")...)
 			path, _ := envValue(env, "PATH")
 			assert.Equal(t, b.binDir, filepath.SplitList(path)[0])
 			data, _ := envValue(env, "AGENTSVIEW_DATA_DIR")
