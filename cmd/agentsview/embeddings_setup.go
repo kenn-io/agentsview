@@ -76,7 +76,12 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
-			for _, model := range []string{embedlocal.ArcticXSModel, embedlocal.TextModel} {
+			models := []string{embedlocal.ArcticXSModel, embedlocal.TextModel}
+			if cfg.Vector.Embeddings.Model == embedlocal.TextModel {
+				// A Nomic recipe can't run on Arctic XS files.
+				models = models[1:]
+			}
+			for _, model := range models {
 				if localModelUsable(ctx, model) {
 					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
 					break
