@@ -194,6 +194,7 @@ func (s pausedFrictionStore) FrictionSubjectsForDate(ctx context.Context, date s
 
 func TestLocalFrictionReviewNoSyncSharesResyncBarrier(t *testing.T) {
 	t.Setenv("AGENTSVIEW_FRICTION_TZ", "")
+	t.Setenv("T3CODE_HOME", t.TempDir())
 	d := dbtest.OpenTestDB(t)
 	ended := time.Now().UTC().AddDate(0, 0, -1).Format(time.RFC3339)
 	dbtest.SeedSession(t, d, "s", "proj", func(s *db.Session) { s.EndedAt = &ended })
