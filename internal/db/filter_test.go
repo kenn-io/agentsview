@@ -337,7 +337,7 @@ func TestSessionFilterStartFolders(t *testing.T) {
 		{"outside", "/other", "local"},
 	} {
 		insertSession(t, d, row.id, "project", func(s *Session) {
-			s.StartCwd, s.Machine, s.MessageCount = row.folder, row.machine, 5
+			s.StartCwd, s.Machine = row.folder, row.machine
 		})
 	}
 	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a", "/home/b"}, StartFolderMachines: []string{"local"}}, []string{"match", "second"})

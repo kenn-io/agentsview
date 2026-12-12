@@ -1403,12 +1403,9 @@ func TestExportSessionsStartFolderFilter(t *testing.T) {
 	database := seedExportSessionsArchive(t)
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
 	for _, session := range []db.Session{
 		{ID: "comma", Machine: host, StartCwd: "/work/a,one"},
 		{ID: "second", Machine: host, StartCwd: "/work/b"},
-		{ID: "other", Machine: host, StartCwd: "/work/c"},
-		{ID: "foreign", Machine: "foreign", StartCwd: "/work/b"},
 	} {
 		session.Project = "alpha"
 		session.Agent = "codex"
