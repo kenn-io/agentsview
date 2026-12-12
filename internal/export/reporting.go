@@ -28,6 +28,8 @@ const (
 	ReportingCursorSchemaVersion = 7
 	// ReportingTouchSchemaVersion attributes replies to touched repositories.
 	ReportingTouchSchemaVersion = 8
+	// ReportingStartFolderSchemaVersion adds optional start folder attribution.
+	ReportingStartFolderSchemaVersion = 9
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
@@ -48,7 +50,12 @@ func IsAccountReportingSchema(version int) bool {
 
 // IsCursorReportingSchema reports whether the schema includes Cursor ledgers.
 func IsCursorReportingSchema(version int) bool {
-	return version == ReportingCursorSchemaVersion || version == ReportingTouchSchemaVersion
+	return version == ReportingCursorSchemaVersion || IsTouchReportingSchema(version)
+}
+
+// IsTouchReportingSchema reports whether the schema attributes touched repositories.
+func IsTouchReportingSchema(version int) bool {
+	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion
 }
 
 // ReportingCursorEvent identifies one Cursor billing event across archives.

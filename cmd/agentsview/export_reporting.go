@@ -44,7 +44,7 @@ func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 		&flags.schemaVersion,
 		"schema-version",
 		export.ReportingSchemaVersion,
-		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion),
+		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion, export.ReportingStartFolderSchemaVersion),
 	)
 	command.Flags().StringArrayVar(&flags.projectKeys, "project-key", nil,
 		"Limit the complete export to an archive project key (repeatable; schemas 5 through 8)")
@@ -128,8 +128,8 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			if _, err := flags.validate(); err != nil {
 				return err
 			}
-			if len(startFolders) > 0 && (flags.schemaVersion != export.ReportingTouchSchemaVersion || !flags.byMachine) {
-				return errors.New("--mark-start-folder requires --schema-version 8 and --by-machine")
+			if len(startFolders) > 0 && (flags.schemaVersion != export.ReportingStartFolderSchemaVersion || !flags.byMachine) {
+				return errors.New("--mark-start-folder requires --schema-version 9 and --by-machine")
 			}
 			for _, folder := range startFolders {
 				if folder == "" || !utf8.ValidString(folder) {

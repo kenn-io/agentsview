@@ -89,10 +89,10 @@ func TestExportDayMarkStartFolderValidation(t *testing.T) {
 		args    []string
 		message string
 	}{
-		{"schema", []string{"--schema-version", "7", "--by-machine", "--mark-start-folder", "/home/example"}, "requires --schema-version 8 and --by-machine"},
-		{"machine", []string{"--schema-version", "8", "--mark-start-folder", "/home/example"}, "requires --schema-version 8 and --by-machine"},
-		{"empty", []string{"--schema-version", "8", "--by-machine", "--mark-start-folder", ""}, "non-empty UTF-8 path"},
-		{"invalid UTF-8", []string{"--schema-version", "8", "--by-machine", "--mark-start-folder", string([]byte{0xff})}, "non-empty UTF-8 path"},
+		{"schema", []string{"--schema-version", "8", "--by-machine", "--mark-start-folder", "/home/example"}, "requires --schema-version 9 and --by-machine"},
+		{"machine", []string{"--schema-version", "9", "--mark-start-folder", "/home/example"}, "requires --schema-version 9 and --by-machine"},
+		{"empty", []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", ""}, "non-empty UTF-8 path"},
+		{"invalid UTF-8", []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", string([]byte{0xff})}, "non-empty UTF-8 path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"export", "day", "2026-07-28"}, tc.args...)
@@ -109,7 +109,7 @@ func TestExportDayMarkStartFolderAccepted(t *testing.T) {
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	require.NoError(t, database.Close())
 	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)),
-		"export", "day", "2026-07-28", "--schema-version", "8", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example")
+		"export", "day", "2026-07-28", "--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example")
 	require.NoError(t, err)
 	assert.NotContains(t, stdout, "/home/example")
 	assert.NotContains(t, stdout, "/other/example")

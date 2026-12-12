@@ -233,3 +233,14 @@ func TestReportingCursorEventsSortByConversation(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, first.Digest, changed.Digest)
 }
+
+func TestReportingStartFolderSchemaCompatibility(t *testing.T) {
+	for _, version := range []int{ReportingTouchSchemaVersion, ReportingStartFolderSchemaVersion} {
+		assert.True(t, IsSupportedReportingSchemaVersion(version))
+		assert.True(t, IsJointReportingSchema(version))
+		assert.True(t, IsAccountReportingSchema(version))
+		assert.True(t, IsCursorReportingSchema(version))
+		assert.True(t, IsTouchReportingSchema(version))
+	}
+	assert.False(t, IsTouchReportingSchema(ReportingCursorSchemaVersion))
+}
