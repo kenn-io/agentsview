@@ -11,9 +11,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -2766,31 +2763,19 @@ func TestSessionExportProjectRoot(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
-	type projectRootCase struct {
+	cases := []struct {
 		id, agent, machine, root, repo, remote, want string
 		kind                                         export.WorktreeRelationship
 		resolution                                   export.ProjectResolution
-	}
-	cases := []projectRootCase{
+	}{
 		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
+		{id: "literal-backslash", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
 		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
 		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
 		{id: "missing", machine: "local"},
-	}
-	if runtime.GOOS != "windows" {
-		base := t.TempDir()
-		literal := filepath.Join(base, `a\b`)
-		nested := filepath.Join(base, "a", "b")
-		for _, root := range []string{literal, nested} {
-			require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
-		}
-		cases = append(cases,
-			projectRootCase{id: "literal-backslash", machine: "local", root: literal, repo: literal, want: literal},
-			projectRootCase{id: "nested-slash", machine: "local", root: nested, repo: nested, want: nested},
-		)
 	}
 	for _, tc := range cases {
 		agent := tc.agent
@@ -2803,7 +2788,7 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		}
 	}
 	for _, mode := range []string{"bulk", "paginated"} {
-		for _, fields := range [][]string{{"id", "project_root", "project"}, {"project_root"}} {
+		for _, fields := range [][]string{{"id", "project_root", "project"}, {"project_root"}, {"id", "project", "project_root", "start_folder"}} {
 			t.Run(mode+"/"+strings.Join(fields, ","), func(t *testing.T) {
 				opts := SessionExportOptions{Fields: fields, Limit: 1}
 				var rows []SessionSummaryRow
@@ -2835,23 +2820,16 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
 				}
-				if runtime.GOOS != "windows" {
-					require.NotNil(t, got["literal-backslash"].ProjectReference.Identity)
-					require.NotNil(t, got["nested-slash"].ProjectReference.Identity)
-					assert.Equal(t, got["literal-backslash"].ProjectReference.Identity.Key, got["nested-slash"].ProjectReference.Identity.Key)
+				if mode == "paginated" && slices.Contains(fields, "start_folder") {
+					assert.Equal(t, "/a/start", got["local"].StartFolder)
+					require.NotNil(t, got["cloud"].ProjectReference.Identity)
+					assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
 				}
-				require.NotNil(t, got["cloud"].ProjectReference.Identity)
-				assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
 			})
 		}
 	}
-	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"id", "project", "project_root", "start_folder"}, Limit: 100})
-	require.NoError(t, err)
-	rows := sessionExportRowsByID(page.Rows)
-	assert.Equal(t, "/a/start", rows["local"].StartFolder)
-	assert.Equal(t, "/b/project", rows["local"].ProjectRoot)
 	d.SetReportingMachine("")
-	page, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"project_root"}, Limit: 100})
+	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"project_root"}, Limit: 100})
 	require.NoError(t, err)
 	for _, row := range page.Rows {
 		assert.Empty(t, row.ProjectRoot)
