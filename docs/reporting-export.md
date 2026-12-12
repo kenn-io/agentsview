@@ -434,8 +434,6 @@ folders and were charged to their own project. Marked entries contain
 `start_folder_only: true` in the combined hour and local machine part. Remote
 machine parts remain unmarked. An absent field means the condition was not
 proven. Paths are not included in the export.
-If a shared Claude snapshot has a copy from another computer or a copy without
-a matching starting folder, its project stays unmarked.
 
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved

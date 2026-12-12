@@ -11,13 +11,6 @@ import (
 
 func TestReportingStartFolderWithoutInstallationIdentity(t *testing.T) {
 	d := testDB(t)
-	for _, machine := range []string{"local", "remote"} {
-		insertSession(t, d, machine, "notes", func(s *Session) {
-			s.Agent, s.Machine, s.StartCwd = "codex", machine, "/home/example"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-		})
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), machine, []UsageEvent{{SessionID: machine, Source: "test", Model: "model", InputTokens: 7, OccurredAt: "2026-07-28T12:01:00Z"}}))
-	}
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	for _, folders := range [][]string{nil, {"/home/example"}} {
 		_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: folders})

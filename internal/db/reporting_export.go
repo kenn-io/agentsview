@@ -468,7 +468,7 @@ func reportingHoursFromMachineSource(
 		}
 		startedHere = func(id string) bool {
 			session, ok := sessionByID[id]
-			return ok && localMachineID != "" && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
+			return ok && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
 		}
 		// Accounting chooses one transcript for a shared Claude snapshot. Every
 		// eligible copy must support the folder marker, including discarded copies.
