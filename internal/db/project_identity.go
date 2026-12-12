@@ -1424,7 +1424,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 					SET path_exact = 1, repository_path = ?, worktree_root_path = ?, worktree_relationship = ?
 					WHERE session_id = ?`,
 					obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship, obs.SessionID); err != nil {
-					return nil, fmt.Errorf("verifying linked worktree paths: %w", err)
+					return fmt.Errorf("verifying linked worktree paths: %w", err)
 				}
 			} else if confirmsStoredPaths {
 				if _, err := tx.ExecContext(ctx, `
