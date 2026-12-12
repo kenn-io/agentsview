@@ -64,3 +64,46 @@ func TestPrewarmAnalyticsWindowsFailureLeavesOnDemandPath(t *testing.T) {
 	_, err := d.GetAnalyticsActivity(t.Context(), AnalyticsFilter{Timezone: "UTC"}, "day")
 	require.NoError(t, err)
 }
+
+func TestPrewarmAnalyticsWindowsAllTimeStartsAtOldestOneShot(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	old := time.Now().UTC().AddDate(0, 0, -20).Format(time.RFC3339)
+	recent := time.Now().UTC().AddDate(0, 0, -3).Format(time.RFC3339)
+	insertSession(t, d, "old", "project", func(s *Session) {
+		s.StartedAt = &old
+		s.MessageCount = 2
+		s.UserMessageCount = 1
+	})
+	insertSession(t, d, "new", "project", func(s *Session) {
+		s.StartedAt = &recent
+		s.MessageCount = 4
+		s.UserMessageCount = 3
+	})
+	insertMessages(t, d,
+		userMsgAt("old", 0, "hello", old),
+		asstMsgAt("old", 1, "answer", old),
+		userMsgAt("new", 0, "hello", recent),
+		asstMsgAt("new", 1, "answer", recent),
+	)
+	var read []string
+	dashboardPartsReadObserver = func(ids []string) { read = append(read, ids...) }
+	toolsPartsReadObserver = func(ids []string) { read = append(read, ids...) }
+	t.Cleanup(func() { dashboardPartsReadObserver, toolsPartsReadObserver = nil, nil })
+	require.NoError(t, d.PrewarmAnalyticsWindows(ctx, "UTC"))
+	read = nil
+	// The page's All range starts at the oldest session, one-shots included.
+	f := AnalyticsFilter{
+		From:             old[:10],
+		To:               time.Now().UTC().Format("2006-01-02"),
+		Timezone:         "UTC",
+		AutomatedScope:   "human",
+		ExcludeAutomated: true,
+	}
+	_, err := d.GetAnalyticsActivity(ctx, f, "day")
+	require.NoError(t, err)
+	_, err = d.GetAnalyticsTools(ctx, f)
+	require.NoError(t, err)
+	require.Empty(t, read, "the first All open recomputes nothing")
+}

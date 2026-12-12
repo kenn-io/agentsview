@@ -94,7 +94,7 @@ func (db *DB) PrewarmAnalyticsWindows(ctx context.Context, fallbackTimezone stri
 		zones = append(zones, fallbackTimezone)
 	}
 	earliest := ""
-	if stats, err := db.GetStats(ctx, true, true); err != nil {
+	if stats, err := db.GetStats(ctx, false, true); err != nil {
 		return err
 	} else if stats.EarliestSession != nil && len(*stats.EarliestSession) >= 10 {
 		earliest = (*stats.EarliestSession)[:10]
