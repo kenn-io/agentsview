@@ -690,14 +690,14 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Equal(t, "Represent this sentence for searching relevant passages: ", c.QueryPrefix)
 		assert.Empty(t, c.DocumentPrefix)
 	})
-	t.Run("default recipe preserves explicit overrides", func(t *testing.T) {
+	t.Run("implicit Nomic recipe preserves explicit overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 			"enabled": true, "embeddings": map[string]any{
 				"max_input_chars": 3000, "model_context_tokens": 0,
 				"query_prefix": "", "document_prefix": "custom: ",
 			},
 		}})
-		assert.Equal(t, embedlocal.ArcticXSModel, cfg.Vector.Embeddings.Model)
+		assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
 		assert.Equal(t, 3000, cfg.Vector.Embeddings.MaxInputChars)
 		assert.Zero(t, cfg.Vector.Embeddings.ModelContextTokens)
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
@@ -1379,4 +1379,38 @@ func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
 	backstop, err := ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval)
 	require.NoError(t, err)
 	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
+}
+
+func TestReviewImplicitNomicRecipes(t *testing.T) {
+	for key, value := range map[string]any{
+		"max_input_chars": 3000, "model_context_tokens": 1000,
+		"query_prefix": "query: ", "document_prefix": "document: ", "input_suffix": " suffix",
+	} {
+		t.Run(key, func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+				"enabled": true, "embeddings": map[string]any{key: value},
+			}})
+			assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
+			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", defaultNomicModel, 768, "", "", false)
+			require.NoError(t, err)
+			assert.Equal(t, cfg.Vector.Embeddings.MaxInputChars, candidate.MaxInputChars)
+			assert.Equal(t, cfg.Vector.Embeddings.ModelContextTokens, candidate.ModelContextTokens)
+			assert.Equal(t, cfg.Vector.Embeddings.QueryPrefix, candidate.QueryPrefix)
+			assert.Equal(t, cfg.Vector.Embeddings.DocumentPrefix, candidate.DocumentPrefix)
+			assert.Equal(t, cfg.Vector.Embeddings.InputSuffix, candidate.InputSuffix)
+		})
+	}
+}
+
+func TestReviewSharedNomicDimensions(t *testing.T) {
+	for _, dimension := range []int{512, 768} {
+		t.Run(fmt.Sprint(dimension), func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+				"embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
+			}})
+			_, eligible, err := cfg.SharedVectorSetup(nil)
+			require.NoError(t, err)
+			assert.True(t, eligible)
+		})
+	}
 }

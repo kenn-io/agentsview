@@ -340,6 +340,15 @@ func (c VectorEmbeddingsConfig) BuiltinModel() string {
 	return c.Model
 }
 
+func hasImplicitNomicRecipe(defined func(string) bool) bool {
+	for _, key := range []string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"} {
+		if defined(key) {
+			return true
+		}
+	}
+	return false
+}
+
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
 }
@@ -2539,7 +2548,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	nomic := meta.IsDefined("vector", "embeddings", "dimension") || meta.IsDefined("vector", "embeddings", "request_dimensions")
+	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
 	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Model = defaultModel
 		if nomic {
@@ -4788,9 +4797,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		_, hasDimension := embeddings["dimension"]
-		_, hasRequestDimensions := embeddings["request_dimensions"]
-		nomic := hasDimension || hasRequestDimensions
+		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
 		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
@@ -4877,7 +4884,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultModel) {
+		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultModel && c.Vector.Embeddings.Model != defaultNomicModel) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
