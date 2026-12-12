@@ -19,8 +19,6 @@ func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 100 * time.Millisecond
 		b := server.NewBroadcaster(interval)
-		wakes, unsubscribe := b.Subscribe()
-		defer unsubscribe()
 
 		var passes atomic.Int32
 		pass := func(context.Context) error {
@@ -31,7 +29,7 @@ func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runAnalyticsPrewarm(ctx, pass, func() string { return "" }, wakes, make(chan struct{}))
+			runAnalyticsPrewarm(ctx, pass, func() string { return "" }, b, make(chan struct{}))
 		}()
 		defer func() { cancel(); <-done }()
 

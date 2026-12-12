@@ -16,7 +16,6 @@ import (
 func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *server.Broadcaster) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	wakes, unsubscribe := broadcaster.Subscribe()
 	zoneWakes := database.AnalyticsTimezoneWakes()
 	tz := localTimezone()
 	pass := func(ctx context.Context) error {
@@ -25,8 +24,7 @@ func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *se
 	dayKey := func() string { return database.PrewarmDayKey(tz) }
 	go func() {
 		defer close(done)
-		defer unsubscribe()
-		runAnalyticsPrewarm(ctx, pass, dayKey, wakes, zoneWakes)
+		runAnalyticsPrewarm(ctx, pass, dayKey, broadcaster, zoneWakes)
 	}()
 	return func() { cancel(); <-done }
 }
@@ -37,9 +35,11 @@ func runAnalyticsPrewarm(
 	ctx context.Context,
 	pass func(context.Context) error,
 	dayKey func() string,
-	wakes <-chan server.Event,
+	broadcaster *server.Broadcaster,
 	zoneWakes <-chan struct{},
 ) {
+	wakes, unsubscribe := broadcaster.Subscribe()
+	defer unsubscribe()
 	for {
 		key := dayKey()
 		if err := pass(ctx); err != nil && ctx.Err() == nil {
