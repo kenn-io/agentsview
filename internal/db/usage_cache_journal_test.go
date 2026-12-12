@@ -1784,6 +1784,8 @@ func TestUsageJournaledPartialReads(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := testDB(t)
+			// Keep background rebuilds from changing totals or using the reader while the test replaces it.
+			database.SetUsageCacheNotificationWork(func() (func(), bool) { return nil, false })
 			seedJournaledUsage(t, database, "session")
 			filter := UsageFilter{From: tc.from, To: "2026-08-10", Timezone: "UTC", ActiveSince: tc.activeSince}
 			cache := warmJournaledUsage(t, database, filter)

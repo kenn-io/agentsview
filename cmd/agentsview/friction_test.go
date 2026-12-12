@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +141,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 
 	stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
 	require.NoError(t, err)
-	assert.Equal(t, "2026-09-14: 0 session(s) scanned; 0 correction(s), 0 error(s), 0 workaround(s), "+
+	assert.Equal(t, "2026-09-14: 0 session(s) scanned;\n  0 correction(s), 0 error(s), 0 workaround(s), "+
 		"0 deferral(s), 0 pattern(s), 0 frustration(s), 0 interruption(s); 0 P0 alert(s) (not written)\n", stdout)
 
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--json")
@@ -166,8 +167,70 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 		[]byte("[friction]\nenabled = false\n"), 0o600))
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-13")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "friction review is disabled")
+	assert.Contains(t, err.Error(), "Friction Log is off")
 	assert.Empty(t, stdout)
+}
+
+func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+	t.Helper()
+	ended := "2026-09-14T10:00:00Z"
+	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:pending", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v0", Hash: "h"},
+	}))
+}
+
+func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
+	const line = "not written; incomplete preview, leaves out 1 session(s) waiting for review"
+	const note = "2026-09-14: incomplete preview, leaves out 1 session(s) waiting for review\n"
+
+	t.Run("local", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		require.NoError(t, d.Close())
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
+			[]byte("[friction]\nenabled = true\n"), 0o600))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, line)
+
+		stdout, stderr, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run", "--json")
+		require.NoError(t, err)
+		canonical, err := friction.CanonicalSummaryJSON([]byte(stdout))
+		require.NoError(t, err)
+		assert.Equal(t, string(canonical), stdout, "stdout stays canonical summary JSON")
+		assert.Equal(t, note, stderr)
+	})
+	t.Run("server", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
+		runner := &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+		ts := localServerProxy(t, d, dataDir, server.WithFriction(runner, nil))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, line)
+	})
+}
+
+func TestFrictionRunDryRunRejectsServerWithoutPendingCount(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"reports":[{"date":"2026-09-14","written":false,"summary":` +
+			string(readFrictionGolden(t, "summary.json")) + `}]}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	_, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+	require.ErrorContains(t, err, "too old to report whether a dry run is complete")
+
+	_, _, err = runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14")
+	require.NoError(t, err, "a real run never has pending sessions")
 }
 
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
@@ -256,6 +319,52 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 			for _, w := range tt.want {
 				assert.Contains(t, stdout, w)
 			}
+		})
+	}
+}
+
+func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		serve   func(http.ResponseWriter)
+		wantErr string
+		hint    string
+		days    []string
+	}{
+		{
+			name: "json body keeps saved days",
+			serve: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
+			},
+			wantErr: "friction run: HTTP 500: internal error",
+			hint:    "check the server's log on the host serving this archive",
+			days:    []string{"2026-09-14"},
+		},
+		{
+			name:    "plain text body",
+			serve:   func(w http.ResponseWriter) { http.Error(w, "bad gateway", http.StatusBadGateway) },
+			wantErr: "friction run: HTTP 502: bad gateway",
+			hint:    "check the server's log on the host serving this archive",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.serve(w) }))
+			t.Cleanup(ts.Close)
+
+			reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
+
+			require.EqualError(t, err, tc.wantErr)
+			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			require.True(t, ok)
+			assert.Equal(t, tc.hint, diagnostic.hint)
+			var days []string
+			for _, r := range reports {
+				assert.True(t, r.Written)
+				days = append(days, r.Date)
+			}
+			assert.Equal(t, tc.days, days)
 		})
 	}
 }
