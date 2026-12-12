@@ -1354,7 +1354,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	)
 	liveRemoteUpdate := false
 	sourceOverridesCheckout := false
-	exactCheckout := false
+	exactCheckout, clearsCheckout := false, false
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
@@ -1400,28 +1400,21 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			existingRepoPath == "" && existingWorktreeRoot == ""
 
-		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate &&
+		clearsCheckout = obs.PathExact && obs.GitRemote == "" && obs.RepositoryPath == "" &&
+			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
+			existing == export.ProjectResolutionResolved && existingRemote != "" &&
+			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
+			(existingRepoPath != "" || existingWorktreeRoot != "")
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
-			if confirmsStoredPaths {
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET path_exact = 1 WHERE session_id = ?`,
-					obs.SessionID); err != nil {
-					return fmt.Errorf("verifying stored session paths: %w", err)
-				}
-			}
-			// Keep parser evidence even when the historical identity wins.
-			if obs.SourceRecorded && (existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote) {
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET recorded_git_remote = ? WHERE session_id = ?`,
-					obs.GitRemote, obs.SessionID); err != nil {
-					return fmt.Errorf("saving recorded repository URL: %w", err)
-				}
+			if err := recordPreservedEvidenceExec(
+				ctx, tx, obs, confirmsStoredPaths, existingRecordedRemote,
+			); err != nil {
+				return err
 			}
 			// Advance observed_at when a verified live checkout re-confirms the
 			// stored remote at a newer timestamp so delayed older observations
@@ -1503,7 +1496,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
+	if existingMachine != "" && (clearsCheckout || obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout)) {
 		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
@@ -1529,6 +1522,34 @@ func upsertSessionProjectIdentitySnapshotExec(
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
 			return fmt.Errorf("reconciling updated checkout remote: %w", err)
+		}
+	}
+	return nil
+}
+
+// recordPreservedEvidenceExec keeps source evidence on a snapshot whose
+// historical identity wins.
+func recordPreservedEvidenceExec(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+	confirmsStoredPaths bool,
+	existingRecordedRemote string,
+) error {
+	if confirmsStoredPaths {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET path_exact = 1 WHERE session_id = ?`,
+			obs.SessionID); err != nil {
+			return fmt.Errorf("verifying stored session paths: %w", err)
+		}
+	}
+	if obs.SourceRecorded && (existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote) {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET recorded_git_remote = ? WHERE session_id = ?`,
+			obs.GitRemote, obs.SessionID); err != nil {
+			return fmt.Errorf("saving recorded repository URL: %w", err)
 		}
 	}
 	return nil
