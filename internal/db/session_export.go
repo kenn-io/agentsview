@@ -2821,7 +2821,19 @@ func listSessionExportWorktreeIndexForGOOS(
 	return out, nil
 }
 
+const (
+	sessionExportFolderCursorVersion   = 9
+	sessionExportIDFolderCursorVersion = 10
+)
+
 func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
+	if len(c.Filters.StartFolders) > 0 {
+		if c.Order == sessionExportIDOrder {
+			c.SchemaVersion = sessionExportIDFolderCursorVersion
+		} else {
+			c.SchemaVersion = sessionExportFolderCursorVersion
+		}
+	}
 	data, _ := json.Marshal(c)
 
 	db.cursorMu.RLock()
@@ -2867,7 +2879,7 @@ func (db *DB) decodeSessionExportCursor(
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
 	}
-	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportFolderCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDFolderCursorVersion) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil
