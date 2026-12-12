@@ -797,17 +797,24 @@ func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 
 // needsLocalMigration reports whether a Nomic setup still awaits Granite.
 // Retained Nomic files count only while no Granite generation is live.
-func needsLocalMigration(ctx context.Context, ix *vector.Index) (bool, error) {
-	nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
-	if err != nil || nomic {
-		return nomic, err
+func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, error) {
+	granite := false
+	for _, ix := range indexes {
+		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		if err != nil || nomic {
+			return nomic, err
+		}
+		found, err := ix.HasLiveModel(ctx, embedlocal.Granite30MModel)
+		if err != nil {
+			return false, err
+		}
+		granite = granite || found
 	}
-	granite, err := ix.HasLiveModel(ctx, embedlocal.Granite30MModel)
-	return !granite && localModelUsable(ctx, embedlocal.TextModel), err
+	return !granite && localModelUsable(ctx, embedlocal.TextModel), nil
 }
 
-func migrateLocalModel(ctx context.Context, ix *vector.Index, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
-	need, err := needsLocalMigration(ctx, ix)
+func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify func(), retryInterval time.Duration, indexes ...*vector.Index) {
+	need, err := needsLocalMigration(ctx, indexes...)
 	if err != nil {
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
@@ -944,20 +951,25 @@ func setupVectorServing(
 		recallMgr, embedDebounceInterval, recallBackstop(cfg, backstop), false, idle,
 	)
 	var migrationDone chan struct{}
-	if cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0 {
+	messageAuto := cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0
+	if messageAuto {
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
+	}
+	if messageAuto || cfg.Vector.Embed.Recall {
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
 		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
 			migrationDone = make(chan struct{})
 			go func() {
 				defer close(migrationDone)
-				migrateLocalModel(warmCtx, ix, idle, func() {
-					scheduler.Notify()
+				migrateLocalModel(warmCtx, idle, func() {
+					if messageAuto {
+						scheduler.Notify()
+					}
 					if cfg.Vector.Embed.Recall {
 						recallScheduler.Notify()
 					}
-				}, time.Minute)
+				}, time.Minute, ix, recallIX)
 			}()
 		}
 	}

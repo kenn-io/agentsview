@@ -342,12 +342,7 @@ func (c VectorEmbeddingsConfig) BuiltinModel() string {
 }
 
 func hasImplicitNomicRecipe(defined func(string) bool) bool {
-	for _, key := range []string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"} {
-		if defined(key) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"}, defined)
 }
 
 func isNomicModel(model string) bool {

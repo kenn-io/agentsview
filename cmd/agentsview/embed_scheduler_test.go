@@ -1183,7 +1183,7 @@ func TestMigrateLocalModelSkipsCompletedMigration(t *testing.T) {
 		}
 		return embedlocal.Installation{}, nil
 	}
-	migrateLocalModel(t.Context(), ix, nil, func() { notified = true }, time.Millisecond)
+	migrateLocalModel(t.Context(), nil, func() { notified = true }, time.Millisecond, ix)
 	assert.False(t, downloaded)
 	assert.False(t, notified)
 }
@@ -1235,7 +1235,7 @@ func TestMigrateLocalModel(t *testing.T) {
 				}
 				return embedlocal.Installation{}, errors.New("missing or corrupt model")
 			}
-			migrateLocalModel(t.Context(), ix, nil, func() { notified = true }, time.Millisecond)
+			migrateLocalModel(t.Context(), nil, func() { notified = true }, time.Millisecond, ix)
 			assert.Equal(t, tc.wantDownload, downloaded)
 			assert.Equal(t, tc.wantNotify, notified)
 			if tc.failFirst {
@@ -2526,6 +2526,81 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 	}
 }
 
+func TestSetupVectorServingMigratesRecallOnlyNomic(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	cfg.Vector.Embed.Recall = true
+	cfg.Vector.Embed.RunAfterSync = new(false)
+	cfg.Vector.Embed.BackstopInterval = "0s"
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	old := cfg.Vector.Embeddings
+	old.Model = embedlocal.TextModel
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+	started, resume := make(chan struct{}), make(chan struct{})
+	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm == nil {
+			return embedlocal.Installation{}, errors.New("missing")
+		}
+		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
+		close(started)
+		select {
+		case <-resume:
+			return embedlocal.Installation{DataDir: opts.DataDir}, nil
+		case <-ctx.Done():
+			return embedlocal.Installation{}, ctx.Err()
+		}
+	}
+	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		if opts.DataDir == "" || opts.Model != embedlocal.Granite30MModel {
+			return "", embedlocal.ErrNotFound
+		}
+		return "http://127.0.0.1:1/v1", nil
+	}
+	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "migration did not start")
+	}
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+		require.FailNow(t, "build queued before download finished")
+	default:
+	}
+	// Consume the startup notification while the download is in flight.
+	select {
+	case release := <-serving.RecallScheduler.dirty:
+		release()
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "startup did not queue a recall build")
+	}
+	close(resume)
+	select {
+	case release := <-serving.RecallScheduler.dirty:
+		release()
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "migration did not queue a recall build")
+	}
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+		require.FailNow(t, "migration queued a disabled message build")
+	default:
+	}
+}
+
 func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())
@@ -2551,7 +2626,7 @@ func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 		go func() { defer close(trackerDone); tracker.Run(ctx) }()
 		go func() {
 			defer close(migrated)
-			migrateLocalModel(ctx, ix, tracker, func() {}, time.Hour)
+			migrateLocalModel(ctx, tracker, func() {}, time.Hour, ix)
 		}()
 		t.Cleanup(func() { cancel(); <-trackerDone; <-migrated })
 		<-attempted
