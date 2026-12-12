@@ -187,12 +187,12 @@ when adding the server table:
 enabled = true
 
 [vector.embeddings]
-model = "nomic-embed-text"
-dimension = 768
-max_input_chars = 4000
-model_context_tokens = 2048
-query_prefix = "search_query: "
-document_prefix = "search_document: "
+model = "bartowski/granite-embedding-30m-english-GGUF:F16"
+dimension = 384
+max_input_chars = 1500
+model_context_tokens = 512
+query_prefix = ""
+document_prefix = ""
 default_server = "shared"
 
 [vector.embeddings.servers.shared]
