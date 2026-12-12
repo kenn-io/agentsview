@@ -61,9 +61,11 @@ The default recipe uses Arctic XS with 384 dimensions, 4,000 input characters,
 512 context tokens, and `Represent this sentence for searching relevant passages: `
 for queries. The first download is about 66 MB. Users of the default Nomic
 recipe get Arctic XS in the background; keyword search remains available while
-the new index builds. Configs that name a model or set `dimension` keep their
-settings, including empty prefixes. Arctic XS and untagged `nomic-embed-text` use automatic
-discovery without a server table. Tagged recipes such as
+the new index builds. If automatic discovery previously used Ollama for Nomic,
+the default switches to Kit's CPU server for Arctic XS. To keep using Ollama,
+set `model = "nomic-embed-text"` under `[vector.embeddings]`. Configs that name
+a model or customize the recipe keep their settings, including empty prefixes.
+Arctic XS and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
 
