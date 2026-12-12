@@ -67,7 +67,6 @@ export function chooseInitialLocale(): SupportedLocale {
 
 export function setLocale(value: SupportedLocale) {
   void setParaglideLocale(value);
-  localeSetting ??= new Setting(LOCALE_STORAGE_KEY, DEFAULT_LOCALE, oneOf(SUPPORTED_LOCALES));
   localeSetting.set(value);
 }
 
