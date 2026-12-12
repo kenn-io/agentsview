@@ -491,7 +491,7 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 	}
 	if ids.local == "" {
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd IS NOT NULL AND start_cwd != '')`).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd != '')`).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
@@ -628,6 +628,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 		opts.Filter.DateTo != "" || opts.Filter.ActiveSince != ""
 	speculateBulk := txCache.usageCache != nil &&
 		allowBulk &&
+		len(opts.Filter.StartFolders) == 0 &&
 		opts.Filter.Date == "" &&
 		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && opts.Filter.AutomatedScope == "all"))
 	if speculateBulk {
@@ -652,7 +653,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
 	initCap := 4096
-	if !hasTimeFilter && allowBulk {
+	if !hasTimeFilter && allowBulk && len(opts.Filter.StartFolders) == 0 {
 		initCap = 65536
 	} else if speculateBulk {
 		initCap = 32768
