@@ -109,6 +109,8 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Session{ID: tc.name, Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
+			started := time.Now().UTC().Format(time.RFC3339)
+			s.StartedAt, s.MessageCount = &started, 1
 			require.NoError(t, d.UpsertSession(ctx, s))
 			stored := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, PathExact: tc.exact, ObservedAt: time.Now()}
 			if tc.remote {
@@ -116,6 +118,18 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				stored.RemoteResolution = export.ProjectResolutionResolved
 			}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, stored))
+			var remoteKey string
+			if tc.remote {
+				before, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+				require.NoError(t, err)
+				for _, row := range before.Rows {
+					if row.ID == s.ID {
+						require.NotNil(t, row.ProjectReference.Identity)
+						remoteKey = row.ProjectReference.Identity.RepositoryKey
+					}
+				}
+				require.NotEmpty(t, remoteKey)
+			}
 			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, ObservedAt: stored.ObservedAt.Add(time.Hour)}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
 			var repo, worktree, relationship string
@@ -126,6 +140,20 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				require.Equal(t, "/main", repo)
 				require.Equal(t, "/work", worktree)
 				require.Equal(t, string(export.WorktreeLinked), relationship)
+				if tc.remote {
+					result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+					require.NoError(t, err)
+					found := false
+					for _, row := range result.Rows {
+						if row.ID == s.ID {
+							found = true
+							require.NotNil(t, row.ProjectReference.Identity)
+							require.Equal(t, remoteKey, row.ProjectReference.Identity.RepositoryKey)
+							require.Equal(t, remoteKey, row.ProjectReference.Worktree.RepositoryKey)
+						}
+					}
+					require.True(t, found)
+				}
 			} else {
 				require.False(t, exact)
 				require.Equal(t, tc.repo, repo)

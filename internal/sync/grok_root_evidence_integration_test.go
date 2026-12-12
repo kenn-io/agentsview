@@ -163,4 +163,26 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 			assert.NotEqual(t, export.WorktreeLinked, s.WorktreeRelationship)
 		}
 	}
+	// Recreate the verified-root row stored before worktree associations were
+	// recorded, then trigger the Grok data-version reparse.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET repository_path = root_path, worktree_root_path = '', worktree_relationship = 'unknown' WHERE session_id = 'grok:linked'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)
+		return err
+	}))
+	engine.SyncAll(t.Context(), nil)
+	result, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	references := make(map[string]export.ProjectReference)
+	for _, row := range result.Rows {
+		references[row.ID] = row.ProjectReference
+	}
+	linked, mainRef := references["grok:linked"], references["grok:main"]
+	require.NotNil(t, linked.Identity)
+	require.NotNil(t, mainRef.Identity)
+	require.Equal(t, export.WorktreeLinked, linked.Worktree.Relationship)
+	require.Equal(t, mainRef.Identity.RepositoryKey, linked.Identity.RepositoryKey)
+	require.NotEqual(t, mainRef.Identity.RootKey, linked.Identity.RootKey)
 }
