@@ -236,6 +236,8 @@ type pgTestServer struct {
 }
 
 var (
+	// Tests can temporarily change TMPDIR; slot files must outlive those tests.
+	pgTestTempDir    = os.TempDir()
 	pgTestServerOnce sync.Once
 	pgTestServerConn *pgTestServer
 	errPGTestServer  error
@@ -299,7 +301,7 @@ func pgTestSlotConfig(ctx context.Context, admin *sql.DB, baseURL string) (int, 
 	// Processes that test against the same server share the slot files, so
 	// parallel shards stay inside one limit.
 	sum := sha256.Sum256([]byte(parsed.Host))
-	dir := filepath.Join(os.TempDir(), "agentsview-pgtest-"+hex.EncodeToString(sum[:])[:20])
+	dir := filepath.Join(pgTestTempDir, "agentsview-pgtest-"+hex.EncodeToString(sum[:])[:20])
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, "", fmt.Errorf("creating test slot directory: %w", err)
 	}

@@ -258,3 +258,20 @@ func TestPGTestDatabaseConcurrentSameTestSharesSingleDatabase(t *testing.T) {
 	openTestPGConn(owner, dsns[0])
 	owner.finish()
 }
+
+func TestPGTestSlotSurvivesTemporaryTMPDIR(t *testing.T) {
+	server, baseURL := testPGServer(t)
+	if server.cockroach {
+		t.Skip("PostgreSQL slots only")
+	}
+	var slots int
+	var dir string
+	t.Run("initialize", func(t *testing.T) {
+		t.Setenv("TMPDIR", t.TempDir())
+		var err error
+		slots, dir, err = pgTestSlotConfig(t.Context(), server.admin, baseURL)
+		require.NoError(t, err)
+	})
+	slot := acquirePGTestSlot(t, &pgTestServer{slots: slots, slotDir: dir})
+	releasePGTestSlot(t, slot)
+}
