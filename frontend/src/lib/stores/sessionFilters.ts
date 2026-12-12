@@ -1,5 +1,5 @@
 import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
-import { rollingRange } from "../utils/dates.js";
+import { parseLocalDate, rollingRange } from "../utils/dates.js";
 import {
   SESSION_LABEL_PARAM,
   SESSION_PR_PARAM,
@@ -82,6 +82,13 @@ const filtersCodec: SettingCodec<SavedFilters> = {
           ? Array.isArray(filters[key])
           : typeof filters[key] === typeof defaults[key];
         if (!valid) Object.assign(filters, { [key]: defaults[key] });
+      }
+      for (const key of ["date", "dateFrom", "dateTo"] as const) {
+        if (filters[key] && !parseLocalDate(filters[key])) filters[key] = "";
+      }
+      if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
+        filters.dateFrom = "";
+        filters.dateTo = "";
       }
       filters.labels = normalizeLabelFilters(filters.labels);
       filters.pr = filters.pr.trim();
