@@ -282,11 +282,7 @@ func ResolveProjectReference(
 		reference.Checkout = CheckoutReference{State: CheckoutUnknown}
 	}
 
-	rootPath := input.RootPath
-	if rootPath == "" {
-		rootPath = input.WorktreeRootPath
-	}
-	normalizedRoot, hasRoot := NormalizeStoredRootPath(rootPath)
+	normalizedRoot, hasRoot := NormalizeStoredRootPath(projectRootPath(input.RootPath, input.WorktreeRootPath))
 	hasLocalScope := strings.TrimSpace(scope.ArchiveID) != "" &&
 		strings.TrimSpace(scope.ArchiveSalt) != "" &&
 		strings.TrimSpace(scope.MachineID) != ""
@@ -312,14 +308,7 @@ func ResolveProjectReference(
 		reference.Worktree.Relationship == WorktreeLinked
 	localRepositoryKey := ""
 	if hasRoot && hasLocalScope && hasRepositoryContext {
-		repositoryPath := input.RepositoryPath
-		if repositoryPath == "" {
-			repositoryPath = rootPath
-		}
-		normalizedRepository, ok := NormalizeStoredRootPath(repositoryPath)
-		if !ok {
-			normalizedRepository = normalizedRoot
-		}
+		normalizedRepository := projectRepositoryPath(normalizedRoot, input.RepositoryPath)
 		localRepositoryKey = scopedProjectKey(
 			"repo1", "agentsview/repository/root/v1", scope.ArchiveSalt,
 			scope.ArchiveID, scope.MachineID, normalizedRepository,
@@ -365,6 +354,32 @@ func ResolveProjectReference(
 		RepositoryKey: localRepositoryKey,
 	}
 	return reference
+}
+
+// ProjectRepositoryPath returns the stored path used for a local repository key.
+func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) string {
+	root := projectRootPath(rootPath, worktreeRootPath)
+	if _, ok := NormalizeStoredRootPath(root); !ok {
+		return ""
+	}
+	if _, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return repositoryPath
+	}
+	return root
+}
+
+func projectRootPath(rootPath, worktreeRootPath string) string {
+	if rootPath == "" {
+		return worktreeRootPath
+	}
+	return rootPath
+}
+
+func projectRepositoryPath(normalizedRoot, repositoryPath string) string {
+	if repository, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return repository
+	}
+	return normalizedRoot
 }
 
 // AggregateIdentityScope derives a deterministic private label-key scope for

@@ -2258,7 +2258,7 @@ agentsview export sessions [flags]
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Deprecated: add `start_folder` to `--fields`              |
 | `--include-locality`  | `false` | Deprecated: add `locality` to `--fields`                  |
-| `--fields`            |         | Comma-separated session fields to write; default is all   |
+| `--fields`            |         | Comma-separated session fields to write; excludes start_folder, project_root, and locality by default |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2285,8 +2285,10 @@ Cancel the command to stop waiting. If the backfill fails or the daemon is
 unavailable, the error includes recovery commands. Archive-only databases
 cannot run the backfill; finish it on the writable source and restore an
 archive that already contains the evidence.
-A `--fields` list without `project` does not use this evidence, so it
-exports without waiting.
+A `--fields` list without `project` or `project_root` does not use this
+evidence, so it exports without waiting. `project_root` adds the local path
+used for a `machine_root` identity; it is omitted for other origins and
+identities.
 
 Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding

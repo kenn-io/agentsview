@@ -2756,3 +2756,90 @@ func TestSessionExportStartFolders(t *testing.T) {
 		assert.Empty(t, row.StartFolder)
 	}
 }
+
+func TestSessionExportProjectRoot(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	d.SetReportingMachine("this-machine")
+	cases := []struct {
+		id, agent, machine, root, repo, remote, want string
+		kind                                         export.WorktreeRelationship
+		resolution                                   export.ProjectResolution
+	}{
+		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
+		{id: "literal-backslash", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
+		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
+		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
+		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
+		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
+		{id: "missing", machine: "local"},
+	}
+	for _, tc := range cases {
+		agent := tc.agent
+		if agent == "" {
+			agent = "codex"
+		}
+		insertExportSession(t, d, Session{ID: tc.id, Project: tc.id, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
+		if tc.root != "" {
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
+		}
+	}
+	for _, mode := range []string{"bulk", "paginated"} {
+		for _, fields := range [][]string{{"id", "project_root", "project"}, {"project_root"}, {"id", "project", "project_root", "start_folder"}} {
+			t.Run(mode+"/"+strings.Join(fields, ","), func(t *testing.T) {
+				opts := SessionExportOptions{Fields: fields, Limit: 1}
+				var rows []SessionSummaryRow
+				if mode == "bulk" {
+					pages, err := d.ExportAllSessionSummaries(ctx, opts)
+					require.NoError(t, err)
+					for _, page := range pages {
+						if !slices.Contains(fields, "project") {
+							assert.Empty(t, page.Projects)
+						}
+						rows = append(rows, page.Rows...)
+					}
+				} else {
+					for {
+						page, err := d.ExportSessionSummaries(ctx, opts)
+						require.NoError(t, err)
+						if !slices.Contains(fields, "project") {
+							assert.Empty(t, page.Projects)
+						}
+						rows = append(rows, page.Rows...)
+						if page.NextCursor == "" {
+							break
+						}
+						opts.Cursor = page.NextCursor
+					}
+				}
+				got := sessionExportRowsByID(rows)
+				require.Len(t, got, len(cases))
+				for _, tc := range cases {
+					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
+				}
+				if mode == "paginated" && slices.Contains(fields, "start_folder") {
+					assert.Equal(t, "/a/start", got["local"].StartFolder)
+					require.NotNil(t, got["cloud"].ProjectReference.Identity)
+					assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
+				}
+			})
+		}
+	}
+	d.SetReportingMachine("")
+	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"project_root"}, Limit: 100})
+	require.NoError(t, err)
+	for _, row := range page.Rows {
+		assert.Empty(t, row.ProjectRoot)
+	}
+	d.SetReportingMachine("this-machine")
+	for _, fields := range [][]string{nil, {"id", "project"}} {
+		page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: fields, Limit: 100})
+		require.NoError(t, err)
+		for _, row := range page.Rows {
+			assert.Empty(t, row.ProjectRoot)
+		}
+	}
+}

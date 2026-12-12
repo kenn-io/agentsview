@@ -1218,3 +1218,21 @@ func marshalProjectJSON(t *testing.T, value any) string {
 	require.NoError(t, err)
 	return string(data)
 }
+
+func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {
+	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
+	for _, tc := range []struct{ root, worktree, repo, want string }{
+		{"/work/checkout/", "", "/work/checkout/../main/", "/work/checkout/../main/"},
+		{"/work/fallback", "", "invalid", "/work/fallback"},
+		{"", "/work/tree", "", "/work/tree"},
+	} {
+		input := ProjectIdentityInput{RootPath: tc.root, WorktreeRootPath: tc.worktree, RepositoryPath: tc.repo, WorktreeKind: WorktreeMain}
+		ref := ResolveProjectReference(input, scope)
+		require.NotNil(t, ref.Identity)
+		path := ProjectRepositoryPath(tc.root, tc.worktree, tc.repo)
+		assert.Equal(t, tc.want, path)
+		rederived := ResolveProjectReference(ProjectIdentityInput{RootPath: path, RepositoryPath: path}, scope)
+		require.NotNil(t, rederived.Identity)
+		assert.Equal(t, ref.Identity.Key, rederived.Identity.Key)
+	}
+}
