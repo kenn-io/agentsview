@@ -1431,3 +1431,40 @@ func TestReplicaVectorPushKeepsImplicitNomic(t *testing.T) {
 		})
 	}
 }
+
+func TestReplicaVectorPushEnvURLKeepsImplicitNomic(t *testing.T) {
+	off := map[string]any{"push_vectors": false}
+	for _, tc := range []struct {
+		name, pgURL, chURL string
+		config             map[string]any
+		want               string
+	}{
+		{"postgres", "postgres://db.example/archive", "", nil, defaultNomicModel},
+		{"clickhouse", "", "clickhouse://db.example/archive", nil, defaultNomicModel},
+		{"push disabled", "postgres://db.example/archive", "", map[string]any{"pg": off}, embedlocal.ArcticXSModel},
+		{
+			"default target push disabled", "postgres://db.example/archive", "",
+			map[string]any{"default_pg": "a", "pg": map[string]any{"a": off, "b": map[string]any{"push_vectors": false}}},
+			embedlocal.ArcticXSModel,
+		},
+		{
+			"default target pushes", "postgres://db.example/archive", "",
+			map[string]any{"default_pg": "a", "pg": map[string]any{"a": map[string]any{}, "b": off}},
+			defaultNomicModel,
+		},
+		{
+			"env applies to default target only", "postgres://db.example/archive", "",
+			map[string]any{"default_pg": "a", "pg": map[string]any{"a": off, "b": map[string]any{"url": "postgres://b.example/x", "push_vectors": false}}},
+			embedlocal.ArcticXSModel,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_PG_URL", tc.pgURL)
+			t.Setenv("AGENTSVIEW_CLICKHOUSE_URL", tc.chURL)
+			config := map[string]any{"vector": map[string]any{"enabled": true}}
+			maps.Copy(config, tc.config)
+			cfg := loadMinimalWithConfig(t, config)
+			assert.Equal(t, tc.want, cfg.Vector.Embeddings.Model)
+		})
+	}
+}

@@ -95,25 +95,33 @@ func (p PGConfig) PushVectorsEnabled() bool {
 }
 
 // hasReplicaVectorPush reports whether a configured PG or ClickHouse target
-// has a URL and pushes vectors, which keeps an unset model on Nomic.
+// has a URL and pushes vectors, which keeps an unset model on Nomic. An
+// environment URL counts for the default target.
 func (c *Config) hasReplicaVectorPush() bool {
-	if c.PG.URL != "" && c.PG.PushVectorsEnabled() {
+	pgDefault, _ := c.DefaultPGTargetName()
+	chDefault, _ := c.DefaultClickHouseTargetName()
+	if pushesVectors(c.PG.URL, c.pgEnvOverrides.URL, len(c.PGTargets) == 0, c.PG.PushVectorsEnabled()) ||
+		pushesVectors(c.ClickHouse.URL, c.clickHouseEnvOverrides.URL, len(c.ClickHouseTargets) == 0, c.ClickHouse.PushVectorsEnabled()) {
 		return true
 	}
-	if c.ClickHouse.URL != "" && c.ClickHouse.PushVectorsEnabled() {
-		return true
-	}
-	for _, pg := range c.PGTargets {
-		if pg.URL != "" && pg.PushVectorsEnabled() {
+	for name, pg := range c.PGTargets {
+		if pushesVectors(pg.URL, c.pgEnvOverrides.URL, name == pgDefault, pg.PushVectorsEnabled()) {
 			return true
 		}
 	}
-	for _, ch := range c.ClickHouseTargets {
-		if ch.URL != "" && ch.PushVectorsEnabled() {
+	for name, ch := range c.ClickHouseTargets {
+		if pushesVectors(ch.URL, c.clickHouseEnvOverrides.URL, name == chDefault, ch.PushVectorsEnabled()) {
 			return true
 		}
 	}
 	return false
+}
+
+func pushesVectors(url, envURL string, isDefault, push bool) bool {
+	if isDefault && envURL != "" {
+		url = envURL
+	}
+	return url != "" && push
 }
 
 type pgEnvOverrides struct {
