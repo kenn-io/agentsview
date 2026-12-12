@@ -331,3 +331,23 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		runPaginated(b, ro, f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
 }
+
+func BenchmarkSessionExportStartingFolderWarmCache(b *testing.B) {
+	f := buildSessionExportBenchFixture(b, true)
+	ctx := b.Context()
+	require.NoError(b, f.db.SetSyncState(ctx, "artifact_local_installation_id", "bench-machine"))
+	f.db.SetReportingMachine("bench-machine")
+	_, err := f.db.getWriter().ExecContext(ctx, `UPDATE sessions SET start_cwd = '/selected' WHERE id = 'exp-00000'`)
+	require.NoError(b, err)
+	opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/selected"}, IncludeChildren: true}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		pages, err := f.db.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(b, err)
+		require.Len(b, pages, 1)
+		require.Len(b, pages[0].Rows, 1)
+		require.Equal(b, "exp-00000", pages[0].Rows[0].ID)
+		require.NotEmpty(b, pages[0].Rows[0].ModelUsage.ByModel)
+	}
+}

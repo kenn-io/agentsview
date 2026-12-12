@@ -1380,7 +1380,7 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 	seedExportSessionsArchive(t)
 	cursor := firstExportSessionsCursor(t)
 
-	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"schema-version", "8"}} {
+	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"start-folder", "/work/a"}, {"schema-version", "8"}} {
 		t.Run(tc.flag, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--"+tc.flag, tc.value)
 			require.Error(t, err)
@@ -1390,6 +1390,16 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 			assert.Contains(t, err.Error(), "--cursor cannot be combined with --"+tc.flag)
 		})
 	}
+}
+
+func TestExportSessionsStartFolderFilter(t *testing.T) {
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folder", "")
+	require.ErrorContains(t, err, "--start-folder cannot be empty")
+	cmd := newExportSessionsCommand()
+	require.NoError(t, cmd.ParseFlags([]string{"--start-folder", "/work/a,one", "--start-folder", "/work/b"}))
+	folders, err := cmd.Flags().GetStringArray("start-folder")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/work/a,one", "/work/b"}, exportSessionsFilter(exportSessionsConfig{StartFolderFilter: folders}).StartFolders)
 }
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {

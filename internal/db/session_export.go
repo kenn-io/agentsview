@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
@@ -223,6 +224,7 @@ type sessionExportCursorFilters struct {
 	Project              string   `json:"project,omitempty"`
 	ExcludeProject       string   `json:"exclude_project,omitempty"`
 	Machine              string   `json:"machine,omitempty"`
+	StartFolders         []string `json:"start_folders,omitempty"`
 	GitBranch            string   `json:"git_branch,omitempty"`
 	Agent                string   `json:"agent,omitempty"`
 	Date                 string   `json:"date,omitempty"`
@@ -336,6 +338,9 @@ func (db *DB) exportAllSessionSummaries(
 	defer func() { _ = tx.Rollback() }()
 	txCache := &sessionExportTxCache{allPages: true, usageCachePin: pin}
 	defer txCache.close()
+	if err := db.sessionExportFolderMachines(ctx, tx, txCache, &normalized.Filter); err != nil {
+		return nil, err
+	}
 	where, args := buildSessionExportFilterForAlias(normalized.Filter, "sessions")
 	if err := db.materializeSessionExportActivitySort(
 		ctx, tx, where, args,
@@ -399,6 +404,11 @@ func (db *DB) normalizeSessionExportRequest(
 		return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
 			fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
 	}
+	for _, folder := range opts.Filter.StartFolders {
+		if !utf8.ValidString(folder) {
+			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{}, errors.New("start-folder filter must be valid UTF-8")
+		}
+	}
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 	filters := sessionExportFilters(opts.Filter)
 	if opts.Fields != nil {
@@ -452,6 +462,57 @@ func ensureSessionExportTxIdentity(
 	return id, nil
 }
 
+func ensureSessionExportTxMachineIdentities(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache) (machineIdentities, error) {
+	if cache != nil && cache.idsLoaded {
+		return cache.ids, nil
+	}
+	ids, err := loadMachineIdentities(ctx, tx)
+	if err != nil {
+		return ids, err
+	}
+	if cache != nil {
+		cache.ids = ids
+		cache.idsLoaded = true
+	}
+	return ids, nil
+}
+
+func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, filter *SessionFilter) error {
+	if len(filter.StartFolders) == 0 {
+		return nil
+	}
+	ids, err := ensureSessionExportTxMachineIdentities(ctx, tx, cache)
+	if err != nil {
+		return err
+	}
+	if ids.local == "" {
+		// A legacy 'local' session in a requested folder has no known origin.
+		in, args := InPlaceholders(filter.StartFolders)
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd IN `+in+`)`, args...).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return errors.New("start-folder filtering requires the archive local installation identity; run agentsview source sync first")
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT machine FROM sessions`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var machine string
+		if err := rows.Scan(&machine); err != nil {
+			return err
+		}
+		if strings.EqualFold(ids.origin(machine, ""), db.reportingMachine) {
+			filter.StartFolderMachines = append(filter.StartFolderMachines, machine)
+		}
+	}
+	return errors.Join(rows.Err(), rows.Close())
+}
+
 func (db *DB) attachSessionExportMachineFields(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -462,17 +523,10 @@ func (db *DB) attachSessionExportMachineFields(
 ) error {
 	var ids machineIdentities
 	if opts.StartFolders || opts.Locality {
-		if txCache != nil && txCache.idsLoaded {
-			ids = txCache.ids
-		} else {
-			var err error
-			if ids, err = loadMachineIdentities(ctx, tx); err != nil {
-				return err
-			}
-			if txCache != nil {
-				txCache.ids = ids
-				txCache.idsLoaded = true
-			}
+		var err error
+		ids, err = ensureSessionExportTxMachineIdentities(ctx, tx, txCache)
+		if err != nil {
+			return err
 		}
 	}
 	local := db.reportingMachine
@@ -572,6 +626,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 		opts.Filter.DateTo != "" || opts.Filter.ActiveSince != ""
 	speculateBulk := txCache.usageCache != nil &&
 		allowBulk &&
+		len(opts.Filter.StartFolders) == 0 &&
 		opts.Filter.Date == "" &&
 		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && opts.Filter.AutomatedScope == "all"))
 	if speculateBulk {
@@ -591,9 +646,14 @@ func (db *DB) exportAllSessionSummariesBulk(
 		}()
 	}
 
+	if err := db.sessionExportFolderMachines(ctx, tx, txCache, &opts.Filter); err != nil {
+		return nil, err
+	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
 	initCap := 4096
-	if !hasTimeFilter && allowBulk {
+	if len(opts.Filter.StartFolders) > 0 {
+		initCap = 64
+	} else if !hasTimeFilter && allowBulk {
 		initCap = 65536
 	} else if speculateBulk {
 		initCap = 32768
@@ -947,6 +1007,9 @@ func (db *DB) exportSessionSummariesTx(
 	// cannot change between pages of the same export snapshot.
 	where, args := activitySource.where, activitySource.args
 	if !activitySource.materialized {
+		if err := db.sessionExportFolderMachines(ctx, tx, txCache, &opts.Filter); err != nil {
+			return SessionExportResult{}, err
+		}
 		if order == sessionExportIDOrder && cursor.LastID != "" &&
 			!hasNarrowSessionExportIndex(opts.Filter) {
 			where, args = buildSessionExportIDOrderFilterForAlias(
@@ -2755,7 +2818,19 @@ func listSessionExportWorktreeIndexForGOOS(
 	return out, nil
 }
 
+const (
+	sessionExportFolderCursorVersion   = 9
+	sessionExportIDFolderCursorVersion = 10
+)
+
 func (db *DB) encodeSessionExportCursor(c sessionExportCursorPayload) string {
+	if len(c.Filters.StartFolders) > 0 {
+		if c.Order == sessionExportIDOrder {
+			c.SchemaVersion = sessionExportIDFolderCursorVersion
+		} else {
+			c.SchemaVersion = sessionExportFolderCursorVersion
+		}
+	}
 	data, _ := json.Marshal(c)
 
 	db.cursorMu.RLock()
@@ -2801,7 +2876,7 @@ func (db *DB) decodeSessionExportCursor(
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
 	}
-	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportFolderCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDFolderCursorVersion) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil
@@ -2813,6 +2888,7 @@ func sessionExportFilters(f SessionFilter) sessionExportCursorFilters {
 		Project:              f.Project,
 		ExcludeProject:       f.ExcludeProject,
 		Machine:              f.Machine,
+		StartFolders:         append([]string(nil), f.StartFolders...),
 		GitBranch:            f.GitBranch,
 		Agent:                f.Agent,
 		Date:                 f.Date,
@@ -2843,6 +2919,7 @@ func sessionExportFilterFromCursor(f sessionExportCursorFilters) SessionFilter {
 		Project:              f.Project,
 		ExcludeProject:       f.ExcludeProject,
 		Machine:              f.Machine,
+		StartFolders:         append([]string(nil), f.StartFolders...),
 		GitBranch:            f.GitBranch,
 		Agent:                f.Agent,
 		Date:                 f.Date,
@@ -2868,6 +2945,9 @@ func sessionExportFilterFromCursor(f sessionExportCursorFilters) SessionFilter {
 }
 
 func canonicalSessionExportFilter(f SessionFilter) SessionFilter {
+	f.StartFolders = slices.Clone(f.StartFolders)
+	slices.Sort(f.StartFolders)
+	f.StartFolders = slices.Compact(f.StartFolders)
 	f.Project = strings.TrimSpace(f.Project)
 	f.ExcludeProject = strings.TrimSpace(f.ExcludeProject)
 	f.Machine = canonicalCSVFilter(f.Machine)

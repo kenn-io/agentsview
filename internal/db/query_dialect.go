@@ -947,6 +947,14 @@ func sessionFilterPredicates(
 		preds = append(preds,
 			b.MachinePredicate(q("id"), q("machine"), splitCSV(f.Machine)))
 	}
+	if len(f.StartFolders) > 0 {
+		preds = append(preds, inPredicate(q("start_cwd"), f.StartFolders, b))
+		if len(f.StartFolderMachines) == 0 {
+			preds = append(preds, "1 = 0")
+		} else {
+			preds = append(preds, inPredicate(q("machine"), f.StartFolderMachines, b))
+		}
+	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(
 			q("project"), q("git_branch"), f.GitBranch,

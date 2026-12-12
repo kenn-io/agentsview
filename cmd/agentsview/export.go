@@ -41,6 +41,7 @@ func (f *exportSessionsFormat) Set(v string) error {
 func (*exportSessionsFormat) Type() string { return "json|ndjson" }
 
 type exportSessionsConfig struct {
+	StartFolderFilter  []string
 	Project            string
 	ExcludeProject     string
 	Machine            string
@@ -255,6 +256,8 @@ func newExportSessionsCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
+	flags.StringArrayVar(&cfg.StartFolderFilter, "start-folder", nil,
+		"Filter local root sessions by exact starting folder (repeatable); --include-children also includes their children")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&cfg.Machine, "machine", "",
@@ -343,6 +346,9 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if slices.Contains(cfg.StartFolderFilter, "") {
+		return errors.New("--start-folder cannot be empty")
+	}
 	if cmd.Flags().Changed("fields") {
 		for _, opt := range []struct{ flag, field string }{
 			{"start-folders", "start_folder"}, {"include-locality", "locality"},
@@ -800,6 +806,7 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 	for _, name := range []string{
 		"project",
+		"start-folder",
 		"exclude-project",
 		"machine",
 		"git-branch",
@@ -863,6 +870,7 @@ func collectExportSessionPages(
 
 func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 	filter := db.SessionFilter{
+		StartFolders:     cfg.StartFolderFilter,
 		Project:          cfg.Project,
 		ExcludeProject:   cfg.ExcludeProject,
 		Machine:          cfg.Machine,
