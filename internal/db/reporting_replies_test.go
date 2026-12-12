@@ -1189,3 +1189,49 @@ func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testin
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
 	assert.Equal(t, "custom-label", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].DisplayLabel)
 }
+
+func TestReportingNeighborRecoveredTouchDoesNotOverrideSavedTouchOrFallback(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	savedObs := export.ProjectIdentityObservation{
+		SessionID: "neighbor-touch-session", Project: "app", Machine: "local",
+		RootPath: "/t3code/worktrees/app/wt-old", RepositoryPath: "/workspace/repo-a",
+		WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/repo-a.git",
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+	}
+	neighborObs := savedObs
+	neighborObs.RepositoryPath = "/workspace/repo-b"
+	neighborObs.GitRemote = "https://example.com/org/repo-b.git"
+	neighborObs.GitRemoteName = ""
+	neighborObs.RecoveredFromNeighbor = true
+
+	savedTouch := repositoryTouchRefsWithRoot(t, d, savedObs)[0]
+	neighborTouch := repositoryTouchRefsWithRoot(t, d, neighborObs)[0]
+	neighborTouch.LocalRecoveredFromNeighbor = true
+
+	// Reply 1 carries the saved repo-a touch, reply 2 carries a later
+	// neighbor-recovered repo-b touch on the same deleted worktree root, and
+	// reply 3 has no touches (uses session fallback repo-a).
+	seedTouchSession(t, d, "neighbor-touch-session", "claude", "app", savedObs.RootPath, savedObs, [][]export.ProjectReference{
+		{savedTouch}, {neighborTouch}, nil,
+	})
+
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	tokensByRemote := make(map[string]int64, len(hour.Usage.ByProject))
+	for _, entry := range hour.Usage.ByProject {
+		proj := hour.Joint.Projects[entry.ProjectKey]
+		require.NotNil(t, proj.Identity)
+		tokensByRemote[proj.Identity.NormalizedRemote] += entry.OutputTokens
+	}
+	// Reply 1 (10) and fallback reply 3 (30) stay on repo-a; only reply 2 (20) uses repo-b.
+	assert.Equal(t, int64(40), tokensByRemote["example.com/org/repo-a"])
+	assert.Equal(t, int64(20), tokensByRemote["example.com/org/repo-b"])
+}

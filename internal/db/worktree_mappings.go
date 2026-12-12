@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -44,6 +45,17 @@ type WorktreeProjectMapping struct {
 type ApplyWorktreeProjectMappingsResult struct {
 	MatchedSessions int `json:"matched_sessions"`
 	UpdatedSessions int `json:"updated_sessions"`
+}
+
+// WorktreeMappingVersion returns a monotonic counter bumped whenever stored or
+// configured worktree mappings change on this DB handle. Sync discovery uses it
+// to invalidate cached project identities within their TTL.
+func (db *DB) WorktreeMappingVersion() uint64 {
+	return db.worktreeMappingVersion.Load()
+}
+
+func (db *DB) bumpWorktreeMappingVersion() {
+	db.worktreeMappingVersion.Add(1)
 }
 
 func normalizeWorktreeMapping(
@@ -200,6 +212,7 @@ func (db *DB) CreateWorktreeProjectMapping(
 		return WorktreeProjectMapping{}, fmt.Errorf("creating worktree mapping: %w", err)
 	}
 	normalized.ID, _ = res.LastInsertId()
+	db.bumpWorktreeMappingVersion()
 	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, normalized.ID)
 }
 
@@ -254,6 +267,7 @@ func (db *DB) UpdateWorktreeProjectMapping(
 	if changed == 0 {
 		return WorktreeProjectMapping{}, sql.ErrNoRows
 	}
+	db.bumpWorktreeMappingVersion()
 	return db.getWorktreeProjectMappingLocked(ctx, normalized.Machine, id)
 }
 
@@ -277,6 +291,7 @@ func (db *DB) DeleteWorktreeProjectMapping(
 	if changed == 0 {
 		return sql.ErrNoRows
 	}
+	db.bumpWorktreeMappingVersion()
 	return nil
 }
 
@@ -465,7 +480,11 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath st
 		}
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.bumpWorktreeMappingVersion()
+	return nil
 }
 
 // ResolveWorktreeProjectFromMappings applies the same longest
@@ -543,7 +562,7 @@ func resolveWorktreeProjectFromMapping(
 		}
 		return mapping.Project, true
 	default:
-		if project, ok := worktree.ResolveProject(mapping.PathPrefix, mapping.Layout, mapping.Pattern, cwd); ok {
+		if project, _, ok := worktree.ResolveProjectRoot(mapping.PathPrefix, mapping.Layout, mapping.Pattern, cwd); ok {
 			return project, true
 		}
 	}
@@ -781,6 +800,48 @@ func (db *DB) applyMappedSessionProjectTx(
 		}
 	}
 	return changed, nil
+}
+
+// ActiveWorktreeMappingBoundary returns the discovery boundary for the longest
+// active worktree mapping (stored or configured) whose full layout and pattern
+// match path on machine. For dynamic layouts, it returns the exact matched
+// worktree root directory; for explicit prefix rules, it returns the prefix.
+func (db *DB) ActiveWorktreeMappingBoundary(
+	ctx context.Context,
+	machine, path string,
+) string {
+	machine = strings.TrimSpace(machine)
+	if machine == "" || strings.TrimSpace(path) == "" {
+		return ""
+	}
+	mappings, err := db.loadActiveWorktreeMappings(ctx, db.getReader(), machine)
+	if err != nil {
+		return ""
+	}
+	boundary := mappingCheckoutBoundary(mappings, path)
+	if boundary == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.FromSlash(boundary))
+}
+
+func mappingCheckoutBoundary(mappings []WorktreeProjectMapping, path string) string {
+	for _, m := range mappings {
+		if !worktreePathMatches(m.PathPrefix, path) {
+			continue
+		}
+		switch m.Layout {
+		case "", WorktreeMappingLayoutExplicit:
+			if m.Project != "" {
+				return normalizedMappingPath(m.PathPrefix)
+			}
+		default:
+			if _, matchedRoot, ok := worktree.ResolveProjectRoot(m.PathPrefix, m.Layout, m.Pattern, path); ok {
+				return normalizedMappingPath(matchedRoot)
+			}
+		}
+	}
+	return ""
 }
 
 func (db *DB) ApplyWorktreeProjectMappings(

@@ -154,14 +154,15 @@ type CheckoutReference struct {
 }
 
 type ProjectReference struct {
-	ProjectKey            string            `json:"project_key"`
-	DisplayLabel          string            `json:"display_label"`
-	Resolution            ProjectResolution `json:"resolution"`
-	Identity              *ProjectIdentity  `json:"identity,omitempty"`
-	Worktree              WorktreeReference `json:"worktree"`
-	Checkout              CheckoutReference `json:"checkout"`
-	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
-	ReadOnly              bool              `json:"read_only,omitzero"`
+	ProjectKey                 string            `json:"project_key"`
+	DisplayLabel               string            `json:"display_label"`
+	Resolution                 ProjectResolution `json:"resolution"`
+	Identity                   *ProjectIdentity  `json:"identity,omitempty"`
+	Worktree                   WorktreeReference `json:"worktree"`
+	Checkout                   CheckoutReference `json:"checkout"`
+	LocalAncestorRootKeys      []string          `json:"local_ancestor_root_keys,omitempty"`
+	LocalRecoveredFromNeighbor bool              `json:"local_recovered_from_neighbor,omitzero"`
+	ReadOnly                   bool              `json:"read_only,omitzero"`
 }
 
 type RemoteSelection struct {
@@ -219,6 +220,11 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
+	// RecoveredFromNeighbor marks an observation inferred from a surviving
+	// parent repository or sibling worktree after the session's checkout
+	// disappeared on disk. It fills unknown snapshots without overwriting
+	// conflicting saved identities as a live remote rename. It is not stored.
+	RecoveredFromNeighbor bool `json:"-"`
 }
 
 type SessionExportCursor struct {

@@ -1111,7 +1111,8 @@ type DB struct {
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// The immutable configuration snapshot is separate from archive rules.
-	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
+	configuredWorktrees    atomic.Pointer[configuredWorktreeMappings]
+	worktreeMappingVersion atomic.Uint64
 	// Rebuilds reserve attached IDs before their session rows are restored.
 	archiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
 	messageFTSRepairPending    atomic.Bool

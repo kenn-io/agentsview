@@ -44,6 +44,7 @@ func (db *DB) BindConfiguredWorktreeMappings(ctx context.Context, rules []worktr
 // empty machine leaves them unbound.
 func (db *DB) SetConfiguredWorktreeMappings(machine string, rules []worktree.Rule) {
 	db.configuredWorktrees.Store(newConfiguredWorktreeMappings(machine, rules))
+	db.bumpWorktreeMappingVersion()
 }
 
 // ConfiguredWorktreeMappingsBound reports whether config rules are bound to a
@@ -72,6 +73,7 @@ func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *confi
 // rules as the original archive, without copying those rules from disk.
 func (db *DB) UseConfiguredWorktreeMappingsFrom(source *DB) {
 	db.configuredWorktrees.Store(source.configuredWorktrees.Load())
+	db.bumpWorktreeMappingVersion()
 }
 
 // installedWorktreeMappings returns the config rules bound to this

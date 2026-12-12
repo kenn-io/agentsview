@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 type projectIdentityCacheEntry struct {
@@ -24,6 +26,7 @@ type projectIdentityCacheEntry struct {
 	worktreeName     string
 	worktreeRootPath string
 	worktreeKind     export.WorktreeRelationship
+	mappingVersion   uint64
 	discoveredAt     time.Time
 	expiresAt        time.Time
 }
@@ -71,11 +74,12 @@ func (e *Engine) projectIdentityObservation(
 		observedAt = time.Now().UTC()
 	}
 	obs := export.ProjectIdentityObservation{
-		SessionID:  s.ID,
-		Project:    project,
-		Machine:    machine,
-		RootPath:   cached.rootPath,
-		ObservedAt: observedAt,
+		SessionID:             s.ID,
+		Project:               project,
+		Machine:               machine,
+		RootPath:              cached.rootPath,
+		ObservedAt:            observedAt,
+		RecoveredFromNeighbor: cached.gitDir == "" && cached.repositoryPath != "",
 	}
 	obs.GitRemoteName = cached.gitRemoteName
 	obs.GitRemote = cached.gitRemote
@@ -194,6 +198,7 @@ func (e *Engine) clearResyncDiscoveryCaches() {
 	e.clearVerifiedSources()
 	e.projectIdentityMu.Lock()
 	clear(e.projectIdentityCache)
+	clear(e.projectIdentityWritten)
 	e.projectIdentityMu.Unlock()
 }
 
@@ -205,6 +210,10 @@ func (e *Engine) refreshProjectIdentity(machine, rootPath string) projectIdentit
 }
 
 func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
+	var mappingVer uint64
+	if e.db != nil {
+		mappingVer = e.db.WorktreeMappingVersion()
+	}
 	e.projectIdentityMu.Lock()
 	defer e.projectIdentityMu.Unlock()
 	if e.projectIdentityCache == nil {
@@ -213,16 +222,23 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 	cacheKey := machine + "\x00" + rootPath
 	now := time.Now()
 	if cached, ok := e.projectIdentityCache[cacheKey]; ok &&
+		cached.mappingVersion == mappingVer &&
 		now.Before(cached.expiresAt) {
 		return cached
 	}
-	identity := projectIdentityCacheEntry{rootPath: rootPath}
+	identity := projectIdentityCacheEntry{rootPath: rootPath, mappingVersion: mappingVer}
 	if e.mayDiscoverLocalProject(machine, rootPath) {
 		if normalized, ok, err := export.NormalizeRootPath(rootPath); err == nil && ok {
 			identity.rootPath = normalized
 		}
-		if discovered := discoverLocalGitIdentity(
-			rootPath, e.mayProbeLocalPath,
+		var customBoundary func(string) string
+		if e.db != nil {
+			customBoundary = func(cleaned string) string {
+				return e.db.ActiveWorktreeMappingBoundary(context.Background(), machine, cleaned)
+			}
+		}
+		if discovered := discoverLocalGitIdentityWithBoundary(
+			rootPath, e.mayProbeLocalPath, customBoundary,
 		); discovered.rootPath != "" {
 			identity.rootPath = discovered.rootPath
 			identity.repositoryPath = discovered.repositoryPath
@@ -237,7 +253,12 @@ func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentity
 			}
 			identity.remoteCandidates = countNormalizedRemoteCandidates(discovered.remotes)
 			if selection.Resolution == export.ProjectResolutionResolved {
-				identity.gitRemoteName = selection.Name
+				// Only verified live Git checkouts record gitRemoteName; deleted
+				// worktrees recovered from a parent repo or sibling leave it empty
+				// so recovery fills unknown rows without acting as a live rename.
+				if discovered.gitDir != "" {
+					identity.gitRemoteName = selection.Name
+				}
 				identity.gitRemote = selection.Raw
 			}
 		}
@@ -335,6 +356,7 @@ func projectIdentityObservationFingerprint(
 		obs.GitBranch,
 		string(obs.RemoteResolution),
 		strconv.Itoa(obs.RemoteCandidateCount),
+		strconv.FormatBool(obs.RecoveredFromNeighbor),
 	}, "\x00")
 }
 
@@ -351,20 +373,128 @@ func countNormalizedRemoteCandidates(remotes map[string]string) int {
 func discoverLocalGitIdentity(
 	cwd string, mayProbe func(string) bool,
 ) localGitIdentity {
+	return discoverLocalGitIdentityWithBoundary(cwd, mayProbe, nil)
+}
+
+func discoverLocalGitIdentityWithBoundary(
+	cwd string, mayProbe func(string) bool, customBoundary func(string) string,
+) localGitIdentity {
 	if !safeLocalAbsolutePath(cwd) {
 		return localGitIdentity{}
 	}
+	cleaned := filepath.Clean(cwd)
 	// Skip macOS automounter namespaces: probing them wakes
 	// automountd/opendirectoryd for paths that virtually never exist
 	// locally (see export.IsAutomountNamespacePath).
-	if export.IsAutomountNamespacePath(runtime.GOOS, filepath.Clean(cwd)) {
+	if export.IsAutomountNamespacePath(runtime.GOOS, cleaned) || !mayProbe(cleaned) {
 		return localGitIdentity{}
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Clean(cwd))
+	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
-		return localGitIdentity{}
+		if !errors.Is(err, os.ErrNotExist) {
+			return localGitIdentity{}
+		}
+		if _, lstatErr := os.Lstat(cleaned); lstatErr == nil {
+			// cleaned exists as a dangling symlink; never climb past it into an
+			// unrelated enclosing repository or assume a neighbor worktree.
+			return localGitIdentity{}
+		}
+		surviving, fullResolved, ok := resolveMissingPathPrefix(cleaned, mayProbe)
+		if !ok {
+			return localGitIdentity{}
+		}
+		if bound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchKnownLayout(fullResolved)); bound.path != "" {
+			if worktree.PathWithinRoot(surviving, bound.path) {
+				// A surviving ancestor inside bound.path means the checkout root
+				// itself still exists on disk; apply live tool/mapping boundaries
+				// so missing files beneath an existing generic hosting path still
+				// resolve to their enclosing repository.
+				liveBound := selectWorktreeDiscoveryBoundary(fullResolved, customBoundary, worktree.MatchToolLayout(fullResolved)).path
+				if liveBound == "" && customBoundary != nil {
+					liveBound = customBoundary(cleaned)
+				}
+				return discoverGitIdentityWithinBoundary(surviving, liveBound, customBoundary, mayProbe)
+			}
+			return discoverDeletedWorktreeGitIdentity(bound.match, mayProbe)
+		}
+		if customBoundary != nil {
+			if cleanedCustom := customBoundary(cleaned); cleanedCustom != "" {
+				resolvedCustom := resolveBoundaryPath(cleanedCustom, mayProbe)
+				if !worktree.PathWithinRoot(surviving, resolvedCustom) {
+					return localGitIdentity{}
+				}
+				return discoverGitIdentityWithinBoundary(surviving, cleanedCustom, customBoundary, mayProbe)
+			}
+		}
+		return discoverGitIdentityWithinBoundary(surviving, "", customBoundary, mayProbe)
 	}
-	root := findLocalGitRoot(resolved, mayProbe)
+	bound := selectWorktreeDiscoveryBoundary(cleaned, customBoundary, worktree.MatchToolLayout(cleaned))
+	return discoverGitIdentityWithinBoundary(resolved, bound.path, customBoundary, mayProbe)
+}
+
+type worktreeDiscoveryBoundary struct {
+	path  string
+	match worktree.PathLayoutMatch
+}
+
+func selectWorktreeDiscoveryBoundary(
+	cleaned string,
+	customBoundary func(string) string,
+	match worktree.PathLayoutMatch,
+) worktreeDiscoveryBoundary {
+	known := match.NativeRoot()
+	var custom string
+	if customBoundary != nil {
+		custom = customBoundary(cleaned)
+	}
+	if custom != "" && (known == "" || (custom != known && worktree.PathWithinRoot(custom, known))) {
+		return worktreeDiscoveryBoundary{path: custom}
+	}
+	if known == "" {
+		return worktreeDiscoveryBoundary{}
+	}
+	return worktreeDiscoveryBoundary{path: known, match: match}
+}
+
+func resolveBoundaryPath(boundary string, mayProbe func(string) bool) string {
+	if boundary == "" {
+		return ""
+	}
+	resolved := filepath.Clean(boundary)
+	if mayProbe(resolved) {
+		if evalBound, err := filepath.EvalSymlinks(resolved); err == nil {
+			resolved = evalBound
+		}
+	}
+	return resolved
+}
+
+func discoverGitIdentityWithinBoundary(
+	resolved, boundary string, customBoundary func(string) string, mayProbe func(string) bool,
+) localGitIdentity {
+	resolvedBound := resolveBoundaryPath(boundary, mayProbe)
+	targetBound := resolveBoundaryPath(
+		selectWorktreeDiscoveryBoundary(resolved, customBoundary, worktree.MatchToolLayout(resolved)).path,
+		mayProbe,
+	)
+	switch {
+	case resolvedBound == "", !worktree.PathWithinRoot(resolved, resolvedBound):
+		// Either the recorded path had no boundary (for example a symlink
+		// alias into a non-Git worktree) or resolved escaped the recorded
+		// boundary; apply any tool or mapping boundary governing resolved.
+		resolvedBound = targetBound
+	case targetBound != "" && worktree.PathWithinRoot(targetBound, resolvedBound):
+		resolvedBound = targetBound
+	}
+	return discoverGitIdentityFromRoot(
+		findLocalGitRoot(resolved, resolvedBound, mayProbe),
+		mayProbe,
+	)
+}
+
+func discoverGitIdentityFromRoot(
+	root string, mayProbe func(string) bool,
+) localGitIdentity {
 	if root == "" {
 		return localGitIdentity{}
 	}
@@ -386,6 +516,145 @@ func discoverLocalGitIdentity(
 		}
 	}
 	return result
+}
+
+// resolveMissingPathPrefix walks upward from a missing path to the nearest
+// existing entry, preserving the missing relative suffix. If an entry exists
+// only as a dangling symlink (Lstat succeeds while EvalSymlinks fails), it
+// stops and returns ok=false so discovery never climbs past a broken symlink
+// into an unrelated enclosing repository.
+func resolveMissingPathPrefix(
+	cleaned string, mayProbe func(string) bool,
+) (surviving, fullResolved string, ok bool) {
+	cur := filepath.Dir(cleaned)
+	for cur != "" && cur != "." {
+		if export.IsAutomountNamespacePath(runtime.GOOS, cur) || !mayProbe(cur) {
+			return "", "", false
+		}
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, evalErr := filepath.EvalSymlinks(cur)
+			if evalErr != nil {
+				return "", "", false
+			}
+			return resolved, filepath.Join(resolved, strings.TrimPrefix(cleaned, cur)), true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", "", false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "", "", false
+}
+
+const maxDeletedWorktreeSiblingScan = 1024
+
+// discoverDeletedWorktreeGitIdentity recovers repository identity when a
+// short-lived linked worktree was deleted before sync inspected it, using
+// either the surviving parent repository (for nested worktree layouts) or
+// surviving sibling linked worktrees under a single-repo worktree container.
+func discoverDeletedWorktreeGitIdentity(
+	match worktree.PathLayoutMatch, mayProbe func(string) bool,
+) localGitIdentity {
+	switch match.Kind {
+	case worktree.PathLayoutNested:
+		repoRoot := match.NativeRepoRoot()
+		if !mayProbe(repoRoot) {
+			return localGitIdentity{}
+		}
+		resolvedRepo, err := filepath.EvalSymlinks(repoRoot)
+		if err != nil || findLocalGitRoot(resolvedRepo, "", mayProbe) != resolvedRepo {
+			return localGitIdentity{}
+		}
+		_, commonDir, _ := gitDirectoryContext(resolvedRepo, mayProbe)
+		if commonDir == "" {
+			return localGitIdentity{}
+		}
+		configPath := filepath.Join(commonDir, "config")
+		if !mayProbe(configPath) {
+			return localGitIdentity{}
+		}
+		worktreeRoot := filepath.Join(resolvedRepo, filepath.FromSlash(match.MarkerDir), match.Leaf)
+		return localGitIdentity{
+			rootPath:       worktreeRoot,
+			repositoryPath: repositoryPathForGitContext(resolvedRepo, commonDir, mayProbe),
+			worktreeKind:   export.WorktreeLinked,
+			remotes:        readGitRemotes(configPath),
+		}
+	case worktree.PathLayoutContainer:
+		containerDir := match.NativeContainerDir()
+		if !mayProbe(containerDir) {
+			return localGitIdentity{}
+		}
+		resolvedContainer, err := filepath.EvalSymlinks(containerDir)
+		if err != nil || gitEntryMarksRoot(filepath.Join(resolvedContainer, ".git"), mayProbe) {
+			return localGitIdentity{}
+		}
+		entries, err := os.ReadDir(resolvedContainer)
+		if err != nil || len(entries) == 0 || len(entries) > maxDeletedWorktreeSiblingScan {
+			return localGitIdentity{}
+		}
+		var agreedCommonDir string
+		linkedCount := 0
+		for _, entry := range entries {
+			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			childPath := filepath.Join(resolvedContainer, entry.Name())
+			if !mayProbe(childPath) {
+				continue
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				resolvedChild, evalErr := filepath.EvalSymlinks(childPath)
+				if evalErr != nil || !mayProbe(resolvedChild) {
+					continue
+				}
+				info, statErr := os.Stat(resolvedChild)
+				if statErr != nil || !info.IsDir() {
+					continue
+				}
+				childPath = resolvedChild
+			}
+			if !gitEntryMarksRoot(filepath.Join(childPath, ".git"), mayProbe) {
+				continue
+			}
+			_, commonDir, rel := gitDirectoryContext(childPath, mayProbe)
+			if commonDir == "" {
+				return localGitIdentity{}
+			}
+			if mayProbe(commonDir) {
+				if evalCommon, evalErr := filepath.EvalSymlinks(commonDir); evalErr == nil {
+					commonDir = evalCommon
+				}
+			}
+			if agreedCommonDir == "" {
+				agreedCommonDir = commonDir
+			} else if agreedCommonDir != commonDir {
+				return localGitIdentity{}
+			}
+			if rel == export.WorktreeLinked {
+				linkedCount++
+			}
+		}
+		if linkedCount == 0 || agreedCommonDir == "" {
+			return localGitIdentity{}
+		}
+		configPath := filepath.Join(agreedCommonDir, "config")
+		if !mayProbe(configPath) {
+			return localGitIdentity{}
+		}
+		worktreeRoot := filepath.Join(resolvedContainer, match.Leaf)
+		return localGitIdentity{
+			rootPath:       worktreeRoot,
+			repositoryPath: repositoryPathForGitContext(worktreeRoot, agreedCommonDir, mayProbe),
+			worktreeKind:   export.WorktreeLinked,
+			remotes:        readGitRemotes(configPath),
+		}
+	default:
+		return localGitIdentity{}
+	}
 }
 
 func safeLocalAbsolutePath(p string) bool {
@@ -422,11 +691,21 @@ func looksWindowsDrivePath(p string) bool {
 	return p[2] == '\\' || p[2] == '/'
 }
 
-func findLocalGitRoot(start string, mayProbe func(string) bool) string {
+func findLocalGitRoot(start, boundary string, mayProbe func(string) bool) string {
 	dir := filepath.Clean(start)
+	bound := ""
+	if boundary != "" {
+		bound = filepath.Clean(boundary)
+	}
 	for {
+		if bound != "" && !worktree.PathWithinRoot(dir, bound) {
+			return ""
+		}
 		if gitEntryMarksRoot(filepath.Join(dir, ".git"), mayProbe) {
 			return dir
+		}
+		if bound != "" && dir == bound {
+			return ""
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
