@@ -67,7 +67,9 @@ interface SavedFilters {
 }
 
 function validWindowDays(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return false;
+  const { from, to } = rollingRange(value);
+  return Boolean(parseLocalDate(from) && parseLocalDate(to));
 }
 
 let legacyLoaded = false;
