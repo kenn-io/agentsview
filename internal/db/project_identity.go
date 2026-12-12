@@ -1353,16 +1353,22 @@ func upsertSessionProjectIdentitySnapshotExec(
 		&existingRepoPath, &existingWorktreeRoot, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
 	)
 	liveRemoteUpdate := false
+	sourceOverridesCheckout := false
 	exactCheckout := false
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
-		// A source-recorded repository URL repairs a checkout-derived
-		// snapshot that never had a remote, but never replaces one that did.
+		// A source-recorded URL repairs an empty or ambiguous remote.
 		recordedRepair := obs.SourceRecorded && obs.GitRemote != "" &&
 			(existing == export.ProjectResolutionAmbiguous ||
 				(existing == export.ProjectResolutionResolved &&
 					strings.TrimSpace(existingRemote) == ""))
+		// A recorded URL supersedes a checkout-derived URL when this parse
+		// also proves the session's own cwd. Keep earlier source URLs intact.
+		sourceOverridesCheckout = obs.SourceRecorded && obs.PathExact && obs.GitRemote != "" &&
+			existing == export.ProjectResolutionResolved && existingRemote != "" &&
+			existingNormalizedRemote != obs.NormalizedRemote &&
+			(existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote)
 		// When a verified local checkout changes its remote on disk (for
 		// example after a repository rename or transfer), adopt the checkout's
 		// current remote so snapshots stay aligned with refreshed touches.
@@ -1392,10 +1398,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// A source-backed root equal to the stored one verifies it.
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
-			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
+			existingRepoPath == "" && existingWorktreeRoot == ""
 
-		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -1410,7 +1415,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				}
 			}
 			// Keep parser evidence even when the historical identity wins.
-			if obs.SourceRecorded {
+			if obs.SourceRecorded && (existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote) {
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE session_project_identity_snapshots
 					SET recorded_git_remote = ? WHERE session_id = ?`,
@@ -1445,7 +1450,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			}
 			return nil
 		}
-		if liveRemoteUpdate && !allowProjectCorrection && existingProject != "" {
+		if (liveRemoteUpdate || sourceOverridesCheckout) && !allowProjectCorrection && existingProject != "" {
 			obs.Project = existingProject
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -1498,11 +1503,10 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if existingMachine != "" && existingRemote == "" && obs.SourceRecorded {
-		// Reconcile the old evidence key across source and effective labels,
-		// even if the checkout disappeared and discovery now returns cwd.
+	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
+		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
-			ctx, tx, existingMachine, existingRoot, "",
+			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
 			return fmt.Errorf("reconciling recovered project identity root: %w", err)

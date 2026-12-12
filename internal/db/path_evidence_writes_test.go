@@ -113,3 +113,94 @@ func TestRemoteOriginChangeClearsPathEvidence(t *testing.T) {
 	require.Equal(t, "/new", root)
 	require.False(t, exact)
 }
+
+func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, repo, worktree string
+		want                 bool
+	}{
+		{name: "cwd only", want: true},
+		{name: "repository", repo: "/work/app"},
+		{name: "worktree", worktree: "/work/app"},
+		{name: "both", repo: "/work/app", worktree: "/work/app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Session{ID: tc.name, Project: tc.name, Machine: "local", Agent: "codex", Cwd: "/work/app"}
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, ObservedAt: time.Now()}
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+			fresh := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+			var exact bool
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
+			require.Equal(t, tc.want, exact)
+		})
+	}
+}
+
+func TestSourceRemoteReplacesUnverifiedCheckout(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	oldURL := "https://example.com/new/repo.git"
+	recordedURL := "https://example.com/old/repo.git"
+	started := time.Now().UTC().Format(time.RFC3339)
+	for _, id := range []string{"reparsed", "other"} {
+		s := Session{ID: id, Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app", StartedAt: &started, MessageCount: 1}
+		obs := export.ProjectIdentityObservation{SessionID: id, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, GitRemote: oldURL, ObservedAt: time.Now()}
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "app"))
+	}
+	fresh := export.ProjectIdentityObservation{SessionID: "reparsed", Project: "app", Machine: "local", RootPath: "/work/app", GitRemote: recordedURL, SourceRecorded: true, PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+	for _, tc := range []struct {
+		id, remote, repo string
+		exact            bool
+	}{{"reparsed", recordedURL, "", true}, {"other", oldURL, "/work/app", false}} {
+		var remote, repo string
+		var exact bool
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&remote, &repo, &exact))
+		require.Equal(t, tc.remote, remote, tc.id)
+		require.Equal(t, tc.repo, repo, tc.id)
+		require.Equal(t, tc.exact, exact, tc.id)
+	}
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+	require.Equal(t, 1, count, "the other session still supports the old aggregate")
+	exported, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, exported.Rows, 2)
+	for _, row := range exported.Rows {
+		require.NotNil(t, row.ProjectReference.Identity)
+		if row.ID == "reparsed" {
+			require.Equal(t, "example.com/old/repo", row.ProjectReference.Identity.NormalizedRemote)
+		} else {
+			require.Equal(t, "example.com/new/repo", row.ProjectReference.Identity.NormalizedRemote)
+			require.Empty(t, row.ProjectReference.Identity.RootKey)
+		}
+	}
+	// A previous reparse may have saved the source URL alongside the old checkout.
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET recorded_git_remote = ? WHERE session_id = 'other'`, recordedURL)
+	require.NoError(t, err)
+	fresh.SessionID = "other"
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+	require.Zero(t, count, "the old aggregate has no supporting session")
+}
+
+func TestSourceRemotePreservesEarlierSourceRemote(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	s := Session{ID: "source", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}
+	first := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, GitRemote: "https://example.com/old/repo.git", SourceRecorded: true, PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, first, s.Project))
+	later := first
+	later.GitRemote = "https://example.com/new/repo.git"
+	later.ObservedAt = first.ObservedAt.Add(time.Hour)
+	for range 2 {
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, later))
+	}
+	var remote, recorded string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &recorded))
+	require.Equal(t, first.GitRemote, remote)
+	require.Equal(t, first.GitRemote, recorded)
+}
