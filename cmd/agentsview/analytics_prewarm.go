@@ -11,12 +11,12 @@ import (
 
 // startAnalyticsPrewarm fills the usual dashboard windows after startup, after
 // sync activity, when analytics requests bring a new timezone, and after local
-// midnight moves the windows. Bursts of events collapse into one pending pass.
+// midnight moves the windows. Sync events arrive at the broadcaster's coalescing interval at most.
 // The returned func stops it.
 func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *server.Broadcaster) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	wakes, unsubscribe := broadcaster.SubscribeWakes()
+	wakes, unsubscribe := broadcaster.Subscribe()
 	zoneWakes := database.AnalyticsTimezoneWakes()
 	go func() {
 		defer close(done)
@@ -40,7 +40,7 @@ func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *se
 // waitForPrewarm blocks until another pass is due: a sync wake, a new
 // timezone, or a date rollover found by the quarter-hourly check. It reports
 // false when the prewarm should stop.
-func waitForPrewarm(ctx context.Context, wakes, zoneWakes <-chan struct{}, rolled func() bool) bool {
+func waitForPrewarm(ctx context.Context, wakes <-chan server.Event, zoneWakes <-chan struct{}, rolled func() bool) bool {
 	for {
 		timer := time.NewTimer(untilNextDay(time.Now()))
 		select {

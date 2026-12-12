@@ -21,6 +21,9 @@ type prewarmZones struct {
 // NoteAnalyticsTimezone records a request's timezone and wakes the prewarm
 // when it is new.
 func (db *DB) NoteAnalyticsTimezone(tz string) {
+	if tz == "Local" {
+		return
+	}
 	z := &db.prewarmZones
 	z.mu.Lock()
 	defer z.mu.Unlock()
