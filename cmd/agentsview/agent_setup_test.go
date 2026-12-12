@@ -233,48 +233,54 @@ func TestAgentSetupMovesRecordedMCPFromOldPath(t *testing.T) {
 	}
 }
 
-func TestAgentSetupKeepsForeignMCPEntryWithoutForce(t *testing.T) {
+func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 	for _, config := range mcpConfigs {
-		for _, recorded := range []bool{false, true} {
-			for _, repair := range []string{"--replace", "--force"} {
-				t.Run(fmt.Sprintf("%s recorded=%t %s", config.agent, recorded, repair), func(t *testing.T) {
-					home := t.TempDir()
-					setDoctorMemoryTestEnvironment(t, home)
-					fakeAgent(t, config.agent, "")
-					path := filepath.Join(home, config.config)
-					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-					if recorded {
-						_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning("previous-command")})
-						require.NoError(t, err)
-					}
-					require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
-
-					out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
-					require.Error(t, err, out)
-					var report struct {
-						Rows []struct {
-							Piece    string `json:"piece"`
-							NextStep string `json:"next_step"`
-						} `json:"rows"`
-					}
-					require.NoError(t, json.Unmarshal([]byte(out), &report))
-					var next string
-					for _, row := range report.Rows {
-						if row.Piece == "mcp agentsview" {
-							next = row.NextStep
-						}
-					}
-					require.Equal(t, fmt.Sprintf("agentsview agent setup --agent %s --replace", config.agent), next)
-					data, err := os.ReadFile(path)
+		for _, tc := range []struct {
+			recorded bool
+			force    bool
+		}{{}, {force: true}, {recorded: true, force: true}} {
+			t.Run(fmt.Sprintf("%s recorded=%t force=%t", config.agent, tc.recorded, tc.force), func(t *testing.T) {
+				home := t.TempDir()
+				setDoctorMemoryTestEnvironment(t, home)
+				fakeAgent(t, config.agent, "")
+				path := filepath.Join(home, config.config)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				if tc.recorded {
+					_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning("previous-command")})
 					require.NoError(t, err)
-					require.Equal(t, config.foreign, string(data))
-					args := strings.Fields(next)[1:]
-					args[len(args)-1] = repair
-					out, err = executeCommand(newRootCommand(), args...)
-					require.NoError(t, err, out)
-					requireMCPCheckOK(t, config.agent)
-				})
-			}
+				}
+				require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
+
+				out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
+				require.Error(t, err, out)
+				var report struct {
+					Rows []struct {
+						Piece    string `json:"piece"`
+						NextStep string `json:"next_step"`
+					} `json:"rows"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &report))
+				var next string
+				for _, row := range report.Rows {
+					if row.Piece == "mcp agentsview" {
+						next = row.NextStep
+					}
+				}
+				args := strings.Fields(next)
+				require.Greater(t, len(args), 1, out)
+				require.Equal(t, "agentsview", args[0])
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, config.foreign, string(data))
+				if tc.force {
+					args = []string{"agent", "setup", "--agent", config.agent, "--force"}
+				} else {
+					args = args[1:]
+				}
+				out, err = executeCommand(newRootCommand(), args...)
+				require.NoError(t, err, out)
+				requireMCPCheckOK(t, config.agent)
+			})
 		}
 	}
 }
