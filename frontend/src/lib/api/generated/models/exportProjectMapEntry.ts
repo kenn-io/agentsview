@@ -7,4 +7,5 @@ export interface ExportProjectMapEntry {
   display_label: string;
   identity?: ExportProjectIdentity;
   resolution: string;
+  start_folder_only?: boolean;
 }

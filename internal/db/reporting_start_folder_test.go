@@ -36,8 +36,16 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
 	require.Len(t, day.Hours[12].Joint.Projects, 3)
-	for _, entry := range day.Hours[12].Joint.Projects {
-		require.True(t, entry.StartFolderOnly)
+	hour := day.Hours[12]
+	require.Len(t, hour.Machines, 2)
+	for machine, part := range hour.Machines {
+		require.NotEmpty(t, part.Joint.Projects)
+		for _, entry := range part.Joint.Projects {
+			require.Equal(t, machine == hour.LocalMachineID, entry.StartFolderOnly)
+		}
+	}
+	for _, entry := range hour.Joint.Projects {
+		require.Equal(t, entry.DisplayLabel != "local", entry.StartFolderOnly)
 	}
 }
 

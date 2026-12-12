@@ -536,11 +536,15 @@ func reportingHoursFromMachineSource(
 		if source.startedInFolder == nil {
 			return nil
 		}
+		localMachineID := source.machineID("local", schemaVersion)
+		if source.reportingMachineID != "" {
+			localMachineID = source.reportingMachineID
+		}
 		return func(id string) bool {
 			original, _, virtual := strings.Cut(id, "\x00")
 			session, ok := sessionByID[original]
 			origin := source.sessionOrigin(session, schemaVersion)
-			if !ok || (origin != source.machineID("local", schemaVersion) && (source.reportingMachineID == "" || origin != source.reportingMachineID)) ||
+			if !ok || origin != localMachineID ||
 				!source.startedInFolder[original] {
 				return false
 			}

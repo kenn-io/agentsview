@@ -5418,6 +5418,8 @@ components:
           $ref: "#/components/schemas/ExportProjectIdentity"
         resolution:
           type: string
+        start_folder_only:
+          type: boolean
       required:
         - display_label
         - resolution

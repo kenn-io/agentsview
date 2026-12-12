@@ -497,11 +497,11 @@ func validateReportingBuckets(
 // ValidateReportingStartFolders checks the day export attribution options.
 func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
 	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion || !byMachine) {
-		return fmt.Errorf("--mark-start-folder requires --schema-version 9 and --by-machine")
+		return errors.New("--mark-start-folder requires --schema-version 9 and --by-machine")
 	}
 	for _, folder := range folders {
 		if folder == "" || !utf8.ValidString(folder) {
-			return fmt.Errorf("--mark-start-folder needs a non-empty UTF-8 path")
+			return errors.New("--mark-start-folder needs a non-empty UTF-8 path")
 		}
 	}
 	return nil
