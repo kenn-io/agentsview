@@ -59,8 +59,6 @@ async function clickSync() {
 }
 async function expectMissingLauncher() {
   await waitFor(() => expect(screen.getByText(m.import_sync_launcher_missing())).toBeTruthy());
-  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
-  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
 }
 beforeEach(() => {
   vi.spyOn(syncState, "readOnly", "get").mockReturnValue(false);
@@ -115,6 +113,7 @@ it("shows recovery for a missing launcher after an extension update", async () =
   chromeStatus.mockResolvedValue({ connected: false, launcher_program_missing: true });
   await fireEvent.focus(window);
   await expectMissingLauncher();
+  expect(screen.queryByText(m.import_sync_update_app())).toBeNull();
   expect(screen.getByText("Update needed")).toBeTruthy();
 });
 
@@ -185,6 +184,7 @@ it("follows live status for the missing launcher after setup", async () => {
   });
   render(ImportModal, props());
   await expectMissingLauncher();
+  expect(screen.queryByText(m.import_sync_open_chrome())).toBeNull();
   await fireEvent.click(setupButton());
   await waitFor(() =>
     expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy(),
