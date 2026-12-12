@@ -3,13 +3,19 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	avmcp "go.kenn.io/agentsview/internal/mcp"
+	"go.kenn.io/agentsview/internal/mcpdiscovery"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 const mwTestSchema = "agentsview_messages_window_test"
@@ -78,7 +84,8 @@ func mwOrdinalsOf(msgs []db.Message) []int {
 
 func TestPGGetMessagesWindow_Dialogue(t *testing.T) {
 	t.Parallel()
-	pgURL := testPGSchemaURL(t, mwTestSchema)
+	// Exercise schema setup without relying on a prebuilt template.
+	pgURL := testPGURL(t)
 	pg := mwEnsureSchema(t, pgURL)
 	t.Cleanup(func() { require.NoError(t, pg.Close()) })
 	store := mwNewStore(t, pgURL)
@@ -86,38 +93,86 @@ func TestPGGetMessagesWindow_Dialogue(t *testing.T) {
 	ctx := t.Context()
 	_, err := pg.ExecContext(ctx, `INSERT INTO sessions
 		(id, machine, project, agent, message_count, user_message_count, transcript_revision)
-		VALUES ('dialogue', 'test', 'proj', 'claude', 4, 1, '7')`)
+		VALUES ('dialogue', 'test', 'proj', 'claude', 5, 1, '7')`)
 	require.NoError(t, err)
 	_, err = pg.ExecContext(ctx, `INSERT INTO messages
-		(session_id, ordinal, role, content, thinking_text, dialogue_text)
+		(session_id, ordinal, role, content, thinking_text, dialogue_text, dialogue_is_content)
 		VALUES
-		('dialogue', 0, 'user', 'question', '', NULL),
-		('dialogue', 1, 'assistant', '[Thinking] plan. Answer.', 'plan', 'Answer.'),
-		('dialogue', 2, 'assistant', '[Bash] echo hi', '', ''),
-		('dialogue', 3, 'assistant', '[Thinking] old plan. Legacy.', 'old plan', NULL)`)
+		('dialogue', 0, 'user', 'question', '', NULL, TRUE),
+		('dialogue', 1, 'assistant', '[Thinking] plan. Answer.', 'plan', 'Answer.', FALSE),
+		('dialogue', 2, 'assistant', '[Bash] echo hi', '', '', FALSE),
+		('dialogue', 3, 'assistant', '[Thinking] old plan. Legacy.', 'old plan', NULL, FALSE),
+		('dialogue', 4, 'assistant', 'unclassified stored text', '', NULL, DEFAULT)`)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
 		window db.MessageWindow
 	}{
-		{name: "unbound", window: db.MessageWindow{Asc: true, Limit: 4}},
-		{name: "linear", window: db.MessageWindow{Asc: true, Limit: 4, ObservedRevision: new("")}},
-		{name: "around", window: db.MessageWindow{Around: new(1), Before: 1, After: 2, ObservedRevision: new("")}},
+		{name: "unbound", window: db.MessageWindow{Asc: true, Limit: 5}},
+		{name: "linear", window: db.MessageWindow{Asc: true, Limit: 5, ObservedRevision: new("")}},
+		{name: "around", window: db.MessageWindow{Around: new(1), Before: 1, After: 3, ObservedRevision: new("")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs, err := store.GetMessagesWindow(t.Context(), "dialogue", tc.window)
 			require.NoError(t, err)
-			require.Len(t, msgs, 4)
+			require.Len(t, msgs, 5)
 			assert.Equal(t, new("question"), msgs[0].DialogueText)
 			assert.Equal(t, new("Answer."), msgs[1].DialogueText)
 			assert.Equal(t, new(""), msgs[2].DialogueText)
 			assert.Nil(t, msgs[3].DialogueText)
+			assert.Nil(t, msgs[4].DialogueText)
 			assert.Equal(t, "[Thinking] plan. Answer.", msgs[1].Content)
 			if tc.window.ObservedRevision != nil {
 				assert.Equal(t, "7", *tc.window.ObservedRevision)
 			}
 		})
 	}
+	t.Run("MCPVisibleDialogue", func(t *testing.T) {
+		checkMCPVisibleDialogue(t, store)
+	})
+}
+
+func checkMCPVisibleDialogue(t *testing.T, store *Store) {
+	t.Helper()
+	directory := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	t.Cleanup(func() {
+		cancel()
+		require.ErrorIs(t, <-done, context.Canceled)
+	})
+	go func() {
+		done <- avmcp.ServeHTTP(ctx, avmcp.ServeOptions{
+			Service: service.NewReadOnlyBackend(store), DiscoveryDirectory: directory,
+		}, "127.0.0.1:0")
+	}()
+	var endpoint string
+	require.Eventually(t, func() bool {
+		endpoints, err := mcpdiscovery.List(directory)
+		if err != nil || len(endpoints) != 1 {
+			return false
+		}
+		endpoint = endpoints[0].URL
+		return true
+	}, 5*time.Second, 25*time.Millisecond)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+	conn, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close()) }()
+	res, err := conn.CallTool(ctx, &mcp.CallToolParams{Name: avmcp.ToolGetMessages, Arguments: map[string]any{
+		"session_id": "dialogue", "text_mode": "visible",
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+	page, ok := res.StructuredContent.(map[string]any)
+	require.True(t, ok, "structured content: %T", res.StructuredContent)
+	assert.EqualValues(t, 1, page["filtered"])
+	assert.Equal(t, []any{
+		map[string]any{"ordinal": float64(0), "role": "user", "content": "question"},
+		map[string]any{"ordinal": float64(1), "role": "assistant", "content": "Answer."},
+		map[string]any{"ordinal": float64(3), "role": "assistant", "content": "[Thinking] old plan. Legacy.", "gap": "visible_text_unavailable"},
+		map[string]any{"ordinal": float64(4), "role": "assistant", "content": "unclassified stored text", "gap": "visible_text_unavailable"},
+	}, page["messages"])
 }
 
 // TestPGGetMessagesWindow_AroundMidSession mirrors

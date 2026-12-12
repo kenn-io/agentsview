@@ -420,11 +420,12 @@ content still contains the thinking.
   because the indexed text does not change.
 - Hosted `raw_message_dialogue` stores an empty `dialogue_text` with
   `is_content` set, and payload loads restore it from the payload's content.
-- PostgreSQL and ClickHouse replicas keep no marker. They rewrite existing
-  copies once from schema setup, guarded by the `dialogue_dedupe_v1` and
-  `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation
-  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old
-  string under the null mask.
+- PostgreSQL sets `messages.dialogue_is_content` for known copies. Schema setup
+  rewrites explicit copies once, guarded by `dialogue_dedupe_v1`. Rows already
+  deduplicated without a marker stay unclassified until republished.
+- ClickHouse keeps no row marker. Schema setup rewrites copies once, guarded by
+  `agentsview_dialogue_deduplicated`. The mutation must write `''` beneath the
+  NULL; an UPDATE to plain NULL keeps the old string under the null mask.
 
 Data version 146 reparses providers with dialogue classification in place,
 including the shared Codex parser. Retained sources that cannot be reparsed keep
