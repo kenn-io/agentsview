@@ -2867,13 +2867,16 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 				s.MessageCount = 1
 				insertExportSession(t, d, s)
 			}
-			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{Project: "p", StartFolders: []string{"/home"}}})
+			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Filter: SessionFilter{Project: "p", StartFolders: []string{"/home"}}})
 			if tc.wantErr {
 				require.ErrorContains(t, err, "archive local installation identity")
 				return
 			}
 			require.NoError(t, err)
 			assert.ElementsMatch(t, tc.want, sessionExportRowIDs(result.Rows))
+			for _, row := range result.Rows {
+				assert.Equal(t, "/home", row.StartFolder, row.ID)
+			}
 		})
 	}
 }
@@ -2895,6 +2898,7 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		resolution                                   export.ProjectResolution
 	}{
 		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
+		{id: "uppercase", machine: "THIS-MACHINE", root: "/uppercase", repo: "/uppercase", want: "/uppercase"},
 		{id: "literal-backslash", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
 		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},

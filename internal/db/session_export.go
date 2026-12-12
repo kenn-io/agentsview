@@ -538,10 +538,10 @@ func (db *DB) attachSessionExportMachineFields(
 		if opts.Locality {
 			row.Locality = ids.locality(row.Agent, row.Machine, archiveID, local)
 		}
-		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+		if !opts.StartFolders || local == "" || !strings.EqualFold(ids.origin(row.Machine, archiveID), local) {
 			row.StartFolder = ""
 		}
-		if local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local {
+		if local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || !strings.EqualFold(ids.origin(row.Machine, archiveID), local) {
 			row.ProjectRoot = ""
 		}
 	}
