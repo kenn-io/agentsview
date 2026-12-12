@@ -11,7 +11,7 @@ import (
 func TestPathEvidenceClearedByChangedWrites(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	s := Session{ID: "devbox~incremental", Project: "project", Machine: "devbox", Agent: "claude", Cwd: "/old"}
+	s := Session{ID: "devbox~incremental", Project: "project", Machine: "devbox", Agent: "grok", Cwd: "/old"}
 	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "devbox", RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "project"))
 	obs = export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "devbox", RootPath: "/new", GitRemote: "https://example.com/org/repo.git", SourceRecorded: true, ObservedAt: time.Now()}

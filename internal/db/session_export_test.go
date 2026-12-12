@@ -271,7 +271,7 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 		ID:               "stable-project-session",
 		Project:          "/Users/alice/private/project",
 		Machine:          "laptop",
-		Agent:            "codex",
+		Agent:            "grok",
 		Cwd:              "/Users/alice/private/project/pkg",
 		StartedAt:        Ptr("2026-05-01T10:00:00Z"),
 		EndedAt:          Ptr("2026-05-01T10:01:00Z"),
@@ -388,7 +388,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	ctx := t.Context()
 	insertExportSession(t, d, Session{
 		ID: "machine-root-session", Project: "local-app", Machine: "laptop",
-		Agent: "codex", Cwd: "/workspace/local-app",
+		Agent: "grok", Cwd: "/workspace/local-app",
 		StartedAt: Ptr("2026-05-01T10:00:00Z"),
 		EndedAt:   Ptr("2026-05-01T10:01:00Z"),
 	})

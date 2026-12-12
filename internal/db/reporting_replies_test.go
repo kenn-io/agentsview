@@ -230,7 +230,7 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 					project = "private-folder"
 				}
 				insertSession(t, d, id, project, func(s *Session) {
-					s.Agent, s.Machine = "codex", "local"
+					s.Agent, s.Machine = "grok", "local"
 					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 				})
 				messages := []Message{
@@ -590,7 +590,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 
 	addSession := func(id, project, cwd string, tokens int) {
 		insertSession(t, d, id, project, func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "codex", "local", cwd
+			s.Agent, s.Machine, s.Cwd = "grok", "local", cwd
 			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 		})
 		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{
@@ -924,32 +924,32 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 		checkOldScoped bool
 	}{
 		{
-			name: "same checkout root", agent: "codex", project: "old-name", cwd: "/workspace/repo",
+			name: "same checkout root", agent: "grok", project: "old-name", cwd: "/workspace/repo",
 			snap:           obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeMain, false),
 			touchObs:       []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
 			wantRemotes:    map[string]int64{"example.com/org/new-name": 10, "example.com/org/old-name": 20},
 			checkOldScoped: true,
 		},
 		{
-			name: "linked worktree snapshot with main checkout touch", agent: "claude", project: "old-name", cwd: "/workspace/repo/.claude/worktrees/wt-1",
+			name: "linked worktree snapshot with main checkout touch", agent: "grok", project: "old-name", cwd: "/workspace/repo/.claude/worktrees/wt-1",
 			snap:        obs("old-name", "/workspace/repo/.claude/worktrees/wt-1", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeLinked, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
 			wantRemotes: map[string]int64{"example.com/org/new-name": 10, "example.com/org/old-name": 20},
 		},
 		{
-			name: "unrelated repository touch preserves starting project", agent: "codex", project: "app", cwd: "/workspace/app",
+			name: "unrelated repository touch preserves starting project", agent: "grok", project: "app", cwd: "/workspace/app",
 			snap:        obs("app", "/workspace/app", "/workspace/app", "https://example.com/org/app.git", export.WorktreeMain, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("other", "/workspace/other", "/workspace/other", "https://example.com/org/other.git", export.WorktreeMain, false), {}},
 			wantRemotes: map[string]int64{"example.com/org/other": 10, "example.com/org/app": 20},
 		},
 		{
-			name: "snapshot already on the new remote", agent: "claude", project: "old-name", cwd: "/workspace/repo",
+			name: "snapshot already on the new remote", agent: "grok", project: "old-name", cwd: "/workspace/repo",
 			snap:        obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
 			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
 		},
 		{
-			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "codex", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
+			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "grok", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
 			snap: obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
 			touchObs: []export.ProjectIdentityObservation{
 				obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, false),
@@ -1069,7 +1069,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	childTouch.DisplayLabel = "captured-child-label"
 	childTouch.LocalAncestorRootKeys = []string{parentRootKey}
 
-	seedTouchSession(t, d, "nested-live", "claude", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
+	seedTouchSession(t, d, "nested-live", "grok", "child-repo", "/workspace/parent/child", childOld, [][]export.ProjectReference{
 		{childTouch}, nil,
 	})
 	_, err := d.AssignSessionProject(ctx, "nested-live", "manual_override")
@@ -1166,7 +1166,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	insertSession(t, d, "s", "notes", func(s *Session) {
-		s.Agent, s.Machine = "claude", "local"
+		s.Agent, s.Machine = "grok", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
 	})
 	legacy := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "b", Machine: "local", RootPath: "/work/a/b"})
@@ -1201,7 +1201,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 
 	// The folder at the collapsed spelling appears later and owns the key.
 	insertSession(t, d, "sibling", "b", func(s *Session) {
-		s.Agent, s.Machine, s.Cwd = "claude", "local", "/work/a/b"
+		s.Agent, s.Machine, s.Cwd = "grok", "local", "/work/a/b"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
 	})
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
