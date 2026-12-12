@@ -412,9 +412,12 @@ func TestGenerateClaude_FailedResult(t *testing.T) {
 		assert.Contains(t, err.Error(), "Not logged in · Please run /login")
 		assert.Empty(t, result.Content)
 	}
+	bin := fakeClaudeBin(t, `[{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}]`, 1)
+	_, err := generateClaude(t.Context(), bin, "test", nil)
+	require.ErrorContains(t, err, "error_max_turns")
 }
 
-func TestGenerateClaude_ExitStatus(t *testing.T) {
+func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
 	tests := []struct {
 		name       string
 		stdout     string
@@ -423,10 +426,10 @@ func TestGenerateClaude_ExitStatus(t *testing.T) {
 		wantErr    bool
 	}{
 		{
-			name:     "non-zero exit with valid result",
-			stdout:   `[{"type":"result","result":"# Analysis\nDone.","modelUsage":{"m1":{}}}]`,
-			exitCode: 1,
-			wantErr:  true,
+			name:       "non-zero exit with valid result",
+			stdout:     `[{"type":"result","result":"# Analysis\nDone.","modelUsage":{"m1":{}}}]`,
+			exitCode:   1,
+			wantResult: "# Analysis\nDone.",
 		},
 		{
 			name:     "non-zero exit with empty result",
@@ -471,9 +474,6 @@ func TestGenerateClaude_ExitStatus(t *testing.T) {
 
 			if tt.wantErr {
 				require.Error(t, err)
-				if tt.name == "non-zero exit with valid result" {
-					assert.Contains(t, err.Error(), "# Analysis\nDone.")
-				}
 				return
 			}
 			require.NoError(t, err)
@@ -622,11 +622,25 @@ func TestGenerateClaude_SuccessNotDiscarded(t *testing.T) {
 
 func TestParseCLIResult(t *testing.T) {
 	tests := []struct {
-		name       string
-		input      string
-		wantResult string
-		wantModel  string
+		name        string
+		input       string
+		wantResult  string
+		wantModel   string
+		wantSubtype string
+		wantError   bool
 	}{
+		{
+			name:        "array error after other event",
+			input:       `[{"type":"system"},{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}]`,
+			wantSubtype: "error_max_turns",
+			wantError:   true,
+		},
+		{
+			name:       "legacy error",
+			input:      `{"result":"Not logged in","is_error":true}`,
+			wantResult: "Not logged in",
+			wantError:  true,
+		},
 		{
 			name:       "array format with result event",
 			input:      `[{"type":"result","result":"# Summary","modelUsage":{"claude-3":{}}}]`,
@@ -660,10 +674,11 @@ func TestParseCLIResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, model, isError := parseCLIResult([]byte(tc.input))
+			result, model, subtype, isError := parseCLIResult([]byte(tc.input))
 			assert.Equal(t, tc.wantResult, result)
 			assert.Equal(t, tc.wantModel, model)
-			assert.False(t, isError)
+			assert.Equal(t, tc.wantSubtype, subtype)
+			assert.Equal(t, tc.wantError, isError)
 		})
 	}
 }
