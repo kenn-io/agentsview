@@ -275,15 +275,6 @@ func TestLocalEmbeddingsModelMigration(t *testing.T) {
 	t.Cleanup(func() {
 		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings, stopLocalEmbeddingServer = oldEndpoint, oldInstall, oldInspect, oldStop
 	})
-	t.Run("missing model requires approval", func(t *testing.T) {
-		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
-		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			_, err := opts.Confirm(ctx, 66_000_000)
-			return embedlocal.Installation{}, err
-		}
-		_, err := resolveLocalEmbeddings(t.Context(), embedlocal.ArcticXSModel, config.VectorEmbeddingsServerConfig{}, nil, nil)
-		require.ErrorIs(t, err, errLocalDownloadNotApproved)
-	})
 	for _, secondRestart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart old server once, retry fails=%t", secondRestart), func(t *testing.T) {
 			calls, stops := 0, 0

@@ -767,6 +767,12 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				return stub.URL + "/v1", nil
 			}
 			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				if opts.Confirm == nil {
+					if installed.Load() && opts.Model == embedlocal.ArcticXSModel {
+						return embedlocal.Installation{DataDir: opts.DataDir, Executable: "fixture"}, nil
+					}
+					return embedlocal.Installation{}, errors.New("model missing")
+				}
 				installs.Add(1)
 				approved, err := opts.Confirm(ctx, 295_000_000)
 				if err != nil {
@@ -1510,6 +1516,12 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 		return encoder.URL + "/v1", nil
 	}
 	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm == nil {
+			if installed.Load() && opts.Model == embedlocal.ArcticXSModel {
+				return embedlocal.Installation{DataDir: opts.DataDir, Executable: "fixture"}, nil
+			}
+			return embedlocal.Installation{}, errors.New("model missing")
+		}
 		allowed, err := opts.Confirm(ctx, 100)
 		if err != nil {
 			return embedlocal.Installation{}, err

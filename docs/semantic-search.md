@@ -31,7 +31,8 @@ Full-text search stays available while indexing runs.
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses Kit's shared local server by default;
 an explicit Nomic recipe can also use a running Ollama server. If the local
-server needs files, the CLI asks before downloading them. Searches and automatic builds reuse installed files,
+server needs files, the CLI asks before downloading them. Searches and
+automatic builds reuse installed files,
 and they point you to the CLI when a download needs approval. If you decline,
 the download and build stop.
 
@@ -60,9 +61,9 @@ The default recipe uses Arctic XS with 384 dimensions, 4,000 input characters,
 512 context tokens, and `Represent this sentence for searching relevant passages: `
 for queries. The first download is about 66 MB. Users of the default Nomic
 recipe get Arctic XS in the background; keyword search remains available while
-the new index builds. Explicit models and customized Nomic recipes keep their settings,
-including empty prefixes. Arctic XS and untagged `nomic-embed-text` use automatic discovery
-without a server table. Tagged recipes such as
+the new index builds. Configs that name a model keep their settings, including
+empty prefixes. Arctic XS and untagged `nomic-embed-text` use automatic
+discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
 
@@ -305,9 +306,13 @@ can take roughly `batch_size × concurrency ×` the time for one input.
 A built-in server has no `endpoint`; it uses either automatic discovery or a
 server with `local = true`. It runs one of two programs:
 
-- **Kit's shared local server.** Runs Arctic XS or Nomic on the local machine.
-- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a GPU when
-  one is available, such as Metal on Apple Silicon. It can process several
+- **Kit's shared local server.** Runs Arctic XS or `nomic-embed-text` with
+  ONNX Runtime on the CPU and has no GPU support yet. Because it embeds one input at a time
+  across all requests, `batch_size` and `concurrency` do not change its
+  throughput; they only change how long each request waits. A full Nomic
+  2,048-token chunk can take a few seconds on a laptop CPU.
+- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a
+  GPU when one is available, such as Metal on Apple Silicon. It can process several
   inputs in one request together, so larger batches help it.
 
 #### Built-in defaults

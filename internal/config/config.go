@@ -727,7 +727,7 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 	} else if local {
 		info, ok := embedlocal.TextInfoFor(c.Model)
 		if !ok || c.Dimension != info.Dimensions {
-			return fmt.Errorf("[vector.embeddings] dimension must match the built-in model width for local %q", c.Model)
+			return fmt.Errorf("[vector.embeddings] dimension must match the built-in model width for local %q; set model = \"nomic-embed-text\" to keep Nomic", c.Model)
 		}
 	}
 	return nil
@@ -2541,12 +2541,6 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Model = defaultModel
-		for _, key := range []string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"} {
-			if meta.IsDefined("vector", "embeddings", key) {
-				c.Vector.Embeddings.Model = defaultNomicModel
-				break
-			}
-		}
 		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
 			c.Vector.Embeddings.Dimension = info.Dimensions
@@ -4790,7 +4784,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == c.Vector.Embeddings.Model
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == defaultModel
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
 			name, _ := embeddings["default_server"].(string)
