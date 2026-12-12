@@ -779,38 +779,32 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-// installArcticXS downloads and verifies the Arctic XS model under an idle
+// installGranite30M downloads and verifies the Granite 30M model under an idle
 // lease, so waiting between retries never keeps the daemon awake.
-func installArcticXS(ctx context.Context, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker) error {
+func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	release, ok := idle.BeginWork()
 	if !ok {
 		return errors.New("daemon is draining")
 	}
 	defer release()
-	_, err := resolveLocalEmbeddings(ctx, embedlocal.ArcticXSModel, deployment, func(context.Context, int64) (bool, error) { return true, nil }, nil)
+	dir, err := embedlocal.DefaultDir()
+	if err != nil {
+		return err
+	}
+	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
 	return err
 }
 
-func migrateLocalModel(ctx context.Context, indexes []*vector.Index, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
-	nomic := false
-	for _, ix := range indexes {
-		found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
-		if err != nil {
-			log.Printf("search by meaning: check existing index: %v", err)
-			return
-		}
-		nomic = nomic || found
-	}
-	if localModelUsable(ctx, embedlocal.ArcticXSModel) {
-		if nomic {
-			notify()
-		}
+func migrateLocalModel(ctx context.Context, ix *vector.Index, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
+	nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+	if err != nil {
+		log.Printf("search by meaning: check existing index: %v", err)
 		return
 	}
 	if !nomic && !localModelUsable(ctx, embedlocal.TextModel) {
 		return
 	}
-	for err := installArcticXS(ctx, deployment, idle); err != nil; err = installArcticXS(ctx, deployment, idle) {
+	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -943,11 +937,11 @@ func setupVectorServing(
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
-		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.ArcticXSModel {
+		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
 			migrationDone = make(chan struct{})
 			go func() {
 				defer close(migrationDone)
-				migrateLocalModel(warmCtx, []*vector.Index{ix, recallIX}, selectedServer, idle, func() {
+				migrateLocalModel(warmCtx, ix, idle, func() {
 					scheduler.Notify()
 					if cfg.Vector.Embed.Recall {
 						recallScheduler.Notify()

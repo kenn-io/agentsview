@@ -94,30 +94,6 @@ func (p PGConfig) PushVectorsEnabled() bool {
 	return p.PushVectors == nil || *p.PushVectors
 }
 
-// pushesReplicaVectors reports whether a PG or ClickHouse target with a URL
-// pushes vectors.
-func (c *Config) pushesReplicaVectors() (bool, error) {
-	pg, err := c.ResolvePGTargets()
-	if err != nil {
-		return false, err
-	}
-	for _, target := range pg {
-		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-			return true, nil
-		}
-	}
-	ch, err := c.ResolveClickHouseTargets()
-	if err != nil {
-		return false, err
-	}
-	for _, target := range ch {
-		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 type pgEnvOverrides struct {
 	URL         string
 	Schema      string
@@ -346,7 +322,7 @@ func (s VectorEmbeddingsServerConfig) FillShape() (batchSize, concurrency int) {
 }
 
 const (
-	defaultModel            = embedlocal.ArcticXSModel
+	defaultModel            = embedlocal.Granite30MModel
 	defaultNomicModel       = "nomic-embed-text"
 	nomicMaxInputChars      = 4000
 	nomicModelContextTokens = 2048
@@ -2574,10 +2550,8 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
 	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
-		// A target that can't resolve can't push, so its error leaves the default.
-		pushes, _ := c.pushesReplicaVectors()
 		c.Vector.Embeddings.Model = defaultModel
-		if nomic || pushes {
+		if nomic {
 			c.Vector.Embeddings.Model = defaultNomicModel
 		}
 		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
@@ -4918,7 +4892,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
-		if model, _ := embeddings["model"].(string); model != "" && model != defaultModel {
+		if model, _ := embeddings["model"].(string); model != "" && model != defaultModel && model != defaultNomicModel {
 			return nil
 		}
 		if _, ok := embeddings["servers"]; ok {
@@ -4927,8 +4901,23 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		if pushes, err := c.pushesReplicaVectors(); err != nil || pushes {
+		pg, err := c.ResolvePGTargets()
+		if err != nil {
 			return err
+		}
+		for _, target := range pg {
+			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+				return nil
+			}
+		}
+		ch, err := c.ResolveClickHouseTargets()
+		if err != nil {
+			return err
+		}
+		for _, target := range ch {
+			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+				return nil
+			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)

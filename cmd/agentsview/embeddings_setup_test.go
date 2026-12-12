@@ -284,7 +284,8 @@ func TestSharedChoiceWithNomicRecipe(t *testing.T) {
 		wantAutomatic                bool
 	}{
 		{"installed Nomic migrates", "", embedlocal.TextModel, true},
-		{"Nomic recipe with only Arctic installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.ArcticXSModel, false},
+		{"explicit Nomic shared choice", "[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\nmax_input_chars = 4000\nmodel_context_tokens = 2048\nquery_prefix = 'search_query: '\ndocument_prefix = 'search_document: '\n", embedlocal.TextModel, true},
+		{"Nomic recipe with only Granite installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.Granite30MModel, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
@@ -308,6 +309,9 @@ func TestSharedChoiceWithNomicRecipe(t *testing.T) {
 			resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
 			assert.Equal(t, tc.wantAutomatic, choice.automatic)
 			assert.Equal(t, tc.wantAutomatic, resolved.Vector.Enabled)
+			if tc.name == "explicit Nomic shared choice" {
+				assert.Equal(t, embedlocal.TextModel, resolved.Vector.Embeddings.Model)
+			}
 		})
 	}
 }
@@ -795,7 +799,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			}
 			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				if opts.Confirm == nil {
-					if installed.Load() && opts.Model == embedlocal.ArcticXSModel {
+					if installed.Load() && opts.Model == embedlocal.Granite30MModel {
 						return embedlocal.Installation{DataDir: opts.DataDir, Executable: "fixture"}, nil
 					}
 					return embedlocal.Installation{}, errors.New("model missing")
@@ -1186,18 +1190,12 @@ func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 	}
 }
 
-func TestLiveEmbeddingsSetupDisclosesVerifiedRepairSize(t *testing.T) {
+func TestLiveEmbeddingsSetupDisclosesVerifiedDownloadSize(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	shared, err := embedlocal.DefaultDir()
-	require.NoError(t, err)
-	modelDir := filepath.Join(shared, "snowflake-arctic-embed-xs", "d8c86521100d3556476a063fc2342036d45c106f")
-	require.NoError(t, os.MkdirAll(modelDir, 0o700))
-	// Correct metadata hides corrupt content from Inspect's inexpensive probe.
-	require.NoError(t, os.WriteFile(filepath.Join(modelDir, "tokenizer.json"), make([]byte, 711649), 0o600))
 	oldInspect, oldEndpoint, oldInstall := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
@@ -1239,7 +1237,7 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedRepairSize(t *testing.T) {
 	require.NoError(t, owner.Setup(retry.MissingBytes))
 	<-owner.done
 	assert.Equal(t, retry.MissingBytes, requiredBytes.Load())
-	assert.True(t, approved.Load(), "Retry must approve the verified size disclosed after repair was refused")
+	assert.True(t, approved.Load(), "Retry must approve the verified download size")
 }
 
 func TestCLIEmbeddingsSetup(t *testing.T) {
@@ -1560,7 +1558,7 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 	}
 	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		if opts.Confirm == nil {
-			if installed.Load() && opts.Model == embedlocal.ArcticXSModel {
+			if installed.Load() && opts.Model == embedlocal.Granite30MModel {
 				return embedlocal.Installation{DataDir: opts.DataDir, Executable: "fixture"}, nil
 			}
 			return embedlocal.Installation{}, errors.New("model missing")

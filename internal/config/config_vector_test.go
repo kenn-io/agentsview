@@ -160,16 +160,16 @@ func TestVectorConfigValidate(t *testing.T) {
 			wantErr: "local requires a supported built-in model",
 		},
 		{
-			name: "local Arctic accepts its width",
+			name: "local Granite accepts its width",
 			mutate: func(c *VectorConfig) {
-				c.Embeddings.Model, c.Embeddings.Dimension = embedlocal.ArcticXSModel, 384
+				c.Embeddings.Model, c.Embeddings.Dimension = embedlocal.Granite30MModel, 384
 				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
 			},
 		},
 		{
-			name: "local Arctic rejects a reduced width",
+			name: "local Granite rejects a reduced width",
 			mutate: func(c *VectorConfig) {
-				c.Embeddings.Model, c.Embeddings.Dimension, c.Embeddings.RequestDimensions = embedlocal.ArcticXSModel, 256, true
+				c.Embeddings.Model, c.Embeddings.Dimension, c.Embeddings.RequestDimensions = embedlocal.Granite30MModel, 256, true
 				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
 			},
 			wantErr: "dimension must match the built-in model width",
@@ -680,14 +680,14 @@ func minimalServers() map[string]any {
 // isolation) is covered, including per-server defaults and the ability to
 // explicitly override a zero-value field like max_retries.
 func TestVectorConfigTOMLLoad(t *testing.T) {
-	t.Run("enabled only selects the Arctic recipe", func(t *testing.T) {
+	t.Run("enabled only selects the Granite recipe", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true}})
 		c := cfg.Vector.Embeddings
-		assert.Equal(t, embedlocal.ArcticXSModel, c.Model)
+		assert.Equal(t, embedlocal.Granite30MModel, c.Model)
 		assert.Equal(t, 384, c.Dimension)
 		assert.Equal(t, 4000, c.MaxInputChars)
 		assert.Equal(t, 512, c.ModelContextTokens)
-		assert.Equal(t, "Represent this sentence for searching relevant passages: ", c.QueryPrefix)
+		assert.Empty(t, c.QueryPrefix)
 		assert.Empty(t, c.DocumentPrefix)
 	})
 	t.Run("implicit Nomic recipe preserves explicit overrides", func(t *testing.T) {
@@ -1384,46 +1384,4 @@ func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 	_, eligible, err := cfg.SharedVectorSetup(nil)
 	require.NoError(t, err)
 	assert.True(t, eligible)
-}
-
-func TestReplicaVectorPushKeepsImplicitNomic(t *testing.T) {
-	off := map[string]any{"push_vectors": false}
-	for _, tc := range []struct {
-		name, pgURL, chURL string
-		config             map[string]any
-		want               string
-	}{
-		{
-			"config postgres URL", "", "",
-			map[string]any{"pg": map[string]any{"url": "postgres://db.example/archive"}},
-			defaultNomicModel,
-		},
-		{
-			"config clickhouse URL", "", "",
-			map[string]any{"clickhouse": map[string]any{"url": "clickhouse://db.example/archive"}},
-			defaultNomicModel,
-		},
-		{"env postgres URL", "postgres://db.example/archive", "", nil, defaultNomicModel},
-		{"env clickhouse URL", "", "clickhouse://db.example/archive", nil, defaultNomicModel},
-		{"push disabled", "postgres://db.example/archive", "", map[string]any{"pg": off}, embedlocal.ArcticXSModel},
-		{
-			"default target push disabled", "postgres://db.example/archive", "",
-			map[string]any{"default_pg": "a", "pg": map[string]any{"a": off, "b": map[string]any{"push_vectors": false}}},
-			embedlocal.ArcticXSModel,
-		},
-		{
-			"default target pushes", "postgres://db.example/archive", "",
-			map[string]any{"default_pg": "a", "pg": map[string]any{"a": map[string]any{}, "b": off}},
-			defaultNomicModel,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("AGENTSVIEW_PG_URL", tc.pgURL)
-			t.Setenv("AGENTSVIEW_CLICKHOUSE_URL", tc.chURL)
-			config := map[string]any{"vector": map[string]any{"enabled": true}}
-			maps.Copy(config, tc.config)
-			cfg := loadMinimalWithConfig(t, config)
-			assert.Equal(t, tc.want, cfg.Vector.Embeddings.Model)
-		})
-	}
 }

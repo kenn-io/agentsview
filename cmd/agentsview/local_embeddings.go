@@ -8,7 +8,6 @@ import (
 	"io"
 	"sync"
 
-	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
@@ -19,7 +18,6 @@ import (
 var (
 	localEmbeddingEndpoint   = embedlocal.Endpoint
 	installLocalEmbeddings   = embedlocal.Install
-	stopLocalEmbeddingServer = stopOldLocalEmbeddingServer
 	errLocalApprovalRequired = errors.New("local embedding download requires approval")
 	// errLocalDownloadNotApproved means the local model is missing and only an
 	// interactive build can approve its download. Retrying cannot clear it.
@@ -32,8 +30,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 	}
 	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
 	endpoint, err := localEmbeddingEndpoint(ctx, opts)
-	restart, needsRestart := errors.AsType[*embedlocal.RestartRequiredError](err)
-	if !errors.Is(err, embedlocal.ErrNotFound) && !needsRestart {
+	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
 	opts.DataDir, err = embedlocal.DefaultDir()
@@ -52,32 +49,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
-	if restart == nil {
-		endpoint, err = localEmbeddingEndpoint(ctx, opts)
-		restart, needsRestart = errors.AsType[*embedlocal.RestartRequiredError](err)
-		if !needsRestart {
-			return endpoint, err
-		}
-	}
-	if err := stopLocalEmbeddingServer(ctx, opts.DataDir, restart.PID); err != nil {
-		return "", err
-	}
 	return localEmbeddingEndpoint(ctx, opts)
-}
-
-func stopOldLocalEmbeddingServer(ctx context.Context, dir string, pid int) error {
-	manager := daemon.Manager{
-		Store:    daemon.RuntimeStore{Dir: dir, Prefix: embedlocal.Service},
-		Discover: daemon.DiscoverOptions{RequirePIDAlive: true, Probe: daemon.ProbeOptions{ExpectedService: embedlocal.Service}},
-	}
-	rec, _, found, err := manager.Find(ctx)
-	if err != nil {
-		return err
-	}
-	if !found || rec.PID != pid {
-		return fmt.Errorf("embedding server PID %d is no longer the recorded server", pid)
-	}
-	return stopDaemonProcess(rec, serveStopGraceTimeout)
 }
 
 // prepareLocalEmbeddings asks before downloading the local model. When the
@@ -172,10 +144,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if err != nil {
 			return err
 		}
-		if status.Installing {
-			return fmt.Errorf("%w: model download in progress", errLocalDownloadNotApproved)
-		}
-		if status.OllamaAvailable || status.DownloadBytes == 0 {
+		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
 			return nil
 		}
 		_, err = resolve(ctx)

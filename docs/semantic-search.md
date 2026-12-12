@@ -57,16 +57,12 @@ assumes it accepts the field until the next start. Restart AgentsView after the
 server recovers if it rejects the field. A shared server that leaves AgentsView
 off its list, or that AgentsView can't read, changes nothing.
 
-The default recipe uses Arctic XS with 384 dimensions, 4,000 input characters,
-512 context tokens, and `Represent this sentence for searching relevant passages: `
-for queries. The first download is about 66 MB. Users of the default Nomic
-recipe get Arctic XS in the background; keyword search remains available while
-the new index builds. If automatic discovery previously used Ollama for Nomic,
-the default switches to Kit's CPU server for Arctic XS. To keep using Ollama,
-set `model = "nomic-embed-text"` under `[vector.embeddings]`. Configs that name
-a model, customize the recipe, or push vectors to a PostgreSQL or ClickHouse
-replica keep their settings, including empty prefixes.
-Arctic XS and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
+The default recipe uses Granite 30M with 384 dimensions, 4,000 input characters,
+512 context tokens, and empty query and document prefixes. The model download is
+about 63 MB. Users of the default Nomic recipe get Granite 30M in the background;
+keyword search remains available while the new index builds. Configs that name a
+model or customize the recipe keep their settings, including empty prefixes.
+Granite 30M and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
 
@@ -191,12 +187,12 @@ when adding the server table:
 enabled = true
 
 [vector.embeddings]
-model = "snowflake-arctic-embed-xs"
-dimension = 384
+model = "nomic-embed-text"
+dimension = 768
 max_input_chars = 4000
-model_context_tokens = 512
-query_prefix = "Represent this sentence for searching relevant passages: "
-document_prefix = ""
+model_context_tokens = 2048
+query_prefix = "search_query: "
+document_prefix = "search_document: "
 default_server = "shared"
 
 [vector.embeddings.servers.shared]
@@ -207,7 +203,7 @@ Set `default_server = "shared"` under `[vector.embeddings]` for searches and
 scheduled builds, or run `agentsview index embeddings build --using shared` for
 a single build. To reuse the active generation so only new or changed content
 needs embedding, keep your existing model, dimensions, prefixes, suffix, and
-input cap. `local = true` supports Arctic XS and `nomic-embed-text`,
+input cap. `local = true` supports Granite 30M and `nomic-embed-text`,
 `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`, and it cannot be
 combined with `endpoint`. Keep the same model spelling when you switch servers,
 because changing model identity requires rebuilding the index.
@@ -309,7 +305,7 @@ can take roughly `batch_size × concurrency ×` the time for one input.
 A built-in server has no `endpoint`; it uses either automatic discovery or a
 server with `local = true`. It runs one of two programs:
 
-- **Kit's shared local server.** Runs Arctic XS or `nomic-embed-text` with
+- **Kit's shared local server.** Runs Granite 30M or `nomic-embed-text` with
   ONNX Runtime on the CPU and has no GPU support yet. Because it embeds one input at a time
   across all requests, `batch_size` and `concurrency` do not change its
   throughput; they only change how long each request waits. A full Nomic
