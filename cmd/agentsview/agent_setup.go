@@ -153,8 +153,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			status.Reason = "MCP command needs updating"
 			status.NextStep = ""
 		} else {
-			status.Reason = "existing agentsview MCP entry differs; rerun with --force"
-			status.NextStep = fmt.Sprintf("agentsview agent setup --agent %s --force", agent)
+			status.Reason = "existing agentsview MCP entry differs; rerun with --replace"
 		}
 		return status, nil
 	}
@@ -163,17 +162,9 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 		if force {
 			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
 		}
-		status, err := mcp.Check(ctx)
-		if err != nil {
-			return err
-		}
 		command, err := ownMCPEntry(agentmcp.Agent(agent))
 		if err != nil {
 			return err
-		}
-		if status.State == agentsetup.StateForeign {
-			return errors.New(
-				"existing agentsview MCP entry differs; rerun with --force")
 		}
 		if command != "" {
 			// Record the old registration before moving its executable path.
