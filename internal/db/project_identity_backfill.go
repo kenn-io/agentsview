@@ -292,7 +292,9 @@ func (db *DB) ApplyProjectIdentityBackfillBatch(
 			strings.TrimSpace(observation.Machine) == "" {
 			observation.Project = strings.TrimSpace(observation.Project)
 			observation.Machine = strings.TrimSpace(observation.Machine)
-			observation.RootPath = strings.TrimSpace(observation.RootPath)
+			if strings.TrimSpace(observation.RootPath) == "" {
+				observation.RootPath = ""
+			}
 			observation.GitBranch = strings.TrimSpace(observation.GitBranch)
 			if observation.WorktreeRelationship == "" {
 				observation.WorktreeRelationship = export.WorktreeUnknown

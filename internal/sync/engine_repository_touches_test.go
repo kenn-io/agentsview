@@ -632,7 +632,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			write := pendingWrite{
 				sess: parser.ParsedSession{
 					ID: "antigravity-cli:s1", Agent: parser.AgentAntigravityCLI, Machine: "local",
-					Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+					Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 					MessageCount: 4, UserMessageCount: 2,
 				},
 				msgs: []parser.ParsedMessage{
@@ -836,7 +836,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		write := pendingWrite{
 			sess: parser.ParsedSession{
 				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
-				Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
+				Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
 				MessageCount: 6, UserMessageCount: 3,
 			},
 			msgs: []parser.ParsedMessage{
@@ -892,7 +892,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codexWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -905,7 +905,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	claudeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "claude-usage-ro", Agent: parser.AgentClaude, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -918,7 +918,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codeModeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-cm-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -1048,7 +1048,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	write := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "rename-sess", Agent: parser.AgentClaude, Machine: "local",
-			Project: "repo", Cwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 		},
 		msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},

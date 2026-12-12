@@ -120,6 +120,12 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	222:                    {parser.AgentFx}, // Preserve complete local file-result evidence.
 	223:                    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	224:                    {parser.AgentClaude},
+	225: {
+		parser.AgentClaude, parser.AgentCodex, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode,
+		parser.AgentOpenClaude, parser.AgentCodexCloud, parser.AgentAntigravityCLI,
+		parser.AgentCodeBuddy, parser.AgentCrush, parser.AgentDevin, parser.AgentGrok,
+		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
+	}, // Recover exact project paths.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

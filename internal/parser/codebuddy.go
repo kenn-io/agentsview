@@ -265,7 +265,7 @@ func extractCodeBuddyUserContent(innerMsg gjson.Result, extraRoot gjson.Result) 
 		if newline := strings.IndexAny(rest, "\r\n"); newline != -1 {
 			rest = rest[:newline]
 		}
-		cwd = strings.TrimSpace(strings.SplitN(rest, "</user_info>", 2)[0])
+		cwd = firstPath(strings.SplitN(rest, "</user_info>", 2)[0])
 	}
 	if len(sourceTexts) > 0 {
 		return strings.TrimSpace(strings.Join(sourceTexts, "\n")), cwd

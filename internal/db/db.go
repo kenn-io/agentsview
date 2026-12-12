@@ -802,9 +802,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Icodemate in place.)
 // (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
 // the session awaiting_user; reparse Claude in place.)
+// (225: reparse all available sources to recover exact project paths.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 224
+	dataVersion                         = 225
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -2316,6 +2317,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     normalized_remote  TEXT NOT NULL DEFAULT '',
     key_source         TEXT NOT NULL DEFAULT '',
     key                TEXT NOT NULL DEFAULT '',
+    path_exact         INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -2362,6 +2364,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
+	{"session_project_identity_snapshots", "path_exact", "ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -3613,6 +3616,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"session_project_identity_snapshots", "path_exact",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4267,6 +4274,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			normalized_remote  TEXT NOT NULL DEFAULT '',
 			key_source         TEXT NOT NULL DEFAULT '',
 			key                TEXT NOT NULL DEFAULT '',
+			path_exact         INTEGER NOT NULL DEFAULT 0,
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence

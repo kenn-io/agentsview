@@ -1363,3 +1363,16 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 	require.Len(t, result.UsageEvents, 2)
 	assert.Equal(t, 23, result.Session.TotalOutputTokens)
 }
+
+func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
+	for root, want := range map[string]string{
+		"/recorded/repo":     "/recorded/repo",
+		"/recorded/�repo":    "",
+		"/recorded/\xffrepo": "",
+		"relative/repo":      "",
+		"":                   "",
+	} {
+		got := grokSourceRoot(grokSummaryFields{GitRootDir: root})
+		assert.Equal(t, want, got, root)
+	}
+}

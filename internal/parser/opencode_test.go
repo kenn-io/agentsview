@@ -1894,10 +1894,10 @@ func TestResolveOpenCodeWorktree(t *testing.T) {
 			want:    "/home/user/code/myapp",
 		},
 		{
-			name:    "trims session directory whitespace",
+			name:    "preserves exact session directory",
 			session: "  /home/user/code/myapp  ",
 			project: "/",
-			want:    "/home/user/code/myapp",
+			want:    "  /home/user/code/myapp  ",
 		},
 		{
 			name:    "normalizes project root when session unusable",
@@ -2812,4 +2812,28 @@ func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
 			assert.Equal(t, tt.wantMessages, contents)
 		})
 	}
+}
+
+func TestParseOpenCodeDBPreservesDistinctSessionDirectories(t *testing.T) {
+	dbPath, seeder, db := newTestDB(t)
+	defer db.Close()
+
+	seeder.AddProject("global", "/")
+	for _, tc := range []struct{ id, dir string }{
+		{"ses_plain", "/work/repo"},
+		{"ses_space", "/work/repo "},
+	} {
+		seeder.AddSessionDirectory(tc.id, "global", "", "Session", tc.dir, 1700000000000, 1700000010000)
+		seeder.AddMessage("msg_"+tc.id, tc.id, 1700000000000, 1700000000000, `{"role":"user"}`)
+		seeder.AddPart("part_"+tc.id, "msg_"+tc.id, tc.id, 1700000000000, 1700000000000, `{"type":"text","text":"hello"}`)
+	}
+
+	sessions, err := parseOpenCodeAll(dbPath, "machine")
+	require.NoError(t, err)
+	require.Len(t, sessions, 2)
+	dirs := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		dirs = append(dirs, session.Session.Cwd)
+	}
+	assert.ElementsMatch(t, []string{"/work/repo", "/work/repo "}, dirs)
 }

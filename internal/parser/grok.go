@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -194,14 +195,14 @@ func ParseGrokSummary(
 
 	result := ParseResult{
 		Session: ParsedSession{
-			ID:                 "grok:" + rawID,
-			Project:            project,
-			Machine:            machine,
-			Agent:              AgentGrok,
-			SessionKind:        sessionKind,
-			ParentSessionID:    parentSessionID,
-			RelationshipType:   relationshipType,
-			Cwd:                cwd,
+			ID:               "grok:" + rawID,
+			Project:          project,
+			Machine:          machine,
+			Agent:            AgentGrok,
+			SessionKind:      sessionKind,
+			ParentSessionID:  parentSessionID,
+			RelationshipType: relationshipType,
+			Cwd:              cwd, SourceRootPath: grokSourceRoot(summary),
 			GitBranch:          summary.HeadBranch,
 			SourceSessionID:    rawID,
 			SourceVersion:      sourceVersion,
@@ -1254,13 +1255,13 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 			strings.TrimSpace(root.Get("worktreeLabel").String()),
 			strings.TrimSpace(root.Get("worktree_label").String()),
 		),
-		GitRootDir: firstNonEmptyJSONLString(
-			strings.TrimSpace(root.Get("git_root_dir").String()),
-			strings.TrimSpace(root.Get("gitRootDir").String()),
+		GitRootDir: firstPath(
+			root.Get("git_root_dir").String(),
+			root.Get("gitRootDir").String(),
 		),
-		Cwd: firstNonEmptyJSONLString(
-			strings.TrimSpace(root.Get("info.cwd").String()),
-			strings.TrimSpace(root.Get("cwd").String()),
+		Cwd: firstPath(
+			root.Get("info.cwd").String(),
+			root.Get("cwd").String(),
 		),
 		HeadBranch: firstNonEmptyJSONLString(
 			strings.TrimSpace(root.Get("head_branch").String()),
@@ -1270,24 +1271,33 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 		ParentSessionID: strings.TrimSpace(
 			root.Get("parent_session_id").String(),
 		),
-		SourceWorkspaceDir: strings.TrimSpace(
-			root.Get("source_workspace_dir").String(),
-		),
+		SourceWorkspaceDir: firstPath(root.Get("source_workspace_dir").String()),
 		ProducerSessionKind: strings.TrimSpace(
 			root.Get("session_kind").String(),
 		),
 	}
 }
 
+// grokSourceRoot returns the recorded git root only when it is an absolute
+// path with exact bytes. The producer converts paths with to_string_lossy, so
+// a replacement character marks bytes that cannot be recovered.
+func grokSourceRoot(summary grokSummaryFields) string {
+	root := summary.GitRootDir
+	if !filepath.IsAbs(root) || !utf8.ValidString(root) || strings.ContainsRune(root, utf8.RuneError) {
+		return ""
+	}
+	return root
+}
+
 func grokProjectAndCwd(
 	ctx context.Context, summary grokSummaryFields, projectHint string,
 ) (project, cwd string) {
-	cwd = firstNonEmptyJSONLString(
-		strings.TrimSpace(summary.Cwd),
-		strings.TrimSpace(summary.GitRootDir),
+	cwd = firstPath(
+		summary.Cwd,
+		summary.GitRootDir,
 	)
-	projectCwd := firstNonEmptyJSONLString(
-		strings.TrimSpace(summary.SourceWorkspaceDir),
+	projectCwd := firstPath(
+		summary.SourceWorkspaceDir,
 		cwd,
 	)
 	if projectCwd != "" {

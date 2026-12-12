@@ -124,9 +124,9 @@ func (e *Engine) originProjectIdentityObservation(
 	if !ok {
 		return export.ProjectIdentityObservation{}, false
 	}
-	root := strings.TrimSpace(orig.RootPath)
+	root := orig.RootPath
 	if root == "" {
-		root = strings.TrimSpace(s.Cwd)
+		root = s.Cwd
 	}
 	observedAt := time.Now().UTC()
 	if orig.ObservedAt != "" {
@@ -141,9 +141,9 @@ func (e *Engine) originProjectIdentityObservation(
 		RootPath:             root,
 		GitRemote:            export.SanitizeGitRemoteForStorage(orig.GitRemote),
 		GitRemoteName:        strings.TrimSpace(orig.GitRemoteName),
-		RepositoryPath:       strings.TrimSpace(orig.RepositoryPath),
+		RepositoryPath:       orig.RepositoryPath,
 		WorktreeName:         strings.TrimSpace(orig.WorktreeName),
-		WorktreeRootPath:     strings.TrimSpace(orig.WorktreeRootPath),
+		WorktreeRootPath:     orig.WorktreeRootPath,
 		WorktreeRelationship: orig.WorktreeRelationship,
 		CheckoutState:        orig.CheckoutState,
 		GitBranch:            strings.TrimSpace(orig.GitBranch),

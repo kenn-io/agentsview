@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type projectIdentityCacheEntry struct {
@@ -60,7 +61,10 @@ func (e *Engine) projectIdentityObservation(
 ) (export.ProjectIdentityObservation, bool) {
 	project := strings.TrimSpace(s.Project)
 	machine := strings.TrimSpace(s.Machine)
-	rootPath := strings.TrimSpace(s.Cwd)
+	rootPath := s.Cwd
+	if strings.TrimSpace(rootPath) == "" {
+		rootPath = ""
+	}
 	if project == "" || machine == "" {
 		return export.ProjectIdentityObservation{}, false
 	}
@@ -115,6 +119,78 @@ func (e *Engine) projectIdentityObservationForWrite(
 	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
 	e.invalidateWrittenIdentityForCheckout(obs)
 	return obs, true
+}
+
+func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	if ok && !obs.OriginImported {
+		obs = historicalProjectIdentity(obs, pw, s)
+	}
+	return obs, ok
+}
+
+// historicalProjectIdentity keeps what the session source recorded: the cwd
+// and the repository URL. For Claude and Codex, a git checkout found on this
+// filesystem today may not be the one the session ran in, so unless the
+// source proves the folder its root, paths, branch, and remote stay unknown.
+func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+	agent := parser.AgentType(s.Agent)
+	if agent != parser.AgentClaude && agent != parser.AgentCodex {
+		// Grok's recorded git root holds the cwd, whatever a later folder at
+		// the path holds.
+		if root := grokSourceCheckoutRoot(pw, s); root != "" {
+			obs = withUnknownCheckout(obs, s, root)
+			obs.RepositoryPath, obs.PathExact = root, true
+		}
+		return obs
+	}
+	obs.PathExact = sourceCwdIsCheckoutRoot(obs, pw, s)
+	if obs.PathExact || obs.RepositoryPath == "" {
+		return obs
+	}
+	return withUnknownCheckout(obs, s, s.Cwd)
+}
+
+// grokSourceCheckoutRoot returns the source-recorded git root when the stored
+// cwd is the one the source recorded and lies inside it.
+func grokSourceCheckoutRoot(pw pendingWrite, s db.Session) string {
+	root := pw.sess.SourceRootPath
+	if s.Agent != string(parser.AgentGrok) || root == "" || pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+		return ""
+	}
+	rel, err := filepath.Rel(root, s.Cwd)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !filepath.IsAbs(s.Cwd) {
+		return ""
+	}
+	return root
+}
+
+// withUnknownCheckout pins the observation to root and forgets whatever a
+// checkout found on this filesystem today says about its repository,
+// worktree, branch, and remote.
+func withUnknownCheckout(obs export.ProjectIdentityObservation, s db.Session, root string) export.ProjectIdentityObservation {
+	obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, "", ""
+	obs.WorktreeName, obs.WorktreeRelationship = filepath.Base(root), export.WorktreeUnknown
+	if strings.TrimSpace(s.GitBranch) == "" {
+		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
+	}
+	if !obs.SourceRecorded {
+		obs.GitRemote, obs.GitRemoteName = "", ""
+		obs.RemoteResolution, obs.RemoteCandidateCount = export.ProjectResolutionUnknown, 0
+	}
+	return obs
+}
+
+// sourceCwdIsCheckoutRoot reports whether the session's original source cwd
+// is the recorded root. Checkout identity is the folder path. Claude and Codex
+// record the first cwd in StartCwd; a later cwd after relocation, a nested
+// directory, or a linked worktree proves nothing.
+func sourceCwdIsCheckoutRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) bool {
+	return pw.sourceCwdResolution.State == parser.SourceCwdUnspecified &&
+		s.Cwd != "" && pw.sess.StartCwd == s.Cwd && pw.sess.Cwd == s.Cwd &&
+		obs.RootPath == s.Cwd &&
+		(obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) &&
+		(obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd)
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {
@@ -389,8 +465,7 @@ func discoverLocalGitIdentity(
 }
 
 func safeLocalAbsolutePath(p string) bool {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.Contains(p, "://") {
+	if strings.TrimSpace(p) == "" || strings.Contains(p, "://") {
 		return false
 	}
 	if looksWindowsDrivePath(p) {

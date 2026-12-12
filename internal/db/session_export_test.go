@@ -290,6 +290,7 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain,
 		CheckoutState:        export.CheckoutBranch,
 		GitBranch:            "main",
+		PathExact:            true,
 		ObservedAt:           time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))
@@ -396,6 +397,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 		Machine: "laptop", RootPath: "/workspace/local-app",
 		RepositoryPath:   "/workspace/local-app",
 		RemoteResolution: export.ProjectResolutionResolved,
+		PathExact:        true,
 		ObservedAt:       time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))

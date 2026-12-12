@@ -39,7 +39,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{{
 		sess: parser.ParsedSession{
 			ID: "sess-a", Agent: parser.AgentClaude, Machine: "local",
-			Project: "repo", Cwd: repo, StartedAt: start, EndedAt: start.Add(time.Minute),
+			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(time.Minute),
 		},
 		msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hi", Timestamp: start}},
 	}}, syncWriteDefault, true)

@@ -54,6 +54,19 @@ func TestAntigravityCLIUserRequestContent(t *testing.T) {
 	}
 }
 
+func TestAntigravityHistoryWorkspacePreservesSpaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	row, err := json.Marshal(map[string]any{"display": antigravityCLINoToolCallNudge, "workspace": "/x/proj ", "timestamp": 1000})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, row, 0o600))
+	_, rows := collectAntigravityHistoryMessages(path, "session")
+	require.Len(t, rows, 1)
+	assert.Equal(t, "/x/proj ", rows[0].workspace)
+	assert.False(t, sameAntigravityWorkspace(rows[0].workspace, "/x/proj"))
+	assert.True(t, sameAntigravityWorkspace(rows[0].workspace, "/x/proj "))
+	assert.False(t, sameAntigravityWorkspace(" ", " "))
+}
+
 // newAntigravityTestProvider builds a concrete antigravityProvider for the given
 // roots so package tests can exercise the folded discovery, source-lookup, and
 // parse behavior directly through provider methods.

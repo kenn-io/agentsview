@@ -101,7 +101,7 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 		s.StartedAt = new("2026-07-28T12:00:00Z")
 		s.EndedAt = new("2026-07-28T12:01:00Z")
 	})
-	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder"}
+	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", PathExact: true}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
 		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
@@ -300,8 +300,8 @@ func TestReportingHourlyCatalogClearsDisagreeingSessionRoots(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
-			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
+			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain, PathExact: true}
+			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked, PathExact: true}
 			refs := repositoryTouchRefs(t, d, main, linked)
 			require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
 			for i, id := range []string{"first", "second"} {
@@ -686,6 +686,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 		RootPath:         "/workspace/private-repo",
 		RepositoryPath:   "/workspace/private-repo",
 		RemoteResolution: export.ProjectResolutionResolved,
+		PathExact:        true,
 	}))
 	addSession("s-ambig-repo", "private-ambig", "/workspace/private-ambig", 23)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
@@ -696,6 +697,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 		RepositoryPath:       "/workspace/private-ambig",
 		RemoteResolution:     export.ProjectResolutionAmbiguous,
 		RemoteCandidateCount: 2,
+		PathExact:            true,
 	}))
 
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
@@ -742,7 +744,7 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 				})
 				appObs := export.ProjectIdentityObservation{
 					SessionID: "s", Project: "app", Machine: "local",
-					RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
+					RootPath: "/workspace/app", RepositoryPath: "/workspace/app", PathExact: true,
 				}
 				if !localRepo {
 					appObs.GitRemote = "https://example.com/app.git"
@@ -945,7 +947,7 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 		return export.ProjectIdentityObservation{
 			Project: project, Machine: "local", RootPath: root, RepositoryPath: repo,
 			WorktreeRelationship: rel, GitRemote: remote, SourceRecorded: recorded,
-			RemoteResolution: export.ProjectResolutionResolved,
+			RemoteResolution: export.ProjectResolutionResolved, PathExact: true,
 		}
 	}
 
@@ -1096,7 +1098,7 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 		SessionID: "nested-live", Project: "child-repo", Machine: "local",
 		RootPath: "/workspace/parent/child", RepositoryPath: "/workspace/parent/child",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/child-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	childTouch := repositoryTouchRefsWithRoot(t, d, childOld)[0]
 	childTouch.DisplayLabel = "captured-child-label"

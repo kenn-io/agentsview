@@ -531,8 +531,7 @@ func validWorktreeRelationship(value WorktreeRelationship) bool {
 }
 
 func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false, nil
 	}
 	if looksWindowsDrivePath(raw) {
@@ -568,9 +567,11 @@ func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
 	return filepath.Clean(abs), true, nil
 }
 
+// NormalizeStoredRootPath normalizes an archived path without filesystem access.
+// Keys for POSIX paths containing backslashes or edge whitespace change within
+// existing export versions.
 func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false
 	}
 	if looksWindowsDrivePath(raw) {
@@ -580,9 +581,7 @@ func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
 		return "", false
 	}
 	if strings.HasPrefix(raw, "/") {
-		cleaned := path.Clean("/" + strings.TrimLeft(
-			strings.ReplaceAll(raw, "\\", "/"), "/",
-		))
+		cleaned := path.Clean(raw)
 		return cleaned, true
 	}
 	if !filepath.IsAbs(raw) {

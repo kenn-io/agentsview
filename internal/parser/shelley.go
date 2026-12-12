@@ -818,7 +818,7 @@ func buildShelleyParseResult(
 		endedAt = startedAt
 	}
 
-	cwd := strings.TrimSpace(conv.cwd)
+	cwd := firstPath(conv.cwd)
 	project := ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	if project == "" {
 		project = "unknown"
