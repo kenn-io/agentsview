@@ -346,10 +346,8 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
-	for _, folder := range cfg.StartFolderFilter {
-		if folder == "" {
-			return errors.New("--start-folder cannot be empty")
-		}
+	if slices.Contains(cfg.StartFolderFilter, "") {
+		return errors.New("--start-folder cannot be empty")
 	}
 	if cmd.Flags().Changed("fields") {
 		for _, opt := range []struct{ flag, field string }{

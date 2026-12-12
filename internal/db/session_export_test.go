@@ -2773,6 +2773,8 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	insertExportSession(t, d, Session{ID: "reassigned", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-06T00:00:00Z"), MessageCount: 1})
 	_, err = d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO session_project_identity_snapshots (session_id, project, machine, observed_at) VALUES ('reassigned', 'p', 'local', '2026-01-06T00:00:00Z')`)
 	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'reassigned'`)
+	require.NoError(t, err)
 	for _, schema := range []int{export.SessionSummarySchemaVersion, export.SessionSummaryIDOrderSchemaVersion} {
 		opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/resolved", "/home"}}, Fields: []string{"project"}, Limit: 1, SchemaVersion: schema}
 		pages, err := d.ExportAllSessionSummaries(ctx, opts)
@@ -2781,6 +2783,9 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 		for _, page := range pages {
 			for _, row := range page.Rows {
 				ids = append(ids, row.ID)
+				if row.ID == "reassigned" {
+					assert.Equal(t, "other", row.Project)
+				}
 			}
 		}
 		assert.ElementsMatch(t, []string{"a", "b", "reassigned"}, ids)
