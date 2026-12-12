@@ -30,18 +30,45 @@ permissions:
 # Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: namespace-profile-linux-1cpu
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       pull-requests: read
     outputs:
       groups: ${{ steps.changes.outputs.groups }}
       all: ${{ steps.changes.outputs.all }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'push' && !github.event.forced
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve baseline commit for branch push
+        if: github.event_name == 'push' && !github.event.forced
+        id: push_base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # Diff from the last green push run on this branch so a failing or
+          # cancelled earlier push never lets a later unrelated push skip the
+          # lane that still needs verification.
+          base="$(gh api --jq '.workflow_runs[0].head_sha // empty' \
+            "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" 2>/dev/null || true)"
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [ "$base" != "$HEAD_SHA" ] && git merge-base --is-ancestor "$base" "$HEAD_SHA" 2>/dev/null; then
+            echo "sha=$base" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: kenn-io/actions/changes@main
         id: changes
         with:
+          base: ${{ steps.push_base.outputs.sha }}
           filters: |
             go:
               - '!{frontend/**,desktop/**,*.md,docs/{README,changelog,contributing}.md,docs/agents/**/*.md,docs/internal/**/!(session-format-sources).md,docs/website/**/*.md}'
@@ -484,6 +511,7 @@ jobs:
 
       - name: Run Go tests (Windows)
         if: runner.os == 'Windows' && matrix.testSet != 'lint'
+        timeout-minutes: 23
         shell: pwsh
         run: |
           # Isolated packages run in their own jobs below so they do not
@@ -795,6 +823,7 @@ jobs:
           "AGENTSVIEW_CI_TEMP=$testTemp" >> $env:GITHUB_ENV
 
       - name: Run ${{ matrix.name }} tests
+        timeout-minutes: 23
         shell: pwsh
         run: |
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
