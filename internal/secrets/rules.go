@@ -736,12 +736,15 @@ func ActiveRulesVersions() []string {
 }
 
 // supersededRulesVersions are the stamps of shipped scans (full and definite)
-// at rulesAlgorithmVersion = 6 and 7. A later binary whose rules differ may
+// at rulesAlgorithmVersion = 5, 6, and 7. A later binary whose rules differ may
 // replace their findings and loses none. A scan backfill skips the stamp this
 // binary writes, so listing it here changes nothing until the rules change.
 // Append the new full and definite hashes whenever the rules change; the
 // shipped-stamp test fails until they are listed.
 var supersededRulesVersions = []string{
+	// v5 full, then definite.
+	"e225bbcfceb82b9720efe31903afdae4967689808fc609db52a57004dc4aaecf",
+	"acc42f2fabeffb3b28743e2657bf3ef78500f5a66b6c2db73148a17bc2637c40",
 	// v6 full, then definite.
 	"5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2",
 	"0a7d7777baa25ea72b7fb79d79db8052dee1f7a2fa1e28a5384feb2ad8ac3478",

@@ -7,7 +7,7 @@ import (
 )
 
 // TestActiveRulesVersionsSupersedePreRevocationStamps pins that stamp values
-// written by binaries predating in-write scan-freshness revocation (v6 rules,
+// written by binaries predating in-write scan-freshness revocation (v5 and v6 rules,
 // where a transcript append left the stamp intact and a failed deferred
 // rescan could strand it stale) never read as fresh again. These exact hashes
 // are permanently untrustworthy: a session carrying one may have unscanned
@@ -20,6 +20,9 @@ import (
 // protection on every new blob that contains them.
 func TestActiveRulesVersionsSupersedePreRevocationStamps(t *testing.T) {
 	preRevocationStamps := []string{
+		// RulesVersion() and DefiniteRulesVersion() at rulesAlgorithmVersion = 5.
+		"e225bbcfceb82b9720efe31903afdae4967689808fc609db52a57004dc4aaecf",
+		"acc42f2fabeffb3b28743e2657bf3ef78500f5a66b6c2db73148a17bc2637c40",
 		// RulesVersion() at rulesAlgorithmVersion = 6.
 		"5ed31683d8eea0bb1c18862fad98d9bc31b431ae6d63d1459da8e5cdd7df35f2",
 		// DefiniteRulesVersion() at rulesAlgorithmVersion = 6.
@@ -28,6 +31,15 @@ func TestActiveRulesVersionsSupersedePreRevocationStamps(t *testing.T) {
 	for _, stale := range preRevocationStamps {
 		assert.NotContains(t, ActiveRulesVersions(), stale,
 			"a pre-revocation stamp must never satisfy a freshness check")
+	}
+}
+
+func TestReplaceableRulesVersionsIncludesVersion5(t *testing.T) {
+	for _, stamp := range []string{
+		"e225bbcfceb82b9720efe31903afdae4967689808fc609db52a57004dc4aaecf",
+		"acc42f2fabeffb3b28743e2657bf3ef78500f5a66b6c2db73148a17bc2637c40",
+	} {
+		assert.Contains(t, ReplaceableRulesVersions(), stamp)
 	}
 }
 
