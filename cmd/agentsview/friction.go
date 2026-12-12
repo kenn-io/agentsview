@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,13 +16,16 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func newFrictionCommand() *cobra.Command {
@@ -77,7 +81,10 @@ func newFrictionRunCommand() *cobra.Command {
 		Short: "Build missing digests, or one date with --date",
 		Long: "Without flags, builds every complete local date that has no digest yet\n" +
 			"(within [friction] backfill_days). --date builds one date; --rebuild\n" +
-			"re-renders an existing one; --dry-run computes without writing.",
+			"re-renders an existing one; --dry-run computes without writing.\n" +
+			"Sessions not yet reviewed are reviewed before their day is built.\n" +
+			"In a terminal, offers to turn on Friction Log when it is off, unless\n" +
+			"--dry-run or JSON output is requested.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -87,10 +94,17 @@ func newFrictionRunCommand() *cobra.Command {
 			if pgReadRequested(cmd) {
 				return errors.New("friction run builds digests in the local archive or daemon; --pg is read-only")
 			}
-			reports, err := runFrictionReview(cmd, req)
-			if err != nil {
-				return err
+			// Reject a malformed date before asking or saving anything.
+			if req.Date != "" {
+				if err := review.CheckDateFormat(req.Date); err != nil {
+					return err
+				}
 			}
+			// A dry run writes nothing and JSON output is for scripts.
+			ask := !req.DryRun && !asJSON && format != "json" && frictionAtTerminal(cmd)
+			// A run that fails partway still saved the days it built, so
+			// print those before the error.
+			reports, runErr := runFrictionReview(cmd, req, ask)
 			w := cmd.OutOrStdout()
 			if asJSON || format == "json" {
 				for _, r := range reports {
@@ -103,9 +117,9 @@ func newFrictionRunCommand() *cobra.Command {
 						}
 					}
 				}
-				return nil
+				return runErr
 			}
-			if len(reports) == 0 {
+			if len(reports) == 0 && runErr == nil {
 				_, err := fmt.Fprintln(w, "No complete dates need a digest.")
 				return err
 			}
@@ -118,7 +132,7 @@ func newFrictionRunCommand() *cobra.Command {
 					return err
 				}
 			}
-			return nil
+			return runErr
 		},
 	}
 	cmd.Flags().StringVar(&req.Date, "date", "", "Digest date (YYYY-MM-DD)")
@@ -139,14 +153,21 @@ type frictionRunReport struct {
 }
 
 // runFrictionReview runs on --server, else a running (or auto-started)
-// daemon, else the local archive directly (AGENTSVIEW_NO_DAEMON=1).
-func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRunReport, error) {
+// daemon, else the local archive directly (AGENTSVIEW_NO_DAEMON=1). With
+// ask, it first offers to turn on Friction Log where it is off.
+func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]frictionRunReport, error) {
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
 		token, err := explicitServerToken(cmd)
 		if err != nil {
 			return nil, err
 		}
-		return runFrictionReviewHTTP(cmd.Context(), strings.TrimSpace(remote), token, req)
+		remote = strings.TrimSpace(remote)
+		if ask {
+			if err := offerFrictionOnDaemon(cmd, remote, token, req.Date); err != nil {
+				return nil, err
+			}
+		}
+		return runFrictionReviewHTTP(cmd.Context(), remote, token, req)
 	}
 	// Like other archive commands, load only local settings so an unrelated
 	// section cannot block a run; [friction] is checked before running here.
@@ -159,6 +180,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		return nil, err
 	}
 	if tr.Mode == transportHTTP {
+		if ask {
+			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken, req.Date); err != nil {
+				return nil, err
+			}
+		}
 		return runFrictionReviewHTTP(cmd.Context(), tr.URL, cfg.AuthToken, req)
 	}
 	if err := cfg.Friction.Validate(); err != nil {
@@ -169,12 +195,37 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
 	defer closeWriteDB(database, lock)
+	supported := review.Supported(database, database.ReadOnly())
+	if ask && supported && !cfg.Friction.Enabled && req.Date != "" {
+		// Refuse a date that is not complete yet before changing any setting.
+		loc, err := review.ResolveLocation(cfg.Friction.Timezone, database.ReadOnly())
+		if err != nil {
+			return nil, err
+		}
+		if err := review.CheckRunDate(req.Date, time.Now(), loc); err != nil {
+			return nil, err
+		}
+	}
+	if ask && supported && !cfg.Friction.Enabled && confirmFrictionEnable(cmd) {
+		if err := cfg.SaveSettings(map[string]any{"friction_enabled": true}); err != nil {
+			return nil, fmt.Errorf("turning on Friction Log: %w", err)
+		}
+		printFrictionOn(cmd)
+	}
 	runner, err := newFrictionRunner(cfg, database, time.Now)
 	if err != nil {
 		return nil, err
 	}
 	if runner == nil {
-		return nil, errors.New("friction review is disabled; set [friction] enabled = true in config.toml")
+		if !supported {
+			return nil, errors.New("Friction Log is off; this archive doesn't support it") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
+		}
+		return nil, errors.New("Friction Log is off; set [friction] enabled = true in config.toml") //nolint:staticcheck // ST1005: Friction Log is the feature's name.
+	}
+	if !req.DryRun {
+		engine := sync.NewEngine(cmd.Context(), database, localSyncEngineConfig(cfg))
+		defer engine.Close()
+		req.ReviewSession = engine.ReviewFrictionSession
 	}
 	var out []frictionRunReport
 	err = runner.Run(cmd.Context(), req, nil, func(r review.Report) {
@@ -184,6 +235,115 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 		})
 	})
 	return out, err
+}
+
+// frictionAtTerminal reports whether a person can answer a prompt.
+var frictionAtTerminal = func(cmd *cobra.Command) bool {
+	in, ok := cmd.InOrStdin().(*os.File)
+	return ok && term.IsTerminal(int(in.Fd())) && isTerminalWriter(cmd.OutOrStdout())
+}
+
+func confirmFrictionEnable(cmd *cobra.Command) bool {
+	return confirm(cmd.InOrStdin(), cmd.OutOrStdout(), "Turn on Friction Log?")
+}
+
+func printFrictionOn(cmd *cobra.Command) {
+	fmt.Fprintln(cmd.OutOrStdout(), "Friction Log is on. Reviewing existing sessions...")
+}
+
+const frictionRestartPoll = 250 * time.Millisecond
+
+// offerFrictionOnDaemon does what the Friction Log page's Turn on button does:
+// save the setting, restart the daemon, and wait for its replacement. It does
+// nothing when the daemon cannot turn Friction Log on or the answer is no.
+func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) error {
+	ctx := cmd.Context()
+	api, err := apiclient.NewHTTPClient(baseURL, token, &http.Client{})
+	if err != nil {
+		return err
+	}
+	ver, err := api.GetAPIV1VersionWithResponse(ctx)
+	if ver == nil {
+		return fmt.Errorf("checking Friction Log: %w", err)
+	}
+	if ver.JSON200 == nil || ver.JSON200.FrictionCanEnable == nil || !*ver.JSON200.FrictionCanEnable {
+		return nil
+	}
+	if ver.JSON200.APIVersion > server.APIVersion {
+		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", ver.JSON200.APIVersion)
+	}
+	if runDate != "" && ver.JSON200.APIVersion < server.FrictionRunDateAPIVersion {
+		return withCLIHint(errors.New("this server is too old to turn on Friction Log for a single date"), "upgrade AgentsView on the server, then try again")
+	}
+	if !confirmFrictionEnable(cmd) {
+		return nil
+	}
+	before, err := api.GetAPIPingWithResponse(ctx)
+	if before == nil {
+		return fmt.Errorf("identifying the running server: %w", err)
+	}
+	if before.JSON200 == nil {
+		return fmt.Errorf("identifying the running server: %s",
+			daemonErrorMessage(before.StatusCode, before.Body))
+	}
+	enabled := apiclient.SettingsUpdateRequestFrictionEnabled(true)
+	body := &apiclient.PutAPIV1SettingsBody{FrictionEnabled: &enabled}
+	if runDate != "" {
+		// The server checks the date in its own time zone before saving.
+		body.FrictionRunDate = &runDate
+	}
+	saved, err := api.PutAPIV1SettingsWithResponse(ctx, &apiclient.PutAPIV1SettingsRequestOptions{Body: body})
+	if saved != nil && saved.StatusCode == http.StatusBadRequest {
+		// The server refused the run date, so nothing was turned on.
+		return errors.New(daemonErrorMessage(saved.StatusCode, saved.Body))
+	}
+	if saved != nil && saved.StatusCode != http.StatusOK {
+		return fmt.Errorf("turning on Friction Log: %s",
+			daemonErrorMessage(saved.StatusCode, saved.Body))
+	}
+	if err != nil {
+		return fmt.Errorf("turning on Friction Log: %w; Friction Log may be on but not running yet, so run this command again to finish", err)
+	}
+	// A restart that drops its response may still have happened, so only an
+	// error status from the server ends the command here.
+	restarted, _ := api.PostAPIV1DaemonRestartWithResponse(ctx)
+	if restarted != nil && restarted.StatusCode >= http.StatusBadRequest {
+		return frictionNotRestarted(daemonErrorMessage(restarted.StatusCode, restarted.Body))
+	}
+	printFrictionOn(cmd)
+	progressTicker := time.NewTicker(5 * time.Second)
+	defer progressTicker.Stop()
+	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), backgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
+}
+
+func waitForFrictionRestart(ctx context.Context, api *apiclient.Client, beforeID string, timeout time.Duration, progressCh <-chan time.Time, out io.Writer) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(frictionRestartPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-waitCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return frictionNotRestarted(fmt.Sprintf("no new server answered within %s", timeout))
+		case <-progressCh:
+			fmt.Fprintln(out, "still waiting for AgentsView to restart…")
+		case <-ticker.C:
+		}
+		// Pings fail while the old server hands over to its replacement.
+		now, err := api.GetAPIPingWithResponse(waitCtx)
+		if err == nil && now.JSON200 != nil && now.JSON200.InstanceID.String() != beforeID {
+			return nil
+		}
+	}
+}
+
+func frictionNotRestarted(reason string) error {
+	return fmt.Errorf(
+		"turned on Friction Log, but AgentsView didn't restart (%s); "+
+			"restart AgentsView to start reviewing", reason)
 }
 
 func runFrictionReviewHTTP(
@@ -200,18 +360,17 @@ func runFrictionReviewHTTP(
 		return nil, fmt.Errorf("friction run: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		var apiErr struct {
-			Error string `json:"error"`
-		}
-		msg := strings.TrimSpace(string(resp.Body))
-		if json.Unmarshal(resp.Body, &apiErr) == nil && apiErr.Error != "" {
-			msg = apiErr.Error
-		}
-		return nil, fmt.Errorf("friction run: HTTP %d: %s", resp.StatusCode, msg)
+		// A failed run still lists the days it saved before failing.
+		out, _ := decodeFrictionRunReports(resp.Body, false)
+		return out, frictionRunError(resp.StatusCode, resp.Body)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("friction run: %w", err)
 	}
+	return decodeFrictionRunReports(resp.Body, req.DryRun)
+}
+
+func decodeFrictionRunReports(raw []byte, dryRun bool) ([]frictionRunReport, error) {
 	var body struct {
 		Reports []struct {
 			Date    string         `json:"date"`
@@ -220,7 +379,7 @@ func runFrictionReviewHTTP(
 			Pending *int           `json:"sessions_pending"`
 		} `json:"reports"`
 	}
-	if err := json.Unmarshal(resp.Body, &body); err != nil {
+	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("decoding friction run: %w", err)
 	}
 	out := make([]frictionRunReport, 0, len(body.Reports))
@@ -232,7 +391,7 @@ func runFrictionReviewHTTP(
 		pending := 0
 		if r.Pending != nil {
 			pending = *r.Pending
-		} else if req.DryRun {
+		} else if dryRun {
 			return nil, errors.New("friction run: the server is too old to report whether a dry run is complete; update agentsview on the server, then try again")
 		}
 		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
@@ -243,6 +402,24 @@ func runFrictionReviewHTTP(
 // frictionPendingNote is the shared wording for a dry run that left sessions out.
 func frictionPendingNote(pending int) string {
 	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
+}
+
+func frictionRunError(status int, body []byte) error {
+	err := fmt.Errorf("friction run: HTTP %d: %s", status, frictionRunErrorText(body))
+	if status >= http.StatusInternalServerError {
+		return withCLIHint(err, "check the server's log on the host serving this archive")
+	}
+	return err
+}
+
+func frictionRunErrorText(body []byte) string {
+	var apiErr struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
+		return apiErr.Error
+	}
+	return strings.TrimSpace(string(body))
 }
 
 // frictionRunLine summarizes one report for a terminal.
@@ -274,7 +451,7 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 		diagnosticCount = fmt.Sprintf(", %d diagnostic(s)", s.Diagnostics)
 	}
 	return fmt.Sprintf(
-		"%s: %d session(s) scanned; %d correction(s), %d error(s), %d workaround(s), "+
+		"%s: %d session(s) scanned;\n  %d correction(s), %d error(s), %d workaround(s), "+
 			"%d deferral(s), %d pattern(s), %d frustration(s), %d interruption(s)%s; %d P0 alert(s) (%s)",
 		r.Date, s.SessionsScanned, s.Corrections, s.Errors, s.Workarounds,
 		s.Deferrals, s.Patterns, s.Frustrations, s.Interruptions, diagnosticCount, len(s.P0Alerts), state,

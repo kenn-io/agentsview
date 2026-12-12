@@ -63,6 +63,13 @@ func (e *Engine) recomputeFrictionFromDatabase(
 	return true, nil
 }
 
+// ReviewFrictionSession recomputes one session's findings. The caller holds
+// whatever lock serializes it with sync.
+func (e *Engine) ReviewFrictionSession(ctx context.Context, sessionID string) error {
+	_, err := e.recomputeFrictionFromDatabase(ctx, e.db, sessionID)
+	return err
+}
+
 const (
 	frictionBackfillPage = 20
 	// frictionBackfillBudget bounds one reconcile tick's review work. Each

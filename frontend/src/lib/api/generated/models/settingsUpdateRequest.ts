@@ -16,6 +16,8 @@ export interface SettingsUpdateRequest {
   chart_palette?: string;
   disabled_agents?: string[];
   friction_enabled?: true;
+  /** With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone */
+  friction_run_date?: string;
   require_auth?: boolean;
   reset_scan_dirs?: string[];
   result_content_blocked_categories?: string[];

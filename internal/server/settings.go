@@ -62,6 +62,7 @@ type terminalResponse struct {
 // All fields are optional; only non-nil fields are applied.
 type settingsUpdateRequest struct {
 	FrictionEnabled                *bool             `json:"friction_enabled,omitempty" enum:"true"`
+	FrictionRunDate                *string           `json:"friction_run_date,omitempty" doc:"With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone"`
 	Terminal                       *terminalResponse `json:"terminal,omitempty"`
 	AuthToken                      *string           `json:"auth_token,omitempty"`
 	RequireAuth                    *bool             `json:"require_auth,omitempty"`

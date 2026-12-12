@@ -2996,6 +2996,17 @@ agentsview friction unlink <fingerprint>
   to report it fails. On a PostgreSQL hub, sessions the hub can't review
   because their source never reviewed or skipped them aren't counted as left
   out.
+- Before it builds a day, `friction run` reviews that day's sessions that haven't
+  been reviewed yet, such as ones synced while Friction Log was off. A dry run
+  reviews nothing.
+- When Friction Log is off, `friction run` in a terminal asks whether to turn it
+  on. Answering yes saves the setting, restarts the running server if there is
+  one, and runs the review. A restarted server also reviews your other sessions
+  in the background. It doesn't ask with `--dry-run`, `--json`, or
+  `--format json`, when the server can't restart itself, or when the archive
+  can't build digests; the error then says how to turn Friction Log on, or that
+  the archive doesn't support it. A `--date` that isn't a complete day in the
+  server's Friction Log time zone is refused before anything is turned on.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks

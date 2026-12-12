@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +141,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 
 	stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
 	require.NoError(t, err)
-	assert.Equal(t, "2026-09-14: 0 session(s) scanned; 0 correction(s), 0 error(s), 0 workaround(s), "+
+	assert.Equal(t, "2026-09-14: 0 session(s) scanned;\n  0 correction(s), 0 error(s), 0 workaround(s), "+
 		"0 deferral(s), 0 pattern(s), 0 frustration(s), 0 interruption(s); 0 P0 alert(s) (not written)\n", stdout)
 
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--json")
@@ -166,7 +167,7 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 		[]byte("[friction]\nenabled = false\n"), 0o600))
 	stdout, _, err = runInsightCommand(t, "friction", "run", "--date", "2026-09-13")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "friction review is disabled")
+	assert.Contains(t, err.Error(), "Friction Log is off")
 	assert.Empty(t, stdout)
 }
 
@@ -318,6 +319,52 @@ func TestFrictionFindingsAndPatterns(t *testing.T) {
 			for _, w := range tt.want {
 				assert.Contains(t, stdout, w)
 			}
+		})
+	}
+}
+
+func TestRunFrictionReviewHTTPReportsServerError(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		serve   func(http.ResponseWriter)
+		wantErr string
+		hint    string
+		days    []string
+	}{
+		{
+			name: "json body keeps saved days",
+			serve: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"internal error","reports":[{"date":"2026-09-14","written":true,"summary":{"date":"2026-09-14"}}]}`))
+			},
+			wantErr: "friction run: HTTP 500: internal error",
+			hint:    "check the server's log on the host serving this archive",
+			days:    []string{"2026-09-14"},
+		},
+		{
+			name:    "plain text body",
+			serve:   func(w http.ResponseWriter) { http.Error(w, "bad gateway", http.StatusBadGateway) },
+			wantErr: "friction run: HTTP 502: bad gateway",
+			hint:    "check the server's log on the host serving this archive",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.serve(w) }))
+			t.Cleanup(ts.Close)
+
+			reports, err := runFrictionReviewHTTP(t.Context(), ts.URL, "", review.RunRequest{})
+
+			require.EqualError(t, err, tc.wantErr)
+			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			require.True(t, ok)
+			assert.Equal(t, tc.hint, diagnostic.hint)
+			var days []string
+			for _, r := range reports {
+				assert.True(t, r.Written)
+				days = append(days, r.Date)
+			}
+			assert.Equal(t, tc.days, days)
 		})
 	}
 }

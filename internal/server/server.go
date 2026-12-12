@@ -79,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 63
+	APIVersion = 64
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -89,6 +89,9 @@ const (
 	ArchiveWatchPushAPIVersion = 27
 	// KataAPIVersion is the first daemon API that serves /api/v1/kata/status.
 	KataAPIVersion = 14
+	// FrictionRunDateAPIVersion is the first daemon API whose settings update
+	// accepts friction_run_date.
+	FrictionRunDateAPIVersion = 64
 	// FrictionAPIVersion is the first daemon API that serves
 	// /api/v1/friction digests, findings, patterns and runs.
 	FrictionAPIVersion = 13
