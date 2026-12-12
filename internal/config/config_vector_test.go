@@ -1414,3 +1414,20 @@ func TestReviewSharedNomicDimensions(t *testing.T) {
 		})
 	}
 }
+
+func TestReplicaVectorPushKeepsImplicitNomic(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target map[string]any
+	}{
+		{"postgres", map[string]any{"pg": map[string]any{"url": "postgres://db.example/archive"}}},
+		{"clickhouse", map[string]any{"clickhouse": map[string]any{"url": "clickhouse://db.example/archive"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.target["vector"] = map[string]any{"enabled": true}
+			cfg := loadMinimalWithConfig(t, tc.target)
+			assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
+			assert.Equal(t, 768, cfg.Vector.Embeddings.Dimension)
+		})
+	}
+}
