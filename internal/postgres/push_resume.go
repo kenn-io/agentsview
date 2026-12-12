@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -16,6 +17,10 @@ import (
 
 // fullPushRunStateKey holds the record of a full push that has not finished.
 const fullPushRunStateKey = "pg_full_push_run_v1"
+
+// incrementalPushRunStateKey holds per-session progress committed by an
+// interrupted incremental push, keyed by the push's starting last_push_at.
+const incrementalPushRunStateKey = "pg_incremental_push_progress_v1"
 
 // fullPushRunCheckpointInterval bounds how often a full push rewrites its run
 // record. The record lists every finished session, so writing it after every
@@ -123,17 +128,26 @@ func (s *Sync) pendingFullPushRun(
 // this pusher's marker. A PG reset while the push was down would otherwise
 // leave the resumed run skipping sessions that are gone.
 func (s *Sync) dropMissingRunSessions(ctx context.Context, run *fullPushRun) error {
-	ids := slices.Collect(maps.Keys(run.Sessions))
+	return s.dropMissingRunSessionsByMarker(ctx, run.MarkerID, run.Sessions)
+}
+
+func (s *Sync) dropMissingRunSessionsByMarker(
+	ctx context.Context, markerID string, sessions map[string]string,
+) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	ids := slices.Collect(maps.Keys(sessions))
 	present := make(map[string]bool, len(ids))
 	for start := 0; start < len(ids); start += pushComparisonBatchSize {
 		chunk := ids[start:min(start+pushComparisonBatchSize, len(ids))]
-		if err := s.markPresentRunSessions(ctx, run.MarkerID, chunk, present); err != nil {
+		if err := s.markPresentRunSessions(ctx, markerID, chunk, present); err != nil {
 			return err
 		}
 	}
 	for _, id := range ids {
 		if !present[id] {
-			delete(run.Sessions, id)
+			delete(sessions, id)
 		}
 	}
 	return nil
@@ -273,5 +287,144 @@ func (t *fullPushRunTracker) complete(ctx context.Context, sessionErrors int) er
 	if err := t.state.SetSyncState(ctx, fullPushRunStateKey, ""); err != nil {
 		return fmt.Errorf("clearing %s: %w", fullPushRunStateKey, err)
 	}
+	return nil
+}
+
+// incrementalPushRun records sessions committed during an incremental push that
+// has not yet advanced last_push_at. Large incremental passes (such as after a
+// signal-version or parser-version upgrade) can run long enough to be
+// interrupted; storing compact fingerprint hashes lets the next pass skip
+// already-committed unchanged sessions instead of restarting from zero.
+type incrementalPushRun struct {
+	TargetFingerprint  string            `json:"target_fingerprint"`
+	ArchiveID          string            `json:"archive_id"`
+	DatabaseGeneration string            `json:"database_generation"`
+	MarkerID           string            `json:"marker_id"`
+	LastPush           string            `json:"last_push"`
+	Sessions           map[string]string `json:"sessions"`
+}
+
+func (r incrementalPushRun) matches(current incrementalPushRun) bool {
+	return r.TargetFingerprint == current.TargetFingerprint &&
+		r.ArchiveID == current.ArchiveID &&
+		r.DatabaseGeneration == current.DatabaseGeneration &&
+		r.MarkerID == current.MarkerID &&
+		r.LastPush == current.LastPush
+}
+
+type incrementalPushTracker struct {
+	state     syncStateStore
+	run       incrementalPushRun
+	interval  time.Duration
+	lastSaved time.Time
+	dirty     bool
+}
+
+func (s *Sync) newIncrementalPushRun(markerID, lastPush string) incrementalPushRun {
+	return incrementalPushRun{
+		TargetFingerprint:  s.targetFingerprint,
+		ArchiveID:          s.archiveID,
+		DatabaseGeneration: s.databaseGeneration,
+		MarkerID:           markerID,
+		LastPush:           lastPush,
+		Sessions:           map[string]string{},
+	}
+}
+
+// loadIncrementalPushRun reads any saved incremental progress matching current
+// and drops sessions that PG no longer holds under the run's owner marker.
+func (s *Sync) loadIncrementalPushRun(
+	ctx context.Context, state syncStateStore, current incrementalPushRun,
+) (incrementalPushRun, bool, error) {
+	stored, err := state.GetSyncState(ctx, incrementalPushRunStateKey)
+	if err != nil {
+		return current, false, fmt.Errorf("reading %s: %w", incrementalPushRunStateKey, err)
+	}
+	if stored == "" {
+		return current, false, nil
+	}
+	var loaded incrementalPushRun
+	if err := json.Unmarshal([]byte(stored), &loaded); err != nil {
+		log.Printf("pgsync: ignoring unreadable incremental push progress: %v", err)
+		return current, false, nil
+	}
+	if !loaded.matches(current) || len(loaded.Sessions) == 0 {
+		return current, false, nil
+	}
+	if err := s.dropMissingRunSessionsByMarker(ctx, loaded.MarkerID, loaded.Sessions); err != nil {
+		return current, false, err
+	}
+	if len(loaded.Sessions) == 0 {
+		return current, false, nil
+	}
+	return loaded, true, nil
+}
+
+func (s *Sync) startIncrementalPushTracker(
+	state syncStateStore, run incrementalPushRun,
+) *incrementalPushTracker {
+	interval := s.fullRunCheckpointInterval
+	if interval == 0 {
+		interval = fullPushRunCheckpointInterval
+	}
+	if run.Sessions == nil {
+		run.Sessions = map[string]string{}
+	}
+	return &incrementalPushTracker{
+		state:     state,
+		run:       run,
+		interval:  interval,
+		lastSaved: time.Now(),
+	}
+}
+
+func (t *incrementalPushTracker) sessionDone(id, fingerprint string) bool {
+	if t == nil {
+		return false
+	}
+	h, ok := t.run.Sessions[id]
+	return ok && h == runFingerprintHash(fingerprint)
+}
+
+func (t *incrementalPushTracker) recordSessions(
+	ctx context.Context, sessions []db.Session, fingerprints map[string]string, hasMore bool,
+) error {
+	if t == nil || len(sessions) == 0 {
+		return nil
+	}
+	for _, sess := range sessions {
+		t.run.Sessions[sess.ID] = runFingerprintHash(fingerprints[sess.ID])
+	}
+	t.dirty = true
+	if !hasMore || time.Since(t.lastSaved) < t.interval {
+		return nil
+	}
+	return t.save(ctx)
+}
+
+func (t *incrementalPushTracker) save(ctx context.Context) error {
+	if t == nil || !t.dirty {
+		return nil
+	}
+	data, err := json.Marshal(t.run)
+	if err != nil {
+		return fmt.Errorf("encoding %s: %w", incrementalPushRunStateKey, err)
+	}
+	if writer, ok := t.state.(databaseSyncStateWriter); ok && t.run.DatabaseGeneration != "" {
+		err = writer.SetSyncStatesForDatabase(ctx, t.run.DatabaseGeneration, map[string]string{
+			incrementalPushRunStateKey: string(data),
+		})
+		if errors.Is(err, db.ErrDatabaseReplaced) {
+			t.dirty = false
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("writing %s: %w", incrementalPushRunStateKey, err)
+		}
+	} else if err := t.state.SetSyncState(ctx, incrementalPushRunStateKey, string(data)); err != nil {
+		return fmt.Errorf("writing %s: %w", incrementalPushRunStateKey, err)
+	}
+	t.lastSaved = time.Now()
+	t.dirty = false
 	return nil
 }

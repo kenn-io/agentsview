@@ -331,6 +331,131 @@ SELECT COUNT(*) FROM vector_push_state
 		"the generation-wide push evicts the orphan row")
 }
 
+// TestVectorPushChangeScopedResumesInterruptedIncrementalPush pins that when a
+// change-scoped push (such as automatic watch sync) resumes an interrupted
+// incremental push within an established vector generation, sessions already
+// committed before the interruption still belong to vectorScope so their
+// vectors update instead of staying stale until the next full reconciliation.
+func TestVectorPushChangeScopedResumesInterruptedIncrementalPush(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	ctx := t.Context()
+
+	seedVectorSession(t, localDB, "A")
+	seedVectorSession(t, localDB, "B")
+	seedVectorSession(t, localDB, "C")
+	src := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-resume-scoped", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"A": "ha1", "B": "hb1", "C": "hc1"},
+		docs: map[string][]storage.VectorPushDoc{
+			"A": {vdoc("A", "A#0", 0, "c1", "ha1", []float32{1, 0, 0, 0})},
+			"B": {vdoc("B", "B#0", 0, "c2", "hb1", []float32{0, 1, 0, 0})},
+			"C": {vdoc("C", "C#0", 0, "c3", "hc1", []float32{0, 0, 1, 0})},
+		},
+	}
+	sync.vectorSource = src
+
+	baseline, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err, "baseline Push")
+	require.Equal(t, 3, baseline.Vectors.SessionsPushed)
+
+	var genID int64
+	require.NoError(t, pg.QueryRowContext(ctx,
+		`SELECT id FROM vector_generations WHERE fingerprint = $1`,
+		"fp-resume-scoped",
+	).Scan(&genID), "generation id")
+
+	// Seed an orphan state row and a vector-only change on C so the test
+	// proves the resumed push stays change-scoped within genID.
+	_, err = pg.ExecContext(ctx, `
+INSERT INTO vector_push_state (generation_id, session_id, doc_agg_hash)
+VALUES ($1, 'orphan', 'stale')`, genID)
+	require.NoError(t, err, "seed orphan state row")
+
+	for _, id := range []string{"A", "B"} {
+		require.NoError(t, localDB.InsertMessages(ctx, []db.Message{{
+			SessionID:     id,
+			Ordinal:       1,
+			Role:          "user",
+			Content:       id + " follow-up",
+			ContentLength: len(id) + 10,
+		}}), "second message "+id)
+		require.NoError(t, localDB.BumpLocalModifiedAt(ctx, id), "advance "+id+" sync marker")
+	}
+	src.hashes = map[string]string{"A": "ha2", "B": "hb2", "C": "hc2"}
+	src.docs = map[string][]storage.VectorPushDoc{
+		"A": {vdoc("A", "A#0", 0, "c1b", "ha2", []float32{0, 0, 1, 0})},
+		"B": {vdoc("B", "B#0", 0, "c2b", "hb2", []float32{0, 0, 0, 1})},
+		"C": {vdoc("C", "C#0", 0, "c3b", "hc2", []float32{1, 0, 0, 1})},
+	}
+
+	// Simulate an interrupted one-shot incremental push that commits one
+	// session and checkpoints progress before reaching pushVectors.
+	oneShot := &Sync{
+		pg:            pg,
+		local:         localDB,
+		machine:       sync.machine,
+		schema:        sync.schema,
+		schemaDone:    true,
+		vectorSource:  src,
+		pushBatchSize: 1,
+	}
+	pushCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	oneShot.afterPushBatch = cancel
+	_, err = oneShot.Push(pushCtx, false, nil)
+	require.ErrorIs(t, err, context.Canceled)
+
+	for id, want := range map[string]string{"A": "ha1", "B": "hb1"} {
+		var aggHash string
+		require.NoError(t, pg.QueryRowContext(ctx, `
+SELECT doc_agg_hash FROM vector_push_state
+ WHERE generation_id = $1 AND session_id = $2`, genID, id,
+		).Scan(&aggHash))
+		require.Equal(t, want, aggHash, "interrupted push must not have updated "+id+" vectors yet")
+	}
+
+	// A fresh pusher (as in automatic watch sync) resumes with a change-scoped
+	// vector pass against the already-reconciled generation.
+	src.hashScopes = nil
+	resumed := &Sync{
+		pg:           pg,
+		local:        localDB,
+		machine:      sync.machine,
+		schema:       sync.schema,
+		schemaDone:   true,
+		vectorSource: src,
+	}
+	res, err := resumed.PushWithOptions(ctx, storage.PushOptions{
+		ScopeVectorsToChangedSessions:  true,
+		LastReconciledVectorGeneration: genID,
+	}, nil)
+	require.NoError(t, err, "scoped resume Push")
+	assert.Equal(t, 1, res.SkippedResumed, "session committed before interruption is skipped relationally")
+	assert.Equal(t, 1, res.SessionsPushed, "remaining session is pushed relationally")
+	assert.False(t, res.Vectors.Skipped)
+	assert.Equal(t, 2, res.Vectors.SessionsPushed,
+		"both the resumed-and-skipped session and remaining session must push vectors")
+
+	require.Len(t, src.hashScopes, 1, "one scoped hash read")
+	assert.ElementsMatch(t, []string{"A", "B"}, src.hashScopes[0],
+		"vectorScope must include sessions committed before the interruption")
+
+	for id, want := range map[string]string{"A": "ha2", "B": "hb2", "C": "hc1"} {
+		var aggHash string
+		require.NoError(t, pg.QueryRowContext(ctx, `
+SELECT doc_agg_hash FROM vector_push_state
+ WHERE generation_id = $1 AND session_id = $2`, genID, id,
+		).Scan(&aggHash))
+		assert.Equal(t, want, aggHash, "vector_push_state for "+id)
+	}
+	assert.Equal(t, 1, countRows(t, pg, `
+SELECT COUNT(*) FROM vector_push_state
+ WHERE generation_id = $1 AND session_id = 'orphan'`, genID),
+		"scoped resume must stay change-scoped and leave orphan rows intact")
+}
+
 // TestVectorPushGenerationSwitchPromotesScopedPush pins that a scoped push
 // whose last-reconciled fingerprint differs from the active generation
 // promotes to a generation-wide reconciliation. Without it a re-embed would
