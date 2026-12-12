@@ -427,6 +427,12 @@ same SQLite transaction as activity and usage, and includes it in the hour
 digest. It never contains session IDs or raw filesystem paths. Empty hours carry
 an empty catalog, and standalone usage has no project identity.
 
+For a schema 8 day export with `--by-machine`, repeat `--mark-start-folder PATH`
+to mark projects whose contributors all started in one of those exact local
+folders and were charged to their own project. Marked entries contain
+`start_folder_only: true` in the combined hour and machine parts. An absent
+field means the condition was not proven. Paths are not included in the export.
+
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved
 evidence, as explained in [Project contributions](#project-contributions). A

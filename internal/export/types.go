@@ -176,6 +176,9 @@ type ProjectMapEntry struct {
 	ProjectKey   string            `json:"-"`
 	Resolution   ProjectResolution `json:"resolution"`
 	Identity     *ProjectIdentity  `json:"identity,omitempty"`
+	// StartFolderOnly is set only on request: every contributor started in a
+	// requested folder. Absent means not proven.
+	StartFolderOnly bool `json:"start_folder_only,omitzero"`
 }
 
 type ProjectIdentityInput struct {

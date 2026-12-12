@@ -47,6 +47,10 @@ type reportingExportSource struct {
 	references          map[string]export.ProjectReference
 	repoRootKeys        map[string]string
 	localProjectKeys    map[string]string
+	// startCwd holds each loaded session's saved start folder, only when the
+	// export was asked to mark start folders.
+	startCwd     map[string]string
+	startFolders map[string]bool
 
 	loadStats reportingSourceLoadStats
 }
@@ -90,6 +94,8 @@ type reportingDaySource struct {
 	// holds more than once that no origin reports.
 	codexCloudAccounts map[string]string
 	codexCloudRepeats  reportingCodexCloudRepeats
+	startCwd           map[string]string
+	startFolders       map[string]bool
 }
 
 // reportingCodexCloudRepeats records how a Codex cloud chat that the
@@ -107,6 +113,7 @@ func (db *DB) loadReportingExportSource(
 	start, end time.Time,
 	schemaVersion int,
 	projectKeys []string,
+	startFolders []string,
 ) (reportingExportSource, error) {
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
@@ -349,6 +356,36 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 
+	if len(startFolders) > 0 {
+		source.startFolders = make(map[string]bool, len(startFolders))
+		for _, folder := range startFolders {
+			source.startFolders[folder] = true
+		}
+		source.startCwd = make(map[string]string, len(allSessions))
+		ids := make([]string, len(allSessions))
+		for i, session := range allSessions {
+			ids[i] = session.SessionID
+		}
+		if err := queryChunked(ids, func(chunk []string) error {
+			placeholders, args := InPlaceholders(chunk)
+			rows, err := tx.QueryContext(ctx, `SELECT id, start_cwd FROM sessions WHERE id IN `+placeholders, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, cwd string
+				if err := rows.Scan(&id, &cwd); err != nil {
+					return err
+				}
+				source.startCwd[id] = cwd
+			}
+			return rows.Err()
+		}); err != nil {
+			return source, fmt.Errorf("querying reporting start folders: %w", err)
+		}
+	}
+
 	source.activitySessions = activitySessions
 	source.activityEvents = events
 	source.usageSessions = usageSessions
@@ -480,6 +517,8 @@ func (src reportingExportSource) forDate(
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,
+		startCwd:           src.startCwd,
+		startFolders:       src.startFolders,
 	}
 }
 

@@ -38,7 +38,7 @@ func TestReportingProjectEvidenceRootConsensus(t *testing.T) {
 			}
 			projects := map[string]export.ProjectMapEntry{"api": {ProjectKey: "project-a"}}
 			for range 32 {
-				got := reportingProjectEvidence(contributors, sessions, projects, references)["project-a"]
+				got := reportingProjectEvidence(contributors, sessions, projects, references, nil)["project-a"]
 				require.Equal(t, tc.resolution, got.Resolution)
 				require.NotNil(t, got.Identity)
 				require.Equal(t, &export.ProjectIdentity{Key: "identity-a", Kind: export.ProjectKindMachineRoot, RepositoryKey: "repository-a", RootKey: tc.wantRoot}, got.Identity)
@@ -185,7 +185,7 @@ func TestReportingProjectEvidenceIsIndependentOfMapOrder(t *testing.T) {
 	// Go randomizes map iteration, so repeat enough that an order-dependent
 	// choice would surface.
 	for range 64 {
-		evidence := reportingProjectEvidence(contributors, sessions, projects, references)
+		evidence := reportingProjectEvidence(contributors, sessions, projects, references, nil)
 		require.Contains(t, evidence, "pl1:project")
 		entry := evidence["pl1:project"]
 		require.NotNil(t, entry.Identity)

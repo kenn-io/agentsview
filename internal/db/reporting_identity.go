@@ -78,10 +78,11 @@ func restoreReportingProjectLabels(hour *export.ReportingHour, projects map[stri
 	}
 }
 
-func reportingProjectEvidence(contributors map[string]bool, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference) map[string]export.ProjectMapEntry {
+func reportingProjectEvidence(contributors map[string]bool, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, startedHere func(id string) bool) map[string]export.ProjectMapEntry {
 	type evidence struct {
 		entry                 export.ProjectMapEntry
 		incomplete, ambiguous bool
+		outside               bool
 	}
 	states := make(map[string]*evidence)
 	// The first contributor fixes the display label, which feeds the
@@ -96,6 +97,9 @@ func reportingProjectEvidence(contributors map[string]bool, sessions map[string]
 		if state == nil {
 			state = &evidence{entry: export.ProjectMapEntry{DisplayLabel: export.SafeProjectDisplayLabel(session.Project)}}
 			states[key] = state
+		}
+		if startedHere == nil || !startedHere(id) {
+			state.outside = true
 		}
 		reference := references[id]
 		if reference.ProjectKey != key || reference.Resolution == export.ProjectResolutionUnknown || reference.Resolution == "" {
@@ -124,6 +128,7 @@ func reportingProjectEvidence(contributors map[string]bool, sessions map[string]
 		default:
 			state.entry.Resolution = export.ProjectResolutionResolved
 		}
+		state.entry.StartFolderOnly = startedHere != nil && !state.outside
 		out[key] = state.entry
 	}
 	return out

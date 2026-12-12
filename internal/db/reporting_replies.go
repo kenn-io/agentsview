@@ -686,7 +686,7 @@ func reportingCatalogInputs(gapSeconds float64, date time.Time, replies reportin
 
 // addReportingTouchCatalog includes touches made in the hour and touches from
 // every reply contributing activity or usage to it.
-func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string, timed []reportingTimedTouch) {
+func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string, timed []reportingTimedTouch, startedHere func(string) bool) {
 	contributing := make(map[string]map[int]bool)
 	mark := func(id string, ordinal int) {
 		items := replies[id]
@@ -724,6 +724,7 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 	}
 
 	collector := newHourlyTouchCatalog(start, end, sessions, projects, selected)
+	collector.startedHere = startedHere
 	addReportingContributingTouches(contributing, replies, collector.add)
 	addReportingTimedTouches(timed, sessions, source, machine, collector.add)
 	collector.addFallbacks(contributing, replies, references)
@@ -760,6 +761,8 @@ type hourlyTouchCatalog struct {
 	projects   map[string]export.ProjectMapEntry
 	selected   map[string]bool
 	bySession  map[string]map[string]hourlyTouchChoice
+	// startedHere is nil unless the export marks start folders.
+	startedHere func(string) bool
 }
 
 func newHourlyTouchCatalog(start, end time.Time, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool) *hourlyTouchCatalog {
@@ -796,13 +799,23 @@ func hourlyTouchEntry(entry export.ProjectMapEntry, reference export.ProjectRefe
 
 func (c *hourlyTouchCatalog) write(hour *export.ReportingHour) {
 	merged := map[string]export.ProjectMapEntry{}
+	outside := map[string]bool{}
 	for _, id := range SortedKeys(c.bySession) {
 		for project, choice := range c.bySession[id] {
 			merged[project] = mergeTouchEntry(merged[project], choice.entry)
+			// A touch charged to another project than the session's own is
+			// outside work, even from a session that started in the folder.
+			if c.startedHere == nil || !c.startedHere(id) || c.sessions[id].Project != project {
+				outside[project] = true
+			}
 		}
 	}
 	for project, entry := range merged {
 		entry.ProjectKey = ""
+		entry.StartFolderOnly = c.startedHere != nil && !outside[project]
+		if old, ok := hour.Joint.Projects[project]; ok {
+			entry.StartFolderOnly = entry.StartFolderOnly && old.StartFolderOnly
+		}
 		hour.Joint.Projects[project] = entry
 	}
 }
