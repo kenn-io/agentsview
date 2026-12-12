@@ -496,11 +496,14 @@ type overviewMessage struct {
 }
 
 type sessionOverviewOut struct {
-	Session      sessionRow        `json:"session"`
-	CWD          string            `json:"cwd,omitempty"`
-	IsAutomated  bool              `json:"is_automated"`
-	FirstMessage string            `json:"first_message"`
-	LastMessages []overviewMessage `json:"last_messages"`
+	Session       sessionRow        `json:"session"`
+	CWD           string            `json:"cwd,omitempty"`
+	IsAutomated   bool              `json:"is_automated"`
+	FirstMessage  string            `json:"first_message"`
+	LastMessages  []overviewMessage `json:"last_messages"`
+	LastMessageAt string            `json:"last_message_at,omitempty"`
+	Status        string            `json:"status" jsonschema:"possibly_working, waiting_on_user, ended, or unknown (can't tell)."`
+	StatusGuess   string            `json:"status_guess,omitempty" jsonschema:"Why status is a guess."`
 }
 
 func (t *toolset) sessionOverview(
@@ -542,7 +545,74 @@ func (t *toolset) sessionOverview(
 		out.LastMessages[i], out.LastMessages[j] =
 			out.LastMessages[j], out.LastMessages[i]
 	}
+	if len(msgs.Messages) > 0 {
+		out.LastMessageAt = msgs.Messages[0].Timestamp
+	}
+	exited := false
+	if n := len(out.LastMessages); n > 0 {
+		last := out.LastMessages[n-1]
+		exited = detail.Agent == string(parser.AgentClaude) &&
+			last.Role == "user" && strings.TrimSpace(last.Content) == "/exit"
+	}
+	out.Status, out.StatusGuess = sessionStatus(
+		strval(detail.TerminationStatus),
+		cmp.Or(strval(detail.EndedAt), strval(detail.StartedAt)),
+		exited, replyState(detail.Session), t.clock(),
+	)
 	return nil, out, nil
+}
+
+// Whether anyone can answer a session whose turn finished.
+const (
+	userCanReply = iota
+	nobodyCanReply
+	replyUnclear
+)
+
+// replyState reports whether a session has a user to answer it. A subagent
+// with a parent or spawn record, even one since deleted, a roborev or non-interactive run, and a
+// session its tool marks as automated have none. A parentless Claude sdk-cli
+// session may be a worker or a person relaying a conversation, and the
+// parser calls both subagents, so it stays unclear.
+func replyState(s db.Session) int {
+	switch {
+	case s.RelationshipType == string(parser.RelSubagent) &&
+		!db.SessionRelationshipInferred(s),
+		s.SpawnLinked(),
+		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint),
+		s.SessionKind == parser.SessionKindNonInteractive:
+		return nobodyCanReply
+	case s.Entrypoint == "sdk-cli" &&
+		(s.IsAutomated || db.SessionRelationshipInferred(s)):
+		return replyUnclear
+	}
+	return userCanReply
+}
+
+// sessionStatus judges whether a session may still be working from how
+// its last turn stopped and how recent its last recorded activity is.
+// No transcript records a process exit, so most answers are guesses.
+func sessionStatus(
+	termination, lastActivity string, exited bool, reply int, now time.Time,
+) (status, guess string) {
+	switch {
+	case exited:
+		return "ended", ""
+	case termination == string(parser.TerminationAwaitingUser) && reply == nobodyCanReply:
+		return "ended", "the run finished its turn with nobody to reply; background work may still be running"
+	case termination == string(parser.TerminationAwaitingUser) && reply == replyUnclear:
+		return "unknown", "the turn finished; it may be a finished automated run or a person waiting to reply"
+	case termination == string(parser.TerminationAwaitingUser):
+		return "waiting_on_user", "the turn finished; background work may still be running, or the run may be over"
+	}
+	recent := isActiveSince(lastActivity, now)
+	switch {
+	case recent && termination == string(parser.TerminationToolCallPending):
+		return "possibly_working", "a tool call or turn is unfinished; it may be running or waiting for approval"
+	case recent:
+		return "possibly_working", "based only on how recent the last recorded activity is"
+	}
+	return "unknown", "it may be running, waiting for approval, or stopped"
 }
 
 // --- get_messages ---

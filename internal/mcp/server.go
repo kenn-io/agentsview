@@ -239,7 +239,9 @@ func newServer(opts ServeOptions) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionOverview,
 			Description: "Cheap summary of one session: metadata, the opening user message, and the last few " +
-				"conversation messages. Call this before get_messages to decide whether a session is relevant.",
+				"conversation messages. Call this before get_messages to decide whether a session is relevant. " +
+				"Its status says if the session may still be working; answer from it, not from processes or files. " +
+				"If unknown, say you can't tell.",
 			Annotations: readOnly,
 		}, t.sessionOverview)
 	}

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -506,6 +507,96 @@ func TestQueryRecall_ThreadsVectorModeAndReturnsDistilledEntries(t *testing.T) {
 	assert.Equal(t, []string{"semantic"}, out.Entries[0].MatchReasons)
 }
 
+func TestGetSessionOverview_Status(t *testing.T) {
+	old := fixedNow.Add(-2 * time.Hour).Format(time.RFC3339)
+	recent := fixedNow.Add(-5 * time.Second).Format(time.RFC3339)
+	state := func(termination, ended string) func(*db.Session) {
+		return func(s *db.Session) {
+			s.TerminationStatus, s.EndedAt = new(termination), new(ended)
+		}
+	}
+	tests := []struct {
+		name    string
+		session func(*db.Session)
+		last    string
+		status  string
+		guess   string
+	}{
+		{"clean quiet two hours", state("clean", old), "", "unknown", "waiting for approval"},
+		{"automated flag alone does not end a finished turn", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.IsAutomated = true
+		}, "", "waiting_on_user", "the turn finished"},
+		{"finished turn non-interactive run", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.SessionKind = parser.SessionKindNonInteractive
+		}, "", "ended", "nobody to reply"},
+		{"finished turn automated sdk-cli run", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.IsAutomated = "sdk-cli", true
+		}, "", "unknown", "person waiting to reply"},
+		{"finished turn headless sdk-cli worker", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.SessionKind = "sdk-cli", parser.SessionKindNonInteractive
+			s.IsAutomated = true
+		}, "", "ended", "nobody to reply"},
+		{"finished turn subagent", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.RelationshipType, s.ParentSessionID = "subagent", new("parent")
+		}, "", "ended", "nobody to reply"},
+		{"Claude /exit ends the session", func(s *db.Session) {
+			state(string(parser.TerminationToolCallPending), recent)(s)
+		}, "/exit", "ended", ""},
+		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
+		{"plain exit prompt outside Claude", func(s *db.Session) {
+			state(string(parser.TerminationToolCallPending), recent)(s)
+			s.Agent = string(parser.AgentCodex)
+		}, "/exit", "possibly_working", "tool call or turn is unfinished"},
+		// A just-started session with no end time is judged by its start.
+		{"no end, recent start", func(s *db.Session) {
+			s.StartedAt = new(recent)
+		}, "", "possibly_working", "how recent the last recorded activity"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			dbtest.SeedSession(t, d, "s", "proj", tc.session)
+			if tc.last != "" {
+				dbtest.SeedMessages(t, d, dbtest.UserMsg("s", 0, tc.last))
+			}
+			_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{SessionID: "s"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, out.Status)
+			assert.Contains(t, out.StatusGuess, tc.guess)
+		})
+	}
+}
+
+// A worker a launcher once linked to a parent still has nobody to reply after
+// the parent is deleted and a later sync rewrites it parentless.
+func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
+	ts, d := newTestToolset(t)
+	ctx := t.Context()
+	worker := func(s *db.Session) {
+		s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+		s.FirstMessage = new(`Read the complete task prompt from "/tmp/prompt.md" and carry out its instructions.`)
+		s.UserMessageCount = 1
+		s.TerminationStatus = new("awaiting_user")
+		s.EndedAt = new(fixedNow.Add(-2 * time.Hour).Format(time.RFC3339))
+	}
+	dbtest.SeedSession(t, d, "parent", "proj")
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+	_, err := d.SetSessionExternalParent(ctx, "worker", "parent")
+	require.NoError(t, err)
+	require.NoError(t, d.DeleteSession(ctx, "parent"))
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+
+	_, out, err := ts.sessionOverview(ctx, nil, sessionOverviewIn{SessionID: "worker"})
+	require.NoError(t, err)
+	assert.Equal(t, "ended", out.Status)
+	assert.Contains(t, out.StatusGuess, "nobody to reply")
+}
+
 func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"
@@ -517,11 +608,13 @@ func TestGetSessionOverview(t *testing.T) {
 		s.FirstMessage = &first
 		s.ForkedFromSessionID = "original"
 	})
+	closed := dbtest.AsstMsg("s1", 3, "closed")
+	closed.Timestamp = "2024-06-15T10:00:00Z"
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		dbtest.UserMsg("s1", 0, "open the door"),
 		dbtest.AsstMsg("s1", 1, "opening"),
 		dbtest.UserMsg("s1", 2, "now close it"),
-		dbtest.AsstMsg("s1", 3, "closed"),
+		closed,
 	}))
 
 	_, out, err := ts.sessionOverview(t.Context(), nil, sessionOverviewIn{
@@ -539,6 +632,7 @@ func TestGetSessionOverview(t *testing.T) {
 	}
 	// The very last message is surfaced.
 	assert.Equal(t, "closed", out.LastMessages[len(out.LastMessages)-1].Content)
+	assert.Equal(t, closed.Timestamp, out.LastMessageAt)
 }
 
 func TestGetSessionOverview_NotFound(t *testing.T) {
