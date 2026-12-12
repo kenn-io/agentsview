@@ -533,7 +533,7 @@ func reportingHoursFromMachineSource(
 	// saved start folder is one of the requested folders. A virtual session
 	// (one reply charged to a touched project) counts only for its own project.
 	startedHere := func(byID map[string]activity.SessionMeta) func(string) bool {
-		if len(source.startFolders) == 0 {
+		if source.startedInFolder == nil {
 			return nil
 		}
 		return func(id string) bool {
@@ -541,7 +541,7 @@ func reportingHoursFromMachineSource(
 			session, ok := sessionByID[original]
 			origin := source.sessionOrigin(session, schemaVersion)
 			if !ok || (origin != source.machineID("local", schemaVersion) && (source.reportingMachineID == "" || origin != source.reportingMachineID)) ||
-				!source.startFolders[source.startCwd[original]] {
+				!source.startedInFolder[original] {
 				return false
 			}
 			return !virtual || byID[id].Project == session.Project
