@@ -58,12 +58,12 @@ off its list, or that AgentsView can't read, changes nothing.
 
 The default recipe uses Arctic XS with 384 dimensions, 4,000 input characters,
 512 context tokens, and `Represent this sentence for searching relevant passages: `
-for queries. The first download is about 66 MB. Users of the built-in Nomic
-model get Arctic XS in the background; keyword search remains available while
+for queries. The first download is about 66 MB. Users of the default Nomic
+recipe get Arctic XS in the background; keyword search remains available while
 the new index builds. If you previously used Nomic through Ollama without
 installing Kit's model files, run `agentsview index embeddings build` and approve
-the download. Explicit model recipes keep their own settings, including
-empty prefixes. Arctic XS and untagged `nomic-embed-text` use automatic discovery
+the download. Explicit models and customized Nomic recipes keep their settings,
+including empty prefixes. Arctic XS and untagged `nomic-embed-text` use automatic discovery
 without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
