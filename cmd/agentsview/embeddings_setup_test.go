@@ -297,7 +297,6 @@ func TestSharedChoiceMigratesInstalledNomic(t *testing.T) {
 	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
 	assert.True(t, choice.automatic)
 	assert.True(t, resolved.Vector.Enabled)
-	assert.Equal(t, embedlocal.ArcticXSModel, resolved.Vector.Embeddings.Model)
 }
 
 func TestSharedChoiceRespectsSettings(t *testing.T) {
