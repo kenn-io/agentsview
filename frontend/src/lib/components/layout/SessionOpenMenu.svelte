@@ -142,7 +142,11 @@
               onclick={() => openers.openIn(opener)}
             >
               <span class="open-menu-num">
-                <CodeIcon size="14" aria-hidden="true" />
+                {#if opener.id === "windows-terminal"}
+                  <SquareTerminalIcon size="14" aria-hidden="true" />
+                {:else}
+                  <CodeIcon size="14" aria-hidden="true" />
+                {/if}
               </span>
               <span class="open-menu-name">{opener.name}</span>
             </button>
