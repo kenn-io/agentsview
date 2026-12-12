@@ -649,7 +649,7 @@ func reportingHoursFromMachineSource(
 				uncertainSessions := make(map[string]bool)
 				for _, row := range hourUsage {
 					at, parseErr := parseTimestamp(row.Timestamp)
-					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && (uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] || row.SourceSessionID != "" && row.SourceSessionID != row.SessionID && (!startedHere(row.SourceSessionID) || sessionByID[row.SourceSessionID].Project != row.Project)) {
+					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && (uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] || row.SourceSessionID != row.SessionID && sessionByID[row.SourceSessionID].Project != row.Project) {
 						uncertainSessions[row.SessionID] = true
 					}
 				}
