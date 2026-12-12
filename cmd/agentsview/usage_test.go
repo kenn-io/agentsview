@@ -314,6 +314,7 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 				WorktreeRelationship: export.WorktreeLinked,
 				CheckoutState:        export.CheckoutBranch,
 				GitBranch:            "feature/golden",
+				PathExact:            true,
 				ObservedAt:           goldenFixtureNow,
 			}), "seed remote project identity")
 	}
@@ -327,6 +328,7 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 			WorktreeRootPath:     "/fixtures/path-project",
 			WorktreeRelationship: export.WorktreeMain,
 			CheckoutState:        export.CheckoutUnknown,
+			PathExact:            true,
 			ObservedAt:           goldenFixtureNow,
 		}), "seed path project identity")
 	require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
