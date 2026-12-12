@@ -483,6 +483,13 @@ func TestFrustrationCountsRetryTimedOutBatch(t *testing.T) {
 	for id, version := range retry {
 		require.Equal(t, versions[id], version)
 	}
+	// The canceled write can still hold its advisory locks until PostgreSQL
+	// finishes rolling it back. Wait for one of those locks before retrying.
+	for id := range retry {
+		_, err = f.pg.ExecContext(f.ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':frustration:' || $1, 0))`, id)
+		require.NoError(t, err)
+		break
+	}
 	retry, err = store.writeFrustrationCounts(f.ctx, retry, counts, f.versionColumn)
 	require.NoError(t, err)
 	require.Empty(t, retry)
