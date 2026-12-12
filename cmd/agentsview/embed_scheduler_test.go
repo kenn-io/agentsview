@@ -1179,7 +1179,7 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	assert.NotEmpty(t, hits)
 }
 
-func TestHasLiveNomicDoesNotReadMirror(t *testing.T) {
+func TestHasLiveModelDoesNotReadMirror(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "vectors.db")
 	ix, err := vector.Open(ctx, path, false, 4000)
@@ -1194,7 +1194,7 @@ func TestHasLiveNomicDoesNotReadMirror(t *testing.T) {
 	_, err = raw.ExecContext(ctx, "ALTER TABLE vector_messages RENAME TO unavailable_mirror")
 	require.NoError(t, err)
 
-	found, err := hasLiveNomic(ctx, []*vector.Index{ix})
+	found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
 	require.NoError(t, err, "model detection should only read generation metadata")
 	assert.True(t, found)
 }
@@ -1240,7 +1240,12 @@ func TestMigrateLocalModel(t *testing.T) {
 				}
 				return embedlocal.Installation{}, errors.New("missing or corrupt model")
 			}
-			localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				if opts.DataDir == "" {
+					return "", embedlocal.ErrNotFound
+				}
+				return "http://127.0.0.1:1/v1", nil
+			}
 			migrateLocalModel(t.Context(), []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, nil, func() { notified = true }, time.Millisecond)
 			assert.Equal(t, tc.wantDownload, downloaded)
 			assert.Equal(t, tc.wantNotify, notified)
@@ -1268,19 +1273,15 @@ func TestMigrateLocalModelRetriesInstall(t *testing.T) {
 		}
 		return embedlocal.Installation{DataDir: opts.DataDir}, nil
 	}
-	endpointCalls := 0
 	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-		endpointCalls++
-		if endpointCalls == 1 {
+		if opts.DataDir == "" {
 			return "", embedlocal.ErrNotFound
 		}
-		assert.NotEmpty(t, opts.DataDir)
 		return "http://127.0.0.1:1/v1", nil
 	}
 	notified := false
 	migrateLocalModel(t.Context(), []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, nil, func() { notified = true }, time.Millisecond)
 	assert.Equal(t, 2, attempts)
-	assert.Equal(t, 2, endpointCalls)
 	assert.True(t, notified)
 }
 
@@ -2522,7 +2523,12 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 			return embedlocal.Installation{}, ctx.Err()
 		}
 	}
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		if opts.DataDir == "" {
+			return "", embedlocal.ErrNotFound
+		}
+		return "http://127.0.0.1:1/v1", nil
+	}
 	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, serving.Close()) })
@@ -2585,7 +2591,12 @@ func TestSetupVectorServingMigratesRecallOnlyNomic(t *testing.T) {
 			return embedlocal.Installation{}, ctx.Err()
 		}
 	}
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		if opts.DataDir == "" {
+			return "", embedlocal.ErrNotFound
+		}
+		return "http://127.0.0.1:1/v1", nil
+	}
 	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, serving.Close()) })

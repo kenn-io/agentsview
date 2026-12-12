@@ -27,10 +27,6 @@ var (
 )
 
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
-	return resolveLocalEmbeddingsInstalled(ctx, model, server, approve, progress, nil)
-}
-
-func resolveLocalEmbeddingsInstalled(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64), installed *embedlocal.Installation) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
 	}
@@ -45,17 +41,10 @@ func resolveLocalEmbeddingsInstalled(ctx context.Context, model string, server c
 		return "", err
 	}
 	if approve == nil {
-		approve = func(context.Context, int64) (bool, error) {
-			return false, errLocalApprovalRequired
-		}
+		approve = func(context.Context, int64) (bool, error) { return false, errLocalApprovalRequired }
 	}
 	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress}
-	var installation embedlocal.Installation
-	if installed != nil {
-		installation = *installed
-	} else {
-		installation, err = installLocalEmbeddings(ctx, installOpts)
-	}
+	installation, err := installLocalEmbeddings(ctx, installOpts)
 	if err != nil {
 		if errors.Is(err, errLocalApprovalRequired) {
 			return "", errLocalDownloadNotApproved

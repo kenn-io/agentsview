@@ -779,20 +779,6 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-// hasLiveNomic reports whether any index holds a Nomic generation that is not retired.
-func hasLiveNomic(ctx context.Context, indexes []*vector.Index) (bool, error) {
-	for _, ix := range indexes {
-		found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
-		if err != nil {
-			return false, err
-		}
-		if found {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // installArcticXS downloads and verifies the Arctic XS model under an idle
 // lease, so waiting between retries never keeps the daemon awake.
 func installArcticXS(ctx context.Context, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker) error {
@@ -801,24 +787,19 @@ func installArcticXS(ctx context.Context, deployment config.VectorEmbeddingsServ
 		return errors.New("daemon is draining")
 	}
 	defer release()
-	dir, err := embedlocal.DefaultDir()
-	if err != nil {
-		return err
-	}
-	approve := func(context.Context, int64) (bool, error) { return true, nil }
-	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.ArcticXSModel, Confirm: approve})
-	if err != nil {
-		return err
-	}
-	_, err = resolveLocalEmbeddingsInstalled(ctx, embedlocal.ArcticXSModel, deployment, approve, nil, &installation)
+	_, err := resolveLocalEmbeddings(ctx, embedlocal.ArcticXSModel, deployment, func(context.Context, int64) (bool, error) { return true, nil }, nil)
 	return err
 }
 
 func migrateLocalModel(ctx context.Context, indexes []*vector.Index, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
-	nomic, err := hasLiveNomic(ctx, indexes)
-	if err != nil {
-		log.Printf("search by meaning: check existing index: %v", err)
-		return
+	nomic := false
+	for _, ix := range indexes {
+		found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		if err != nil {
+			log.Printf("search by meaning: check existing index: %v", err)
+			return
+		}
+		nomic = nomic || found
 	}
 	if localModelUsable(ctx, embedlocal.ArcticXSModel) {
 		if nomic {
