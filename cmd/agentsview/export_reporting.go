@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -116,6 +117,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 
 func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 	var flags *reportingExportFlags
+	var startFolders []string
 	command := &cobra.Command{
 		Use:          "day YYYY-MM-DD",
 		Short:        "Export all closed UTC reporting hours for a date",
@@ -125,6 +127,14 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			defer startSyncProfile(*flags.profile)()
 			if _, err := flags.validate(); err != nil {
 				return err
+			}
+			if len(startFolders) > 0 && (flags.schemaVersion != export.ReportingTouchSchemaVersion || !flags.byMachine) {
+				return errors.New("--mark-start-folder requires --schema-version 8 and --by-machine")
+			}
+			for _, folder := range startFolders {
+				if folder == "" || !utf8.ValidString(folder) {
+					return errors.New("--mark-start-folder needs a non-empty UTF-8 path")
+				}
 			}
 			date, err := export.ParseReportingDate(args[0])
 			if err != nil {
@@ -140,6 +150,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 				db.ReportingExportOptions{
 					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
+					StartFolders: startFolders,
 				},
 			)
 			if err != nil {
@@ -149,6 +160,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	flags = bindReportingExportFlags(command)
+	command.Flags().StringArrayVar(&startFolders, "mark-start-folder", nil, "mark projects whose work all started in this folder (repeatable)")
 	return command
 }
 

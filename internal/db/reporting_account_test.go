@@ -311,7 +311,7 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, source.cursorEvents, 1)
 	assert.Equal(t, "2026-07-28T10:01:00Z", source.cursorEvents[0].event.At)
@@ -350,7 +350,7 @@ func TestCursorAccountConversationIdentity(t *testing.T) {
 	tx, err := d.getReader().BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, source.cursorEvents, 2)
 	for _, row := range source.cursorEvents {

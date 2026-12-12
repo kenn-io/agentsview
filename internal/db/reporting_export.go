@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
@@ -26,6 +27,7 @@ type ReportingExportOptions struct {
 	SchemaVersion int
 	ProjectKeys   []string
 	Bucket        string
+	StartFolders  []string
 
 	// afterSnapshot is a deterministic test seam for proving that every source
 	// read uses the transaction established before this callback.
@@ -83,6 +85,7 @@ func (db *DB) loadReportingExportSnapshot(
 	schemaVersion int,
 	byMachine bool,
 	projectKeys []string,
+	startFolders []string,
 	afterSnapshot func(),
 	afterSourceLoad func(reportingSourceLoadStats),
 ) (reportingExportSource, error) {
@@ -105,7 +108,7 @@ func (db *DB) loadReportingExportSnapshot(
 	}
 
 	source, err := db.loadReportingExportSource(
-		ctx, tx, start, end, schemaVersion, projectKeys,
+		ctx, tx, start, end, schemaVersion, projectKeys, startFolders,
 	)
 	if err != nil {
 		return reportingExportSource{}, err
@@ -172,6 +175,14 @@ func (db *DB) ExportReportingDay(
 	if err != nil {
 		return export.ReportingDay{}, err
 	}
+	if len(opts.StartFolders) > 0 && (schemaVersion != export.ReportingTouchSchemaVersion || !opts.ByMachine) {
+		return export.ReportingDay{}, errors.New("start folders require schema version 8 and by-machine")
+	}
+	for _, folder := range opts.StartFolders {
+		if folder == "" || !utf8.ValidString(folder) {
+			return export.ReportingDay{}, errors.New("start folder must be a non-empty UTF-8 path")
+		}
+	}
 	date, _, hourCount, complete, err := resolveReportingExportRange(opts)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -179,7 +190,7 @@ func (db *DB) ExportReportingDay(
 	end := date.Add(time.Duration(hourCount) * time.Hour)
 	source, err := db.loadReportingExportSnapshot(
 		ctx, date, end, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -241,7 +252,7 @@ func (db *DB) ExportReportingDigest(
 
 	source, err := db.loadReportingExportSnapshot(
 		ctx, from, unionEnd, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.afterSnapshot, opts.afterSourceLoad,
+		nil, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return nil, err
@@ -371,7 +382,7 @@ func reportingHoursFromSource(
 			start := date.Add(time.Duration(key.index) * time.Hour)
 			part := quietReportingHour(start, schemaVersion, bucket)
 			part.BucketSeconds = int(bucket / time.Second)
-			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil)
+			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -524,6 +535,23 @@ func reportingHoursFromMachineSource(
 	candidateStartsAt := func(c activity.IntervalCandidate, at time.Time) int {
 		return c.Start.Compare(at)
 	}
+	// A session started here when it belongs to this installation and its
+	// saved start folder is one of the requested folders. A virtual session
+	// (one reply charged to a touched project) counts only for its own project.
+	startedHere := func(byID map[string]activity.SessionMeta) func(string) bool {
+		if len(source.startFolders) == 0 {
+			return nil
+		}
+		return func(id string) bool {
+			original, _, virtual := strings.Cut(id, "\x00")
+			session, ok := sessionByID[original]
+			if !ok || session.Machine != "local" ||
+				!source.startFolders[source.startCwd[original]] {
+				return false
+			}
+			return !virtual || byID[id].Project == session.Project
+		}
+	}
 	for i := range hours {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -604,12 +632,12 @@ func reportingHoursFromMachineSource(
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys)
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, startedHere(hourByID))
 			if err != nil {
 				return nil, err
 			}
 			if schemaVersion == export.ReportingTouchSchemaVersion {
-				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i])
+				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i], startedHere(sessionByID))
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
 		}
