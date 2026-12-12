@@ -282,7 +282,7 @@ func ResolveProjectReference(
 		reference.Checkout = CheckoutReference{State: CheckoutUnknown}
 	}
 
-	normalizedRoot, hasRoot := normalizedProjectRoot(input.RootPath, input.WorktreeRootPath)
+	normalizedRoot, hasRoot := NormalizeStoredRootPath(projectRootPath(input.RootPath, input.WorktreeRootPath))
 	hasLocalScope := strings.TrimSpace(scope.ArchiveID) != "" &&
 		strings.TrimSpace(scope.ArchiveSalt) != "" &&
 		strings.TrimSpace(scope.MachineID) != ""
@@ -366,10 +366,6 @@ func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) st
 		return repositoryPath
 	}
 	return root
-}
-
-func normalizedProjectRoot(rootPath, worktreeRootPath string) (string, bool) {
-	return NormalizeStoredRootPath(projectRootPath(rootPath, worktreeRootPath))
 }
 
 func projectRootPath(rootPath, worktreeRootPath string) string {
