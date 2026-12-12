@@ -13,6 +13,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
@@ -778,6 +779,51 @@ type vectorServing struct {
 	Close                  func() error
 }
 
+// installArcticXS downloads and verifies the Arctic XS model under an idle
+// lease, so waiting between retries never keeps the daemon awake.
+func installArcticXS(ctx context.Context, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker) error {
+	release, ok := idle.BeginWork()
+	if !ok {
+		return errors.New("daemon is draining")
+	}
+	defer release()
+	_, err := resolveLocalEmbeddings(ctx, embedlocal.ArcticXSModel, deployment, func(context.Context, int64) (bool, error) { return true, nil }, nil)
+	return err
+}
+
+func migrateLocalModel(ctx context.Context, indexes []*vector.Index, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
+	nomic := false
+	for _, ix := range indexes {
+		found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		if err != nil {
+			log.Printf("search by meaning: check existing index: %v", err)
+			return
+		}
+		nomic = nomic || found
+	}
+	if localModelUsable(ctx, embedlocal.ArcticXSModel) {
+		if nomic {
+			notify()
+		}
+		return
+	}
+	if !nomic && !localModelUsable(ctx, embedlocal.TextModel) {
+		return
+	}
+	for err := installArcticXS(ctx, deployment, idle); err != nil; err = installArcticXS(ctx, deployment, idle) {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("search by meaning: migrate local model: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retryInterval):
+		}
+	}
+	notify()
+}
+
 // setupVectorServing acquires vectors.write.lock, opens vectors.db
 // read-write, builds the embeddings encoder and Manager, wires database's
 // semantic searcher, and constructs the after-sync scheduler. database is
@@ -892,9 +938,23 @@ func setupVectorServing(
 	recallScheduler := newEmbedScheduler(
 		recallMgr, embedDebounceInterval, recallBackstop(cfg, backstop), false, idle,
 	)
+	var migrationDone chan struct{}
 	if cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0 {
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
+		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
+		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.ArcticXSModel {
+			migrationDone = make(chan struct{})
+			go func() {
+				defer close(migrationDone)
+				migrateLocalModel(warmCtx, []*vector.Index{ix, recallIX}, selectedServer, idle, func() {
+					scheduler.Notify()
+					if cfg.Vector.Embed.Recall {
+						recallScheduler.Notify()
+					}
+				}, time.Minute)
+			}()
+		}
 	}
 	var recallMutationNotify func()
 	if cfg.Vector.Embed.Recall {
@@ -913,6 +973,9 @@ func setupVectorServing(
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
 			stopWarm()
+			if migrationDone != nil {
+				<-migrationDone
+			}
 			warmer.wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for

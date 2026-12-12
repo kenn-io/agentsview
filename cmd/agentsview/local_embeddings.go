@@ -8,6 +8,7 @@ import (
 	"io"
 	"sync"
 
+	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
@@ -18,19 +19,21 @@ import (
 var (
 	localEmbeddingEndpoint   = embedlocal.Endpoint
 	installLocalEmbeddings   = embedlocal.Install
+	stopLocalEmbeddingServer = stopOldLocalEmbeddingServer
 	errLocalApprovalRequired = errors.New("local embedding download requires approval")
 	// errLocalDownloadNotApproved means the local model is missing and only an
 	// interactive build can approve its download. Retrying cannot clear it.
 	errLocalDownloadNotApproved = errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
 )
 
-func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
+func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
 	}
-	opts := embedlocal.Options{SkipOllama: server.Local}
+	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
 	endpoint, err := localEmbeddingEndpoint(ctx, opts)
-	if !errors.Is(err, embedlocal.ErrNotFound) {
+	restart, needsRestart := errors.AsType[*embedlocal.RestartRequiredError](err)
+	if !errors.Is(err, embedlocal.ErrNotFound) && !needsRestart {
 		return endpoint, err
 	}
 	opts.DataDir, err = embedlocal.DefaultDir()
@@ -40,7 +43,7 @@ func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsS
 	if approve == nil {
 		approve = func(context.Context, int64) (bool, error) { return false, errLocalApprovalRequired }
 	}
-	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Confirm: approve, Progress: progress}
+	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress}
 	installation, err := installLocalEmbeddings(ctx, installOpts)
 	if err != nil {
 		if errors.Is(err, errLocalApprovalRequired) {
@@ -49,7 +52,32 @@ func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsS
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
+	if restart == nil {
+		endpoint, err = localEmbeddingEndpoint(ctx, opts)
+		restart, needsRestart = errors.AsType[*embedlocal.RestartRequiredError](err)
+		if !needsRestart {
+			return endpoint, err
+		}
+	}
+	if err := stopLocalEmbeddingServer(ctx, opts.DataDir, restart.PID); err != nil {
+		return "", err
+	}
 	return localEmbeddingEndpoint(ctx, opts)
+}
+
+func stopOldLocalEmbeddingServer(ctx context.Context, dir string, pid int) error {
+	manager := daemon.Manager{
+		Store:    daemon.RuntimeStore{Dir: dir, Prefix: embedlocal.Service},
+		Discover: daemon.DiscoverOptions{RequirePIDAlive: true, Probe: daemon.ProbeOptions{ExpectedService: embedlocal.Service}},
+	}
+	rec, _, found, err := manager.Find(ctx)
+	if err != nil {
+		return err
+	}
+	if !found || rec.PID != pid {
+		return fmt.Errorf("embedding server PID %d is no longer the recorded server", pid)
+	}
+	return stopDaemonProcess(rec, serveStopGraceTimeout)
 }
 
 // prepareLocalEmbeddings asks before downloading the local model. When the
@@ -61,7 +89,7 @@ func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string,
 		return err
 	}
 	setupPending := false
-	_, err = resolveLocalEmbeddings(ctx, server, func(ctx context.Context, size int64) (bool, error) {
+	_, err = resolveLocalEmbeddings(ctx, cfg.Vector.Embeddings.BuiltinModel(), server, func(ctx context.Context, size int64) (bool, error) {
 		_, setupPending = daemonSetupClient(ctx, cfg)
 		return !setupPending && confirmScanned(in, out, fmt.Sprintf("Download approximately %d MB for local semantic search?", downloadMegabytes(size))), nil
 	}, nil)
@@ -97,7 +125,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current, nil
 		}
-		endpoint, err := resolveLocalEmbeddings(ctx, server, nil, nil)
+		endpoint, err := resolveLocalEmbeddings(ctx, c.BuiltinModel(), server, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -140,11 +168,14 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return nil
 		}
-		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: server.Local})
+		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return err
 		}
-		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
+		if status.Installing {
+			return fmt.Errorf("%w: model download in progress", errLocalDownloadNotApproved)
+		}
+		if status.OllamaAvailable || status.DownloadBytes == 0 {
 			return nil
 		}
 		_, err = resolve(ctx)
@@ -158,7 +189,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current.Endpoint(ctx)
 		}
-		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
+		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return "", err
 		}

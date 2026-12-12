@@ -35,7 +35,7 @@ func TestLocalEmbeddingsBuildConsent(t *testing.T) {
 				dir := testDataDir(t)
 				writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 				seedEmbeddableArchive(t, dir)
-				stub := newEmbeddingsStubServer(t, 768)
+				stub := newEmbeddingsStubServer(t, 384)
 				t.Cleanup(stub.Close)
 				installed, dispatched, starting := state == "running", false, false
 				localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
@@ -268,4 +268,49 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 			require.FailNow(t, "canceled caller waited for another discovery")
 		}
 	})
+}
+
+func TestLocalEmbeddingsModelMigration(t *testing.T) {
+	oldEndpoint, oldInstall, oldInspect, oldStop := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings, stopLocalEmbeddingServer
+	t.Cleanup(func() {
+		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings, stopLocalEmbeddingServer = oldEndpoint, oldInstall, oldInspect, oldStop
+	})
+	for _, secondRestart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart old server once, retry fails=%t", secondRestart), func(t *testing.T) {
+			calls, stops := 0, 0
+			localEmbeddingEndpoint = func(_ context.Context, _ embedlocal.Options) (string, error) {
+				calls++
+				if calls > 1 && !secondRestart {
+					return "http://127.0.0.1:1/v1", nil
+				}
+				return "", &embedlocal.RestartRequiredError{PID: 123}
+			}
+			installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				return embedlocal.Installation{DataDir: opts.DataDir, Executable: "kennembed"}, nil
+			}
+			stopLocalEmbeddingServer = func(_ context.Context, _ string, pid int) error { stops++; assert.Equal(t, 123, pid); return nil }
+			endpoint, err := resolveLocalEmbeddings(t.Context(), embedlocal.ArcticXSModel, config.VectorEmbeddingsServerConfig{}, func(context.Context, int64) (bool, error) { return true, nil }, nil)
+			if secondRestart {
+				var restart *embedlocal.RestartRequiredError
+				require.ErrorAs(t, err, &restart)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "http://127.0.0.1:1/v1", endpoint)
+			}
+			assert.Equal(t, 1, stops)
+			assert.Equal(t, 2, calls)
+		})
+	}
+}
+
+func TestLocalEncoderPrepareWaitsForInstall(t *testing.T) {
+	oldInspect := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{Installing: true, OllamaAvailable: true}, nil
+	}
+	encoder := lazyLocalEncoder(config.VectorEmbeddingsConfig{}, "", config.VectorEmbeddingsServerConfig{}, "document", false)
+	err := encoder.Prepare(t.Context())
+	require.ErrorIs(t, err, errLocalDownloadNotApproved)
+	assert.Contains(t, err.Error(), "download in progress")
 }

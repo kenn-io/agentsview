@@ -1146,6 +1146,88 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	assert.Equal(t, "configuration_mismatch", status.Reason)
 }
 
+func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
+	ctx := t.Context()
+	ix, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	nomic := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
+	arctic := kitvec.Generation{Model: embedlocal.ArcticXSModel, Dimensions: 4}
+	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), nomic, vector.BuildOptions{})
+	require.NoError(t, err)
+	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), arctic, vector.BuildOptions{})
+	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(arctic))
+	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
+	require.NoError(t, err)
+	hits, _, err := search(ctx, 5)
+	require.NoError(t, err)
+	assert.NotEmpty(t, hits)
+}
+
+func TestMigrateLocalModel(t *testing.T) {
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+	for _, tc := range []struct {
+		name, model              string
+		state                    sqlitevec.State
+		arctic, nomic            bool
+		wantDownload, wantNotify bool
+		failFirst                bool
+	}{
+		{"active nomic", embedlocal.TextModel, sqlitevec.StateActive, false, false, true, true, false},
+		{"arctic already installed", embedlocal.TextModel, sqlitevec.StateBuilding, true, false, false, true, false},
+		{"installed nomic", "", "", false, true, true, true, false},
+		{"installed Nomic, first download fails", "", "", false, true, true, true, true},
+		{"retired nomic", embedlocal.TextModel, sqlitevec.StateRetired, false, false, false, false, false},
+		{"fresh install", "", "", false, false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, ix.Close()) })
+			if tc.model != "" {
+				gen := kitvec.Generation{Model: tc.model, Dimensions: 768}
+				_, err := ix.EnsureGeneration(t.Context(), gen, tc.state)
+				require.NoError(t, err)
+			}
+			downloaded, notified := false, false
+			attempts := 0
+			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				if opts.Confirm != nil {
+					require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
+					attempts++
+					if tc.failFirst && attempts == 1 {
+						return embedlocal.Installation{}, errors.New("temporary failure")
+					}
+					approved, err := opts.Confirm(ctx, 1)
+					require.NoError(t, err)
+					require.True(t, approved)
+					downloaded = true
+					return embedlocal.Installation{DataDir: opts.DataDir}, nil
+				}
+				if opts.Model == embedlocal.ArcticXSModel && tc.arctic || opts.Model == embedlocal.TextModel && tc.nomic {
+					return embedlocal.Installation{}, nil
+				}
+				return embedlocal.Installation{}, errors.New("missing or corrupt model")
+			}
+			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				if opts.DataDir == "" || opts.Model != embedlocal.ArcticXSModel {
+					return "", embedlocal.ErrNotFound
+				}
+				return "http://127.0.0.1:1/v1", nil
+			}
+			migrateLocalModel(t.Context(), []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, nil, func() { notified = true }, time.Millisecond)
+			assert.Equal(t, tc.wantDownload, downloaded)
+			assert.Equal(t, tc.wantNotify, notified)
+			if tc.failFirst {
+				assert.Equal(t, 2, attempts)
+			}
+		})
+	}
+}
+
 // generationSpace describes gen the way vectorSpace does for configured
 // embeddings: gen's own fingerprint is the descriptor's legacy entry.
 func generationSpace(gen kitvec.Generation) embedmodel.Descriptor {
@@ -2352,4 +2434,124 @@ func TestEmbedSchedulerFiltersAgents(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Contains(t, encoded[0], "claude question")
+}
+
+func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		recall bool
+	}{{"main index", false}, {"recall index", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			cfg.Vector.Embed.Recall = true
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			var ix *vector.Index
+			if tc.recall {
+				ix, err = vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+			} else {
+				ix, err = vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+			}
+			require.NoError(t, err)
+			old := cfg.Vector.Embeddings
+			old.Model = embedlocal.TextModel
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+			oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+			t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+			started, resume := make(chan struct{}), make(chan struct{})
+			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				if opts.Confirm == nil {
+					return embedlocal.Installation{}, errors.New("missing")
+				}
+				require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
+				close(started)
+				select {
+				case <-resume:
+					return embedlocal.Installation{DataDir: opts.DataDir}, nil
+				case <-ctx.Done():
+					return embedlocal.Installation{}, ctx.Err()
+				}
+			}
+			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				if opts.DataDir == "" || opts.Model != embedlocal.ArcticXSModel {
+					return "", embedlocal.ErrNotFound
+				}
+				return "http://127.0.0.1:1/v1", nil
+			}
+			serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, serving.Close()) })
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "migration did not start")
+			}
+			select {
+			case release := <-serving.Scheduler.dirty:
+				release()
+				require.FailNow(t, "build queued before download finished")
+			default:
+			}
+			// Consume the startup notification while the download is in flight.
+			select {
+			case release := <-serving.RecallScheduler.dirty:
+				release()
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "startup did not queue a recall build")
+			}
+			close(resume)
+			select {
+			case release := <-serving.RecallScheduler.dirty:
+				release()
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "migration did not queue a recall build")
+			}
+			select {
+			case release := <-serving.Scheduler.dirty:
+				release()
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "migration did not queue a build")
+			}
+		})
+	}
+}
+
+func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, ix.Close()) })
+		_, err = ix.EnsureGeneration(t.Context(), kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 768}, sqlitevec.StateBuilding)
+		require.NoError(t, err)
+		oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+		t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+		attempted := make(chan struct{}, 1)
+		installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			if opts.Confirm != nil {
+				attempted <- struct{}{}
+			}
+			return embedlocal.Installation{}, errors.New("download failed")
+		}
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+			return "", embedlocal.ErrNotFound
+		}
+		idled := make(chan struct{})
+		tracker := server.NewIdleTracker(50*time.Millisecond, func() { close(idled) })
+		ctx, cancel := context.WithCancel(t.Context())
+		trackerDone, migrated := make(chan struct{}), make(chan struct{})
+		go func() { defer close(trackerDone); tracker.Run(ctx) }()
+		go func() {
+			defer close(migrated)
+			migrateLocalModel(ctx, []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, tracker, func() {}, time.Hour)
+		}()
+		t.Cleanup(func() { cancel(); <-trackerDone; <-migrated })
+		<-attempted
+		<-idled
+	})
 }

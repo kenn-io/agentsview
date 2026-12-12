@@ -29,9 +29,10 @@ download and indexing progress, and starts semantic search without a restart.
 Full-text search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
-writable daemon is running. AgentsView uses a running Ollama server with Nomic
-or Kit's shared local server. If the local server needs files, the CLI asks
-before downloading them. Searches and automatic builds reuse installed files,
+writable daemon is running. AgentsView uses Kit's shared local server by default;
+an explicit Nomic recipe can also use a running Ollama server. If the local
+server needs files, the CLI asks before downloading them. Searches and
+automatic builds reuse installed files,
 and they point you to the CLI when a download needs approval. If you decline,
 the download and build stop.
 
@@ -56,11 +57,16 @@ assumes it accepts the field until the next start. Restart AgentsView after the
 server recovers if it rejects the field. A shared server that leaves AgentsView
 off its list, or that AgentsView can't read, changes nothing.
 
-The default recipe uses `nomic-embed-text` with 768 dimensions, 4,000 input
-characters, 2,048 context tokens, `search_query: ` for queries, and
-`search_document: ` for documents. Explicit model recipes keep their own
-settings, including empty prefixes. Only untagged `nomic-embed-text` uses
-automatic discovery without a server table. Tagged recipes such as
+The default recipe uses Arctic XS with 384 dimensions, 4,000 input characters,
+512 context tokens, and `Represent this sentence for searching relevant passages: `
+for queries. The first download is about 66 MB. Users of the default Nomic
+recipe get Arctic XS in the background; keyword search remains available while
+the new index builds. If automatic discovery previously used Ollama for Nomic,
+the default switches to Kit's CPU server for Arctic XS. To keep using Ollama,
+set `model = "nomic-embed-text"` under `[vector.embeddings]`. Configs that name
+a model, customize the recipe, or push vectors to a PostgreSQL or ClickHouse
+replica keep their settings, including empty prefixes.
+Arctic XS and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
 
@@ -165,13 +171,12 @@ Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
 `nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
-`nomic-ai/nomic-embed-text-v1.5` get the default recipe's prefixes, and on a
+`nomic-ai/nomic-embed-text-v1.5` get Nomic's prefixes, and on a
 model change its input limits. `gemini-embedding-2` and
 `gemini-embedding-2-preview` get `task: search result | query: ` and
 `title: none | text: `.
 
-To use Kit's local server while Ollama stays running, keep your explicit Nomic
-recipe and add a named server:
+To use Kit's local server while Ollama stays running, add a named server:
 
 ```toml
 [vector.embeddings.servers.shared]
@@ -186,12 +191,12 @@ when adding the server table:
 enabled = true
 
 [vector.embeddings]
-model = "nomic-embed-text"
-dimension = 768
+model = "snowflake-arctic-embed-xs"
+dimension = 384
 max_input_chars = 4000
-model_context_tokens = 2048
-query_prefix = "search_query: "
-document_prefix = "search_document: "
+model_context_tokens = 512
+query_prefix = "Represent this sentence for searching relevant passages: "
+document_prefix = ""
 default_server = "shared"
 
 [vector.embeddings.servers.shared]
@@ -202,7 +207,7 @@ Set `default_server = "shared"` under `[vector.embeddings]` for searches and
 scheduled builds, or run `agentsview index embeddings build --using shared` for
 a single build. To reuse the active generation so only new or changed content
 needs embedding, keep your existing model, dimensions, prefixes, suffix, and
-input cap. `local = true` supports `nomic-embed-text`,
+input cap. `local = true` supports Arctic XS and `nomic-embed-text`,
 `nomic-embed-text:latest`, and `nomic-embed-text:v1.5`, and it cannot be
 combined with `endpoint`. Keep the same model spelling when you switch servers,
 because changing model identity requires rebuilding the index.
@@ -227,7 +232,7 @@ preventing the 128,000-token request that four truncated inputs could produce.
 `max_batch_tokens` must be at least `model_context_tokens`, and setting it
 requires `model_context_tokens`. `max_batch_tokens` defaults to zero (disabled).
 `model_context_tokens` also defaults to zero in an explicit model recipe, while
-the default recipe (only `[vector] enabled = true`) sets it to 2048. Because
+the default recipe (only `[vector] enabled = true`) sets it to 512. Because
 `max_batch_tokens` is zero by default, servers keep document-count batching
 until you set it. These settings only shape build and repair requests; they do
 not alter input text or the vector-generation fingerprint.
@@ -304,13 +309,13 @@ can take roughly `batch_size × concurrency ×` the time for one input.
 A built-in server has no `endpoint`; it uses either automatic discovery or a
 server with `local = true`. It runs one of two programs:
 
-- **Kit's shared local server.** Runs `nomic-embed-text` with ONNX Runtime on
-  the CPU and has no GPU support yet. Because it embeds one input at a time
+- **Kit's shared local server.** Runs Arctic XS or `nomic-embed-text` with
+  ONNX Runtime on the CPU and has no GPU support yet. Because it embeds one input at a time
   across all requests, `batch_size` and `concurrency` do not change its
-  throughput; they only change how long each request waits. A full 2,048-token
-  chunk can take a few seconds on a laptop CPU.
-- **Ollama.** When automatic discovery finds Ollama running, it uses a GPU when
-  one is available, such as Metal on Apple Silicon. It can process several
+  throughput; they only change how long each request waits. A full Nomic
+  2,048-token chunk can take a few seconds on a laptop CPU.
+- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a
+  GPU when one is available, such as Metal on Apple Silicon. It can process several
   inputs in one request together, so larger batches help it.
 
 #### Built-in defaults

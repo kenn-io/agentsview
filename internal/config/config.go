@@ -94,6 +94,30 @@ func (p PGConfig) PushVectorsEnabled() bool {
 	return p.PushVectors == nil || *p.PushVectors
 }
 
+// pushesReplicaVectors reports whether a PG or ClickHouse target with a URL
+// pushes vectors.
+func (c *Config) pushesReplicaVectors() (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range pg {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
+		}
+	}
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type pgEnvOverrides struct {
 	URL         string
 	Schema      string
@@ -322,6 +346,7 @@ func (s VectorEmbeddingsServerConfig) FillShape() (batchSize, concurrency int) {
 }
 
 const (
+	defaultModel            = embedlocal.ArcticXSModel
 	defaultNomicModel       = "nomic-embed-text"
 	nomicMaxInputChars      = 4000
 	nomicModelContextTokens = 2048
@@ -330,6 +355,23 @@ const (
 	geminiQueryPrefix       = "task: search result | query: "
 	geminiDocumentPrefix    = "title: none | text: "
 )
+
+// BuiltinModel returns the model selected for local discovery.
+func (c VectorEmbeddingsConfig) BuiltinModel() string {
+	if c.Model == "" {
+		return defaultModel
+	}
+	return c.Model
+}
+
+func hasImplicitNomicRecipe(defined func(string) bool) bool {
+	for _, key := range []string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"} {
+		if defined(key) {
+			return true
+		}
+	}
+	return false
+}
 
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
@@ -340,9 +382,9 @@ func hasNomicDefaults(model string) bool {
 }
 
 // ServerNames returns the available server names, including automatic
-// discovery when an untagged Nomic recipe has no configured server table.
+// discovery when a built-in default or untagged Nomic recipe has no server table.
 func (c VectorEmbeddingsConfig) ServerNames() []string {
-	if c.Servers == nil && c.Model == defaultNomicModel {
+	if c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return []string{"automatic"}
 	}
 	return sortedServerNames(c.Servers)
@@ -369,7 +411,7 @@ func (c VectorEmbeddingsConfig) Server(name string) (string, VectorEmbeddingsSer
 		name = c.ResolvedDefaultServer()
 	}
 	s, ok := c.Servers[name]
-	if !ok && name == "automatic" && c.Servers == nil && c.Model == defaultNomicModel {
+	if !ok && name == "automatic" && c.Servers == nil && (c.Model == defaultModel || c.Model == defaultNomicModel) {
 		return name, normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{"automatic": {}}, toml.MetaData{})[name], nil
 	}
 	if !ok {
@@ -700,20 +742,25 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 	}
 	local := c.Servers == nil
 	for _, name := range sortedServerNames(c.Servers) {
-		if c.Servers[name].Local && !isNomicModel(c.Model) {
-			return fmt.Errorf("[vector.embeddings.servers.%s] local requires nomic-embed-text; changing models requires rebuilding the index", name)
+		if _, ok := embedlocal.TextInfoFor(c.Model); c.Servers[name].Local && !ok {
+			return fmt.Errorf("[vector.embeddings.servers.%s] local requires a supported built-in model", name)
 		}
 		local = local || c.Servers[name].Local
 		if err := c.Servers[name].validate(name, c.ModelContextTokens); err != nil {
 			return err
 		}
 	}
-	if local {
+	if local && isNomicModel(c.Model) {
 		if c.Dimension > 768 {
 			return fmt.Errorf("[vector.embeddings] dimension must be at most 768 for local %q, got %d", c.Model, c.Dimension)
 		}
 		if c.Dimension < 768 && !c.RequestDimensions {
 			return errors.New("[vector.embeddings] request_dimensions must be true for local Nomic dimensions below 768")
+		}
+	} else if local {
+		info, ok := embedlocal.TextInfoFor(c.Model)
+		if !ok || c.Dimension != info.Dimensions {
+			return fmt.Errorf("[vector.embeddings] dimension must match the built-in model width for local %q; set model = \"nomic-embed-text\" to keep Nomic", c.Model)
 		}
 	}
 	return nil
@@ -2525,22 +2572,29 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
-		c.Vector.Embeddings.Model = defaultNomicModel
+	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
+	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+		// A target that can't resolve can't push, so its error leaves the default.
+		pushes, _ := c.pushesReplicaVectors()
+		c.Vector.Embeddings.Model = defaultModel
+		if nomic || pushes {
+			c.Vector.Embeddings.Model = defaultNomicModel
+		}
+		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
-			c.Vector.Embeddings.Dimension = 768
+			c.Vector.Embeddings.Dimension = info.Dimensions
 		}
 		if !meta.IsDefined("vector", "embeddings", "max_input_chars") {
 			c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
 		}
 		if !meta.IsDefined("vector", "embeddings", "model_context_tokens") {
-			c.Vector.Embeddings.ModelContextTokens = nomicModelContextTokens
+			c.Vector.Embeddings.ModelContextTokens = info.MaxTokens
 		}
 		if !meta.IsDefined("vector", "embeddings", "query_prefix") {
-			c.Vector.Embeddings.QueryPrefix = nomicQueryPrefix
+			c.Vector.Embeddings.QueryPrefix = info.QueryPrefix
 		}
 		if !meta.IsDefined("vector", "embeddings", "document_prefix") {
-			c.Vector.Embeddings.DocumentPrefix = nomicDocumentPrefix
+			c.Vector.Embeddings.DocumentPrefix = info.DocumentPrefix
 		}
 	}
 	if file.Vector.Embed.RunAfterSync != nil {
@@ -4769,7 +4823,8 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == defaultNomicModel
+		nomic := hasImplicitNomicRecipe(func(key string) bool { _, ok := embeddings[key]; return ok })
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
 			name, _ := embeddings["default_server"].(string)
@@ -4804,6 +4859,14 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				if oldModel != model {
 					defaults["max_input_chars"] = nomicMaxInputChars
 					defaults["model_context_tokens"] = nomicModelContextTokens
+				}
+			} else if model == defaultModel {
+				info, _ := embedlocal.TextInfoFor(model)
+				defaults["query_prefix"] = info.QueryPrefix
+				defaults["document_prefix"] = info.DocumentPrefix
+				if oldModel != model {
+					defaults["max_input_chars"] = nomicMaxInputChars
+					defaults["model_context_tokens"] = info.MaxTokens
 				}
 			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {
 				defaults["query_prefix"] = geminiQueryPrefix
@@ -4847,7 +4910,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
+		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultModel && c.Vector.Embeddings.Model != defaultNomicModel) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
@@ -4855,7 +4918,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
-		if model, _ := embeddings["model"].(string); model != "" && model != defaultNomicModel {
+		if model, _ := embeddings["model"].(string); model != "" && model != defaultModel {
 			return nil
 		}
 		if _, ok := embeddings["servers"]; ok {
@@ -4864,23 +4927,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		pg, err := c.ResolvePGTargets()
-		if err != nil {
+		if pushes, err := c.pushesReplicaVectors(); err != nil || pushes {
 			return err
-		}
-		for _, target := range pg {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
-		}
-		ch, err := c.ResolveClickHouseTargets()
-		if err != nil {
-			return err
-		}
-		for _, target := range ch {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)

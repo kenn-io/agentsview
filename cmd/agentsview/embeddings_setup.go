@@ -76,15 +76,35 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
-			status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: true})
-			if err != nil {
-				log.Printf("search by meaning: inspect shared files: %v", err)
-			} else if status.DownloadBytes == 0 {
-				cfg, shared.automatic = sharedVectorSetup(cfg, nil)
+			models := []string{embedlocal.ArcticXSModel, embedlocal.TextModel}
+			if cfg.Vector.Embeddings.Model == embedlocal.TextModel {
+				// A Nomic recipe can't run on Arctic XS files.
+				models = models[1:]
+			}
+			for _, model := range models {
+				if localModelUsable(ctx, model) {
+					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
+					break
+				}
 			}
 		}
 	}
 	return cfg, shared
+}
+
+// localModelUsable checks files and a usable cached bundle without downloading.
+func localModelUsable(ctx context.Context, model string) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	dir, err := embedlocal.DefaultDir()
+	if err == nil {
+		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
+	}
+	if err != nil {
+		log.Printf("search by meaning: check local model %s: %v", model, err)
+		return false
+	}
+	return true
 }
 
 // sharedDimensionsField reports whether requests to a shared server carry the
@@ -482,7 +502,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 		}
 		return status, nil
 	}
-	inspected, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: deployment.Local})
+	inspected, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: cfg.Vector.Embeddings.BuiltinModel(), SkipOllama: deployment.Local})
 	if err != nil {
 		return status, err
 	}
@@ -666,7 +686,7 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 
 func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, approvedBytes int64, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, deployment,
+	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment,
 		func(_ context.Context, size int64) (bool, error) {
 			if size > approvedBytes {
 				v.mu.Lock()

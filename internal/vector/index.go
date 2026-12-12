@@ -665,6 +665,28 @@ func (ix *Index) ActiveFingerprint(ctx context.Context) (string, bool, error) {
 	return active.Key, ok, nil
 }
 
+// HasLiveModel reports whether a non-retired generation uses model, without
+// reading coverage from the document mirror.
+func (ix *Index) HasLiveModel(ctx context.Context, model string) (bool, error) {
+	generations, err := ix.store.Generations(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list generations: %w", err)
+	}
+	for _, generation := range generations {
+		if generation.State == sqlitevec.StateRetired {
+			continue
+		}
+		built, ok, err := ix.metaGet(ctx, "gen_model:"+generation.Key)
+		if err != nil {
+			return false, err
+		}
+		if ok && built == model {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // BuildingFingerprint returns the fingerprint of the oldest generation in the
 // building state, if any.
 func (ix *Index) BuildingFingerprint(ctx context.Context) (string, bool, error) {
