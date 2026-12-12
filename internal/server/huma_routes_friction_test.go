@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -377,6 +379,60 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 	w := te.post(t, "/api/v1/friction/run", `{}`)
 	assertStatus(t, w, http.StatusServiceUnavailable)
 	assertBodyContains(t, w, "friction review is not enabled")
+}
+
+type frictionGroupTestStore struct {
+	db.Store
+	read func(string, int) ([]db.FrictionErrorGroup, error)
+}
+
+func (s frictionGroupTestStore) FrictionErrorGroups(_ context.Context, sessionID string, limit int) ([]db.FrictionErrorGroup, error) {
+	return s.read(sessionID, limit)
+}
+
+func TestFrictionErrorGroupsRoute(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	group := db.FrictionErrorGroup{GroupKey: "fg1:test", ToolName: "Bash", Title: "boom", OccurrenceCount: 2, SessionCount: 1, SessionID: "claude:s1", MessageOrdinal: 4, CallIndex: 1}
+	for _, tt := range []struct {
+		name, query string
+		wantStatus  int
+		wantBody    string
+		store       func(*testing.T) db.Store
+	}{
+		{"default_limit_empty", "", http.StatusOK, `"groups":[]`, func(t *testing.T) db.Store {
+			t.Helper()
+			return frictionGroupTestStore{d, func(sessionID string, limit int) ([]db.FrictionErrorGroup, error) {
+				assert.Empty(t, sessionID)
+				assert.Equal(t, db.DefaultFrictionListLimit, limit)
+				return nil, nil
+			}}
+		}},
+		{"max_limit_and_session", "?session_id=claude:s1&limit=1000", http.StatusOK, `"group_key":"fg1:test"`, func(t *testing.T) db.Store {
+			t.Helper()
+			return frictionGroupTestStore{d, func(sessionID string, limit int) ([]db.FrictionErrorGroup, error) {
+				assert.Equal(t, "claude:s1", sessionID)
+				assert.Equal(t, db.MaxFrictionListLimit, limit)
+				return []db.FrictionErrorGroup{group}, nil
+			}}
+		}},
+		{"invalid_limit", "?limit=1001", http.StatusBadRequest, "limit must be between 1 and 1000", func(*testing.T) db.Store { return d }},
+		{"unsupported_backend", "", http.StatusNotImplemented, "friction error groups are not available from this backend", func(*testing.T) db.Store { return readOnlyTestStore{d} }},
+		{"old_schema", "", http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error(), func(*testing.T) db.Store {
+			return frictionGroupTestStore{d, func(string, int) ([]db.FrictionErrorGroup, error) {
+				return nil, db.ErrFrictionGroupsUnavailable
+			}}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app := server.New(config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}, tt.store(t), nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/friction/groups"+tt.query, nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			w := httptest.NewRecorder()
+			app.Handler().ServeHTTP(w, req)
+			assertStatus(t, w, tt.wantStatus)
+			assertBodyContains(t, w, tt.wantBody)
+		})
+	}
 }
 
 func TestVersionReportsFrictionReadsOnArchive(t *testing.T) {

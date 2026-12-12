@@ -1728,6 +1728,41 @@ components:
         - units_total
         - entries
       type: object
+    DbFrictionErrorGroup:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        group_key:
+          type: string
+        message_ordinal:
+          format: int64
+          type: integer
+        occurred_at:
+          format: date-time
+          type: string
+        occurrence_count:
+          format: int64
+          type: integer
+        session_count:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - tool_name
+        - title
+        - occurrence_count
+        - session_count
+        - session_id
+        - message_ordinal
+        - call_index
+      type: object
     DbFrictionRetry:
       additionalProperties: false
       properties:
@@ -5553,6 +5588,16 @@ components:
           type: array
       required:
         - digests
+      type: object
+    FrictionErrorGroupsResponse:
+      additionalProperties: false
+      properties:
+        groups:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorGroup"
+          type: array
+      required:
+        - groups
       type: object
     FrictionFileInputBody:
       additionalProperties: false
@@ -16082,6 +16127,101 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List friction findings
+      tags:
+        - Friction
+  /api/v1/friction/groups:
+    get:
+      operationId: get-api-v1-friction-groups
+      parameters:
+        - description: Only count calls in this session
+          explode: false
+          in: query
+          name: session_id
+          schema:
+            description: Only count calls in this session
+            type: string
+        - description: Maximum groups, 1-1000 (default 100)
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum groups, 1-1000 (default 100)
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionErrorGroupsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction error groups
       tags:
         - Friction
   /api/v1/friction/patterns:

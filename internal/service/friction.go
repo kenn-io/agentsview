@@ -13,18 +13,22 @@ import (
 // digest does not exist. HTTP transports map a 404 back to it.
 var ErrFrictionDigestNotFound = errors.New("friction digest not found")
 
+// FrictionErrorGroupsAPIVersion introduced GET /api/v1/friction/groups.
+const FrictionErrorGroupsAPIVersion = 64
+
 // FrictionCapability is implemented by services that can read friction
 // digests and patterns. MCP registers the friction tools only when true.
 type FrictionCapability interface {
 	SupportsFriction() bool
 }
 
-// FrictionService reads stored friction digests, findings and recurrence
-// patterns.
+// FrictionService reads stored friction digests, findings, recurrence
+// patterns, and error groups.
 type FrictionService interface {
 	FrictionDigest(ctx context.Context, date string) (*FrictionDigestView, error)
 	FrictionDigests(ctx context.Context, from, to string) ([]FrictionDigestListItem, error)
 	FrictionFindings(ctx context.Context, f FrictionFindingFilter) (*FrictionFindingPage, error)
+	FrictionErrorGroups(ctx context.Context, sessionID string, limit int) ([]db.FrictionErrorGroup, error)
 	FrictionPatterns(ctx context.Context, f FrictionPatternFilter) (*FrictionPatternPage, error)
 }
 

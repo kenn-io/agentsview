@@ -1,10 +1,12 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/v2"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -121,6 +123,107 @@ func TestFrictionTools(t *testing.T) {
 				assert.Equal(t, link.QualifiedID, p.Issue.QualifiedID)
 				assert.Equal(t, link.WebURL, p.Issue.WebURL)
 			}
+		})
+	}
+}
+
+type frictionGroupsMCPService struct {
+	service.SessionService
+	service.FrictionService
+	read func(string, int) []db.FrictionErrorGroup
+}
+
+func (s frictionGroupsMCPService) SupportsFriction() bool { return true }
+
+func (s frictionGroupsMCPService) FrictionErrorGroups(_ context.Context, id string, limit int) ([]db.FrictionErrorGroup, error) {
+	return s.read(id, limit), nil
+}
+
+func TestListFrictionErrorGroups(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	const unique = "11111111-1111-4111-8111-111111111111"
+	const ambiguous = "22222222-2222-4222-8222-222222222222"
+	for _, id := range []string{"claude:one", "codex:" + unique, "codex:" + ambiguous, "host~codex:" + ambiguous} {
+		dbtest.SeedSession(t, d, id, "project")
+	}
+	group := db.FrictionErrorGroup{ToolName: "Bash", Title: "failed", SessionID: "claude:one", OccurrenceCount: 2, SessionCount: 1, MessageOrdinal: 4, CallIndex: 1}
+	for _, tt := range []struct {
+		name, sessionID string
+		args            map[string]any
+		limit           int
+		want            []db.FrictionErrorGroup
+		wantErr         string
+	}{
+		{"default", "", map[string]any{}, 20, []db.FrictionErrorGroup{group}, ""},
+		{"scoped_at_max", "claude:one", map[string]any{"session_id": "claude:one", "limit": 100}, 100, []db.FrictionErrorGroup{group}, ""},
+		{"out_of_range", "", map[string]any{"limit": 101}, 20, []db.FrictionErrorGroup{group}, ""},
+		{"empty_session_id", "", map[string]any{"session_id": ""}, 20, []db.FrictionErrorGroup{group}, ""},
+		{"missing_session", "missing", map[string]any{"session_id": "missing", "limit": 1}, 1, nil, ""},
+		{"unique_uuid", "codex:" + unique, map[string]any{"session_id": unique}, 20, []db.FrictionErrorGroup{group}, ""},
+		{"ambiguous_uuid", "", map[string]any{"session_id": ambiguous}, 0, nil, "ambiguous session UUID"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := service.NewDirectBackend(d, nil)
+			svc := frictionGroupsMCPService{backend, backend.(service.FrictionService), func(sessionID string, limit int) []db.FrictionErrorGroup {
+				if !assert.Empty(t, tt.wantErr, "friction groups queried after session resolution failed") {
+					return nil
+				}
+				assert.Equal(t, tt.sessionID, sessionID)
+				assert.Equal(t, tt.limit, limit)
+				return tt.want
+			}}
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: svc}))
+			t.Cleanup(func() {
+				require.NoError(t, ct.Close())
+				require.NoError(t, st.Wait())
+			})
+			res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, tt.args))
+			require.NoError(t, err)
+			if tt.wantErr != "" {
+				require.True(t, res.IsError)
+				require.Len(t, res.Content, 1)
+				text, ok := res.Content[0].(*mcp.TextContent)
+				require.True(t, ok)
+				assert.Contains(t, text.Text, tt.wantErr)
+				return
+			}
+			require.False(t, res.IsError, "%+v", res.Content)
+			raw, err := json.Marshal(res.StructuredContent)
+			require.NoError(t, err)
+			if tt.want == nil {
+				assert.JSONEq(t, `{"groups":[]}`, string(raw))
+				return
+			}
+			var out listFrictionErrorGroupsOut
+			require.NoError(t, json.Unmarshal(raw, &out))
+			assert.Equal(t, tt.want, out.Groups)
+		})
+	}
+}
+
+func TestFrictionErrorGroupsToolAvailability(t *testing.T) {
+	backend := service.NewDirectBackend(dbtest.OpenTestDB(t), nil)
+	for _, tt := range []struct {
+		name    string
+		profile Profile
+		backend service.SessionService
+		want    bool
+	}{
+		{"full", "", backend, true},
+		{"memory", ProfileMemory, backend, false},
+		{"unsupported", "", struct{ service.SessionService }{backend}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tools := listCatalog(t, newServer(ServeOptions{Service: tt.backend, Profile: tt.profile}))
+			found := false
+			for _, tool := range tools.Tools {
+				if tool.Name == ToolListFrictionErrorGroups {
+					found = true
+					require.NotNil(t, tool.Annotations)
+					assert.True(t, tool.Annotations.ReadOnlyHint)
+				}
+			}
+			assert.Equal(t, tt.want, found)
 		})
 	}
 }
