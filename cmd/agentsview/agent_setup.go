@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
@@ -160,8 +163,7 @@ func setupItems(agent string, force, replace, withMCP bool) ([]agentsetup.Item, 
 	installMCP := mcp.Install
 	mcp.Install = func(ctx context.Context) error {
 		if force {
-			_, err := agentmcp.Install(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServer(), ReplaceForeign: true})
-			return err
+			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
 		}
 		if !replace {
 			status, err := mcp.Check(ctx)
@@ -270,6 +272,52 @@ func memoryMCPServerRunning(command string) agentmcp.Server {
 		Command: command,
 		Args:    []string{"mcp", "--profile", "memory"},
 	}
+}
+
+// forceMCP takes over a different agentsview entry. An entry that runs the
+// memory server is recorded as ours first, so the update keeps the settings the
+// user added to it. Any other entry is replaced.
+func forceMCP(ctx context.Context, agent agentmcp.Agent, install func(context.Context) error) error {
+	if command := memoryMCPCommand(agent); command != "" {
+		_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(command)})
+		if err == nil {
+			return install(ctx)
+		}
+		if !errors.Is(err, agentmcp.ErrForeignServer) {
+			return err
+		}
+	}
+	_, err := agentmcp.Install(agent, agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServer(), ReplaceForeign: true})
+	return err
+}
+
+// memoryMCPCommand returns the command of the agentsview MCP entry when it
+// runs the memory server, and an empty string otherwise.
+func memoryMCPCommand(agent agentmcp.Agent) string {
+	path, err := agentmcp.ConfigPath(agent)
+	if err != nil {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var config struct {
+		Servers map[string]struct {
+			Command string   `json:"command" toml:"command"`
+			Args    []string `json:"args" toml:"args"`
+		} `json:"mcpServers" toml:"mcp_servers"`
+	}
+	if agent == agentmcp.AgentClaude {
+		err = json.Unmarshal(data, &config)
+	} else {
+		err = toml.Unmarshal(data, &config)
+	}
+	entry := config.Servers["agentsview"]
+	if err != nil || !slices.Equal(entry.Args, memoryMCPServerRunning("").Args) {
+		return ""
+	}
+	return entry.Command
 }
 
 // ownMCPEntry reports whether the existing agentsview MCP entry is one that
