@@ -1397,6 +1397,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
 		confirmsLinkedPaths := obs.PathExact && (!existingPathExact || existingRepoPath == existingRoot) &&
 			obs.WorktreeRelationship == export.WorktreeLinked &&
+			(existingNormalizedRemote == "" || obs.CheckoutRemote == "" || existingNormalizedRemote == obs.CheckoutRemote) &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)

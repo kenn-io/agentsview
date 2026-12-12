@@ -237,6 +237,39 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 	require.NotEqual(t, refs["grok:main-alias"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 	require.NotEqual(t, refs["grok:other"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
+	// An older snapshot may predate discovery of the worktree relationship.
+	// A different repository at the same paths cannot verify that relationship.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
+			SET repository_path = root_path, worktree_relationship = 'unknown', git_remote = 'https://github.com/example/old.git', normalized_remote = 'github.com/example/old', remote_resolution = 'resolved', key = 'github.com/example/old'
+			WHERE session_id = 'grok:other'`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:other'`)
+		return err
+	}))
+	git("-C", repo2, "remote", "add", "origin", "https://github.com/example/new.git")
+	engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
+	engine.SyncAll(t.Context(), nil)
+	result, err = database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
+	require.NoError(t, err)
+	foundOther := false
+	for _, row := range result.Rows {
+		if row.ID == "grok:other" {
+			foundOther = true
+			assert.Equal(t, export.WorktreeUnknown, row.ProjectReference.Worktree.Relationship)
+			assert.Equal(t, "github.com/example/old", row.ProjectReference.Identity.NormalizedRemote)
+		}
+	}
+	require.True(t, foundOther)
+	snapshots, err = database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	for _, snapshot := range snapshots {
+		if snapshot.SessionID == "grok:other" {
+			assert.Equal(t, wt2, snapshot.RepositoryPath)
+		}
+	}
 	require.NoError(t, os.RemoveAll(wt))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)

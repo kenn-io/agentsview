@@ -116,6 +116,7 @@ func (e *Engine) projectIdentityObservationForWrite(
 	}
 	// The source records the repository at session time. A checkout may
 	// since have disappeared or changed remotes, so prefer that evidence.
+	obs.CheckoutRemote, _ = export.NormalizeGitRemote(obs.GitRemote)
 	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
 	e.invalidateWrittenIdentityForCheckout(obs)
 	return obs, true
@@ -126,7 +127,8 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	if ok && !obs.OriginImported {
 		repository := ""
 		source := pw.sess.SourceRepositoryPath
-		if source != "" && !pw.sourceIdentityUnverified && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
+		recordedRemote, _ := export.NormalizeGitRemote(pw.sess.GitRemote)
+		if source != "" && (recordedRemote == "" || obs.CheckoutRemote == "" || recordedRemote == obs.CheckoutRemote) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
 			root, err := filepath.EvalSymlinks(filepath.Clean(pw.sess.SourceRootPath))
 			if err == nil {
 				if _, err := os.Stat(root); err == nil && obs.WorktreeRootPath == root && obs.RepositoryPath != "" && obs.RepositoryPath == e.cachedProjectIdentity(s.Machine, source).repositoryPath {
