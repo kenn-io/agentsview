@@ -35,6 +35,13 @@ collect their folders. `--active-since` filters by session activity time, which
 the reparse does not change. `--start-folders` still adds the field but is
 deprecated and prints a warning on stderr after a successful export.
 
+List `project_root` in `--fields` to include the normalized repository path used
+for a local session's `machine_root` project identity. A linked worktree uses
+its main repository path. The field is omitted for remote identities, sessions
+from other computers, missing or ambiguous observations, and sessions whose
+origin cannot be established. Keep these paths on this computer. Repeat the
+field list on each page when resuming with a cursor.
+
 List `locality` in `--fields` to add each session's locality: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
 origin cannot be determined. Account-hosted conversations report `unknown`
@@ -51,7 +58,7 @@ the same way as `--start-folders`.
 Pass `--fields` with a comma-separated list of session row keys to write only
 those keys, in their usual order. The export also skips the work behind fields
 you leave out: usage and pricing for `model_usage`, project identity for
-`project`, assistant message counts for `assistant_message_count`, and plan
+`project` or `project_root`, assistant message counts for `assistant_message_count`, and plan
 usage for `plan_usage` and `capture_coverage`. The metadata keeps
 `schema_version`, `archive_id`, `database_id`, and `cursor`; it includes
 `pricing` only when you request `model_usage` and `projects` only when you

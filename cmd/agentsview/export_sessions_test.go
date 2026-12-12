@@ -815,6 +815,11 @@ func TestExportSessionsFieldsWithoutProjectSkipPendingBackfill(t *testing.T) {
 		"--format", "ndjson", "--all", "--fields", "id,project")
 	require.ErrorContains(t, err, "archive-only")
 	assert.Empty(t, stdout)
+
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--format", "ndjson", "--all", "--fields", "project_root")
+	require.ErrorContains(t, err, "archive-only")
+	assert.Empty(t, stdout)
 }
 
 type exportProgressSignal chan struct{}

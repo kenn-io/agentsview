@@ -380,9 +380,8 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	// Project identity evidence only feeds the project field, so a field
-	// list without it can export before the backfill finishes.
-	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project")
+	// Both project fields use the stored project identity evidence.
+	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project") || slices.Contains(cfg.fieldList, "project_root")
 	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
 	if needsProjects {
 		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {

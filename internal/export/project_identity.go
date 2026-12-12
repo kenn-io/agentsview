@@ -312,14 +312,7 @@ func ResolveProjectReference(
 		reference.Worktree.Relationship == WorktreeLinked
 	localRepositoryKey := ""
 	if hasRoot && hasLocalScope && hasRepositoryContext {
-		repositoryPath := input.RepositoryPath
-		if repositoryPath == "" {
-			repositoryPath = rootPath
-		}
-		normalizedRepository, ok := NormalizeStoredRootPath(repositoryPath)
-		if !ok {
-			normalizedRepository = normalizedRoot
-		}
+		normalizedRepository := ProjectRepositoryPath(input.RootPath, input.WorktreeRootPath, input.RepositoryPath)
 		localRepositoryKey = scopedProjectKey(
 			"repo1", "agentsview/repository/root/v1", scope.ArchiveSalt,
 			scope.ArchiveID, scope.MachineID, normalizedRepository,
@@ -365,6 +358,24 @@ func ResolveProjectReference(
 		RepositoryKey: localRepositoryKey,
 	}
 	return reference
+}
+
+// ProjectRepositoryPath returns the normalized path used for a local repository key.
+func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) string {
+	if rootPath == "" {
+		rootPath = worktreeRootPath
+	}
+	root, ok := NormalizeStoredRootPath(rootPath)
+	if !ok {
+		return ""
+	}
+	if repositoryPath == "" {
+		repositoryPath = rootPath
+	}
+	if path, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return path
+	}
+	return root
 }
 
 // AggregateIdentityScope derives a deterministic private label-key scope for

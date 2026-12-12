@@ -2756,3 +2756,81 @@ func TestSessionExportStartFolders(t *testing.T) {
 		assert.Empty(t, row.StartFolder)
 	}
 }
+
+func TestSessionExportProjectRoot(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	d.SetReportingMachine("this-machine")
+	cases := []struct {
+		id, machine, observationMachine, root, repo, remote, want string
+		kind                                                      export.WorktreeRelationship
+		resolution                                                export.ProjectResolution
+	}{
+		{id: "moved", machine: "local", observationMachine: "local", root: "/b/project", repo: "/b/project/", want: "/b/project"},
+		{id: "same-name", machine: "local", observationMachine: "local", root: "/a/project", repo: "/a/project", want: "/a/project"},
+		{id: "linked", machine: "local", observationMachine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
+		{id: "invalid-repo", machine: "local", observationMachine: "local", root: "/fallback", repo: "invalid", want: "/fallback"},
+		{id: "remote", machine: "local", observationMachine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
+		{id: "foreign", machine: "other-machine", observationMachine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "mismatch", machine: "local", observationMachine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "ambiguous", machine: "local", observationMachine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
+		{id: "missing", machine: "local"},
+	}
+	for _, tc := range cases {
+		project := tc.id
+		if tc.id == "moved" || tc.id == "same-name" {
+			project = "mapped-label"
+		}
+		insertExportSession(t, d, Session{ID: tc.id, Project: project, Machine: tc.machine, Agent: "codex", StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
+		if tc.observationMachine != "" {
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: project, Machine: tc.observationMachine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
+		}
+	}
+	for _, mode := range []string{"bulk", "paginated"} {
+		for _, fields := range [][]string{{"id", "project_root", "project"}, {"project_root"}} {
+			t.Run(mode+strings.Join(fields, ","), func(t *testing.T) {
+				opts := SessionExportOptions{Fields: fields, Limit: 100}
+				var rows []SessionSummaryRow
+				if mode == "bulk" {
+					pages, err := d.ExportAllSessionSummaries(ctx, opts)
+					require.NoError(t, err)
+					for _, page := range pages {
+						rows = append(rows, page.Rows...)
+					}
+				} else {
+					page, err := d.ExportSessionSummaries(ctx, opts)
+					require.NoError(t, err)
+					rows = page.Rows
+				}
+				got := sessionExportRowsByID(rows)
+				require.Len(t, got, len(cases))
+				for _, tc := range cases {
+					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
+				}
+			})
+		}
+	}
+	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"id", "project", "project_root", "start_folder"}, Limit: 100})
+	require.NoError(t, err)
+	rows := sessionExportRowsByID(page.Rows)
+	assert.Equal(t, "/a/start", rows["moved"].StartFolder)
+	require.NotNil(t, rows["moved"].ProjectReference.Identity)
+	require.NotNil(t, rows["same-name"].ProjectReference.Identity)
+	assert.NotEqual(t, rows["moved"].ProjectReference.Identity.Key, rows["same-name"].ProjectReference.Identity.Key)
+	d.SetReportingMachine("")
+	page, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"project_root"}, Limit: 100})
+	require.NoError(t, err)
+	for _, row := range page.Rows {
+		assert.Empty(t, row.ProjectRoot)
+	}
+	d.SetReportingMachine("this-machine")
+	for _, fields := range [][]string{nil, {"id", "project"}} {
+		page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: fields, Limit: 100})
+		require.NoError(t, err)
+		for _, row := range page.Rows {
+			assert.Empty(t, row.ProjectRoot)
+		}
+	}
+}

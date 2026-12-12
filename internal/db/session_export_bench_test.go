@@ -331,3 +331,23 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		runPaginated(b, ro, f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
 }
+
+func BenchmarkSessionExportFolderFields(b *testing.B) {
+	fixture := buildSessionExportBenchFixture(b, false)
+	for _, tc := range []struct {
+		name   string
+		fields []string
+	}{
+		{"folders", []string{"id", "start_folder", "last_activity_at"}},
+		{"folders_and_projects", []string{"id", "start_folder", "last_activity_at", "project", "project_root"}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			opts := SessionExportOptions{Fields: tc.fields}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := fixture.db.ExportAllSessionSummaries(b.Context(), opts)
+				require.NoError(b, err)
+			}
+		})
+	}
+}

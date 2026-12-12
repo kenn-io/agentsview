@@ -2158,7 +2158,7 @@ func loadExportProjectReferences(
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
-	return loadExportProjectReferencesWithRepoRoots(ctx, q, sessionIDs, scope, memo, nil)
+	return loadExportProjectReferencesWithRepoRoots(ctx, q, sessionIDs, scope, memo, nil, nil)
 }
 
 func loadExportProjectReferencesWithRepoRoots(
@@ -2168,6 +2168,7 @@ func loadExportProjectReferencesWithRepoRoots(
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 	repoRootKeys map[string]string,
+	observations map[string]export.ProjectIdentityObservation,
 ) (map[string]export.ProjectReference, error) {
 	out := make(map[string]export.ProjectReference, len(sessionIDs))
 	if len(sessionIDs) == 0 {
@@ -2201,6 +2202,9 @@ func loadExportProjectReferencesWithRepoRoots(
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
 			}
 			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
+			if observations != nil {
+				observations[obs.SessionID] = obs
+			}
 			if repoRootKeys != nil && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
 				repoObs := obs
 				repoObs.RootPath = obs.RepositoryPath

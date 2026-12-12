@@ -144,6 +144,7 @@ type SessionSummaryRow struct {
 	Agent                 string                       `json:"agent"`
 	Cwd                   string                       `json:"-"`
 	StartFolder           string                       `json:"start_folder,omitempty"`
+	ProjectRoot           string                       `json:"project_root,omitempty"`
 	Locality              string                       `json:"locality,omitempty"`
 	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
@@ -167,10 +168,11 @@ type SessionSummaryRow struct {
 	// PlanUsage and CaptureCoverage are the session's codex-cloud plan
 	// usage and live capture coverage. A session with only plan usage has
 	// no model_usage, so it exports no token or cost figures.
-	PlanUsage        *PlanUsageView       `json:"plan_usage,omitempty"`
-	CaptureCoverage  *CaptureCoverageView `json:"capture_coverage,omitempty"`
-	lastActivitySort float64
-	syncMarker       string
+	PlanUsage          *PlanUsageView       `json:"plan_usage,omitempty"`
+	CaptureCoverage    *CaptureCoverageView `json:"capture_coverage,omitempty"`
+	lastActivitySort   float64
+	syncMarker         string
+	projectRootMachine string
 }
 
 type SessionModelUsage struct {
@@ -461,7 +463,7 @@ func (db *DB) attachSessionExportMachineFields(
 	txCache *sessionExportTxCache,
 ) error {
 	var ids machineIdentities
-	if opts.StartFolders || opts.Locality {
+	if opts.StartFolders || opts.Locality || opts.wantsProjectRoot() {
 		if txCache != nil && txCache.idsLoaded {
 			ids = txCache.ids
 		} else {
@@ -484,8 +486,19 @@ func (db *DB) attachSessionExportMachineFields(
 		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
 			row.StartFolder = ""
 		}
+		if !opts.wantsProjectRoot() || local == "" || ids.origin(row.Machine, archiveID) != local || ids.origin(row.projectRootMachine, archiveID) != local {
+			row.ProjectRoot = ""
+		}
 	}
 	return nil
+}
+
+func setSessionProjectRoot(row *SessionSummaryRow, obs export.ProjectIdentityObservation) {
+	if row.ProjectReference.Resolution != export.ProjectResolutionResolved || row.ProjectReference.Identity == nil || row.ProjectReference.Identity.Kind != export.ProjectKindMachineRoot {
+		return
+	}
+	row.ProjectRoot = export.ProjectRepositoryPath(obs.RootPath, obs.WorktreeRootPath, obs.RepositoryPath)
+	row.projectRootMachine = obs.Machine
 }
 
 func addSessionExportProjectEntry(
@@ -776,7 +789,7 @@ func (db *DB) querySessionExportAllRows(
 	wants := func(fields ...string) bool {
 		return slices.ContainsFunc(fields, opts.wants)
 	}
-	wantUsage, wantPlan, wantProject := opts.wants("model_usage"), opts.wantsPlanUsage(), opts.wants("project")
+	wantUsage, wantPlan, wantProject := opts.wants("model_usage"), opts.wantsPlanUsage(), opts.wants("project") || opts.wantsProjectRoot()
 	var (
 		row                                 SessionSummaryRow
 		startedAt, endedAt, localModifiedAt sql.NullString
@@ -882,6 +895,9 @@ func (db *DB) querySessionExportAllRows(
 				obs.SessionID = row.ID
 			}
 			row.ProjectReference = resolveExportProjectRef(obs, archiveScope, projectRefMemo)
+			if hasSnapshot && opts.wantsProjectRoot() {
+				setSessionProjectRoot(&row, obs)
+			}
 		}
 		out = append(out, row)
 	}
@@ -1157,9 +1173,6 @@ func (db *DB) exportSessionSummariesTx(
 			return SessionExportResult{}, err
 		}
 	}
-	if err := db.attachSessionExportMachineFields(ctx, tx, resultRows, archiveID, opts, txCache); err != nil {
-		return SessionExportResult{}, err
-	}
 	var pricing *export.PricingBlock
 	if opts.wants("model_usage") {
 		if pricing, err = db.attachSessionExportUsageWithCache(ctx, tx, resultRows, txCache); err != nil {
@@ -1177,12 +1190,16 @@ func (db *DB) exportSessionSummariesTx(
 		}
 	}
 	var projects map[string]export.ProjectMapEntry
-	if opts.wants("project") {
+	if opts.wants("project") || opts.wantsProjectRoot() {
 		if txCache.projectRefMemo == nil {
 			txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 		}
-		refs, err := loadExportProjectReferences(
-			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo,
+		var observations map[string]export.ProjectIdentityObservation
+		if opts.wantsProjectRoot() {
+			observations = make(map[string]export.ProjectIdentityObservation, len(resultRows))
+		}
+		refs, err := loadExportProjectReferencesWithRepoRoots(
+			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, nil, observations,
 		)
 		if err != nil {
 			return SessionExportResult{}, err
@@ -1197,8 +1214,16 @@ func (db *DB) exportSessionSummariesTx(
 				}, archiveScope, txCache.projectRefMemo)
 			}
 			resultRows[i].ProjectReference = reference
-			addSessionExportProjectEntry(projects, reference)
+			if obs, ok := observations[resultRows[i].ID]; ok && opts.wantsProjectRoot() {
+				setSessionProjectRoot(&resultRows[i], obs)
+			}
+			if opts.wants("project") {
+				addSessionExportProjectEntry(projects, reference)
+			}
 		}
+	}
+	if err := db.attachSessionExportMachineFields(ctx, tx, resultRows, archiveID, opts, txCache); err != nil {
+		return SessionExportResult{}, err
 	}
 	return SessionExportResult{
 		SchemaVersion: opts.SchemaVersion,

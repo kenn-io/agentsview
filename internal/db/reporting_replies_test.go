@@ -94,6 +94,7 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	d.SetReportingMachine(testLocalInstallation)
 	insertSession(t, d, "s", "private-folder", func(s *Session) {
 		s.Agent = "codex"
 		s.Machine = "local"
@@ -112,10 +113,19 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 	previous, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true})
 	require.NoError(t, err)
 	require.Len(t, previous.Hours[12].Joint.Projects, 1)
+	rows, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Fields: []string{"id", "project", "project_root"}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Len(t, rows[0].Rows, 1)
+	row := rows[0].Rows[0]
+	assert.Equal(t, "/workspace/private-folder", row.ProjectRoot)
+	require.NotNil(t, row.ProjectReference.Identity)
 	for key := range previous.Hours[12].Joint.Projects {
 		entry, ok := day.Hours[12].Joint.Projects[key]
 		assert.True(t, ok, "schema 8 should retain the schema 7 key")
 		assert.Equal(t, "Local repository", entry.DisplayLabel)
+		require.NotNil(t, entry.Identity)
+		assert.Equal(t, row.ProjectReference.Identity.Key, entry.Identity.Key)
 		scoped, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, ProjectKeys: []string{key}})
 		require.NoError(t, err)
 		assert.Contains(t, scoped.Hours[12].Joint.Projects, key)
