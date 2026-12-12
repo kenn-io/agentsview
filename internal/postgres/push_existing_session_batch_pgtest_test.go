@@ -3,8 +3,10 @@
 package postgres
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/docbank/document/ocr"
@@ -171,6 +174,33 @@ func TestPGPushExistingSessionBatchMatchesSequentialWrites(t *testing.T) {
 	t.Logf("existing update push: %d round trips batched, %d one statement at a time", batchedTrips, sequentialTrips)
 	assert.Less(t, batchedTrips, sequentialTrips)
 	assertNewSessionBatchTablesEqual(t, sequential, batched)
+
+	// Second pass: exercise metadata-only commit-link diff (without transcript
+	// append) and child-row deletions across secret findings, friction, plan
+	// usage, and session totals.
+	for _, local := range []*db.DB{batchedLocal, sequentialLocal} {
+		_, err := local.StoreTrailerCommitLinks(ctx, "trailer-repo", "https://github.com/example/trailer-repo.git", []gitlog.TrailerCommit{{
+			SHA:         strings.Repeat("9", 40),
+			Sessions:    []string{"claude:commit-trailer"},
+			Subject:     "metadata-only commit link",
+			CommittedAt: "2026-10-01T00:01:00Z",
+		}})
+		require.NoError(t, err)
+		require.NoError(t, local.BumpLocalModifiedAt(ctx, "commit-trailer"))
+		require.NoError(t, local.ReplaceSessionSecretFindings(ctx, "plain-1", nil, 1, "v3"))
+		require.NoError(t, local.UpdateSessionSignals(ctx, "plain-2", db.SessionSignalUpdate{
+			Friction: &db.SessionFrictionUpdate{
+				Findings: nil, RulesVersion: friction.RulesVersion, Hash: db.FrictionHash(nil, friction.RulesVersion),
+			},
+		}))
+		require.NoError(t, local.ReplaceSessionPlanUsage(ctx, "plain-3", nil))
+		require.NoError(t, local.ReplaceSessionUsageTotal(ctx, "plain-4", nil))
+	}
+	batchedDeleteRes, _ := push(batched, batchedProxy)
+	sequentialDeleteRes, _ := push(sequential, sequentialProxy)
+	assert.Equal(t, sequentialDeleteRes.SessionsPushed, batchedDeleteRes.SessionsPushed)
+	assert.Equal(t, sequentialDeleteRes.Errors, batchedDeleteRes.Errors)
+	assertNewSessionBatchTablesEqual(t, sequential, batched)
 }
 
 func TestPGPushExistingSessionBatchHandlesConcurrentOwnershipAndExclusion(t *testing.T) {
@@ -253,4 +283,95 @@ func TestPGPushExistingSessionBatchHandlesConcurrentOwnershipAndExclusion(t *tes
 			}
 		})
 	}
+}
+
+func TestPGPushCorruptPlanUsageJSONDoesNotWedgePush(t *testing.T) {
+	t.Parallel()
+
+	t.Run("local_corrupt_json_counts_error_and_pushes_siblings", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		pgURL := testPGURL(t)
+		local := testDB(t)
+		const schema = "corrupt_local_json"
+		dropLatencySchema(t, pgURL, schema)
+		syncer, _ := newExistingSessionBatchSync(t, pgURL, schema, local, false)
+		syncer.pushBatchSize = 5
+		seedLatencyFixture(t, local, "corrupt", 3, 2)
+		for _, id := range []string{"corrupt-0", "corrupt-1", "corrupt-2"} {
+			require.NoError(t, local.ReplaceSessionPlanUsage(ctx, id, fullPlanUsage()))
+		}
+		initial, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, initial.SessionsPushed)
+
+		// Corrupt one local session's groups_json so encoding/json/v2 returns
+		// jsontext: unexpected EOF (wrapping io.ErrUnexpectedEOF). It must be
+		// isolated to that session rather than retried as a transient PG error.
+		rawSQLite, err := sql.Open("sqlite3", local.Path())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = rawSQLite.Close() })
+		_, err = rawSQLite.ExecContext(ctx, `UPDATE session_plan_usage SET groups_json = '' WHERE session_id = 'corrupt-0'`)
+		require.NoError(t, err)
+		for _, id := range []string{"corrupt-0", "corrupt-1", "corrupt-2"} {
+			require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+				Outcome:           "completed",
+				OutcomeConfidence: "high",
+				QualitySignals:    db.QualitySignals{Version: db.CurrentQualitySignalVersion},
+			}))
+		}
+
+		res, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.Errors)
+		assert.Equal(t, 2, res.SessionsPushed)
+		for _, id := range []string{"corrupt-1", "corrupt-2"} {
+			var v int
+			require.NoError(t, syncer.pg.QueryRowContext(ctx,
+				`SELECT quality_signal_version FROM sessions WHERE id = $1`, id,
+			).Scan(&v))
+			assert.Equal(t, db.CurrentQualitySignalVersion, v, id)
+		}
+	})
+
+	t.Run("pg_corrupt_json_falls_back_to_sequential_and_repairs", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		pgURL := testPGURL(t)
+		local := testDB(t)
+		const schema = "corrupt_pg_json"
+		dropLatencySchema(t, pgURL, schema)
+		syncer, _ := newExistingSessionBatchSync(t, pgURL, schema, local, false)
+		syncer.pushBatchSize = 5
+		seedLatencyFixture(t, local, "pgcorrupt", 3, 2)
+		for _, id := range []string{"pgcorrupt-0", "pgcorrupt-1", "pgcorrupt-2"} {
+			require.NoError(t, local.ReplaceSessionPlanUsage(ctx, id, fullPlanUsage()))
+		}
+		initial, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 3, initial.SessionsPushed)
+
+		// Corrupt one PG row's groups_json; the preload scan must fall back to
+		// sequential writes (which replace the row) instead of aborting.
+		_, err = syncer.pg.ExecContext(ctx, `UPDATE session_plan_usage SET groups_json = '' WHERE session_id = 'pgcorrupt-0'`)
+		require.NoError(t, err)
+		for _, id := range []string{"pgcorrupt-0", "pgcorrupt-1", "pgcorrupt-2"} {
+			require.NoError(t, local.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{
+				Outcome:           "completed",
+				OutcomeConfidence: "high",
+				QualitySignals:    db.QualitySignals{Version: db.CurrentQualitySignalVersion},
+			}))
+		}
+
+		res, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+		assert.Zero(t, res.Errors)
+		assert.Equal(t, 3, res.SessionsPushed)
+
+		var groupsJSON string
+		require.NoError(t, syncer.pg.QueryRowContext(ctx,
+			`SELECT groups_json FROM session_plan_usage WHERE session_id = 'pgcorrupt-0'`,
+		).Scan(&groupsJSON))
+		assert.NotEmpty(t, groupsJSON)
+	})
 }

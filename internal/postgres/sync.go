@@ -300,6 +300,9 @@ type Sync struct {
 	// pushBatchRetryMaxTries, when positive, overrides the transient
 	// connection retry budget for a push batch.
 	pushBatchRetryMaxTries int
+	// pushBatchRetryMaxElapsed, when positive, overrides the transient
+	// connection elapsed-time retry budget for a push batch.
+	pushBatchRetryMaxElapsed time.Duration
 	// pushBatchRetryBackoff, when non-nil, overrides the backoff policy used
 	// between transient connection retries in tests.
 	pushBatchRetryBackoff func() backoff.BackOff

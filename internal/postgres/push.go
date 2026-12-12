@@ -920,6 +920,14 @@ func (s *Sync) pushWithOptions(
 					usageFingerprints, externalParents, &pushed,
 				)
 				if retryErr != nil {
+					if err := run.recordSessions(
+						ctx, pushed[committedBefore:], sessionFingerprints,
+					); err != nil {
+						log.Printf("pgsync: recording committed sessions before error: %v", err)
+					}
+					incRun.recordSessions(
+						ctx, pushed[committedBefore:], sessionFingerprints, false,
+					)
 					return result, retryErr
 				}
 				if sr.ok {
@@ -940,11 +948,9 @@ func (s *Sync) pushWithOptions(
 		); err != nil {
 			return result, err
 		}
-		if err := incRun.recordSessions(
+		incRun.recordSessions(
 			ctx, pushed[committedBefore:], sessionFingerprints, end < len(sessions),
-		); err != nil {
-			return result, err
-		}
+		)
 		if onProgress != nil {
 			onProgress(storage.PushProgress{
 				SessionsDone:     end,
@@ -1551,8 +1557,8 @@ func (s *Sync) pushBatch(
 				sessionUsageFingerprints, externalParents, pushed, preloadComparisons,
 				batchNewSessions, batchExistingSessions,
 			)
-			if err != nil && (errors.Is(err, errPushTransientPGConn) || isTransientPGConnectionError(ctx, err)) {
-				return result, wrapTransientPGConn(ctx, err)
+			if err != nil && errors.Is(err, errPushTransientPGConn) {
+				return result, err
 			}
 			switch {
 			case preloadComparisons && errors.Is(err, errPushComparisonPreload):
@@ -1729,7 +1735,7 @@ func (s *Sync) pushBatchAttempt(
 		}
 		imageRows, err := s.local.SessionImageTextRows(ctx, sess.ID)
 		if err != nil {
-			return failSession("reading local image text", sess.ID, err)
+			return failSession("reading local image text", sess.ID, fmt.Errorf("%w: %w", errLocalPushRead, err))
 		}
 		mirrored := sess
 		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
@@ -3497,7 +3503,7 @@ func (s *Sync) pushMessages(
 ) (count int, changed bool, err error) {
 	snapshot, err := s.local.BeginMessageSnapshot(ctx)
 	if err != nil {
-		return 0, false, err
+		return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
 	}
 	defer func() { err = errors.Join(err, snapshot.Close()) }()
 	if s.afterMessageSnapshot != nil {
@@ -3524,13 +3530,13 @@ func (s *Sync) pushMessages(
 		var transcriptChanged bool
 		boundary, transcriptChanged, err = pushSuffixBoundary(ctx, snapshot, sessionID, comparisons.messageFields(sessionID))
 		if err != nil {
-			return 0, false, err
+			return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
 		}
 		usageFP, known := sessionUsageFingerprints[sessionID]
 		if !known {
 			usageFP, err = localUsageEventPGFingerprint(ctx, snapshot, sessionID)
 			if err != nil {
-				return 0, false, err
+				return 0, false, fmt.Errorf("%w: %w", errLocalPushRead, err)
 			}
 		}
 		usageChanged = usageFP != comparisons.UsageEventFingerprint[sessionID]
@@ -4611,8 +4617,8 @@ func (s *Sync) pushSecretFindings(
 	findings, err := s.local.SessionSecretFindings(ctx, sessionID)
 	if err != nil {
 		return false, fmt.Errorf(
-			"reading local secret_findings for %s: %w",
-			sessionID, err,
+			"%w: reading local secret_findings for %s: %w",
+			errLocalPushRead, sessionID, err,
 		)
 	}
 	if len(findings) == 0 {

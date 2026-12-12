@@ -1353,10 +1353,12 @@ seconds and on early exit (`pg_incremental_push_progress_v1`, pinned to
 `database_id` and scoped per target and project filter) so an interrupted
 multi-batch pass resumes from persisted progress rather than restarting from
 zero, and clears the checkpoint atomically in `savePushState`. `pushBatch`
-retries transient dropped-connection errors (`57P01`, `57P02`, `57P03`, Class
-`08`, `EOF`, `ECONNRESET`, `driver.ErrBadConn`) with exponential backoff while
-`ctx` stays active instead of failing the run or splitting into single-session
-retries.
+retries transient dropped-connection errors (`57P01`, `57P02`, `57P03`, `53300`,
+Class `08`, `pgconn.ErrConnClosed`, `pgconn.Timeout`, PG-read `EOF`,
+`ECONNRESET`, `driver.ErrBadConn`) with exponential backoff up to 90 seconds
+while `ctx` stays active instead of failing the run or splitting into
+single-session retries. Local SQLite read errors and JSON decode errors are
+never classified as transient PG connection errors.
 
 ### PostgreSQL upgrade backfills
 

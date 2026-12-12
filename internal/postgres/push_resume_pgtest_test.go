@@ -580,3 +580,34 @@ func TestPushRetriesTransientConnectionTermination57P01(t *testing.T) {
 		assert.Equal(t, db.CurrentQualitySignalVersion, version, id)
 	}
 }
+
+// A completed --full push must clear any leftover incremental push checkpoint
+// so a later incremental push cannot skip sessions against stale checkpoint state.
+func TestIncrementalPushCheckpointClearedByFullPush(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newResumeFixture(t)
+
+	seed, err := f.sync().Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 3, seed.SessionsPushed)
+
+	for _, id := range []string{"old", "mid", "new"} {
+		require.NoError(t, f.local.SetSessionDataVersion(ctx, id, db.CurrentDataVersion()))
+	}
+
+	f.killedPush(t)
+
+	saved, err := f.local.GetSyncState(ctx, incrementalPushRunStateKey)
+	require.NoError(t, err)
+	require.NotEmpty(t, saved, "interrupted incremental push should save a checkpoint")
+
+	fullRes, err := f.sync().Push(ctx, true, nil)
+	require.NoError(t, err)
+	assert.True(t, fullRes.Full)
+	assert.Zero(t, fullRes.Errors)
+
+	cleared, err := f.local.GetSyncState(ctx, incrementalPushRunStateKey)
+	require.NoError(t, err)
+	assert.Empty(t, cleared, "completed full push must clear incremental push checkpoint")
+}

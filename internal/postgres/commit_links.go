@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -41,7 +42,7 @@ func insertCommitLinks(ctx context.Context, exec pgSessionExecer, rows []db.Comm
 func (s *Sync) pushCommitLinks(ctx context.Context, tx *sql.Tx, id string) (bool, error) {
 	rows, err := s.local.SessionCommitLinkRows(ctx, id)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", errLocalPushRead, err)
 	}
 	published, err := publishedCommitLinks(ctx, tx, []string{id})
 	if err != nil {

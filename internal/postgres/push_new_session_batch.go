@@ -73,7 +73,7 @@ func (e *pgBatchExecer) send(ctx context.Context) error {
 	}
 	queued := e.batch
 	e.batch, e.bytes = &pgx.Batch{}, 0
-	return e.conn.Raw(func(driverConn any) (err error) {
+	err := e.conn.Raw(func(driverConn any) (err error) {
 		// A panic escaping Raw would make database/sql close the
 		// connection while the transaction still holds it, which blocks
 		// forever; report it as an error instead.
@@ -97,6 +97,7 @@ func (e *pgBatchExecer) send(ctx context.Context) error {
 		}
 		return results.Close()
 	})
+	return wrapTransientPGConn(ctx, err)
 }
 
 // newSessionWrite is a session the batch created.
@@ -140,7 +141,7 @@ func (s *Sync) prepareNewSessionBatch(
 	}
 	created, err := s.chooseNewSessions(ctx, tx, batch, comparisons, markerID, legacyMarkerMachines)
 	if err != nil || len(created) == 0 {
-		return nil, wrapNewSessionBatchErr(err)
+		return nil, wrapNewSessionBatchErr(wrapTransientPGConn(ctx, err))
 	}
 	ids := make([]string, 0, len(created))
 	for id := range created {
@@ -148,7 +149,7 @@ func (s *Sync) prepareNewSessionBatch(
 	}
 	published, err := publishedCommitLinks(ctx, tx, ids)
 	if err != nil {
-		return nil, wrapNewSessionBatchErr(fmt.Errorf("reading published commit links: %w", err))
+		return nil, wrapNewSessionBatchErr(wrapTransientPGConn(ctx, fmt.Errorf("reading published commit links: %w", err)))
 	}
 	if s.beforeNewSessionBatch != nil {
 		s.beforeNewSessionBatch()
@@ -218,8 +219,8 @@ func (b *newSessionBatch) finish(ctx context.Context) ([]newSessionWrite, error)
 }
 
 func wrapNewSessionBatchErr(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || errors.Is(err, errPushTransientPGConn) {
+		return err
 	}
 	return fmt.Errorf("%w: %w", errPushNewSessionBatch, err)
 }

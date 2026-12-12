@@ -3,12 +3,14 @@ package postgres
 import (
 	"context"
 	"database/sql/driver"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +23,12 @@ func TestIsTransientPGConnectionError(t *testing.T) {
 	activeCtx := t.Context()
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
+	expiredCtx, expireCancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(expireCancel)
+
+	var decoded []string
+	jsonEOFErr := json.Unmarshal([]byte(""), &decoded)
+	require.ErrorIs(t, jsonEOFErr, io.ErrUnexpectedEOF)
 
 	tests := []struct {
 		name string
@@ -53,6 +61,18 @@ func TestIsTransientPGConnectionError(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "SQLSTATE 53300 too many connections",
+			ctx:  activeCtx,
+			err:  &pgconn.PgError{Code: "53300"},
+			want: true,
+		},
+		{
+			name: "SQLSTATE 57014 statement timeout is permanent",
+			ctx:  activeCtx,
+			err:  &pgconn.PgError{Code: "57014"},
+			want: false,
+		},
+		{
 			name: "SQLSTATE 08006 connection failure",
 			ctx:  activeCtx,
 			err:  &pgconn.PgError{Code: "08006"},
@@ -69,6 +89,24 @@ func TestIsTransientPGConnectionError(t *testing.T) {
 			ctx:  activeCtx,
 			err:  &pgconn.ConnectError{},
 			want: true,
+		},
+		{
+			name: "pgconn ErrConnClosed",
+			ctx:  activeCtx,
+			err:  fmt.Errorf("exec: %w", pgconn.ErrConnClosed),
+			want: true,
+		},
+		{
+			name: "dial deadline exceeded while caller ctx is active",
+			ctx:  activeCtx,
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded},
+			want: true,
+		},
+		{
+			name: "dial deadline exceeded when caller ctx expired",
+			ctx:  expiredCtx,
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: context.DeadlineExceeded},
+			want: false,
 		},
 		{
 			name: "driver ErrBadConn",
@@ -134,6 +172,18 @@ func TestIsTransientPGConnectionError(t *testing.T) {
 			name: "context canceled error is not retried",
 			ctx:  activeCtx,
 			err:  context.Canceled,
+			want: false,
+		},
+		{
+			name: "json unexpected EOF is not a transient PG error",
+			ctx:  activeCtx,
+			err:  fmt.Errorf("decoding plan usage groups: %w", jsonEOFErr),
+			want: false,
+		},
+		{
+			name: "local archive read wrapping EOF is not a transient PG error",
+			ctx:  activeCtx,
+			err:  fmt.Errorf("%w: %w", errLocalPushRead, io.ErrUnexpectedEOF),
 			want: false,
 		},
 		{

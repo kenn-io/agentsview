@@ -388,18 +388,22 @@ func (t *incrementalPushTracker) sessionDone(id, fingerprint string) bool {
 
 func (t *incrementalPushTracker) recordSessions(
 	ctx context.Context, sessions []db.Session, fingerprints map[string]string, hasMore bool,
-) error {
+) {
 	if t == nil || len(sessions) == 0 {
-		return nil
+		return
 	}
 	for _, sess := range sessions {
 		t.run.Sessions[sess.ID] = runFingerprintHash(fingerprints[sess.ID])
 	}
 	t.dirty = true
 	if !hasMore || time.Since(t.lastSaved) < t.interval {
-		return nil
+		return
 	}
-	return t.save(ctx)
+	if err := t.save(ctx); err != nil {
+		// Keep dirty=true so the next checkpoint interval or early-exit
+		// flush retries instead of aborting an otherwise healthy push.
+		log.Printf("pgsync: checkpointing incremental push progress: %v", err)
+	}
 }
 
 func (t *incrementalPushTracker) save(ctx context.Context) error {
