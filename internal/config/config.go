@@ -2539,8 +2539,12 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+	nomic := meta.IsDefined("vector", "embeddings", "dimension") || meta.IsDefined("vector", "embeddings", "request_dimensions")
+	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Model = defaultModel
+		if nomic {
+			c.Vector.Embeddings.Model = defaultNomicModel
+		}
 		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
 			c.Vector.Embeddings.Dimension = info.Dimensions
@@ -4784,7 +4788,10 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == defaultModel
+		_, hasDimension := embeddings["dimension"]
+		_, hasRequestDimensions := embeddings["request_dimensions"]
+		nomic := hasDimension || hasRequestDimensions
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && (model == defaultModel && !nomic || model == defaultNomicModel && nomic)
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
 			name, _ := embeddings["default_server"].(string)

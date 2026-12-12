@@ -299,6 +299,108 @@ func TestSharedChoiceMigratesInstalledNomic(t *testing.T) {
 	assert.True(t, resolved.Vector.Enabled)
 }
 
+func TestSharedChoiceDoesNotReplaceImplicitNomic(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector.embeddings]\ndimension = 768\n")
+	require.NoError(t, embedlocal.RecordChoice())
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	old := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = old })
+	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Model == embedlocal.ArcticXSModel {
+			return embedlocal.Installation{}, nil
+		}
+		return embedlocal.Installation{}, errors.New("model missing")
+	}
+	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
+	assert.False(t, choice.automatic)
+	assert.False(t, resolved.Vector.Enabled)
+	assert.Equal(t, embedlocal.TextModel, resolved.Vector.Embeddings.Model)
+}
+
+func TestImplicitNomicSetupUsesInspectedModel(t *testing.T) {
+	for _, initiallyInstalled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("installed=%t", initiallyInstalled), func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\n")
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "search content")})
+			stub := newEmbeddingsStubServer(t, 768)
+			t.Cleanup(stub.Close)
+			oldInspect, oldEndpoint, oldInstall, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery
+			t.Cleanup(func() {
+				inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery = oldInspect, oldEndpoint, oldInstall, oldBattery
+			})
+			onBattery = func() bool { return false }
+			var installed atomic.Bool
+			installed.Store(initiallyInstalled)
+			inspected := make(chan string, 20)
+			installedModels := make(chan string, 20)
+			inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+				inspected <- opts.Model
+				if installed.Load() {
+					return embedlocal.Status{}, nil
+				}
+				return embedlocal.Status{DownloadBytes: 100}, nil
+			}
+			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				assert.Equal(t, embedlocal.TextModel, opts.Model)
+				if !installed.Load() {
+					return "", embedlocal.ErrNotFound
+				}
+				return stub.URL + "/v1", nil
+			}
+			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				installedModels <- opts.Model
+				if opts.Confirm == nil {
+					return embedlocal.Installation{}, errors.New("missing")
+				}
+				approved, err := opts.Confirm(ctx, 100)
+				if err != nil {
+					return embedlocal.Installation{}, err
+				}
+				if !approved {
+					return embedlocal.Installation{}, errors.New("not approved")
+				}
+				installed.Store(true)
+				return embedlocal.Installation{DataDir: opts.DataDir}, nil
+			}
+			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, owner.Close()) })
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, "turn-on", status.Action)
+			if initiallyInstalled {
+				assert.Zero(t, status.MissingBytes)
+			} else {
+				assert.EqualValues(t, 100, status.MissingBytes)
+			}
+			require.NoError(t, owner.Setup(status.MissingBytes))
+			<-owner.done
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			require.Empty(t, status.Error)
+			require.NotNil(t, owner.Manager(""))
+			owner.Manager("").Wait()
+			saved, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			assert.True(t, saved.Vector.Enabled)
+			assert.Equal(t, embedlocal.TextModel, saved.Vector.Embeddings.Model)
+			assert.Equal(t, embedlocal.TextModel, <-inspected)
+			if !initiallyInstalled {
+				assert.Equal(t, embedlocal.TextModel, <-installedModels)
+			}
+		})
+	}
+}
+
 func TestSharedChoiceRespectsSettings(t *testing.T) {
 	type variant struct {
 		name   string

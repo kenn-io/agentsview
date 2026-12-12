@@ -483,17 +483,34 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
 	})
 
-	t.Run("switching the default model resets requested dimensions", func(t *testing.T) {
+	t.Run("implicit Nomic keeps requested dimensions", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\ndimension = 512\nrequest_dimensions = true\n")
 		cfg := f.LoadFile(t)
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 512, "", "", false))
 		got := f.LoadFile(t).Vector.Embeddings
-		assert.False(t, got.RequestDimensions)
+		assert.True(t, got.RequestDimensions)
 		assert.Equal(t, 4000, got.MaxInputChars)
 		assert.Equal(t, 2048, got.ModelContextTokens)
 		assert.Equal(t, "search_query: ", got.QueryPrefix)
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
+	})
+
+	t.Run("disabled implicit Nomic keeps custom settings when selecting a server", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\nquery_prefix = 'custom query: '\ndocument_prefix = 'custom document: '\ninput_suffix = ' suffix'\nmax_input_chars = 1234\nmodel_context_tokens = 1024\nrequest_dimensions = true\n")
+		cfg := f.LoadFile(t)
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text", 768, "", "", false)
+		require.NoError(t, err)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 768, "", "", false))
+		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
+			assert.Equal(t, "custom query: ", got.QueryPrefix)
+			assert.Equal(t, "custom document: ", got.DocumentPrefix)
+			assert.Equal(t, " suffix", got.InputSuffix)
+			assert.Equal(t, 1234, got.MaxInputChars)
+			assert.Equal(t, 1024, got.ModelContextTokens)
+			assert.True(t, got.RequestDimensions)
+		}
 	})
 
 	t.Run("explicit Nomic keeps effective recipe", func(t *testing.T) {
@@ -686,14 +703,31 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
 		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
 	})
-	for _, dimension := range []int{768, 512} {
-		t.Run(fmt.Sprintf("model-less dimension %d requires an explicit model", dimension), func(t *testing.T) {
-			err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{
-				"enabled": true, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
-			}})
-			require.ErrorContains(t, err, `set model = "nomic-embed-text" to keep Nomic`)
-		})
+	for _, enabled := range []bool{false, true} {
+		for _, dimension := range []int{768, 512} {
+			t.Run(fmt.Sprintf("implicit Nomic dimension %d enabled=%t", dimension, enabled), func(t *testing.T) {
+				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+					"enabled": enabled, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
+				}})
+				c := cfg.Vector.Embeddings
+				assert.Equal(t, "nomic-embed-text", c.Model)
+				assert.Equal(t, dimension, c.Dimension)
+				assert.Equal(t, dimension == 512, c.RequestDimensions)
+				assert.Equal(t, 4000, c.MaxInputChars)
+				assert.Equal(t, 2048, c.ModelContextTokens)
+				assert.Equal(t, "search_query: ", c.QueryPrefix)
+				assert.Equal(t, "search_document: ", c.DocumentPrefix)
+			})
+		}
 	}
+	t.Run("request dimensions without a model selects Nomic", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": false, "embeddings": map[string]any{"request_dimensions": true},
+		}})
+		assert.Equal(t, "nomic-embed-text", cfg.Vector.Embeddings.Model)
+		assert.Equal(t, 768, cfg.Vector.Embeddings.Dimension)
+		assert.True(t, cfg.Vector.Embeddings.RequestDimensions)
+	})
 	t.Run("unset server fields keep defaults, explicit zero overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{
 			"vector": map[string]any{
