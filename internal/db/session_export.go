@@ -478,7 +478,6 @@ func ensureSessionExportTxMachineIdentities(ctx context.Context, tx *sql.Tx, cac
 }
 
 func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, filter *SessionFilter) error {
-	filter.StartFolderMachines = nil
 	if len(filter.StartFolders) == 0 {
 		return nil
 	}
@@ -653,7 +652,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
 	initCap := 4096
-	if !hasTimeFilter && allowBulk && len(opts.Filter.StartFolders) == 0 {
+	if !hasTimeFilter && allowBulk {
 		initCap = 65536
 	} else if speculateBulk {
 		initCap = 32768
