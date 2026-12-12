@@ -487,10 +487,12 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 		return err
 	}
 	if ids.local == "" {
-		// A legacy 'local' session in a requested folder has no known origin.
-		in, args := InPlaceholders(filter.StartFolders)
+		// A matching legacy 'local' session has no known origin.
+		legacyFilter := *filter
+		legacyFilter.StartFolderMachines = []string{"local"}
+		where, args := buildSessionExportFilterForAlias(legacyFilter, "sessions")
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd IN `+in+`)`, args...).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE `+where+`)`, args...).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {

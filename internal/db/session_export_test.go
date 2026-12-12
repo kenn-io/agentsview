@@ -2834,13 +2834,14 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 
 func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		name, legacyFolder string
-		identity           bool
-		wantErr            bool
-		want               []string
+		name, legacyFolder, legacyProject string
+		identity                          bool
+		wantErr                           bool
+		want                              []string
 	}{
 		{name: "matching legacy", legacyFolder: "/home", wantErr: true},
 		{name: "unrelated legacy", legacyFolder: "/other", want: []string{"current", "former", "uppercase"}},
+		{name: "legacy excluded by project", legacyFolder: "/home", legacyProject: "other", want: []string{"current", "former", "uppercase"}},
 		{name: "known identity", legacyFolder: "/home", identity: true, want: []string{"current", "former", "uppercase"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2859,11 +2860,14 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 				{ID: "legacy", Machine: "local", StartCwd: tc.legacyFolder},
 			} {
 				s.Project = "p"
+				if s.ID == "legacy" && tc.legacyProject != "" {
+					s.Project = tc.legacyProject
+				}
 				s.StartedAt = Ptr("2026-01-01T00:00:00Z")
 				s.MessageCount = 1
 				insertExportSession(t, d, s)
 			}
-			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
+			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{Project: "p", StartFolders: []string{"/home"}}})
 			if tc.wantErr {
 				require.ErrorContains(t, err, "archive local installation identity")
 				return
