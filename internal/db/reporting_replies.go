@@ -458,7 +458,7 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 	for _, id := range SortedKeys(r) {
 		local := map[string]export.ProjectMapEntry{}
 		ref := references[id]
-		sessionResolved := ref.Resolution == export.ProjectResolutionResolved && ref.Identity != nil
+		sessionResolved := ref.Resolution == export.ProjectResolutionResolved && ref.Identity != nil || ref.PathWithheld
 		result[id] = partitionSessionTouches(r[id], sessionResolved, scope, local, labels, cache, localKeys)
 		for key, entry := range local {
 			projects[key] = mergeTouchEntry(projects[key], entry)

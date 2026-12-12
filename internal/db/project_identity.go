@@ -2237,10 +2237,15 @@ func loadExportProjectReferencesWithRepoRoots(
 			); err != nil {
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
 			}
+			var withheld bool
 			if !pathExact {
+				full := resolveExportProjectRef(obs, scope, memo)
+				withheld = full.Resolution == export.ProjectResolutionResolved && full.Identity != nil
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
-			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
+			ref := resolveExportProjectRef(obs, scope, memo)
+			ref.PathWithheld = withheld
+			out[obs.SessionID] = ref
 			if repoRootKeys != nil && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
 				repoObs := obs
 				repoObs.RootPath = obs.RepositoryPath

@@ -162,6 +162,9 @@ type ProjectReference struct {
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
 	ReadOnly              bool              `json:"read_only,omitzero"`
+	// PathWithheld marks a session whose recorded folder was blanked because
+	// it is unverified. Reporting still treats it as the session's own evidence.
+	PathWithheld bool `json:"-"`
 }
 
 type RemoteSelection struct {

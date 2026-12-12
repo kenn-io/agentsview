@@ -820,6 +820,43 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 	}
 }
 
+func TestReportingReadOnlyTouchesDoNotOverrideUnverifiedSessionFolder(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "app", func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
+	})
+	// A no-remote session whose folder was never verified: PathExact stays false.
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "s", Project: "app", Machine: "local",
+		RootPath: "/workspace/app", RepositoryPath: "/workspace/app",
+	}))
+	libObs := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	docsObs := export.ProjectIdentityObservation{Project: "docs", Machine: "local", RootPath: "/workspace/docs", GitRemote: "https://example.com/docs.git"}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{
+			{ToolUseID: "r1", ToolName: "Grep", Category: "Grep", RepositoryTouches: repositoryTouchRefs(t, d, libObs)},
+			{ToolUseID: "r2", ToolName: "Glob", Category: "Glob", RepositoryTouches: repositoryTouchRefs(t, d, docsObs)},
+		}},
+	}))
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	gotTokens := map[string]int64{}
+	for _, row := range day.Hours[12].Usage.ByProject {
+		gotTokens[row.Project] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"app": 10}, gotTokens,
+		"read-only lookups must not take over a session whose folder is withheld")
+	encoded, err := json.Marshal(day)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "/workspace/app")
+}
+
 func TestReportingScratchSessionUsesReadOnlyTouchesAndPrefersEdits(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
