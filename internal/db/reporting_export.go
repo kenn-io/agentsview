@@ -175,8 +175,8 @@ func (db *DB) ExportReportingDay(
 	if err != nil {
 		return export.ReportingDay{}, err
 	}
-	if len(opts.StartFolders) > 0 && (schemaVersion != export.ReportingTouchSchemaVersion || !opts.ByMachine) {
-		return export.ReportingDay{}, errors.New("start folders require schema version 8 and by-machine")
+	if len(opts.StartFolders) > 0 && (schemaVersion != export.ReportingStartFolderSchemaVersion || !opts.ByMachine) {
+		return export.ReportingDay{}, errors.New("start folders require schema version 9 and by-machine")
 	}
 	for _, folder := range opts.StartFolders {
 		if folder == "" || !utf8.ValidString(folder) {
@@ -489,7 +489,7 @@ func reportingHoursFromMachineSource(
 	var groupLabels map[string]string
 	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
-		if schemaVersion == export.ReportingTouchSchemaVersion {
+		if export.IsTouchReportingSchema(schemaVersion) {
 			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.repoRootKeys, source.replies, source.archiveScope, source.localProjectKeys)
 		} else {
 			projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
@@ -498,7 +498,7 @@ func reportingHoursFromMachineSource(
 		for i := range sessions {
 			sessions[i] = sessionByID[sessions[i].SessionID]
 		}
-		if schemaVersion != export.ReportingTouchSchemaVersion {
+		if !export.IsTouchReportingSchema(schemaVersion) {
 			sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
 		}
 		for i := range sessions {
@@ -528,7 +528,7 @@ func reportingHoursFromMachineSource(
 	for _, key := range projectKeys {
 		selectedProjects[key] = true
 	}
-	if schemaVersion == export.ReportingTouchSchemaVersion && len(projectKeys) > 0 {
+	if export.IsTouchReportingSchema(schemaVersion) && len(projectKeys) > 0 {
 		_, scopedCandidates, scopedUsage, virtual := virtualReportingContributions(query, sessionByID, dayCandidates, activityUsage, replies, selectedProjects)
 		firstSeen = scopedReplyFirstSeen(date, end, sessionByID, virtual, scopedCandidates, scopedUsage, groupLabels)
 	}
@@ -566,7 +566,7 @@ func reportingHoursFromMachineSource(
 		}
 		hourSessions, hourCandidates, hourUsage, hourActivityUsage := sessions, candidates, usage, activityUsage
 		hourByID, hourReferences := sessionByID, references
-		if schemaVersion == export.ReportingTouchSchemaVersion {
+		if export.IsTouchReportingSchema(schemaVersion) {
 			// One attributed pass: each reply's contributions run under a
 			// virtual session per charged project.
 			hourQuery := query
@@ -636,7 +636,7 @@ func reportingHoursFromMachineSource(
 			if err != nil {
 				return nil, err
 			}
-			if schemaVersion == export.ReportingTouchSchemaVersion {
+			if export.IsTouchReportingSchema(schemaVersion) {
 				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i])
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)

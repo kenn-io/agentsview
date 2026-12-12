@@ -12,10 +12,10 @@ import (
 func TestReportingStartFolderValidation(t *testing.T) {
 	d := testDB(t)
 	for _, opts := range []ReportingExportOptions{
-		{SchemaVersion: 7, ByMachine: true, StartFolders: []string{"/home/example"}},
-		{SchemaVersion: 8, StartFolders: []string{"/home/example"}},
-		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{""}},
-		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{string([]byte{0xff})}},
+		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{"/home/example"}},
+		{SchemaVersion: 9, StartFolders: []string{"/home/example"}},
+		{SchemaVersion: 9, ByMachine: true, StartFolders: []string{""}},
+		{SchemaVersion: 9, ByMachine: true, StartFolders: []string{string([]byte{0xff})}},
 	} {
 		_, err := d.ExportReportingDay(t.Context(), opts)
 		require.Error(t, err)
@@ -42,7 +42,7 @@ func TestReportingStartFolder(t *testing.T) {
 	})
 	seedMessage(t, d, "first", 1, "user", "2026-07-28T12:00:00Z", "")
 	seedMessage(t, d, "first", 2, "assistant", "2026-07-28T12:01:00Z", "model")
-	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
+	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
 	day, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
 	require.NotEmpty(t, day.Hours[12].Joint.Projects)
@@ -66,6 +66,7 @@ func TestReportingStartFolderTouchedProject(t *testing.T) {
 	d, opts := ambiguousTouchReportingFixture(t)
 	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
 	require.NoError(t, err)
+	opts.SchemaVersion = export.ReportingStartFolderSchemaVersion
 	opts.StartFolders = []string{"/home/example"}
 	day, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
@@ -83,7 +84,7 @@ func TestReportingStartFolderIdentifiedRepository(t *testing.T) {
 	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
 	var found bool
 	for _, entry := range day.Hours[12].Joint.Projects {
@@ -127,7 +128,7 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 				}
 				day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{
 					Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-					SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"},
+					SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"},
 				})
 				require.NoError(t, err)
 				hour := day.Hours[12]
@@ -168,7 +169,7 @@ func TestReportingStartFolderImportedMachine(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), session.id, []UsageEvent{{SessionID: session.id, Source: "test", Model: "model", InputTokens: session.tokens, OccurredAt: "2026-07-28T12:01:00Z"}}))
 	}
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
 	hour := day.Hours[12]
 	require.Len(t, hour.Machines, 2)
@@ -202,7 +203,7 @@ func TestReportingStartFolderSnapshot(t *testing.T) {
 	}
 	add("original", "/home/example", 7)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
 	opts.afterSnapshot = func() { add("late", "/elsewhere", 11) }
 	first, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)

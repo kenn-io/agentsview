@@ -155,7 +155,7 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	if schemaVersion != export.ReportingTouchSchemaVersion {
+	if !export.IsTouchReportingSchema(schemaVersion) {
 		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
 	}
 	createdAtRaw, createdAt, err := reportingCreatedAtFrom(ctx, tx, activityIDs)
@@ -322,7 +322,7 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		if schemaVersion == export.ReportingTouchSchemaVersion {
+		if export.IsTouchReportingSchema(schemaVersion) {
 			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
 			if err != nil {
 				return source, err
@@ -345,7 +345,7 @@ func (db *DB) loadReportingExportSource(
 			return source, err
 		}
 	}
-	if schemaVersion == export.ReportingTouchSchemaVersion {
+	if export.IsTouchReportingSchema(schemaVersion) {
 		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
 		if err != nil {
 			return source, err
