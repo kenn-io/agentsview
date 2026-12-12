@@ -25,10 +25,10 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	started := "2025-03-10T12:00:00Z"
-	insertSession(t, d, "started", "project", func(s *Session) { s.StartedAt = &started; s.CreatedAt = "2025-03-09T12:00:00Z" })
+	insertSession(t, d, "started", "project", func(s *Session) { s.StartedAt = &started })
 	invalid := "invalid"
-	insertSession(t, d, "created", "project", func(s *Session) { s.StartedAt = &invalid; s.CreatedAt = "2025-03-08T12:00:00Z" })
-	insertSession(t, d, "invalid", "project", func(s *Session) { s.StartedAt = &invalid; s.CreatedAt = invalid })
+	insertSession(t, d, "created", "project", func(s *Session) { s.StartedAt = &invalid })
+	insertSession(t, d, "invalid", "project", func(s *Session) { s.StartedAt = &invalid })
 	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = CASE id WHEN 'created' THEN '2025-03-08T12:00:00Z' ELSE 'invalid' END WHERE id IN ('created', 'invalid')`)
 	require.NoError(t, err)
 	insertMessages(t, d,

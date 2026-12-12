@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// BenchmarkFullWindow measures first-time terms and Analytics after a sync.
-// Run with -benchtime=1x so each term is searched only once.
+// BenchmarkFullWindow measures trends and Analytics after a sync.
+// Use -benchtime=1x to measure the first search for each term.
 // The fixture uses 40 messages per session and tool calls to exercise the full analytics page.
 func BenchmarkFullWindow(b *testing.B) {
 	for _, window := range []struct{ name, from string }{{"365d", "2025-12-11"}, {"90d", "2026-09-12"}} {
@@ -58,9 +58,6 @@ func BenchmarkFullWindow(b *testing.B) {
 			iteration := 0
 			for _, name := range []string{"rare", "common", "page"} {
 				b.Run(name, func(b *testing.B) {
-					if b.N != 1 {
-						b.Skip("run with -benchtime=1x")
-					}
 					for range b.N {
 						b.StopTimer()
 						iteration++
