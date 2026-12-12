@@ -133,7 +133,7 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 				repository = source
 			}
 		}
-		obs = historicalProjectIdentity(obs, pw, s, repository)
+		obs = e.historicalProjectIdentity(obs, pw, s, repository)
 	}
 	return obs, ok
 }
@@ -142,10 +142,10 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 // and the repository URL. For Claude and Codex, a git checkout found on this
 // filesystem today may not be the one the session ran in, and the cwd may sit
 // inside it, so paths, branch, and a remote the source didn't record stay unknown.
-func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session, repository string) export.ProjectIdentityObservation {
+func (e *Engine) historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session, repository string) export.ProjectIdentityObservation {
 	agent := parser.AgentType(s.Agent)
 	if agent != parser.AgentClaude && agent != parser.AgentCodex {
-		if root := grokSourceCheckoutRoot(pw, s); root != "" {
+		if root := e.grokSourceCheckoutRoot(pw, s); root != "" {
 			if repository != "" {
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repository, root
 				obs.WorktreeRelationship, obs.PathExact = export.WorktreeLinked, true
@@ -164,13 +164,16 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 }
 
 // grokSourceCheckoutRoot requires the original cwd to lie within the recorded root.
-func grokSourceCheckoutRoot(pw pendingWrite, s db.Session) string {
+func (e *Engine) grokSourceCheckoutRoot(pw pendingWrite, s db.Session) string {
 	root := pw.sess.SourceRootPath
 	if s.Agent != string(parser.AgentGrok) || root == "" || pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
 		return ""
 	}
-	rel, err := filepath.Rel(root, s.Cwd)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !filepath.IsAbs(s.Cwd) {
+	if !filepath.IsAbs(s.Cwd) {
+		return ""
+	}
+	if !lexicalPathContains(root, s.Cwd) &&
+		(!e.mayDiscoverLocalProject(s.Machine, root) || !e.mayDiscoverLocalProject(s.Machine, s.Cwd) || !e.snapshotRootContainsCwd(root, s.Cwd)) {
 		return ""
 	}
 	return root

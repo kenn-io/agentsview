@@ -530,3 +530,49 @@ func TestStoredRootWithin(t *testing.T) {
 		})
 	}
 }
+
+func TestResyncGrokRecordedRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name, oldRoot, rebuiltRoot, oldMachine, oldRemote string
+		preserve                                          bool
+	}{
+		{"nested cwd", "/repo/sub", "/repo", "local", "", true},
+		{"trimmed root", "/repo", "/repo ", "local", "", true},
+		{"trimmed unicode root", "/repo", "/repo\u00a0", "local", "", true},
+		{"other agent", "/repo/sub", "/repo", "local", "", false},
+		{"conflicting remote", "/repo/sub", "/repo", "local", "https://example.com/other.git", false},
+		{"different machine", "/repo/sub", "/repo", "other", "", false},
+		{"different root", "/other", "/repo", "local", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "source.db")
+			source, err := Open(ctx, path)
+			require.NoError(t, err)
+			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: tc.oldRoot}
+			if tc.name == "other agent" {
+				s.Agent = "claude"
+			}
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.oldMachine, RootPath: tc.oldRoot, GitRemote: tc.oldRemote, ObservedAt: time.Now()}
+			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+			require.NoError(t, source.Close())
+			destination := testDB(t)
+			rebuilt := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: "local", RootPath: tc.rebuiltRoot, RepositoryPath: tc.rebuiltRoot, PathExact: true, ObservedAt: old.ObservedAt}
+			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, rebuilt, s.Project))
+			var exact bool
+			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
+			require.True(t, exact)
+			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+			snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+			require.NoError(t, err)
+			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
+			if tc.preserve {
+				assert.Equal(t, tc.rebuiltRoot, snapshots[s.ID].RootPath)
+				assert.True(t, exact)
+			} else {
+				assert.Equal(t, tc.oldRoot, snapshots[s.ID].RootPath)
+				assert.False(t, exact)
+			}
+		})
+	}
+}

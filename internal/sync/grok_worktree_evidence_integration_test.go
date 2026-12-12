@@ -300,3 +300,91 @@ func TestGrokWorktreeUpgradeFromNestedCwd(t *testing.T) {
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
 	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RepositoryKey)
 }
+
+func TestGrokWorktreeGroupsWithSymlinkedSourceCwd(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	alias := filepath.Join(f.root, "repo-alias")
+	require.NoError(t, os.Symlink(f.repo, alias))
+	other := filepath.Join(f.root, "other")
+	require.NoError(t, os.Mkdir(other, 0o755))
+	moved := filepath.Join(f.root, "moved-alias")
+	require.NoError(t, os.Symlink(other, moved))
+	f = startGrokEvidence(t, f, []grokEvidenceCase{
+		{"main-alias", alias, f.repo, "", false},
+		{"linked-alias", f.wt, f.wt, alias, true},
+		{"moved-alias", moved, f.repo, "", false},
+	})
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
+	require.NoError(t, err)
+	refs := make(map[string]export.ProjectReference)
+	for _, row := range result.Rows {
+		refs[row.ID] = row.ProjectReference
+	}
+	main := refs["grok:main-alias"]
+	linked := refs["grok:linked-alias"]
+	require.NotNil(t, main.Identity)
+	require.NotNil(t, linked.Identity)
+	assert.Equal(t, export.WorktreeLinked, linked.Worktree.Relationship)
+	assert.Equal(t, main.Identity.RepositoryKey, linked.Identity.RepositoryKey)
+	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	foundMoved := false
+	for _, snapshot := range snapshots {
+		if snapshot.SessionID == "grok:moved-alias" {
+			foundMoved = true
+			assert.False(t, snapshot.PathExact)
+		}
+	}
+	assert.True(t, foundMoved)
+}
+
+func TestGrokSourceRootUpgradePreservesWhitespace(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	plain := filepath.Join(f.root, "project")
+	spaced := filepath.Join(f.root, "project ")
+	f = startGrokEvidence(t, f, []grokEvidenceCase{
+		{"plain-root", filepath.Join(plain, "sub"), plain, "", false},
+		{"spaced-root", filepath.Join(spaced, "sub"), spaced, "", false},
+		{"spaced-at-root", spaced, spaced, "", false},
+	})
+	require.NoError(t, f.database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
+			SET root_path = (SELECT cwd FROM sessions WHERE sessions.id = session_id), repository_path = '', worktree_root_path = '', worktree_relationship = 'unknown', path_exact = 0
+			WHERE session_id IN ('grok:plain-root', 'grok:spaced-root', 'grok:spaced-at-root')`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:spaced-at-root'`, plain)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET cwd = ? WHERE id = 'grok:spaced-at-root'`, plain)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id IN ('grok:plain-root', 'grok:spaced-root', 'grok:spaced-at-root')`)
+		return err
+	}))
+	engine := sync.NewEngine(t.Context(), f.database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {f.sessions}}, Machine: "local"})
+	engine.SyncAll(t.Context(), nil)
+	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	roots := make(map[string]string)
+	for _, snapshot := range snapshots {
+		assert.True(t, snapshot.PathExact, snapshot.SessionID)
+		roots[snapshot.SessionID] = snapshot.RootPath
+	}
+	assert.Equal(t, plain, roots["grok:plain-root"])
+	assert.Equal(t, spaced, roots["grok:spaced-root"])
+	assert.Equal(t, spaced, roots["grok:spaced-at-root"])
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 3)
+	keys := make(map[string]string)
+	for _, row := range result.Rows {
+		require.NotNil(t, row.ProjectReference.Identity)
+		keys[row.ID] = row.ProjectReference.Identity.RepositoryKey
+	}
+	assert.NotEqual(t, keys["grok:plain-root"], keys["grok:spaced-root"])
+	assert.Equal(t, keys["grok:spaced-at-root"], keys["grok:spaced-root"])
+}

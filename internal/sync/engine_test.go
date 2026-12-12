@@ -12811,3 +12811,22 @@ func TestGrokRecordedRepositoryProtectedFromProbe(t *testing.T) {
 	assert.Equal(t, root, obs.RepositoryPath)
 	assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
 }
+
+func TestGrokSourceRootDoesNotProbeProtectedPaths(t *testing.T) {
+	home := t.TempDir()
+	e := &Engine{goos: "darwin", homeDir: home}
+	original := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = original })
+	evalSymlinks = func(path string) (string, error) {
+		t.Errorf("unexpected path probe: %s", path)
+		return original(path)
+	}
+	for _, tc := range []struct{ root, cwd string }{
+		{filepath.Join(home, "Documents", "repo"), filepath.Join(home, "alias")},
+		{filepath.Join(home, "repo"), filepath.Join(home, "Documents", "alias")},
+	} {
+		s := db.Session{Machine: "local", Agent: "grok", Cwd: tc.cwd}
+		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.cwd, SourceRootPath: tc.root}}
+		assert.Empty(t, e.grokSourceCheckoutRoot(pw, s))
+	}
+}

@@ -2010,9 +2010,10 @@ func (d *DB) CopySessionMetadataFrom(
 					)
 				)
 			) AND NOT (
-				-- A verified worktree replaces an archived cwd within its root.
+				-- A recorded root replaces an unverified cwd or trimmed root.
 				session_project_identity_snapshots.path_exact = 1
-				AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+				AND (session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+					OR EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = session_project_identity_snapshots.session_id AND s.agent = 'grok'))
 				AND session_project_identity_snapshots.machine = excluded.machine
 				AND excluded.remote_resolution != 'ambiguous'
 				AND excluded.normalized_remote = ''
@@ -2021,7 +2022,7 @@ func (d *DB) CopySessionMetadataFrom(
 				AND excluded.repository_path = ''
 				AND excluded.worktree_root_path IN ('', excluded.root_path)
 				AND NOT excluded.path_exact
-				AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
+				AND agentsview_stored_root_can_recover(excluded.root_path, session_project_identity_snapshots.root_path)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
