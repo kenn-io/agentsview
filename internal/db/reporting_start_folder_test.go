@@ -110,3 +110,74 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestReportingStartFolderImportedMachine(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	for _, session := range []struct {
+		id, machine string
+		tokens      int
+	}{{"native", "local", 7}, {"imported", "remote", 11}} {
+		insertSession(t, d, session.id, "notes", func(s *Session) {
+			s.Agent, s.Machine, s.StartCwd = "codex", session.machine, "/home/example"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), session.id, []UsageEvent{{SessionID: session.id, Source: "test", Model: "model", InputTokens: session.tokens, OccurredAt: "2026-07-28T12:01:00Z"}}))
+	}
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.Len(t, hour.Machines, 2)
+	for id, part := range hour.Machines {
+		require.NotEmpty(t, part.Joint.Projects)
+		for _, entry := range part.Joint.Projects {
+			require.Equal(t, id == hour.LocalMachineID, entry.StartFolderOnly)
+		}
+		if id == hour.LocalMachineID {
+			require.EqualValues(t, 7, part.Usage.Totals.InputTokens)
+		} else {
+			require.EqualValues(t, 11, part.Usage.Totals.InputTokens)
+		}
+	}
+	require.EqualValues(t, 18, hour.Usage.Totals.InputTokens)
+	require.NotEmpty(t, hour.Joint.Projects)
+	for _, entry := range hour.Joint.Projects {
+		require.False(t, entry.StartFolderOnly)
+	}
+}
+
+func TestReportingStartFolderSnapshot(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	add := func(id, folder string, tokens int) {
+		insertSession(t, d, id, "notes", func(s *Session) {
+			s.Agent, s.Machine, s.StartCwd = "codex", "local", folder
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{{SessionID: id, Source: "test", Model: "model", InputTokens: tokens, OccurredAt: "2026-07-28T12:01:00Z"}}))
+	}
+	add("original", "/home/example", 7)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
+	opts.afterSnapshot = func() { add("late", "/elsewhere", 11) }
+	first, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	opts.afterSnapshot = nil
+	second, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		day    export.ReportingDay
+		tokens int
+		marked bool
+	}{{first, 7, true}, {second, 18, false}} {
+		hour := tc.day.Hours[12]
+		for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
+			require.EqualValues(t, tc.tokens, part.Usage.Totals.InputTokens)
+			require.NotEmpty(t, part.Joint.Projects)
+			for _, entry := range part.Joint.Projects {
+				require.Equal(t, tc.marked, entry.StartFolderOnly)
+			}
+		}
+	}
+}
