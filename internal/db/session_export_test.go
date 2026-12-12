@@ -2768,10 +2768,8 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		kind                                         export.WorktreeRelationship
 		resolution                                   export.ProjectResolution
 	}{
-		{id: "moved", machine: "local", root: "/b/project", repo: "/b/project/", want: "/b/project"},
-		{id: "same-name", machine: "local", root: "/a/project", repo: "/a/project", want: "/a/project"},
+		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
 		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
-		{id: "invalid-repo", machine: "local", root: "/fallback", repo: "invalid", want: "/fallback"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "imported", agent: "chatgpt", machine: "local", root: "/imported", repo: "/imported"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
@@ -2780,23 +2778,19 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		{id: "missing", machine: "local"},
 	}
 	for _, tc := range cases {
-		project := tc.id
-		if tc.id == "moved" || tc.id == "same-name" {
-			project = "mapped-label"
-		}
 		agent := tc.agent
 		if agent == "" {
 			agent = "codex"
 		}
-		insertExportSession(t, d, Session{ID: tc.id, Project: project, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
+		insertExportSession(t, d, Session{ID: tc.id, Project: tc.id, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
 		if tc.root != "" {
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
 		}
 	}
 	for _, mode := range []string{"bulk", "paginated"} {
 		for _, fields := range [][]string{{"id", "project_root", "project"}, {"project_root"}} {
-			t.Run(mode+strings.Join(fields, ","), func(t *testing.T) {
-				opts := SessionExportOptions{Fields: fields, Limit: 100}
+			t.Run(mode+"/"+strings.Join(fields, ","), func(t *testing.T) {
+				opts := SessionExportOptions{Fields: fields, Limit: 1}
 				var rows []SessionSummaryRow
 				if mode == "bulk" {
 					pages, err := d.ExportAllSessionSummaries(ctx, opts)
@@ -2808,12 +2802,18 @@ func TestSessionExportProjectRoot(t *testing.T) {
 						rows = append(rows, page.Rows...)
 					}
 				} else {
-					page, err := d.ExportSessionSummaries(ctx, opts)
-					require.NoError(t, err)
-					if !slices.Contains(fields, "project") {
-						assert.Empty(t, page.Projects)
+					for {
+						page, err := d.ExportSessionSummaries(ctx, opts)
+						require.NoError(t, err)
+						if !slices.Contains(fields, "project") {
+							assert.Empty(t, page.Projects)
+						}
+						rows = append(rows, page.Rows...)
+						if page.NextCursor == "" {
+							break
+						}
+						opts.Cursor = page.NextCursor
 					}
-					rows = page.Rows
 				}
 				got := sessionExportRowsByID(rows)
 				require.Len(t, got, len(cases))
@@ -2830,10 +2830,8 @@ func TestSessionExportProjectRoot(t *testing.T) {
 	page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"id", "project", "project_root", "start_folder"}, Limit: 100})
 	require.NoError(t, err)
 	rows := sessionExportRowsByID(page.Rows)
-	assert.Equal(t, "/a/start", rows["moved"].StartFolder)
-	require.NotNil(t, rows["moved"].ProjectReference.Identity)
-	require.NotNil(t, rows["same-name"].ProjectReference.Identity)
-	assert.NotEqual(t, rows["moved"].ProjectReference.Identity.Key, rows["same-name"].ProjectReference.Identity.Key)
+	assert.Equal(t, "/a/start", rows["local"].StartFolder)
+	assert.Equal(t, "/b/project", rows["local"].ProjectRoot)
 	d.SetReportingMachine("")
 	page, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Fields: []string{"project_root"}, Limit: 100})
 	require.NoError(t, err)

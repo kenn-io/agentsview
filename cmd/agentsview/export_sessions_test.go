@@ -803,7 +803,7 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 	}
 }
 
-func TestExportSessionsFieldsWithoutProjectSkipPendingBackfill(t *testing.T) {
+func TestExportSessionsFieldsWithoutProjectIdentitySkipPendingBackfill(t *testing.T) {
 	pendingExportArchive(t, true)
 	forbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
@@ -1845,14 +1845,19 @@ func TestExportSessionsFields(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
 	for _, session := range []db.Session{
-		{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2},
+		{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", Cwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2},
 		{ID: "foreign", Project: "alpha", Machine: "fedcba9876543210fedcba9876543210", Agent: "codex", StartCwd: "/elsewhere", StartedAt: dbtest.Ptr("2026-06-02T11:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T11:10:00Z"), MessageCount: 2, UserMessageCount: 2},
 	} {
-		insertExportSessionsTestSession(t, database, session)
+		if session.ID == "host-new" {
+			require.NoError(t, database.UpsertSession(t.Context(), session))
+		} else {
+			insertExportSessionsTestSession(t, database, session)
+		}
 	}
 
+	require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: "host-new", Project: "alpha", Machine: host, RootPath: "/work/new", RepositoryPath: "/work/new"}))
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
-		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder",
+		"--format", "ndjson", "--all", "--limit", "1", "--fields", "last_activity_at,id,start_folder,project_root",
 		"--active-since", "2026-06-01T00:00:00Z")
 	require.NoError(t, err)
 	lines := nonEmptyLines(stdout)
@@ -1866,7 +1871,7 @@ func TestExportSessionsFields(t *testing.T) {
 	assert.Contains(t, meta, "cursor")
 	assert.Equal(t, []string{
 		`{"id":"foreign","last_activity_at":"2026-06-02T11:10:00Z"}`,
-		`{"id":"host-new","start_folder":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
+		`{"id":"host-new","start_folder":"/work/new","project_root":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
 		`{"id":"alpha-new","last_activity_at":"2026-06-01T10:10:00Z"}`,
 		`{"id":"alpha-old","last_activity_at":"2026-06-01T09:10:00Z"}`,
 	}, lines[1:])
@@ -1904,57 +1909,5 @@ func TestExportSessionsFieldsRejectsConflicts(t *testing.T) {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
 		require.ErrorContains(t, err, tc.want, tc.args)
 		assert.Empty(t, stdout)
-	}
-}
-
-func TestExportSessionsProjectRootAcrossPages(t *testing.T) {
-	database := seedExportSessionsArchive(t)
-	const host = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	want := map[string]string{}
-	for i := range 3 {
-		id := fmt.Sprintf("checkout-%d", i)
-		root := fmt.Sprintf("/work/checkout-%d", i)
-		want[id] = root
-		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Project: "checkout", Machine: "local", Agent: "codex", StartedAt: dbtest.Ptr(fmt.Sprintf("2026-06-02T%02d:00:00Z", i)), MessageCount: 2, UserMessageCount: 2}))
-		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: id, Project: "checkout", Machine: "local", RootPath: root, RepositoryPath: root}))
-	}
-	for _, all := range []bool{false, true} {
-		t.Run(fmt.Sprintf("all=%t", all), func(t *testing.T) {
-			got := map[string]string{}
-			cursor := ""
-			for {
-				args := []string{"export", "sessions", "--format", "json", "--limit", "1", "--fields", "id,project_root"}
-				if cursor == "" {
-					args = append(args, "--project", "checkout")
-				}
-				if all {
-					args = append(args, "--all")
-				} else if cursor != "" {
-					args = append(args, "--cursor", cursor)
-				}
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-				require.NoError(t, err)
-				var doc struct {
-					Cursor   exportSessionsCursor `json:"cursor"`
-					Sessions []struct {
-						ID          string `json:"id"`
-						ProjectRoot string `json:"project_root"`
-					} `json:"sessions"`
-					Projects map[string]any `json:"projects"`
-				}
-				require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
-				assert.Empty(t, doc.Projects)
-				for _, row := range doc.Sessions {
-					got[row.ID] = row.ProjectRoot
-				}
-				cursor = doc.Cursor.Next
-				if cursor == "" || all {
-					break
-				}
-			}
-			assert.Equal(t, want, got)
-		})
 	}
 }
