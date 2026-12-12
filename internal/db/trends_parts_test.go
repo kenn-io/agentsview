@@ -237,16 +237,20 @@ func TestTrendsPartsNewTermsAfterSyncMatchScan(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.GetTrendsTerms(ctx, f, initial, "day")
 	require.NoError(t, err)
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Role: "user", Content: "common rare apples making", Timestamp: "2025-03-10T12:00:00Z"}}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Role: "user", Content: "common rare apples specing", Timestamp: "2025-03-10T12:00:00Z"}}))
 	direct, err := OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, direct.Close()) })
-	for _, term := range []string{"rare", "common", "apple", "make"} {
-		t.Run(term, func(t *testing.T) {
-			terms, err := ParseTrendTerms([]string{term})
+	for _, tc := range []struct {
+		term  string
+		total int
+	}{{"rare", 1}, {"common", 2}, {"apple", 2}, {"spec", 1}} {
+		t.Run(tc.term, func(t *testing.T) {
+			terms, err := ParseTrendTerms([]string{tc.term})
 			require.NoError(t, err)
 			want, err := direct.trendsTerms(ctx, f, terms, "day")
 			require.NoError(t, err)
+			require.Equal(t, tc.total, want.Series[0].Total)
 			got, err := d.GetTrendsTerms(ctx, f, terms, "day")
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
