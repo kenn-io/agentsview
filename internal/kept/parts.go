@@ -45,18 +45,18 @@ func SaveParts[T any](disk *Disk, slot, version string, rows []Part[T], size fun
 }
 
 // UpdateParts merges filled parts into the saved slot atomically. Saved parts
-// whose fingerprint differs from versions, or whose id is in gone, are dropped;
-// the remaining saved parts, including ones outside versions that another window filled, are kept,
+// whose id is absent from versions or whose fingerprint differs are dropped;
+// the remaining saved parts, which another window may have filled, are kept,
 // and filled parts replace any saved part with the same id. It writes only
 // when something was filled or dropped.
-func UpdateParts[T any](disk *Disk, slot, version string, versions map[string]string, gone map[string]bool, filled []Part[T], size func(T) int64) {
+func UpdateParts[T any](disk *Disk, slot, version string, versions map[string]string, filled []Part[T], size func(T) int64) {
 	disk.Update(slot, version, func(data []byte, ok bool) ([]byte, bool) {
 		merged := map[string]Part[T]{}
 		dropped := false
 		if ok {
 			if rows, decoded := DecodeRows[Part[T]](data); decoded {
 				for _, row := range rows {
-					if fingerprint, current := versions[row.ID]; gone[row.ID] || current && (fingerprint == "" || fingerprint != row.Fingerprint) {
+					if fingerprint, current := versions[row.ID]; !current || fingerprint == "" || fingerprint != row.Fingerprint {
 						dropped = true
 						continue
 					}

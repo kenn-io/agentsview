@@ -3245,28 +3245,6 @@ func (db *DB) toolSessions(ctx context.Context, f AnalyticsFilter, withFingerpri
 	return sessionMap, nil
 }
 
-// toolsPeriodBounds gives a window-free filter the span of its sessions'
-// start dates through tomorrow, so the date key keeps its timezone-period
-// shortcut. Rows outside the span fall back to the exact per-row date.
-func (f AnalyticsFilter) toolsPeriodBounds(sessionMap map[string]toolSessionInfo, ids []string) AnalyticsFilter {
-	if f.From != "" || f.To != "" {
-		return f
-	}
-	loc := f.location()
-	from := ""
-	for _, id := range ids {
-		if day := LocalDate(sessionMap[id].ts, loc); day != "" && (from == "" || day < from) {
-			from = day
-		}
-	}
-	if from == "" {
-		return f
-	}
-	f.From = from
-	f.To = time.Now().In(loc).AddDate(0, 0, 1).Format("2006-01-02")
-	return f
-}
-
 func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map[string]toolSessionInfo, sessionIDs []string) ([]ToolAnalyticsRow, error) {
 	if len(sessionIDs) == 0 {
 		return nil, nil
@@ -3293,7 +3271,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 			chunkArgs = append(chunkArgs, windowArgs...)
 			groupExpr := sqliteAnalyticsMinuteKey()
 			if !f.HasTimeFilter() {
-				groupExpr = sqliteToolsDateKey(f.toolsPeriodBounds(sessionMap, chunk))
+				groupExpr = sqliteToolsDateKey(f)
 				chunkArgs = append(chunkArgs, f.Timezone)
 			}
 			q := analyticsToolsQuery(ph, modelPred, windowPred, true, groupExpr)

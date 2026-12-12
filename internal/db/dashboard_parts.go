@@ -27,7 +27,9 @@ type dashboardPart struct {
 
 type dashboardSession struct {
 	ID, Date, Agent, Fingerprint string
-	MessageCount                 int
+	// LocalDate is Date as a YYYY-MM-DD day in the filter's timezone.
+	LocalDate    string
+	MessageCount int
 }
 
 // dashboardPartsMemo keeps the latest timezone's validated parts in memory
@@ -131,7 +133,10 @@ type dashboardPartsResult struct {
 	Handled bool
 }
 
+// dashboardSessions returns every session the filter selects whatever its
+// date window, in id order, with every session's fingerprint.
 func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashboardSession, map[string]string, error) {
+	f = f.WithoutWindow()
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
 	where, args := f.buildWhereWithDate(dateCol, true, "s.id")
@@ -147,9 +152,7 @@ func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashb
 		if err := rows.Scan(&s.ID, &s.Date, &s.Agent, &s.MessageCount, &s.Fingerprint); err != nil {
 			return nil, nil, err
 		}
-		if !InDateRange(LocalDate(s.Date, loc), f.From, f.To) {
-			continue
-		}
+		s.LocalDate = LocalDate(s.Date, loc)
 		sessions = append(sessions, s)
 		versions[s.ID] = s.Fingerprint
 	}
@@ -181,10 +184,20 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 	if err != nil {
 		return nil, nil, false, err
 	}
-	sessions, versions, err := db.dashboardSessions(ctx, f)
+	all, versions, err := db.dashboardSessions(ctx, f)
 	release()
 	if err != nil {
 		return nil, nil, false, err
+	}
+	sessions := make([]dashboardSession, 0, len(all))
+	for _, s := range all {
+		if InDateRange(s.LocalDate, f.From, f.To) {
+			sessions = append(sessions, s)
+		}
+	}
+	inWindow := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		inWindow[s.ID] = true
 	}
 	filter, err := json.Marshal(f.WithoutWindow(), json.Deterministic(true))
 	if err != nil {
@@ -203,11 +216,6 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 		}
 		defer release()
 		parts := kept.LoadParts[dashboardPart](&db.trendsDisk, slot, version)
-		// The saved slot also holds other windows' parts; they stay on disk.
-		gone, err := dropOtherWindowParts(ctx, db, parts, versions)
-		if err != nil {
-			return dashboardPartsResult{}, err
-		}
 		changed := kept.StaleParts(parts, versions)
 		var ids []string
 		dropped := false
@@ -216,7 +224,7 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 				dropped = true
 			}
 			delete(parts, id)
-			if _, ok := versions[id]; ok {
+			if _, ok := versions[id]; ok && inWindow[id] {
 				ids = append(ids, id)
 			}
 		}
@@ -237,12 +245,12 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 			}
 		}
 		db.dashboardMemo.storeParts(memoSlot, version, parts)
-		if len(stale) > 0 || dropped || len(gone) > 0 {
+		if len(stale) > 0 || dropped {
 			filled := make([]kept.Part[dashboardPart], 0, len(stale))
 			for _, id := range stale {
 				filled = append(filled, parts[id])
 			}
-			saveDashboardParts(db, slot, version, versions, gone, filled)
+			saveDashboardParts(db, slot, version, versions, filled)
 		}
 		return dashboardPartsResult{Parts: parts, Handled: true}, nil
 	})
@@ -254,8 +262,8 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 
 // saveDashboardParts merges filled into the window-free slot, so a part
 // another window saved meanwhile stays.
-func saveDashboardParts(db *DB, slot, version string, versions map[string]string, gone map[string]bool, filled []kept.Part[dashboardPart]) {
-	kept.UpdateParts(&db.trendsDisk, slot, version, versions, gone, filled, dashboardPartSize)
+func saveDashboardParts(db *DB, slot, version string, versions map[string]string, filled []kept.Part[dashboardPart]) {
+	kept.UpdateParts(&db.trendsDisk, slot, version, versions, filled, dashboardPartSize)
 }
 
 func (db *DB) fillDashboardParts(ctx context.Context, f AnalyticsFilter, ids []string, versions map[string]string, parts map[string]kept.Part[dashboardPart]) error {
@@ -397,44 +405,4 @@ func dashboardVelocity(sessions []dashboardSession, parts map[string]kept.Part[d
 		tools[s.ID] = parts[s.ID].Value.Tools
 	}
 	return BuildVelocityResponseFromSessions(ids, metadata, velocities, tools)
-}
-
-// dropOtherWindowParts removes parts outside versions from parts, which stay
-// saved for the windows that hold them, and reports those whose session is
-// deleted.
-func dropOtherWindowParts[T any](ctx context.Context, db *DB, parts map[string]kept.Part[T], versions map[string]string) (map[string]bool, error) {
-	var others []string
-	for id := range parts {
-		if _, ok := versions[id]; !ok {
-			others = append(others, id)
-			delete(parts, id)
-		}
-	}
-	if len(others) == 0 {
-		return nil, nil
-	}
-	gone := make(map[string]bool, len(others))
-	for _, id := range others {
-		gone[id] = true
-	}
-	err := queryChunked(others, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, `SELECT id FROM sessions WHERE id IN `+ph, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			delete(gone, id)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return gone, nil
 }

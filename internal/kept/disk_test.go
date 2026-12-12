@@ -190,18 +190,18 @@ func TestUpdatePartsKeepsConcurrentWindowsAndDropsStale(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			UpdateParts(&disk, "slot", "v1", versions, nil, []Part[int]{{ID: id, Fingerprint: "1", Value: 1}}, size)
+			UpdateParts(&disk, "slot", "v1", versions, []Part[int]{{ID: id, Fingerprint: "1", Value: 1}}, size)
 		}()
 	}
 	wg.Wait()
 	require.Len(t, LoadParts[int](&disk, "slot", "v1"), 3)
 
 	// A part both writers hold takes the caller's copy.
-	UpdateParts(&disk, "slot", "v1", versions, nil, []Part[int]{{ID: "a", Fingerprint: "1", Value: 7}}, size)
+	UpdateParts(&disk, "slot", "v1", versions, []Part[int]{{ID: "a", Fingerprint: "1", Value: 7}}, size)
 	require.Equal(t, 7, LoadParts[int](&disk, "slot", "v1")["a"].Value)
 
-	// A deletion alone rewrites the file; a changed fingerprint drops the saved part, and a gone id is dropped; parts outside versions stay otherwise.
-	UpdateParts(&disk, "slot", "v1", map[string]string{"a": "2", "b": "1"}, map[string]bool{"c": true}, nil, size)
+	// A deletion alone rewrites the file; a changed fingerprint drops the saved part.
+	UpdateParts(&disk, "slot", "v1", map[string]string{"a": "2", "b": "1"}, nil, size)
 	got := LoadParts[int](&disk, "slot", "v1")
 	require.Len(t, got, 1)
 	require.Contains(t, got, "b")
@@ -211,7 +211,7 @@ func TestUpdatePartsKeepsConcurrentWindowsAndDropsStale(t *testing.T) {
 	require.NoError(t, err)
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(disk.reports.disk.path("slot"), old, old))
-	UpdateParts(&disk, "slot", "v1", map[string]string{"b": "1", "z": "1"}, nil, nil, size)
+	UpdateParts(&disk, "slot", "v1", map[string]string{"b": "1", "z": "1"}, nil, size)
 	after, err := os.Stat(disk.reports.disk.path("slot"))
 	require.NoError(t, err)
 	require.Equal(t, before.Size(), after.Size())
