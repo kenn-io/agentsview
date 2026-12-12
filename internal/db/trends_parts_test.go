@@ -21,6 +21,29 @@ type trendWindowRace struct {
 	beforeWindow func()
 }
 
+func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
+	d := testDB(t)
+	started := "2025-03-10T12:00:00Z"
+	insertSession(t, d, "started", "project", func(s *Session) { s.StartedAt = &started; s.CreatedAt = "2025-03-09T12:00:00Z" })
+	invalid := "invalid"
+	insertSession(t, d, "created", "project", func(s *Session) { s.StartedAt = &invalid; s.CreatedAt = "2025-03-08T12:00:00Z" })
+	insertSession(t, d, "invalid", "project", func(s *Session) { s.StartedAt = &invalid; s.CreatedAt = invalid })
+	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = CASE id WHEN 'created' THEN '2025-03-08T12:00:00Z' ELSE 'invalid' END WHERE id IN ('created', 'invalid')`)
+	require.NoError(t, err)
+	insertMessages(t, d,
+		Message{SessionID: "started", Ordinal: 0, Role: "user", Content: "message", Timestamp: "2025-03-11T01:00:00+02:00"},
+		Message{SessionID: "started", Ordinal: 1, Role: "user", Content: "started", Timestamp: invalid},
+		Message{SessionID: "created", Role: "user", Content: "created", Timestamp: invalid},
+		Message{SessionID: "invalid", Role: "user", Content: "invalid", Timestamp: invalid},
+	)
+	got := map[string]string{}
+	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"started", "created", "invalid"}, func(_, content string, ts time.Time) {
+		got[content] = ts.Format(time.RFC3339)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "created": "2025-03-08T12:00:00Z"}, got)
+}
+
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)

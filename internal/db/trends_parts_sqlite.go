@@ -73,19 +73,22 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if err != nil {
 		return err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, agentsview_trend_timestamp(COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, '')) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
+	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, '') FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	loc := f.location()
 	for rows.Next() {
-		var id, content, timestamp string
-		if err := rows.Scan(&id, &content, &timestamp); err != nil {
+		var id, content, timestamp, started, created string
+		if err := rows.Scan(&id, &content, &timestamp, &started, &created); err != nil {
 			return err
 		}
-		if local, ok := LocalTime(timestamp, loc); ok {
-			visit(id, content, local)
+		for _, value := range []string{timestamp, started, created} {
+			if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				visit(id, content, parsed.In(loc))
+				break
+			}
 		}
 	}
 	return rows.Err()
