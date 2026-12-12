@@ -343,7 +343,8 @@ func TestSessionFilterStartFolders(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(t.Context(), `DELETE FROM session_project_identity_snapshots WHERE session_id = 'second'`)
 	require.NoError(t, err)
-	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a", "/home/b"}, StartFolderMachines: []string{"local"}}, []string{"match", "second"})
+	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a", "/home/b"}, StartFolderMachines: []string{"local"}}, []string{"match", "second", "stale"})
+	requireSessions(t, d, SessionFilter{StartFolders: []string{""}, StartFolderMachines: []string{"local"}}, nil)
 	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a"}}, nil)
 	requireSessions(t, d, SessionFilter{}, []string{"match", "second", "stale", "foreign", "outside", "missing"})
 }

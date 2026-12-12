@@ -2787,7 +2787,7 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 				ids = append(ids, row.ID)
 			}
 		}
-		assert.ElementsMatch(t, []string{"a", "b"}, ids)
+		assert.ElementsMatch(t, []string{"a", "b", "reassigned"}, ids)
 		first, err := d.ExportSessionSummaries(ctx, opts)
 		require.NoError(t, err)
 		require.Len(t, first.Rows, 1)
@@ -2795,7 +2795,7 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 		next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Fields: []string{"project"}, Limit: 1})
 		require.NoError(t, err)
 		require.Len(t, next.Rows, 1)
-		assert.ElementsMatch(t, []string{"a", "b"}, []string{first.Rows[0].ID, next.Rows[0].ID})
+		assert.NotEqual(t, first.Rows[0].ID, next.Rows[0].ID)
 	}
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
 	require.NoError(t, err)

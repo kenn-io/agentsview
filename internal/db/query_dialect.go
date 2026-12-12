@@ -948,14 +948,13 @@ func sessionFilterPredicates(
 			b.MachinePredicate(q("id"), q("machine"), splitCSV(f.Machine)))
 	}
 	if len(f.StartFolders) > 0 {
+		preds = append(preds, q("start_cwd")+" <> ''")
 		preds = append(preds, inPredicate(q("start_cwd"), f.StartFolders, b))
 		if len(f.StartFolderMachines) == 0 {
 			preds = append(preds, "1 = 0")
 		} else {
 			preds = append(preds, inPredicate(q("machine"), f.StartFolderMachines, b))
 		}
-		// Rename the inner project column so an unqualified outer project cannot bind to it.
-		preds = append(preds, "NOT EXISTS (SELECT 1 FROM (SELECT session_id, project AS snapshot_project FROM session_project_identity_snapshots) AS start_folder_snapshot WHERE start_folder_snapshot.session_id = "+q("id")+" AND start_folder_snapshot.snapshot_project <> "+q("project")+")")
 	}
 	if f.GitBranch != "" {
 		preds = append(preds, BranchPairPredicate(

@@ -2293,7 +2293,7 @@ Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
 include flags.
 
-`--start-folder` matches the exact stored path for local Claude Code and Codex root sessions. Older sessions without a stored folder do not match. With `--include-children`, children of matching roots are included regardless of their folder.
+`--start-folder` matches the exact stored path for local sessions. Sessions without a stored folder do not match. With `--include-children`, children of matching sessions are included regardless of their folder.
 
 `--fields` writes only the listed row keys and skips the work behind the rest,
 such as usage and pricing when `model_usage` is not listed. See
