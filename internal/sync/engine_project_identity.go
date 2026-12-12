@@ -129,9 +129,9 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 		source := pw.sess.SourceRepositoryPath
 		recordedRemote, _ := export.NormalizeGitRemote(pw.sess.GitRemote)
 		if source != "" && (recordedRemote == "" || obs.CheckoutRemote == "" || recordedRemote == obs.CheckoutRemote) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
-			root, err := filepath.EvalSymlinks(filepath.Clean(pw.sess.SourceRootPath))
-			if err == nil {
-				if _, err := os.Stat(root); err == nil && obs.WorktreeRootPath == root && obs.RepositoryPath != "" && obs.RepositoryPath == e.cachedProjectIdentity(s.Machine, source).repositoryPath {
+			source, sourceErr := filepath.EvalSymlinks(source)
+			if root, err := filepath.EvalSymlinks(filepath.Clean(pw.sess.SourceRootPath)); err == nil && sourceErr == nil {
+				if _, err := os.Stat(root); err == nil && obs.WorktreeRootPath == root && obs.RepositoryPath != "" && obs.RepositoryPath == source {
 					repository = obs.RepositoryPath
 				}
 			}

@@ -176,7 +176,7 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 		{"deleted", filepath.Join(root, "deleted"), filepath.Join(root, "deleted"), repo, false},
 		{"deleted-clone", deletedClone, deletedClone, repo, false},
 		{"deleted-nested", filepath.Join(repo, "deleted"), filepath.Join(repo, "deleted"), repo, false},
-		{"subdir", wt, wt, filepath.Join(repo, "sub"), true}, {"resumed", wt, wt, repo, true},
+		{"subdir", wt, wt, filepath.Join(repo, "sub"), false}, {"resumed", wt, wt, repo, true},
 		{"clone", clone, clone, repo, false}, {"other", wt2, wt2, repo2, true},
 	}
 	sessions := filepath.Join(root, "sessions")
