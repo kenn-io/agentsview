@@ -42,6 +42,20 @@ fn write_summary(path: &Path, id: &str, cwd: &str, version: u8) {
     .unwrap();
 }
 
+fn write_worktree_summary(path: &Path) {
+    let raw = r#"{
+      "info": {"id": "019f6000-0000-7000-8000-000000000003", "cwd": "/workspace/worktrees/repo/task/subdir"},
+      "session_summary": "Inspect worktree",
+      "created_at": "2026-07-18T10:00:00Z",
+      "num_messages": 1,
+      "session_kind": "worktree",
+      "worktree_label": "task",
+      "source_workspace_dir": "/workspace/repo",
+      "git_root_dir": "/workspace/worktrees/repo/task"
+    }"#;
+    fs::write(path.join("summary.json"), normalize_json::<Summary>(raw)).unwrap();
+}
+
 fn write_signals(path: &Path) {
     let raw = r#"{
       "turnCount": 2,
@@ -110,6 +124,10 @@ fn main() {
         .join("legacy")
         .join("%2Fworkspace%2Fagentsview")
         .join(LEGACY_ID);
+    let worktree = root.join("worktree").join("%2Fworkspace%2Fworktrees%2Frepo%2Ftask").join("019f6000-0000-7000-8000-000000000003");
+    fs::create_dir_all(&worktree).unwrap();
+    write_worktree_summary(&worktree);
+    write_v1(&worktree);
     fs::create_dir_all(&current).unwrap();
     fs::create_dir_all(&legacy).unwrap();
     write_summary(

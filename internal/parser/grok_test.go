@@ -87,6 +87,12 @@ func TestGrokProviderGoldenCurrentMetadata(t *testing.T) {
 	assert.Zero(t, session.PeakContextTokens)
 }
 
+func TestGrokProviderGoldenWorktreeRepository(t *testing.T) {
+	result := parseGrokGolden(t, "worktree")
+	assert.Equal(t, "/workspace/worktrees/repo/task", result.Session.SourceRootPath)
+	assert.Equal(t, "/workspace/repo", result.Session.SourceRepositoryPath)
+}
+
 func TestGrokProviderGoldenLegacyTranscript(t *testing.T) {
 	result := parseGrokGolden(t, "legacy")
 	assert.Equal(t, TranscriptFidelityFull, result.Session.TranscriptFidelity)
