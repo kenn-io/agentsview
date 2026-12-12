@@ -2534,3 +2534,110 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 		t.Fatal("migration did not queue a build")
 	}
 }
+
+func TestSetupVectorServingMigratesRecallOnlyNomic(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	cfg.Vector.Embed.Recall = true
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	old := cfg.Vector.Embeddings
+	old.Model = embedlocal.TextModel
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+	started, resume := make(chan struct{}), make(chan struct{})
+	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm == nil {
+			return embedlocal.Installation{}, errors.New("missing")
+		}
+		close(started)
+		select {
+		case <-resume:
+			return embedlocal.Installation{DataDir: opts.DataDir}, nil
+		case <-ctx.Done():
+			return embedlocal.Installation{}, ctx.Err()
+		}
+	}
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("migration did not start")
+	}
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+		t.Fatal("build queued before download finished")
+	default:
+	}
+	// Consume the startup notification while the download is in flight.
+	release := <-serving.RecallScheduler.dirty
+	release()
+	close(resume)
+	select {
+	case release := <-serving.RecallScheduler.dirty:
+		release()
+	case <-time.After(time.Second):
+		t.Fatal("migration did not queue a recall build")
+	}
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+	case <-time.After(time.Second):
+		t.Fatal("migration did not queue a build")
+	}
+}
+
+func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	old := cfg.Vector.Embeddings
+	old.Model = embedlocal.TextModel
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	oldInstall := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
+	attempted := make(chan struct{}, 1)
+	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm != nil {
+			attempted <- struct{}{}
+		}
+		return embedlocal.Installation{}, errors.New("download failed")
+	}
+	idled := make(chan struct{})
+	tracker := server.NewIdleTracker(50*time.Millisecond, func() { close(idled) })
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); tracker.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	serving, err := setupVectorServing(ctx, cfg, database, tracker)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	select {
+	case <-attempted:
+	case <-time.After(time.Second):
+		t.Fatal("migration did not attempt download")
+	}
+	select {
+	case <-idled:
+	case <-time.After(time.Second):
+		t.Fatal("migration retry prevented idle shutdown")
+	}
+}
