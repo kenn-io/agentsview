@@ -2852,6 +2852,21 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 	require.ErrorContains(t, err, "installation's identity")
 }
 
+func TestSessionExportFilterStartingFolderUnrelatedLegacyIdentity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	d.SetReportingMachine("abcdef0123456789abcdef0123456789")
+	insertExportSession(t, d, Session{ID: "legacy", Project: "p", Machine: "local", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+	insertExportSession(t, d, Session{ID: "current", Project: "p", Machine: "abcdef0123456789abcdef0123456789", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/missing", "/home"}}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"current"}, sessionExportRowIDs(result.Rows))
+
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home", "/other"}}})
+	require.ErrorContains(t, err, "archive local installation identity")
+}
+
 func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
 	d := testSessionExportDB(t)
 	_, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{Filter: SessionFilter{StartFolders: []string{string([]byte{0xff})}}})
