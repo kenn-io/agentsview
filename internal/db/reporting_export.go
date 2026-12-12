@@ -637,7 +637,7 @@ func reportingHoursFromMachineSource(
 				return nil, err
 			}
 			if schemaVersion == export.ReportingTouchSchemaVersion {
-				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i], startedHere(sessionByID))
+				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i])
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
 		}
