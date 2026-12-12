@@ -525,11 +525,14 @@ func TestPushRetriesTransientConnectionTermination57P01(t *testing.T) {
 	pushPG, err := Open(ctx, pushURL, schema, true)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pushPG.Close() })
+	// Pin the pusher pool to a single backend so pg_terminate_backend is
+	// guaranteed to kill the active batch transaction rather than an idle conn.
+	pushPG.SetMaxOpenConns(1)
 
 	local := openResumeArchive(t)
 	syncer := &Sync{
 		pg: pushPG, local: local, machine: "machine", schema: schema,
-		schemaDone: true, pushBatchSize: 2,
+		schemaDone: true, pushBatchSize: 3,
 		pushBatchRetryMaxTries: 4,
 		pushBatchRetryBackoff:  func() backoff.BackOff { return &backoff.ZeroBackOff{} },
 	}
@@ -545,21 +548,31 @@ func TestPushRetriesTransientConnectionTermination57P01(t *testing.T) {
 		}))
 	}
 
-	var terminated atomic.Int32
+	var attempts atomic.Int32
+	var terminatedCount int
+	var terminateErr error
 	syncer.beforeExistingSessionBatch = func() {
-		if terminated.Add(1) == 1 {
-			_, _ = adminPG.ExecContext(ctx,
-				`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1 AND pid <> pg_backend_pid()`,
+		if attempts.Add(1) == 1 {
+			terminateErr = adminPG.QueryRowContext(ctx,
+				`SELECT COUNT(*) FILTER (WHERE pg_terminate_backend(pid))
+				 FROM pg_stat_activity
+				 WHERE application_name = $1 AND pid <> pg_backend_pid()`,
 				appName,
-			)
+			).Scan(&terminatedCount)
 		}
 	}
 
 	res, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
+	require.NoError(t, terminateErr, "pg_terminate_backend query must succeed")
+	require.Equal(t, 1, terminatedCount, "expected to terminate the active pushing backend")
 	assert.Equal(t, 3, res.SessionsPushed)
 	assert.Zero(t, res.Errors)
-	assert.GreaterOrEqual(t, terminated.Load(), int32(2), "batch should have retried after 57P01")
+	// All 3 sessions fit in one batch (pushBatchSize == 3): attempt 1 is
+	// terminated with 57P01 and attempt 2 succeeds as a single retried batch.
+	// Falling back to sequential writes would leave attempts == 1; falling back
+	// to individual-session retries would produce attempts == 4.
+	assert.Equal(t, int32(2), attempts.Load(), "interrupted batch must retry once as a whole batch")
 
 	for _, id := range []string{"old", "mid", "new"} {
 		var version int

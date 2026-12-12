@@ -776,13 +776,20 @@ func (s *Sync) pushWithOptions(
 	sessions := slices.Collect(maps.Values(sessionByID))
 	db.SortSessionsNewestFirst(sessions)
 
-	// Non-nil only for change-scoped pushes: sessionByID now holds
-	// exactly this push's changed relational sessions, and the vector
-	// phase reads state only for them. full is the effective value —
-	// a promoted full push keeps generation-wide reconciliation.
+	// Non-nil only for change-scoped pushes: include both remaining
+	// relational sessions and sessions already committed by an
+	// interrupted run (runCommitted), whose vector phase did not run
+	// before the interruption. full is the effective value — a promoted
+	// full push keeps generation-wide reconciliation.
 	var vectorScope []string
 	if opts.ScopeVectorsToChangedSessions && !full && !opts.FullVectors {
-		vectorScope = mapKeys(sessionByID)
+		vectorScope = make([]string, 0, len(sessionByID)+len(runCommitted))
+		for id := range sessionByID {
+			vectorScope = append(vectorScope, id)
+		}
+		for _, sess := range runCommitted {
+			vectorScope = append(vectorScope, sess.ID)
+		}
 	}
 
 	if len(sessions) == 0 {
