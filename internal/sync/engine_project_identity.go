@@ -123,10 +123,48 @@ func (e *Engine) projectIdentityObservationForWrite(
 
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
-	if ok && !obs.OriginImported && pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd != "" && pw.sess.Cwd == s.Cwd && obs.RootPath == s.Cwd && (obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd) {
-		obs.PathExact = true
+	if ok && !obs.OriginImported {
+		obs = historicalProjectIdentity(obs, pw, s)
 	}
 	return obs, ok
+}
+
+// historicalProjectIdentity keeps what the session source recorded: the cwd
+// and the repository URL. For Claude and Codex, a git checkout found on this
+// filesystem today may not be the one the session ran in, so unless the
+// source proves the folder its root, paths, branch, and remote stay unknown.
+func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+	agent := parser.AgentType(s.Agent)
+	if agent != parser.AgentClaude && agent != parser.AgentCodex {
+		obs.PathExact = pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd != "" && pw.sess.Cwd == s.Cwd && obs.RootPath == s.Cwd && (obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd)
+		return obs
+	}
+	obs.PathExact = sourceCwdIsCheckoutRoot(obs, pw, s)
+	if obs.PathExact || obs.RepositoryPath == "" {
+		return obs
+	}
+	obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = s.Cwd, "", ""
+	obs.WorktreeName, obs.WorktreeRelationship = filepath.Base(s.Cwd), export.WorktreeUnknown
+	if strings.TrimSpace(s.GitBranch) == "" {
+		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
+	}
+	if !obs.SourceRecorded {
+		obs.GitRemote, obs.GitRemoteName = "", ""
+		obs.RemoteResolution, obs.RemoteCandidateCount = export.ProjectResolutionUnknown, 0
+	}
+	return obs
+}
+
+// sourceCwdIsCheckoutRoot reports whether the session's original source cwd
+// is the recorded root. Checkout identity is the folder path. Claude and Codex
+// record the first cwd in StartCwd; a later cwd after relocation, a nested
+// directory, or a linked worktree proves nothing.
+func sourceCwdIsCheckoutRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) bool {
+	return pw.sourceCwdResolution.State == parser.SourceCwdUnspecified &&
+		s.Cwd != "" && pw.sess.StartCwd == s.Cwd && pw.sess.Cwd == s.Cwd &&
+		obs.RootPath == s.Cwd &&
+		(obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) &&
+		(obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd)
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {

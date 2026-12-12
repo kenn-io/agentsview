@@ -5746,8 +5746,7 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 		filepath.Join(root, ".git", "HEAD"),
 		[]byte("ref: refs/heads/feature/export\n"), 0o644,
 	))
-	cwd := filepath.Join(root, "subdir")
-	require.NoError(t, os.Mkdir(cwd, 0o755))
+	cwd := root
 
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
 	written, _, failed, _ := e.writeBatch([]pendingWrite{{
@@ -5757,6 +5756,7 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 			Machine:   "laptop",
 			Agent:     parser.AgentCodex,
 			Cwd:       cwd,
+			StartCwd:  cwd,
 			StartedAt: time.Now(),
 		},
 	}}, syncWriteDefault, true)
@@ -6181,17 +6181,15 @@ func TestProjectIdentityDiscoversLinkedWorktreeRepositoryContext(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
-	expectedMainRoot, err := filepath.EvalSymlinks(mainRoot)
-	require.NoError(t, err)
-	expectedLinkedRoot, err := filepath.EvalSymlinks(linkedRoot)
-	require.NoError(t, err)
-	assert.Equal(t, expectedMainRoot, observations[0].RepositoryPath)
-	assert.Equal(t, expectedLinkedRoot, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeLinked,
+	// A linked worktree found today does not prove the session's checkout.
+	assert.Equal(t, linkedRoot, observations[0].RootPath)
+	assert.Empty(t, observations[0].RepositoryPath)
+	assert.Empty(t, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.WorktreeUnknown,
 		observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
-	assert.Equal(t, "feature/receipts", observations[0].GitBranch)
-	assert.Equal(t, "github.com/acme/app", observations[0].NormalizedRemote)
+	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
+	assert.Empty(t, observations[0].GitBranch)
+	assert.Empty(t, observations[0].NormalizedRemote)
 }
 
 func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {

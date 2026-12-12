@@ -3732,10 +3732,13 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, filepath.ToSlash(sessionCwd), snapshots[0].RootPath)
 }
 
-func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
+func TestDeletedLinkedWorktreeProjectKeepsNoDiscoveredRepository(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
+	// A linked worktree found on disk does not prove the session's repository,
+	// so once the worktree is deleted the project falls back to its own label.
+	const worktreeProject = "asset_library_docs_assets_upload"
 
 	root := t.TempDir()
 	mainRoot := filepath.Join(root, "code", "asset-library")
@@ -3787,10 +3790,7 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		initialSnapshots[0].GitRemote,
-	)
+	assert.Empty(t, initialSnapshots[0].GitRemote)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)
@@ -3808,25 +3808,22 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	)
 
 	require.NoError(t, env.engine.SyncSingleSession(sessionID))
-	assertSessionProject(t, env.db, sessionID, "asset_library")
+	assertSessionProject(t, env.db, sessionID, worktreeProject)
 
 	snapshots, err := env.db.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
-	assert.Equal(t, "asset_library", snapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		snapshots[0].GitRemote,
-	)
+	assert.Equal(t, worktreeProject, snapshots[0].Project)
+	assert.Empty(t, snapshots[0].GitRemote)
 
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
-	assertSessionProject(t, env.db, sessionID, "asset_library")
+	assertSessionProject(t, env.db, sessionID, worktreeProject)
 
 	snapshots, err = env.db.ListSessionProjectIdentitySnapshots(ctx)
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
-	assert.Equal(t, "asset_library", snapshots[0].Project)
+	assert.Equal(t, worktreeProject, snapshots[0].Project)
 }
 
 func TestResyncAllUpgradeKeepsFreshProjectSnapshotAndDropsLegacyOrphan(
