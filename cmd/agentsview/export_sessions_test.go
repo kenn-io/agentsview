@@ -1393,6 +1393,8 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 }
 
 func TestExportSessionsStartFolderFilter(t *testing.T) {
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folder", "")
+	require.ErrorContains(t, err, "--start-folder cannot be empty")
 	database := seedExportSessionsArchive(t)
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))

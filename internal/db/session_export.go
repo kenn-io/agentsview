@@ -490,8 +490,11 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 	if err != nil {
 		return err
 	}
-	if ids.local == "" || db.reportingMachine == "" {
-		return nil
+	if ids.local == "" {
+		return errors.New("start-folder filtering requires recorded installation identity; run agentsview source sync first")
+	}
+	if db.reportingMachine == "" {
+		return errors.New("start-folder filtering requires this installation's identity; run agentsview source sync first")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT machine FROM sessions`)
 	if err != nil {
@@ -503,7 +506,7 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 		if err := rows.Scan(&machine); err != nil {
 			return err
 		}
-		if ids.origin(machine, identity.scope.ArchiveID) == db.reportingMachine {
+		if strings.EqualFold(ids.origin(machine, identity.scope.ArchiveID), db.reportingMachine) {
 			filter.StartFolderMachines = append(filter.StartFolderMachines, machine)
 		}
 	}
@@ -539,7 +542,7 @@ func (db *DB) attachSessionExportMachineFields(
 		if opts.Locality {
 			row.Locality = ids.locality(row.Agent, row.Machine, archiveID, local)
 		}
-		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
+		if !opts.StartFolders || local == "" || !strings.EqualFold(ids.origin(row.Machine, archiveID), local) {
 			row.StartFolder = ""
 		}
 	}

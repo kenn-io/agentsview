@@ -2799,7 +2799,21 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	}
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
 	require.NoError(t, err)
-	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
+	require.ErrorContains(t, err, "run agentsview source sync first")
+}
+
+func TestSessionExportFilterStartingFolderIdentityCase(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "abcdef0123456789abcdef0123456789"))
+	d.SetReportingMachine("ABCDEF0123456789ABCDEF0123456789")
+	insertExportSession(t, d, Session{ID: "case", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, StartFolders: true})
 	require.NoError(t, err)
-	assert.Empty(t, result.Rows)
+	require.Len(t, result.Rows, 1)
+	assert.Equal(t, "/home", result.Rows[0].StartFolder)
+	d.SetReportingMachine("")
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
+	require.ErrorContains(t, err, "installation's identity")
 }
