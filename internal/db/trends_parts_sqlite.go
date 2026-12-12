@@ -73,7 +73,27 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if err != nil {
 		return err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, agentsview_trend_timestamp(COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, '')) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
+	type fallback struct{ started, created string }
+	fallbacks := make(map[string]fallback, len(ids))
+	sessions, err := db.getReader().QueryContext(ctx, `SELECT id, COALESCE(started_at, ''), created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer sessions.Close()
+	for sessions.Next() {
+		var id string
+		var value fallback
+		if err := sessions.Scan(&id, &value.started, &value.created); err != nil {
+			return err
+		}
+		fallbacks[id] = value
+	}
+	err = sessions.Err()
+	sessions.Close()
+	if err != nil {
+		return err
+	}
+	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, COALESCE(m.timestamp, '') FROM messages m WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -84,9 +104,25 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 		if err := rows.Scan(&id, &content, &timestamp); err != nil {
 			return err
 		}
-		if local, ok := LocalTime(timestamp, loc); ok {
-			visit(id, content, local)
+		local, ok := LocalTime(timestamp, loc)
+		if !ok {
+			fallback := fallbacks[id]
+			parsed, value := trendTimestamp(timestamp, fallback.started, fallback.created)
+			if value == "" {
+				continue
+			}
+			local = parsed.In(loc)
 		}
+		visit(id, content, local)
 	}
 	return rows.Err()
+}
+
+func trendTimestamp(message, started, created string) (time.Time, string) {
+	for _, value := range []string{message, started, created} {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			return parsed, value
+		}
+	}
+	return time.Time{}, ""
 }

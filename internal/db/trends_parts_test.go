@@ -21,6 +21,33 @@ type trendWindowRace struct {
 	beforeWindow func()
 }
 
+func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	started := "2025-03-10T12:00:00Z"
+	insertSession(t, d, "started", "project", func(s *Session) { s.StartedAt = &started })
+	invalid := "invalid"
+	insertSession(t, d, "created", "project", func(s *Session) { s.StartedAt = &invalid })
+	insertSession(t, d, "invalid", "project", func(s *Session) { s.StartedAt = &invalid })
+	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = CASE id WHEN 'created' THEN '2025-03-08T12:00:00Z' ELSE 'invalid' END WHERE id IN ('created', 'invalid')`)
+	require.NoError(t, err)
+	insertMessages(t, d,
+		Message{SessionID: "started", Ordinal: 0, Role: "user", Content: "message", Timestamp: "2025-03-11T01:00:00+02:00"},
+		Message{SessionID: "started", Ordinal: 1, Role: "user", Content: "started", Timestamp: invalid},
+		Message{SessionID: "started", Ordinal: 2, Role: "user", Content: "null", Timestamp: ""},
+		Message{SessionID: "created", Role: "user", Content: "created", Timestamp: invalid},
+		Message{SessionID: "invalid", Role: "user", Content: "invalid", Timestamp: invalid},
+	)
+	_, err = d.rawWriter().ExecContext(t.Context(), `UPDATE messages SET timestamp = NULL WHERE session_id = 'started' AND ordinal = 2`)
+	require.NoError(t, err)
+	got := map[string]string{}
+	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"started", "created", "invalid"}, func(_, content string, ts time.Time) {
+		got[content] = ts.Format(time.RFC3339)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "null": started, "created": "2025-03-08T12:00:00Z"}, got)
+}
+
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
@@ -194,5 +221,39 @@ func TestTrendsPartsReuseAndBuckets(t *testing.T) {
 		_, handled, err = TrendsFromParts(t.Context(), &reopened, "fixture", filter, terms, "day", source)
 		require.NoError(t, err)
 		assert.False(t, handled)
+	}
+}
+
+func TestTrendsPartsNewTermsAfterSyncMatchScan(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "project", func(s *Session) { s.MessageCount, s.UserMessageCount = 1, 1 })
+		insertMessages(t, d, Message{SessionID: id, Role: "user", Content: "common apple", Timestamp: "2025-03-10T12:00:00Z"})
+	}
+	f := AnalyticsFilter{From: "2025-03-10", To: "2025-03-10", Timezone: "UTC"}
+	initial, err := ParseTrendTerms([]string{"common"})
+	require.NoError(t, err)
+	_, err = d.GetTrendsTerms(ctx, f, initial, "day")
+	require.NoError(t, err)
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Role: "user", Content: "common rare apples specing", Timestamp: "2025-03-10T12:00:00Z"}}))
+	direct, err := OpenReadOnly(ctx, d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, direct.Close()) })
+	for _, tc := range []struct {
+		term  string
+		total int
+	}{{"rare", 1}, {"common", 2}, {"apple", 2}, {"spec", 1}} {
+		t.Run(tc.term, func(t *testing.T) {
+			terms, err := ParseTrendTerms([]string{tc.term})
+			require.NoError(t, err)
+			want, err := direct.trendsTerms(ctx, f, terms, "day")
+			require.NoError(t, err)
+			require.Equal(t, tc.total, want.Series[0].Total)
+			got, err := d.GetTrendsTerms(ctx, f, terms, "day")
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
 	}
 }
