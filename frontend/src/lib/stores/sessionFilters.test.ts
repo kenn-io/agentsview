@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach } from "vite-plus/test";
 import { defaultFilters, loadSavedFilters, saveFilters } from "./sessionFilters.js";
 
 describe("saved session filters", () => {

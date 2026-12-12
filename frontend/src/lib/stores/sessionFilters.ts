@@ -75,7 +75,7 @@ let legacyLoaded = false;
 const filtersCodec: SettingCodec<SavedFilters> = {
   parse(raw) {
     try {
-      const { version, windowDays, ...saved } = JSON.parse(raw);
+      const { version, windowDays, ...saved } = JSON.parse(raw) as Record<string, unknown>;
       const defaults = defaultFilters();
       const filters = { ...defaults, ...saved } as Filters;
       for (const key of Object.keys(defaults) as (keyof Filters)[]) {

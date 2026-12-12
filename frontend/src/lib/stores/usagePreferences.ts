@@ -37,7 +37,10 @@ function isAttributionView(value: unknown): value is AttributionView {
 const togglesCodec: SettingCodec<Toggles> = {
   parse(raw) {
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw) as {
+        timeSeries?: { groupBy?: unknown; view?: unknown };
+        attribution?: { groupBy?: unknown; view?: unknown; tileScale?: unknown };
+      };
       const defaults = defaultToggles();
       const sharedGroupBy = isGroupBy(parsed.timeSeries?.groupBy)
         ? parsed.timeSeries.groupBy
@@ -95,7 +98,7 @@ function defaultUsageFilters(): UsageFilterState {
 const usageFiltersCodec: SettingCodec<UsageFilterState> = {
   parse(raw) {
     try {
-      const saved = JSON.parse(raw);
+      const saved = JSON.parse(raw) as Record<string, unknown>;
       return {
         excludedProjects: typeof saved.excludedProjects === "string" ? saved.excludedProjects : "",
         excludedProjectKeys: "",
