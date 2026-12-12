@@ -132,6 +132,9 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 			} else if obs.WorktreeRelationship == export.WorktreeUnknown && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) {
 				if _, err := os.Stat(pw.sess.SourceRootPath); os.IsNotExist(err) {
 					repository = e.cachedProjectIdentity(s.Machine, source).repositoryPath
+					if repository == "" {
+						repository = source
+					}
 				}
 			}
 		}

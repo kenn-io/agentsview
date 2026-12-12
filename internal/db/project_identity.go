@@ -1395,7 +1395,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
-		confirmsLinkedPaths := obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked &&
+		confirmsLinkedPaths := obs.PathExact && (!existingPathExact || existingRepoPath == existingRoot) &&
+			obs.WorktreeRelationship == export.WorktreeLinked &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
@@ -1417,7 +1418,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
 			if confirmsLinkedPaths {
-				if _, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1, repository_path = ?, worktree_root_path = ?, worktree_relationship = ? WHERE session_id = ?`, obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship, obs.SessionID); err != nil {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE session_project_identity_snapshots
+					SET path_exact = 1, repository_path = ?, worktree_root_path = ?, worktree_relationship = ?
+					WHERE session_id = ?`,
+					obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship, obs.SessionID); err != nil {
 					return nil, fmt.Errorf("verifying linked worktree paths: %w", err)
 				}
 			} else if confirmsStoredPaths {

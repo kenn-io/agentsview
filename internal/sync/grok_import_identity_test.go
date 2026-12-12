@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
@@ -40,21 +39,23 @@ func TestGrokFullParseImportedWorktreeIdentity(t *testing.T) {
 			ctx := t.Context()
 			archive := openTestDB(t)
 			started := time.Now().UTC().Format(time.RFC3339)
-			s := db.Session{ID: "grok:imported", Project: "repo", Machine: "remote", Agent: "grok", Cwd: root, StartedAt: &started, MessageCount: 1}
+			s := db.Session{
+				ID: "grok:imported", Project: "repo", Machine: "remote", Agent: "grok",
+				Cwd: root, StartedAt: &started, MessageCount: 1,
+			}
 			if tc.stored {
-				require.NoError(t, archive.UpsertSession(ctx, s))
 				obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: root, RepositoryPath: root, PathExact: true, ObservedAt: time.Now()}
 				if tc.storedRemote {
 					obs.GitRemote, obs.RemoteResolution = remote, export.ProjectResolutionResolved
 				}
-				require.NoError(t, archive.UpsertProjectIdentityObservation(ctx, obs))
-				require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1, repository_path = ? WHERE session_id = ?`, root, s.ID)
-					return err
-				}))
+				require.NoError(t, archive.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
 			}
 
-			orig := db.RemoteOriginSessionIdentity{SessionID: s.ID, Project: s.Project, RootPath: root, RepositoryPath: "/workspace/repo", WorktreeRootPath: root, WorktreeRelationship: export.WorktreeLinked, RemoteResolution: export.ProjectResolutionUnknown}
+			orig := db.RemoteOriginSessionIdentity{
+				SessionID: s.ID, Project: s.Project, RootPath: root, RepositoryPath: "/workspace/repo",
+				WorktreeRootPath: root, WorktreeRelationship: export.WorktreeLinked,
+				RemoteResolution: export.ProjectResolutionUnknown,
+			}
 			if tc.samePaths {
 				orig.RepositoryPath, orig.WorktreeRootPath = root, ""
 			}

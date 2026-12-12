@@ -1293,11 +1293,17 @@ func grokSourceRoot(summary grokSummaryFields) string {
 func grokSourceRepository(summary grokSummaryFields) string {
 	root := grokSourceRoot(summary)
 	source := summary.SourceWorkspaceDir
-	if summary.ProducerSessionKind != "worktree" || root == "" || summary.WorktreeLabel == "" || filepath.Base(root) != summary.WorktreeLabel || filepath.Base(filepath.Dir(filepath.Dir(root))) != "worktrees" || !filepath.IsAbs(source) || !utf8.ValidString(source) || strings.ContainsRune(source, utf8.RuneError) {
+	if summary.ProducerSessionKind != "worktree" || root == "" || summary.WorktreeLabel == "" ||
+		filepath.Base(root) != summary.WorktreeLabel || filepath.Base(filepath.Dir(filepath.Dir(root))) != "worktrees" ||
+		!filepath.IsAbs(source) || !utf8.ValidString(source) || strings.ContainsRune(source, utf8.RuneError) {
 		return ""
 	}
 	rel, err := filepath.Rel(root, source)
 	if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+		return ""
+	}
+	rel, err = filepath.Rel(source, root)
+	if err != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return ""
 	}
 	return source

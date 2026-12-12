@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
@@ -30,10 +29,7 @@ func TestGrokOriginSnapshotPathEvidence(t *testing.T) {
 					repo, wt = "/work/repo", "/work/tree"
 				}
 				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work/tree", RepositoryPath: repo, WorktreeRootPath: wt, PathExact: true, ObservedAt: time.Now()}, "repo"))
-				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, `INSERT INTO session_project_identity_snapshots (session_id, project, machine, root_path, repository_path, worktree_root_path, observed_at, path_exact) VALUES (?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT(session_id) DO UPDATE SET machine=excluded.machine, root_path=excluded.root_path, repository_path=excluded.repository_path, worktree_root_path=excluded.worktree_root_path, path_exact=1`, s.ID, s.Project, s.Machine, "/work/tree", repo, wt, started)
-					return err
-				}))
+
 			} else {
 				require.NoError(t, d.UpsertSession(ctx, s))
 			}

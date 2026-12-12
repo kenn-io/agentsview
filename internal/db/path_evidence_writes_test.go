@@ -105,19 +105,19 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 		{name: "live probe", repo: "/main", worktree: "/work", linked: true},
 		{name: "verified root", repo: "/work", exact: true, linked: true},
 		{name: "different repository", repo: "/other"},
+		{name: "verified repository", repo: "/main", exact: true},
 		{name: "resolved remote", repo: "/work", exact: true, remote: true, linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Session{ID: tc.name, Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
 			started := time.Now().UTC().Format(time.RFC3339)
 			s.StartedAt, s.MessageCount = &started, 1
-			require.NoError(t, d.UpsertSession(ctx, s))
 			stored := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, PathExact: tc.exact, ObservedAt: time.Now()}
 			if tc.remote {
 				stored.GitRemote, stored.GitRemoteName = "https://example.com/org/app.git", "origin"
 				stored.RemoteResolution = export.ProjectResolutionResolved
 			}
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, stored))
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, stored, s.Project))
 			var remoteKey string
 			if tc.remote {
 				before, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
@@ -155,8 +155,9 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 					require.True(t, found)
 				}
 			} else {
-				require.False(t, exact)
+				require.Equal(t, tc.exact, exact)
 				require.Equal(t, tc.repo, repo)
+				require.Equal(t, tc.worktree, worktree)
 			}
 		})
 	}
