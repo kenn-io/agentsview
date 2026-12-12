@@ -101,12 +101,14 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name, repo, worktree  string
 		exact, remote, linked bool
+		checkoutRemote        string
 	}{
 		{name: "live probe", repo: "/main", worktree: "/work", linked: true},
 		{name: "verified root", repo: "/work", exact: true, linked: true},
 		{name: "different repository", repo: "/other"},
 		{name: "verified repository", repo: "/main", exact: true},
 		{name: "resolved remote", repo: "/work", exact: true, remote: true, linked: true},
+		{name: "conflicting checkout remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Session{ID: tc.name, Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
@@ -130,7 +132,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				}
 				require.NotEmpty(t, remoteKey)
 			}
-			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, ObservedAt: stored.ObservedAt.Add(time.Hour)}
+			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, CheckoutRemote: tc.checkoutRemote, ObservedAt: stored.ObservedAt.Add(time.Hour)}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
 			var repo, worktree, relationship string
 			var exact bool
