@@ -131,8 +131,8 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 
 // historicalProjectIdentity keeps what the session source recorded: the cwd
 // and the repository URL. For Claude and Codex, a git checkout found on this
-// filesystem today may not be the one the session ran in, so unless the
-// source proves the folder its root, paths, branch, and remote stay unknown.
+// filesystem today may not be the one the session ran in, and the cwd may sit
+// inside it, so paths, branch, and a remote the source didn't record stay unknown.
 func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	agent := parser.AgentType(s.Agent)
 	if agent != parser.AgentClaude && agent != parser.AgentCodex {
@@ -144,10 +144,9 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 		}
 		return obs
 	}
-	obs.PathExact = sourceCwdIsCheckoutRoot(obs, pw, s)
-	if obs.PathExact || obs.RepositoryPath == "" {
-		return obs
-	}
+	// Claude and Codex record only a cwd, which can sit inside a checkout, so
+	// neither it nor a checkout found today proves the root the session ran in.
+	obs.PathExact = false
 	return withUnknownCheckout(obs, s, s.Cwd)
 }
 
@@ -179,18 +178,6 @@ func withUnknownCheckout(obs export.ProjectIdentityObservation, s db.Session, ro
 		obs.RemoteResolution, obs.RemoteCandidateCount = export.ProjectResolutionUnknown, 0
 	}
 	return obs
-}
-
-// sourceCwdIsCheckoutRoot reports whether the session's original source cwd
-// is the recorded root. Checkout identity is the folder path. Claude and Codex
-// record the first cwd in StartCwd; a later cwd after relocation, a nested
-// directory, or a linked worktree proves nothing.
-func sourceCwdIsCheckoutRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) bool {
-	return pw.sourceCwdResolution.State == parser.SourceCwdUnspecified &&
-		s.Cwd != "" && pw.sess.StartCwd == s.Cwd && pw.sess.Cwd == s.Cwd &&
-		obs.RootPath == s.Cwd &&
-		(obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) &&
-		(obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd)
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {

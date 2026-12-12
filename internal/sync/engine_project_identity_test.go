@@ -28,7 +28,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	}
 
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "claude", Cwd: repo}
+	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "gemini", Cwd: repo}
 	require.NoError(t, database.UpsertSession(ctx, sessA))
 
 	// A -> B (batch) -> stale A rejection -> real revert to A must succeed.
@@ -38,7 +38,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	setRemote("https://example.com/org/repo-b.git")
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{{
 		sess: parser.ParsedSession{
-			ID: "sess-a", Agent: parser.AgentClaude, Machine: "local",
+			ID: "sess-a", Agent: parser.AgentGemini, Machine: "local",
 			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(time.Minute),
 		},
 		msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hi", Timestamp: start}},

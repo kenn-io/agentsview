@@ -29,7 +29,7 @@ func TestIncrementalAppendKeepsUnverifiedCodexCheckoutUnknown(t *testing.T) {
 				{"init", checkout},
 				{"-C", checkout, "remote", "add", "origin", "https://example.com/org/today.git"},
 			} {
-				out, err := exec.Command("git", args...).CombinedOutput()
+				out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
 				require.NoError(t, err, "%s", out)
 			}
 			cwd := checkout

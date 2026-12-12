@@ -5754,7 +5754,7 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 			ID:        "identity-local",
 			Project:   "repo",
 			Machine:   "laptop",
-			Agent:     parser.AgentCodex,
+			Agent:     parser.AgentGemini,
 			Cwd:       cwd,
 			StartCwd:  cwd,
 			StartedAt: time.Now(),

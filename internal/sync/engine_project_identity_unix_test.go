@@ -42,10 +42,11 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 	var exact bool
 	require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, historical.ID).Scan(&exact))
 	assert.False(t, exact)
+	// A Codex cwd never proves the repository root, whatever sits there today.
 	for _, tc := range []struct {
 		path  string
 		exact bool
-	}{{repo, true}, {spaced, true}, {linked, false}, {filepath.Join(repo, "sub1"), false}} {
+	}{{repo, false}, {spaced, false}, {linked, false}, {filepath.Join(repo, "sub1"), false}} {
 		s := db.Session{ID: tc.path, Project: "project", Machine: "machine", Agent: "codex", Cwd: tc.path}
 		obs, ok := e.projectIdentityObservationForFullParse(pendingWrite{sess: parser.ParsedSession{Cwd: tc.path, StartCwd: tc.path}}, s)
 		require.True(t, ok)

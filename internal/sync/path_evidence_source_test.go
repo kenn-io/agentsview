@@ -19,7 +19,7 @@ func TestPendingContentPathEvidence(t *testing.T) {
 		resolved  parser.SourceCwdResolution
 		want      bool
 	}{
-		{id: "recorded", parsedCwd: cwd, want: true},
+		{id: "recorded", parsedCwd: cwd, want: false},
 		{id: "relocated", parsedCwd: cwd, startCwd: "/elsewhere", want: false},
 		{id: "stored", want: false},
 		{id: "unavailable", parsedCwd: cwd, resolved: parser.SourceCwdResolution{State: parser.SourceCwdUnavailable}, want: false},

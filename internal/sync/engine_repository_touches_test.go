@@ -535,7 +535,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 				require.NoError(t, err)
-				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"app": 11}} {
+				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"docs": 11}} {
 					usage := map[string]int64{}
 					for _, row := range day.Hours[hour].Usage.ByProject {
 						usage[row.Project] += row.OutputTokens
@@ -836,7 +836,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		write := pendingWrite{
 			sess: parser.ParsedSession{
 				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
-				Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
+				Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(5 * time.Minute),
 				MessageCount: 6, UserMessageCount: 3,
 			},
 			msgs: []parser.ParsedMessage{
@@ -892,7 +892,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codexWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -905,7 +905,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	claudeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "claude-usage-ro", Agent: parser.AgentClaude, Machine: "local",
-			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -918,7 +918,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codeModeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-cm-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -1026,7 +1026,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	for _, row := range day.Hours[12].Usage.ByProject {
 		got[row.Project] += row.OutputTokens
 	}
-	assert.Equal(t, map[string]int64{"app": 19}, got)
+	assert.Equal(t, map[string]int64{"docs": 19}, got)
 }
 
 func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T) {
@@ -1067,9 +1067,11 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	engine.clearResyncDiscoveryCaches()
 	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
+	// The cwd alone leaves the session's own repository unknown; the file
+	// the session read still resolves to the renamed remote.
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/new-name", snaps["rename-sess"].NormalizedRemote)
+	assert.Empty(t, snaps["rename-sess"].NormalizedRemote)
 	touches := storedRepositoryTouches(t, database, "rename-sess")
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
@@ -1082,7 +1084,12 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
-	require.Len(t, hour.Usage.ByProject, 1)
-	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-	assert.Equal(t, "example.com/org/new-name", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+	var renamed int64
+	for _, row := range hour.Usage.ByProject {
+		if entry := hour.Joint.Projects[row.ProjectKey]; entry.Identity != nil {
+			assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
+			renamed += row.OutputTokens
+		}
+	}
+	assert.Equal(t, int64(10), renamed, "the read's reply follows the renamed remote")
 }
