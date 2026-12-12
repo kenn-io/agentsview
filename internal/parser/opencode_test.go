@@ -1894,10 +1894,10 @@ func TestResolveOpenCodeWorktree(t *testing.T) {
 			want:    "/home/user/code/myapp",
 		},
 		{
-			name:    "trims session directory whitespace",
+			name:    "preserves exact session directory",
 			session: "  /home/user/code/myapp  ",
 			project: "/",
-			want:    "/home/user/code/myapp",
+			want:    "  /home/user/code/myapp  ",
 		},
 		{
 			name:    "normalizes project root when session unusable",
