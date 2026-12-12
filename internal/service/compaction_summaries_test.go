@@ -158,7 +158,9 @@ func TestCompactionSummariesLatestAcrossPages(t *testing.T) {
 	dbtest.SeedSession(t, d, "evener:many", "project", func(s *db.Session) {
 		s.Agent, s.EndedAt = "evener", new("2024-06-12T00:00:00Z")
 	})
-	msgs := make([]db.Message, db.MaxMessageLimit+2)
+	// The newest page contains only a blank, an empty boundary and an ambiguous label.
+	const pageSize = 3
+	msgs := make([]db.Message, pageSize+2)
 	for i := range msgs {
 		msgs[i] = db.Message{SessionID: "evener:many", Ordinal: i, Role: "system", IsSystem: true, IsCompactBoundary: true, Content: " "}
 	}
@@ -166,9 +168,9 @@ func TestCompactionSummariesLatestAcrossPages(t *testing.T) {
 	msgs[2].SourceType, msgs[2].SourceSubtype, msgs[2].Content = "entry", "SUMMARY", "[SUMMARY]"
 	msgs[3].SourceType, msgs[3].Content = "evener_empty_compaction", "[CHECKPOINT]"
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
-	out, err := service.CompactionSummaries(t.Context(), service.NewDirectBackend(d, nil), service.CompactionSummariesRequest{
+	out, err := service.CompactionSummariesWithPageSizeForTest(t.Context(), service.NewDirectBackend(d, nil), service.CompactionSummariesRequest{
 		ActiveSince: "2024-06-01T00:00:00Z", LatestOnly: true,
-	})
+	}, pageSize)
 	require.NoError(t, err)
 	require.Len(t, out.Summaries, 1)
 	assert.Equal(t, "latest", out.Summaries[0].Content)

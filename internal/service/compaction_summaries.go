@@ -86,6 +86,10 @@ func (req CompactionSummariesRequest) Validate() error {
 }
 
 func CompactionSummaries(ctx context.Context, svc SessionService, req CompactionSummariesRequest) (CompactionSummariesResult, error) {
+	return compactionSummaries(ctx, svc, req, db.MaxMessageLimit)
+}
+
+func compactionSummaries(ctx context.Context, svc SessionService, req CompactionSummariesRequest, messagePageSize int) (CompactionSummariesResult, error) {
 	out := CompactionSummariesResult{Summaries: []CompactionSummary{}}
 	if err := req.Validate(); err != nil {
 		return out, err
@@ -137,7 +141,7 @@ func CompactionSummaries(ctx context.Context, svc SessionService, req Compaction
 			continue
 		}
 		start, labels := len(out.Summaries), len(out.Ambiguous)
-		if err := readCompactionSession(ctx, svc, session, req.LatestOnly, &out); err != nil {
+		if err := readCompactionSession(ctx, svc, session, req.LatestOnly, messagePageSize, &out); err != nil {
 			return out, err
 		}
 		if req.MaxBytes > 0 {
@@ -148,8 +152,8 @@ func CompactionSummaries(ctx context.Context, svc SessionService, req Compaction
 	return out, nil
 }
 
-func readCompactionSession(ctx context.Context, svc SessionService, session db.Session, latestOnly bool, out *CompactionSummariesResult) error {
-	filter := MessageFilter{From: new(0), Direction: "asc", Limit: db.MaxMessageLimit, CompactBoundaryOnly: true}
+func readCompactionSession(ctx context.Context, svc SessionService, session db.Session, latestOnly bool, pageSize int, out *CompactionSummariesResult) error {
+	filter := MessageFilter{From: new(0), Direction: "asc", Limit: pageSize, CompactBoundaryOnly: true}
 	if latestOnly {
 		filter.From, filter.Direction = nil, "desc"
 	}
