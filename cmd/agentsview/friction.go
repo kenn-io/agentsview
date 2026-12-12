@@ -428,13 +428,16 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "SESSION\tMSG\tKIND\tDETECTOR\tTITLE")
+	_, _ = fmt.Fprintln(tw, "SESSION\tMSG\tRETRY\tKIND\tDETECTOR\tTITLE")
 	for _, f := range page.Findings {
-		msg := "-"
+		msg, retry := "-", "-"
 		if f.MessageOrdinal != nil {
 			msg = strconv.Itoa(*f.MessageOrdinal)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", sanitizeTerminal(f.SessionID), msg,
+		if f.Retry != nil {
+			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sanitizeTerminal(f.SessionID), msg, retry,
 			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title))
 	}
 	if err := tw.Flush(); err != nil {

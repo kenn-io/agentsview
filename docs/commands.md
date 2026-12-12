@@ -3001,7 +3001,13 @@ agentsview friction unlink <fingerprint>
 - `friction findings` lists stored findings, while `friction patterns` ranks
   recurring patterns by occurrences and shows each pattern's Kata issue.
   `--kind` accepts `correction`, `error`, `workaround`, `deferral`, `pattern`,
-  `frustration`, and `interruption`.
+  `frustration`, and `interruption`. The `RETRY` column points to the first
+  later successful call in the same session as `message_ordinal:call_index`.
+  JSON (including `GET /api/v1/friction/findings`) exposes the same coordinates
+  in the optional `retry` object. Links currently cover fx `read_file` and
+  `edit_file` when the tool, retained inputs, and explicit outcomes match the
+  failed-call and retry requirements. Both results must retain complete inline
+  text. Old archives without this evidence can add it by reparsing the source.
 - `friction groups` ranks current, stored tool failures by the number of calls.
   It reports each group's call and session counts and the location of its most
   recent failure. Use `--session` to count within one session and `--limit` to

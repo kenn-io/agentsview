@@ -5,6 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ErrFrictionDigestNotFound is returned when the requested (or latest)
@@ -72,20 +74,21 @@ type FrictionFindingFilter struct {
 
 // FrictionFindingView is one stored finding.
 type FrictionFindingView struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty"`
 }
 
 // FrictionFindingPage is one page of findings.

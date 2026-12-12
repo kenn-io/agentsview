@@ -687,6 +687,10 @@ fixtures retain this field; missing identities remain source-local.
   `promptSource` (per user turn, e.g. `"typed"`, `"queued"`, `"system"`,
   `"sdk"`). Neither key is documented upstream or covered by the codeburn
   notes; the evidence remains local observation under `no-public-source`.
+  Claude Code 2.1.341 and 2.1.345 write `planContent` when a user accepts a
+  plan and clears context (local transcripts, `no-public-source`). The parser
+  records `source_subtype` `accepted_plan`; built-in automation patterns are
+  skipped, and user rules apply.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a
@@ -7283,7 +7287,12 @@ schemas keep their existing ordering behavior.
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures
   were captured with fx v0.0.13. Shell result `output_delta` reverified
   2026-11-02 against
-  `internal/parser/testdata/fx/parent-session/events.jsonl`.
+  `internal/parser/testdata/fx/parent-session/events.jsonl`. File-tool
+  outcomes and completeness reverified against that capture: the frame
+  records `status`, `completeness`, `provider_native`, `stored_bytes`, and
+  `output_bytes` independently of the preview text. The retry fixture in
+  `internal/parser/testdata/fx-retry` pairs those captured result shapes
+  with controlled missing, failed, and clipped outcomes.
 - **Usage and cost:**
   [Session usage](https://github.com/vercel-labs/fx/blob/b9ca60d0102cf84cea061456c41206f66149b311/src/core/session/session_usage.zig)
   stores cumulative per-model totals in `usage-v2.json` under
@@ -7324,6 +7333,12 @@ schemas keep their existing ordering behavior.
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
   results and status attach to calls without separate transcript rows.
+  For Friction Log retry links, data version 222 marks the result source
+  only for local `read_file` and `edit_file` calls with a unique valid call
+  identity, valid JSON arguments, and a single matching explicit success or
+  failure. The complete nonempty text must fit in the recorded preview and
+  match both byte counts. Sidecar-only text, ambiguous events, and existing
+  unmarked results stay ineligible until a source reparse supplies evidence.
 
 ## Muse Code (`muse`)
 

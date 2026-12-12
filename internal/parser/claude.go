@@ -755,7 +755,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [10]claudeCompactField
+	top           [11]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -778,6 +778,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "promptSource"},
 			{name: "turnOrigin"},
 			{name: "effort"},
+			{name: "planContent"},
 		},
 		snapshot: [...]claudeCompactField{{name: "timestamp"}},
 		message: [...]claudeCompactField{
@@ -1423,6 +1424,19 @@ func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool 
 		strings.TrimSpace(gjson.Get(line, "sessionKind").Str) != ""
 }
 
+// claudeAcceptedPlanSubtype tags the prompt Claude Code writes when a person
+// accepts a plan with the context cleared, which it marks with planContent.
+func claudeAcceptedPlanSubtype(e dagEntry) string {
+	if e.entryType != "user" {
+		return ""
+	}
+	plan := gjson.Get(e.line, "planContent")
+	if plan.Type != gjson.String || plan.Str == "" {
+		return ""
+	}
+	return SourceSubtypeAcceptedPlan
+}
+
 func isHiddenClaudeMeta(line string) bool {
 	origin := gjson.Get(line, "origin.kind").Str
 	return gjson.Get(line, "isMeta").Bool() &&
@@ -1766,6 +1780,7 @@ func extractMessagesFrom(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -3269,6 +3284,7 @@ func extractMessagesContext(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
