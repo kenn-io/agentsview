@@ -208,10 +208,11 @@ then run:
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
 installation route per client. The startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Without `--force`,
-`agentsview agent setup` refuses to replace an existing `agentsview` MCP entry
-that differs from its own and leaves other entries alone; passing `--force` also
-overwrites any skills you edited. To install or check skills without touching
+standalone `agentsview` entry opens two separate connections. Pass `--replace`
+to replace a different `agentsview` MCP entry while preserving edited skills.
+Setup reports those skills and leaves them unchanged unless you pass `--force`.
+You can also use `--force` to replace a different MCP entry. Other MCP entries
+stay unchanged. To install or check skills without touching
 your MCP configuration, run `agent setup` with `--mcp=false`. `--print` requires
 MCP setup.
 
