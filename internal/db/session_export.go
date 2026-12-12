@@ -910,7 +910,7 @@ func (db *DB) querySessionExportAllRows(
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	if !wantProject {
+	if !opts.wants("project") {
 		return out, nil, nil
 	}
 	projects := make(map[string]export.ProjectMapEntry, 64)
@@ -1204,7 +1204,9 @@ func (db *DB) exportSessionSummariesTx(
 		if err != nil {
 			return SessionExportResult{}, err
 		}
-		projects = make(map[string]export.ProjectMapEntry, len(resultRows))
+		if opts.wants("project") {
+			projects = make(map[string]export.ProjectMapEntry, len(resultRows))
+		}
 		for i := range resultRows {
 			reference, ok := refs[resultRows[i].ID]
 			if !ok {

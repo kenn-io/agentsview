@@ -2797,11 +2797,17 @@ func TestSessionExportProjectRoot(t *testing.T) {
 					pages, err := d.ExportAllSessionSummaries(ctx, opts)
 					require.NoError(t, err)
 					for _, page := range pages {
+						if !slices.Contains(fields, "project") {
+							assert.Empty(t, page.Projects)
+						}
 						rows = append(rows, page.Rows...)
 					}
 				} else {
 					page, err := d.ExportSessionSummaries(ctx, opts)
 					require.NoError(t, err)
+					if !slices.Contains(fields, "project") {
+						assert.Empty(t, page.Projects)
+					}
 					rows = page.Rows
 				}
 				got := sessionExportRowsByID(rows)
@@ -2832,5 +2838,33 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		for _, row := range page.Rows {
 			assert.Empty(t, row.ProjectRoot)
 		}
+	}
+}
+
+func TestSessionExportProjectRootMatchesReportingIdentity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	d.SetReportingMachine(testLocalInstallation)
+	insertExportSession(t, d, Session{ID: "s", Project: "project", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:01:00Z")})
+	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "project", Machine: "local", RootPath: "/workspace/project", RepositoryPath: "/workspace/project"}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
+	}))
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Fields: []string{"id", "project", "project_root"}})
+	require.NoError(t, err)
+	require.Len(t, pages, 1)
+	require.Len(t, pages[0].Rows, 1)
+	row := pages[0].Rows[0]
+	assert.Equal(t, "/workspace/project", row.ProjectRoot)
+	require.NotNil(t, row.ProjectReference.Identity)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Joint.Projects, 1)
+	for _, entry := range day.Hours[12].Joint.Projects {
+		require.NotNil(t, entry.Identity)
+		assert.Equal(t, row.ProjectReference.Identity.Key, entry.Identity.Key)
 	}
 }

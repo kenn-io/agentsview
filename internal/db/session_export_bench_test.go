@@ -335,14 +335,17 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 func BenchmarkSessionExportFolderFields(b *testing.B) {
 	fixture := buildSessionExportBenchFixture(b, false)
 	for _, tc := range []struct {
-		name   string
-		fields []string
+		name    string
+		fields  []string
+		project string
 	}{
-		{"folders", []string{"id", "start_folder", "last_activity_at"}},
-		{"folders_and_projects", []string{"id", "start_folder", "last_activity_at", "project", "project_root"}},
+		{"folders", []string{"id", "start_folder", "last_activity_at"}, ""},
+		{"folders_and_projects", []string{"id", "start_folder", "last_activity_at", "project", "project_root"}, ""},
+		{"filtered_folders", []string{"id", "start_folder", "last_activity_at"}, "proj-01"},
+		{"filtered_folders_and_projects", []string{"id", "start_folder", "last_activity_at", "project", "project_root"}, "proj-01"},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			opts := SessionExportOptions{Fields: tc.fields}
+			opts := SessionExportOptions{Fields: tc.fields, Filter: SessionFilter{Project: tc.project}}
 			b.ReportAllocs()
 			for b.Loop() {
 				_, err := fixture.db.ExportAllSessionSummaries(b.Context(), opts)

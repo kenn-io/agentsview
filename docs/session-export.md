@@ -58,8 +58,9 @@ the same way as `--start-folders`.
 Pass `--fields` with a comma-separated list of session row keys to write only
 those keys, in their usual order. The export also skips the work behind fields
 you leave out: usage and pricing for `model_usage`, project identity for
-`project` or `project_root`, assistant message counts for `assistant_message_count`, and plan
-usage for `plan_usage` and `capture_coverage`. The metadata keeps
+`project` or `project_root`, assistant message counts for
+`assistant_message_count`, and plan usage for `plan_usage` and
+`capture_coverage`. The metadata keeps
 `schema_version`, `archive_id`, `database_id`, and `cursor`; it includes
 `pricing` only when you request `model_usage` and `projects` only when you
 request `project`. Paging, cursors, and `--all` work as without `--fields`.

@@ -1906,3 +1906,55 @@ func TestExportSessionsFieldsRejectsConflicts(t *testing.T) {
 		assert.Empty(t, stdout)
 	}
 }
+
+func TestExportSessionsProjectRootAcrossPages(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	const host = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
+	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
+	want := map[string]string{}
+	for i := range 3 {
+		id := fmt.Sprintf("checkout-%d", i)
+		root := fmt.Sprintf("/work/checkout-%d", i)
+		want[id] = root
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Project: "checkout", Machine: "local", Agent: "codex", StartedAt: dbtest.Ptr(fmt.Sprintf("2026-06-02T%02d:00:00Z", i)), MessageCount: 2, UserMessageCount: 2}))
+		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: id, Project: "checkout", Machine: "local", RootPath: root, RepositoryPath: root}))
+	}
+	for _, all := range []bool{false, true} {
+		t.Run(fmt.Sprintf("all=%t", all), func(t *testing.T) {
+			got := map[string]string{}
+			cursor := ""
+			for {
+				args := []string{"export", "sessions", "--format", "json", "--limit", "1", "--fields", "id,project_root"}
+				if cursor == "" {
+					args = append(args, "--project", "checkout")
+				}
+				if all {
+					args = append(args, "--all")
+				} else if cursor != "" {
+					args = append(args, "--cursor", cursor)
+				}
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				require.NoError(t, err)
+				var doc struct {
+					Cursor   exportSessionsCursor `json:"cursor"`
+					Sessions []struct {
+						ID          string `json:"id"`
+						ProjectRoot string `json:"project_root"`
+					} `json:"sessions"`
+					Projects map[string]any `json:"projects"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
+				assert.Empty(t, doc.Projects)
+				for _, row := range doc.Sessions {
+					got[row.ID] = row.ProjectRoot
+				}
+				cursor = doc.Cursor.Next
+				if cursor == "" || all {
+					break
+				}
+			}
+			assert.Equal(t, want, got)
+		})
+	}
+}
