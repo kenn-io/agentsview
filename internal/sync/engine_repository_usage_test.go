@@ -23,7 +23,8 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	// Touches count as observed live only shortly after their call ran.
+	start := time.Now().UTC().Add(-4 * time.Minute)
 	first := []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib", "file"))}}},

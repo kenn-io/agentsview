@@ -183,7 +183,8 @@ func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(linked, "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	// Touches count as observed live only shortly after their call ran.
+	start := time.Now().UTC().Add(-time.Minute)
 	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start}, msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, repo, filepath.Join(worktree, "file"))}}},

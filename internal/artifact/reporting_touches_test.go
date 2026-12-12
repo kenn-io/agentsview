@@ -135,6 +135,7 @@ func artifactTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIde
 	for _, obs := range observations {
 		ref, ok := export.RepositoryTouchReference(obs, scope)
 		require.True(t, ok)
+		ref.ObservedLive = true
 		refs = append(refs, ref)
 	}
 	return refs

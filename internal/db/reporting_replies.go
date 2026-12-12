@@ -74,7 +74,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?)) AND (json_extract(touch.value,'$.identity.kind')<>'machine_root' OR json_extract(touch.value,'$.path_exact'))`, string(encoded), string(wanted))
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?)) AND (json_extract(touch.value,'$.identity.kind')<>'machine_root' OR json_extract(touch.value,'$.observed_live'))`, string(encoded), string(wanted))
 		if err != nil {
 			return err
 		}

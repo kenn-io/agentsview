@@ -466,6 +466,7 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 	for _, obs := range observations {
 		ref, ok := export.RepositoryTouchReference(obs, scope)
 		require.True(t, ok)
+		ref.ObservedLive = true
 		refs = append(refs, ref)
 	}
 	return refs
@@ -1259,7 +1260,7 @@ func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
 	var stored []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(raw), &stored))
 	for _, ref := range stored {
-		delete(ref, "path_exact")
+		delete(ref, "observed_live")
 	}
 	legacyJSON, err := json.Marshal(stored)
 	require.NoError(t, err)
