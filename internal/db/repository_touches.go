@@ -80,10 +80,10 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 }
 
 // decodeArtifactRepositoryTouches removes local root keys from remote references
-// and withholds local identities without exact-path evidence.
+// and withholds the rest of their local evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := decodeRepositoryTouches(raw)
-	export.WithholdUnprovenTouchIdentities(refs)
+	export.WithholdLocalTouchEvidence(refs)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
 		refs[i].LocalAncestorRootKeys = nil
@@ -320,7 +320,6 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
-	observed = slices.Clone(observed)
 	matched := make([]int, len(observed))
 	replaced := make([]bool, len(saved))
 	for i, old := range saved {
@@ -335,8 +334,6 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 				same := fresh.Identity.RootKey == old.Identity.RootKey
 				if exact && same || !exact && slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey) {
 					matched[j], replaced[i] = i+1, true
-					// Observing the same checkout again later keeps the earlier proof.
-					observed[j].ObservedLive = observed[j].ObservedLive || exact && old.ObservedLive
 					break
 				}
 			}
@@ -774,8 +771,9 @@ func promoteRepositoryTouchReferences(
 		if old.Identity.Kind != export.ProjectKindMachineRoot && old.Identity.Kind != export.ProjectKindGitRemote {
 			continue
 		}
-		// An unproven root key may stand for another spelling of the folder.
-		if !old.ObservedLive {
+		// A saved local key may stand for another spelling of the folder, so a
+		// remote found today cannot claim it.
+		if old.Identity.Kind == export.ProjectKindMachineRoot {
 			continue
 		}
 		if matchRemote {
@@ -790,7 +788,7 @@ func promoteRepositoryTouchReferences(
 		for _, fresh := range slices.Backward(observed) {
 			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {
 				next := fresh
-				next.ReadOnly, next.ObservedLive = old.ReadOnly, old.ObservedLive
+				next.ReadOnly = old.ReadOnly
 				if preserveTouchLabel &&
 					old.DisplayLabel != "" &&
 					old.DisplayLabel != export.LocalRepositoryLabel {

@@ -1250,27 +1250,16 @@ func TestStoredRootPathPreservesFolderNames(t *testing.T) {
 	assert.NotEmpty(t, remote.Identity.RepositoryKey)
 }
 
-func TestWithholdUnprovenTouchIdentities(t *testing.T) {
-	local := func(live bool) ProjectReference {
-		return ProjectReference{Resolution: ProjectResolutionResolved, ObservedLive: live, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindMachineRoot, Key: "key", RootKey: "root"}}
-	}
-	remote := func(live bool) ProjectReference {
-		return ProjectReference{Resolution: ProjectResolutionResolved, ObservedLive: live, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}}
-	}
-	refs := WithholdUnprovenTouchIdentities([]ProjectReference{local(false), local(true), remote(false), remote(true)})
+func TestWithholdLocalTouchEvidence(t *testing.T) {
+	local := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindMachineRoot, Key: "key", RootKey: "root"}}
+	ambiguous := local
+	ambiguous.Resolution = ProjectResolutionAmbiguous
+	remote := ProjectReference{Resolution: ProjectResolutionResolved, Identity: &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}}
+	refs := WithholdLocalTouchEvidence([]ProjectReference{local, ambiguous, remote})
 	assert.Nil(t, refs[0].Identity)
 	assert.Equal(t, ProjectResolutionUnknown, refs[0].Resolution)
 	assert.Empty(t, refs[0].LocalAncestorRootKeys)
-	assert.Equal(t, "root", refs[1].Identity.RootKey)
-	assert.Equal(t, []string{"ancestor"}, refs[1].LocalAncestorRootKeys)
+	assert.Nil(t, refs[1].Identity)
+	assert.Equal(t, ProjectResolutionAmbiguous, refs[1].Resolution)
 	assert.Equal(t, "example.com/app", refs[2].Identity.NormalizedRemote)
-	assert.Empty(t, refs[2].Identity.RootKey)
-	assert.Empty(t, refs[2].LocalAncestorRootKeys)
-	assert.Equal(t, "root", refs[3].Identity.RootKey)
-}
-
-func TestWithholdUnprovenTouchIdentitiesLeavesSharedIdentityUntouched(t *testing.T) {
-	shared := &ProjectIdentity{Kind: ProjectKindGitRemote, RootKey: "root"}
-	WithholdUnprovenTouchIdentities([]ProjectReference{{Identity: shared}})
-	assert.Equal(t, "root", shared.RootKey)
 }

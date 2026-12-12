@@ -1291,24 +1291,21 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 	return ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity)}, true
 }
 
-// WithholdUnprovenTouchIdentities returns touches fit for shared output. A
-// touch without live observation keeps a remote identity, since the remote
-// comes from the checkout's own configuration, but loses every local key: a
-// machine-root identity becomes unknown and a remote loses its root and
-// ancestor keys.
-func WithholdUnprovenTouchIdentities(refs []ProjectReference) []ProjectReference {
+// WithholdLocalTouchEvidence returns touches fit for reporting and shared
+// output. A stored machine-root touch records the checkout found on this
+// machine when it was observed, and nothing ties that checkout to the folder
+// the call ran in, so it loses its identity and, if resolved, becomes unknown.
+// A remote touch keeps its remote. Its local root keys only join it to the
+// session's own folder inside reports; no output carries them.
+func WithholdLocalTouchEvidence(refs []ProjectReference) []ProjectReference {
 	for i := range refs {
-		if refs[i].ObservedLive || refs[i].Identity == nil {
+		if refs[i].Identity == nil || refs[i].Identity.Kind != ProjectKindMachineRoot {
 			continue
 		}
-		refs[i].LocalAncestorRootKeys = nil
-		if refs[i].Identity.Kind == ProjectKindMachineRoot {
-			refs[i].Resolution, refs[i].Identity = ProjectResolutionUnknown, nil
-			continue
+		if refs[i].Resolution == ProjectResolutionResolved {
+			refs[i].Resolution = ProjectResolutionUnknown
 		}
-		identity := *refs[i].Identity
-		identity.RootKey = ""
-		refs[i].Identity = &identity
+		refs[i].Identity, refs[i].LocalAncestorRootKeys = nil, nil
 	}
 	return refs
 }

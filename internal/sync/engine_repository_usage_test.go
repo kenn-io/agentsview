@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
+func TestIncrementalRepositoryTouchKeepsSavedLocalKeys(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -23,8 +23,7 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	}
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	// Touches count as observed live only shortly after their call ran.
-	start := time.Now().UTC().Add(-4 * time.Minute)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	first := []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib", "file"))}}},
@@ -48,8 +47,10 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	var early []export.ProjectReference
 	require.NoError(t, json.Unmarshal([]byte(touches[1]), &early))
 	require.Len(t, early, 2)
-	require.Equal(t, "example.com/team/app", early[0].Identity.NormalizedRemote)
-	require.Equal(t, "example.com/team/lib", early[1].Identity.NormalizedRemote)
+	// A saved local key could stand for another spelling of the folder, so a
+	// remote found later does not claim it.
+	require.Equal(t, export.ProjectKindMachineRoot, early[0].Identity.Kind)
+	require.Equal(t, export.ProjectKindMachineRoot, early[1].Identity.Kind)
 	require.Contains(t, touches[3], "example.com/team/lib")
 	require.Contains(t, touches[5], "example.com/team/app")
 }

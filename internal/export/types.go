@@ -162,10 +162,6 @@ type ProjectReference struct {
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
 	ReadOnly              bool              `json:"read_only,omitzero"`
-	// ObservedLive marks a stored touch whose checkout was read from disk soon
-	// after the call ran. A checkout found later may not be the one the call
-	// ran in, so shared outputs withhold the local keys of touches without it.
-	ObservedLive bool `json:"observed_live,omitzero"`
 	// PathWithheld marks a session whose recorded folder was blanked because
 	// it is unverified. Reporting still treats it as the session's own evidence.
 	PathWithheld bool `json:"-"`

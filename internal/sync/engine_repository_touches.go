@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	gosync "sync"
-	"time"
 	"unicode/utf8"
 
 	"github.com/tdewolff/parse/v2"
@@ -89,30 +88,13 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 		session.Machine = "local"
 	}
 	for i := range msgs {
-		live := touchObservedLive(msgs[i].Timestamp, time.Now())
 		for j := range msgs[i].ToolCalls {
-			o.observeCall(session, &msgs[i].ToolCalls[j], live)
+			o.observeCall(session, &msgs[i].ToolCalls[j])
 		}
 	}
 }
 
-// liveTouchWindow bounds how long after a call a checkout read from disk still
-// counts as the one the call ran in.
-const liveTouchWindow = 5 * time.Minute
-
-// touchObservedLive reports whether a call stamped timestamp is observed close
-// enough to it for the checkout on disk to be the one the call ran in. An
-// import or reparse of old calls only discovers today's checkout.
-func touchObservedLive(timestamp string, now time.Time) bool {
-	at, err := time.Parse(time.RFC3339Nano, timestamp)
-	if err != nil {
-		return false
-	}
-	age := now.Sub(at)
-	return age >= -time.Minute && age <= liveTouchWindow
-}
-
-func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall, live bool) {
+func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
 	saved := call.RepositoryTouches
 	call.RepositoryTouches = nil
 	locations := repositoryTouchTargets(session.Cwd, *call)
@@ -129,7 +111,6 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 		if !ok || ref.Identity == nil {
 			continue
 		}
-		ref.ObservedLive = live
 		if loc.readOnly && !callReadOnly {
 			ref.ReadOnly = true
 		}

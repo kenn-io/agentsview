@@ -169,7 +169,7 @@ func TestConversationExportRepositoryTouches(t *testing.T) {
 	assert.Equal(t, refs, streamed)
 }
 
-func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
+func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -183,8 +183,7 @@ func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(linked, "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	// Touches count as observed live only shortly after their call ran.
-	start := time.Now().UTC().Add(-time.Minute)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start}, msgs: []parser.ParsedMessage{
 		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
 		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, repo, filepath.Join(worktree, "file"))}}},
@@ -201,8 +200,7 @@ func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
 	require.NoError(t, err)
 	for _, change := range page.Changes {
 		if change.Type == "tool_summary" {
-			require.Len(t, change.Repositories, 1)
-			assert.Equal(t, refs[0].Identity.Key, change.Repositories[0].Identity.Key)
+			assert.Empty(t, change.Repositories, "a stored local touch is not evidence of the folder the call ran in")
 			return
 		}
 	}

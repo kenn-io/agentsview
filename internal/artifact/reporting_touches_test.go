@@ -92,7 +92,7 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 			}
 			parts = append(parts, fmt.Sprintf("activity:%s:%s:%.3f", row.Project, identity, row.AgentMinutes))
 		}
-		require.GreaterOrEqual(t, len(localRepositories), 2)
+		assert.Empty(t, localRepositories, "stored local touches stay unknown")
 		slices.Sort(parts)
 		summary := strings.Join(parts, " ")
 		summaries = append(summaries, summary)
@@ -135,7 +135,6 @@ func artifactTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIde
 	for _, obs := range observations {
 		ref, ok := export.RepositoryTouchReference(obs, scope)
 		require.True(t, ok)
-		ref.ObservedLive = true
 		refs = append(refs, ref)
 	}
 	return refs

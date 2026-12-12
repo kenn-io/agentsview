@@ -48,7 +48,7 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 			keys = append(keys, key)
 		}
 	}
-	require.Len(t, keys, 2)
+	require.Len(t, keys, 1, "touches that keep no local identity share one ambiguous group")
 	encoded, err := json.Marshal(day)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "private-one")
@@ -76,8 +76,9 @@ func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
 	}))
 	day, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
+	// Ambiguous touches keep no local identity, so only a remote can narrow the scope.
 	for key, entry := range day.Hours[12].Joint.Projects {
-		if entry.Resolution == export.ProjectResolutionAmbiguous {
+		if entry.Resolution == export.ProjectResolutionResolved && entry.DisplayLabel == "other" {
 			opts.ProjectKeys = []string{key}
 			break
 		}
@@ -123,7 +124,14 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 	encoded, err := json.Marshal(day)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "private-folder")
-	assert.Len(t, day.Hours[12].Joint.Projects, 1)
+	// The touch is withheld, so it joins no resolved folder of its own.
+	var resolved int
+	for _, entry := range day.Hours[12].Joint.Projects {
+		if entry.Resolution == export.ProjectResolutionResolved {
+			resolved++
+		}
+	}
+	assert.Equal(t, 1, resolved)
 }
 
 func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
@@ -249,7 +257,7 @@ func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
 	}
 }
 
-func TestReportingHourlyCatalogUsesTouchedCheckout(t *testing.T) {
+func TestReportingHourlyCatalogWithholdsTouchedCheckout(t *testing.T) {
 	for _, separateReply := range []bool{false, true} {
 		t.Run(fmt.Sprintf("separate_reply=%t", separateReply), func(t *testing.T) {
 			d := testDB(t)
@@ -277,24 +285,19 @@ func TestReportingHourlyCatalogUsesTouchedCheckout(t *testing.T) {
 			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 			require.NoError(t, err)
-			for _, tc := range []struct {
-				hour int
-				root string
-			}{{12, first.Identity.RootKey}, {13, second.Identity.RootKey}} {
-				var found bool
-				for _, entry := range day.Hours[tc.hour].Joint.Projects {
-					if entry.Identity != nil && entry.Identity.Key == first.Identity.Key {
-						found = true
-						assert.Equal(t, tc.root, entry.Identity.RootKey)
-					}
+			// A stored local touch names a checkout found on this machine, not
+			// the folder the call ran in, so no hour reports it as resolved.
+			for _, hour := range []int{12, 13} {
+				for _, entry := range day.Hours[hour].Joint.Projects {
+					assert.Nil(t, entry.Identity, hour)
+					assert.NotEqual(t, export.ProjectResolutionResolved, entry.Resolution, hour)
 				}
-				assert.True(t, found)
 			}
 		})
 	}
 }
 
-func TestReportingHourlyCatalogClearsDisagreeingSessionRoots(t *testing.T) {
+func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing.T) {
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
 			d := testDB(t)
@@ -331,10 +334,11 @@ func TestReportingHourlyCatalogClearsDisagreeingSessionRoots(t *testing.T) {
 			for _, entry := range day.Hours[12].Joint.Projects {
 				if entry.Identity != nil && entry.Identity.Key == refs[0].Identity.Key {
 					found = true
-					assert.Empty(t, entry.Identity.RootKey)
+					assert.NotEmpty(t, entry.Identity.RootKey, "nothing disagrees with the session's own folder")
 				}
 			}
-			assert.True(t, found)
+			// Only a session's own folder can resolve; its touches stay unknown.
+			assert.Equal(t, fallback, found)
 		})
 	}
 }
@@ -466,7 +470,6 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 	for _, obs := range observations {
 		ref, ok := export.RepositoryTouchReference(obs, scope)
 		require.True(t, ok)
-		ref.ObservedLive = true
 		refs = append(refs, ref)
 	}
 	return refs
@@ -1232,7 +1235,7 @@ func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testin
 
 // An archive upgraded from a build that folded `/work/a\b` into `/work/a/b`
 // holds touches whose saved key cannot say which folder produced it.
-func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
+func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1242,7 +1245,7 @@ func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
 	})
 	legacy := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "b", Machine: "local", RootPath: "/work/a/b"})
 	exact := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "c", Machine: "local", RootPath: "/work/c"})
-	remote := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/work/lib", GitRemote: "https://example.com/lib.git"})
+	remote := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/work/lib", GitRemote: "https://example.com/lib.git"})
 	edit := func(id string, refs []export.ProjectReference) []ToolCall {
 		return []ToolCall{{ToolUseID: id, ToolName: "Edit", Category: "Edit", RepositoryTouches: refs}}
 	}
@@ -1254,19 +1257,7 @@ func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
 		{SessionID: "s", Ordinal: 4, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:04:00Z"},
 		{SessionID: "s", Ordinal: 5, Role: "assistant", Timestamp: "2026-07-28T12:04:30Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":40}`), ToolCalls: edit("remote", remote)},
 	}))
-	// Earlier builds stored no sign that a key came from an exact path.
 	var raw string
-	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
-	var stored []map[string]any
-	require.NoError(t, json.Unmarshal([]byte(raw), &stored))
-	for _, ref := range stored {
-		delete(ref, "observed_live")
-	}
-	legacyJSON, err := json.Marshal(stored)
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET repository_touches=? WHERE tool_use_id='legacy'`, string(legacyJSON))
-	require.NoError(t, err)
-
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	export8 := func(keys ...string) export.ReportingHour {
 		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, ProjectKeys: keys})
@@ -1279,8 +1270,9 @@ func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), legacy[0].Identity.RootKey, "a saved key that may belong to either folder is not exported")
 	assert.NotContains(t, string(encoded), legacy[0].Identity.Key)
-	assert.Contains(t, string(encoded), exact[0].Identity.Key, "a key from an exact path stays resolved")
+	assert.NotContains(t, string(encoded), exact[0].Identity.Key, "no stored local key is evidence of the folder a call ran in")
 	assert.Contains(t, string(encoded), "example.com/lib", "a supported remote stays resolved")
+	assert.NotContains(t, string(encoded), remote[0].Identity.RootKey, "a remote touch drops its local root key")
 
 	// The folder at the collapsed spelling appears later and owns the key.
 	insertSession(t, d, "sibling", "b", func(s *Session) {
@@ -1317,11 +1309,6 @@ func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
 	require.Len(t, artifact, 1)
 	assert.Nil(t, artifact[0].Identity, "artifact and conversation exports withhold the unproven key")
 	assert.Equal(t, export.ProjectResolutionUnknown, artifact[0].Resolution)
-	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='exact'`).Scan(&raw))
-	artifact, err = decodeArtifactRepositoryTouches(raw)
-	require.NoError(t, err)
-	require.Len(t, artifact, 1)
-	assert.Equal(t, exact[0].Identity.Key, artifact[0].Identity.Key, "a key from an exact path is exported")
 }
 
 // A saved local key that may stand for either spelling of a folder must not
