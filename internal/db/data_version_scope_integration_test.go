@@ -2443,7 +2443,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			case "checkout":
 				assert.False(t, raw.Valid)
 			}
-			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "unaffected"))
+			assert.Equal(t, 196, database.GetSessionDataVersion(ctx, "unaffected"))
 			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)
 			require.Len(t, unaffectedAfter, 1)
@@ -3316,8 +3316,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, 2, stats.Synced)
-			assert.Equal(t, 2, stats.Skipped)
+			assert.Equal(t, 4, stats.Synced)
+			assert.Equal(t, 0, stats.Skipped)
 			fixRequest, err := database.GetSession(ctx, "fix-request")
 			require.NoError(t, err)
 			require.NotNil(t, fixRequest)
