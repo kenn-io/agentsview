@@ -14,6 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/skills"
@@ -206,6 +207,41 @@ func TestAgentSetupMovesItsOwnPathEntryToBareName(t *testing.T) {
 			out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
 			require.NoError(t, err, out)
 			require.Equal(t, "agentsview", readMCPEntry(t, config.agent, path).Command)
+			requireMCPCheckOK(t, config.agent)
+		})
+	}
+}
+
+func TestAgentSetupMovesRecordedMCPFromOldPath(t *testing.T) {
+	for _, config := range mcpConfigs {
+		t.Run(config.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, config.agent, "")
+			path := filepath.Join(home, config.config)
+			old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+			other := agentmcp.Server{Command: "other-server", Args: []string{"serve"}}
+			_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "other", Server: other})
+			require.NoError(t, err)
+			_, err = agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(old)})
+			require.NoError(t, err)
+
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			require.NoError(t, err, out)
+			self, err := os.Executable()
+			require.NoError(t, err)
+			require.Equal(t, mcpEntry{Command: self, Args: []string{"mcp", "--profile", "memory"}}, readMCPEntry(t, config.agent, path))
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var result struct {
+				Servers map[string]mcpEntry `json:"mcpServers" toml:"mcp_servers"`
+			}
+			if config.agent == "claude" {
+				require.NoError(t, json.Unmarshal(data, &result))
+			} else {
+				require.NoError(t, toml.Unmarshal(data, &result))
+			}
+			require.Equal(t, mcpEntry{Command: other.Command, Args: other.Args}, result.Servers["other"])
 			requireMCPCheckOK(t, config.agent)
 		})
 	}

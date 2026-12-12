@@ -172,7 +172,7 @@ func setupItems(agent string, force, replace, withMCP bool) ([]agentsetup.Item, 
 			if err != nil {
 				return err
 			}
-			if status.State != agentsetup.StateMissing && command == "" {
+			if status.State == agentsetup.StateForeign {
 				return errors.New(
 					"existing agentsview MCP entry differs; rerun with --force")
 			}
