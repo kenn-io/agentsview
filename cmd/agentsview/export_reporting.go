@@ -43,14 +43,14 @@ func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 		&flags.schemaVersion,
 		"schema-version",
 		export.ReportingSchemaVersion,
-		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion),
+		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion, export.ReportingStartFolderSchemaVersion),
 	)
 	command.Flags().StringArrayVar(&flags.projectKeys, "project-key", nil,
-		"Limit the complete export to an archive project key (repeatable; schemas 5 through 8)")
+		"Limit the complete export to an archive project key (repeatable; schemas 5 through 9)")
 	command.Flags().StringVar(&flags.bucket, "bucket", "",
 		"Bucket duration: whole-minute divisor of one hour (schemas 5 and 6; default 5m)")
 	command.Flags().BoolVar(&flags.byMachine, "by-machine", false,
-		"Include snapshots by originating machine (schemas 5 through 8)")
+		"Include snapshots by originating machine (schemas 5 through 9)")
 	return flags
 }
 
@@ -116,6 +116,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 
 func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 	var flags *reportingExportFlags
+	var startFolders []string
 	command := &cobra.Command{
 		Use:          "day YYYY-MM-DD",
 		Short:        "Export all closed UTC reporting hours for a date",
@@ -124,6 +125,9 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			defer startSyncProfile(*flags.profile)()
 			if _, err := flags.validate(); err != nil {
+				return err
+			}
+			if err := export.ValidateReportingStartFolders(flags.schemaVersion, flags.byMachine, startFolders); err != nil {
 				return err
 			}
 			date, err := export.ParseReportingDate(args[0])
@@ -140,6 +144,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 				db.ReportingExportOptions{
 					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
+					StartFolders: startFolders,
 				},
 			)
 			if err != nil {
@@ -149,6 +154,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	flags = bindReportingExportFlags(command)
+	command.Flags().StringArrayVar(&startFolders, "mark-start-folder", nil, "mark projects whose work all started in this folder (repeatable)")
 	return command
 }
 

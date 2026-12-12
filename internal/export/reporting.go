@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -28,6 +29,8 @@ const (
 	ReportingCursorSchemaVersion = 7
 	// ReportingTouchSchemaVersion attributes replies to touched repositories.
 	ReportingTouchSchemaVersion = 8
+	// ReportingStartFolderSchemaVersion adds optional start folder attribution.
+	ReportingStartFolderSchemaVersion = 9
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
@@ -48,7 +51,12 @@ func IsAccountReportingSchema(version int) bool {
 
 // IsCursorReportingSchema reports whether the schema includes Cursor ledgers.
 func IsCursorReportingSchema(version int) bool {
-	return version == ReportingCursorSchemaVersion || version == ReportingTouchSchemaVersion
+	return version == ReportingCursorSchemaVersion || IsTouchReportingSchema(version)
+}
+
+// IsTouchReportingSchema reports whether the schema attributes touched repositories.
+func IsTouchReportingSchema(version int) bool {
+	return version == ReportingTouchSchemaVersion || version == ReportingStartFolderSchemaVersion
 }
 
 // ReportingCursorEvent identifies one Cursor billing event across archives.
@@ -481,6 +489,19 @@ func validateReportingBuckets(
 				"reporting bucket %d starts at %q, want %q",
 				i, bucket.Start, want,
 			)
+		}
+	}
+	return nil
+}
+
+// ValidateReportingStartFolders checks the day export attribution options.
+func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
+	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion || !byMachine) {
+		return fmt.Errorf("--mark-start-folder requires --schema-version 9 and --by-machine")
+	}
+	for _, folder := range folders {
+		if folder == "" || !utf8.ValidString(folder) {
+			return fmt.Errorf("--mark-start-folder needs a non-empty UTF-8 path")
 		}
 	}
 	return nil

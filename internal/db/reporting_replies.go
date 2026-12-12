@@ -803,6 +803,7 @@ func (c *hourlyTouchCatalog) write(hour *export.ReportingHour) {
 	}
 	for project, entry := range merged {
 		entry.ProjectKey = ""
+		entry.StartFolderOnly = hour.Joint.Projects[project].StartFolderOnly
 		hour.Joint.Projects[project] = entry
 	}
 }

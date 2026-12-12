@@ -47,6 +47,9 @@ type reportingExportSource struct {
 	references          map[string]export.ProjectReference
 	repoRootKeys        map[string]string
 	localProjectKeys    map[string]string
+	// startedInFolder holds the sessions whose saved start folder was
+	// requested; nil when no folder was.
+	startedInFolder map[string]bool
 
 	loadStats reportingSourceLoadStats
 }
@@ -90,6 +93,7 @@ type reportingDaySource struct {
 	// holds more than once that no origin reports.
 	codexCloudAccounts map[string]string
 	codexCloudRepeats  reportingCodexCloudRepeats
+	startedInFolder    map[string]bool
 }
 
 // reportingCodexCloudRepeats records how a Codex cloud chat that the
@@ -107,6 +111,7 @@ func (db *DB) loadReportingExportSource(
 	start, end time.Time,
 	schemaVersion int,
 	projectKeys []string,
+	startFolders []string,
 ) (reportingExportSource, error) {
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
@@ -148,7 +153,7 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	if schemaVersion != export.ReportingTouchSchemaVersion {
+	if !export.IsTouchReportingSchema(schemaVersion) {
 		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
 	}
 	createdAtRaw, createdAt, err := reportingCreatedAtFrom(ctx, tx, activityIDs)
@@ -315,7 +320,7 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		if schemaVersion == export.ReportingTouchSchemaVersion {
+		if export.IsTouchReportingSchema(schemaVersion) {
 			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
 			if err != nil {
 				return source, err
@@ -338,7 +343,7 @@ func (db *DB) loadReportingExportSource(
 			return source, err
 		}
 	}
-	if schemaVersion == export.ReportingTouchSchemaVersion {
+	if export.IsTouchReportingSchema(schemaVersion) {
 		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
 		if err != nil {
 			return source, err
@@ -346,6 +351,38 @@ func (db *DB) loadReportingExportSource(
 		source.replies, err = loadReportingReplies(ctx, tx, candidates)
 		if err != nil {
 			return source, err
+		}
+	}
+
+	if len(startFolders) > 0 {
+		folders := make(map[string]bool, len(startFolders))
+		for _, folder := range startFolders {
+			folders[folder] = true
+		}
+		source.startedInFolder = make(map[string]bool)
+		ids := make([]string, len(allSessions))
+		for i, session := range allSessions {
+			ids[i] = session.SessionID
+		}
+		if err := queryChunked(ids, func(chunk []string) error {
+			placeholders, args := InPlaceholders(chunk)
+			rows, err := tx.QueryContext(ctx, `SELECT id, start_cwd FROM sessions WHERE id IN `+placeholders, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, cwd string
+				if err := rows.Scan(&id, &cwd); err != nil {
+					return err
+				}
+				if folders[cwd] {
+					source.startedInFolder[id] = true
+				}
+			}
+			return rows.Err()
+		}); err != nil {
+			return source, fmt.Errorf("querying reporting start folders: %w", err)
 		}
 	}
 
@@ -480,6 +517,7 @@ func (src reportingExportSource) forDate(
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,
+		startedInFolder:    src.startedInFolder,
 	}
 }
 
