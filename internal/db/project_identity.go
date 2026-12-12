@@ -1413,7 +1413,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(normCwd == normObs || strings.HasPrefix(normCwd, normObs+"/"))
 		}
 		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
-		liveRemoteUpdate = !obs.SourceRecorded &&
+		// A legacy path may have been trimmed, so even matching spellings
+		// cannot establish that this checkout is the historical one.
+		liveRemoteUpdate = existingPathExact && !obs.SourceRecorded &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
 			existing == export.ProjectResolutionResolved &&
 			obs.RemoteResolution == export.ProjectResolutionResolved &&
@@ -1427,18 +1429,6 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
-			if obs.PathExact && !existingPathExact {
-				key, keySource := obs.Key, obs.KeySource
-				if existingRemote != "" {
-					key, keySource = existingKey, export.ProjectIdentityKeySourceGitRemote
-				}
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET root_path = ?, repository_path = ?, worktree_root_path = ?, key = ?, key_source = ?, path_exact = 1
-					WHERE session_id = ?`, obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath, key, keySource, obs.SessionID); err != nil {
-					return nil, fmt.Errorf("saving exact session paths: %w", err)
-				}
-			}
 			// Keep parser evidence even when the historical identity wins.
 			if obs.SourceRecorded {
 				if _, err := tx.ExecContext(ctx, `
@@ -1451,7 +1441,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			// Advance observed_at when a verified live checkout re-confirms the
 			// stored remote at a newer timestamp so delayed older observations
 			// cannot replace it.
-			if !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
+			if existingPathExact && !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
 				existing == export.ProjectResolutionResolved &&
 				obs.RemoteResolution == export.ProjectResolutionResolved &&
 				existingNormalizedRemote == obs.NormalizedRemote &&
@@ -1585,7 +1575,7 @@ func reconcileSiblingCheckoutSnapshotsTx(
 		SELECT snap.session_id, snap.project, snap.root_path, snap.git_remote, s.project
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
-		WHERE ? != '' AND snap.machine = ? AND snap.root_path = ?
+		WHERE ? != '' AND snap.machine = ? AND snap.root_path = ? AND snap.path_exact = 1
 		  AND snap.session_id != ? AND snap.recorded_git_remote = ''
 		  AND snap.remote_resolution = ? AND s.deleted_at IS NULL
 		  AND ((? != '' AND snap.normalized_remote = ?) OR (? = '' AND snap.git_remote = ''))
@@ -1593,7 +1583,7 @@ func reconcileSiblingCheckoutSnapshotsTx(
 		SELECT snap.session_id, snap.project, snap.root_path, snap.git_remote, s.project
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
-		WHERE ? != '' AND snap.machine = ? AND snap.repository_path = ? AND snap.repository_path != ''
+		WHERE ? != '' AND snap.machine = ? AND snap.repository_path = ? AND snap.repository_path != '' AND snap.path_exact = 1
 		  AND snap.session_id != ? AND snap.recorded_git_remote = ''
 		  AND snap.remote_resolution = ? AND s.deleted_at IS NULL
 		  AND ((? != '' AND snap.normalized_remote = ?) OR (? = '' AND snap.git_remote = ''))`,

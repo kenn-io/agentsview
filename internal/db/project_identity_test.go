@@ -1769,7 +1769,7 @@ func seedLiveCheckoutSession(t *testing.T, d *DB, id, project, cwd, root, remote
 	obs := export.ProjectIdentityObservation{
 		SessionID: id, Project: project, Machine: "local", RootPath: root, RepositoryPath: root,
 		WorktreeRelationship: export.WorktreeMain, GitRemote: remote, SourceRecorded: recorded,
-		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at,
+		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at, PathExact: true,
 	}
 	if !recorded {
 		obs.GitRemoteName = "origin"
@@ -1874,7 +1874,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndReconcilesPrunedSibling
 		SessionID: "s-live", Project: "repo", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	seedTouchSession(t, oldDB, "s-live", "claude", "repo", "/workspace/repo", oldLiveObs, [][]export.ProjectReference{
 		repositoryTouchRefsWithRoot(t, oldDB, oldLiveObs),
@@ -1980,7 +1980,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		SessionID: "batch-1", Project: "repo", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	staleTouches := repositoryTouchRefsWithRoot(t, d, oldObs)
 	seedTouchSession(t, d, "batch-1", "claude", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
@@ -2045,7 +2045,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		SessionID: "batch-fresh-touch", Project: "other", Machine: "local",
 		RootPath: "/workspace/other", RepositoryPath: "/workspace/other",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/other-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	seedTouchSession(t, d, "batch-fresh-touch", "claude", "other", "/workspace/other", freshRepoObs, nil)
 	freshTouchObs := freshRepoObs
@@ -2104,7 +2104,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		SessionID: "sib-1", Project: "sib", Machine: "local",
 		RootPath: "/workspace/sib", RepositoryPath: "/workspace/sib",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/sib-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	sibStaleTouches := repositoryTouchRefsWithRoot(t, d, sibOld)
 	seedTouchSession(t, d, "sib-1", "claude", "sib", "/workspace/sib", sibOld, [][]export.ProjectReference{sibStaleTouches})
@@ -2152,7 +2152,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		SessionID: "wt-batch-1", Project: "wt-b", Machine: "local",
 		RootPath: "/workspace/wt-batch/wt1", RepositoryPath: "/workspace/wt-batch",
 		WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/wt-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	wtOld2 := wtOld1
 	wtOld2.SessionID, wtOld2.RootPath = "wt-batch-2", "/workspace/wt-batch/wt2"
@@ -2210,12 +2210,26 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 	}
 	read()
 	require.False(t, exact)
-	obs.RootPath = "/old/app "
-	obs.GitRemote = ""
-	obs.PathExact = true
+	for _, currentRoot := range []string{"/old/app ", "/old/app"} {
+		current := obs
+		current.RootPath = currentRoot
+		current.GitRemote = "https://example.com/org/new.git"
+		current.GitRemoteName = "origin"
+		current.PathExact = true
+		current.ObservedAt = obs.ObservedAt.Add(time.Hour)
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, current))
+		read()
+		require.False(t, exact)
+		require.Equal(t, "/old/app", root)
+		require.Equal(t, "https://example.com/org/app.git", remote)
+	}
+	obs.SourceRecorded = true
+	obs.GitRemote = "https://example.com/org/recorded.git"
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
+	var recorded string
+	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, obs.SessionID).Scan(&recorded))
+	require.Equal(t, obs.GitRemote, recorded)
 	read()
-	require.True(t, exact)
-	require.Equal(t, "/old/app ", root)
+	require.False(t, exact)
 	require.Equal(t, "https://example.com/org/app.git", remote)
 }
