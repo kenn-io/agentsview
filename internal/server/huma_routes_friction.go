@@ -171,20 +171,21 @@ type frictionFindingsResponse struct {
 }
 
 type frictionFindingItem struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty" doc:"First later call in this session with the same tool and retained input and an explicitly successful outcome, when available."`
 }
 
 type frictionPatternsResponse struct {
@@ -216,6 +217,8 @@ type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
+	// SessionsPending counts sessions a dry run left out because they still need review.
+	SessionsPending int `json:"sessions_pending"`
 }
 
 // --- validation and helpers ---
@@ -533,7 +536,7 @@ func (s *Server) humaListFrictionFindings(
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex,
 			ToolName: r.ToolName, Label: r.Label, Text: r.Text, Evidence: r.Evidence,
 			Title: r.Title, Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt,
-			Seq: r.Seq, RulesVersion: r.RulesVersion,
+			Seq: r.Seq, RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return &jsonOutput[frictionFindingsResponse]{
@@ -589,7 +592,9 @@ func (s *Server) humaRunFrictionReview(
 			decodeErr = errors.Join(decodeErr, err)
 			return
 		}
-		out = append(out, frictionRunReport{Date: rep.Date, Written: rep.Written, Summary: summary})
+		out = append(out, frictionRunReport{
+			Date: rep.Date, Written: rep.Written, Summary: summary, SessionsPending: rep.Pending,
+		})
 	})
 	if err != nil && errors.Is(err, review.ErrInvalidRunDate) {
 		return nil, apiError(http.StatusBadRequest, err.Error())

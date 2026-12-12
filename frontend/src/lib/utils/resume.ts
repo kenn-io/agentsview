@@ -63,8 +63,12 @@ function shellQuote(s: string): string {
   return "'" + s.replace(/'/g, "'\"'\"'") + "'";
 }
 
+/** Enter cwd in the recording machine's shell: PowerShell for a drive or UNC path. */
 function commandWithCwd(cmd: string, cwd?: string): string {
   if (!cwd) return cmd;
+  if (/^[a-zA-Z]:[\\/]|^\\\\/.test(cwd)) {
+    return `Set-Location -LiteralPath '${cwd.replace(/['\u2018-\u201B]/g, "$&$&")}' -ErrorAction Stop; ${cmd}`;
+  }
   return `cd ${shellQuote(cwd)} && ${cmd}`;
 }
 

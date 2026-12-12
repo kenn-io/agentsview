@@ -33,6 +33,15 @@ type FrictionFinding struct {
 	OccurredAt     *time.Time
 	Seq            int
 	RulesVersion   string
+	// Retry is resolved on the findings read path from archived tool results.
+	Retry *FrictionRetry
+}
+
+// FrictionRetry is the first later, explicitly successful same-input call
+// in the finding's session.
+type FrictionRetry struct {
+	MessageOrdinal int `json:"message_ordinal"`
+	CallIndex      int `json:"call_index"`
 }
 
 // SessionFrictionUpdate is a session's complete friction output. It rides

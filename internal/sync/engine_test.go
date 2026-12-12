@@ -11923,16 +11923,17 @@ func TestEngine_SyncSingleSessionEmitsOnSuccess(t *testing.T) {
 	fx.engineWithEmitter(t.Context(), em)
 
 	path := fx.writeClaudeSession(t, "proj", "s1.jsonl", "hello")
-	// Seed DB first so SyncSingleSession has something to find.
-	fx.engine.SyncPaths([]string{path})
+	sessionID := fx.sessionIDFor(t, path)
+	// A session the archive never held also tells open session lists to reload.
+	require.NoError(t, fx.engine.SyncSingleSession(sessionID), "first SyncSingleSession")
+	assert.Equal(t, []string{"messages", "sessions"}, em.got(), "new session scopes")
 
-	// Clear emissions from the seed, then append + SyncSingleSession.
+	// Clear emissions from the first sync, then append + SyncSingleSession.
 	em.mu.Lock()
 	em.scopes = em.scopes[:0]
 	em.mu.Unlock()
 
 	fx.appendClaudeMessage(t, path, "world")
-	sessionID := fx.sessionIDFor(t, path)
 	require.NoError(t, fx.engine.SyncSingleSession(sessionID), "SyncSingleSession")
 	got := em.got()
 	require.Len(t, got, 1, "expected 1 emission, got %v", got)

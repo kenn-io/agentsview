@@ -66,6 +66,12 @@ function testSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
+function setHostOrigin(value: string | undefined): void {
+  const w = window as { __EMBED_HOST_LOCAL_ORIGIN__?: string };
+  if (value === undefined) delete w.__EMBED_HOST_LOCAL_ORIGIN__;
+  else w.__EMBED_HOST_LOCAL_ORIGIN__ = value;
+}
+
 async function openMoreActions(): Promise<void> {
   document.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
   await tick();
@@ -127,6 +133,8 @@ describe("AppHeader export actions", () => {
     }
     restoreWidths?.();
     restoreWidths = undefined;
+    setHostOrigin(undefined);
+    mocks.getMarkdownExportUrl.mockReturnValue("/api/v1/sessions/sess-123/md");
     document.body.innerHTML = "";
     ui.isMobileViewport = false;
     ui.sidebarOpen = true;
@@ -237,6 +245,52 @@ describe("AppHeader export actions", () => {
     await vi.waitFor(() =>
       expect(mocks.reportTelemetry).toHaveBeenCalledWith("export_run", { format: "markdown_link" }),
     );
+  });
+
+  it("keeps the page's link when the host app reports no local origin, as for an SSH-forwarded server", async () => {
+    vi.stubGlobal("location", new URL("https://agentsview.example.invalid/"));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      settings.host = "";
+      settings.port = 0;
+    });
+    // The forwarded daemon listens on 8080 on the other computer; here that port is another service.
+    settings.host = "127.0.0.1";
+    settings.port = 8080;
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+    await tick();
+
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      "https://agentsview.example.invalid/api/v1/sessions/sess-123/md",
+    );
+  });
+
+  it.each([
+    {
+      name: "puts a relative link on the host app's local origin",
+      url: "/api/v1/sessions/sess-123/md",
+      want: "http://127.0.0.1:8080/api/v1/sessions/sess-123/md",
+    },
+    {
+      name: "keeps a remote server's absolute link",
+      url: "https://remote.example/api/v1/sessions/sess-123/md",
+      want: "https://remote.example/api/v1/sessions/sess-123/md",
+    },
+  ])("when the host app sets a local origin, $name", async ({ url, want }) => {
+    setHostOrigin("http://127.0.0.1:8080");
+    mocks.getMarkdownExportUrl.mockReturnValue(url);
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+
+    await openMoreActions();
+    menuItem("Copy markdown export link")!.click();
+    await tick();
+
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(want);
   });
 
   it("copies active session source path from the actions menu", async () => {

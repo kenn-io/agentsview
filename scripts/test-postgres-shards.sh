@@ -18,10 +18,9 @@ cleanup() {
         wait "${pending[@]}" 2>/dev/null || true
     fi
     mkdir -p "$root/gotestsum"
-    rm -f "$root/gotestsum/$suite.json" "$root/gotestsum/$suite-reruns.txt"
+    rm -f "$root/gotestsum/$suite.json"
     for ((i=0; i<shards; i++)); do
         [[ ! -f "$work/$i.json" ]] || cat "$work/$i.json" >> "$root/gotestsum/$suite.json"
-        [[ ! -f "$work/$i-reruns.txt" ]] || cat "$work/$i-reruns.txt" >> "$root/gotestsum/$suite-reruns.txt"
         [[ -f "$work/$i.out" && -f "$work/$i.list" ]] || continue
         cat "$work/$i.out"
         listed=$(wc -l < "$work/$i.list")
@@ -48,7 +47,7 @@ for ((i=0; i<shards; i++)); do
     printf '%s\n' "${names[@]}" > "$work/$i.list"
     pattern=$(IFS='|'; echo "${names[*]}")
     go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-        --jsonfile "$work/$i.json" --rerun-fails=2 --rerun-fails-report "$work/$i-reruns.txt" \
+        --jsonfile "$work/$i.json" \
         --packages "$package" -- -tags "$tags" -run "^($pattern)$" -count=1 -timeout="$timeout" > "$work/$i.out" 2>&1 &
     pids[i]=$!
     pending+=("$!")

@@ -282,7 +282,7 @@ func (p *claudeProvider) Parse(
 		recordedLineage:             materialized,
 		persistedOutputPathResolver: persistedOutputPathResolver,
 		aiTitleFallback:             true,
-		subagentMetaTitle:           true,
+		subagentMetaTitle:           true, claudeCode: true,
 	}
 	results, excludedIDs, err := claudeParseFile(ctx, path, project, machine, opts)
 	if err != nil {
@@ -344,7 +344,7 @@ func (p *claudeProvider) ParseUploadedTranscript(
 	machine = firstNonEmptyJSONLString(machine, p.Config.Machine)
 	results, _, err := claudeParseFile(ctx, path, project, machine, claudeParseOptions{
 		uploadIdentity:  true,
-		recordedLineage: true,
+		recordedLineage: true, claudeCode: true,
 	})
 	if err != nil {
 		return nil, err
@@ -425,32 +425,55 @@ func (p *claudeProvider) ParseIncremental(
 	}
 	if len(newMsgs) == 0 {
 		if consumed > 0 {
-			return IncrementalOutcome{
+			outcome := IncrementalOutcome{
 				SessionID:     req.SessionID,
 				SubagentLinks: links,
 				EndedAt:       endedAt,
 				ConsumedBytes: consumed,
-			}, IncrementalApplied, nil
+			}
+			if req.Offset+consumed < req.Fingerprint.Size {
+				// A half-written record follows; the stored status can't be kept.
+				outcome.TerminationStatus = new(TerminationStatus)
+			}
+			return outcome, IncrementalApplied, nil
 		}
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
 	if req.StoredUserMessageCount == 0 && req.StoredSessionKind == "" && req.StoredEntrypoint == "sdk-cli" && slices.ContainsFunc(newMsgs, isRealClaudeUserMessage) {
 		return IncrementalOutcome{ForceReplace: true, FullParseReason: "first real prompt"}, IncrementalNeedsFullParse, nil
 	}
+	outcome := claudeAppendOutcome(newMsgs)
+	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
+	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
+	return outcome, IncrementalApplied, nil
+}
+
+// claudeAppendOutcome reports what appended messages add to a session.
+// An assistant message with a stop reason says how the last turn stopped; one
+// without is still being written, so only a pending tool call is known. Tool results or a new
+// prompt without one make the status unknown, since the append may not show
+// whether every tool call has finished. Other system rows keep the stored status.
+func claudeAppendOutcome(newMsgs []ParsedMessage) IncrementalOutcome {
 	totalOut, peakCtx, hasTotalOut, hasPeakCtx := claudeProviderTokenTotals(newMsgs)
-	return IncrementalOutcome{
-		SessionID:            req.SessionID,
+	outcome := IncrementalOutcome{
 		Messages:             newMsgs,
-		SubagentLinks:        links,
-		EndedAt:              endedAt,
-		ConsumedBytes:        consumed,
 		MessageCount:         len(newMsgs),
 		UserMessageCount:     claudeProviderUserMessageCount(newMsgs),
 		TotalOutputTokens:    totalOut,
 		PeakContextTokens:    peakCtx,
 		HasTotalOutputTokens: hasTotalOut,
 		HasPeakContextTokens: hasPeakCtx,
-	}, IncrementalApplied, nil
+	}
+	if slices.ContainsFunc(newMsgs, func(m ParsedMessage) bool { return !m.IsSystem }) {
+		var status TerminationStatus
+		if stop := claudeStopReason(newMsgs); stop != "" {
+			status = Classify(newMsgs, stop, false)
+		} else if hasOrphanedToolCall(newMsgs) {
+			status = TerminationToolCallPending
+		}
+		outcome.TerminationStatus = &status
+	}
+	return outcome
 }
 
 type claudeSource struct {

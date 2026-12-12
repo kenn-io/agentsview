@@ -1,5 +1,5 @@
 // ABOUTME: Builds and serves the agentsview MCP server (stdio or
-// ABOUTME: StreamableHTTP) over the supported read-only history tools.
+// ABOUTME: StreamableHTTP) over the supported history tools.
 package mcp
 
 import (
@@ -69,7 +69,7 @@ var routeInstructions = "\nFind sessions by topic: use " + ToolSearchContent + "
 type Profile string
 
 const (
-	// ProfileFull preserves the complete read-only AgentsView MCP surface.
+	// ProfileFull preserves the complete AgentsView MCP surface.
 	ProfileFull Profile = "full"
 	// ProfileMemory limits discovery to the evidence search/read pair used by
 	// conversation-memory clients.
@@ -239,7 +239,9 @@ func newServer(opts ServeOptions) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionOverview,
 			Description: "Cheap summary of one session: metadata, the opening user message, and the last few " +
-				"conversation messages. Call this before get_messages to decide whether a session is relevant.",
+				"conversation messages. Call this before get_messages to decide whether a session is relevant. " +
+				"Its status says if the session may still be working; answer from it, not from processes or files. " +
+				"If unknown, say you can't tell.",
 			Annotations: readOnly,
 		}, t.sessionOverview)
 	}
@@ -304,7 +306,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"source, models with no known price, input, output, and cache read and write tokens and " +
 				"cost per model, and a page of per-request rows (breakdown_sort cost puts the most " +
 				"expensive requests first). Totals include subagent sessions unless own_only is set. " +
-				"Reads the archive as stored without refreshing source files.",
+				"A session not yet indexed is indexed first; an indexed one is read as stored.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 

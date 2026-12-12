@@ -2,7 +2,6 @@ package archivesource
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"path"
@@ -21,19 +20,19 @@ type acceptedRow struct {
 	canonical                                                                                    []byte
 }
 
-func acceptedSource(identity rawsync.AuthIdentity, row acceptedRow, provider, nativeID string) (rawsync.CanonicalManifest, rawsync.Entry, string, error) {
+func acceptedSource(identity rawsync.AuthIdentity, row acceptedRow, provider, nativeID, mismatch string) (rawsync.CanonicalManifest, rawsync.Entry, string, error) {
 	manifest, err := rawsync.ParseCanonicalManifest(identity, row.manifestID, row.canonical, rawsync.DefaultManifestLimits())
 	if err != nil {
 		return rawsync.CanonicalManifest{}, rawsync.Entry{}, "", err
 	}
 	if manifest.Manifest.ConfiguredRootID != row.configuredRoot || manifest.Manifest.SourceKey != row.sourceKey || string(manifest.Manifest.Provider) != provider {
-		return rawsync.CanonicalManifest{}, rawsync.Entry{}, "", errors.New("snapshot source mismatch")
+		return rawsync.CanonicalManifest{}, rawsync.Entry{}, "", errors.New(mismatch)
 	}
 	bound, primary, err := snapshotPrimaryPath(row.sourceKey, row.originalPath, row.originalRoot, nativeID, manifest.Manifest.Entries)
 	return manifest, bound, primary, err
 }
 
-func acceptedCodexSources(ctx context.Context, conn *sql.DB, identity rawsync.AuthIdentity, key string) (_ []acceptedRow, retErr error) {
+func acceptedCodexSources(ctx context.Context, conn catalogQuery, identity rawsync.AuthIdentity, key string) (_ []acceptedRow, retErr error) {
 	sourceKey := parser.CodexSourceKey(parser.AgentCodex, key)
 	rows, err := conn.QueryContext(ctx, `SELECT s.root_id,s.manifest_id,r.configured_root_id,r.original_path,s.original_path,s.canonical_json,COALESCE(b.root_id,''),COALESCE(b.source_key,'') FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id LEFT JOIN raw_archive_sessions b ON b.device_id=r.device_id AND b.provider=r.provider AND b.parser_id=? WHERE r.device_id=? AND r.provider=? AND s.source_key=? ORDER BY s.manifest_id`, "codex:"+key, identity.DeviceID, "codex", sourceKey)
 	if err != nil {
@@ -59,7 +58,7 @@ func pickAncestorSource(identity rawsync.AuthIdentity, parent rawsync.Entry, key
 		if bound && (row.root != row.boundRoot || row.sourceKey != row.boundKey) {
 			continue
 		}
-		manifest, primary, _, err := acceptedSource(identity, row, "codex", "codex:"+key)
+		manifest, primary, _, err := acceptedSource(identity, row, "codex", "codex:"+key, "snapshot source mismatch")
 		if err != nil {
 			return rawsync.CanonicalManifest{}, false, err
 		}
@@ -108,7 +107,7 @@ func codexSnapshotPathArchived(originalRoot, rel string) bool {
 // companions are stored under synthetic replay-parent-N/ paths in the child
 // manifest, so we also look up their captured object identity in
 // raw_archive_files.
-func codexSnapshotEntryArchived(ctx context.Context, conn *sql.DB, deviceID, originalRoot string, entry rawsync.Entry) (_ bool, retErr error) {
+func codexSnapshotEntryArchived(ctx context.Context, conn catalogQuery, deviceID, originalRoot string, entry rawsync.Entry) (_ bool, retErr error) {
 	rel := strings.ReplaceAll(entry.Path, `\`, "/")
 	if strings.HasPrefix(rel, "archived_sessions/") {
 		return true, nil
@@ -141,7 +140,7 @@ func codexSnapshotEntryArchived(ctx context.Context, conn *sql.DB, deviceID, ori
 	return !strings.HasPrefix(rel, "replay-parent-") && codexSnapshotPathArchived(originalRoot, rel), nil
 }
 
-func codexAncestry(conn *sql.DB, identity rawsync.AuthIdentity, byPath map[string]rawsync.Entry, archived map[string]bool) CodexAncestry {
+func codexAncestry(conn catalogQuery, identity rawsync.AuthIdentity, byPath map[string]rawsync.Entry, archived map[string]bool) CodexAncestry {
 	return func(ctx context.Context, from, rollout string) ([]string, error) {
 		parent, ok := byPath[from]
 		if !ok {
@@ -151,7 +150,7 @@ func codexAncestry(conn *sql.DB, identity rawsync.AuthIdentity, byPath map[strin
 	}
 }
 
-func acceptedCodexRolloutSources(ctx context.Context, conn *sql.DB, identity rawsync.AuthIdentity, rollout string) (_ []acceptedRow, retErr error) {
+func acceptedCodexRolloutSources(ctx context.Context, conn catalogQuery, identity rawsync.AuthIdentity, rollout string) (_ []acceptedRow, retErr error) {
 	sourceKey := parser.CodexSourceKey(parser.AgentCodex, rollout)
 	suffix := "_" + rollout
 	rows, err := conn.QueryContext(ctx, `SELECT s.root_id,s.manifest_id,r.configured_root_id,r.original_path,s.original_path,s.source_key,s.canonical_json,COALESCE(b.root_id,''),COALESCE(b.source_key,'') FROM raw_archive_sources s JOIN raw_archive_roots r ON r.id=s.root_id LEFT JOIN raw_archive_sessions b ON b.device_id=r.device_id AND b.provider=r.provider AND b.parser_id=s.source_key WHERE r.device_id=? AND r.provider=? AND (s.source_key=? OR (substr(s.source_key,1,6)='codex:' AND substr(s.source_key,-length(?))=?)) ORDER BY s.manifest_id`, identity.DeviceID, "codex", sourceKey, suffix, suffix)
@@ -183,7 +182,7 @@ func pickDirectAncestorSource(identity rawsync.AuthIdentity, rollout string, row
 		if bound && (row.root != row.boundRoot || row.sourceKey != row.boundKey) {
 			continue
 		}
-		manifest, primary, _, err := acceptedSource(identity, row, "codex", row.sourceKey)
+		manifest, primary, _, err := acceptedSource(identity, row, "codex", row.sourceKey, "snapshot source mismatch")
 		if err != nil {
 			return rawsync.CanonicalManifest{}, rawsync.Entry{}, false, err
 		}
@@ -195,7 +194,7 @@ func pickDirectAncestorSource(identity rawsync.AuthIdentity, rollout string, row
 	return selected, selectedEntry, found, nil
 }
 
-func codexAncestorWalk(ctx context.Context, conn *sql.DB, identity rawsync.AuthIdentity, parent rawsync.Entry, rollout string, byPath map[string]rawsync.Entry, archived map[string]bool) ([]string, error) {
+func codexAncestorWalk(ctx context.Context, conn catalogQuery, identity rawsync.AuthIdentity, parent rawsync.Entry, rollout string, byPath map[string]rawsync.Entry, archived map[string]bool) ([]string, error) {
 	seen := make(map[string]bool)
 	for level := []rawsync.Entry{parent}; len(level) > 0; {
 		var names []string

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/t3code"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
@@ -38,11 +39,13 @@ import (
 // on local+engine replace runtime type assertions.
 type directBackend struct {
 	docbank        *docbank.Client
+	t3State        string
 	modelGroups    ModelGroups
 	db             db.Store
 	local          *db.DB
 	engine         *sync.Engine
 	evidenceSource string
+	skipUnindexed  bool
 	memoryStatusMu stdsync.Mutex
 	memoryStatus   MemoryStatus
 	memoryStatusAt time.Time
@@ -74,6 +77,12 @@ func NewReadOnlyBackend(d db.Store, opts ...DirectBackendOption) SessionService 
 
 // DirectBackendOption configures a direct or read-only backend.
 type DirectBackendOption func(*directBackend)
+
+// WithoutUnindexedSync keeps Sync by ID from indexing a session the archive
+// has never stored, for servers that don't collect sessions.
+func WithoutUnindexedSync() DirectBackendOption {
+	return func(b *directBackend) { b.skipUnindexed = true }
+}
 
 // WithModelGroups configures model filters and optional display grouping.
 func WithModelGroups(groups ModelGroups) DirectBackendOption {
@@ -220,7 +229,25 @@ func (b *directBackend) FindSessionIDsByPartial(
 func (b *directBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {
-	// An exact trashed ID must not resolve to another session's suffix.
+	ids, err := b.rawSuffixIDs(ctx, raw, limit)
+	if err != nil || len(ids) > 0 || b.t3State == "" {
+		return ids, err
+	}
+	native, err := t3code.NativeSession(ctx, b.t3State, raw)
+	if err != nil {
+		return nil, fmt.Errorf("t3 thread lookup: %w", err)
+	}
+	if native == "" {
+		return ids, nil
+	}
+	return b.rawSuffixIDs(ctx, native, limit)
+}
+
+// rawSuffixIDs finds sessions whose ID ends in raw. An exact trashed ID must
+// not resolve to another session's suffix.
+func (b *directBackend) rawSuffixIDs(
+	ctx context.Context, raw string, limit int,
+) ([]string, error) {
 	session, err := b.db.GetSessionFull(ctx, raw)
 	if err != nil {
 		identity, ok := errors.AsType[*db.SessionIdentityError](err)
@@ -683,9 +710,10 @@ func (b *directBackend) Sync(
 		}
 		storedPath := b.local.GetSessionFilePath(ctx, in.ID)
 		if storedPath == "" {
-			return nil, fmt.Errorf(
-				"sync: no file_path recorded for session %q", in.ID,
-			)
+			if b.skipUnindexed {
+				return nil, noFilePathError(in.ID)
+			}
+			return b.syncUnindexed(ctx, in.ID)
 		}
 		// Visual Studio Copilot stores file_path as a
 		// <traceFile>#<conversationID> virtual key. Stripping it to the
@@ -755,8 +783,46 @@ func (b *directBackend) Sync(
 	return detail, nil
 }
 
+// syncUnindexed indexes a session the archive has never seen, such as one
+// started minutes ago, from the first candidate ID whose transcript is on disk.
+func (b *directBackend) syncUnindexed(
+	ctx context.Context, id string,
+) (*SessionDetail, error) {
+	for _, candidate := range parser.SessionIDCandidates(id) {
+		if b.engine.FindSourceFile(ctx, candidate) == "" {
+			continue
+		}
+		if err := b.engine.SyncSessionWithSubagentsContext(ctx, candidate); err != nil {
+			return nil, err
+		}
+		detail, err := b.Get(ctx, candidate)
+		if err != nil || detail != nil {
+			return detail, err
+		}
+		// A provider can store a raw ID under another prefix than the one that
+		// found its file, as Codebuff does for Freebuff sessions.
+		if candidate != id {
+			ids, err := b.db.FindSessionIDsByRawSuffix(ctx, id, 2)
+			if err != nil {
+				return nil, err
+			}
+			if len(ids) == 1 {
+				if detail, err := b.Get(ctx, ids[0]); err != nil || detail != nil {
+					return detail, err
+				}
+			}
+		}
+		return nil, syncSessionNotFoundError(candidate)
+	}
+	return nil, noFilePathError(id)
+}
+
+func noFilePathError(id string) error {
+	return fmt.Errorf("sync: no file_path recorded for session %q: %w", id, ErrSessionNotFound)
+}
+
 func syncSessionNotFoundError(id string) error {
-	return fmt.Errorf("sync: session %q was not found after sync", id)
+	return fmt.Errorf("sync: session %q was not found after sync: %w", id, ErrSessionNotFound)
 }
 
 func isVibeSessionID(id string) bool {

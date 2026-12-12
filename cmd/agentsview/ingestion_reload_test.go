@@ -863,3 +863,28 @@ func TestReloadKeepsSessionsWhenEnabledRootIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionGapFollowsSyncInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		syncInterval time.Duration
+		hold         time.Duration
+		paused       bool
+		want         time.Duration
+	}{
+		{"background", time.Hour, 0, false, 2 * time.Hour},
+		{"read hold keeps a long sync interval", time.Hour, agentsync.LiveInterval, false, time.Hour},
+		{"read hold with default sync interval", 5 * time.Second, agentsync.LiveInterval, false, 5 * time.Second},
+		{"shorter held interval", time.Hour, time.Second, false, time.Second},
+		{"paused", time.Hour, agentsync.LiveInterval, true, collectionPaused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{SyncInterval: tc.syncInterval, BackgroundSyncInterval: 2 * time.Hour}
+			d := &daemonIngestion{paused: tc.paused}
+			d.cfg.Store(&cfg)
+			release := d.syncInterval.Hold(tc.hold)
+			t.Cleanup(release)
+			assert.Equal(t, tc.want, d.collectionGap())
+		})
+	}
+}

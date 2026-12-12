@@ -16,6 +16,7 @@
   import MessageContent from "../content/MessageContent.svelte";
   import type { DbProjectInfo as ProjectInfo } from "../../api/generated/index.js";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
+  import LoadError from "../shared/LoadError.svelte";
 
   interface Props {
     projectKey: string;
@@ -34,6 +35,7 @@
   let activeIndex = $state(0);
   let loading = $state(true);
   let loadError = $state("");
+  let nextPageFailed = $state(false);
   let messagesBySession = $state<Record<string, Message[]>>({});
   let messagesLoadingId = $state("");
   let messagesError = $state("");
@@ -59,7 +61,6 @@
     const signal = sessionsRead.begin();
     if (append) loadingMore = true;
     else loading = true;
-    loadError = "";
     try {
       const response = await DataService.getApiV1DataProjectsByProjectKeySessions({
           projectKey,
@@ -69,6 +70,7 @@
       sessions = append ? [...sessions, ...page] : page;
       total = response.total;
       nextCursor = response.next_cursor;
+      loadError = "";
       if (!append) {
         activeIndex = 0;
         targetProject = "";
@@ -79,6 +81,7 @@
     } catch (error) {
       if (isAbortError(error) || !sessionsRead.isCurrent(signal)) return false;
       loadError = m.data_reclassify_session_preview_failed();
+      nextPageFailed = append;
       return false;
     } finally {
       if (sessionsRead.finish(signal)) {
@@ -199,6 +202,10 @@
   }
 </script>
 
+{#snippet loadFailure()}
+  <LoadError label={loadError} message={loadError} onRetry={() => void loadSessions(nextPageFailed)} />
+{/snippet}
+
 <section class="project-session-previews">
   <div class="preview-header">
     <Button
@@ -256,10 +263,15 @@
     </IconButton>
   </div>
 
-  {#if loading}
+  <!-- A failed later page keeps the sessions already loaded below its card. -->
+  {#if loadError && nextPageFailed && !loading}
+    {@render loadFailure()}
+  {/if}
+
+  {#if loadError && !nextPageFailed}
+    {@render loadFailure()}
+  {:else if loading}
     <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
-  {:else if loadError}
-    <p class="preview-status error-text">{loadError}</p>
   {:else if expanded && !activeSession}
     <p class="preview-status">{data.includeAutomatedPreviews
       ? m.data_reclassify_session_preview_no_message()
@@ -270,7 +282,7 @@
         {#if messagesLoadingId === activeSession.id}
           <p class="preview-status">{m.data_reclassify_session_preview_loading()}</p>
         {:else if messagesError}
-          <p class="preview-status error-text">{messagesError}</p>
+          <LoadError label={messagesError} message={messagesError} onRetry={() => void loadMessages(activeSession.id)} />
         {:else if activeMessages.length === 0}
           <p class="preview-status">{m.data_reclassify_session_preview_no_message()}</p>
         {:else}

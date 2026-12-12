@@ -520,9 +520,13 @@ func claudeParseFile(
 		}
 	}
 
+	var recordedForkParent string
 	for _, record := range lineageRecords {
 		if id := claudeDerivedFromLauncher(record, sessionID); id != "" {
 			launcherSessionID = id
+		}
+		if id := claudeDerivedFromForkParent(record); id != "" && id != sessionID {
+			recordedForkParent = id
 		}
 	}
 	if launcherSessionID != "" {
@@ -655,6 +659,15 @@ func claudeParseFile(
 	if lineage != nil && len(results) > 0 {
 		results[0].Session.RelationshipType = RelContinuation
 	}
+	// A launcher takes the parent link, so keep the fork source apart.
+	if launcherSessionID != "" && len(results) > 0 {
+		switch {
+		case recordedForkParent != "":
+			results[0].Session.ForkedFromSessionID = recordedForkParent
+		case lineage != nil:
+			results[0].Session.ForkedFromSessionID = lineage.parentSessionID
+		}
+	}
 
 	// Classify termination status for each result. All forks
 	// from a single file share lastLineFailed because a
@@ -677,7 +690,7 @@ func claudeParseFile(
 		}
 		results[i].Session.TerminationStatus = Classify(
 			results[i].Messages,
-			lastAssistantStopReason(results[i].Messages),
+			opts.stopReason(results[i].Messages),
 			lastLineFailed,
 		)
 		results[i].Session.claudeRenameSeen = renameSeen
@@ -742,7 +755,7 @@ type claudeCompactField struct {
 // claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
 // some top-level fields, and some fields of four nested objects.
 type claudeCompactEntry struct {
-	top           [10]claudeCompactField
+	top           [11]claudeCompactField
 	snapshot      [1]claudeCompactField
 	message       [5]claudeCompactField
 	toolUseResult [3]claudeCompactField
@@ -765,6 +778,7 @@ func newClaudeCompactEntry() claudeCompactEntry {
 			{name: "promptSource"},
 			{name: "turnOrigin"},
 			{name: "effort"},
+			{name: "planContent"},
 		},
 		snapshot: [...]claudeCompactField{{name: "timestamp"}},
 		message: [...]claudeCompactField{
@@ -968,20 +982,45 @@ func writeClaudeCompactSeparator(b *strings.Builder, first *bool) {
 	b.WriteByte(',')
 }
 
+// lastAssistantMessage returns the most recent non-system assistant message.
+func lastAssistantMessage(messages []ParsedMessage) ParsedMessage {
+	for _, m := range slices.Backward(messages) {
+		if !m.IsSystem && m.Role == RoleAssistant {
+			return m
+		}
+	}
+	return ParsedMessage{}
+}
+
 // lastAssistantStopReason returns the StopReason of the most
 // recent assistant message in the slice, or "" when there is
 // none. Used by Classify to decide between awaiting_user and
 // clean for sessions that ended without an orphan tool_use.
 func lastAssistantStopReason(messages []ParsedMessage) string {
-	for _, v := range slices.Backward(messages) {
-		if v.IsSystem {
-			continue
-		}
-		if v.Role == RoleAssistant {
-			return v.StopReason
-		}
+	m := lastAssistantMessage(messages)
+	return m.StopReason
+}
+
+// stopReason reads how the last turn stopped. Other agents share this
+// transcript format, so Claude Code's own notices count only for it.
+func (o claudeParseOptions) stopReason(messages []ParsedMessage) string {
+	if o.claudeCode {
+		return claudeStopReason(messages)
 	}
-	return ""
+	return lastAssistantStopReason(messages)
+}
+
+// claudeStopReason is lastAssistantStopReason for Claude Code transcripts.
+// Claude Code ends a run it can't continue, such as one that isn't logged in,
+// with a message it writes itself: model "<synthetic>", stop_reason
+// "stop_sequence". That counts as a finished turn. A real model's
+// stop_sequence doesn't.
+func claudeStopReason(messages []ParsedMessage) string {
+	m := lastAssistantMessage(messages)
+	if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
+		return "end_turn"
+	}
+	return m.StopReason
 }
 
 // claudeParseSessionFrom parses only new lines from a Claude JSONL
@@ -1410,6 +1449,19 @@ func claudeSessionIdentityUpdate(line string, stored claudeStoredIdentity) bool 
 		strings.TrimSpace(gjson.Get(line, "sessionKind").Str) != ""
 }
 
+// claudeAcceptedPlanSubtype tags the prompt Claude Code writes when a person
+// accepts a plan with the context cleared, which it marks with planContent.
+func claudeAcceptedPlanSubtype(e dagEntry) string {
+	if e.entryType != "user" {
+		return ""
+	}
+	plan := gjson.Get(e.line, "planContent")
+	if plan.Type != gjson.String || plan.Str == "" {
+		return ""
+	}
+	return SourceSubtypeAcceptedPlan
+}
+
 func isHiddenClaudeMeta(line string) bool {
 	origin := gjson.Get(line, "origin.kind").Str
 	return gjson.Get(line, "isMeta").Bool() &&
@@ -1753,6 +1805,7 @@ func extractMessagesFrom(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -1760,6 +1813,10 @@ func extractMessagesFrom(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {
@@ -2386,13 +2443,17 @@ func queuedCommandMessage(
 			PromptSource:  q.promptSource,
 		}
 	}
+	subtype := "queued_command"
+	if isHarnessMessage(q.prompt) {
+		subtype = SourceSubtypeHarnessMessage
+	}
 	return ParsedMessage{
 		Role:          RoleUser,
 		Content:       q.prompt,
 		Timestamp:     q.timestamp,
 		ContentLength: len(q.prompt),
 		SourceType:    "user",
-		SourceSubtype: "queued_command",
+		SourceSubtype: subtype,
 		PromptSource:  q.promptSource,
 	}
 }
@@ -3248,6 +3309,7 @@ func extractMessagesContext(
 			ToolCalls:          tcs,
 			ToolResults:        trs,
 			SourceType:         e.entryType,
+			SourceSubtype:      claudeAcceptedPlanSubtype(e),
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
@@ -3256,6 +3318,10 @@ func extractMessagesContext(
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
+		}
+
+		if e.entryType == "user" && len(trs) == 0 && isHarnessMessage(text) {
+			msg.SourceSubtype = SourceSubtypeHarnessMessage
 		}
 
 		if e.entryType == "assistant" {

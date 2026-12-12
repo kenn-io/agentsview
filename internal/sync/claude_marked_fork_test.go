@@ -63,3 +63,25 @@ func TestClaudeMarkedForkAndLaunchedHelperActivity(t *testing.T) {
 	assert.Equal(t, 3, users)
 	assert.Equal(t, 3, report.Totals.InteractiveSessions)
 }
+
+func TestClaudeLaunchedForkStoresForkSource(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o700))
+	fork := `{"type":"derived-from","v":1,"sessions":[{"id":"original","via":"fork"},{"id":"launcher","via":"subprocess","started":"fork"}]}` + "\n" +
+		claudeForkTestLine("user", "u1", "null", "fork", "00", "")
+	require.NoError(t, os.WriteFile(filepath.Join(project, "fork.jsonl"), []byte(fork), 0o600))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:   "local", IDPrefix: "remote~",
+	})
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+
+	session, err := database.GetSession(ctx, "remote~fork")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "remote~original", session.ForkedFromSessionID)
+}

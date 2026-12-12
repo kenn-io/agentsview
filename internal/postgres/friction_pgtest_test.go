@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,10 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestPushSchemaCurrentRequiresFrictionTables(t *testing.T) {
@@ -135,6 +139,99 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	assert.Equal(t, 2, count)
 	assert.Equal(t, friction.RulesVersion, version)
 	assert.Equal(t, hash, pgHash)
+}
+
+func TestPGPushFrictionObservedRetry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	local := testDB(t)
+	engine := sync.NewEngine(ctx, local, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {filepath.Join("..", "parser", "testdata", "fx-retry")}},
+		Machine:   "local", FrictionEnabled: true,
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Equal(t, 1, stats.Synced, "%+v", stats)
+	_, err := engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+	ps, err := New(ctx, pgURL, "agentsview", local, "machine-friction", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	defer ps.Close()
+	require.NoError(t, ps.EnsureSchema(ctx))
+	res, err := ps.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.SessionsPushed)
+
+	store, err := NewStore(ctx, pgURL, "agentsview", true)
+	require.NoError(t, err)
+	defer store.Close()
+	f := db.FrictionFindingFilter{SessionID: "fx:retry-session", Kind: "error"}
+	want, _, err := local.ListFrictionFindings(ctx, f)
+	require.NoError(t, err)
+	got, _, err := store.ListFrictionFindings(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	for i := range got {
+		assert.Equal(t, want[i].Retry, got[i].Retry)
+	}
+	assert.Equal(t, &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}, got[0].Retry)
+	assert.Nil(t, got[2].Retry)
+
+	localGroups, err := local.FrictionErrorGroups(ctx, f.SessionID, 10)
+	require.NoError(t, err)
+	require.Len(t, localGroups, 1)
+	assert.NotEmpty(t, localGroups[0].GroupKey)
+	assert.Equal(t, 3, localGroups[0].OccurrenceCount) // Includes the failure without a retry.
+	assert.Equal(t, 1, localGroups[0].SessionCount)
+	mirrorGroups, err := store.FrictionErrorGroups(ctx, f.SessionID, 10)
+	require.NoError(t, err)
+	assert.Equal(t, localGroups, mirrorGroups)
+}
+
+func TestPGPushFrictionObservedRetryWithSparseCallIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	local := testDB(t)
+	sess := db.Session{ID: "fx:sparse", Agent: "fx", Machine: "local", Project: "test", MessageCount: 2}
+	message := func(ordinal, index int, id, status, text string) db.Message {
+		return db.Message{SessionID: sess.ID, Ordinal: ordinal, Role: "assistant", ToolCalls: []db.ToolCall{{
+			ToolName: "read_file", ToolUseID: id, CallIndex: index, InputJSON: `{"path":"sample.txt"}`,
+			ResultEvents: []db.ToolResultEvent{{
+				ToolUseID: id, Source: parser.FXCompleteFileResultSourcePrefix + "read_file",
+				Status: status, Content: text, ContentLength: len(text),
+			}},
+		}}}
+	}
+	msgs := []db.Message{message(0, 2, "failed", "errored", "file not found"), message(1, 5, "retried", "completed", "sample text")}
+	require.NoError(t, local.UpsertSession(ctx, sess))
+	require.NoError(t, local.InsertMessages(ctx, msgs))
+	findings, err := ingest.ComputeSessionFriction(sess, msgs, nil, ingest.FrictionOptions{})
+	require.NoError(t, err)
+	require.NoError(t, local.UpdateSessionSignals(ctx, sess.ID, db.SessionSignalUpdate{Friction: &findings}))
+
+	ps, err := New(ctx, pgURL, "agentsview", local, "machine-friction", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	defer ps.Close()
+	require.NoError(t, ps.EnsureSchema(ctx))
+	res, err := ps.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.SessionsPushed)
+	store, err := NewStore(ctx, pgURL, "agentsview", true)
+	require.NoError(t, err)
+	defer store.Close()
+
+	filter := db.FrictionFindingFilter{SessionID: sess.ID, Kind: "error"}
+	for name, reader := range map[string]db.FrictionReader{"sqlite": local, "postgres": store} {
+		t.Run(name, func(t *testing.T) {
+			rows, _, err := reader.ListFrictionFindings(t.Context(), filter)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, new(2), rows[0].CallIndex)
+			assert.Equal(t, &db.FrictionRetry{MessageOrdinal: 1, CallIndex: 5}, rows[0].Retry)
+		})
+	}
 }
 
 func TestPGPushFrictionChangeRepushesAndUnchangedSkips(t *testing.T) {

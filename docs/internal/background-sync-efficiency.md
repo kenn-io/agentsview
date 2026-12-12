@@ -22,7 +22,10 @@ upgrade worker cannot start, the daemon falls back to an in-process sync.
 - Engine-backed watchers allow one extra callback for changed paths outside
   pending ordered work. A running pass hands over the lock after its in-flight
   reads finish. Flushes also hand off independent paths, while renames, roots,
-  lifecycle work, retries, and full syncs stay serial.
+  lifecycle work, retries, and full syncs stay serial. After each handoff the
+  pass keeps the lock for as long as the handoff took before it hands off
+  again, so a steady stream of live batches gets at most half the lock and
+  cannot hold back a full sync or root reconciliation indefinitely.
 - The daemon's floor is the background interval, ten minutes by default (see
   [`background_sync_interval`](../configuration.md#config-file)). A holder of
   `IntervalOverride` shortens it for as long as someone is watching the

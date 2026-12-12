@@ -302,6 +302,9 @@ func rewriteManifestForImport(
 	session.SourceSessionID = prefixImportedSessionID(
 		m.Origin, session.SourceSessionID,
 	)
+	session.ForkedFromSessionID = prefixImportedSessionID(
+		m.Origin, session.ForkedFromSessionID,
+	)
 	if session.ParentSessionID != nil {
 		parent := prefixImportedSessionID(m.Origin, *session.ParentSessionID)
 		session.ParentSessionID = &parent

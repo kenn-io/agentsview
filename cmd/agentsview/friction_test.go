@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/service"
 )
 
 func readFrictionGolden(t *testing.T, name string) []byte {
@@ -168,6 +170,68 @@ func TestFrictionRunLocalWithoutDaemon(t *testing.T) {
 	assert.Empty(t, stdout)
 }
 
+func seedPendingFrictionSession(t *testing.T, d *db.DB) {
+	t.Helper()
+	ended := "2026-09-14T10:00:00Z"
+	dbtest.SeedSession(t, d, "claude:pending", "proj", func(s *db.Session) { s.EndedAt = &ended })
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "claude:pending", db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v0", Hash: "h"},
+	}))
+}
+
+func TestFrictionRunDryRunReportsPendingSessions(t *testing.T) {
+	const line = "not written; incomplete preview, leaves out 1 session(s) waiting for review"
+	const note = "2026-09-14: incomplete preview, leaves out 1 session(s) waiting for review\n"
+
+	t.Run("local", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		require.NoError(t, d.Close())
+		require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
+			[]byte("[friction]\nenabled = true\n"), 0o600))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, line)
+
+		stdout, stderr, err := runInsightCommand(t, "friction", "run", "--date", "2026-09-14", "--dry-run", "--json")
+		require.NoError(t, err)
+		canonical, err := friction.CanonicalSummaryJSON([]byte(stdout))
+		require.NoError(t, err)
+		assert.Equal(t, string(canonical), stdout, "stdout stays canonical summary JSON")
+		assert.Equal(t, note, stderr)
+	})
+	t.Run("server", func(t *testing.T) {
+		dataDir := testDataDir(t)
+		d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+		seedPendingFrictionSession(t, d)
+		fixed := time.Date(2026, 9, 16, 2, 0, 0, 0, time.UTC)
+		runner := &review.Runner{Store: d, Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}
+		ts := localServerProxy(t, d, dataDir, server.WithFriction(runner, nil))
+
+		stdout, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, line)
+	})
+}
+
+func TestFrictionRunDryRunRejectsServerWithoutPendingCount(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"reports":[{"date":"2026-09-14","written":false,"summary":` +
+			string(readFrictionGolden(t, "summary.json")) + `}]}`))
+	}))
+	t.Cleanup(ts.Close)
+
+	_, _, err := runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14", "--dry-run")
+	require.ErrorContains(t, err, "too old to report whether a dry run is complete")
+
+	_, _, err = runInsightCommand(t, "friction", "run", "--server", ts.URL, "--date", "2026-09-14")
+	require.NoError(t, err, "a real run never has pending sessions")
+}
+
 func TestFrictionRunIgnoresUnrelatedInvalidSettings(t *testing.T) {
 	dataDir := testDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
@@ -204,6 +268,19 @@ func TestFrictionRunThroughDaemon(t *testing.T) {
 	jsonPatterns, _, err := runInsightCommand(t, "friction", "patterns", "--server", ts.URL, "--json")
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"patterns":[],"next_cursor":""}`, jsonPatterns)
+}
+
+func TestFrictionFindingsRetryColumn(t *testing.T) {
+	var out strings.Builder
+	require.NoError(t, printFrictionFindings(&out, &service.FrictionFindingPage{Findings: []service.FrictionFindingView{
+		{SessionID: "linked", MessageOrdinal: new(3), Retry: &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}},
+		{SessionID: "unlinked"},
+	}}))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.Equal(t, []string{"SESSION", "MSG", "RETRY", "KIND", "DETECTOR", "TITLE"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"linked", "3", "11:1"}, strings.Fields(lines[1]))
+	assert.Equal(t, []string{"unlinked", "-", "-"}, strings.Fields(lines[2]))
 }
 
 func TestFrictionFindingsAndPatterns(t *testing.T) {

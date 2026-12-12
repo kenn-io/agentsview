@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2026-01-01T10:00:00Z","uuid":"u0","sessionId":"harness-example","message":{"role":"user","content":"A typed prompt"}}
+{"type":"user","timestamp":"2026-01-01T10:00:01Z","uuid":"u1","sessionId":"harness-example","message":{"role":"user","content":"<hook_prompt hook_run_id=\"stop:abc\">Keep working</hook_prompt>"}}
+{"type":"user","timestamp":"2026-01-01T10:00:02Z","uuid":"u2","sessionId":"harness-example","message":{"role":"user","content":"[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nDelivery"}}
+{"type":"user","timestamp":"2026-01-01T10:00:03Z","uuid":"u3","sessionId":"harness-example","message":{"role":"user","content":"Delegated task node:delegated-task:abc [completed]: done"}}
+{"type":"user","timestamp":"2026-01-01T10:00:04Z","uuid":"u4","sessionId":"harness-example","message":{"role":"user","content":"Update on pull request #1 (https://example.com/pull/1), which T3 Code is watching for you:\nUpdated"}}

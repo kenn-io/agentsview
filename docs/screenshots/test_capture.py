@@ -98,7 +98,7 @@ class CaptureTest(unittest.TestCase):
             }))
             environments = []
 
-            def build_container(image, source, bundle, application, mode, environment, log_path):
+            def build_container(image, source, bundle, application, mode, environment, log_path, label=""):
                 environments.append(environment)
                 (application / "agentsview").write_bytes(b"binary")
                 (application / "frontend").mkdir()

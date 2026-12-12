@@ -316,6 +316,18 @@ describe("formatResumeResponseCommand", () => {
     );
   });
 
+  it("enters a Windows cursor cwd with PowerShell", () => {
+    expect(
+      formatResumeResponseCommand("cursor", {
+        command: "cursor agent --resume chat-7 --workspace 'C:\\work'",
+        cwd: "C:\\work\\it's",
+      }),
+    ).toBe(
+      "Set-Location -LiteralPath 'C:\\work\\it''s' -ErrorAction Stop; " +
+        "cursor agent --resume chat-7 --workspace 'C:\\work'",
+    );
+  });
+
   it("returns bare cursor command when cwd is unavailable", () => {
     expect(
       formatResumeResponseCommand("cursor", {

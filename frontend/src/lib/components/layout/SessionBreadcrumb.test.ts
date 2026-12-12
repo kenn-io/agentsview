@@ -11,7 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import { ApiError, setServerUrl } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -1474,6 +1474,58 @@ describe("SessionBreadcrumb", () => {
     expect(badge?.getAttribute("title")).toBe(badge?.textContent?.trim());
 
     unmount(component);
+  });
+
+  describe("Copy link to session", () => {
+    const flag = "__KIT_UI_HOST_APP_LINK_BASE__";
+
+    const id = "run:123456789abcdef";
+
+    async function copyLink(): Promise<string | undefined> {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { id }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document
+        .querySelector(".link-btn")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+      unmount(component);
+      return vi.mocked(copyToClipboard).mock.calls.at(-1)?.[0];
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, flag);
+      setServerUrl("");
+      router.replace("sessions", {});
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each([
+      { name: "flag set on this computer", flagged: true, remote: false },
+      { name: "flag missing", flagged: false, remote: false },
+      { name: "flag set with a remote server", flagged: true, remote: true },
+    ])("copies the router href with the host base only for $name", async ({ flagged, remote }) => {
+      if (flagged) {
+        Object.defineProperty(window, flag, {
+          configurable: true,
+          value: "host://app/",
+        });
+      }
+      if (remote) setServerUrl("https://other.example");
+      router.replace("sessions", { project: "app" });
+      const href = router.buildSessionHref(id);
+      expect(href).toBe("/sessions/run/123456789abcdef?project=app");
+      expect(await copyLink()).toBe(
+        flagged && !remote
+          ? "host://app/sessions/run/123456789abcdef?project=app"
+          : window.location.origin + href,
+      );
+    });
   });
 
   describe("copy-link timer", () => {

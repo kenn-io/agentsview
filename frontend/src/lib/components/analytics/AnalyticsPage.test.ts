@@ -214,12 +214,48 @@ describe("AnalyticsPage outcome window", () => {
     settings.githubConfigured = false;
     await flushEffects();
     expect(document.querySelector(".outcome-container")?.textContent).toContain(
-      "Configure GitHub in Settings",
+      "Add a GitHub token",
     );
     expect(document.querySelector(".outcome-load-prs")).toBeNull();
     settings.githubConfigured = true;
     await flushEffects();
     expect(document.querySelector(".outcome-load-prs")).not.toBeNull();
+  });
+
+  it("sends one pull-request request when the token arrives and totals load", async () => {
+    const load = await start();
+    load.mockRestore();
+    settings.githubConfigured = false;
+    await flushEffects();
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      Response.json({
+        outcome_stats: {
+          repos_active: 1,
+          commits: 2,
+          loc_added: 3,
+          loc_removed: 0,
+          files_changed: 1,
+          ...(requestUrl(url).includes("include_github_outcomes=true")
+            ? { prs_opened: 7, prs_merged: 5 }
+            : {}),
+        },
+      }),
+    );
+
+    settings.githubConfigured = true;
+    await flushEffects();
+    document.querySelector<HTMLButtonElement>(".outcome-load-prs")!.click();
+
+    await vi.waitFor(() =>
+      expect(document.querySelector(".outcome-container")?.textContent).toContain(
+        "Pull requests opened",
+      ),
+    );
+    expect(
+      fetch.mock.calls
+        .map(([url]) => requestUrl(url))
+        .filter((url) => url.includes("include_github_outcomes=true")),
+    ).toHaveLength(1);
   });
 
   it.each([

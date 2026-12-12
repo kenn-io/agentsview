@@ -2450,22 +2450,39 @@ parser upgrade. It reads the current source file.
 transcript with its native companions, a Pi transcript, or a Codex thread with
 its history for an existing local checkout, then prints a resume command. It
 reads the local archive without starting a daemon and finds originals in
-configured local roots, remote mirrors, configured S3 roots, or, for Claude and
-Codex, configured archive snapshots (`[[archive_sources]]` with `snapshot` and
-`repository`). For a snapshot-backed session, it installs the files kept by
-that snapshot without changing the archive or keeping an on-disk cache, and
-refuses when the snapshot is unconfigured, missing, or busy, or when saved
-records are ambiguous. Directory captures cannot materialize native sessions,
-and Pi sessions are not installed from snapshots. Archive-only Claude fork
-sessions cannot be installed; select a session with a native Claude UUID. The
-transcript and companions together are limited to 512 MiB. `--server`,
-`--server-token-file`, and `--pg` are
-unavailable. Use `--json` for the source, installed paths, checkout, command,
-and installed or unchanged status. Claude's native home and supported
-environment overrides determine the destination, independently of discovery
-roots. Local companions must resolve inside the configured root when the
-transcript is inside it; an externally linked project is confined to that
-project. Remote mirror files must remain inside the mirror root.
+configured local roots, remote mirrors, or configured S3 roots. Claude and
+Codex also support configured archive snapshots (`[[archive_sources]]` with
+`snapshot` and `repository`), the local retained archive, and configured
+directory attachments that own the session; Pi has no retained captures and
+uses none of these archive sources. For local sessions, configured originals
+are tried first; a retained original is used when the configured source is
+unavailable. A seeded local session can use a uniquely matching recorded source
+without reparsing. If an owning snapshot is unavailable before selection, an
+equivalent configured directory attachment can be used. Recovery installs the
+saved files without changing the archive or keeping an on-disk cache. It
+refuses ambiguous saved records or a busy owning snapshot.
+
+Retained and directory recovery needs an idle, prepared raw vault. Stop the
+owner and retry if the vault is busy; an unprepared vault or an uncheckpointed
+directory database requires its owner to prepare it first. Directory recovery
+takes the existing application lock in shared read-only mode; attach the
+directory or start its owner once to create the lock before using recovery.
+Reconstruction requires temporary scratch space. Snapshot recovery also needs
+scratch space for a saved archive database of up to 16 GiB and holds a
+snapshot repository lease; if the repository is busy, retry after the other
+operation finishes.
+
+Archive-only Claude fork sessions cannot be installed; select a session with a
+native Claude UUID. The transcript and companions together are limited to 512
+MiB and are buffered in memory. `--server`, `--server-token-file`, and `--pg`
+are unavailable. Use `--json` for the source, installed paths, checkout,
+command, and installed or unchanged status. Archive recovery reports
+`snapshot:<id>`, `directory:<archive-id>`, or `retained:<archive-id>` as its
+source. Claude's native home and supported environment overrides determine the
+destination, independently of discovery roots. Local companions must resolve
+inside the configured root when the transcript is inside it; an externally
+linked project is confined to that project. Remote mirror files must remain
+inside the mirror root.
 An explicitly set `CLAUDE_CONFIG_DIR` must be an absolute path; the printed
 command preserves its spelling so Claude uses the same credentials.
 
@@ -2884,6 +2901,16 @@ existing debounce, credentials, embedding work, and push cadence.
 PostgreSQL read target without starting a local archive or claiming to refresh
 hosted data.
 
+When a Claude Code or Codex session compacts, `--hook` also prints one line
+telling the agent to search that session's earlier history with
+`search_content` before reading its transcript file. Codex reports a manual
+compaction at the start of the next turn, so a Codex session closed right after
+one gets the line when it resumes. For a Codex thread that was
+reverted, the line also names the session holding its turns since the revert.
+For turns from before a fork or revert, it tells the agent to search each parent
+session up the chain and to confirm anything found only there, since a parent
+may hold turns the fork or revert dropped.
+
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
 If a link cannot be written, AgentsView queues it for up to seven days and retries it when a writable daemon or direct archive writer starts; setting or clearing the parent cancels an older queued link.
@@ -2962,13 +2989,25 @@ agentsview friction unlink <fingerprint>
   digest yet. Pass `--date` to build one day, `--rebuild` to rebuild an
   existing day while keeping the sessions it already covered, and `--dry-run`
   to compute without writing. It prints one summary line per day, or the
-  summary JSON with `--json`.
+  summary JSON with `--json`. When sessions on a day are still waiting for
+  review, a dry run says its preview is incomplete and how many sessions it
+  leaves out, on the day's line or, with `--json`, on stderr. The HTTP API
+  reports the count as `sessions_pending`. A dry run against a server too old
+  to report it fails. On a PostgreSQL hub, sessions the hub can't review
+  because their source never reviewed or skipped them aren't counted as left
+  out.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks
   recurring patterns by occurrences and shows each pattern's Kata issue.
   `--kind` accepts `correction`, `error`, `workaround`, `deferral`, `pattern`,
-  `frustration`, and `interruption`.
+  `frustration`, and `interruption`. The `RETRY` column points to the first
+  later successful call in the same session as `message_ordinal:call_index`.
+  JSON (including `GET /api/v1/friction/findings`) exposes the same coordinates
+  in the optional `retry` object. Links currently cover fx `read_file` and
+  `edit_file` when the tool, retained inputs, and explicit outcomes match the
+  failed-call and retry requirements. Both results must retain complete inline
+  text. Old archives without this evidence can add it by reparsing the source.
 - `friction groups` ranks current, stored tool failures by the number of calls.
   It reports each group's call and session counts and the location of its most
   recent failure. Use `--session` to count within one session and `--limit` to
@@ -3000,8 +3039,8 @@ ______________________________________________________________________
 
 ### `agentsview mcp`
 
-Run a read-only Model Context Protocol server for assistant clients that can call
-MCP tools. The server exposes session search, listing, overview, message
+Run a Model Context Protocol server for assistant clients that can call MCP
+tools. The server exposes session search, listing, overview, message
 retrieval, content search, and usage-summary tools over the same service layer
 as the CLI and HTTP API. For setup examples and operational guidance, see
 [MCP Server](/docs/mcp/).

@@ -1,6 +1,6 @@
 import { test, expect, Page, Locator } from '@playwright/test';
 import { join } from 'path';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 
 const DIR = process.env.SCREENSHOT_DIR;
 const manifestPath = process.env.SCREENSHOT_MANIFEST;
@@ -17,12 +17,44 @@ const CAPTURE_STYLE = `
 `;
 const PG_BASE_URL = process.env.PG_BASE_URL || '';
 
+// API requests each page has in flight. Event streams stay open and are not counted.
+const inFlight = new WeakMap<Page, Set<object>>();
+
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(CAPTURE_NOW);
+  const requests = new Set<object>();
+  inFlight.set(page, requests);
+  page.on('request', (request) => {
+    if (!new URL(request.url()).pathname.startsWith('/api/')) return;
+    if (request.resourceType() === 'eventsource') return;
+    if ((request.headers().accept || '').includes('text/event-stream')) return;
+    requests.add(request);
+  });
+  const done = (request: object) => requests.delete(request);
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
 });
 
+// Wait until the page has had no API request in flight for a short quiet
+// period, then for fonts and two rendered frames, so charts drawn from the
+// last response are on screen. Every screenshot waits for this, because
+// captures run in parallel and a busy server answers more slowly.
+async function settle(page: Page) {
+  const requests = inFlight.get(page)!;
+  let quietSince = Date.now();
+  for (;;) {
+    if (requests.size > 0) quietSince = Date.now();
+    else if (Date.now() - quietSince >= 200) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+}
+
 async function snap(page: Page, name: string) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   await page.screenshot({
     animations: 'disabled',
     style: CAPTURE_STYLE,
@@ -46,7 +78,7 @@ async function overflowHeight(loc: Locator): Promise<number> {
 
 async function snapEl(loc: Locator, name: string) {
   const page = loc.page();
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   const size = page.viewportSize();
   const overflow = size ? await overflowHeight(loc) : 0;
   if (size && overflow > 0) {
@@ -70,7 +102,7 @@ async function snapRange(
   last: Locator,
   name: string
 ) {
-  await page.evaluate(() => document.fonts.ready);
+  await settle(page);
   const firstBox = await first.boundingBox();
   const lastBox = await last.boundingBox();
   if (!firstBox || !lastBox) {
@@ -100,15 +132,15 @@ async function waitForApp(page: Page) {
   await page.waitForSelector('.session-item', {
     timeout: 15_000,
   });
-  // Let analytics charts render
-  await page.waitForTimeout(3000);
+  await settle(page);
 }
 
 async function setDateRange1Y(page: Page) {
   const btn = page.locator('.preset-btn', { hasText: '1y' });
   if (await btn.count() > 0) {
     await btn.click();
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 }
 
@@ -159,7 +191,8 @@ test.describe('Dashboard', () => {
       .getByRole('button', { name: '90d', exact: true }).click();
     await page.keyboard.press('Escape');
     await expect(rangePicker).toHaveText('Last 90 days');
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.analytics-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   });
 
   test('full dashboard', async ({ page }) => {
@@ -489,7 +522,7 @@ test.describe('Activity dashboard', () => {
     await expect(
       page.locator('.activity-page .timeline-svg')
     ).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(2000);
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {
@@ -914,7 +947,8 @@ test.describe('Session browser', () => {
     await snap(page, 'session-label-filters');
   });
 
-  test('starred session', async ({ page }) => {
+  // Starring writes to the server, so it runs after every parallel capture.
+  test('starred session', { tag: '@serial' }, async ({ page }) => {
     // Star the first session using 's' key
     await selectFirstSession(page);
     await page.keyboard.press('s');
@@ -1288,6 +1322,7 @@ test.describe('Message viewer', () => {
     if (!box) {
       throw new Error('code-block has no bounding box');
     }
+    await settle(page);
     await page.screenshot({
       style: CAPTURE_STYLE,
       path: join(DIR, 'code-block-copy-btn.png'),
@@ -2058,6 +2093,7 @@ test.describe('Follow latest', () => {
     // whole 1440px header bar drowns it visually. Crop to a tight
     // ~240×56 box centered on the button so the active state and
     // its immediate neighbors (sort/layout) are both visible.
+    await settle(page);
     const box = await toggle.boundingBox();
     if (!box) {
       throw new Error('follow-latest toggle has no bounding box');
@@ -2109,6 +2145,23 @@ test.describe('Focused transcript mode', () => {
 test.describe('Machine labels', () => {
   test('machine labels on session items', async ({ page }) => {
     expect(PG_BASE_URL, 'PG_BASE_URL is required').not.toBe('');
+    // PostgreSQL is filled while the other captures run; wait until it
+    // serves, and stop at once if its setup failed.
+    test.setTimeout(15 * 60_000);
+    const failed = process.env.PG_SETUP_FAILED || '';
+    const deadline = Date.now() + 14 * 60_000;
+    for (;;) {
+      if (failed && existsSync(failed)) {
+        throw new Error('PostgreSQL setup failed; see the capture log');
+      }
+      const ready = await page.request.get(`${PG_BASE_URL}/api/v1/stats`).then(
+        (response) => response.ok(),
+        () => false,
+      );
+      if (ready) break;
+      if (Date.now() > deadline) throw new Error('PostgreSQL did not start');
+      await page.waitForTimeout(1_000);
+    }
 
     await page.setViewportSize(FULL);
     await page.goto(PG_BASE_URL);
@@ -2478,8 +2531,8 @@ test.describe('Usage dashboard', () => {
     await expect(
       page.locator('.usage-page .summary-cards .card').first()
     ).toBeVisible({ timeout: 10_000 });
-    // Give SVG charts time to render
-    await page.waitForTimeout(2000);
+    await expect(page.locator('.usage-content')).toHaveAttribute('aria-busy', 'false');
+    await settle(page);
   }
 
   test.beforeEach(async ({ page }) => {

@@ -115,7 +115,7 @@ the standalone install directory first in `PATH` to select it.
 
 ### Build from source
 
-Building from source requires Go 1.27.4+ with CGO and Node.js 24.22.1 or a
+Building from source requires Go 1.27.5+ with CGO and Node.js 24.22.1 or a
 later 24.x release, or 26.12.1 or later:
 
 ```bash

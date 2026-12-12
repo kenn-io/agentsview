@@ -807,11 +807,19 @@ func TestExportSkipsPushedSessionWithLocalMachine(t *testing.T) {
 	}
 }
 
-func TestExportManifestVersionTracksPRLinks(t *testing.T) {
-	for _, links := range [][]db.PRLink{nil, {{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}} {
+func TestExportManifestVersionTracksOptionalFields(t *testing.T) {
+	links := []db.PRLink{{URL: "https://github.com/owner/repo/pull/7", Host: "github.com", Repository: "owner/repo", Number: 7}}
+	for _, tt := range []struct {
+		links      []db.PRLink
+		forkedFrom string
+		version    int
+	}{{version: 5}, {links: links, version: 6}, {forkedFrom: "original", version: 9}} {
 		database := testExportDB(t)
 		store := newTestArtifactStore(t)
-		seedSession(t, database, "sess-1", "alpha", func(sess *db.Session) { sess.PRLinks = links })
+		seedSession(t, database, "sess-1", "alpha", func(sess *db.Session) {
+			sess.PRLinks = tt.links
+			sess.ForkedFromSessionID = tt.forkedFrom
+		})
 		result, err := ExportToStore(t.Context(), database, store, ExportOptions{Origin: contractOrigin})
 		require.NoError(t, err)
 		require.Equal(t, 1, result.ExportedSessions)
@@ -821,12 +829,12 @@ func TestExportManifestVersionTracksPRLinks(t *testing.T) {
 		data := readContractArtifact(t, store, ref)
 		published, err := decodeManifestWithLimits(data, productionArtifactLimits())
 		require.NoError(t, err)
-		if len(links) == 0 {
-			assert.Equal(t, 5, published.Version)
+		assert.Equal(t, tt.version, published.Version)
+		assert.Equal(t, tt.forkedFrom, published.Session.ForkedFromSessionID)
+		if len(tt.links) == 0 {
 			assert.NotContains(t, string(data), `"pr_links"`)
 		} else {
-			assert.Equal(t, 6, published.Version)
-			assert.Equal(t, links, published.Session.PRLinks)
+			assert.Equal(t, tt.links, published.Session.PRLinks)
 		}
 	}
 }

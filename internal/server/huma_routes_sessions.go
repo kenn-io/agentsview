@@ -1987,30 +1987,38 @@ func (s *Server) humaResumeSession(
 		launchDir, workspaceDir = resolveResumePaths(session)
 	}
 	buildCmd := func(quote func(string) string) string {
-		c := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
+		cmd := resumeCommandQuoted(session.Agent, tmpl, resumeTarget, model, quote)
 		if session.Agent == "claude" {
 			if req.SkipPermissions {
-				c += " --dangerously-skip-permissions"
+				cmd += " --dangerously-skip-permissions"
 			}
 			if req.ForkSession {
-				c += " --fork-session"
+				cmd += " --fork-session"
 			}
 		}
 		if session.Agent == "cursor" && workspaceDir != "" {
-			c += " --workspace " + quote(workspaceDir)
+			cmd += " --workspace " + quote(workspaceDir)
 		}
-		return c
+		return cmd
 	}
 	cmd := buildCmd(shellQuote)
+	// Users paste the copied command on the recording machine, so it uses that machine's shell.
 	responseCmd := cmd
+	sourcePath := ""
+	if session.FilePath != nil {
+		sourcePath = strings.TrimPrefix(*session.FilePath, host+":")
+	}
+	if windowsPath(launchDir) || windowsPath(sourcePath) {
+		responseCmd = buildCmd(powerShellArg)
+	}
 	switch session.Agent {
 	case "antigravity-cli":
-		responseCmd = commandInWorkspace(cmd, launchDir)
+		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
-			responseCmd = commandWithDir(cmd, launchDir)
+			responseCmd = commandWithDir(responseCmd, launchDir)
 		} else {
-			responseCmd = commandWithCwd(cmd, launchDir)
+			responseCmd = commandWithCwd(responseCmd, launchDir)
 		}
 	}
 	if req.CommandOnly {

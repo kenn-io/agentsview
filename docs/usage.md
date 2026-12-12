@@ -80,8 +80,11 @@ or worktrees count once, and each commit counts once across their branches.
 
 To include opened and merged pull request totals:
 
-1. Configure GitHub in **Settings**.
-2. Choose **Include pull requests**.
+- With no GitHub token yet, choose **Add GitHub token** in the **Outcomes**
+  panel and save a token. The panel starts loading pull request totals right
+  away.
+- With a token already added, in the panel or in **Settings**, choose **Include
+  pull requests**.
 
 AgentsView then requests GitHub data for each repository, which can take
 minutes. A **Not counted** list names any repository operations that failed, so
@@ -583,6 +586,12 @@ To open a session directly without changing your sidebar filters:
 
 If the UUID matches more than one session, use its full ID with the provider
 prefix, such as `codex:550e8400-e29b-41d4-a716-446655440000`.
+
+On the machine that runs T3 Code, you can also paste a T3 Code thread link or
+thread ID. AgentsView reads T3 Code's `statev2.sqlite` and opens the session
+that ran in that thread, or the latest one when a delegated thread was resumed.
+A `/sessions/` URL accepts a bare thread ID, or a link percent-encoded as one
+path segment.
 
 ![Open a session by ID or UUID](/docs/assets/generated/screenshots/open-session.png)
 
@@ -1215,7 +1224,10 @@ Antigravity CLI conversations use `agy --conversation` from the recorded
 workspace, which is required to resume. Local workspaces must exist; remote
 paths are used without checking them locally. Implicit-source sessions cannot be
 resumed. AgentsView cannot build the command when the server is unavailable.
-Commands for Windows workspaces require PowerShell.
+
+For a session recorded in a Windows folder, **Copy command** gives a PowerShell
+command, such as
+`Set-Location -LiteralPath 'C:\work\app' -ErrorAction Stop; claude --resume <id>`.
 
 Local Codex sessions add **Open in Codex Desktop**, which deep-links to the
 stored thread. Local Claude sessions add **Open in Claude Code**, which opens a

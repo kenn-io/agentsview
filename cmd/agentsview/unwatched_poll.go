@@ -88,6 +88,10 @@ type sharedUnwatchedPollCoordinator struct {
 	// at least this long, so polling occupies at most half of wall-clock time
 	// however slow a pass gets.
 	lastPassDuration time.Duration
+	// explicitWake reports that a wake came from a request rather than the
+	// ticker. Requests run past the owner's gap; a tick's wake is checked
+	// against the gap again when the worker takes it. Guarded by pollMu.
+	explicitWake bool
 	// pollRetained reports that a pass may have left metadata snapshots in
 	// the engine. Only the poll worker reads or writes it.
 	pollRetained bool
@@ -236,7 +240,7 @@ func (c *sharedUnwatchedPollCoordinator) run() {
 			close(request.done)
 		case <-c.ticks:
 			if c.tickDue() {
-				c.requestPoll()
+				c.wakeWorker()
 			}
 		}
 	}
@@ -275,7 +279,15 @@ func (c *sharedUnwatchedPollCoordinator) currentPollObligations() []pollingOblig
 	return append([]pollingObligation(nil), c.pollObligations...)
 }
 
+// requestPoll asks for a pass that does not wait for the owner's gap.
 func (c *sharedUnwatchedPollCoordinator) requestPoll() {
+	c.pollMu.Lock()
+	c.explicitWake = true
+	c.pollMu.Unlock()
+	c.wakeWorker()
+}
+
+func (c *sharedUnwatchedPollCoordinator) wakeWorker() {
 	select {
 	case c.pollWake <- struct{}{}:
 	default:
@@ -296,6 +308,15 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 		case <-c.pollWake:
 			if c.workerCtx.Err() != nil {
 				return
+			}
+			c.pollMu.Lock()
+			explicit := c.explicitWake
+			c.explicitWake = false
+			c.pollMu.Unlock()
+			// A tick that fired during the previous pass or its cooldown was
+			// checked against an older completion. Check it again.
+			if !explicit && !c.tickDue() {
+				continue
 			}
 			// Cooldown gate: wait until the previous pass completed at least
 			// unwatchedPollInterval ago, or as long ago as that pass ran,

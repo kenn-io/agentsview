@@ -623,6 +623,10 @@ type SyncInput struct {
 // SessionRefreshNotStartedCode identifies a refresh refused before it acquired the parent lock.
 const SessionRefreshNotStartedCode = "session_refresh_not_started"
 
+// SessionNotFoundCode identifies a sync refused because the session has no
+// transcript or is excluded or trashed.
+const SessionNotFoundCode = "session_not_found"
+
 // ErrInvalidUsageRefresh reports a usage refresh without both ID and Subagents.
 var ErrInvalidUsageRefresh = errors.New("sync: usage_refresh requires id and subagents")
 

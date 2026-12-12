@@ -798,8 +798,8 @@ func (db *DB) activityReportCandidates(
 // correlated successor and prior-model lookups in SQL parsed it many times per
 // pair through a Go callback. The last column marks messages that message
 // counts include.
-const activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, model,
-	is_system = 0 AND source_subtype <> 'tool_result'
+var activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, model,
+	is_system = 0 AND ` + CountsAsPromptSQL("source_subtype") + `
 FROM messages INDEXED BY idx_messages_velocity
 WHERE session_id IN (SELECT value FROM json_each(?))
 	AND timestamp IS NOT NULL AND timestamp != ''

@@ -81,6 +81,8 @@ type Report struct {
 	Date     string
 	Snapshot Snapshot
 	Written  bool
+	// Pending counts sessions a dry run left out because they still need review.
+	Pending int
 }
 
 var (
@@ -350,7 +352,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		Spend: fold.summary(), ArchiveSpend: archive,
 	}
 	if opts.DryRun {
-		return Report{Date: date, Snapshot: snap}, nil
+		return Report{Date: date, Snapshot: snap, Pending: stale}, nil
 	}
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)

@@ -212,6 +212,7 @@ function generatedParams(params: Partial<Record<string, unknown>>): Record<strin
 
 beforeEach(() => {
   events.setAvailable(false);
+  vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockReset().mockResolvedValue({ ids: [] });
 });
 
 describe("SessionsStore", () => {
@@ -3564,10 +3565,14 @@ describe("SessionsStore", () => {
         expect(router.sessionId).toBe(currentSessionId);
       };
     }
-    it("resolves a missing bare UUID and hands the canonical ID to the router", async () => {
-      await sessions.navigateToSession(uuid);
+    it.each([
+      { name: "bare UUID", input: uuid },
+      { name: "delegated T3 thread", input: "thread:delegated-task:command%3Amcp%3Aabc" },
+    ])("resolves a missing $name and hands the canonical ID to the router", async ({ input }) => {
+      router.navigateToSession(input);
+      await sessions.navigateToSession(input);
       expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledExactlyOnceWith(
-        { partial: uuid, raw_suffix: true, limit: 2 },
+        { partial: input, raw_suffix: true, limit: 2 },
         { signal: expect.any(AbortSignal) },
       );
       expect(sessions.activeSessionId).toBe(canonical);
@@ -3587,6 +3592,14 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBe(uuid);
       expect(sessions.activeSessionNotFound).toBe(true);
       expect(router.sessionId).toBe(uuid);
+    });
+    it("keeps a missing plain ID missing without a raw lookup", async () => {
+      router.navigateToSession("missing");
+      await sessions.navigateToSession("missing");
+      expect(SessionsService.getApiV1SessionIdsResolve).not.toHaveBeenCalled();
+      expect(sessions.activeSessionId).toBe("missing");
+      expect(sessions.activeSessionNotFound).toBe(true);
+      expect(router.sessionId).toBe("missing");
     });
     it("does not resolve an exact Claude UUID hit", async () => {
       vi.mocked(api.getSession)

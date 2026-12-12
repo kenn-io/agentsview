@@ -77,6 +77,7 @@ export * from "./dbDiagnosticEvent.ts";
 export * from "./dbDistributionBucket.ts";
 export * from "./dbDistributionBucketV1.ts";
 export * from "./dbExtractProgressStats.ts";
+export * from "./dbFrictionRetry.ts";
 export * from "./dbHeatmapEntry.ts";
 export * from "./dbHeatmapLevels.ts";
 export * from "./dbHeatmapResponse.ts";
