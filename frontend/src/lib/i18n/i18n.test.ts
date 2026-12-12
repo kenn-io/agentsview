@@ -76,6 +76,13 @@ describe("i18n locale selection", () => {
     expect(chooseInitialLocale()).toBe("zh-CN");
   });
 
+  it("uses the browser language when the stored locale is invalid", () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, "invalid");
+    vi.stubGlobal("navigator", { languages: ["fr-FR"], language: "fr-FR" });
+
+    expect(chooseInitialLocale()).toBe("fr");
+  });
+
   it("respects browser language priority", () => {
     vi.stubGlobal("navigator", {
       languages: ["en-US", "zh-CN"],

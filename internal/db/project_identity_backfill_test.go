@@ -489,3 +489,44 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestResyncWorktreeLinkFromNestedCwd(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source, err := Open(ctx, path)
+	require.NoError(t, err)
+	s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work/sub"}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RemoteResolution: export.ProjectResolutionResolved, ObservedAt: time.Now()}
+	require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+	require.NoError(t, source.Close())
+	destination := testDB(t)
+	linked := old
+	linked.RootPath, linked.RepositoryPath, linked.WorktreeRootPath = "/work", "/repo", "/work"
+	linked.WorktreeRelationship, linked.PathExact = export.WorktreeLinked, true
+	require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
+	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+	snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "/work", snapshots[s.ID].RootPath)
+	assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
+	assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
+}
+
+func TestStoredRootWithin(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored, root string
+		want               bool
+	}{
+		{"nested", "/work/sub", "/work", true},
+		{"same", "/work", "/work", false},
+		{"different folder", "/work-other/sub", "/work", false},
+		{"backslash in posix folder", `/work\sub`, "/work", false},
+		{"windows nested", `C:\work\sub`, `C:\work`, true},
+		{"filesystem root", "/work", "/", true},
+		{"same filesystem root", "/", "/", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, storedRootWithin(tc.stored, tc.root))
+		})
+	}
+}

@@ -6408,12 +6408,10 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 		t.Context())
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
-	canonicalRepo, err := filepath.EvalSymlinks(repo)
-	require.NoError(t, err)
 	assert.Equal(t, "legacy-evidence", snapshots[0].SessionID)
-	assert.Equal(t, "github.com/kenn-io/agentsview",
-		snapshots[0].NormalizedRemote)
-	assert.Equal(t, canonicalRepo, snapshots[0].WorktreeRootPath)
+	assert.Empty(t, snapshots[0].NormalizedRemote)
+	assert.Empty(t, snapshots[0].RepositoryPath)
+	assert.Empty(t, snapshots[0].WorktreeRootPath)
 	assert.Equal(t, "historical-branch", snapshots[0].GitBranch)
 	assert.Equal(t, export.CheckoutBranch, snapshots[0].CheckoutState)
 

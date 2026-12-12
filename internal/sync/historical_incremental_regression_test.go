@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestIncrementalAppendKeepsUnverifiedCodexCheckoutUnknown(t *testing.T) {
+func TestIncrementalAppendKeepsRecordedCodexCwd(t *testing.T) {
 	for _, nested := range []bool{true, false} {
 		name := "root cwd"
 		if nested {
@@ -64,10 +64,8 @@ func TestIncrementalAppendKeepsUnverifiedCodexCheckoutUnknown(t *testing.T) {
 			remoteAfter, exactAfter := snapshot()
 			assert.Equal(t, remoteBefore, remoteAfter)
 			assert.Equal(t, exactBefore, exactAfter)
-			if nested {
-				assert.Empty(t, remoteAfter, "an append must not learn today's checkout for an unverified session")
-				assert.Zero(t, exactAfter)
-			}
+			assert.Empty(t, remoteAfter, "an append must not learn today's checkout")
+			assert.Equal(t, 1, exactAfter)
 		})
 	}
 }

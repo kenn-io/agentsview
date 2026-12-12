@@ -470,7 +470,7 @@ func parseOpenClaudeSession(
 			}
 		}
 		if cwd == "" {
-			if v := gjson.Get(line, "cwd").Str; strings.TrimSpace(v) != "" {
+			if v := strings.TrimSpace(gjson.Get(line, "cwd").Str); v != "" {
 				cwd = v
 			}
 		}

@@ -498,7 +498,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 }
 
 func normalizeAntigravityCLIWorkspace(workspace string) string {
-	if strings.TrimSpace(workspace) == "" {
+	workspace = strings.TrimSpace(workspace)
+	if workspace == "" {
 		return ""
 	}
 	if strings.HasPrefix(workspace, "/") || strings.HasPrefix(workspace, `\\`) {
@@ -1001,7 +1002,9 @@ func demoteUnauthoredAntigravityCLINudges(
 }
 
 func sameAntigravityWorkspace(a, b string) bool {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
 		return false
 	}
 	if ca, cb := canonicalAntigravityWorkspace(a), canonicalAntigravityWorkspace(b); ca != "" && cb != "" {
@@ -1112,7 +1115,7 @@ func antigravityProjectMapFromLastConversations(path string) map[string]string {
 	}
 	root.ForEach(func(workspace, conversationID gjson.Result) bool {
 		id := strings.TrimSpace(conversationID.String())
-		path := firstPath(workspace.String())
+		path := strings.TrimSpace(workspace.String())
 		if id != "" && path != "" {
 			if _, exists := out[id]; !exists {
 				out[id] = path
@@ -1278,7 +1281,7 @@ func collectAntigravityHistoryMessages(
 			normalizedAntigravityPrompt(display) == antigravityCLINoToolCallNudge {
 			untaggedNudges = append(untaggedNudges, antigravityUntaggedNudgeRow{
 				timestamp: time.UnixMilli(tsMS),
-				workspace: gjson.GetBytes(line, "workspace").Str,
+				workspace: strings.TrimSpace(gjson.GetBytes(line, "workspace").Str),
 			})
 		}
 	}

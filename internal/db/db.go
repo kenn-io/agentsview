@@ -3825,10 +3825,50 @@ func applyColumnMigrations(
 					m.table, m.column, err,
 				)
 			}
+			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
+				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
+					return err
+				}
+			}
 			log.Printf(
 				"migration: added column %s.%s",
 				m.table, m.column,
 			)
+		}
+	}
+	return nil
+}
+
+// republishPathEvidenceMigration refreshes active conversation exports when
+// previously published paths become unverified. Each session gets a revision.
+func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, exec func(string, ...any) (sql.Result, error)) error {
+	var tables int
+	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes')`).Scan(&tables); err != nil {
+		return fmt.Errorf("checking conversation export tables: %w", err)
+	}
+	if tables != 2 {
+		return nil
+	}
+	var active bool
+	if err := queryRow(`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = 'conversation_export_initialized')`).Scan(&active); err != nil {
+		return fmt.Errorf("checking conversation export state: %w", err)
+	}
+	if !active {
+		return nil
+	}
+	for _, query := range []string{
+		`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
+		`INSERT INTO conversation_session_changes(session_id, revision, deleted)
+		 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id), s.deleted_at IS NOT NULL
+		 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+		 WHERE m.key = 'conversation_publication_revision'
+		 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
+		`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+		 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+		 WHERE key = 'conversation_publication_revision'`,
+	} {
+		if _, err := exec(query); err != nil {
+			return fmt.Errorf("republishing path evidence: %w", err)
 		}
 	}
 	return nil

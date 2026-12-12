@@ -1381,8 +1381,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(normCwd == normObs || strings.HasPrefix(normCwd, normObs+"/"))
 		}
 		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
-		// Remote updates ignore path verification, which stays as stored.
 		liveRemoteUpdate = !obs.SourceRecorded &&
+			!(obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked && (!existingPathExact || existingRepoPath == existingRoot)) &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
 			existing == export.ProjectResolutionResolved &&
 			obs.RemoteResolution == export.ProjectResolutionResolved &&
@@ -1401,18 +1401,14 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
-		// A source-backed root containing the stored root replaces a stored
-		// root that was only ever a cwd: no remote or recorded URL backs it,
-		// and it never was verified.
-		adoptsSourceRoot := obs.PathExact && !existingPathExact &&
-			existing == export.ProjectResolutionUnknown &&
-			existingMachine == obs.Machine &&
-			strings.TrimSpace(existingRemote) == "" &&
-			strings.TrimSpace(existingRecordedRemote) == "" &&
-			existingRepoPath == "" &&
+		// A verified worktree can replace an unverified cwd inside that root.
+		adoptsLinkedRoot := obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked &&
+			!existingPathExact && existing != export.ProjectResolutionAmbiguous &&
+			existingMachine == obs.Machine && strings.TrimSpace(existingRemote) == "" && existingNormalizedRemote == "" &&
+			strings.TrimSpace(existingRecordedRemote) == "" && existingRepoPath == "" &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) &&
 			storedRootWithin(existingRoot, obs.RootPath)
-		preserveExisting := !recordedRepair && !liveRemoteUpdate && !adoptsSourceRoot &&
+		preserveExisting := !recordedRepair && !liveRemoteUpdate && !adoptsLinkedRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -2104,7 +2100,27 @@ func loadExportProjectReferences(
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
-	out := make(map[string]export.ProjectReference, len(sessionIDs))
+	loaded, err := loadExportProjectReferencesWithDetails(ctx, q, sessionIDs, scope, memo, false)
+	return loaded.references, err
+}
+
+type exportProjectReferences struct {
+	references   map[string]export.ProjectReference
+	observations map[string]export.ProjectIdentityObservation
+}
+
+func loadExportProjectReferencesWithDetails(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+	includeObservations bool,
+) (exportProjectReferences, error) {
+	out := exportProjectReferences{references: make(map[string]export.ProjectReference, len(sessionIDs))}
+	if includeObservations {
+		out.observations = make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
+	}
 	if len(sessionIDs) == 0 {
 		return out, nil
 	}
@@ -2142,9 +2158,12 @@ func loadExportProjectReferences(
 				withheld = full.Resolution == export.ProjectResolutionResolved && full.Identity != nil
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
+			if includeObservations {
+				out.observations[obs.SessionID] = obs
+			}
 			ref := resolveExportProjectRef(obs, scope, memo)
 			ref.PathWithheld = withheld
-			out[obs.SessionID] = ref
+			out.references[obs.SessionID] = ref
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterating session project identity snapshots: %w", err)
@@ -2412,7 +2431,7 @@ func newUUIDv4() (string, error) {
 
 // storedRootWithin reports whether stored is a strict descendant of root.
 func storedRootWithin(stored, root string) bool {
-	normStored, ok1 := export.NormalizeStoredRootPath(stored)
-	normRoot, ok2 := export.NormalizeStoredRootPath(root)
-	return ok1 && ok2 && strings.HasPrefix(normStored, normRoot+"/")
+	storedPath, storedOK := export.NormalizeStoredRootPath(stored)
+	rootPath, rootOK := export.NormalizeStoredRootPath(root)
+	return storedOK && rootOK && storedPath != rootPath && strings.HasPrefix(storedPath, strings.TrimSuffix(rootPath, "/")+"/")
 }

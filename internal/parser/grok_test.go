@@ -1396,3 +1396,15 @@ func TestGrokSourceRepository(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })
 	}
 }
+
+func TestGrokRecordedPathsKeepWhitespace(t *testing.T) {
+	data, err := json.Marshal(map[string]any{
+		"git_root_dir":         filepath.Join(t.TempDir(), "worktree "),
+		"source_workspace_dir": filepath.Join(t.TempDir(), "repository "),
+		"session_kind":         "worktree",
+	})
+	require.NoError(t, err)
+	summary := decodeGrokSummary(data)
+	assert.True(t, strings.HasSuffix(grokSourceRoot(summary), "worktree "))
+	assert.True(t, strings.HasSuffix(grokSourceRepository(summary), "repository "))
+}

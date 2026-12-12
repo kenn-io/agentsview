@@ -1279,6 +1279,15 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 	}
 }
 
+func firstPath(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 // grokSourceRoot returns the recorded git root only when it is an absolute
 // path with exact bytes. The producer converts paths with to_string_lossy, so
 // a replacement character marks bytes that cannot be recovered.
@@ -1306,14 +1315,8 @@ func grokSourceRepository(summary grokSummaryFields) string {
 func grokProjectAndCwd(
 	ctx context.Context, summary grokSummaryFields, projectHint string,
 ) (project, cwd string) {
-	cwd = firstPath(
-		summary.Cwd,
-		summary.GitRootDir,
-	)
-	projectCwd := firstPath(
-		summary.SourceWorkspaceDir,
-		cwd,
-	)
+	cwd = firstPath(summary.Cwd, summary.GitRootDir)
+	projectCwd := firstPath(summary.SourceWorkspaceDir, cwd)
 	if projectCwd != "" {
 		if p := ExtractProjectFromCwdWithBranchContext(ctx, projectCwd, summary.HeadBranch); p != "" {
 			return p, cwd

@@ -2258,7 +2258,7 @@ agentsview export sessions [flags]
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Deprecated: add `start_folder` to `--fields`              |
 | `--include-locality`  | `false` | Deprecated: add `locality` to `--fields`                  |
-| `--fields`            |         | Comma-separated session fields to write; default is all   |
+| `--fields`            |         | Comma-separated session fields to write; excludes start_folder, project_root, and locality by default |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
@@ -2285,8 +2285,10 @@ Cancel the command to stop waiting. If the backfill fails or the daemon is
 unavailable, the error includes recovery commands. Archive-only databases
 cannot run the backfill; finish it on the writable source and restore an
 archive that already contains the evidence.
-A `--fields` list without `project` does not use this evidence, so it
-exports without waiting.
+A `--fields` list without `project` or `project_root` does not use this
+evidence, so it exports without waiting. `project_root` adds the local path
+used for a `machine_root` identity; it is omitted for other origins and
+identities.
 
 Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
@@ -2996,6 +2998,17 @@ agentsview friction unlink <fingerprint>
   to report it fails. On a PostgreSQL hub, sessions the hub can't review
   because their source never reviewed or skipped them aren't counted as left
   out.
+- Before it builds a day, `friction run` reviews that day's sessions that haven't
+  been reviewed yet, such as ones synced while Friction Log was off. A dry run
+  reviews nothing.
+- When Friction Log is off, `friction run` in a terminal asks whether to turn it
+  on. Answering yes saves the setting, restarts the running server if there is
+  one, and runs the review. A restarted server also reviews your other sessions
+  in the background. It doesn't ask with `--dry-run`, `--json`, or
+  `--format json`, when the server can't restart itself, or when the archive
+  can't build digests; the error then says how to turn Friction Log on, or that
+  the archive doesn't support it. A `--date` that isn't a complete day in the
+  server's Friction Log time zone is refused before anything is turned on.
 - `friction digest` prints the latest digest as Markdown unless you pass
   `--date` or a range; pass `--format json` to print the stored summary JSON.
 - `friction findings` lists stored findings, while `friction patterns` ranks

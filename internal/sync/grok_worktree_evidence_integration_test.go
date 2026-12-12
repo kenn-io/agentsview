@@ -265,3 +265,38 @@ func TestGrokDeletedWorktreeKeepsLink(t *testing.T) {
 	}
 	require.FailNow(t, "linked session missing after reparse")
 }
+
+func TestGrokWorktreeUpgradeFromNestedCwd(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	cwd := filepath.Join(f.wt, "sub")
+	require.NoError(t, os.Mkdir(cwd, 0o755))
+	f = startGrokEvidence(t, f, []grokEvidenceCase{{"nested-cwd", cwd, f.wt, f.repo, true}})
+	before, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Equal(t, export.WorktreeLinked, before[0].WorktreeRelationship)
+	require.NoError(t, f.database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
+			SET root_path = ?, repository_path = '', worktree_root_path = '', worktree_relationship = 'unknown', path_exact = 0
+			WHERE session_id = 'grok:nested-cwd'`, cwd)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:nested-cwd'`)
+		return err
+	}))
+	engine := sync.NewEngine(t.Context(), f.database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {f.sessions}}, Machine: "local"})
+	engine.SyncAll(t.Context(), nil)
+	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	assert.Equal(t, f.wt, snapshots[0].RootPath)
+	assert.Equal(t, f.repo, snapshots[0].RepositoryPath)
+	assert.Equal(t, export.WorktreeLinked, snapshots[0].WorktreeRelationship)
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	assert.Equal(t, export.WorktreeLinked, result.Rows[0].ProjectReference.Worktree.Relationship)
+	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
+	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RepositoryKey)
+}

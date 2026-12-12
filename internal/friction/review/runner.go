@@ -219,6 +219,37 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 	return rep, nil
 }
 
+// reviewable keeps the subjects a report can include. It also returns
+// ErrStaleSubjects when a writable store holds sessions saved under other
+// rules, saying to upgrade when they came from a newer AgentsView.
+func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, int, error) {
+	subjects := make([]db.FrictionSubject, 0, len(all))
+	stale, newer := 0, 0
+	for _, s := range all {
+		switch {
+		case s.RulesVersion == friction.SkippedRulesVersion:
+		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
+		case r.Store.ReadOnly() && s.RulesVersion == "":
+			// A replica cannot review sessions whose source has review disabled.
+		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
+			if friction.RulesVersionCurrent(s.RulesVersion) {
+				newer++
+			} else {
+				stale++
+			}
+		default:
+			subjects = append(subjects, s)
+		}
+	}
+	if newer > 0 {
+		return subjects, stale + newer, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
+	}
+	if stale > 0 {
+		return subjects, stale, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	}
+	return subjects, 0, nil
+}
+
 func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) (Report, error) {
 	loc := r.loc()
 	if !timeutil.IsValidDate(date) {
@@ -244,22 +275,9 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	sortSubjects(all)
-	subjects := make([]db.FrictionSubject, 0, len(all))
-	stale := 0
-	for _, s := range all {
-		switch {
-		case s.RulesVersion == friction.SkippedRulesVersion:
-		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
-		case r.Store.ReadOnly() && s.RulesVersion == "":
-			// A replica cannot review sessions whose source has review disabled.
-		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
-			stale++
-		default:
-			subjects = append(subjects, s)
-		}
-	}
-	if stale > 0 && !opts.DryRun {
-		return Report{}, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+	subjects, pending, err := r.reviewable(all, date)
+	if err != nil && !opts.DryRun {
+		return Report{}, err
 	}
 
 	ids := make([]string, len(subjects))
@@ -352,7 +370,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		Spend: fold.summary(), ArchiveSpend: archive,
 	}
 	if opts.DryRun {
-		return Report{Date: date, Snapshot: snap, Pending: stale}, nil
+		return Report{Date: date, Snapshot: snap, Pending: pending}, nil
 	}
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
@@ -418,15 +436,62 @@ func (r *Runner) backfillDays() int {
 // other dates. Each build rechecks subjects under the caller's sync barrier.
 func (r *Runner) CatchUp(ctx context.Context) ([]Report, error) {
 	var reports []Report
-	err := r.catchUp(ctx, nil, func(rep Report) { reports = append(reports, rep) })
+	err := r.catchUp(ctx, nil, nil, func(rep Report) { reports = append(reports, rep) })
 	return reports, err
+}
+
+// reviewDate reviews the sessions a build of date would read that have no
+// rules version or an older one. Findings stamped by a newer rules version are
+// left alone, so a downgrade never overwrites them. A single date without a
+// rebuild returns its saved digest unchanged, so nothing is reviewed for it.
+// Each session takes exclusive separately, so sync waits for at most one review.
+func (r *Runner) reviewDate(
+	ctx context.Context, date string, includeDigested bool,
+	exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error,
+) error {
+	var subjects []db.FrictionSubject
+	skip := false
+	err := runExclusive(exclusive, func() error {
+		if !includeDigested {
+			existing, err := r.Store.GetFrictionDigest(ctx, date)
+			if err != nil || existing != nil {
+				skip = err == nil
+				return err
+			}
+		}
+		var err error
+		subjects, err = r.Store.FrictionSubjectsForDate(ctx, date, r.loc(), includeDigested)
+		return err
+	})
+	if err != nil || skip {
+		return err
+	}
+	for _, s := range subjects {
+		if friction.RulesVersionCurrent(s.RulesVersion) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := runExclusive(exclusive, func() error { return reviewSession(ctx, s.SubjectID) })
+		if err != nil {
+			return fmt.Errorf("reviewing sessions for %s: %w", date, err)
+		}
+	}
+	return nil
 }
 
 // catchUp passes each written report to onBuilt. The scheduled job passes nil
 // so each snapshot is dropped once its digest is saved; a long backfill does
 // not hold every day's findings in memory.
+//
+// With reviewSession, each day is reviewed before it is built, and a day that
+// still has stale sessions is reported after the later days are built. Without
+// it, such a day is deferred to a later pass.
 func (r *Runner) catchUp(
-	ctx context.Context, exclusive func(func() error) error, onBuilt func(Report),
+	ctx context.Context, exclusive func(func() error) error,
+	reviewSession func(context.Context, string) error, onBuilt func(Report),
 ) error {
 	loc := r.loc()
 	today := localDate(r.now(), loc)
@@ -485,13 +550,23 @@ func (r *Runner) catchUp(
 	for _, date := range diagnosticDates {
 		dates[date] = true
 	}
+	var unbuilt []error
 	for _, date := range slices.Sorted(maps.Keys(dates)) {
+		if reviewSession != nil {
+			if err := r.reviewDate(ctx, date, true, exclusive, reviewSession); err != nil {
+				return err
+			}
+		}
 		work := func() error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			rep, err := r.BuildDate(ctx, date, BuildOptions{Rebuild: true})
 			if errors.Is(err, ErrStaleSubjects) {
+				if reviewSession != nil {
+					unbuilt = append(unbuilt, err)
+					return nil
+				}
 				log.Printf("friction review: deferring %s: %v", date, err)
 				return nil
 			}
@@ -503,16 +578,11 @@ func (r *Runner) catchUp(
 			}
 			return nil
 		}
-		if exclusive == nil {
-			err = work()
-		} else {
-			err = exclusive(work)
-		}
-		if err != nil {
+		if err := runExclusive(exclusive, work); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(unbuilt...)
 }
 
 // Rerender rebuilds a digest's Markdown and summary JSON from its frozen

@@ -2010,18 +2010,17 @@ func (d *DB) CopySessionMetadataFrom(
 					)
 				)
 			) AND NOT (
-				-- A rebuilt row whose source proved its root keeps it over an
-				-- old unverified row that only recorded a cwd inside that root
-				-- and had no remote evidence.
+				-- A verified worktree replaces an archived cwd within its root.
 				session_project_identity_snapshots.path_exact = 1
+				AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
 				AND session_project_identity_snapshots.machine = excluded.machine
-				AND excluded.remote_resolution = 'unknown'
+				AND excluded.remote_resolution != 'ambiguous'
+				AND excluded.normalized_remote = ''
 				AND trim(excluded.git_remote) = ''
 				AND trim(excluded.recorded_git_remote) = ''
 				AND excluded.repository_path = ''
 				AND excluded.worktree_root_path IN ('', excluded.root_path)
 				AND NOT excluded.path_exact
-				AND trim(session_project_identity_snapshots.root_path) != ''
 				AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root

@@ -59,6 +59,13 @@ describe("messageColors store", () => {
     expect(store.preset).toBe("default");
   });
 
+  it("ignores wrong types in saved colors and patterns", async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ colors: { user: 42 }, patterns: "true" }));
+    const store = await loadStore();
+    expect(store.colors).toEqual({});
+    expect(store.patterns).toBe(false);
+  });
+
   it("ignores a value that is not a color", async () => {
     const store = await loadStore();
     store.setColor("user", "blue");
