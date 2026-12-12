@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,69 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 			}
 		} else if row.ProjectReference.Identity != nil {
 			assert.Empty(t, row.ProjectReference.Identity.RootKey)
+		}
+	}
+}
+
+// A legacy archive recorded a Grok cwd as the root and never verified it.
+// Reparsing adopts the source's exact root when no other evidence disagrees,
+// and keeps a root that was relocated or backed by a remote.
+func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
+	root := t.TempDir()
+	sep := string(filepath.Separator)
+	recorded := filepath.VolumeName(root) + sep + "recorded" + sep
+	cwd := recorded + "repo" + sep + "subdir"
+	for _, id := range []string{"gone", "relocated", "remote"} {
+		dir := filepath.Join(root, id, id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, id, cwd, recorded+"repo")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
+		usage := `{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(usage), 0o644))
+	}
+	relocated := recorded + "moved"
+	for _, resync := range []bool{false, true} {
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"})
+		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 3)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			// What a build before path evidence stored: the cwd as an unknown root.
+			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots
+				SET path_exact = 0, root_path = ?, repository_path = '', worktree_root_path = '',
+					remote_resolution = 'unknown', key = 'sha256:legacy-cwd', git_remote = '', normalized_remote = ''`, cwd); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:relocated'`, relocated); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots
+				SET remote_resolution = 'resolved', key = 'github.com/o/r', git_remote = 'https://github.com/o/r.git', normalized_remote = 'github.com/o/r'
+				WHERE session_id = 'grok:remote'`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`UPDATE sessions SET data_version = 224`)
+			return err
+		}))
+		if resync {
+			engine.ResyncAll(t.Context(), nil)
+		} else {
+			engine.SyncAll(t.Context(), nil)
+		}
+		snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
+		require.NoError(t, err)
+		require.Len(t, snapshots, 3)
+		for _, snapshot := range snapshots {
+			switch snapshot.SessionID {
+			case "grok:gone":
+				assert.Equal(t, filepath.ToSlash(recorded+"repo"), filepath.ToSlash(snapshot.RootPath), "resync=%v", resync)
+				assert.True(t, snapshot.PathExact, "resync=%v", resync)
+			case "grok:relocated":
+				assert.Equal(t, filepath.ToSlash(relocated), filepath.ToSlash(snapshot.RootPath), "resync=%v", resync)
+				assert.False(t, snapshot.PathExact, "resync=%v", resync)
+			case "grok:remote":
+				assert.Equal(t, "github.com/o/r", snapshot.NormalizedRemote, "resync=%v", resync)
+				assert.Equal(t, filepath.ToSlash(cwd), filepath.ToSlash(snapshot.RootPath), "resync=%v", resync)
+			}
 		}
 	}
 }
