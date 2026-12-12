@@ -300,14 +300,6 @@ func TestBuildDate(t *testing.T) {
 			assert.Nil(t, stored(t, d, day))
 			assert.Equal(t, 0, rowCount(t, d, "friction_digest_sessions"))
 		}},
-		{name: "newer_rules_ask_for_an_upgrade", run: func(t *testing.T, d *db.DB, r *review.Runner) {
-			t.Helper()
-			seed(t, d, subject{id: "newer", ended: "2026-09-15T01:00:00Z", rules: "friction-v99"})
-			_, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
-			require.ErrorIs(t, err, review.ErrStaleSubjects)
-			assert.Contains(t, err.Error(), "saved by a newer AgentsView; upgrade it")
-			assert.Nil(t, stored(t, d, day))
-		}},
 		{name: "today_is_refused_unless_dry_run", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()
 			_, err := r.BuildDate(t.Context(), "2026-09-22", review.BuildOptions{})

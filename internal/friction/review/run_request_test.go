@@ -98,13 +98,17 @@ func TestRunnerRunReviewsUnreviewedSessions(t *testing.T) {
 			require.ErrorIs(t, err, boom)
 		})
 	}
-	for name, req := range map[string]RunRequest{
-		"invalid_date": {Date: "2026-09-16"},
-		"dry_run":      {Date: "2026-09-15", DryRun: true},
+	for name, tc := range map[string]struct {
+		req      RunRequest
+		sessions map[string]string
+	}{
+		"invalid_date": {RunRequest{Date: "2026-09-16"}, map[string]string{"a": "2026-09-15", "today": "2026-09-16"}},
+		"dry_run":      {RunRequest{Date: "2026-09-15", DryRun: true}, map[string]string{"a": "2026-09-15"}},
 	} {
 		t.Run(name+"_reviews_nothing", func(t *testing.T) {
-			d, r := setup(t, map[string]string{"a": "2026-09-15", "today": "2026-09-16"})
+			d, r := setup(t, tc.sessions)
 			var reviewed []string
+			req := tc.req
 			req.ReviewSession = reviewer(t, d, &reviewed)
 			_, _ = runReports(t, r, req)
 			assert.Empty(t, reviewed)

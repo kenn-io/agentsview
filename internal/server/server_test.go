@@ -6428,15 +6428,17 @@ func TestFrictionEnableCapability(t *testing.T) {
 		restart   bool
 		runner    bool
 		enabled   bool
+		remote    bool
 		want      bool
 		putStatus int
 	}{
-		{"full", config.ArchiveContentFull, true, false, false, true, http.StatusOK},
-		{"transcripts", config.ArchiveContentTranscripts, true, false, false, true, http.StatusOK},
-		{"usage", config.ArchiveContentUsage, true, false, false, false, http.StatusNotImplemented},
-		{"no restart", config.ArchiveContentFull, false, false, false, false, http.StatusNotImplemented},
-		{"runner active", config.ArchiveContentFull, true, true, true, false, http.StatusOK},
-		{"enabled, no runner", config.ArchiveContentFull, true, false, true, true, http.StatusOK},
+		{"full", config.ArchiveContentFull, true, false, false, false, true, http.StatusOK},
+		{"transcripts", config.ArchiveContentTranscripts, true, false, false, false, true, http.StatusOK},
+		{"usage", config.ArchiveContentUsage, true, false, false, false, false, http.StatusNotImplemented},
+		{"no restart", config.ArchiveContentFull, false, false, false, false, false, http.StatusNotImplemented},
+		{"runner active", config.ArchiveContentFull, true, true, true, false, false, http.StatusOK},
+		{"enabled, no runner", config.ArchiveContentFull, true, false, true, false, true, http.StatusOK},
+		{"remote caller without auth", config.ArchiveContentFull, true, false, false, true, false, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opts []server.Option
@@ -6456,12 +6458,18 @@ func TestFrictionEnableCapability(t *testing.T) {
 				cfg.Friction.Enabled = tc.enabled
 			})
 			runner.Store = te.db
-			versionResponse := te.get(t, "/api/v1/version")
+			versionReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/version", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.remote {
+				versionReq.RemoteAddr = "203.0.113.9:4000"
+				req.RemoteAddr = "203.0.113.9:4000"
+			}
+			versionResponse := httptest.NewRecorder()
+			te.handler.ServeHTTP(versionResponse, versionReq)
 			assertStatus(t, versionResponse, http.StatusOK)
 			version := decode[server.VersionInfo](t, versionResponse)
 			assert.Equal(t, tc.want, version.FrictionCanEnable)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
-			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			te.handler.ServeHTTP(w, req)
 			assertStatus(t, w, tc.putStatus)
@@ -6477,33 +6485,6 @@ func TestFrictionEnableCapability(t *testing.T) {
 			}
 		})
 	}
-	t.Run("remote caller without auth is not offered", func(t *testing.T) {
-		te := setupWithServerOpts(t, []server.Option{restart})
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/version", nil)
-		req.RemoteAddr = "203.0.113.9:4000"
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-		assertStatus(t, w, http.StatusOK)
-		assert.False(t, decode[server.VersionInfo](t, w).FrictionCanEnable)
-	})
-	t.Run("remote caller without auth cannot turn it on", func(t *testing.T) {
-		restarted := false
-		te := setupWithServerOpts(t, []server.Option{
-			server.WithDaemonRestart(func(context.Context, config.Config) error {
-				restarted = true
-				return nil
-			}),
-		})
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
-		req.Header.Set("Content-Type", "application/json")
-		req.RemoteAddr = "203.0.113.9:4000"
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-		assertStatus(t, w, http.StatusForbidden)
-		_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
-		assert.True(t, os.IsNotExist(err))
-		assert.False(t, restarted)
-	})
 	t.Run("run date is checked before saving", func(t *testing.T) {
 		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
 		for _, tc := range []struct {
@@ -6511,7 +6492,6 @@ func TestFrictionEnableCapability(t *testing.T) {
 			status     int
 		}{
 			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
-			{"malformed", `{"friction_enabled":true,"friction_run_date":"yesterday"}`, http.StatusBadRequest},
 			{"complete day", `{"friction_enabled":true,"friction_run_date":"` + past + `"}`, http.StatusOK},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

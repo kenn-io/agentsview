@@ -141,6 +141,14 @@ func TestStaleSubjects(t *testing.T) {
 		assert.NotContains(t, reportDates(reps), "2026-09-21")
 		assert.Nil(t, stored(t, d, "2026-09-21"), "pending review never expires")
 	})
+	t.Run("newer_rules_ask_for_an_upgrade", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		seed(t, d, subject{id: "newer", ended: "2026-09-21T12:00:00Z", rules: "friction-v99"})
+		_, err := newRunner(d).BuildDate(t.Context(), "2026-09-21", review.BuildOptions{})
+		require.ErrorIs(t, err, review.ErrStaleSubjects)
+		assert.Contains(t, err.Error(), "saved by a newer AgentsView; upgrade it")
+		assert.Nil(t, stored(t, d, "2026-09-21"))
+	})
 	t.Run("dry_run_ignores_staleness", func(t *testing.T) {
 		d := dbtest.OpenTestDB(t)
 		seed(t, d,

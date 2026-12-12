@@ -350,10 +350,10 @@ func TestFrictionRunRefusesServerVersionBeforeAsking(t *testing.T) {
 		}},
 		{"older API", server.FrictionRunDateAPIVersion - 1, func(t *testing.T, err error) {
 			t.Helper()
-			var stderr bytes.Buffer
-			writeCLIDiagnostic(&stderr, contextualizeCLIError(nil, err, false))
-			assert.Equal(t, "fatal: this server is too old to turn on Friction Log for a single date\n"+
-				"hint: upgrade AgentsView on the server, then try again\n", stderr.String())
+			require.EqualError(t, err, "this server is too old to turn on Friction Log for a single date")
+			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			require.True(t, ok)
+			assert.Equal(t, "upgrade AgentsView on the server, then try again", diagnostic.hint)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,20 +398,22 @@ func TestFrictionRunPrintsBuiltDaysBeforeServerConflict(t *testing.T) {
 }
 
 func TestFrictionRunPrintsProgressDuringSlowRestart(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	// The ping follows the progress line, so cancelling there ends the wait
-	// after the line is printed, whatever the load.
-	api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{onPing: cancel}})
-	require.NoError(t, err)
-	progressCh := make(chan time.Time, 1)
-	progressCh <- time.Now()
+	// Fake time keeps the poll ticker from firing before the progress line,
+	// so the first ping always follows it.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		api, err := apiclient.NewHTTPClient("http://agentsview.invalid", "", &http.Client{Transport: unchangedInstanceTransport{onPing: cancel}})
+		require.NoError(t, err)
+		progressCh := make(chan time.Time, 1)
+		progressCh <- time.Now()
 
-	var buf bytes.Buffer
-	err = waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", time.Hour, progressCh, &buf)
+		var buf bytes.Buffer
+		err = waitForFrictionRestart(ctx, api, "00000000-0000-0000-0000-000000000001", time.Hour, progressCh, &buf)
 
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Contains(t, buf.String(), "still waiting for AgentsView to restart")
+	})
 }
 
 type unchangedInstanceTransport struct{ onPing func() }
