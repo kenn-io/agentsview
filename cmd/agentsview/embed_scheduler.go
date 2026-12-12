@@ -795,13 +795,24 @@ func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	return err
 }
 
-func migrateLocalModel(ctx context.Context, ix *vector.Index, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
+// needsLocalMigration reports whether a Nomic setup still awaits Granite.
+// Retained Nomic files count only while no Granite generation is live.
+func needsLocalMigration(ctx context.Context, ix *vector.Index) (bool, error) {
 	nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+	if err != nil || nomic {
+		return nomic, err
+	}
+	granite, err := ix.HasLiveModel(ctx, embedlocal.Granite30MModel)
+	return !granite && localModelUsable(ctx, embedlocal.TextModel), err
+}
+
+func migrateLocalModel(ctx context.Context, ix *vector.Index, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
+	need, err := needsLocalMigration(ctx, ix)
 	if err != nil {
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
 	}
-	if !nomic && !localModelUsable(ctx, embedlocal.TextModel) {
+	if !need {
 		return
 	}
 	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
