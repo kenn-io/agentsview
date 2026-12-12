@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"sync"
 	"time"
 )
 
@@ -69,6 +70,81 @@ func (db *DB) TrendWindowSessions(ctx context.Context, f AnalyticsFilter, ids []
 }
 
 func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
+	var releases []func()
+	for len(releases) < 2 && len(releases)+1 < len(ids) {
+		release, ok := db.tryAcquireBulkRead()
+		if !ok {
+			break
+		}
+		releases = append(releases, release)
+	}
+	defer func() {
+		for _, release := range releases {
+			release()
+		}
+	}()
+	if len(releases) == 0 {
+		return db.visitTrendMessages(ctx, f, ids, visit)
+	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	ids = unique
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	rows := make(chan []trendWork, len(releases)+1)
+	errs := make(chan error, len(releases)+1)
+	var wg sync.WaitGroup
+	n := len(releases) + 1
+	for i := range n {
+		chunk := ids[len(ids)*i/n : len(ids)*(i+1)/n]
+		wg.Go(func() {
+			batch := make([]trendWork, 0, 64)
+			flush := func() {
+				if len(batch) == 0 {
+					return
+				}
+				select {
+				case rows <- batch:
+				case <-ctx.Done():
+				}
+				batch = make([]trendWork, 0, 64)
+			}
+			err := db.visitTrendMessages(ctx, f, chunk, func(id, content string, local time.Time) {
+				batch = append(batch, trendWork{id, content, local})
+				if len(batch) == cap(batch) {
+					flush()
+				}
+			})
+			flush()
+			if err != nil {
+				errs <- err
+				cancel()
+			}
+		})
+	}
+	go func() { wg.Wait(); close(rows); close(errs) }()
+	for batch := range rows {
+		for _, row := range batch {
+			if ctx.Err() != nil {
+				break
+			}
+			visit(row.sessionID, row.content, row.local)
+		}
+	}
+	for err := range errs {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (db *DB) visitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return err
