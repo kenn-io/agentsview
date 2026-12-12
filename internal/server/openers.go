@@ -132,6 +132,8 @@ func openerCandidatesFor(goos string) []openerCandidate {
 				candidates = append(candidates, c)
 			}
 		}
+		// Treat this folder opener as an editor so it appears under Open in, not Resume.
+		candidates = append(candidates, openerCandidate{"windows-terminal", "Windows Terminal", "editor", []string{"wt.exe"}, ""})
 		return candidates
 	default:
 		return openerCandidates
@@ -222,6 +224,11 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
+		if o.ID == "windows-terminal" {
+			// Windows Terminal parses semicolons as command separators even within an argument.
+			cmd = consolewindow.CommandContext(ctx, o.Bin, "-d", strings.ReplaceAll(dir, ";", `\;`))
+			break
+		}
 		if isAppBundle(o.Bin) {
 			// `open -a` returns once the app has the folder, so wait to
 			// report an app that has gone missing since detection.
