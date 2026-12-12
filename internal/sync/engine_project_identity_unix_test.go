@@ -23,7 +23,7 @@ func TestProjectIdentityPathEvidence(t *testing.T) {
 		pw := pendingWrite{needsRetry: retry, sess: parser.ParsedSession{Cwd: s.Cwd}}
 		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 		require.True(t, ok)
-		assert.True(t, obs.PathExact)
+		assert.False(t, obs.PathExact)
 		encoded, err := json.Marshal(obs)
 		require.NoError(t, err)
 		assert.NotContains(t, string(encoded), "PathExact")

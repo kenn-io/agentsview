@@ -145,16 +145,14 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 	return withUnknownCheckout(obs, s, s.Cwd)
 }
 
-// otherAgentProjectIdentity trusts the cwd a source recorded. Grok also
-// records its git root; when the cwd lies inside it, that root is the
-// session's checkout, whatever a later folder at the path holds.
+// otherAgentProjectIdentity uses Grok's recorded git root when the cwd lies
+// inside it, whatever a later folder at the path holds.
 func otherAgentProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	if root := grokSourceCheckoutRoot(pw, s); root != "" {
 		obs = withUnknownCheckout(obs, s, root)
 		obs.RepositoryPath, obs.PathExact = root, true
 		return obs
 	}
-	obs.PathExact = pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd != "" && pw.sess.Cwd == s.Cwd && obs.RootPath == s.Cwd && (obs.RepositoryPath == "" || obs.RepositoryPath == s.Cwd) && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd)
 	return obs
 }
 
