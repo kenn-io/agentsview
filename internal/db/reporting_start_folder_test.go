@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -59,35 +58,30 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 	}
 }
 
-func TestReportingStartFolderCanonicalProject(t *testing.T) {
-	entry := export.ProjectMapEntry{DisplayLabel: "example", Resolution: export.ProjectResolutionUnknown}
-	got, err := export.MarshalCanonical(entry)
-	require.NoError(t, err)
-	assert.Equal(t, `{"display_label":"example","resolution":"unknown"}`, string(got))
-	entry.StartFolderOnly = true
-	got, err = export.MarshalCanonical(entry)
-	require.NoError(t, err)
-	assert.Equal(t, `{"display_label":"example","resolution":"unknown","start_folder_only":true}`, string(got))
-}
-
 func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	d.SetReportingMachine("this-host")
 	require.NoError(t, d.SetSyncState(t.Context(), "machine_alias:old-name", "this-host"))
-	for _, machine := range []string{"local", "this-host", "old-name"} {
-		insertSession(t, d, machine, machine, func(s *Session) {
-			s.Agent, s.Machine, s.StartCwd = "codex", machine, "/home/example"
+	for _, session := range []struct {
+		id, machine, project string
+		tokens               int
+	}{{"local", "local", "local", 1}, {"this-host", "this-host", "this-host", 1}, {"old-name", "old-name", "old-name", 1}, {"native", "this-host", "notes", 7}, {"imported", "remote", "notes", 11}} {
+		insertSession(t, d, session.id, session.project, func(s *Session) {
+			s.Agent, s.Machine, s.StartCwd = "codex", session.machine, "/home/example"
 			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 		})
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), machine, []UsageEvent{{SessionID: machine, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), session.id, []UsageEvent{{SessionID: session.id, Source: "test", Model: "model", InputTokens: session.tokens, OccurredAt: "2026-07-28T12:01:00Z"}}))
 	}
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Joint.Projects, 3)
+	require.Len(t, day.Hours[12].Joint.Projects, 4)
 	hour := day.Hours[12]
-	require.Len(t, hour.Machines, 2)
+	require.Len(t, hour.Machines, 3)
+	require.EqualValues(t, 21, hour.Usage.Totals.InputTokens)
+	require.EqualValues(t, 9, hour.Machines[hour.LocalMachineID].Usage.Totals.InputTokens)
+	require.EqualValues(t, 11, hour.Machines["remote"].Usage.Totals.InputTokens)
 	for machine, part := range hour.Machines {
 		require.NotEmpty(t, part.Joint.Projects)
 		for _, entry := range part.Joint.Projects {
@@ -95,11 +89,11 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 		}
 	}
 	for _, entry := range hour.Joint.Projects {
-		require.Equal(t, entry.DisplayLabel != "local", entry.StartFolderOnly)
+		require.Equal(t, entry.DisplayLabel != "local" && entry.DisplayLabel != "notes", entry.StartFolderOnly)
 	}
 }
 
-func TestReportingStartFolderIdentifiedRepository(t *testing.T) {
+func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
@@ -138,7 +132,7 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 					s.Agent, s.Machine, s.StartCwd = "codex", "local", folder.path
 					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 					if kind == "child" {
-						s.ParentSessionID, s.RelationshipType = new("parent"), "subagent"
+						s.ParentSessionID, s.RelationshipType = new("baseline"), "subagent"
 					}
 				})
 				if kind == "child" {
@@ -175,42 +169,6 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestReportingStartFolderImportedMachine(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-	for _, session := range []struct {
-		id, machine string
-		tokens      int
-	}{{"native", "local", 7}, {"imported", "remote", 11}} {
-		insertSession(t, d, session.id, "notes", func(s *Session) {
-			s.Agent, s.Machine, s.StartCwd = "codex", session.machine, "/home/example"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-		})
-		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), session.id, []UsageEvent{{SessionID: session.id, Source: "test", Model: "model", InputTokens: session.tokens, OccurredAt: "2026-07-28T12:01:00Z"}}))
-	}
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	require.Len(t, hour.Machines, 2)
-	for id, part := range hour.Machines {
-		require.NotEmpty(t, part.Joint.Projects)
-		for _, entry := range part.Joint.Projects {
-			require.Equal(t, id == hour.LocalMachineID, entry.StartFolderOnly)
-		}
-		if id == hour.LocalMachineID {
-			require.EqualValues(t, 7, part.Usage.Totals.InputTokens)
-		} else {
-			require.EqualValues(t, 11, part.Usage.Totals.InputTokens)
-		}
-	}
-	require.EqualValues(t, 18, hour.Usage.Totals.InputTokens)
-	require.NotEmpty(t, hour.Joint.Projects)
-	for _, entry := range hour.Joint.Projects {
-		require.False(t, entry.StartFolderOnly)
 	}
 }
 

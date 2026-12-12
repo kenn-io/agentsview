@@ -234,6 +234,17 @@ func TestReportingCursorEventsSortByConversation(t *testing.T) {
 	assert.NotEqual(t, first.Digest, changed.Digest)
 }
 
+func TestReportingStartFolderCanonicalProject(t *testing.T) {
+	entry := ProjectMapEntry{DisplayLabel: "example", Resolution: ProjectResolutionUnknown}
+	got, err := MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown"}`, string(got))
+	entry.StartFolderOnly = true
+	got, err = MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown","start_folder_only":true}`, string(got))
+}
+
 func TestReportingStartFolderValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
