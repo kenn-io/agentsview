@@ -780,18 +780,48 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-func migrateLocalModel(ctx context.Context, ix *vector.Index, deployment config.VectorEmbeddingsServerConfig, notify func(), retryInterval time.Duration) {
-	generations, err := ix.Generations(ctx)
+// hasLiveNomic reports whether any index holds a Nomic generation that is not retired.
+func hasLiveNomic(ctx context.Context, indexes []*vector.Index) (bool, error) {
+	for _, ix := range indexes {
+		generations, err := ix.Generations(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, generation := range generations {
+			if generation.Model == embedlocal.TextModel && generation.State != string(sqlitevec.StateRetired) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// installArcticXS downloads and verifies the Arctic XS model under an idle
+// lease, so waiting between retries never keeps the daemon awake.
+func installArcticXS(ctx context.Context, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker) error {
+	release, ok := idle.BeginWork()
+	if !ok {
+		return errors.New("daemon is draining")
+	}
+	defer release()
+	dir, err := embedlocal.DefaultDir()
+	if err != nil {
+		return err
+	}
+	approve := func(context.Context, int64) (bool, error) { return true, nil }
+	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.ArcticXSModel, Confirm: approve})
+	if err != nil {
+		return err
+	}
+	_, err = resolveLocalEmbeddingsInstalled(ctx, embedlocal.ArcticXSModel, deployment, approve, nil, &installation)
+	return err
+}
+
+func migrateLocalModel(ctx context.Context, indexes []*vector.Index, deployment config.VectorEmbeddingsServerConfig, idle *server.IdleTracker, notify func(), retryInterval time.Duration) {
+	nomic, err := hasLiveNomic(ctx, indexes)
 	if err != nil {
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
-	}
-	nomic := false
-	for _, generation := range generations {
-		if generation.Model == embedlocal.TextModel && generation.State != string(sqlitevec.StateRetired) {
-			nomic = true
-			break
-		}
 	}
 	if localModelUsable(ctx, embedlocal.ArcticXSModel) {
 		if nomic {
@@ -802,29 +832,15 @@ func migrateLocalModel(ctx context.Context, ix *vector.Index, deployment config.
 	if !nomic && !localModelUsable(ctx, embedlocal.TextModel) {
 		return
 	}
-	for {
-		dir, err := embedlocal.DefaultDir()
-		approve := func(context.Context, int64) (bool, error) { return true, nil }
-		if err == nil {
-			var installation embedlocal.Installation
-			installation, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.ArcticXSModel, Confirm: approve})
-			if err == nil {
-				_, err = resolveLocalEmbeddingsInstalled(ctx, embedlocal.ArcticXSModel, deployment, approve, nil, &installation)
-			}
-		}
-		if err == nil {
-			break
-		}
+	for err := installArcticXS(ctx, deployment, idle); err != nil; err = installArcticXS(ctx, deployment, idle) {
 		if ctx.Err() != nil {
 			return
 		}
 		log.Printf("search by meaning: migrate local model: %v", err)
-		timer := time.NewTimer(retryInterval)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
-		case <-timer.C:
+		case <-time.After(retryInterval):
 		}
 	}
 	notify()
@@ -950,20 +966,16 @@ func setupVectorServing(
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
 		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.ArcticXSModel {
-			release, ok := idle.BeginWork()
-			if ok {
-				migrationDone = make(chan struct{})
-				go func() {
-					defer close(migrationDone)
-					defer release()
-					migrateLocalModel(warmCtx, ix, selectedServer, func() {
-						scheduler.Notify()
-						if cfg.Vector.Embed.Recall {
-							recallScheduler.Notify()
-						}
-					}, time.Minute)
-				}()
-			}
+			migrationDone = make(chan struct{})
+			go func() {
+				defer close(migrationDone)
+				migrateLocalModel(warmCtx, []*vector.Index{ix, recallIX}, selectedServer, idle, func() {
+					scheduler.Notify()
+					if cfg.Vector.Embed.Recall {
+						recallScheduler.Notify()
+					}
+				}, time.Minute)
+			}()
 		}
 	}
 	var recallMutationNotify func()

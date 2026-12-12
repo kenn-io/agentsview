@@ -1221,7 +1221,7 @@ func TestMigrateLocalModel(t *testing.T) {
 				return embedlocal.Installation{}, errors.New("missing or corrupt model")
 			}
 			localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
-			migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true }, time.Millisecond)
+			migrateLocalModel(t.Context(), []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, nil, func() { notified = true }, time.Millisecond)
 			assert.Equal(t, tc.wantDownload, downloaded)
 			assert.Equal(t, tc.wantNotify, notified)
 		})
@@ -1258,7 +1258,7 @@ func TestMigrateLocalModelRetriesInstall(t *testing.T) {
 		return "http://127.0.0.1:1/v1", nil
 	}
 	notified := false
-	migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true }, time.Millisecond)
+	migrateLocalModel(t.Context(), []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, nil, func() { notified = true }, time.Millisecond)
 	assert.Equal(t, 2, attempts)
 	assert.Equal(t, 2, endpointCalls)
 	assert.True(t, notified)
