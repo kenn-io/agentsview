@@ -1357,6 +1357,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil, nil
 	}
+	if obs.OriginImported {
+		obs.PathExact = false
+	}
 	var sessionProject, sessionCwd string
 	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
 		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
@@ -1368,17 +1371,18 @@ func upsertSessionProjectIdentitySnapshotExec(
 	var existing export.ProjectResolution
 	var existingKey string
 	var existingProject string
+	var existingPathExact bool
 	var existingRemote string
 	var existingRecordedRemote string
 	var existingMachine, existingRoot, existingRepoPath, existingNormalizedRemote, existingObservedAtStr string
 	err := queryRow(ctx, `
 		SELECT remote_resolution, key, project, git_remote, recorded_git_remote,
-			machine, root_path, repository_path, normalized_remote, observed_at
+			machine, root_path, repository_path, normalized_remote, observed_at, path_exact
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, obs.SessionID).Scan(
 		&existing, &existingKey, &existingProject, &existingRemote,
 		&existingRecordedRemote, &existingMachine, &existingRoot,
-		&existingRepoPath, &existingNormalizedRemote, &existingObservedAtStr,
+		&existingRepoPath, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
 	)
 	liveRemoteUpdate := false
 	exactCheckout := false
@@ -1423,6 +1427,18 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
+			if obs.PathExact && !existingPathExact {
+				key, keySource := obs.Key, obs.KeySource
+				if existingRemote != "" {
+					key, keySource = existingKey, export.ProjectIdentityKeySourceGitRemote
+				}
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE session_project_identity_snapshots
+					SET root_path = ?, repository_path = ?, worktree_root_path = ?, key = ?, key_source = ?, path_exact = 1
+					WHERE session_id = ?`, obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath, key, keySource, obs.SessionID); err != nil {
+					return nil, fmt.Errorf("saving exact session paths: %w", err)
+				}
+			}
 			// Keep parser evidence even when the historical identity wins.
 			if obs.SourceRecorded {
 				if _, err := tx.ExecContext(ctx, `
@@ -1476,8 +1492,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 			git_remote_name, recorded_git_remote, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			observed_at, normalized_remote, key_source, key, path_exact
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -1497,13 +1513,17 @@ func upsertSessionProjectIdentitySnapshotExec(
 			observed_at = excluded.observed_at,
 			normalized_remote = excluded.normalized_remote,
 			key_source = excluded.key_source,
-			key = excluded.key`,
+			key = excluded.key,
+			path_exact = CASE
+				WHEN excluded.path_exact = 1 THEN 1
+				WHEN root_path != excluded.root_path OR repository_path != excluded.repository_path OR worktree_root_path != excluded.worktree_root_path OR machine != excluded.machine THEN 0
+				ELSE path_exact END`,
 		obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 		obs.GitRemote, obs.GitRemoteName, recordedRemote, obs.RepositoryPath,
 		obs.WorktreeName, obs.WorktreeRootPath, obs.WorktreeRelationship,
 		obs.CheckoutState, obs.GitBranch, obs.RemoteResolution,
 		obs.RemoteCandidateCount, obs.ObservedAt.UTC().Format(time.RFC3339Nano),
-		obs.NormalizedRemote, obs.KeySource, obs.Key,
+		obs.NormalizedRemote, obs.KeySource, obs.Key, obs.PathExact,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("upserting session project identity snapshot: %w", err)
@@ -1802,12 +1822,18 @@ func normalizeProjectIdentityObservation(
 	obs.SourceArchiveID = strings.TrimSpace(obs.SourceArchiveID)
 	obs.SourceArchiveSalt = strings.TrimSpace(obs.SourceArchiveSalt)
 	obs.Machine = strings.TrimSpace(obs.Machine)
-	obs.RootPath = strings.TrimSpace(obs.RootPath)
+	if strings.TrimSpace(obs.RootPath) == "" {
+		obs.RootPath = ""
+	}
 	obs.GitRemote = export.SanitizeGitRemoteForStorage(obs.GitRemote)
 	obs.GitRemoteName = strings.TrimSpace(obs.GitRemoteName)
-	obs.RepositoryPath = strings.TrimSpace(obs.RepositoryPath)
+	if strings.TrimSpace(obs.RepositoryPath) == "" {
+		obs.RepositoryPath = ""
+	}
 	obs.WorktreeName = strings.TrimSpace(obs.WorktreeName)
-	obs.WorktreeRootPath = strings.TrimSpace(obs.WorktreeRootPath)
+	if strings.TrimSpace(obs.WorktreeRootPath) == "" {
+		obs.WorktreeRootPath = ""
+	}
 	obs.GitBranch = strings.TrimSpace(obs.GitBranch)
 	if obs.Project == "" {
 		return obs, errors.New("project is required")

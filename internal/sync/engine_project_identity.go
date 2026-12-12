@@ -60,7 +60,10 @@ func (e *Engine) projectIdentityObservation(
 ) (export.ProjectIdentityObservation, bool) {
 	project := strings.TrimSpace(s.Project)
 	machine := strings.TrimSpace(s.Machine)
-	rootPath := strings.TrimSpace(s.Cwd)
+	rootPath := s.Cwd
+	if strings.TrimSpace(rootPath) == "" {
+		rootPath = ""
+	}
 	if project == "" || machine == "" {
 		return export.ProjectIdentityObservation{}, false
 	}
@@ -115,6 +118,14 @@ func (e *Engine) projectIdentityObservationForWrite(
 	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
 	e.invalidateWrittenIdentityForCheckout(obs)
 	return obs, true
+}
+
+func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	if ok && !obs.OriginImported && obs.RootPath == s.Cwd && obs.RepositoryPath == "" && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd) {
+		obs.PathExact = true
+	}
+	return obs, ok
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {
@@ -389,8 +400,7 @@ func discoverLocalGitIdentity(
 }
 
 func safeLocalAbsolutePath(p string) bool {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.Contains(p, "://") {
+	if strings.TrimSpace(p) == "" || strings.Contains(p, "://") {
 		return false
 	}
 	if looksWindowsDrivePath(p) {

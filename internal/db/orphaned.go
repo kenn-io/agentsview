@@ -1905,6 +1905,10 @@ func (d *DB) CopySessionMetadataFrom(
 
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		pathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			pathExact = "path_exact"
+		}
 		recordedRemote := "''"
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			recordedRemote = "recorded_git_remote"
@@ -1918,14 +1922,14 @@ func (d *DB) CopySessionMetadataFrom(
 				git_remote_name, recorded_git_remote, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, path_exact
 			)
 			SELECT COALESCE(mapped.target_id, snapshot.session_id),
 				project, machine, root_path, git_remote,
 				git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, `+pathExact+`
 			FROM old_db.session_project_identity_snapshots snapshot
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
@@ -1948,7 +1952,8 @@ func (d *DB) CopySessionMetadataFrom(
 					observed_at = excluded.observed_at,
 					normalized_remote = excluded.normalized_remote,
 					key_source = excluded.key_source,
-					key = excluded.key
+					key = excluded.key,
+					path_exact = excluded.path_exact
 			WHERE NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
@@ -3029,19 +3034,23 @@ func removeGeneratedIdentitySnapshotsWithoutSource(
 	// archived evidence after removing the insert trigger's placeholder.
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
+		pathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			pathExact = "old_snapshot.path_exact"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.session_project_identity_snapshots (
 				session_id, project, machine, root_path, git_remote,
 				git_remote_name, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, path_exact
 			)
 			SELECT copied.id, project, machine, root_path, git_remote,
 				git_remote_name, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
 				git_branch, remote_resolution, remote_candidate_count,
-				observed_at, normalized_remote, key_source, key
+				observed_at, normalized_remote, key_source, key, `+pathExact+`
 			FROM old_db.session_project_identity_snapshots old_snapshot
 			JOIN `+tempIDsTable+` copied ON copied.source_id = old_snapshot.session_id
 			WHERE copied.id != copied.source_id`); err != nil {
