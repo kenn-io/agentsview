@@ -1,5 +1,5 @@
 // ABOUTME: Read-only MCP tools for archive-wide reports: the Activity
-// ABOUTME: report, tool usage, quality signals, term trends, and usage comparison.
+// ABOUTME: report, tool and skill usage, quality signals, term trends, and usage comparison.
 package mcp
 
 import (
@@ -21,7 +21,7 @@ const (
 	maxSignalExamples       = 20
 )
 
-// analyticsIn is the filter shared by get_tool_usage and get_quality_signals.
+// analyticsIn is the shared filter for archive analytics tools.
 type analyticsIn struct {
 	From             string `json:"from,omitempty" jsonschema:"Range start date (YYYY-MM-DD). Default: 30 days before to."`
 	To               string `json:"to,omitempty" jsonschema:"Range end date (YYYY-MM-DD). Default: today (UTC)."`
@@ -45,6 +45,25 @@ func (t *toolset) toolUsage(
 	ctx context.Context, _ *mcp.CallToolRequest, in analyticsIn,
 ) (*mcp.CallToolResult, *db.ToolsAnalyticsResponse, error) {
 	res, err := t.svc.ToolAnalytics(ctx, in.request())
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, res, nil
+}
+
+// --- get_skill_usage ---
+
+type skillUsageIn struct {
+	analyticsIn `json:",inline"`
+	Granularity string `json:"granularity,omitempty" jsonschema:"Bucket size: day, week (default), or month."`
+}
+
+func (t *toolset) skillUsage(
+	ctx context.Context, _ *mcp.CallToolRequest, in skillUsageIn,
+) (*mcp.CallToolResult, *db.SkillsAnalyticsResponse, error) {
+	res, err := t.svc.SkillAnalytics(ctx, service.SkillAnalyticsRequest{
+		AnalyticsRequest: in.request(), Granularity: in.Granularity,
+	})
 	if err != nil {
 		return nil, nil, err
 	}
