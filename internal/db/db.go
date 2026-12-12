@@ -803,9 +803,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
 // the session awaiting_user; reparse Claude in place.)
 // (225: reparse all available sources to recover exact project paths.)
+// (226: verify Grok worktree repositories.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 225
+	dataVersion                         = 226
 )
 
 const archiveOnlyVersionBase = 1 << 20

@@ -122,3 +122,44 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	main := filepath.Join(root, "repo")
+	worktree := filepath.Join(root, "worktrees", "repo", "task")
+	gitdir := filepath.Join(main, ".git", "worktrees", "task")
+	require.NoError(t, os.MkdirAll(gitdir, 0o755))
+	require.NoError(t, os.MkdirAll(worktree, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+gitdir), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("../.."), 0o644))
+	sessions := filepath.Join(root, "sessions")
+	for _, tc := range []struct{ id, cwd, extra string }{
+		{"main", main, ""},
+		{"linked", worktree, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"task","source_workspace_dir":%q`, main)},
+		{"fork", worktree, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"task","source_workspace_dir":%q,"parent_session_id":"parent"`, main)},
+	} {
+		dir := filepath.Join(sessions, tc.id, tc.id)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, tc.cwd, tc.extra)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(`{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}`+"\n"), 0o644))
+	}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
+	require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 3)
+	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	for _, s := range snapshots {
+		if s.SessionID == "grok:linked" {
+			assert.Equal(t, main, s.RepositoryPath)
+			assert.Equal(t, worktree, s.WorktreeRootPath)
+			assert.Equal(t, "linked", string(s.WorktreeRelationship))
+			assert.True(t, s.PathExact)
+		}
+		if s.SessionID == "grok:fork" {
+			assert.Equal(t, worktree, s.RepositoryPath)
+			assert.NotEqual(t, "linked", string(s.WorktreeRelationship))
+		}
+	}
+}

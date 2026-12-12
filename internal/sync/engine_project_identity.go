@@ -122,6 +122,11 @@ func (e *Engine) projectIdentityObservationForWrite(
 }
 
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+	if pw.sess.SourceRepositoryPath != "" && !pw.sourceIdentityUnverified {
+		if _, imported := e.originProjectIdentityObservation(s, pw.sess.GitRemote); !imported {
+			e.refreshProjectIdentity(s.Machine, s.Cwd)
+		}
+	}
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		obs = historicalProjectIdentity(obs, pw, s)
@@ -139,8 +144,12 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 		// Grok's recorded git root holds the cwd, whatever a later folder at
 		// the path holds.
 		if root := grokSourceCheckoutRoot(pw, s); root != "" {
+			linked := obs.WorktreeRelationship == export.WorktreeLinked && obs.WorktreeRootPath == root && obs.RepositoryPath == pw.sess.SourceRepositoryPath && pw.sess.SourceRepositoryPath != ""
 			obs = withUnknownCheckout(obs, s, root)
 			obs.RepositoryPath, obs.PathExact = root, true
+			if linked {
+				obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship = pw.sess.SourceRepositoryPath, root, export.WorktreeLinked
+			}
 		}
 		return obs
 	}

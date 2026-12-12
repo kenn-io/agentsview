@@ -127,6 +127,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
 		parser.AgentIcodemate,
 	}, // Recover exact project paths.
+	226: {parser.AgentGrok}, // Verify Grok worktree repositories.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

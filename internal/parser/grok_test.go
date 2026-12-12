@@ -1377,3 +1377,27 @@ func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
 		assert.Equal(t, want, got, root)
 	}
 }
+
+func TestGrokSourceRepository(t *testing.T) {
+	base := grokSummaryFields{ProducerSessionKind: "worktree", WorktreeLabel: "task", GitRootDir: "/home/grok/worktrees/repo/task", SourceWorkspaceDir: "/src/repo"}
+	cases := []struct {
+		name string
+		edit func(*grokSummaryFields)
+		want string
+	}{
+		{"linked", func(*grokSummaryFields) {}, "/src/repo"},
+		{"parent", func(s *grokSummaryFields) { s.ParentSessionID = "parent" }, ""},
+		{"fork", func(s *grokSummaryFields) { s.ForkedAt = "date" }, ""},
+		{"subagent", func(s *grokSummaryFields) { s.ProducerSessionKind = "subagent" }, ""},
+		{"relative", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "repo" }, ""},
+		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/src/\uFFFD" }, ""},
+		{"same", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir }, ""},
+		{"inside", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir + "/sub" }, ""},
+		{"label", func(s *grokSummaryFields) { s.WorktreeLabel = "other" }, ""},
+		{"layout", func(s *grokSummaryFields) { s.GitRootDir = "/other/repo/task" }, ""},
+		{"source contains worktree", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/home/grok" }, "/home/grok"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })
+	}
+}
