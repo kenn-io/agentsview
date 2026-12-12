@@ -140,6 +140,13 @@ func (f AnalyticsFilter) TrendsSessionFilter() AnalyticsFilter {
 	return f
 }
 
+// WithoutWindow returns the filter with its date window cleared, for saved
+// per-session parts that hold the same counts whatever window asks for them.
+func (f AnalyticsFilter) WithoutWindow() AnalyticsFilter {
+	f.From, f.To = "", ""
+	return f
+}
+
 // RelationshipExclusionSQL returns the relationship_type predicate for
 // analytics aggregation. The default excludes subagent and fork rows
 // (matching the session list); IncludeSubagents and IncludeForks each

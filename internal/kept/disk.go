@@ -144,6 +144,32 @@ func (d *Disk) Put(selection, version string, payload []byte) bool {
 	return false
 }
 
+// Update loads a selection's saved payload, lets merge replace it, and writes
+// the result, all under one hold of the disk's lock. merge gets the saved
+// payload (ok is false when none is usable) and returns the new payload and
+// whether to write it. Update reports whether a file was written.
+func (d *Disk) Update(selection, version string, merge func(data []byte, ok bool) ([]byte, bool)) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	disk := d.reports.disk
+	if disk.dir == "" {
+		return false
+	}
+	data, ok, err := disk.load(selection, version, d.maxFile)
+	if err != nil {
+		ok = false
+	}
+	payload, write := merge(data, ok)
+	if !write {
+		return false
+	}
+	if saved, _ := disk.save(selection, version, payload, d.maxFile); saved {
+		_ = d.trim()
+		return true
+	}
+	return false
+}
+
 func (d *Disk) trim() error {
 	entries, err := os.ReadDir(d.reports.disk.dir)
 	if err != nil {

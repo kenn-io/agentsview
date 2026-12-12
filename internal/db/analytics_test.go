@@ -5193,6 +5193,9 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	require.Len(t, resp.ByTool, 1)
 	assert.Equal(t, 2, resp.ByTool[0].SessionCount)
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
+	// Saved parts keep every row of a session, so only the uncached query clips in SQL.
+	_, err = d.analyticsToolRows(t.Context(), f)
+	require.NoError(t, err)
 	from, to := f.messageWindowBoundsUTC()
 	windowPred, _ := analyticsMessageWindowPred("m.timestamp", from, to)
 	require.NotEmpty(t, observedQuery, "production tool query was not observed")

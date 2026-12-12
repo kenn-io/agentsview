@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"sort"
 
 	"go.kenn.io/agentsview/internal/kept"
 )
 
 // Increment when the stored ToolAnalyticsRow shape or meaning changes.
-const toolsPartsVersion = 2
+const toolsPartsVersion = 3
 
 var (
 	toolsPartsReadObserver             func([]string)
@@ -35,7 +36,15 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	if before[0] == "" || before[1] == "" || before[2] == "" {
 		return ToolsAnalyticsResponse{}, false, nil
 	}
-	sessions, err := db.toolSessions(ctx, f, true)
+	// A saved part holds all of a session's rows, so one slot serves every
+	// window: sessions come from the window-free filter, and the window only
+	// picks which sessions to fill and which rows to return.
+	free := f.WithoutWindow()
+	sessions, err := db.toolSessions(ctx, free, true)
+	if err != nil {
+		return ToolsAnalyticsResponse{}, false, err
+	}
+	windowSessions, err := db.toolSessions(ctx, f, false)
 	if err != nil {
 		return ToolsAnalyticsResponse{}, false, err
 	}
@@ -66,7 +75,7 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	for id, session := range sessions {
 		versions[id] = session.fingerprint
 	}
-	key, err := json.Marshal(f, json.Deterministic(true))
+	key, err := json.Marshal(free, json.Deterministic(true))
 	if err != nil {
 		return ToolsAnalyticsResponse{}, true, err
 	}
@@ -75,18 +84,26 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	parts := kept.LoadParts[[]ToolAnalyticsRow](&db.trendsDisk, slot, version)
 	changed := kept.StaleParts(parts, versions)
 	ids := make([]string, 0, len(changed))
+	dropped := false
 	for id := range changed {
+		if _, saved := parts[id]; saved {
+			dropped = true
+		}
 		delete(parts, id)
-		if _, ok := versions[id]; ok {
-			ids = append(ids, id)
+		if _, ok := windowSessions[id]; ok {
+			if _, ok := versions[id]; ok {
+				ids = append(ids, id)
+			}
 		}
 	}
 	sort.Strings(ids)
+	filled := make([]kept.Part[[]ToolAnalyticsRow], 0, len(ids))
 	if len(ids) > 0 {
 		if toolsPartsReadObserver != nil {
 			toolsPartsReadObserver(ids)
 		}
-		rows, err := db.toolRowsFor(ctx, f, sessions, ids)
+		// Rows keep every date: the window picks rows only when the response is built.
+		rows, err := db.toolRowsFor(ctx, free, sessions, ids)
 		if err != nil {
 			return ToolsAnalyticsResponse{}, true, err
 		}
@@ -97,6 +114,9 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 			part := parts[row.SessionID]
 			part.Value = append(part.Value, row)
 			parts[row.SessionID] = part
+		}
+		for _, id := range ids {
+			filled = append(filled, parts[id])
 		}
 	}
 	if toolsPartsBeforeValidationObserver != nil {
@@ -109,16 +129,16 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	if before != latest {
 		return ToolsAnalyticsResponse{}, false, nil
 	}
-	if len(changed) > 0 {
-		saved := make([]kept.Part[[]ToolAnalyticsRow], 0, len(parts))
-		for _, part := range parts {
-			for i := range part.Value {
-				part.Value[i].Project = ""
-				part.Value[i].Ordinal = nil
+	if len(filled) > 0 || dropped {
+		for i := range filled {
+			rows := slices.Clone(filled[i].Value)
+			for j := range rows {
+				rows[j].Project = ""
+				rows[j].Ordinal = nil
 			}
-			saved = append(saved, part)
+			filled[i].Value = rows
 		}
-		kept.SaveParts(&db.trendsDisk, slot, version, saved, func(rows []ToolAnalyticsRow) int64 {
+		kept.UpdateParts(&db.trendsDisk, slot, version, versions, filled, func(rows []ToolAnalyticsRow) int64 {
 			var size int64
 			for _, row := range rows {
 				size += int64(256 + len(row.SessionID) + len(row.Agent) + len(row.ToolName) + len(row.Category) + len(row.Date))
@@ -127,13 +147,17 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 		})
 	}
 	ids = ids[:0]
-	for id := range versions {
+	for id := range windowSessions {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	var rows []ToolAnalyticsRow
 	for _, id := range ids {
-		rows = append(rows, parts[id].Value...)
+		for _, row := range parts[id].Value {
+			if InDateRange(row.Date, f.From, f.To) {
+				rows = append(rows, row)
+			}
+		}
 	}
 	return BuildToolsAnalytics(rows), true, nil
 }

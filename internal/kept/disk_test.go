@@ -178,3 +178,42 @@ func TestDiskOpenWhileInUse(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdatePartsKeepsConcurrentWindowsAndDropsStale(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	var disk Disk
+	require.NoError(t, disk.Open("test-parts", "mirror", 1<<20, 0))
+	size := func(int) int64 { return 1 }
+	versions := map[string]string{"a": "1", "b": "1", "c": "1"}
+	var wg sync.WaitGroup
+	for _, id := range []string{"a", "b", "c"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			UpdateParts(&disk, "slot", "v1", versions, []Part[int]{{ID: id, Fingerprint: "1", Value: 1}}, size)
+		}()
+	}
+	wg.Wait()
+	require.Len(t, LoadParts[int](&disk, "slot", "v1"), 3)
+
+	// A part both writers hold takes the caller's copy.
+	UpdateParts(&disk, "slot", "v1", versions, []Part[int]{{ID: "a", Fingerprint: "1", Value: 7}}, size)
+	require.Equal(t, 7, LoadParts[int](&disk, "slot", "v1")["a"].Value)
+
+	// A deletion alone rewrites the file; a changed fingerprint drops the saved part.
+	UpdateParts(&disk, "slot", "v1", map[string]string{"a": "2", "b": "1"}, nil, size)
+	got := LoadParts[int](&disk, "slot", "v1")
+	require.Len(t, got, 1)
+	require.Contains(t, got, "b")
+
+	// Nothing filled and nothing dropped writes nothing.
+	before, err := os.Stat(disk.reports.disk.path("slot"))
+	require.NoError(t, err)
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(disk.reports.disk.path("slot"), old, old))
+	UpdateParts(&disk, "slot", "v1", map[string]string{"b": "1", "z": "1"}, nil, size)
+	after, err := os.Stat(disk.reports.disk.path("slot"))
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size())
+	require.True(t, after.ModTime().Before(time.Now().Add(-30*time.Minute)))
+}
