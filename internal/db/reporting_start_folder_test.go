@@ -4,9 +4,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/export"
 )
+
+func TestReportingStartFolderValidation(t *testing.T) {
+	d := testDB(t)
+	for _, opts := range []ReportingExportOptions{
+		{SchemaVersion: 7, ByMachine: true, StartFolders: []string{"/home/example"}},
+		{SchemaVersion: 8, StartFolders: []string{"/home/example"}},
+		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{""}},
+		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{string([]byte{0xff})}},
+	} {
+		_, err := d.ExportReportingDay(t.Context(), opts)
+		require.Error(t, err)
+	}
+}
+
+func TestReportingStartFolderCanonicalProject(t *testing.T) {
+	entry := export.ProjectMapEntry{DisplayLabel: "example", Resolution: export.ProjectResolutionUnknown}
+	got, err := export.MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown"}`, string(got))
+	entry.StartFolderOnly = true
+	got, err = export.MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown","start_folder_only":true}`, string(got))
+}
 
 func TestReportingStartFolder(t *testing.T) {
 	d := testDB(t)
