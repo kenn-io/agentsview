@@ -412,9 +412,11 @@ func TestGenerateClaude_FailedResult(t *testing.T) {
 		assert.Contains(t, err.Error(), "Not logged in · Please run /login")
 		assert.Empty(t, result.Content)
 	}
-	bin := fakeClaudeBin(t, `[{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}]`, 1)
+	message := strings.Repeat("error ", 1000)
+	bin := fakeClaudeBin(t, fmt.Sprintf(`{"type":"result","is_error":true,"result":%q}`, message), 0)
 	_, err := generateClaude(t.Context(), bin, "test", nil)
-	require.ErrorContains(t, err, "error_max_turns")
+	require.Error(t, err)
+	assert.Equal(t, "claude CLI failed: "+message, err.Error())
 }
 
 func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
@@ -622,18 +624,17 @@ func TestGenerateClaude_SuccessNotDiscarded(t *testing.T) {
 
 func TestParseCLIResult(t *testing.T) {
 	tests := []struct {
-		name        string
-		input       string
-		wantResult  string
-		wantModel   string
-		wantSubtype string
-		wantError   bool
+		name       string
+		input      string
+		wantResult string
+		wantModel  string
+		wantError  bool
 	}{
 		{
-			name:        "array error after other event",
-			input:       `[{"type":"system"},{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}]`,
-			wantSubtype: "error_max_turns",
-			wantError:   true,
+			name:       "array error after other event",
+			input:      `[{"type":"system"},{"type":"result","is_error":true,"result":"Not logged in"}]`,
+			wantResult: "Not logged in",
+			wantError:  true,
 		},
 		{
 			name:       "legacy error",
@@ -674,10 +675,9 @@ func TestParseCLIResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, model, subtype, isError := parseCLIResult([]byte(tc.input))
+			result, model, isError := parseCLIResult([]byte(tc.input))
 			assert.Equal(t, tc.wantResult, result)
 			assert.Equal(t, tc.wantModel, model)
-			assert.Equal(t, tc.wantSubtype, subtype)
 			assert.Equal(t, tc.wantError, isError)
 		})
 	}

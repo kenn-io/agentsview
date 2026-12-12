@@ -280,14 +280,11 @@ func generateClaude(
 	// with type="result" and extract its result field.
 	// Also accept the legacy single-object format as a
 	// fallback for older Claude CLI versions.
-	content, model, subtype, isError := parseCLIResult(stdoutBytes)
-	if isError {
-		if strings.TrimSpace(content) == "" {
-			content = subtype
-		}
-		return Result{}, fmt.Errorf("claude CLI failed: %s", stringutil.TruncateRunes(content, 4096, "..."))
+	content, model, isError := parseCLIResult(stdoutBytes)
+	if isError && strings.TrimSpace(content) != "" {
+		return Result{}, fmt.Errorf("claude CLI failed: %s", content)
 	}
-	if strings.TrimSpace(content) != "" {
+	if !isError && strings.TrimSpace(content) != "" {
 		return Result{
 			Content: content,
 			Agent:   "claude",
@@ -301,6 +298,9 @@ func generateClaude(
 			runErr, stderrText,
 		)
 	}
+	if isError {
+		return Result{}, fmt.Errorf("claude CLI failed with empty result\nstderr: %s", stderrText)
+	}
 	return Result{}, fmt.Errorf(
 		"claude returned empty result\nraw: %s",
 		string(stdoutBytes),
@@ -312,7 +312,7 @@ func generateClaude(
 // of events; we find type="result" and read its result field.
 // Falls back to the legacy single-object format for older
 // versions: {"result":"...","model":"..."}.
-func parseCLIResult(data []byte) (result, model, subtype string, isError bool) {
+func parseCLIResult(data []byte) (result, model string, isError bool) {
 	// Try JSON array format (Claude Code v2+).
 	var events []jsontext.Value
 	if json.Unmarshal(data, &events) == nil {
@@ -320,7 +320,6 @@ func parseCLIResult(data []byte) (result, model, subtype string, isError bool) {
 			var ev struct {
 				Type       string                    `json:"type"`
 				Result     string                    `json:"result"`
-				Subtype    string                    `json:"subtype"`
 				IsError    bool                      `json:"is_error"`
 				ModelUsage map[string]jsontext.Value `json:"modelUsage"`
 			}
@@ -337,7 +336,7 @@ func parseCLIResult(data []byte) (result, model, subtype string, isError bool) {
 					sort.Strings(keys)
 					model = keys[0]
 				}
-				return ev.Result, model, ev.Subtype, ev.IsError
+				return ev.Result, model, ev.IsError
 			}
 		}
 	}
@@ -346,12 +345,11 @@ func parseCLIResult(data []byte) (result, model, subtype string, isError bool) {
 		Result  string `json:"result"`
 		Model   string `json:"model"`
 		IsError bool   `json:"is_error"`
-		Subtype string `json:"subtype"`
 	}
 	if json.Unmarshal(data, &resp) == nil {
-		return resp.Result, resp.Model, resp.Subtype, resp.IsError
+		return resp.Result, resp.Model, resp.IsError
 	}
-	return "", "", "", false
+	return "", "", false
 }
 
 // generateCodex invokes `codex exec` in read-only sandbox
