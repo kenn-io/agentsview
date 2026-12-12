@@ -106,7 +106,7 @@ test.describe("Virtual list behavior", () => {
     // The sidebar index returns all rows at once; wait for the list to size itself.
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
     const rowHeight = await sp.sessionItems
-      .first()
+      .nth(1)
       .evaluate((row) => row.getBoundingClientRect().height);
     await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
     expect(targetRequests).toHaveLength(0);
