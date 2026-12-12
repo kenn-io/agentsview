@@ -95,7 +95,8 @@ func (s *Server) registerImportRoutes() {
 
 type chromeStatusOutput struct {
 	Body struct {
-		Connected bool `json:"connected"`
+		Connected              bool `json:"connected"`
+		LauncherProgramMissing bool `json:"launcher_program_missing,omitzero"`
 	}
 }
 
@@ -108,6 +109,9 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 	}
 	out := &chromeStatusOutput{}
 	out.Body.Connected = s.chrome.Connected()
+	if !out.Body.Connected {
+		out.Body.LauncherProgramMissing = chromehost.MissingProgram(s.cfg.DataDir) != ""
+	}
 	return out, nil
 }
 

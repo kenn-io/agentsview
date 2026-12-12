@@ -770,6 +770,8 @@ components:
       properties:
         connected:
           type: boolean
+        launcher_program_missing:
+          type: boolean
       required:
         - connected
       type: object

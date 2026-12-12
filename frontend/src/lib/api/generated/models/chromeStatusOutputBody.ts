@@ -4,4 +4,5 @@
 
 export interface ChromeStatusOutputBody {
   connected: boolean;
+  launcher_program_missing?: boolean;
 }
