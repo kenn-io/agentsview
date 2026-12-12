@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -606,6 +607,10 @@ func TestWorkerAttemptTimeoutStopsRunawayPipelineAndRecordsDeadline(t *testing.T
 
 func TestWorkerStopsRenewingLeaseWhenStageBlocksPastAttemptDeadline(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, testWorkerStopsRenewingLeaseWhenStageBlocksPastAttemptDeadline)
+}
+
+func testWorkerStopsRenewingLeaseWhenStageBlocksPastAttemptDeadline(t *testing.T) {
 	lease := workerTestLease()
 	manifest := workerTestManifest(t, rawsync.ManifestSnapshot)
 	lease.ManifestID = manifest.ManifestID
@@ -651,7 +656,7 @@ func TestWorkerStopsRenewingLeaseWhenStageBlocksPastAttemptDeadline(t *testing.T
 			return nil
 		}),
 	)
-	worker.AttemptTimeout = 250 * time.Millisecond //nolint:kennlint // deadlinetest: the held parser outlives its deadline so lease renewal must stop
+	worker.AttemptTimeout = 250 * time.Millisecond
 	worker.HeartbeatInterval = 10 * time.Millisecond
 	batchDone := make(chan BatchResult, 1)
 	batchErr := make(chan error, 1)
@@ -671,7 +676,13 @@ func TestWorkerStopsRenewingLeaseWhenStageBlocksPastAttemptDeadline(t *testing.T
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "the blocked stage never observed its attempt deadline")
 	}
+	// Let an already-started renewal finish before recording the count.
+	synctest.Wait()
 	frozen := queue.heartbeats.Load()
+	time.Sleep(100 * time.Millisecond)
+	synctest.Wait()
+	assert.Equal(t, frozen, queue.heartbeats.Load(),
+		"the held stage must not keep renewing its lease after the deadline")
 
 	releaseBlocked()
 	select {
