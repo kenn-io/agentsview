@@ -460,6 +460,24 @@ describe("SessionsStore", () => {
       expect(store.filters.includeOneShot).toBe(true);
     });
 
+    it("keeps valid saved filters when other fields have the wrong type", () => {
+      localStorage.setItem(
+        "session-filters",
+        JSON.stringify({
+          version: 2,
+          project: "saved-project",
+          agent: 5,
+          labels: "x",
+          minMessages: "9",
+        }),
+      );
+      const store = createSessionsStore();
+      expect(store.filters.project).toBe("saved-project");
+      expect(store.filters.agent).toBe("");
+      expect(store.filters.labels).toEqual([]);
+      expect(store.filters.minMessages).toBe(0);
+    });
+
     it("clears date bounds from legacy unversioned entries", () => {
       // Entries written before provenance tracking may hold rolling bounds
       // persisted as if explicit; only their date fields are dropped.
@@ -2822,6 +2840,18 @@ describe("SessionsStore", () => {
       const restored = createSessionsStore().filters;
       expect(restored.labels).toEqual([]);
       expect(restored.pr).toBe("");
+    });
+
+    it("keeps valid saved fields when other filter values have the wrong type", () => {
+      storageData.set(
+        "session-filters",
+        JSON.stringify({ version: 2, agent: 5, labels: "x", minMessages: "9", project: "example" }),
+      );
+      const restored = createSessionsStore().filters;
+      expect(restored.agent).toBe("");
+      expect(restored.labels).toEqual([]);
+      expect(restored.minMessages).toBe(0);
+      expect(restored.project).toBe("example");
     });
   });
 

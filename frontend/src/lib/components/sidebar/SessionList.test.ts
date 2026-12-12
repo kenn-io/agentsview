@@ -107,6 +107,58 @@ describe("SessionList filter dropdown", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps grouping usable when storage writes fail", async () => {
+    component = mount(SessionList, { target: document.body });
+    await tick();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
+    await tick();
+    const group = [...document.querySelectorAll<HTMLButtonElement>(".filter-toggle")].find(
+      (button) => button.textContent?.includes("Group by agent"),
+    )!;
+    group.click();
+    await tick();
+    expect(group.classList.contains("active")).toBe(true);
+  });
+
+  it("uses the legacy flag when the current grouping is invalid", async () => {
+    localStorage.setItem("agentsview-group-by-agent", "true");
+    localStorage.setItem(STORAGE_KEY_GROUP, "invalid");
+    component = mount(SessionList, { target: document.body });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
+    await tick();
+    const group = [...document.querySelectorAll<HTMLButtonElement>(".filter-toggle")].find(
+      (button) => button.textContent?.includes("Group by agent"),
+    )!;
+    expect(group.classList.contains("active")).toBe(true);
+  });
+
+  it("keeps grouping off after changing the legacy preference and remounting", async () => {
+    localStorage.setItem("agentsview-group-by-agent", "true");
+    component = mount(SessionList, { target: document.body });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
+    await tick();
+    const group = [...document.querySelectorAll<HTMLButtonElement>(".filter-toggle")].find(
+      (button) => button.textContent?.includes("Group by agent"),
+    )!;
+    expect(group.classList.contains("active")).toBe(true);
+    group.click();
+    await tick();
+    await unmount(component);
+    component = mount(SessionList, { target: document.body });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
+    await tick();
+    const reloaded = [...document.querySelectorAll<HTMLButtonElement>(".filter-toggle")].find(
+      (button) => button.textContent?.includes("Group by agent"),
+    )!;
+    expect(reloaded.classList.contains("active")).toBe(false);
+  });
+
   it("labels compact header controls with hover hints", async () => {
     component = mount(SessionList, { target: document.body });
     await tick();

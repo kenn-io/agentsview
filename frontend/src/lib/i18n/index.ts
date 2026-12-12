@@ -1,5 +1,7 @@
 import { getLocale, setLocale as setParaglideLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
+import { Setting } from "@kenn-io/kit-ui";
+import { oneOf } from "../utils/settings.js";
 
 export { m };
 // Current BCP 47 tag (en / zh-CN / zh-TW / ko / fr / ja / az / es) for kit-ui components that
@@ -39,17 +41,7 @@ function matchingLocale(value: string | null | undefined): SupportedLocale | nul
   return null;
 }
 
-function storedLocale(): SupportedLocale | null {
-  try {
-    const raw = localStorage?.getItem(LOCALE_STORAGE_KEY);
-    if (raw && SUPPORTED_LOCALES.includes(raw as SupportedLocale)) {
-      return raw as SupportedLocale;
-    }
-  } catch {
-    // Ignore storage failures and fall back to browser detection.
-  }
-  return null;
-}
+let localeSetting: Setting<SupportedLocale>;
 
 function browserLocales(): string[] {
   if (typeof navigator === "undefined") return [];
@@ -62,21 +54,21 @@ function browserLocales(): string[] {
 }
 
 export function chooseInitialLocale(): SupportedLocale {
-  const stored = storedLocale();
-  if (stored) return stored;
   const browserLocale = browserLocales()
     .map(matchingLocale)
     .find((value): value is SupportedLocale => value !== null);
-  return browserLocale ?? DEFAULT_LOCALE;
+  localeSetting = new Setting(
+    LOCALE_STORAGE_KEY,
+    browserLocale ?? DEFAULT_LOCALE,
+    oneOf(SUPPORTED_LOCALES),
+  );
+  return localeSetting.value;
 }
 
 export function setLocale(value: SupportedLocale) {
   void setParaglideLocale(value);
-  try {
-    localStorage?.setItem(LOCALE_STORAGE_KEY, value);
-  } catch {
-    // Ignore storage failures; the active in-memory locale still changes.
-  }
+  localeSetting ??= new Setting(LOCALE_STORAGE_KEY, DEFAULT_LOCALE, oneOf(SUPPORTED_LOCALES));
+  localeSetting.set(value);
 }
 
 export function formatDateTime(

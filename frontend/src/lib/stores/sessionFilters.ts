@@ -1,3 +1,4 @@
+import { Setting, type SettingCodec } from "@kenn-io/kit-ui";
 import { rollingRange } from "../utils/dates.js";
 import {
   SESSION_LABEL_PARAM,
@@ -69,33 +70,29 @@ function validWindowDays(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
-export function loadSavedFilters(): SavedFilters {
-  try {
-    const raw = localStorage.getItem(SESSION_FILTERS_KEY);
-    if (raw) {
-      const { version, windowDays, ...saved } = JSON.parse(raw) as Partial<Filters> & {
-        version?: unknown;
-        windowDays?: unknown;
-      };
-      const filters = { ...defaultFilters(), ...saved };
+let legacyLoaded = false;
+const filtersCodec: SettingCodec<SavedFilters> = {
+  parse(raw) {
+    try {
+      const { version, windowDays, ...saved } = JSON.parse(raw);
+      const defaults = defaultFilters();
+      const filters = { ...defaults, ...saved } as Filters;
+      for (const key of Object.keys(defaults) as (keyof Filters)[]) {
+        const valid = Array.isArray(defaults[key])
+          ? Array.isArray(filters[key])
+          : typeof filters[key] === typeof defaults[key];
+        if (!valid) Object.assign(filters, { [key]: defaults[key] });
+      }
       filters.labels = normalizeLabelFilters(filters.labels);
-      filters.pr = typeof filters.pr === "string" ? filters.pr.trim() : "";
-      // Deliberately `!==`, not `<`: an entry written by a newer (or older)
-      // format is not trusted either way — dropping date bounds is the
-      // fail-safe direction in both.
+      filters.pr = filters.pr.trim();
       if (version !== SESSION_FILTERS_VERSION) {
-        // Legacy bounds have unknown provenance. Dropping them once is the
-        // safe direction: an intentional range is re-picked in one click,
-        // while a poisoned one keeps silently hiding new sessions.
         filters.date = "";
         filters.dateFrom = "";
         filters.dateTo = "";
-        saveFilters(filters);
+        legacyLoaded = true;
         return { filters, windowDays: null };
       }
       if (validWindowDays(windowDays)) {
-        // Rolling intent survives restarts; its bounds are recomputed
-        // against the current date so the window keeps rolling forward.
         const range = rollingRange(windowDays);
         filters.date = "";
         filters.dateFrom = range.from;
@@ -103,27 +100,37 @@ export function loadSavedFilters(): SavedFilters {
         return { filters, windowDays };
       }
       return { filters, windowDays: null };
+    } catch {
+      return undefined;
     }
-  } catch {
-    // Corrupted localStorage — fall back to defaults.
-  }
-  return { filters: defaultFilters(), windowDays: null };
+  },
+  format(value) {
+    const { filters, windowDays } = value;
+    const toSave =
+      windowDays !== null
+        ? { ...filters, date: "", dateFrom: "", dateTo: "", windowDays }
+        : filters;
+    return JSON.stringify({ ...toSave, version: SESSION_FILTERS_VERSION });
+  },
+};
+
+function filtersSetting(): Setting<SavedFilters> {
+  return new Setting(
+    SESSION_FILTERS_KEY,
+    { filters: defaultFilters(), windowDays: null },
+    filtersCodec,
+  );
 }
 
-export function saveFilters(f: Filters, windowDays: number | null = null): void {
-  // Rolling bounds are persisted as intent (windowDays) and rematerialized
-  // on load; the materialized dates themselves are session-scoped. Storing
-  // them verbatim would pin the window to the day it was saved, silently
-  // hiding newer sessions (#1086).
-  const toSave = windowDays !== null ? { ...f, date: "", dateFrom: "", dateTo: "", windowDays } : f;
-  try {
-    localStorage.setItem(
-      SESSION_FILTERS_KEY,
-      JSON.stringify({ ...toSave, version: SESSION_FILTERS_VERSION }),
-    );
-  } catch {
-    // localStorage full or unavailable — silently skip.
-  }
+export function loadSavedFilters(): SavedFilters {
+  legacyLoaded = false;
+  const setting = filtersSetting();
+  if (legacyLoaded) setting.set({ filters: setting.value.filters, windowDays: null });
+  return setting.value;
+}
+
+export function saveFilters(filters: Filters, windowDays: number | null = null): void {
+  filtersSetting().set({ filters, windowDays });
 }
 
 /** Serialize a Filters object into URL query params.
