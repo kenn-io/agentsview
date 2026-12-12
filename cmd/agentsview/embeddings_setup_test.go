@@ -278,125 +278,36 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 	assert.Contains(t, out, "Repair")
 }
 
-func TestSharedChoiceMigratesInstalledNomic(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	require.NoError(t, embedlocal.RecordChoice())
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = old })
-	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		assert.Nil(t, opts.Confirm)
-		if opts.Model == embedlocal.TextModel {
-			return embedlocal.Installation{}, nil
-		}
-		return embedlocal.Installation{}, errors.New("missing")
-	}
-	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
-	assert.True(t, choice.automatic)
-	assert.True(t, resolved.Vector.Enabled)
-}
-
-func TestSharedChoiceDoesNotReplaceImplicitNomic(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector.embeddings]\ndimension = 768\n")
-	require.NoError(t, embedlocal.RecordChoice())
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = old })
-	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if opts.Model == embedlocal.ArcticXSModel {
-			return embedlocal.Installation{}, nil
-		}
-		return embedlocal.Installation{}, errors.New("model missing")
-	}
-	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
-	assert.False(t, choice.automatic)
-	assert.False(t, resolved.Vector.Enabled)
-	assert.Equal(t, embedlocal.TextModel, resolved.Vector.Embeddings.Model)
-}
-
-func TestImplicitNomicSetupUsesInspectedModel(t *testing.T) {
-	for _, initiallyInstalled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("installed=%t", initiallyInstalled), func(t *testing.T) {
+func TestSharedChoiceWithNomicRecipe(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, installedModel string
+		wantAutomatic                bool
+	}{
+		{"installed Nomic migrates", "", embedlocal.TextModel, true},
+		{"Nomic recipe with only Arctic installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.ArcticXSModel, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
-			writeTestConfig(t, dir, "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\n")
+			if tc.config != "" {
+				writeTestConfig(t, dir, tc.config)
+			}
+			require.NoError(t, embedlocal.RecordChoice())
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "search content")})
-			stub := newEmbeddingsStubServer(t, 768)
-			t.Cleanup(stub.Close)
-			oldInspect, oldEndpoint, oldInstall, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery
-			t.Cleanup(func() {
-				inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery = oldInspect, oldEndpoint, oldInstall, oldBattery
-			})
-			onBattery = func() bool { return false }
-			var installed atomic.Bool
-			installed.Store(initiallyInstalled)
-			inspected := make(chan string, 20)
-			installedModels := make(chan string, 20)
-			inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-				inspected <- opts.Model
-				if installed.Load() {
-					return embedlocal.Status{}, nil
+			old := installLocalEmbeddings
+			t.Cleanup(func() { installLocalEmbeddings = old })
+			installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				assert.Nil(t, opts.Confirm)
+				if opts.Model == tc.installedModel {
+					return embedlocal.Installation{}, nil
 				}
-				return embedlocal.Status{DownloadBytes: 100}, nil
+				return embedlocal.Installation{}, errors.New("model missing")
 			}
-			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				assert.Equal(t, embedlocal.TextModel, opts.Model)
-				if !installed.Load() {
-					return "", embedlocal.ErrNotFound
-				}
-				return stub.URL + "/v1", nil
-			}
-			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-				installedModels <- opts.Model
-				if opts.Confirm == nil {
-					return embedlocal.Installation{}, errors.New("missing")
-				}
-				approved, err := opts.Confirm(ctx, 100)
-				if err != nil {
-					return embedlocal.Installation{}, err
-				}
-				if !approved {
-					return embedlocal.Installation{}, errors.New("not approved")
-				}
-				installed.Store(true)
-				return embedlocal.Installation{DataDir: opts.DataDir}, nil
-			}
-			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, owner.Close()) })
-			status, err := owner.SetupStatus(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, "turn-on", status.Action)
-			if initiallyInstalled {
-				assert.Zero(t, status.MissingBytes)
-			} else {
-				assert.EqualValues(t, 100, status.MissingBytes)
-			}
-			require.NoError(t, owner.Setup(status.MissingBytes))
-			<-owner.done
-			status, err = owner.SetupStatus(t.Context())
-			require.NoError(t, err)
-			require.Empty(t, status.Error)
-			require.NotNil(t, owner.Manager(""))
-			owner.Manager("").Wait()
-			saved, err := config.LoadReadOnly()
-			require.NoError(t, err)
-			assert.True(t, saved.Vector.Enabled)
-			assert.Equal(t, embedlocal.TextModel, saved.Vector.Embeddings.Model)
-			assert.Equal(t, embedlocal.TextModel, <-inspected)
-			if !initiallyInstalled {
-				assert.Equal(t, embedlocal.TextModel, <-installedModels)
-			}
+			resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
+			assert.Equal(t, tc.wantAutomatic, choice.automatic)
+			assert.Equal(t, tc.wantAutomatic, resolved.Vector.Enabled)
 		})
 	}
 }
@@ -789,7 +700,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
 		onBattery = oldOnBattery
 	})
-	for _, recipe := range []string{"fresh", "automatic", "nomic", "changed-provider"} {
+	for _, recipe := range []string{"fresh", "automatic", "nomic", "changed-provider", "implicit-nomic", "implicit-nomic-installed"} {
 		t.Run(recipe, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
@@ -838,8 +749,10 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			}
 			cfg.DataDir, cfg.DBPath = dir, filepath.Join(dir, "sessions.db")
 			raw := map[string]string{
-				"changed-provider": "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n[vector.embeddings.servers.local]\nendpoint = '" + stub.URL + "/v1'\n",
-				"nomic":            "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nendpoint = '" + stub.URL + "/v1'\nollama_cpu_fallback = true\n",
+				"changed-provider":         "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n[vector.embeddings.servers.local]\nendpoint = '" + stub.URL + "/v1'\n",
+				"implicit-nomic":           "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\n",
+				"implicit-nomic-installed": "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\n",
+				"nomic":                    "[vector]\nenabled = false\n[vector.embeddings]\nmodel = 'nomic-embed-text:v1.5'\ndimension = 768\n[vector.embeddings.servers.local]\nendpoint = '" + stub.URL + "/v1'\nollama_cpu_fallback = true\n",
 			}[recipe]
 			if raw != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(raw), 0o600))
@@ -847,7 +760,16 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				require.NoError(t, err)
 			}
 			var installed atomic.Bool
+			installed.Store(recipe == "implicit-nomic-installed")
+			implicitNomic := strings.HasPrefix(recipe, "implicit-nomic")
+			inspected, installedModels := make(chan string, 20), make(chan string, 20)
 			inspectLocalEmbeddings = func(ctx context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+				if implicitNomic {
+					select {
+					case inspected <- opts.Model:
+					default:
+					}
+				}
 				if recipe == "nomic" {
 					return embedlocal.Inspect(ctx, opts)
 				}
@@ -860,6 +782,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				return embedlocal.Status{DownloadBytes: 295_000_000}, nil
 			}
 			localEmbeddingEndpoint = func(ctx context.Context, opts embedlocal.Options) (string, error) {
+				if implicitNomic {
+					assert.Equal(t, embedlocal.TextModel, opts.Model)
+				}
 				if recipe == "automatic" && !opts.SkipOllama {
 					return stub.URL + "/v1", nil
 				}
@@ -876,6 +801,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 					return embedlocal.Installation{}, errors.New("model missing")
 				}
 				installs.Add(1)
+				if implicitNomic {
+					installedModels <- opts.Model
+				}
 				approved, err := opts.Confirm(ctx, 295_000_000)
 				if err != nil {
 					return embedlocal.Installation{}, err
@@ -966,7 +894,20 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			}
 			assert.EqualValues(t, 1, reloads.Load())
 			assert.Empty(t, status().Setup.Action)
-			assert.Equal(t, recipe == "fresh", installs.Load() > 0)
+			assert.Equal(t, recipe == "fresh" || recipe == "implicit-nomic", installs.Load() > 0)
+			if implicitNomic {
+				saved, err := config.LoadReadOnly()
+				require.NoError(t, err)
+				assert.True(t, saved.Vector.Enabled)
+				assert.Equal(t, embedlocal.TextModel, saved.Vector.Embeddings.Model)
+				assert.Equal(t, embedlocal.TextModel, <-inspected)
+				if recipe == "implicit-nomic" {
+					assert.Equal(t, embedlocal.TextModel, <-installedModels)
+					assert.EqualValues(t, 295_000_000, initial.Setup.MissingBytes)
+				} else {
+					assert.Zero(t, initial.Setup.MissingBytes)
+				}
+			}
 			if recipe == "fresh" {
 				var result db.ContentSearchPage
 				require.NoError(t, json.Unmarshal(request("GET", "/api/v1/search/content?pattern=connections&mode=semantic&include_one_shot=true", "", 200), &result))
