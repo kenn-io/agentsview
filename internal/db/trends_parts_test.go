@@ -196,3 +196,33 @@ func TestTrendsPartsReuseAndBuckets(t *testing.T) {
 		assert.False(t, handled)
 	}
 }
+
+func TestTrendsPartsNewTermsAfterSyncMatchScan(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "project", func(s *Session) { s.MessageCount, s.UserMessageCount = 1, 1 })
+		insertMessages(t, d, Message{SessionID: id, Role: "user", Content: "common apple", Timestamp: "2025-03-10T12:00:00Z"})
+	}
+	f := AnalyticsFilter{From: "2025-03-10", To: "2025-03-10", Timezone: "UTC"}
+	initial, err := ParseTrendTerms([]string{"common"})
+	require.NoError(t, err)
+	_, err = d.GetTrendsTerms(ctx, f, initial, "day")
+	require.NoError(t, err)
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Role: "user", Content: "common rare apples making", Timestamp: "2025-03-10T12:00:00Z"}}))
+	direct, err := OpenReadOnly(ctx, d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, direct.Close()) })
+	for _, term := range []string{"rare", "common", "apple", "make"} {
+		t.Run(term, func(t *testing.T) {
+			terms, err := ParseTrendTerms([]string{term})
+			require.NoError(t, err)
+			want, err := direct.trendsTerms(ctx, f, terms, "day")
+			require.NoError(t, err)
+			got, err := d.GetTrendsTerms(ctx, f, terms, "day")
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+}
