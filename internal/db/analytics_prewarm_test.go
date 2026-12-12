@@ -29,7 +29,16 @@ func TestPrewarmAnalyticsWindowsSavesEachWindow(t *testing.T) {
 	require.NoError(t, d.PrewarmAnalyticsWindows(ctx, "UTC"))
 	require.NotEmpty(t, read, "the fill computes the parts")
 	read = nil
-	for _, f := range prewarmFilters(time.UTC, "UTC") {
+	// The page's rolling presets span today plus the N-1 preceding dates.
+	today := time.Now().UTC()
+	for _, days := range []int{30, 90, 365} {
+		f := AnalyticsFilter{
+			From:             today.AddDate(0, 0, -(days - 1)).Format("2006-01-02"),
+			To:               today.Format("2006-01-02"),
+			Timezone:         "UTC",
+			AutomatedScope:   "human",
+			ExcludeAutomated: true,
+		}
 		_, err := d.GetAnalyticsActivity(ctx, f, "day")
 		require.NoError(t, err)
 		_, err = d.GetAnalyticsTools(ctx, f)

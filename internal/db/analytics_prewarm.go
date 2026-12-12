@@ -46,7 +46,7 @@ func prewarmFilters(loc *time.Location, timezone string) []AnalyticsFilter {
 			ExcludeAutomated: true,
 		}
 		if days > 0 {
-			f.From = today.AddDate(0, 0, -days).Format("2006-01-02")
+			f.From = today.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
 		}
 		filters = append(filters, f)
 	}
