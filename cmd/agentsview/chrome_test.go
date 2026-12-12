@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -460,4 +461,125 @@ func TestChromeImportArguments(t *testing.T) {
 			}
 		})
 	}
+}
+
+func chromeTestAssets(files map[string]string) fstest.MapFS {
+	assets := fstest.MapFS{}
+	for name, data := range files {
+		assets["chrome-extension/"+name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	return assets
+}
+
+func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "lib/a.js": "l1"}
+	folder, err := setupChrome(dir, home, executable, chromeTestAssets(v1), register)
+	require.NoError(t, err)
+
+	v2 := map[string]string{
+		"manifest.json":                  `{"key":"dGVzdA==","v":2}`,
+		"a.js":                           "a2",
+		strings.Repeat("z", 256) + ".js": "too long",
+	}
+	_, err = setupChrome(dir, home, executable, chromeTestAssets(v2), register)
+	require.Error(t, err)
+	for name, want := range v1 {
+		got, err := os.ReadFile(filepath.Join(folder, name))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got), name)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "chrome"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), ".extension-"), entry.Name())
+	}
+}
+
+func TestPublishChromeExtension(t *testing.T) {
+	needsUnixPerms := func(t *testing.T) {
+		t.Helper()
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs Unix directory permissions")
+		}
+	}
+	// stage writes files under dir/name, creating parent folders.
+	stage := func(t *testing.T, dir string, files map[string]string) {
+		t.Helper()
+		for name, data := range files {
+			path := filepath.Join(dir, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		}
+	}
+	read := func(t *testing.T, path string) string {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(got)
+	}
+	setup := func(t *testing.T, previous, next map[string]string) (tmp, folder string) {
+		t.Helper()
+		dir := t.TempDir()
+		folder = filepath.Join(dir, "extension")
+		tmp = filepath.Join(dir, ".extension-x")
+		require.NoError(t, os.Mkdir(tmp, 0o700))
+		stage(t, folder, previous)
+		stage(t, filepath.Join(tmp, "new"), next)
+		return tmp, folder
+	}
+
+	t.Run("replaces the previous extension", func(t *testing.T) {
+		tmp, folder := setup(t,
+			map[string]string{"a.js": "a1", "old_only.js": "old"},
+			map[string]string{"a.js": "a2"})
+		require.NoError(t, publishChromeExtension(tmp, folder))
+		entries, err := os.ReadDir(folder)
+		require.NoError(t, err)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		assert.Equal(t, []string{"a.js"}, names)
+		assert.Equal(t, "a2", read(t, filepath.Join(folder, "a.js")))
+		assert.NoDirExists(t, tmp)
+	})
+
+	t.Run("restores the previous extension when the new one is missing", func(t *testing.T) {
+		// Setup always creates tmp/new, so a missing one only injects the failure.
+		tmp, folder := setup(t, map[string]string{"a.js": "v1"}, nil)
+		require.Error(t, publishChromeExtension(tmp, folder))
+		assert.Equal(t, "v1", read(t, filepath.Join(folder, "a.js")))
+		assert.NoDirExists(t, tmp)
+	})
+
+	t.Run("finishes when the old extension cannot be deleted", func(t *testing.T) {
+		needsUnixPerms(t)
+		tmp, folder := setup(t,
+			map[string]string{"lib/a.js": "a1"},
+			map[string]string{"lib/a.js": "a2"})
+		require.NoError(t, os.Chmod(filepath.Join(folder, "lib"), 0o500))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(tmp, "old", "lib"), 0o700) })
+		require.NoError(t, publishChromeExtension(tmp, folder))
+		assert.Equal(t, "a2", read(t, filepath.Join(folder, "lib", "a.js")))
+	})
+
+	t.Run("names the extension when it cannot move", func(t *testing.T) {
+		needsUnixPerms(t)
+		tmp, folder := setup(t,
+			map[string]string{"a.js": "a1"},
+			map[string]string{"a.js": "a2"})
+		require.NoError(t, os.Chmod(folder, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+		err := publishChromeExtension(tmp, folder)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.True(t, strings.HasPrefix(err.Error(), "replace extension "+folder), err.Error())
+		assert.NotContains(t, err.Error(), ".extension-")
+		assert.NoDirExists(t, tmp)
+	})
 }
