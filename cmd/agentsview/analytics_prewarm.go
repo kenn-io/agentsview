@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"os"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -23,7 +21,7 @@ func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *se
 	go func() {
 		defer close(done)
 		defer unsubscribe()
-		tz := localTimezoneName()
+		tz := localTimezone()
 		for {
 			dayKey := database.PrewarmDayKey(tz)
 			if err := database.PrewarmAnalyticsWindows(ctx, tz); err != nil && ctx.Err() == nil {
@@ -68,18 +66,4 @@ func waitForPrewarm(ctx context.Context, wakes, zoneWakes <-chan struct{}, rolle
 // boundary catches every zone's midnight.
 func untilNextDay(now time.Time) time.Duration {
 	return now.Truncate(15 * time.Minute).Add(15*time.Minute + time.Second).Sub(now)
-}
-
-// localTimezoneName names the machine's IANA zone, which the browser on the
-// same machine sends as its timezone. It falls back to UTC.
-func localTimezoneName() string {
-	if tz := os.Getenv("TZ"); tz != "" {
-		return strings.TrimPrefix(tz, ":")
-	}
-	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if _, zone, ok := strings.Cut(target, "zoneinfo/"); ok {
-			return zone
-		}
-	}
-	return "UTC"
 }
