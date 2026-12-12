@@ -14,7 +14,7 @@ The latest release is
 - The built-in semantic search model changes to Arctic XS. Existing users of
   the default Nomic recipe get the new model and index in the background, with
   keyword search available until indexing finishes. Configs that name a model
-  stay unchanged.
+  or set `dimension` stay unchanged.
 - If you installed a PostgreSQL or ClickHouse auto-push service from Homebrew
   before this release, rerun `agentsview replica pg service install` or
   `agentsview replica clickhouse service install` after upgrading so the service
