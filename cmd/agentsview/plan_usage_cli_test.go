@@ -110,9 +110,7 @@ func TestPlanUsageNotesPlural(t *testing.T) {
 }
 
 func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
-	oldLocal := time.Local                       //nolint:forbidigo // Times print in the user's local zone.
-	time.Local = time.FixedZone("EST", -5*60*60) //nolint:forbidigo // Times print in the user's local zone.
-	t.Cleanup(func() { time.Local = oldLocal })  //nolint:forbidigo // Times print in the user's local zone.
+	loc := time.FixedZone("EST", -5*60*60)
 	for _, tc := range []struct {
 		name string
 		out  sessionUsageOutput
@@ -259,7 +257,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
-			require.NoError(t, renderSessionUsageHuman(&b, &tc.out))
+			require.NoError(t, renderSessionUsageHumanAt(&b, &tc.out, loc))
 			for _, line := range tc.want {
 				assert.Contains(t, b.String(), line+"\n")
 			}
