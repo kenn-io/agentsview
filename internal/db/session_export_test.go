@@ -2800,7 +2800,25 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
 	require.NoError(t, err)
 	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
-	require.ErrorContains(t, err, "run agentsview source sync first")
+	require.NoError(t, err)
+}
+
+func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	d.SetReportingMachine("ABCDEF0123456789ABCDEF0123456789")
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "abcdef0123456789abcdef0123456789"))
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:abcdef0123456789abcdef0123456789", "foreign"))
+	for _, machine := range []string{"ABCDEF0123456789ABCDEF0123456789", "abcdef0123456789abcdef0123456789", "former", "local", "foreign"} {
+		insertExportSession(t, d, Session{ID: machine, Project: "p", Machine: machine, StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+	}
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
+	require.NoError(t, err)
+	var ids []string
+	for _, row := range result.Rows {
+		ids = append(ids, row.ID)
+	}
+	assert.ElementsMatch(t, []string{"ABCDEF0123456789ABCDEF0123456789", "former"}, ids)
 }
 
 func TestSessionExportFilterStartingFolderIdentityCase(t *testing.T) {

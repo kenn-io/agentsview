@@ -616,8 +616,10 @@ type SessionFilter struct {
 	ExcludeProject string // exclude sessions with this project name
 	Machine        string
 	// StartFolders matches exact stored paths on the supplied local machines.
-	StartFolders        []string
-	StartFolderMachines []string
+	StartFolders               []string
+	StartFolderMachines        []string
+	StartFolderMachineID       string
+	StartFolderMachineExcluded []string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch string
 	// GitBranchExact matches one raw branch name in any project. It is ANDed

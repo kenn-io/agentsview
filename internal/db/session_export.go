@@ -55,24 +55,26 @@ type sessionExportActivitySource struct {
 }
 
 type sessionExportTxCache struct {
-	identity             exportArchiveIdentity
-	identityLoaded       bool
-	ids                  machineIdentities
-	idsLoaded            bool
-	folderMachines       []string
-	folderMachinesLoaded bool
-	pricingRows          []export.EffectivePricingRow
-	pricingDigest        string
-	pricingLoaded        bool
-	rateMemo             *usageRateMemo
-	usageCache           *sessionExportUsageCache
-	usageCachePin        *sessionExportUsageCachePin
-	usageCacheTried      bool
-	bulkUsageCache       *sessionExportBulkUsageCache
-	worktrees            map[string]map[string]sessionExportWorktreeValue
-	worktreesLoaded      bool
-	projectRefMemo       map[export.ProjectIdentityObservation]export.ProjectReference
-	allPages             bool
+	identity              exportArchiveIdentity
+	identityLoaded        bool
+	ids                   machineIdentities
+	idsLoaded             bool
+	folderMachines        []string
+	folderMachineID       string
+	folderMachineExcluded []string
+	folderMachinesLoaded  bool
+	pricingRows           []export.EffectivePricingRow
+	pricingDigest         string
+	pricingLoaded         bool
+	rateMemo              *usageRateMemo
+	usageCache            *sessionExportUsageCache
+	usageCachePin         *sessionExportUsageCachePin
+	usageCacheTried       bool
+	bulkUsageCache        *sessionExportBulkUsageCache
+	worktrees             map[string]map[string]sessionExportWorktreeValue
+	worktreesLoaded       bool
+	projectRefMemo        map[export.ProjectIdentityObservation]export.ProjectReference
+	allPages              bool
 }
 
 func (c *sessionExportTxCache) close() {
@@ -339,11 +341,7 @@ func (db *DB) exportAllSessionSummaries(
 	defer func() { _ = tx.Rollback() }()
 	txCache := &sessionExportTxCache{allPages: true, usageCachePin: pin}
 	defer txCache.close()
-	identity, err := ensureSessionExportTxIdentity(ctx, tx, txCache)
-	if err != nil {
-		return nil, err
-	}
-	if err := db.sessionExportFolderMachines(ctx, tx, txCache, identity, &normalized.Filter); err != nil {
+	if err := db.sessionExportFolderMachines(ctx, tx, txCache, &normalized.Filter); err != nil {
 		return nil, err
 	}
 	where, args := buildSessionExportFilterForAlias(normalized.Filter, "sessions")
@@ -477,44 +475,45 @@ func ensureSessionExportTxMachineIdentities(ctx context.Context, tx *sql.Tx, cac
 	return ids, nil
 }
 
-func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, identity exportArchiveIdentity, filter *SessionFilter) error {
+func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, filter *SessionFilter) error {
 	filter.StartFolderMachines = nil
+	filter.StartFolderMachineID = ""
+	filter.StartFolderMachineExcluded = nil
 	if len(filter.StartFolders) == 0 {
 		return nil
 	}
 	if cache != nil && cache.folderMachinesLoaded {
 		filter.StartFolderMachines = cache.folderMachines
+		filter.StartFolderMachineID = cache.folderMachineID
+		filter.StartFolderMachineExcluded = cache.folderMachineExcluded
 		return nil
 	}
 	ids, err := ensureSessionExportTxMachineIdentities(ctx, tx, cache)
 	if err != nil {
 		return err
 	}
-	if ids.local == "" {
-		return errors.New("start-folder filtering requires recorded installation identity; run agentsview source sync first")
-	}
 	if db.reportingMachine == "" {
 		return errors.New("start-folder filtering requires this installation's identity; run agentsview source sync first")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT machine FROM sessions`)
-	if err != nil {
-		return err
+	filter.StartFolderMachineID = db.reportingMachine
+	// Aliases override direct machine identities; local has its own meaning.
+	filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, "local")
+	if strings.EqualFold(ids.local, db.reportingMachine) {
+		filter.StartFolderMachines = append(filter.StartFolderMachines, "local")
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var machine string
-		if err := rows.Scan(&machine); err != nil {
-			return err
+	for alias, origin := range ids.aliases {
+		if origin == "" {
+			continue
 		}
-		if strings.EqualFold(ids.origin(machine, identity.scope.ArchiveID), db.reportingMachine) {
-			filter.StartFolderMachines = append(filter.StartFolderMachines, machine)
+		filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, alias)
+		if alias != "local" && strings.EqualFold(origin, db.reportingMachine) {
+			filter.StartFolderMachines = append(filter.StartFolderMachines, alias)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if cache != nil {
 		cache.folderMachines = filter.StartFolderMachines
+		cache.folderMachineID = filter.StartFolderMachineID
+		cache.folderMachineExcluded = filter.StartFolderMachineExcluded
 		cache.folderMachinesLoaded = true
 	}
 	return nil
@@ -652,7 +651,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 		}()
 	}
 
-	if err := db.sessionExportFolderMachines(ctx, tx, txCache, identity, &opts.Filter); err != nil {
+	if err := db.sessionExportFolderMachines(ctx, tx, txCache, &opts.Filter); err != nil {
 		return nil, err
 	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
@@ -1012,7 +1011,7 @@ func (db *DB) exportSessionSummariesTx(
 		return SessionExportResult{}, err
 	}
 	if !activitySource.materialized {
-		if err := db.sessionExportFolderMachines(ctx, tx, txCache, identity, &opts.Filter); err != nil {
+		if err := db.sessionExportFolderMachines(ctx, tx, txCache, &opts.Filter); err != nil {
 			return SessionExportResult{}, err
 		}
 	}
