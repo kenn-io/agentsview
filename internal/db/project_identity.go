@@ -1357,9 +1357,6 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil, nil
 	}
-	if obs.OriginImported {
-		obs.PathExact = false
-	}
 	var sessionProject, sessionCwd string
 	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
 		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
@@ -1422,14 +1419,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingNormalizedRemote != obs.NormalizedRemote &&
 			notOlder &&
 			(exactCheckout || descendantCheckout)
-		// A source-backed root equal to the stored one verifies it; a live
-		// remote refresh at another path proves nothing about the stored one.
+		// A source-backed root equal to the stored one verifies it.
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
-		obs.PathExact = obs.PathExact &&
-			(existingPathExact || confirmsStoredPaths || !liveRemoteUpdate)
 		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
