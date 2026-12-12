@@ -129,17 +129,13 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	return obs, ok
 }
 
-// historicalProjectIdentity keeps what the session source recorded: the cwd
-// and the repository URL. For Claude and Codex, a git checkout found on this
-// filesystem today may not be the one the session ran in, and the cwd may sit
-// inside it, so paths, branch, and a remote the source didn't record stay unknown.
+// historicalProjectIdentity keeps the cwd and repository URL recorded by the
+// source. A checkout found today may not be the one the session ran in.
 func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	agent := parser.AgentType(s.Agent)
-	if agent != parser.AgentClaude && agent != parser.AgentCodex {
-		return obs
-	}
 	obs = unknownCheckoutIdentity(obs, s)
-	if pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
+	if (agent == parser.AgentClaude || agent == parser.AgentCodex) &&
+		pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
 		_, obs.PathExact = export.NormalizeStoredRootPath(s.Cwd)
 	}
 	return obs

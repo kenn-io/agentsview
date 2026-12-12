@@ -68,11 +68,12 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 		require.NoError(t, err, "%s", out)
 	}
 	for _, tc := range []struct {
-		name  string
-		agent string
-		setup func(t *testing.T) string
+		name      string
+		agent     string
+		pathExact bool
+		setup     func(t *testing.T) string
 	}{
-		{"nested cwd replaced by a new checkout", "codex", func(t *testing.T) string {
+		{"nested cwd replaced by a new checkout", "codex", true, func(t *testing.T) string {
 			t.Helper()
 			nested := filepath.Join(t.TempDir(), "old-repo", "subdir")
 			require.NoError(t, os.MkdirAll(nested, 0o755))
@@ -80,16 +81,23 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			git("-C", nested, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return nested
 		}},
-		{"claude cwd in a checkout today", "claude", func(t *testing.T) string {
+		{"claude cwd in a checkout today", "claude", true, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return repo
 		}},
-		{"no checkout found", "codex", func(t *testing.T) string {
+		{"no checkout found", "codex", true, func(t *testing.T) string {
 			t.Helper()
 			return t.TempDir()
+		}},
+		{"grok cwd in a replacement checkout", "grok", false, func(t *testing.T) string {
+			t.Helper()
+			repo := filepath.Join(t.TempDir(), "repo")
+			git("init", repo)
+			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
+			return repo
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +109,7 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd}}
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
-			assert.True(t, obs.PathExact)
+			assert.Equal(t, tc.pathExact, obs.PathExact)
 			assert.Empty(t, obs.RepositoryPath)
 			assert.Empty(t, obs.GitRemote, "today's remote is not session-time evidence")
 			_, err := e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
@@ -109,7 +117,7 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			var exact bool
 			var remote string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &remote))
-			assert.True(t, exact)
+			assert.Equal(t, tc.pathExact, exact)
 			assert.Empty(t, remote)
 		})
 	}
