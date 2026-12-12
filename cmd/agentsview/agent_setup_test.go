@@ -14,6 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/skills"
@@ -211,23 +212,76 @@ func TestAgentSetupMovesItsOwnPathEntryToBareName(t *testing.T) {
 	}
 }
 
-func TestAgentSetupKeepsForeignMCPEntryWithoutForce(t *testing.T) {
+func TestAgentSetupMovesRecordedMCPFromOldPath(t *testing.T) {
 	for _, config := range mcpConfigs {
 		t.Run(config.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			fakeAgent(t, config.agent, "")
 			path := filepath.Join(home, config.config)
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
-
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
-			require.Error(t, err, out)
-			require.Contains(t, out, "existing agentsview MCP entry differs; rerun with --force")
-			data, err := os.ReadFile(path)
+			old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+			_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(old)})
 			require.NoError(t, err)
-			require.Equal(t, config.foreign, string(data))
+
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			require.NoError(t, err, out)
+			self, err := os.Executable()
+			require.NoError(t, err)
+			require.Equal(t, mcpEntry{Command: self, Args: []string{"mcp", "--profile", "memory"}}, readMCPEntry(t, config.agent, path))
+			requireMCPCheckOK(t, config.agent)
 		})
+	}
+}
+
+func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
+	for _, config := range mcpConfigs {
+		for _, tc := range []struct {
+			recorded bool
+			force    bool
+		}{{}, {force: true}, {recorded: true, force: true}} {
+			t.Run(fmt.Sprintf("%s recorded=%t force=%t", config.agent, tc.recorded, tc.force), func(t *testing.T) {
+				home := t.TempDir()
+				setDoctorMemoryTestEnvironment(t, home)
+				fakeAgent(t, config.agent, "")
+				path := filepath.Join(home, config.config)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				if tc.recorded {
+					_, err := agentmcp.Install(agentmcp.Agent(config.agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning("previous-command")})
+					require.NoError(t, err)
+				}
+				require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
+
+				out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
+				require.Error(t, err, out)
+				var report struct {
+					Rows []struct {
+						Piece    string `json:"piece"`
+						NextStep string `json:"next_step"`
+					} `json:"rows"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(out), &report))
+				var next string
+				for _, row := range report.Rows {
+					if row.Piece == "mcp agentsview" {
+						next = row.NextStep
+					}
+				}
+				args := strings.Fields(next)
+				require.Greater(t, len(args), 1, out)
+				require.Equal(t, "agentsview", args[0])
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, config.foreign, string(data))
+				if tc.force {
+					args = []string{"agent", "setup", "--agent", config.agent, "--force"}
+				} else {
+					args = args[1:]
+				}
+				out, err = executeCommand(newRootCommand(), args...)
+				require.NoError(t, err, out)
+				requireMCPCheckOK(t, config.agent)
+			})
+		}
 	}
 }
 
@@ -256,6 +310,75 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, config, string(got))
+}
+
+func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
+	home := t.TempDir()
+	setDoctorMemoryTestEnvironment(t, home)
+	fakeAgent(t, "codex", "")
+	path := filepath.Join(home, ".codex", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\n"
+	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
+	require.Error(t, err, out)
+	require.Contains(t, out, "outdated")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, config, string(data))
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+	require.NoError(t, err, out)
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "enabled_tools")
+	requireMCPCheckOK(t, "codex")
+}
+
+func TestAgentSetupForcePreservesOptionsAtOldAbsolutePath(t *testing.T) {
+	for _, config := range mcpConfigs {
+		t.Run(config.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, config.agent, "")
+			path := filepath.Join(home, config.config)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+			content := fmt.Sprintf("[mcp_servers.agentsview]\ncommand = %q\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\nstartup_timeout_sec = 45\n", old)
+			if config.agent == "claude" {
+				data, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"agentsview": map[string]any{"type": "stdio", "command": old, "args": []string{"mcp", "--profile", "memory"}, "env": map[string]string{"CUSTOM": "example"}}}})
+				require.NoError(t, err)
+				content = string(data)
+			}
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--force")
+			require.NoError(t, err, out)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var result struct {
+				Servers map[string]struct {
+					Command           string            `json:"command" toml:"command"`
+					Env               map[string]string `json:"env" toml:"env"`
+					EnabledTools      []string          `json:"enabled_tools" toml:"enabled_tools"`
+					StartupTimeoutSec int               `json:"startup_timeout_sec" toml:"startup_timeout_sec"`
+				} `json:"mcpServers" toml:"mcp_servers"`
+			}
+			if config.agent == "claude" {
+				require.NoError(t, json.Unmarshal(data, &result))
+			} else {
+				require.NoError(t, toml.Unmarshal(data, &result))
+			}
+			entry := result.Servers["agentsview"]
+			self, err := os.Executable()
+			require.NoError(t, err)
+			require.Equal(t, self, entry.Command)
+			if config.agent == "claude" {
+				require.Equal(t, map[string]string{"CUSTOM": "example"}, entry.Env)
+			} else {
+				require.Equal(t, []string{"get_memory_status"}, entry.EnabledTools)
+				require.Equal(t, 45, entry.StartupTimeoutSec)
+			}
+		})
+	}
 }
 
 func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
