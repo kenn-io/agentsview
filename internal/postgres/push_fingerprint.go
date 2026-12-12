@@ -934,8 +934,8 @@ func pgUsageEventTimestampFingerprintText(value string) string {
 }
 
 func loadPushMessageDialogueFingerprints(ctx context.Context, tx *sql.Tx, sessionIDs []string, out map[string]string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id, ordinal, sha256(convert_to(dialogue_text, 'UTF8'))
-        FROM messages WHERE session_id = ANY($1) AND dialogue_text IS NOT NULL
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, ordinal, sha256(convert_to(COALESCE(dialogue_text, content), 'UTF8'))
+        FROM messages WHERE session_id = ANY($1) AND (dialogue_text IS NOT NULL OR dialogue_is_content)
         ORDER BY session_id, ordinal`, sessionIDs)
 	if err != nil {
 		return err

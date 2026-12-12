@@ -428,6 +428,8 @@ turns, count toward `filtered`. If the visible text is unavailable, the message
 includes the archived text and `gap: "visible_text_unavailable"`. When MCP reads
 through the daemon's REST API, it receives only archived text. A direct
 PostgreSQL connection (`agentsview mcp --pg`) can read the visible projection.
+If the byte limit cuts a visible `around` window before the anchor, continue
+with `next_from` as `from` and omit `around`, `before`, and `after`.
 
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep
@@ -436,8 +438,9 @@ following `next_from`. The cursor retains the original text mode, so you can
 omit `text_mode` during body continuations. Use the same mode again when
 following `next_from`. The opaque body cursor binds the archive instance,
 session, revision, message ordinal, and next content offset. It stops working if
-the transcript is replaced or the archive server restarts. If a continuation
-fails with `source_changed` or `invalid body_cursor`, start a fresh
+the transcript is replaced or the archive server restarts. A change to the
+visible message body also returns `source_changed` on continuation. If a
+continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
 `get_messages` call. Filtering can leave a page empty or short even when it
 includes a `next_from` cursor that you should follow.
 

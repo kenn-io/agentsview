@@ -736,7 +736,10 @@ func TestRawParityColumnCoverage(t *testing.T) {
 			"spawn_linked": true, "received_by_push": true,
 		},
 		"messages": {
-			"tenant_id": true, "session_id": true, "dialogue_text": true,
+			"tenant_id": true, "session_id": true,
+			// CompareRawParity excludes derived dialogue. Hosted projection tests
+			// verify both columns against the retained projection instead.
+			"dialogue_text": true, "dialogue_is_content": true,
 		},
 		"tool_calls": {
 			"id": true, "tenant_id": true, "session_id": true,

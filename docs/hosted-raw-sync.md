@@ -144,7 +144,8 @@ then run these statements as the owner before starting the runtime:
 ```sql
 GRANT USAGE ON SCHEMA hosted_sessions TO hosted_runtime;
 GRANT SELECT ON ALL TABLES IN SCHEMA hosted_sessions TO hosted_runtime;
-GRANT UPDATE (dialogue_text) ON hosted_sessions.messages TO hosted_runtime;
+GRANT UPDATE (dialogue_text, dialogue_is_content)
+  ON hosted_sessions.messages TO hosted_runtime;
 
 GRANT INSERT ON hosted_sessions.raw_device_tokens,
   hosted_sessions.raw_manifest_entries, hosted_sessions.raw_manifest_objects,
@@ -190,11 +191,11 @@ GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
 
 For an existing deployment, run
 `agentsview replica pg hosted-provision provision` first, then apply the
-`raw_message_dialogue`, `UPDATE (dialogue_text)`, and pricing grants above as
-the owner. `ON ALL TABLES` grants cover only tables that existed when they ran,
-and the runtime fails startup until provisioning and the required raw sync
-grants are complete. The pricing grants are optional; they enable automatic
-price refresh.
+`raw_message_dialogue`, `UPDATE (dialogue_text, dialogue_is_content)`, and
+pricing grants above as the owner. `ON ALL TABLES` grants cover only tables that
+existed when they ran, and the runtime fails startup until provisioning and the
+required raw sync grants are complete. The pricing grants are optional; they
+enable automatic price refresh.
 
 Hosted servers refresh prices at startup and daily. The runtime role needs the
 pricing grants above to save them. Without those grants, the server logs the

@@ -66,7 +66,7 @@ const pgMessageBaseCols = `session_id, ordinal, role, content, thinking_text,
 	source_parent_uuid, is_sidechain,
 	is_compact_boundary`
 
-const pgMessageCols = pgMessageBaseCols + `, dialogue_text`
+const pgMessageCols = pgMessageBaseCols + `, dialogue_text, dialogue_is_content`
 
 // pgRevisionCol selects the session transcript revision as a window
 // statement's first column. It binds $1, which every window statement
@@ -810,6 +810,7 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 		var m db.Message
 		var ts *time.Time
 		var tokenUsage string
+		var dialogueIsContent bool
 		if err := rows.Scan(
 			&m.SessionID, &m.Ordinal, &m.Role,
 			&m.Content, &m.ThinkingText, &ts, &m.HasThinking,
@@ -821,16 +822,14 @@ func scanPGMessages(rows db.MessageRows) ([]db.Message, error) {
 			&m.ClaudeMessageID, &m.ClaudeRequestID,
 			&m.SourceType, &m.SourceSubtype, &m.PromptSource, &m.SourceUUID,
 			&m.SourceParentUUID, &m.IsSidechain,
-			&m.IsCompactBoundary, &m.DialogueText,
+			&m.IsCompactBoundary, &m.DialogueText, &dialogueIsContent,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scanning message: %w", err,
 			)
 		}
 		m.ID = int64(m.Ordinal)
-		// Unlike SQLite, mirrors have no dialogue_is_content marker.
-		// NULL beside thinking text still marks unavailable dialogue.
-		if m.DialogueText == nil && m.ThinkingText == "" {
+		if m.DialogueText == nil && dialogueIsContent {
 			m.DialogueText = new(m.Content)
 		}
 		if ts != nil {

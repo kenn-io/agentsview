@@ -288,10 +288,10 @@ func syncRawDialogue(ctx context.Context, tx *sql.Tx, id string, messages []db.M
 ), pruned AS (
  DELETE FROM raw_message_dialogue WHERE session_id=$1 AND ordinal <> ALL($2::int[]) RETURNING 1
 ), updated AS (
- UPDATE messages AS m SET dialogue_text=i.materialized
+ UPDATE messages AS m SET dialogue_text=i.materialized, dialogue_is_content=COALESCE(i.is_content,FALSE)
  FROM messages cur LEFT JOIN input i ON i.ordinal=cur.ordinal
  WHERE cur.session_id=$1 AND m.session_id=$1 AND m.ordinal=cur.ordinal
-  AND m.dialogue_text IS DISTINCT FROM i.materialized
+  AND (m.dialogue_text IS DISTINCT FROM i.materialized OR m.dialogue_is_content IS DISTINCT FROM COALESCE(i.is_content,FALSE))
  RETURNING 1
 ), versioned AS (
  UPDATE sessions SET data_version=$4

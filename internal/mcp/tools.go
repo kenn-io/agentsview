@@ -6,7 +6,9 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -545,6 +547,7 @@ type messageOut struct {
 	FullLength int    `json:"full_length,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	BodyCursor string `json:"body_cursor,omitempty"`
+	bodyHash   string
 }
 
 type getMessagesOut struct {
@@ -569,6 +572,12 @@ type messageBodyCursor struct {
 	NextFrom       *int     `json:"n,omitempty"`
 	Roles          []string `json:"l,omitempty"`
 	TextMode       string   `json:"m,omitempty"` // Absent in stored-mode and legacy v2 cursors.
+	BodyHash       string   `json:"h,omitempty"` // Binds visible text independently of the transcript revision.
+}
+
+func messageBodyHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:12])
 }
 
 func encodeMessageBodyCursor(cursor messageBodyCursor) string {
@@ -642,6 +651,9 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 		HasToolUse: m.HasToolUse,
 		Gap:        gap,
 		Truncated:  cut,
+	}
+	if mode == "visible" {
+		mo.bodyHash = messageBodyHash(text)
 	}
 	if cut {
 		mo.FullLength = utf8.RuneCountInString(text)
@@ -841,12 +853,19 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 		attachBodyCursors(out, source, revision, in)
 		return fitsResponse(ctx, out)
 	})
-	if i := anchorBeyond(items, in.Around, n); i >= 0 {
-		first := items[0].Ordinal
-		out.Omitted, out.Filtered = len(items)-1, 0
-		return fitSingle(ctx, out, items[i:i+1], &first, source, revision, in)
+	// Stored mode keeps its anchor-first fallback. Visible mode consumes an
+	// ordered scan prefix so following next_from never rereads the anchor.
+	if in.TextMode != "visible" {
+		if i := anchorBeyond(items, in.Around, n); i >= 0 {
+			first := items[0].Ordinal
+			out.Omitted, out.Filtered = len(items)-1, 0
+			return fitSingle(ctx, out, items[i:i+1], &first, source, revision, in)
+		}
 	}
 	if n == 0 {
+		if len(items) == 0 {
+			return errors.New("message metadata exceeds response budget")
+		}
 		cut(1)
 		return fitSingle(ctx, out, items[:1], out.NextFrom, source, revision, in)
 	}
@@ -881,7 +900,7 @@ func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next
 	out.Messages, out.NextFrom = msgs[:0], next
 	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
 		EvidenceSource: source, SessionID: in.SessionID, Revision: revision,
-		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode,
+		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode, BodyHash: msgs[0].bodyHash,
 	})
 	out.Messages = msgs
 	attachBodyCursors(out, source, revision, in)
@@ -936,7 +955,7 @@ func attachBodyCursors(
 			Version: 2, EvidenceSource: evidenceSource, SessionID: in.SessionID,
 			Revision: revision, Ordinal: out.Messages[i].Ordinal,
 			Offset: utf8.RuneCountInString(out.Messages[i].Content), NextFrom: nextFrom,
-			Roles: cursorRoles, TextMode: in.TextMode,
+			Roles: cursorRoles, TextMode: in.TextMode, BodyHash: out.Messages[i].bodyHash,
 		})
 	}
 	if hasBodyCursor {
@@ -978,6 +997,13 @@ func (t *toolset) getMessageBodyContinuation(
 	text, gap, ok := messageText(message, cursor.Roles, cursor.TextMode)
 	if !ok {
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited message is not available", service.ErrSourceChanged)
+	}
+	if cursor.TextMode == "visible" {
+		hash := messageBodyHash(text)
+		if cursor.BodyHash != "" && cursor.BodyHash != hash {
+			return nil, getMessagesOut{}, fmt.Errorf("%w: cited visible body changed", service.ErrSourceChanged)
+		}
+		cursor.BodyHash = hash
 	}
 	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
