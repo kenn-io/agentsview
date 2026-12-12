@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -154,12 +155,12 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 		if s.SessionID == "grok:linked" {
 			assert.Equal(t, main, s.RepositoryPath)
 			assert.Equal(t, worktree, s.WorktreeRootPath)
-			assert.Equal(t, "linked", string(s.WorktreeRelationship))
+			assert.Equal(t, export.WorktreeLinked, s.WorktreeRelationship)
 			assert.True(t, s.PathExact)
 		}
 		if s.SessionID == "grok:fork" {
 			assert.Equal(t, worktree, s.RepositoryPath)
-			assert.NotEqual(t, "linked", string(s.WorktreeRelationship))
+			assert.NotEqual(t, export.WorktreeLinked, s.WorktreeRelationship)
 		}
 	}
 }
