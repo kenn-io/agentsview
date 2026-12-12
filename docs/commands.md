@@ -2801,12 +2801,14 @@ Install the conversation search skill, a SessionStart hook, and the focused
 MCP profile for installed Claude Code and Codex clients:
 
 ```bash
-agentsview agent setup [--agent claude|codex]... [--check] [--force] [--mcp=false] [--print] [--format json]
+agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
 ```
 
-Setup refuses to replace a different `agentsview` MCP entry unless you pass
-`--force`, and leaves other entries intact. Pass `--force` to replace the
-entry and overwrite edited skill files. `--check` makes no changes, `--print`
+Pass `--replace` to replace a different `agentsview` MCP entry or foreign
+hooks while preserving edited skill files. Setup reports edited skills and
+leaves them unchanged unless you pass `--force`. You can also use `--force`
+to replace a different MCP entry. Setup leaves other MCP entries intact.
+`--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
 

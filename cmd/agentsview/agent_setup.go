@@ -41,8 +41,12 @@ func newAgentCommand() *cobra.Command {
 		}
 		agents, _ := cmd.Flags().GetStringSlice("agent")
 		check, _ := cmd.Flags().GetBool("check")
+		replace, err := cmd.Flags().GetBool("replace")
+		if err != nil {
+			return fmt.Errorf("read --replace: %w", err)
+		}
 		setup := agentsetup.NewCommand(agentsetup.Options{
-			Agents: agents, CheckOnly: check, SetupCommand: "agentsview agent setup --mcp=false",
+			Agents: agents, CheckOnly: check, ReplaceForeign: replace, SetupCommand: "agentsview agent setup --mcp=false",
 			Items: func(agent string) ([]agentsetup.Item, error) { return setupItems(agent, force, false) },
 		})
 		if err := setup.Flags().Set("json", cmd.Flag("json").Value.String()); err != nil {
@@ -50,7 +54,7 @@ func newAgentCommand() *cobra.Command {
 		}
 		setup.SetOut(cmd.OutOrStdout())
 		setup.SetContext(cmd.Context())
-		err := setup.RunE(setup, args)
+		err = setup.RunE(setup, args)
 		cmd.SilenceUsage, cmd.SilenceErrors = setup.SilenceUsage, setup.SilenceErrors
 		return err
 	}
@@ -132,12 +136,12 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			return err
 		},
 	}
-	hooks := setupHooks(agent, sessionStartHookOptions())
+	hooks := withReplaceAdvice(setupHooks(agent, sessionStartHookOptions()), agent, withMCP)
 
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	mcp := setupMCP(agent)
+	mcp := withReplaceAdvice(setupMCP(agent), agent, withMCP)
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -176,6 +180,24 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	return []agentsetup.Item{skill, hooks, mcp}, nil
 }
 
+func withReplaceAdvice(item agentsetup.Item, agent string, withMCP bool) agentsetup.Item {
+	check := item.Check
+	item.Check = func(ctx context.Context) (agentsetup.Status, error) {
+		status, err := check(ctx)
+		if err == nil && status.State == agentsetup.StateForeign {
+			command := "agentsview agent setup --agent " + agent + " --replace"
+			targets := "hooks and MCP entries"
+			if !withMCP {
+				command += " --mcp=false"
+				targets = "hooks"
+			}
+			status.NextStep += "; or run " + command + " to replace all foreign " + targets + " for this agent"
+		}
+		return status, err
+	}
+	return item
+}
+
 // sessionStartHookOptions registers the command that refreshes memory and
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
@@ -187,7 +209,8 @@ func sessionStartHookOptions() agenthook.InstallOptions {
 		Marker: "memory session-start --hook",
 		// Rewrites a hook written with the bare name, or another path, to the
 		// command above. A hook that already matches stays as it is.
-		ReplaceMoved: true,
+		ReplaceMoved:           true,
+		AdoptMatchingArguments: true,
 		Hooks: []agenthook.Hook{{
 			Event:   agenthook.EventSessionStart,
 			Timeout: 10 * time.Second,
