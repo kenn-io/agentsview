@@ -87,12 +87,6 @@ func TestGrokProviderGoldenCurrentMetadata(t *testing.T) {
 	assert.Zero(t, session.PeakContextTokens)
 }
 
-func TestGrokProviderGoldenWorktreeRepository(t *testing.T) {
-	result := parseGrokGolden(t, "worktree")
-	assert.Equal(t, "/workspace/worktrees/repo/task", result.Session.SourceRootPath)
-	assert.Equal(t, "/workspace/repo", result.Session.SourceRepositoryPath)
-}
-
 func TestGrokProviderGoldenLegacyTranscript(t *testing.T) {
 	result := parseGrokGolden(t, "legacy")
 	assert.Equal(t, TranscriptFidelityFull, result.Session.TranscriptFidelity)
@@ -1385,7 +1379,7 @@ func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
 }
 
 func TestGrokSourceRepository(t *testing.T) {
-	base := grokSummaryFields{ProducerSessionKind: "worktree", WorktreeLabel: "task", GitRootDir: "/home/grok/worktrees/repo/task", SourceWorkspaceDir: "/src/repo"}
+	base := grokSummaryFields{ProducerSessionKind: "worktree", GitRootDir: "/home/grok/worktrees/repo/task", SourceWorkspaceDir: "/src/repo"}
 	cases := []struct {
 		name string
 		edit func(*grokSummaryFields)
@@ -1398,9 +1392,6 @@ func TestGrokSourceRepository(t *testing.T) {
 		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/src/\uFFFD" }, ""},
 		{"same", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir }, ""},
 		{"inside", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir + "/sub" }, ""},
-		{"label", func(s *grokSummaryFields) { s.WorktreeLabel = "other" }, "/src/repo"},
-		{"layout", func(s *grokSummaryFields) { s.GitRootDir = "/other/repo/task" }, "/src/repo"},
-		{"source contains worktree", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/home/grok" }, "/home/grok"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })

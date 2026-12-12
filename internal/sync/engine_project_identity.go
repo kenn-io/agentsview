@@ -127,17 +127,13 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		repository := ""
-		source := pw.sess.SourceRepositoryPath
-		recordedRemote, _ := export.NormalizeGitRemote(pw.sess.GitRemote)
-		if source != "" && (recordedRemote == "" || obs.CheckoutRemote == "" || recordedRemote == obs.CheckoutRemote) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
-			source, sourceErr := filepath.EvalSymlinks(source)
-			if root, err := filepath.EvalSymlinks(filepath.Clean(pw.sess.SourceRootPath)); err == nil && sourceErr == nil {
-				if _, err := os.Stat(root); err == nil && obs.WorktreeRootPath == root && obs.RepositoryPath != "" && obs.RepositoryPath == source {
-					repository = obs.RepositoryPath
-				}
+		if pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
+			source, sourceErr := filepath.EvalSymlinks(pw.sess.SourceRepositoryPath)
+			root, rootErr := filepath.EvalSymlinks(pw.sess.SourceRootPath)
+			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == root && obs.RepositoryPath == source {
+				repository = source
 			}
 		}
-
 		obs = historicalProjectIdentity(obs, pw, s, repository)
 	}
 	return obs, ok
@@ -153,10 +149,9 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 		// Grok's recorded git root holds the cwd, whatever a later folder at
 		// the path holds.
 		if root := grokSourceCheckoutRoot(pw, s); root != "" {
-			linked := repository != ""
 			obs = withUnknownCheckout(obs, s, root)
 			obs.RepositoryPath, obs.PathExact = root, true
-			if linked {
+			if repository != "" {
 				obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship = repository, root, export.WorktreeLinked
 			}
 		}
