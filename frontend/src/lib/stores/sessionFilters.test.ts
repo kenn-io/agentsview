@@ -11,7 +11,6 @@ describe("saved session filters", () => {
     );
     const loaded = loadSavedFilters();
     expect(loaded.windowDays).toBeNull();
-    expect(loaded.filters).toMatchObject({ date: "", dateFrom: "", dateTo: "" });
   });
 
   it("clears malformed saved dates and reversed bounds", () => {

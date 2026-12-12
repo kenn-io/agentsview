@@ -110,7 +110,7 @@ describe("SessionList filter dropdown", () => {
   it("keeps grouping usable when storage writes fail", async () => {
     component = mount(SessionList, { target: document.body });
     await tick();
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
     document.querySelector<HTMLButtonElement>(".filter-btn")!.click();
@@ -120,6 +120,7 @@ describe("SessionList filter dropdown", () => {
     )!;
     group.click();
     await tick();
+    expect(write).toHaveBeenCalledWith(STORAGE_KEY_GROUP, "agent");
     expect(group.classList.contains("active")).toBe(true);
   });
 
