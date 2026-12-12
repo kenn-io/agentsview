@@ -79,7 +79,8 @@ const sessionBaseCols = `id, project, machine, agent,
 		SELECT 1 FROM session_project_assignments spa
 		WHERE spa.session_id = sessions.id
 	) AS project_assigned,
-	pr_links, ` + sessionLabelsSelectSQL
+	pr_links, ` + sessionLabelsSelectSQL + `,
+	spawn_linked`
 
 // sessionLabelsSelectSQL reads a session's labels as a sorted JSON array.
 // The correlated lookup seeks the session_labels primary key.
@@ -228,6 +229,7 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 		&s.TranscriptRevision, &s.CreatedAt, &s.ProjectAssigned,
 		prLinksColumn{&s.PRLinks},
 		labelsColumn{&s.Labels},
+		&s.spawnLinked,
 	}
 	if includeSource {
 		targets = append(targets, &s.FilePath, &s.FileSize, &s.LocalModifiedAt)

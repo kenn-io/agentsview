@@ -572,6 +572,31 @@ func TestGetSessionOverview_Status(t *testing.T) {
 	}
 }
 
+// A worker a launcher once linked to a parent still has nobody to reply after
+// the parent is deleted and a later sync rewrites it parentless.
+func TestGetSessionOverview_StatusWorkerOfDeletedParent(t *testing.T) {
+	ts, d := newTestToolset(t)
+	ctx := t.Context()
+	worker := func(s *db.Session) {
+		s.Entrypoint, s.RelationshipType = "sdk-cli", "subagent"
+		s.FirstMessage = new(`Read the complete task prompt from "/tmp/prompt.md" and carry out its instructions.`)
+		s.UserMessageCount = 1
+		s.TerminationStatus = new("awaiting_user")
+		s.EndedAt = new(fixedNow.Add(-2 * time.Hour).Format(time.RFC3339))
+	}
+	dbtest.SeedSession(t, d, "parent", "proj")
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+	_, err := d.SetSessionExternalParent(ctx, "worker", "parent")
+	require.NoError(t, err)
+	require.NoError(t, d.DeleteSession(ctx, "parent"))
+	dbtest.SeedSession(t, d, "worker", "proj", worker)
+
+	_, out, err := ts.sessionOverview(ctx, nil, sessionOverviewIn{SessionID: "worker"})
+	require.NoError(t, err)
+	assert.Equal(t, "ended", out.Status)
+	assert.Contains(t, out.StatusGuess, "nobody to reply")
+}
+
 func TestGetSessionOverview(t *testing.T) {
 	ts, d := newTestToolset(t)
 	cwd := "/home/u/proj"

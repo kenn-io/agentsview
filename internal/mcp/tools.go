@@ -570,7 +570,7 @@ const (
 )
 
 // replyState reports whether a session has a user to answer it. A subagent
-// with a parent or spawn record, a roborev or non-interactive run, and a
+// with a parent or spawn record, even one since deleted, a roborev or non-interactive run, and a
 // session its tool marks as automated have none. A parentless Claude sdk-cli
 // session may be a worker or a person relaying a conversation, and the
 // parser calls both subagents, so it stays unclear.
@@ -578,6 +578,7 @@ func replyState(s db.Session) int {
 	switch {
 	case s.RelationshipType == string(parser.RelSubagent) &&
 		!db.SessionRelationshipInferred(s),
+		s.SpawnLinked(),
 		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint),
 		s.SessionKind == parser.SessionKindNonInteractive:
 		return nobodyCanReply
