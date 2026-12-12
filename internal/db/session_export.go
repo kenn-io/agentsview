@@ -626,7 +626,6 @@ func (db *DB) exportAllSessionSummariesBulk(
 		opts.Filter.DateTo != "" || opts.Filter.ActiveSince != ""
 	speculateBulk := txCache.usageCache != nil &&
 		allowBulk &&
-		len(opts.Filter.StartFolders) == 0 &&
 		opts.Filter.Date == "" &&
 		(!hasTimeFilter || (!opts.Filter.ExcludeOneShot && opts.Filter.AutomatedScope == "all"))
 	if speculateBulk {
@@ -651,9 +650,7 @@ func (db *DB) exportAllSessionSummariesBulk(
 	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
 	initCap := 4096
-	if len(opts.Filter.StartFolders) > 0 {
-		initCap = 64
-	} else if !hasTimeFilter && allowBulk {
+	if !hasTimeFilter && allowBulk {
 		initCap = 65536
 	} else if speculateBulk {
 		initCap = 32768

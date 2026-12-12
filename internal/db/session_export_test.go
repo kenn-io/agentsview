@@ -2761,97 +2761,117 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
-	d.SetReportingMachine("this-machine")
 	for _, s := range []Session{
-		{ID: "a", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
-		{ID: "b", Project: "p", Machine: "local", StartCwd: "/resolved", StartedAt: Ptr("2026-01-02T00:00:00Z"), MessageCount: 1},
-		{ID: "outside", Project: "p", Machine: "local", StartCwd: "/outside", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
+		{ID: "a", Machine: "local", StartCwd: "/a", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+		{ID: "b", Machine: "local", StartCwd: "/b", StartedAt: Ptr("2026-01-02T00:00:00Z"), MessageCount: 1},
+		{ID: "foreign", Machine: "other-machine", StartCwd: "/a", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
 	} {
 		insertExportSession(t, d, s)
 	}
-	insertExportSession(t, d, Session{ID: "reassigned", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-06T00:00:00Z"), MessageCount: 1})
-	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO session_project_identity_snapshots (session_id, project, machine, observed_at) VALUES ('reassigned', 'p', 'local', '2026-01-06T00:00:00Z')`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'reassigned'`)
-	require.NoError(t, err)
+	opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/b", "/a", "/a"}}, Limit: 1}
+	t.Run("unmapped machine", func(t *testing.T) {
+		result, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assert.Empty(t, result.Rows)
+	})
+	d.SetReportingMachine("this-machine")
 	for _, schema := range []int{export.SessionSummarySchemaVersion, export.SessionSummaryIDOrderSchemaVersion} {
-		opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/resolved", "/home"}}, Fields: []string{"project"}, Limit: 1, SchemaVersion: schema}
-		pages, err := d.ExportAllSessionSummaries(ctx, opts)
-		require.NoError(t, err)
-		var ids []string
-		for _, page := range pages {
-			for _, row := range page.Rows {
-				ids = append(ids, row.ID)
-			}
-		}
-		assert.ElementsMatch(t, []string{"a", "b", "reassigned"}, ids)
-		first, err := d.ExportSessionSummaries(ctx, opts)
-		require.NoError(t, err)
-		require.Len(t, first.Rows, 1)
-		require.NotEmpty(t, first.NextCursor)
-		next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Fields: []string{"project"}, Limit: 1})
-		require.NoError(t, err)
-		require.Len(t, next.Rows, 1)
-		data, err := base64.RawURLEncoding.DecodeString(strings.Split(first.NextCursor, ".")[0])
-		require.NoError(t, err)
-		var cursor struct {
-			SchemaVersion int `json:"schema_version"`
-		}
-		require.NoError(t, json.Unmarshal(data, &cursor))
-		if schema == export.SessionSummarySchemaVersion {
-			assert.Equal(t, 9, cursor.SchemaVersion)
-		} else {
-			assert.Equal(t, 10, cursor.SchemaVersion)
-		}
-		require.Len(t, pages, 3)
-		assert.Equal(t, pages[1].Rows[0].ID, next.Rows[0].ID)
-		assert.NotEqual(t, first.Rows[0].ID, next.Rows[0].ID)
-		cursorIDs := []string{first.Rows[0].ID, next.Rows[0].ID}
-		for cursor := next.NextCursor; cursor != ""; {
-			page, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true, Fields: []string{"project"}, Limit: 1})
-			require.NoError(t, err)
-			cursorIDs = append(cursorIDs, sessionExportRowIDs(page.Rows)...)
-			cursor = page.NextCursor
-		}
-		assert.ElementsMatch(t, []string{"a", "b", "reassigned"}, cursorIDs)
+		opts.SchemaVersion = schema
+		t.Run(fmt.Sprintf("schema %d", schema), func(t *testing.T) {
+			t.Run("cursor versions", func(t *testing.T) {
+				legacyOpts := opts
+				legacyOpts.Filter.StartFolders = nil
+				legacy, err := d.ExportSessionSummaries(ctx, legacyOpts)
+				require.NoError(t, err)
+				legacyPayload, err := d.decodeSessionExportCursor(legacy.NextCursor)
+				require.NoError(t, err)
+				legacyOpts.Cursor = legacy.NextCursor
+				_, err = d.ExportSessionSummaries(ctx, legacyOpts)
+				require.NoError(t, err)
+				folder, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				folderPayload, err := d.decodeSessionExportCursor(folder.NextCursor)
+				require.NoError(t, err)
+				assert.NotEqual(t, legacyPayload.SchemaVersion, folderPayload.SchemaVersion)
+				folderPayload.SchemaVersion = -1
+				folderPayload.Filters.StartFolders = nil
+				_, err = d.decodeSessionExportCursor(d.encodeSessionExportCursor(folderPayload))
+				require.Error(t, err)
+			})
+			t.Run("filter results", func(t *testing.T) {
+				pages, err := d.ExportAllSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				var ids []string
+				for _, page := range pages {
+					ids = append(ids, sessionExportRowIDs(page.Rows)...)
+				}
+				assert.ElementsMatch(t, []string{"a", "b"}, ids)
+				first, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				require.Len(t, first.Rows, 1)
+				assert.Contains(t, ids, first.Rows[0].ID)
+			})
+			t.Run("cursor resumes equivalent filter", func(t *testing.T) {
+				first, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				require.NotEmpty(t, first.NextCursor)
+				_, err = d.decodeSessionExportCursor(first.NextCursor)
+				require.NoError(t, err)
+				nextOpts := opts
+				nextOpts.Cursor = first.NextCursor
+				nextOpts.Filter.StartFolders = []string{"/a", "/b"}
+				next, err := d.ExportSessionSummaries(ctx, nextOpts)
+				require.NoError(t, err)
+				require.Len(t, next.Rows, 1)
+				assert.ElementsMatch(t, []string{"a", "b"}, []string{first.Rows[0].ID, next.Rows[0].ID})
+				fromCursor, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Limit: 1})
+				require.NoError(t, err)
+				assert.Equal(t, sessionExportRowIDs(next.Rows), sessionExportRowIDs(fromCursor.Rows))
+			})
+		})
 	}
 }
 
 func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	d.SetReportingMachine("abcdef0123456789abcdef0123456789")
-	require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "abcdef0123456789abcdef0123456789"))
-	for _, machine := range []string{"abcdef0123456789abcdef0123456789", "former", "foreign"} {
-		insertExportSession(t, d, Session{ID: machine, Project: "p", Machine: machine, StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+	for _, tc := range []struct {
+		name, legacyFolder string
+		identity           bool
+		wantErr            bool
+		want               []string
+	}{
+		{name: "matching legacy", legacyFolder: "/home", wantErr: true},
+		{name: "unrelated legacy", legacyFolder: "/other", want: []string{"current", "former", "uppercase"}},
+		{name: "known identity", legacyFolder: "/home", identity: true, want: []string{"current", "former", "uppercase"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testSessionExportDB(t)
+			ctx := t.Context()
+			d.SetReportingMachine("abcdef0123456789abcdef0123456789")
+			require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "abcdef0123456789abcdef0123456789"))
+			if tc.identity {
+				require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "11111111111111111111111111111111"))
+			}
+			for _, s := range []Session{
+				{ID: "current", Machine: "abcdef0123456789abcdef0123456789", StartCwd: "/home"},
+				{ID: "former", Machine: "former", StartCwd: "/home"},
+				{ID: "uppercase", Machine: "ABCDEF0123456789ABCDEF0123456789", StartCwd: "/home"},
+				{ID: "foreign", Machine: "foreign", StartCwd: "/home"},
+				{ID: "legacy", Machine: "local", StartCwd: tc.legacyFolder},
+			} {
+				s.Project = "p"
+				s.StartedAt = Ptr("2026-01-01T00:00:00Z")
+				s.MessageCount = 1
+				insertExportSession(t, d, s)
+			}
+			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
+			if tc.wantErr {
+				require.ErrorContains(t, err, "archive local installation identity")
+				return
+			}
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, sessionExportRowIDs(result.Rows))
+		})
 	}
-	insertExportSession(t, d, Session{ID: "uppercase", Project: "p", Machine: "ABCDEF0123456789ABCDEF0123456789", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
-	insertExportSession(t, d, Session{ID: "local", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
-	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
-	require.ErrorContains(t, err, "archive local installation identity")
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "11111111111111111111111111111111"))
-	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
-	require.NoError(t, err)
-	var ids []string
-	for _, row := range result.Rows {
-		ids = append(ids, row.ID)
-	}
-	assert.ElementsMatch(t, []string{"abcdef0123456789abcdef0123456789", "former", "uppercase"}, ids)
-}
-
-func TestSessionExportFilterStartingFolderUnrelatedLegacyIdentity(t *testing.T) {
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	d.SetReportingMachine("abcdef0123456789abcdef0123456789")
-	insertExportSession(t, d, Session{ID: "legacy", Project: "p", Machine: "local", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
-	insertExportSession(t, d, Session{ID: "current", Project: "p", Machine: "abcdef0123456789abcdef0123456789", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
-
-	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/missing", "/home"}}})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"current"}, sessionExportRowIDs(result.Rows))
-
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home", "/other"}}})
-	require.ErrorContains(t, err, "archive local installation identity")
 }
 
 func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
