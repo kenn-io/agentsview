@@ -2813,6 +2813,45 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	}
 }
 
+func TestSessionExportStartingFolderIncludesChildrenInOtherFolders(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
+	d.SetReportingMachine("this-machine")
+	insertExportSession(t, d, Session{ID: "root", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
+	insertExportSession(t, d, Session{ID: "child", Machine: "local", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:01:00Z"), MessageCount: 1, ParentSessionID: Ptr("root"), RelationshipType: "subagent"})
+	result, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}, IncludeChildren: true}, Limit: 1})
+	require.NoError(t, err)
+	var ids []string
+	for _, page := range result {
+		ids = append(ids, sessionExportRowIDs(page.Rows)...)
+	}
+	assert.ElementsMatch(t, []string{"root", "child"}, ids)
+}
+
+func TestSessionExportStartingFolderAliasChangeBetweenPages(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
+	d.SetReportingMachine("this-machine")
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "this-machine"))
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
+		{ID: "b", Machine: "former", StartCwd: "/home", StartedAt: Ptr("2026-01-02T00:00:00Z"), MessageCount: 1},
+		{ID: "c", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+	} {
+		insertExportSession(t, d, s)
+	}
+	opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Limit: 1}
+	first, err := d.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.NotEmpty(t, first.NextCursor)
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "elsewhere"))
+	opts.Cursor = first.NextCursor
+	_, err = d.ExportSessionSummaries(ctx, opts)
+	require.ErrorIs(t, err, ErrSessionExportCursorReset)
+}
+
 func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

@@ -257,7 +257,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
 	flags.StringArrayVar(&cfg.StartFolderFilter, "start-folder", nil,
-		"Only local root sessions that started in this exact folder (repeatable)")
+		"Filter local root sessions by exact starting folder (repeatable); --include-children also includes their children")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&cfg.Machine, "machine", "",
