@@ -2756,3 +2756,50 @@ func TestSessionExportStartFolders(t *testing.T) {
 		assert.Empty(t, row.StartFolder)
 	}
 }
+
+func TestSessionExportFilterStartingFolder(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	d.SetReportingMachine("this-machine")
+	for _, s := range []Session{
+		{ID: "a", Project: "p", Machine: "local", Agent: "claude", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+		{ID: "b", Project: "p", Machine: "local", Agent: "codex", StartCwd: "/resolved", StartedAt: Ptr("2026-01-02T00:00:00Z"), EndedAt: Ptr("2026-01-02T01:00:00Z"), MessageCount: 1},
+		{ID: "foreign", Project: "p", Machine: "foreign", StartCwd: "/home", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
+		{ID: "outside", Project: "p", Machine: "local", StartCwd: "/other", StartedAt: Ptr("2026-01-04T00:00:00Z"), MessageCount: 1},
+		{ID: "empty", Project: "p", Machine: "local", StartedAt: Ptr("2026-01-05T00:00:00Z"), MessageCount: 1},
+	} {
+		insertExportSession(t, d, s)
+	}
+	insertExportSession(t, d, Session{ID: "reassigned", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-06T00:00:00Z"), MessageCount: 1})
+	_, err = d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO session_project_identity_snapshots (session_id, project, machine, observed_at) VALUES ('reassigned', 'p', 'local', '2026-01-06T00:00:00Z')`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET project = 'other' WHERE id = 'reassigned'`)
+	require.NoError(t, err)
+	for _, schema := range []int{export.SessionSummarySchemaVersion, export.SessionSummaryIDOrderSchemaVersion} {
+		opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/resolved", "/home"}}, Fields: []string{"project"}, Limit: 1, SchemaVersion: schema}
+		pages, err := d.ExportAllSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		var ids []string
+		for _, page := range pages {
+			for _, row := range page.Rows {
+				ids = append(ids, row.ID)
+			}
+		}
+		assert.ElementsMatch(t, []string{"a", "b"}, ids)
+		first, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		require.Len(t, first.Rows, 1)
+		require.NotEmpty(t, first.NextCursor)
+		next, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Fields: []string{"project"}, Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, next.Rows, 1)
+		assert.ElementsMatch(t, []string{"a", "b"}, []string{first.Rows[0].ID, next.Rows[0].ID})
+	}
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
+	require.NoError(t, err)
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
+	require.NoError(t, err)
+	assert.Empty(t, result.Rows)
+}
