@@ -55,8 +55,8 @@ func newFrictionCommand() *cobra.Command {
 }
 
 // resolveFrictionService returns a service that can read the Friction Log.
-func resolveFrictionService(cmd *cobra.Command) (service.FrictionService, func(), error) {
-	svc, cleanup, err := resolveService(cmd)
+func resolveFrictionService(cmd *cobra.Command, checkPG func(config.PGConfig) error) (service.FrictionService, func(), error) {
+	svc, cleanup, err := resolveServiceWithPGCheck(cmd, checkPG)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -296,7 +296,7 @@ func newFrictionDigestCommand() *cobra.Command {
 			if date != "" && (from != "" || to != "") {
 				return errors.New("--date cannot be combined with --from/--to")
 			}
-			fs, cleanup, err := resolveFrictionService(cmd)
+			fs, cleanup, err := resolveFrictionService(cmd, nil)
 			if err != nil {
 				return err
 			}
@@ -360,7 +360,7 @@ func newFrictionFindingsCommand() *cobra.Command {
 			if format != "table" && format != "json" {
 				return errors.New("--format must be table or json")
 			}
-			fs, cleanup, err := resolveFrictionService(cmd)
+			fs, cleanup, err := resolveFrictionService(cmd, nil)
 			if err != nil {
 				return err
 			}
@@ -398,7 +398,7 @@ func newFrictionPatternsCommand() *cobra.Command {
 			if format != "table" && format != "json" {
 				return errors.New("--format must be table or json")
 			}
-			fs, cleanup, err := resolveFrictionService(cmd)
+			fs, cleanup, err := resolveFrictionService(cmd, nil)
 			if err != nil {
 				return err
 			}

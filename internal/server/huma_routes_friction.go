@@ -30,6 +30,7 @@ func (s *Server) registerFrictionRoutes() {
 	s.raw(group, http.MethodGet, "/friction/digests/{date}/md",
 		"Get friction digest as Markdown", "text/markdown", s.humaFrictionDigestMarkdown)
 	s.get(group, "/friction/findings", "List friction findings", s.humaListFrictionFindings)
+	s.get(group, "/friction/groups", "List friction error groups", s.humaListFrictionErrorGroups)
 	s.get(group, "/friction/patterns", "List friction patterns", s.humaListFrictionPatterns)
 	s.postLong(group, "/friction/run", "Run friction review", s.humaRunFrictionReview)
 	s.post(group, "/diagnostics", "Append a diagnostic", s.humaAppendDiagnostic)
@@ -54,6 +55,11 @@ type frictionFindingsInput struct {
 	Fingerprint string `query:"fingerprint" doc:"Pattern fingerprint (fl1:<sha256>)"`
 	Limit       int    `query:"limit" doc:"Page size, 1-1000 (default 100)"`
 	Cursor      string `query:"cursor" doc:"Cursor from next_cursor"`
+}
+
+type frictionErrorGroupsInput struct {
+	SessionID string `query:"session_id" doc:"Only count calls in this session"`
+	Limit     int    `query:"limit" doc:"Maximum groups, 1-1000 (default 100)"`
 }
 
 type frictionPatternsInput struct {
@@ -186,6 +192,10 @@ type frictionFindingItem struct {
 	Seq            int               `json:"seq"`
 	RulesVersion   string            `json:"rules_version"`
 	Retry          *db.FrictionRetry `json:"retry,omitempty" doc:"First later call in this session with the same tool and retained input and an explicitly successful outcome, when available."`
+}
+
+type frictionErrorGroupsResponse struct {
+	Groups []db.FrictionErrorGroup `json:"groups"`
 }
 
 type frictionPatternsResponse struct {
@@ -542,6 +552,29 @@ func (s *Server) humaListFrictionFindings(
 	return &jsonOutput[frictionFindingsResponse]{
 		Body: frictionFindingsResponse{Findings: out, NextCursor: next},
 	}, nil
+}
+
+func (s *Server) humaListFrictionErrorGroups(
+	ctx context.Context, in *frictionErrorGroupsInput,
+) (*jsonOutput[frictionErrorGroupsResponse], error) {
+	if err := validateFrictionLimit(in.Limit); err != nil {
+		return nil, err
+	}
+	if s.rawSyncTenant != "" {
+		return nil, apiError(http.StatusNotImplemented, "friction groups does not support hosted PostgreSQL tenants")
+	}
+	reader, ok := s.db.(db.FrictionErrorGroupReader)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "friction error groups are not available from this backend")
+	}
+	groups, err := reader.FrictionErrorGroups(ctx, in.SessionID, db.NormalizeFrictionLimit(in.Limit))
+	if errors.Is(err, db.ErrFrictionGroupsUnavailable) {
+		return nil, apiError(http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error())
+	}
+	if err != nil {
+		return nil, frictionStoreError("list friction error groups", err)
+	}
+	return &jsonOutput[frictionErrorGroupsResponse]{Body: frictionErrorGroupsResponse{Groups: groups}}, nil
 }
 
 func (s *Server) humaListFrictionPatterns(

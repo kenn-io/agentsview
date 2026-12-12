@@ -97,6 +97,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 		{"POST", "/api/v1/shutdown", "test-bearer", "{}", 403},
 		{"POST", "/api/v1/sessions/sync", "test-bearer", "{}", 403},
 		{"GET", "/api/v1/sessions/session/directory", "test-bearer", "", 403},
+		{"GET", "/api/v1/friction/groups", "test-bearer", "", 403},
 		{"GET", "/debug/pprof/", "test-bearer", "", 403},
 		{"OPTIONS", "/api/v1/version", "test-bearer", "", 403},
 		{"GET", "/api/v1/search/content?pattern=test&reveal=true", "test-bearer", "", 403},

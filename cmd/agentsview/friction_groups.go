@@ -21,7 +21,7 @@ func newFrictionGroupsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "groups",
 		Short:        "Group stored tool failures by their error text",
-		Long:         "Rank stable error groups from the local SQLite archive or a PostgreSQL replica. This command does not run a review or change the archive.",
+		Long:         "Rank stable error groups from the local SQLite archive, an ordinary PostgreSQL replica, or an AgentsView server. This command does not run a review or change the archive.",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -31,12 +31,17 @@ func newFrictionGroupsCommand() *cobra.Command {
 			if limit < 1 || limit > db.MaxFrictionListLimit {
 				return fmt.Errorf("--limit must be between 1 and %d", db.MaxFrictionListLimit)
 			}
-			reader, cleanup, err := openFrictionGroupReader(cmd)
+			fs, cleanup, err := resolveFrictionService(cmd, func(pg config.PGConfig) error {
+				if pg.RawTenant != "" {
+					return errors.New("friction groups does not support hosted PostgreSQL tenants")
+				}
+				return nil
+			})
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-			groups, err := reader.FrictionErrorGroups(cmd.Context(), sessionID, limit)
+			groups, err := fs.FrictionErrorGroups(cmd.Context(), sessionID, limit)
 			if err != nil {
 				return err
 			}
@@ -51,46 +56,6 @@ func newFrictionGroupsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: table or json")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON (alias for --format json)")
 	return cmd
-}
-
-func openFrictionGroupReader(cmd *cobra.Command) (db.FrictionErrorGroupReader, func(), error) {
-	if cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") {
-		return nil, nil, errors.New("friction groups reads local SQLite or --pg directly; --server is not supported")
-	}
-	ctx := cmd.Context()
-	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
-	if err != nil {
-		return nil, nil, fmt.Errorf("loading config: %w", err)
-	}
-	pgCfg, usePG, err := resolvePGReadConfig(cmd, cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	if usePG {
-		if pgCfg.RawTenant != "" {
-			return nil, nil, errors.New("friction groups does not support hosted PostgreSQL tenants")
-		}
-		store, cleanup, err := openPGReadStore(ctx, cfg, pgCfg)
-		if err != nil {
-			if cleanup != nil {
-				cleanup()
-			}
-			return nil, nil, fmt.Errorf("opening pg store: %w", err)
-		}
-		reader, ok := store.(db.FrictionErrorGroupReader)
-		if !ok {
-			if cleanup != nil {
-				cleanup()
-			}
-			return nil, nil, errors.New("this backend does not serve friction error groups")
-		}
-		return reader, cleanup, nil
-	}
-	archive, err := openReadOnlyDB(ctx, cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	return archive, func() { _ = archive.Close() }, nil
 }
 
 func printFrictionGroups(out io.Writer, groups []db.FrictionErrorGroup) error {

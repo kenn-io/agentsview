@@ -2978,7 +2978,7 @@ first:
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
-agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg]
+agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg | --server URL]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
@@ -3016,11 +3016,12 @@ agentsview friction unlink <fingerprint>
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
 
-`friction groups` reads the local SQLite archive or the configured ordinary
-PostgreSQL replica (`--pg`) directly. It does not start a daemon, run a review,
-or use `--server`. After an upgrade, the writable archive backfills from saved
-transcripts with Friction Log enabled. Run a push to publish the new findings to
-your replica.
+`friction groups` reads stored findings without running a review. It supports
+the local archive, an ordinary PostgreSQL replica (`--pg`), or an AgentsView
+server (`--server URL`, API version 64 or later). Hosted PostgreSQL tenants and
+restricted ingress do not serve error groups. After an upgrade, the writable
+archive backfills from saved transcripts with Friction Log enabled. Run a push
+to publish the new findings to your replica.
 
 Groups keep tool names exact. They ignore source coordinates in recognized
 leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
@@ -3029,7 +3030,7 @@ Other error text matches byte for byte. Failures without readable full text or a
 known tool appear separately. The group keys are independent of the pattern
 fingerprints used by Kata.
 
-The other read commands use the running daemon, starting one when needed, or an
+The read commands use the running daemon, starting one when needed, or an
 explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
 `--server` token with `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>`.
 `friction run`, `friction file`, `friction link`, and `friction unlink` use the

@@ -178,6 +178,45 @@ func (b *httpBackend) FrictionFindings(
 	return &page, nil
 }
 
+func (b *httpBackend) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]db.FrictionErrorGroup, error) {
+	if err := b.requireAPIVersion(ctx, service.FrictionErrorGroupsAPIVersion, "friction error groups"); err != nil {
+		return nil, err
+	}
+	api, err := b.apiClient(b.client)
+	if err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1FrictionGroupsQuery{SessionID: optionalString(sessionID)}
+	if limit != 0 {
+		q.Limit = new(int64(limit))
+	}
+	resp, err := api.GetAPIV1FrictionGroupsWithResponse(ctx, &apiclient.GetAPIV1FrictionGroupsRequestOptions{Query: q})
+	if resp == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, errors.New("missing friction error groups response")
+	}
+	groups := make([]db.FrictionErrorGroup, 0, len(resp.JSON200.Groups))
+	for _, g := range resp.JSON200.Groups {
+		group := db.FrictionErrorGroup{
+			ToolName: g.ToolName, Title: g.Title, SessionID: g.SessionID, OccurredAt: g.OccurredAt,
+			OccurrenceCount: int(g.OccurrenceCount), SessionCount: int(g.SessionCount),
+			MessageOrdinal: int(g.MessageOrdinal), CallIndex: int(g.CallIndex),
+		}
+		if g.GroupKey != nil {
+			group.GroupKey = *g.GroupKey
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
+}
+
 func (b *httpBackend) FrictionPatterns(
 	ctx context.Context, f service.FrictionPatternFilter,
 ) (*service.FrictionPatternPage, error) {
