@@ -258,6 +258,47 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	require.Equal(t, config, string(got))
 }
 
+func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
+	home := t.TempDir()
+	setDoctorMemoryTestEnvironment(t, home)
+	fakeAgent(t, "codex", "")
+	path := filepath.Join(home, ".codex", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\n"
+	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--check", "--json")
+	require.Error(t, err, out)
+	require.Contains(t, out, "outdated")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, config, string(data))
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex")
+	require.NoError(t, err, out)
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "enabled_tools")
+	self, err := os.Executable()
+	require.NoError(t, err)
+	require.Equal(t, self, readMCPEntry(t, "codex", path).Command)
+	requireMCPCheckOK(t, "codex")
+}
+
+func TestAgentSetupReplaceTakesOverForeignMCP(t *testing.T) {
+	for _, config := range mcpConfigs {
+		t.Run(config.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, config.agent, "")
+			path := filepath.Join(home, config.config)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--replace")
+			require.NoError(t, err, out)
+			requireMCPCheckOK(t, config.agent)
+		})
+	}
+}
+
 func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
