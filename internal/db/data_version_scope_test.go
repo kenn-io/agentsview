@@ -174,6 +174,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		parser.AgentOpenClaude, parser.AgentCodexCloud, parser.AgentAntigravityCLI,
 		parser.AgentCodeBuddy, parser.AgentCrush, parser.AgentDevin, parser.AgentGrok,
 		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
+		parser.AgentIcodemate,
 	}, ScopedDataVersionProviders(224, 225))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{

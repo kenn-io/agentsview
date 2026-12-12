@@ -125,6 +125,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 		parser.AgentOpenClaude, parser.AgentCodexCloud, parser.AgentAntigravityCLI,
 		parser.AgentCodeBuddy, parser.AgentCrush, parser.AgentDevin, parser.AgentGrok,
 		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
+		parser.AgentIcodemate,
 	}, // Recover exact project paths.
 }
 
