@@ -51,3 +51,62 @@ func TestReportingStartFolderTouchedProject(t *testing.T) {
 		}
 	}
 }
+
+func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
+	for _, kind := range []string{"child", "event-only"} {
+		for _, folder := range []struct {
+			name, path string
+			marked     bool
+		}{{"home", "/home/example", true}, {"outside", "/srv/example", false}, {"unknown", "", false}} {
+			t.Run(kind+"/"+folder.name, func(t *testing.T) {
+				d := testDB(t)
+				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+				insertSession(t, d, "baseline", "notes", func(s *Session) {
+					s.Agent, s.Machine, s.StartCwd = "baseline", "local", "/home/example"
+					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+				})
+				seedMessage(t, d, "baseline", 1, "user", "2026-07-28T12:00:00Z", "")
+				seedMessage(t, d, "baseline", 2, "assistant", "2026-07-28T12:01:00Z", "model")
+				insertSession(t, d, "contributor", "notes", func(s *Session) {
+					s.Agent, s.Machine, s.StartCwd = "codex", "local", folder.path
+					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+					if kind == "child" {
+						s.ParentSessionID, s.RelationshipType = new("parent"), "subagent"
+					}
+				})
+				if kind == "child" {
+					seedMessage(t, d, "contributor", 1, "user", "2026-07-28T12:00:00Z", "")
+					seedMessage(t, d, "contributor", 2, "assistant", "2026-07-28T12:01:00Z", "model")
+				} else {
+					require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "contributor", []UsageEvent{{
+						SessionID: "contributor", Source: "test", Model: "model", InputTokens: 7, OccurredAt: "2026-07-28T12:01:00Z",
+					}}))
+				}
+				day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{
+					Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
+					SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"},
+				})
+				require.NoError(t, err)
+				hour := day.Hours[12]
+				require.Contains(t, hour.Machines, hour.LocalMachineID)
+				for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
+					require.NotEmpty(t, part.Joint.Projects)
+					require.NotEmpty(t, part.Joint.Cells)
+					var found bool
+					for _, cell := range part.Joint.Cells {
+						if cell.Agent == "codex" {
+							found = true
+							if kind == "event-only" {
+								require.EqualValues(t, 7, cell.Usage.InputTokens)
+							}
+						}
+					}
+					require.True(t, found, "contributor must appear in the report")
+					for _, entry := range part.Joint.Projects {
+						require.Equal(t, folder.marked, entry.StartFolderOnly)
+					}
+				}
+			})
+		}
+	}
+}
