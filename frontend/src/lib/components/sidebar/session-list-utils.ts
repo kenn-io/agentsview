@@ -1,5 +1,7 @@
 import type { SessionGroup, SessionGroupInput } from "../../stores/sessionGroups.js";
 import { sessionAncestryMatcher } from "../../utils/session-ancestry.js";
+import { Setting } from "@kenn-io/kit-ui";
+import { flagCodec } from "../../utils/settings.js";
 
 export const ITEM_HEIGHT = 42;
 // A row showing years carries its timestamp on a third line.
@@ -48,16 +50,10 @@ export interface DisplayItem {
 }
 
 /**
- * Read persisted group mode from localStorage, migrating the
- * legacy boolean key if needed.
+ * Read the legacy grouping flag as a fallback for the current setting.
  */
-export function getInitialGroupMode(): GroupMode {
-  if (typeof localStorage === "undefined") return "none";
-  const stored = localStorage.getItem(STORAGE_KEY_GROUP);
-  if (stored === "agent" || stored === "project") return stored;
-  // Legacy migration
-  if (localStorage.getItem(STORAGE_KEY) === "true") return "agent";
-  return "none";
+export function getLegacyGroupMode(): GroupMode {
+  return new Setting(STORAGE_KEY, false, flagCodec).value ? "agent" : "none";
 }
 
 /**

@@ -3,7 +3,11 @@ import { SearchService } from "../api/generated/index.js";
 import { ApiError, setServerUrl } from "../api/runtime.js";
 import type { SearchResponse } from "../api/generated/index.js";
 import type { DbContentMatch, ServiceContentSearchResult } from "../api/generated/index.js";
-import { SEARCH_MODE_STORAGE_KEY, createSearchStore, type SearchMode } from "./search.svelte.js";
+import {
+  SEARCH_MODE_STORAGE_KEY,
+  createSearchStore as newSearchStore,
+  type SearchMode,
+} from "./search.svelte.js";
 import { reportErrorShown, reportTelemetry } from "../utils/telemetry.js";
 
 vi.mock("../utils/telemetry.js", () => ({ reportTelemetry: vi.fn(), reportErrorShown: vi.fn() }));
@@ -40,7 +44,13 @@ function memoryStorage(initial: Record<string, string> = {}) {
   return {
     getItem: vi.fn((key: string) => values.get(key) ?? null),
     setItem: vi.fn((key: string, value: string) => values.set(key, value)),
+    removeItem: vi.fn((key: string) => values.delete(key)),
   };
+}
+
+function createSearchStore(storage: Pick<Storage, "getItem" | "setItem">) {
+  vi.stubGlobal("localStorage", storage);
+  return newSearchStore();
 }
 
 function fullTextResponse(query: string, count = 1): SearchResponse {
@@ -111,6 +121,7 @@ describe("SearchStore", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -139,6 +150,13 @@ describe("SearchStore", () => {
 
     expect(store.mode).toBe("fulltext");
     expect(() => store.setMode("semantic")).not.toThrow();
+    expect(store.mode).toBe("semantic");
+  });
+
+  it("works without storage", () => {
+    vi.stubGlobal("localStorage", undefined);
+    const store = newSearchStore();
+    store.setMode("semantic");
     expect(store.mode).toBe("semantic");
   });
 
@@ -687,7 +705,7 @@ describe("SearchStore telemetry", () => {
   });
 
   it("counts a palette open once when it ends on an accepted empty result", async () => {
-    const store = createSearchStore(null);
+    const store = createSearchStore(memoryStorage());
     const emptyCount = () =>
       vi.mocked(reportTelemetry).mock.calls.filter(([event]) => event === "search_empty").length;
     const run = async (query: string, results: number) => {
@@ -720,6 +738,7 @@ describe("SearchStore telemetry", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("reports each search mode once per palette open", async () => {

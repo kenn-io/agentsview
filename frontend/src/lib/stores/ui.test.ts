@@ -1134,6 +1134,16 @@ describe("UIStore", () => {
       expect(stored.get("agentsview-zoom-level")).toBe("120");
     });
 
+    it("uses defaults for invalid saved UI settings", async () => {
+      stored.set("agentsview-message-layout", "invalid");
+      stored.set("agentsview-always-show-year", "invalid");
+      stored.set("agentsview-block-filters", "invalid");
+      const { ui: settings } = await import("./ui.svelte.js");
+      expect(settings.messageLayout).toBe("default");
+      expect(settings.alwaysShowYear).toBe(false);
+      expect(settings.visibleBlocks).toEqual(new Set(ALL_BLOCK_TYPES));
+    });
+
     it("uses server zoom only until a local value is chosen", async () => {
       const { ui: zoom } = await import("./ui.svelte.js");
       await tick();

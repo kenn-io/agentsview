@@ -1,5 +1,6 @@
 import { SettingsUpdateRequestZoomLevel as ZoomLevel } from "../api/generated/models/settingsUpdateRequestZoomLevel.js";
 import {
+  Setting,
   getHighContrast,
   getThemeMode,
   initTheme,
@@ -17,6 +18,7 @@ import {
   clampStoredSidebarWidth,
   clampStoredVitalsWidth,
 } from "../components/layout/sidebar-width.js";
+import { flagCodec, oneOf } from "../utils/settings.js";
 import { isRecord } from "../utils/is-record.js";
 
 type Theme = "light" | "dark";
@@ -130,14 +132,6 @@ function knownBlockTypes(values: unknown[]): BlockType[] {
   return values.filter((value): value is BlockType => ALL_BLOCK_TYPES.includes(value as BlockType));
 }
 
-function readBlockFilters(): Set<BlockType> {
-  try {
-    return parseBlockFilters(localStorage?.getItem(BLOCK_FILTER_KEY) ?? null);
-  } catch {
-    return new Set(ALL_BLOCK_TYPES);
-  }
-}
-
 const LAYOUT_KEY = "agentsview-message-layout";
 const READING_WIDTH_KEY = "agentsview-reading-width";
 const ZOOM_KEY = "agentsview-zoom-level";
@@ -192,20 +186,6 @@ function setCssZoom(factor: number): void {
   document.documentElement.style.setProperty("--agentsview-zoom-compensation", String(1 / factor));
 }
 
-function readStoredZoom(): ZoomLevel | undefined {
-  try {
-    const zoom = Number(localStorage?.getItem(ZOOM_KEY));
-    if (isZoomLevel(zoom) && zoom !== ZOOM_DEFAULT) return zoom;
-    // Prefer a saved text size over the old store's automatic 100%.
-    const legacy = Number(localStorage?.getItem(FONT_SCALE_KEY));
-    if (isZoomLevel(legacy) && LEGACY_FONT_SCALE_STEPS.includes(legacy)) return legacy;
-    if (isZoomLevel(zoom)) return zoom;
-  } catch {
-    // ignore
-  }
-  return undefined;
-}
-
 const VALID_LAYOUTS: MessageLayout[] = ["default", "compact", "stream", "skim"];
 export const READING_WIDTHS: ReadingWidth[] = ["default", "wider", "full"];
 // Theme state lives in kit-ui's theme store (mode/high-contrast persistence,
@@ -234,68 +214,12 @@ function migrateHighContrastKey(): void {
 migrateHighContrastKey();
 initTheme({ storageKey: "theme" });
 
-function readStoredLayout(): MessageLayout {
-  try {
-    const raw = localStorage?.getItem(LAYOUT_KEY);
-    if (raw && VALID_LAYOUTS.includes(raw as MessageLayout)) {
-      return raw as MessageLayout;
-    }
-  } catch {
-    // ignore
-  }
-  return "default";
+function persist<T>(setting: Setting<T>, value: () => T): void {
+  $effect(() => {
+    setting.set(value());
+  });
 }
 
-function readStoredReadingWidth(): ReadingWidth {
-  try {
-    const raw = localStorage?.getItem(READING_WIDTH_KEY);
-    if (raw && READING_WIDTHS.includes(raw as ReadingWidth)) {
-      return raw as ReadingWidth;
-    }
-  } catch {
-    // ignore
-  }
-  return "default";
-}
-
-function readStoredTranscriptMode(): TranscriptMode {
-  try {
-    const raw = localStorage?.getItem(TRANSCRIPT_MODE_KEY);
-    if (raw && VALID_TRANSCRIPT_MODES.includes(raw as TranscriptMode)) {
-      return raw as TranscriptMode;
-    }
-  } catch {
-    // ignore
-  }
-  return "normal";
-}
-
-function readStoredSidebarWidth(): number {
-  try {
-    return clampStoredSidebarWidth(localStorage?.getItem(SIDEBAR_WIDTH_KEY));
-  } catch {
-    return SIDEBAR_WIDTH_DEFAULT;
-  }
-}
-
-function readStoredVitalsWidth(): number {
-  try {
-    return clampStoredVitalsWidth(localStorage?.getItem(VITALS_WIDTH_KEY));
-  } catch {
-    return VITALS_WIDTH_DEFAULT;
-  }
-}
-
-function readStoredBool(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage?.getItem(key);
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-  } catch {
-    // ignore
-  }
-  return fallback;
-}
 class UIStore {
   kitTheme: string | null = $state(document.documentElement.getAttribute("data-kit-theme"));
 
@@ -327,11 +251,32 @@ class UIStore {
   }
 
   sortNewestFirst: boolean = $state(false);
-  messageLayout: MessageLayout = $state(readStoredLayout());
-  readingWidth: ReadingWidth = $state(readStoredReadingWidth());
-  transcriptMode: TranscriptMode = $state(readStoredTranscriptMode());
-  sidebarWidth: number = $state(readStoredSidebarWidth());
-  vitalsWidth: number = $state(readStoredVitalsWidth());
+  private messageLayoutSetting = new Setting<MessageLayout>(
+    LAYOUT_KEY,
+    "default",
+    oneOf(VALID_LAYOUTS),
+  );
+  messageLayout: MessageLayout = $state(this.messageLayoutSetting.value);
+  private readingWidthSetting = new Setting<ReadingWidth>(
+    READING_WIDTH_KEY,
+    "default",
+    oneOf(READING_WIDTHS),
+  );
+  readingWidth: ReadingWidth = $state(this.readingWidthSetting.value);
+  private transcriptModeSetting = new Setting<TranscriptMode>(
+    TRANSCRIPT_MODE_KEY,
+    "normal",
+    oneOf(VALID_TRANSCRIPT_MODES),
+  );
+  transcriptMode: TranscriptMode = $state(this.transcriptModeSetting.value);
+  private sidebarWidthSetting = new Setting<number>(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH_DEFAULT, {
+    parse: clampStoredSidebarWidth,
+  });
+  sidebarWidth: number = $state(this.sidebarWidthSetting.value);
+  private vitalsWidthSetting = new Setting<number>(VITALS_WIDTH_KEY, VITALS_WIDTH_DEFAULT, {
+    parse: clampStoredVitalsWidth,
+  });
+  vitalsWidth: number = $state(this.vitalsWidthSetting.value);
   activeModal: ModalType = $state(null);
   importOpen = $state(false);
   importProvider: "chatgpt" | "claude-ai" | null = $state(null);
@@ -349,23 +294,57 @@ class UIStore {
   /** The tool call a pending jump expects at its message; null when any message at the ordinal will do. */
   pendingScrollCall: ScrollCall | null = $state(null);
 
-  private localZoomLevel = readStoredZoom();
+  private zoomSetting = new Setting<ZoomLevel | undefined>(ZOOM_KEY, undefined, {
+    parse: (raw) => {
+      const value = Number(raw);
+      return isZoomLevel(value) ? value : undefined;
+    },
+  });
+  private fontScaleSetting = new Setting<ZoomLevel | undefined>(FONT_SCALE_KEY, undefined, {
+    parse: (raw) => {
+      const value = Number(raw);
+      return isZoomLevel(value) && LEGACY_FONT_SCALE_STEPS.includes(value) ? value : undefined;
+    },
+  });
+  private localZoomLevel =
+    this.zoomSetting.value === ZOOM_DEFAULT
+      ? (this.fontScaleSetting.value ?? this.zoomSetting.value)
+      : (this.zoomSetting.value ?? this.fontScaleSetting.value);
   zoomLevel: ZoomLevel = $state(this.localZoomLevel ?? ZOOM_DEFAULT);
-  alwaysShowYear: boolean = $state(readStoredBool(ALWAYS_SHOW_YEAR_KEY, false));
+  private alwaysShowYearSetting = new Setting<boolean>(ALWAYS_SHOW_YEAR_KEY, false, flagCodec);
+  alwaysShowYear: boolean = $state(this.alwaysShowYearSetting.value);
+  private renderUnknownXmlBlocksAsPreformattedSetting = new Setting<boolean>(
+    UNKNOWN_XML_PREFORMATTED_KEY,
+    false,
+    flagCodec,
+  );
   renderUnknownXmlBlocksAsPreformatted: boolean = $state(
-    readStoredBool(UNKNOWN_XML_PREFORMATTED_KEY, false),
+    this.renderUnknownXmlBlocksAsPreformattedSetting.value,
   );
 
   sidebarOpen: boolean = $state(true);
   isMobileViewport: boolean = $state(false);
-  vitalsOpen: boolean = $state(readStoredBool(VITALS_KEY, false));
-  vitalsCallsExpanded: boolean = $state(readStoredBool(VITALS_CALLS_EXPANDED_KEY, true));
-  signalPanelOpen: boolean = $state(readStoredBool(SIGNAL_PANEL_KEY, false));
-  followLatest: boolean = $state(readStoredBool(FOLLOW_LATEST_KEY, false));
+  private vitalsOpenSetting = new Setting<boolean>(VITALS_KEY, false, flagCodec);
+  vitalsOpen: boolean = $state(this.vitalsOpenSetting.value);
+  private vitalsCallsExpandedSetting = new Setting<boolean>(
+    VITALS_CALLS_EXPANDED_KEY,
+    true,
+    flagCodec,
+  );
+  vitalsCallsExpanded: boolean = $state(this.vitalsCallsExpandedSetting.value);
+  private signalPanelOpenSetting = new Setting<boolean>(SIGNAL_PANEL_KEY, false, flagCodec);
+  signalPanelOpen: boolean = $state(this.signalPanelOpenSetting.value);
+  private followLatestSetting = new Setting<boolean>(FOLLOW_LATEST_KEY, false, flagCodec);
+  followLatest: boolean = $state(this.followLatestSetting.value);
   followLatestRequest: number = $state(0);
 
   /** Set of block types currently visible. */
-  visibleBlocks: Set<BlockType> = $state(readBlockFilters());
+  private visibleBlocksSetting = new Setting<Set<BlockType>>(
+    BLOCK_FILTER_KEY,
+    new Set(ALL_BLOCK_TYPES),
+    { parse: parseBlockFilters, format: serializeBlockFilters },
+  );
+  visibleBlocks: Set<BlockType> = $state(this.visibleBlocksSetting.value);
 
   constructor() {
     const root = document.documentElement;
@@ -374,15 +353,24 @@ class UIStore {
     }).observe(root, { attributes: true, attributeFilter: ["data-kit-theme"] });
     if (this.localZoomLevel !== undefined) this.persistZoomPreference();
     $effect.root(() => {
+      persist(this.messageLayoutSetting, () => this.messageLayout);
+      persist(this.readingWidthSetting, () => this.readingWidth);
+      persist(this.transcriptModeSetting, () => this.transcriptMode);
+      persist(this.sidebarWidthSetting, () => this.sidebarWidth);
+      persist(this.vitalsWidthSetting, () => this.vitalsWidth);
+      persist(this.alwaysShowYearSetting, () => this.alwaysShowYear);
+      persist(
+        this.renderUnknownXmlBlocksAsPreformattedSetting,
+        () => this.renderUnknownXmlBlocksAsPreformatted,
+      );
+      persist(this.vitalsOpenSetting, () => this.vitalsOpen);
+      persist(this.vitalsCallsExpandedSetting, () => this.vitalsCallsExpanded);
+      persist(this.signalPanelOpenSetting, () => this.signalPanelOpen);
+      persist(this.followLatestSetting, () => this.followLatest);
+      persist(this.visibleBlocksSetting, () => this.visibleBlocks);
+
       // Theme and high-contrast classes/persistence are owned by kit-ui's
       // theme store (initTheme above); no effects needed here.
-      $effect(() => {
-        try {
-          localStorage?.setItem(LAYOUT_KEY, this.messageLayout);
-        } catch {
-          // ignore
-        }
-      });
 
       // The root attribute selects the --reading-column width in app.css, so
       // the transcript, session header, find bar, and panels follow it.
@@ -392,35 +380,6 @@ class UIStore {
           delete document.documentElement.dataset.readingWidth;
         } else {
           document.documentElement.dataset.readingWidth = width;
-        }
-        try {
-          localStorage?.setItem(READING_WIDTH_KEY, width);
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(TRANSCRIPT_MODE_KEY, this.transcriptMode);
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(SIDEBAR_WIDTH_KEY, String(this.sidebarWidth));
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(VITALS_WIDTH_KEY, String(this.vitalsWidth));
-        } catch {
-          // ignore
         }
       });
 
@@ -460,57 +419,6 @@ class UIStore {
           );
         } else {
           setCssZoom(factor);
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(ALWAYS_SHOW_YEAR_KEY, String(this.alwaysShowYear));
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(
-            UNKNOWN_XML_PREFORMATTED_KEY,
-            String(this.renderUnknownXmlBlocksAsPreformatted),
-          );
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(VITALS_KEY, String(this.vitalsOpen));
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(VITALS_CALLS_EXPANDED_KEY, String(this.vitalsCallsExpanded));
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(SIGNAL_PANEL_KEY, String(this.signalPanelOpen));
-        } catch {
-          // ignore
-        }
-      });
-
-      $effect(() => {
-        try {
-          localStorage?.setItem(FOLLOW_LATEST_KEY, String(this.followLatest));
-        } catch {
-          // ignore
         }
       });
 
@@ -571,7 +479,6 @@ class UIStore {
       next.delete(type);
     }
     this.visibleBlocks = next;
-    this.persistBlockFilters();
   }
 
   toggleBlock(type: BlockType) {
@@ -583,13 +490,11 @@ class UIStore {
       next.add(type);
     }
     this.visibleBlocks = next;
-    this.persistBlockFilters();
   }
 
   showAllBlocks() {
     if (this.hasBlockFilters) this.linkedMessage = null;
     this.visibleBlocks = new Set(ALL_BLOCK_TYPES);
-    this.persistBlockFilters();
   }
 
   get hiddenBlockCount(): number {
@@ -598,14 +503,6 @@ class UIStore {
 
   get hasBlockFilters(): boolean {
     return this.visibleBlocks.size < ALL_BLOCK_TYPES.length;
-  }
-
-  private persistBlockFilters() {
-    try {
-      localStorage?.setItem(BLOCK_FILTER_KEY, serializeBlockFilters(this.visibleBlocks));
-    } catch {
-      // ignore
-    }
   }
 
   toggleSort() {
@@ -733,12 +630,7 @@ class UIStore {
   }
 
   private persistZoomPreference() {
-    try {
-      localStorage?.setItem(ZOOM_KEY, String(this.zoomLevel));
-      localStorage?.removeItem(FONT_SCALE_KEY);
-    } catch {
-      // ignore
-    }
+    if (this.zoomSetting.set(this.zoomLevel)) this.fontScaleSetting.reset();
   }
 
   toggleHighContrast() {

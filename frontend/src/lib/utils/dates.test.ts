@@ -35,6 +35,7 @@ describe("date helpers", () => {
   it("parses and offsets local date strings", () => {
     expect(parseLocalDate("2024-02-03")?.getDate()).toBe(3);
     expect(parseLocalDate("not-a-date")).toBeNull();
+    expect(parseLocalDate("2026-02-30")).toBeNull();
     expect(addDays("2024-02-27", 2)).toBe("2024-02-29");
     expect(endOfMonth("2024-02-03")).toBe("2024-02-29");
   });

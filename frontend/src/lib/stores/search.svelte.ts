@@ -1,9 +1,10 @@
-import { debounce } from "@kenn-io/kit-ui";
+import { debounce, Setting } from "@kenn-io/kit-ui";
 import { SearchService } from "../api/generated/index.js";
 import { ApiError, getServerUrl, isAbortError, isTransient } from "../api/runtime.js";
 import type { DbSearchResult as SearchResult } from "../api/generated/index.js";
 import type { GetApiV1SearchParams } from "../api/generated/models/getApiV1SearchParams.js";
 import { resolveRange, type RangeSelection } from "../components/shared/rangeSelection.js";
+import { oneOf } from "../utils/settings.js";
 import { reportErrorShown, reportTelemetry } from "../utils/telemetry.js";
 
 export type SearchMode = "fulltext" | "semantic" | "hybrid";
@@ -44,30 +45,11 @@ interface ContentSearchMatch {
   score?: number;
 }
 
-type SearchModeStorage = Pick<Storage, "getItem" | "setItem">;
-
 export const SEARCH_MODE_STORAGE_KEY = "agentsview-search-mode";
 const SEARCH_DEBOUNCE_MS = 300;
 const PALETTE_RESULT_LIMIT = 30;
 const CONTENT_SEARCH_LIMIT = 120;
 const SEARCH_MODES: readonly SearchMode[] = ["fulltext", "semantic", "hybrid"];
-
-function availableStorage(): SearchModeStorage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function loadMode(storage: SearchModeStorage | null): SearchMode {
-  try {
-    const value = storage?.getItem(SEARCH_MODE_STORAGE_KEY);
-    return SEARCH_MODES.includes(value as SearchMode) ? (value as SearchMode) : "fulltext";
-  } catch {
-    return "fulltext";
-  }
-}
 
 function normalizeFullText(results: SearchResult[]): PaletteSearchResult[] {
   return results.map((result) => ({
@@ -160,7 +142,11 @@ export class SearchStore {
   private reportedModes = new Set<SearchMode>();
   private endedEmpty = false;
 
-  private storage: SearchModeStorage | null;
+  private modeSetting = new Setting<SearchMode>(
+    SEARCH_MODE_STORAGE_KEY,
+    "fulltext",
+    oneOf(SEARCH_MODES),
+  );
   private abortController: AbortController | null = null;
   private requestVersion = 0;
   // A query waiting out the debounce, which has no request in flight yet.
@@ -175,9 +161,8 @@ export class SearchStore {
     void this.executeSearch(query, project);
   }, SEARCH_DEBOUNCE_MS);
 
-  constructor(storage: SearchModeStorage | null = availableStorage()) {
-    this.storage = storage;
-    this.mode = loadMode(storage);
+  constructor() {
+    this.mode = this.modeSetting.value;
   }
 
   search(query: string, project?: string) {
@@ -201,11 +186,7 @@ export class SearchStore {
   setMode(mode: SearchMode) {
     if (mode === this.mode) return;
     this.mode = mode;
-    try {
-      this.storage?.setItem(SEARCH_MODE_STORAGE_KEY, mode);
-    } catch {
-      // Storage can be disabled; the in-memory preference still applies.
-    }
+    this.modeSetting.set(mode);
 
     this.cancelQueued();
     this.cancelInFlight();
@@ -383,10 +364,8 @@ export class SearchStore {
   }
 }
 
-export function createSearchStore(
-  storage: SearchModeStorage | null = availableStorage(),
-): SearchStore {
-  return new SearchStore(storage);
+export function createSearchStore(): SearchStore {
+  return new SearchStore();
 }
 
 export const searchStore = createSearchStore();
