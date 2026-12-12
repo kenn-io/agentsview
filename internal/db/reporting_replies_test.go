@@ -1096,7 +1096,7 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 		SessionID: "nested-live", Project: "child-repo", Machine: "local",
 		RootPath: "/workspace/parent/child", RepositoryPath: "/workspace/parent/child",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/child-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
 	}
 	childTouch := repositoryTouchRefsWithRoot(t, d, childOld)[0]
 	childTouch.DisplayLabel = "captured-child-label"

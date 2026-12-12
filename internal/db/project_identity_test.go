@@ -2210,7 +2210,7 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 	}
 	read()
 	require.False(t, exact)
-	for _, currentRoot := range []string{"/old/app ", "/old/app"} {
+	for i, currentRoot := range []string{"/old/app ", "/old/app"} {
 		current := obs
 		current.RootPath = currentRoot
 		current.GitRemote = "https://example.com/org/new.git"
@@ -2221,7 +2221,8 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 		read()
 		require.False(t, exact)
 		require.Equal(t, "/old/app", root)
-		require.Equal(t, "https://example.com/org/app.git", remote)
+		// A matching spelling updates the remote but never verifies the path.
+		require.Equal(t, []string{"https://example.com/org/app.git", "https://example.com/org/new.git"}[i], remote)
 	}
 	obs.SourceRecorded = true
 	obs.GitRemote = "https://example.com/org/recorded.git"
@@ -2231,5 +2232,5 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 	require.Equal(t, obs.GitRemote, recorded)
 	read()
 	require.False(t, exact)
-	require.Equal(t, "https://example.com/org/app.git", remote)
+	require.Equal(t, "https://example.com/org/new.git", remote)
 }

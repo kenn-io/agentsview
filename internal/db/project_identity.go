@@ -1413,9 +1413,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(normCwd == normObs || strings.HasPrefix(normCwd, normObs+"/"))
 		}
 		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
-		// A legacy path may have been trimmed, so even matching spellings
-		// cannot establish that this checkout is the historical one.
-		liveRemoteUpdate = existingPathExact && !obs.SourceRecorded &&
+		// Remote updates ignore path verification, which stays as stored.
+		liveRemoteUpdate = !obs.SourceRecorded &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
 			existing == export.ProjectResolutionResolved &&
 			obs.RemoteResolution == export.ProjectResolutionResolved &&
@@ -1423,6 +1422,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingNormalizedRemote != obs.NormalizedRemote &&
 			notOlder &&
 			(exactCheckout || descendantCheckout)
+		obs.PathExact = obs.PathExact && (existingPathExact || !liveRemoteUpdate)
 		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
@@ -1441,7 +1441,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			// Advance observed_at when a verified live checkout re-confirms the
 			// stored remote at a newer timestamp so delayed older observations
 			// cannot replace it.
-			if existingPathExact && !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
+			if !obs.SourceRecorded && obs.GitRemote != "" && obs.GitRemoteName != "" &&
 				existing == export.ProjectResolutionResolved &&
 				obs.RemoteResolution == export.ProjectResolutionResolved &&
 				existingNormalizedRemote == obs.NormalizedRemote &&
