@@ -477,6 +477,20 @@ func ensureSessionExportTxMachineIdentities(ctx context.Context, tx *sql.Tx, cac
 	return ids, nil
 }
 
+// sessionExportLegacyFolderExists reports whether a legacy 'local' session
+// starts in one of the requested folders.
+func sessionExportLegacyFolderExists(ctx context.Context, tx *sql.Tx, folders []string) (bool, error) {
+	args := make([]any, len(folders))
+	for i, folder := range folders {
+		args[i] = folder
+	}
+	query := `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd IN (` +
+		strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + `))`
+	var exists bool
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&exists)
+	return exists, err
+}
+
 func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, filter *SessionFilter) error {
 	if len(filter.StartFolders) == 0 {
 		return nil
@@ -489,8 +503,8 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 		return errors.New("start-folder filtering requires this installation's identity; run agentsview source sync first")
 	}
 	if ids.local == "" {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd != '')`).Scan(&exists); err != nil {
+		exists, err := sessionExportLegacyFolderExists(ctx, tx, filter.StartFolders)
+		if err != nil {
 			return err
 		}
 		if exists {
