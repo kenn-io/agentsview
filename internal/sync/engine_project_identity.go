@@ -122,6 +122,7 @@ func (e *Engine) projectIdentityObservationForWrite(
 	return obs, true
 }
 
+// Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
