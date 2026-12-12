@@ -135,7 +135,7 @@ func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, r
 	if err != nil {
 		return err
 	}
-	if ids.local == "" {
+	if ids.local == "" && s.startedInFolder == nil {
 		return errors.New("machine snapshots require recorded installation identity; run agentsview source sync first")
 	}
 	s.localMachineID, s.machineAliases, s.reportingMachineID = ids.local, ids.aliases, reporting

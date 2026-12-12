@@ -18,8 +18,15 @@ func TestReportingStartFolderWithoutInstallationIdentity(t *testing.T) {
 	})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "session", []UsageEvent{{SessionID: "session", Source: "test", Model: "model", InputTokens: 7, OccurredAt: "2026-07-28T12:01:00Z"}}))
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
-	require.ErrorContains(t, err, "recorded installation identity")
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	require.EqualValues(t, 7, hour.Usage.Totals.InputTokens)
+	require.NotEmpty(t, hour.Joint.Projects)
+	require.NotEmpty(t, hour.Joint.Cells)
+	for _, entry := range hour.Joint.Projects {
+		require.False(t, entry.StartFolderOnly)
+	}
 }
 
 func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {

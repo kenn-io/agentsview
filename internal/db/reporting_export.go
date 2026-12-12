@@ -475,7 +475,7 @@ func reportingHoursFromMachineSource(
 				continue
 			}
 			session, ok := sessionByID[row.SessionID]
-			if !ok || source.sessionOrigin(session, schemaVersion) != localMachineID || !source.startedInFolder[row.SessionID] {
+			if !ok || localMachineID == "" || source.sessionOrigin(session, schemaVersion) != localMachineID || !source.startedInFolder[row.SessionID] {
 				uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] = true
 			}
 		}
@@ -565,7 +565,7 @@ func reportingHoursFromMachineSource(
 			original, _, virtual := strings.Cut(id, "\x00")
 			session, ok := sessionByID[original]
 			origin := source.sessionOrigin(session, schemaVersion)
-			if !ok || origin != localMachineID ||
+			if !ok || localMachineID == "" || origin != localMachineID ||
 				!source.startedInFolder[original] {
 				return false
 			}
