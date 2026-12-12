@@ -380,7 +380,9 @@ func (s *junieParserState) session(
 	}
 	projectDir := firstPath(summary.projectDir)
 	cwd := projectDir
-	if !filepath.IsAbs(projectDir) && !strings.HasPrefix(projectDir, "/") && !looksLikeWindowsPath(projectDir) {
+	if filepath.IsAbs(projectDir) {
+		cwd = filepath.Clean(projectDir)
+	} else if !strings.HasPrefix(projectDir, "/") && !looksLikeWindowsPath(projectDir) {
 		cwd = ""
 	}
 

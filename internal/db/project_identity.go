@@ -1575,7 +1575,7 @@ func reconcileSiblingCheckoutSnapshotsTx(
 		SELECT snap.session_id, snap.project, snap.root_path, snap.git_remote, s.project
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
-		WHERE ? != '' AND snap.machine = ? AND snap.root_path = ? AND snap.path_exact = 1
+		WHERE ? != '' AND snap.machine = ? AND snap.root_path = ?
 		  AND snap.session_id != ? AND snap.recorded_git_remote = ''
 		  AND snap.remote_resolution = ? AND s.deleted_at IS NULL
 		  AND ((? != '' AND snap.normalized_remote = ?) OR (? = '' AND snap.git_remote = ''))
@@ -1583,7 +1583,7 @@ func reconcileSiblingCheckoutSnapshotsTx(
 		SELECT snap.session_id, snap.project, snap.root_path, snap.git_remote, s.project
 		FROM session_project_identity_snapshots snap
 		JOIN sessions s ON s.id = snap.session_id
-		WHERE ? != '' AND snap.machine = ? AND snap.repository_path = ? AND snap.repository_path != '' AND snap.path_exact = 1
+		WHERE ? != '' AND snap.machine = ? AND snap.repository_path = ? AND snap.repository_path != ''
 		  AND snap.session_id != ? AND snap.recorded_git_remote = ''
 		  AND snap.remote_resolution = ? AND s.deleted_at IS NULL
 		  AND ((? != '' AND snap.normalized_remote = ?) OR (? = '' AND snap.git_remote = ''))`,

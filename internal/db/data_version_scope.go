@@ -121,13 +121,11 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	223:                    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	224:                    {parser.AgentClaude},
 	225: {
-		parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
-		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
-		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode,
+		parser.AgentClaude, parser.AgentCodex, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode,
 		parser.AgentOpenClaude, parser.AgentCodexCloud, parser.AgentAntigravityCLI,
 		parser.AgentCodeBuddy, parser.AgentCrush, parser.AgentDevin, parser.AgentGrok,
 		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
-	}, // Recover path evidence from affected providers and shared parsers.
+	}, // Recover exact project paths.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

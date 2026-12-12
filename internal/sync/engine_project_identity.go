@@ -136,24 +136,19 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	agent := parser.AgentType(s.Agent)
 	if agent != parser.AgentClaude && agent != parser.AgentCodex {
-		return otherAgentProjectIdentity(obs, pw, s)
+		// Grok's recorded git root holds the cwd, whatever a later folder at
+		// the path holds.
+		if root := grokSourceCheckoutRoot(pw, s); root != "" {
+			obs = withUnknownCheckout(obs, s, root)
+			obs.RepositoryPath, obs.PathExact = root, true
+		}
+		return obs
 	}
 	obs.PathExact = sourceCwdIsCheckoutRoot(obs, pw, s)
 	if obs.PathExact || obs.RepositoryPath == "" {
 		return obs
 	}
 	return withUnknownCheckout(obs, s, s.Cwd)
-}
-
-// otherAgentProjectIdentity uses Grok's recorded git root when the cwd lies
-// inside it, whatever a later folder at the path holds.
-func otherAgentProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
-	if root := grokSourceCheckoutRoot(pw, s); root != "" {
-		obs = withUnknownCheckout(obs, s, root)
-		obs.RepositoryPath, obs.PathExact = root, true
-		return obs
-	}
-	return obs
 }
 
 // grokSourceCheckoutRoot returns the source-recorded git root when the stored

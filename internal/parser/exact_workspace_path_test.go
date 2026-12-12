@@ -26,7 +26,7 @@ func TestAntigravityWorkspacePathRecordedURI(t *testing.T) {
 func TestJunieRecordedWorkspacePath(t *testing.T) {
 	for _, tc := range []struct{ recorded, want string }{
 		{"/work/proj ", "/work/proj "},
-		{"/work/a/../b/", "/work/a/../b/"},
+		{"/work/a/../b/", "/work/b"},
 		{" /work/proj", ""},
 		{"   ", ""},
 	} {
