@@ -173,7 +173,8 @@ func TestAttachedSourceWriteLeavesCodexCwdRootUnproven(t *testing.T) {
 		return cfg, path, func() error { return nil }, nil
 	}, nil)
 	require.NoError(t, err)
-	storedCwd, ok := export.NormalizeStoredRootPath(cwd)
+	storedCwd, ok, err := export.NormalizeRootPath(cwd)
+	require.NoError(t, err)
 	require.True(t, ok)
 	var exact bool
 	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE root_path = ?`, storedCwd).Scan(&exact))
