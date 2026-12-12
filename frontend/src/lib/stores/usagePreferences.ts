@@ -38,7 +38,6 @@ const togglesCodec: SettingCodec<Toggles> = {
   parse(raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object") return undefined;
       const defaults = defaultToggles();
       const sharedGroupBy = isGroupBy(parsed.timeSeries?.groupBy)
         ? parsed.timeSeries.groupBy
@@ -78,7 +77,7 @@ export function loadToggles(): Toggles {
 }
 
 export function saveToggles(t: Toggles): void {
-  togglesSetting().set({ timeSeries: { ...t.timeSeries }, attribution: { ...t.attribution } });
+  togglesSetting().set(t);
 }
 
 const USAGE_FILTERS_KEY = "usage-filters";
@@ -98,7 +97,6 @@ const usageFiltersCodec: SettingCodec<UsageFilterState> = {
   parse(raw) {
     try {
       const saved = JSON.parse(raw);
-      if (!saved || typeof saved !== "object") return undefined;
       return {
         excludedProjects: typeof saved.excludedProjects === "string" ? saved.excludedProjects : "",
         excludedProjectKeys: "",
@@ -126,10 +124,5 @@ export function loadUsageFilters(): UsageFilterState {
 }
 
 export function saveUsageFilters(f: UsageFilterState): void {
-  usageFiltersSetting().set({
-    excludedProjects: f.excludedProjects,
-    excludedProjectKeys: f.excludedProjectKeys,
-    excludedAgents: f.excludedAgents,
-    excludedModels: f.excludedModels,
-  });
+  usageFiltersSetting().set(f);
 }
