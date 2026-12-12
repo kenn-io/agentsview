@@ -328,6 +328,26 @@ func TestSessionFilterMachineMultiSelect(t *testing.T) {
 	}
 }
 
+func TestSessionFilterStartFolders(t *testing.T) {
+	d := testDB(t)
+	for _, row := range []struct{ id, folder, machine string }{
+		{"match", "/home/a", "local"}, {"second", "/home/b", "local"},
+		{"stale", "/home/a", "local"}, {"foreign", "/home/a", "remote"},
+		{"outside", "/other", "local"}, {"missing", "", "local"},
+	} {
+		insertSession(t, d, row.id, "project", func(s *Session) {
+			s.StartCwd, s.Machine, s.MessageCount = row.folder, row.machine, 5
+		})
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), `INSERT OR REPLACE INTO session_project_identity_snapshots (session_id, project, machine, observed_at) VALUES ('stale', 'old-project', 'local', ''), ('match', 'project', 'local', '')`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `DELETE FROM session_project_identity_snapshots WHERE session_id = 'second'`)
+	require.NoError(t, err)
+	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a", "/home/b"}, StartFolderMachines: []string{"local"}}, []string{"match", "second"})
+	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a"}}, nil)
+	requireSessions(t, d, SessionFilter{}, []string{"match", "second", "stale", "foreign", "outside", "missing"})
+}
+
 func TestListSessionsExcludesRelationshipTypes(t *testing.T) {
 	d := testDB(t)
 

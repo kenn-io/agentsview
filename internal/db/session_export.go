@@ -1303,7 +1303,7 @@ func buildSessionExportFilterForAlias(
 }
 
 func hasNarrowSessionExportIndex(f SessionFilter) bool {
-	return f.Project != "" || f.Machine != "" || f.Agent != "" ||
+	return f.Project != "" || f.Machine != "" || f.Agent != "" || len(f.StartFolders) > 0 ||
 		f.GitBranch != "" || f.HasSecret || f.Starred
 }
 
