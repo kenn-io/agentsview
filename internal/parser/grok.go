@@ -195,14 +195,15 @@ func ParseGrokSummary(
 
 	result := ParseResult{
 		Session: ParsedSession{
-			ID:               "grok:" + rawID,
-			Project:          project,
-			Machine:          machine,
-			Agent:            AgentGrok,
-			SessionKind:      sessionKind,
-			ParentSessionID:  parentSessionID,
-			RelationshipType: relationshipType,
-			Cwd:              cwd, SourceRootPath: grokSourceRoot(summary),
+			ID:                 "grok:" + rawID,
+			Project:            project,
+			Machine:            machine,
+			Agent:              AgentGrok,
+			SessionKind:        sessionKind,
+			ParentSessionID:    parentSessionID,
+			RelationshipType:   relationshipType,
+			Cwd:                cwd,
+			SourceRootPath:     grokSourceRoot(summary),
 			GitBranch:          summary.HeadBranch,
 			SourceSessionID:    rawID,
 			SourceVersion:      sourceVersion,

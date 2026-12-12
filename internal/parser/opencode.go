@@ -628,10 +628,12 @@ func resolveOpenCodeWorktree(
 }
 
 func openCodeUsableWorktree(path string) bool {
-	// Root is OpenCode's global-project placeholder, not a real project cwd.
-	// Blank and root values are unusable, but usable paths stay exact.
 	path = strings.TrimSpace(path)
-	return path != "" && path != string(filepath.Separator) && path != "/"
+	if path == "" {
+		return false
+	}
+	// Root is OpenCode's global-project placeholder, not a real project cwd.
+	return path != string(filepath.Separator) && path != "/"
 }
 
 type openCodeProjectFile struct {
@@ -650,7 +652,7 @@ func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
 	if openCodeUsableWorktree(sessionDirectory) {
-		return sessionDirectory, nil
+		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}
 	projectPath := openCodeProjectPath(sessionPath)
 	projectWorktree := ""
