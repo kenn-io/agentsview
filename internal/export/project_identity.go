@@ -567,6 +567,9 @@ func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
 	return filepath.Clean(abs), true, nil
 }
 
+// NormalizeStoredRootPath normalizes an archived path without filesystem access.
+// Keys for POSIX paths containing backslashes or edge whitespace change within
+// existing export versions.
 func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
 	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false

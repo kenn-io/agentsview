@@ -78,7 +78,16 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 	require.NoError(t, err)
 	var exact bool
 	require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, historical.ID).Scan(&exact))
-	assert.False(t, exact)
+	assert.True(t, exact)
+	for _, tc := range []struct {
+		path  string
+		exact bool
+	}{{repo, true}, {spaced, true}, {linked, false}} {
+		s := db.Session{ID: tc.path, Project: "project", Machine: "machine", Cwd: tc.path}
+		obs, ok := e.projectIdentityObservationForFullParse(pendingWrite{sess: parser.ParsedSession{Cwd: tc.path}}, s)
+		require.True(t, ok)
+		assert.Equal(t, tc.exact, obs.PathExact, tc.path)
+	}
 	_, w := ref(linked)
 	assert.Equal(t, a.Identity.RepositoryKey, w.Identity.RepositoryKey)
 	assert.Equal(t, a.Identity.Key, w.Identity.Key)

@@ -2198,7 +2198,7 @@ func loadExportProjectReferencesWithRepoRoots(
 			SELECT session_id, project, machine, root_path, git_remote,
 				git_remote_name, repository_path, worktree_name,
 				worktree_root_path, worktree_relationship, checkout_state,
-				git_branch, remote_resolution
+				git_branch, remote_resolution, path_exact
 			FROM session_project_identity_snapshots
 			WHERE session_id IN `+placeholders, args...)
 		if err != nil {
@@ -2207,14 +2207,18 @@ func loadExportProjectReferencesWithRepoRoots(
 		defer rows.Close()
 		for rows.Next() {
 			var obs export.ProjectIdentityObservation
+			var pathExact bool
 			if err := rows.Scan(
 				&obs.SessionID, &obs.Project, &obs.Machine, &obs.RootPath,
 				&obs.GitRemote, &obs.GitRemoteName, &obs.RepositoryPath,
 				&obs.WorktreeName, &obs.WorktreeRootPath,
 				&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
-				&obs.RemoteResolution,
+				&obs.RemoteResolution, &pathExact,
 			); err != nil {
 				return fmt.Errorf("scanning session project identity snapshot: %w", err)
+			}
+			if !pathExact {
+				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
 			out[obs.SessionID] = resolveExportProjectRef(obs, scope, memo)
 			if repoRootKeys != nil && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {

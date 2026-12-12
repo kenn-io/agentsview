@@ -8,33 +8,37 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func TestUnverifiedPathKeys(t *testing.T) {
+func TestExportOmitsUnverifiedPathKeys(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	scope, err := d.RepositoryTouchScope(ctx)
-	require.NoError(t, err)
-	observations := map[string]export.ProjectIdentityObservation{}
-	for _, item := range []struct {
-		id, path string
-		exact    bool
-	}{
-		{"legacy", "/work/collapsed", false},
-		{"verified", "/work/collapsed", true},
-		{"other", "/work/other", true},
-		{"clean", "/work/clean", true},
-	} {
-		obs := export.ProjectIdentityObservation{SessionID: item.id, Project: item.id, Machine: "local", RootPath: item.path, RepositoryPath: item.path, WorktreeRelationship: export.WorktreeMain, PathExact: item.exact, ObservedAt: time.Now()}
-		s := Session{ID: item.id, Project: item.id, Machine: "local", Agent: "codex", Cwd: item.path}
-		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, item.id))
-		observations[item.id] = obs
+	for _, tc := range []struct {
+		id    string
+		exact bool
+	}{{"legacy", false}, {"verified", true}} {
+		path := "/work/" + tc.id
+		ts := time.Now().UTC().Format(time.RFC3339)
+		obs := export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: "local", RootPath: path, RepositoryPath: path, WorktreeRootPath: path, WorktreeRelationship: export.WorktreeMain, PathExact: tc.exact, ObservedAt: time.Now()}
+		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{ID: tc.id, Project: tc.id, Machine: "local", Agent: "codex", Cwd: path, StartedAt: &ts, MessageCount: 1}, obs, tc.id))
 	}
-	// A verified cwd says nothing about the history of another repository touch.
-	touch := resolveExportProjectRef(observations["other"], scope, nil)
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "verified", []Message{{SessionID: "verified", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: []export.ProjectReference{touch}}}}}))
-	unknown, err := unverifiedPathKeys(ctx, d.getReader(), scope, nil)
-	require.NoError(t, err)
-	for _, id := range []string{"legacy", "verified", "other"} {
-		require.False(t, pathReferenceVerified(resolveExportProjectRef(observations[id], scope, nil), unknown), id)
+	check := func(rows []SessionSummaryRow) {
+		t.Helper()
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			if row.ID == "legacy" {
+				if row.ProjectReference.Identity != nil {
+					require.Empty(t, row.ProjectReference.Identity.RootKey)
+				}
+			} else {
+				require.NotNil(t, row.ProjectReference.Identity)
+				require.NotEmpty(t, row.ProjectReference.Identity.RootKey)
+			}
+		}
 	}
-	require.True(t, pathReferenceVerified(resolveExportProjectRef(observations["clean"], scope, nil), unknown))
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	check(result.Rows)
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, pages, 1)
+	check(pages[0].Rows)
 }
