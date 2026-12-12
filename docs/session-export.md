@@ -35,7 +35,7 @@ collect their folders. `--active-since` filters by session activity time, which
 the reparse does not change. `--start-folders` still adds the field but is
 deprecated and prints a warning on stderr after a successful export.
 
-List `project_root` in `--fields` to include the normalized repository path used
+List `project_root` in `--fields` to include the stored repository path used
 for a local session's `machine_root` project identity. A linked worktree uses
 its main repository path. The field is omitted for remote identities,
 account-hosted sessions, sessions from other computers, missing or ambiguous

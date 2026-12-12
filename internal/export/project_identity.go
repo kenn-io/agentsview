@@ -356,20 +356,27 @@ func ResolveProjectReference(
 	return reference
 }
 
-// ProjectRepositoryPath returns the normalized path used for a local repository key.
+// ProjectRepositoryPath returns the stored path used for a local repository key.
 func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) string {
-	root, ok := normalizedProjectRoot(rootPath, worktreeRootPath)
-	if !ok {
+	root := projectRootPath(rootPath, worktreeRootPath)
+	if _, ok := NormalizeStoredRootPath(root); !ok {
 		return ""
 	}
-	return projectRepositoryPath(root, repositoryPath)
+	if _, ok := NormalizeStoredRootPath(repositoryPath); ok {
+		return repositoryPath
+	}
+	return root
 }
 
 func normalizedProjectRoot(rootPath, worktreeRootPath string) (string, bool) {
+	return NormalizeStoredRootPath(projectRootPath(rootPath, worktreeRootPath))
+}
+
+func projectRootPath(rootPath, worktreeRootPath string) string {
 	if rootPath == "" {
-		rootPath = worktreeRootPath
+		return worktreeRootPath
 	}
-	return NormalizeStoredRootPath(rootPath)
+	return rootPath
 }
 
 func projectRepositoryPath(normalizedRoot, repositoryPath string) string {

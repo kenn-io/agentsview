@@ -11,6 +11,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -2763,11 +2766,12 @@ func TestSessionExportProjectRoot(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
-	cases := []struct {
+	type projectRootCase struct {
 		id, agent, machine, root, repo, remote, want string
 		kind                                         export.WorktreeRelationship
 		resolution                                   export.ProjectResolution
-	}{
+	}
+	cases := []projectRootCase{
 		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
 		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
@@ -2775,6 +2779,18 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
 		{id: "missing", machine: "local"},
+	}
+	if runtime.GOOS != "windows" {
+		base := t.TempDir()
+		literal := filepath.Join(base, `a\b`)
+		nested := filepath.Join(base, "a", "b")
+		for _, root := range []string{literal, nested} {
+			require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
+		}
+		cases = append(cases,
+			projectRootCase{id: "literal-backslash", machine: "local", root: literal, repo: literal, want: literal},
+			projectRootCase{id: "nested-slash", machine: "local", root: nested, repo: nested, want: nested},
+		)
 	}
 	for _, tc := range cases {
 		agent := tc.agent
@@ -2818,6 +2834,11 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				require.Len(t, got, len(cases))
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
+				}
+				if runtime.GOOS != "windows" {
+					require.NotNil(t, got["literal-backslash"].ProjectReference.Identity)
+					require.NotNil(t, got["nested-slash"].ProjectReference.Identity)
+					assert.Equal(t, got["literal-backslash"].ProjectReference.Identity.Key, got["nested-slash"].ProjectReference.Identity.Key)
 				}
 				require.NotNil(t, got["cloud"].ProjectReference.Identity)
 				assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)

@@ -1222,7 +1222,7 @@ func marshalProjectJSON(t *testing.T, value any) string {
 func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {
 	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
 	for _, tc := range []struct{ root, worktree, repo, want string }{
-		{"/work/checkout/", "", "/work/checkout/../main/", "/work/main"},
+		{"/work/checkout/", "", "/work/checkout/../main/", "/work/checkout/../main/"},
 		{"/work/fallback", "", "invalid", "/work/fallback"},
 		{"", "/work/tree", "", "/work/tree"},
 	} {
