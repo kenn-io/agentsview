@@ -94,34 +94,28 @@ func (p PGConfig) PushVectorsEnabled() bool {
 	return p.PushVectors == nil || *p.PushVectors
 }
 
-// hasReplicaVectorPush reports whether a configured PG or ClickHouse target
-// has a URL and pushes vectors, which keeps an unset model on Nomic. An
-// environment URL counts for the default target.
-func (c *Config) hasReplicaVectorPush() bool {
-	pgDefault, _ := c.DefaultPGTargetName()
-	chDefault, _ := c.DefaultClickHouseTargetName()
-	if pushesVectors(c.PG.URL, c.pgEnvOverrides.URL, len(c.PGTargets) == 0, c.PG.PushVectorsEnabled()) ||
-		pushesVectors(c.ClickHouse.URL, c.clickHouseEnvOverrides.URL, len(c.ClickHouseTargets) == 0, c.ClickHouse.PushVectorsEnabled()) {
-		return true
+// pushesReplicaVectors reports whether a PG or ClickHouse target with a URL
+// pushes vectors.
+func (c *Config) pushesReplicaVectors() (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
 	}
-	for name, pg := range c.PGTargets {
-		if pushesVectors(pg.URL, c.pgEnvOverrides.URL, name == pgDefault, pg.PushVectorsEnabled()) {
-			return true
+	for _, target := range pg {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
 		}
 	}
-	for name, ch := range c.ClickHouseTargets {
-		if pushesVectors(ch.URL, c.clickHouseEnvOverrides.URL, name == chDefault, ch.PushVectorsEnabled()) {
-			return true
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
 		}
 	}
-	return false
-}
-
-func pushesVectors(url, envURL string, isDefault, push bool) bool {
-	if isDefault && envURL != "" {
-		url = envURL
-	}
-	return url != "" && push
+	return false, nil
 }
 
 type pgEnvOverrides struct {
@@ -2578,11 +2572,12 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	nomic := c.hasReplicaVectorPush() ||
-		hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
+	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
 	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+		// A target that can't resolve can't push, so its error leaves the default.
+		pushes, _ := c.pushesReplicaVectors()
 		c.Vector.Embeddings.Model = defaultModel
-		if nomic {
+		if nomic || pushes {
 			c.Vector.Embeddings.Model = defaultNomicModel
 		}
 		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
@@ -4932,23 +4927,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		pg, err := c.ResolvePGTargets()
-		if err != nil {
+		if pushes, err := c.pushesReplicaVectors(); err != nil || pushes {
 			return err
-		}
-		for _, target := range pg {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
-		}
-		ch, err := c.ResolveClickHouseTargets()
-		if err != nil {
-			return err
-		}
-		for _, target := range ch {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)
