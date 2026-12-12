@@ -37,7 +37,7 @@ func TestSearchContent_ActivityCutoffPagination(t *testing.T) {
 			dbtest.UserMsg(f.id, 1, "unrelated"),
 		}))
 	}
-	_, first, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", Limit: 2})
+	_, first, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, first.Matches, 2)
 	assert.Equal(t, "A", first.Matches[0].SessionID)
@@ -47,7 +47,7 @@ func TestSearchContent_ActivityCutoffPagination(t *testing.T) {
 	assert.Equal(t, 2, *first.NextCursor)
 	now = fixedNow.Add(2 * time.Second)
 	_, second, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "needle", Limit: 2, Cursor: *first.NextCursor, ActivityCutoff: first.ActivityCutoff,
+		Pattern: new("needle"), Limit: 2, Cursor: *first.NextCursor, ActivityCutoff: first.ActivityCutoff,
 	})
 	require.NoError(t, err)
 	require.Len(t, second.Matches, 1)
@@ -87,7 +87,7 @@ func TestSearchContent_ActivityCutoffContinuationInputs(t *testing.T) {
 			fake := &fakeContentSearchService{result: &service.ContentSearchResult{ActiveFilterApplied: true}}
 			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
 			in := tc.in
-			in.Pattern = "needle"
+			in.Pattern = new("needle")
 			_, out, err := ts.searchContent(t.Context(), nil, in)
 			if tc.wantErr != "" {
 				require.EqualError(t, err, tc.wantErr)
@@ -153,7 +153,7 @@ func TestSearchContent_ActiveFilterHTTPCompatibility(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			ts := &toolset{svc: servicehttp.NewHTTPBackend(srv.URL, "", false, ""), now: func() time.Time { return fixedNow.Add(2 * time.Second) }}
-			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", Limit: 8, Cursor: 4, ActivityCutoff: "2024-06-15T11:50:00Z"})
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), Limit: 8, Cursor: 4, ActivityCutoff: "2024-06-15T11:50:00Z"})
 			require.NoError(t, err)
 			assert.Equal(t, "2024-06-15T11:50:00Z", out.ActivityCutoff)
 			require.NotNil(t, out.NextCursor)
@@ -226,7 +226,7 @@ func TestSearchContent_HintsApplyLegacyActivityFilter(t *testing.T) {
 			}))
 			defer srv.Close()
 			ts := &toolset{svc: servicehttp.NewHTTPBackend(srv.URL, "", false, ""), now: func() time.Time { return fixedNow }}
-			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "marker", Limit: limit, IncludeAutomated: includeAutomated})
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("marker"), Limit: limit, IncludeAutomated: includeAutomated})
 			require.NoError(t, err)
 			assert.Empty(t, out.Matches)
 			if response == "active first page" {
@@ -248,19 +248,19 @@ func TestSearchContent_CurrentSessionRawID(t *testing.T) {
 	seedFTSSession(t, d, "codex:current", "proj", "needle current", "2024-06-15T11:59:00Z")
 	seedFTSSession(t, d, "other", "proj", "needle other", "2024-06-15T11:58:00Z")
 
-	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", CurrentSessionID: "current", IncludeOneShot: true})
+	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: "current", IncludeOneShot: true})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1)
 	assert.Equal(t, "other", out.Matches[0].SessionID)
 	assert.Equal(t, "codex:current", out.Exclusions.CurrentSessionID)
 	assert.False(t, out.Exclusions.RecentActive)
 
-	_, out, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", SessionID: "current", IncludeActive: true, IncludeOneShot: true})
+	_, out, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), SessionID: "current", IncludeActive: true, IncludeOneShot: true})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 1)
 	assert.Equal(t, "codex:current", out.Matches[0].SessionID)
 
-	_, out, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", CurrentSessionID: "unindexed", IncludeOneShot: true})
+	_, out, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: "unindexed", IncludeOneShot: true})
 	require.NoError(t, err)
 	require.Len(t, out.Matches, 2)
 	assert.Equal(t, "unindexed", out.Exclusions.CurrentSessionID)
@@ -268,6 +268,6 @@ func TestSearchContent_CurrentSessionRawID(t *testing.T) {
 
 	dbtest.SeedSession(t, d, "codex:duplicate", "proj")
 	dbtest.SeedSession(t, d, "host~duplicate", "proj")
-	_, _, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", CurrentSessionID: "duplicate"})
+	_, _, err = ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("needle"), CurrentSessionID: "duplicate"})
 	require.ErrorContains(t, err, `ambiguous session UUID "duplicate"`)
 }
