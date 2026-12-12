@@ -410,11 +410,13 @@ watermark, last keyset position, and limit. Version 7 cursors also carry
 snapshot and prefix digests. Combining `--cursor` with any query-affecting flag
 is an error. You can pair `--cursor` only with `--format`, `--json`, `--limit`,
 `--start-folders`, `--include-locality`, `--fields`, and `--wait`. You cannot
-pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+pair it with `--project`, `--start-folder`, `--exclude-project`, `--machine`, `--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or
 `--all`.
+
+Repeat `--start-folder` to match any exact stored path for local Claude Code and Codex root sessions. Older sessions without a stored folder do not match. With `--include-children`, children of matching roots are included regardless of their folder.
 
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with

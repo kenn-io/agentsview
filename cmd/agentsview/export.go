@@ -41,6 +41,7 @@ func (f *exportSessionsFormat) Set(v string) error {
 func (*exportSessionsFormat) Type() string { return "json|ndjson" }
 
 type exportSessionsConfig struct {
+	StartFolderFilter  []string
 	Project            string
 	ExcludeProject     string
 	Machine            string
@@ -255,6 +256,8 @@ func newExportSessionsCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVar(&cfg.Project, "project", "",
 		"Filter by project name")
+	flags.StringArrayVar(&cfg.StartFolderFilter, "start-folder", nil,
+		"Only local root sessions that started in this exact folder (repeatable)")
 	flags.StringVar(&cfg.ExcludeProject, "exclude-project", "",
 		"Exclude sessions from the given project")
 	flags.StringVar(&cfg.Machine, "machine", "",
@@ -800,6 +803,7 @@ func waitForExportBackfill(ctx context.Context, progress io.Writer, cfg *config.
 func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 	for _, name := range []string{
 		"project",
+		"start-folder",
 		"exclude-project",
 		"machine",
 		"git-branch",
@@ -863,6 +867,7 @@ func collectExportSessionPages(
 
 func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 	filter := db.SessionFilter{
+		StartFolders:     cfg.StartFolderFilter,
 		Project:          cfg.Project,
 		ExcludeProject:   cfg.ExcludeProject,
 		Machine:          cfg.Machine,
