@@ -401,7 +401,20 @@ func TestGenerateCopilot_PreservesBlankLines(t *testing.T) {
 	assert.Contains(t, result.Content, "\n\n", "blank lines lost")
 }
 
-func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
+func TestGenerateClaude_FailedResult(t *testing.T) {
+	for _, output := range []string{
+		`{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}`,
+		`[{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}]`,
+	} {
+		bin := fakeClaudeBin(t, output, 0)
+		result, err := generateClaude(t.Context(), bin, "test", nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Not logged in · Please run /login")
+		assert.Empty(t, result.Content)
+	}
+}
+
+func TestGenerateClaude_ExitStatus(t *testing.T) {
 	tests := []struct {
 		name       string
 		stdout     string
@@ -410,10 +423,10 @@ func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
 		wantErr    bool
 	}{
 		{
-			name:       "non-zero exit with valid result",
-			stdout:     `[{"type":"result","result":"# Analysis\nDone.","modelUsage":{"m1":{}}}]`,
-			exitCode:   1,
-			wantResult: "# Analysis\nDone.",
+			name:     "non-zero exit with valid result",
+			stdout:   `[{"type":"result","result":"# Analysis\nDone.","modelUsage":{"m1":{}}}]`,
+			exitCode: 1,
+			wantErr:  true,
 		},
 		{
 			name:     "non-zero exit with empty result",
@@ -458,6 +471,9 @@ func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
 
 			if tt.wantErr {
 				require.Error(t, err)
+				if tt.name == "non-zero exit with valid result" {
+					assert.Contains(t, err.Error(), "# Analysis\nDone.")
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -644,9 +660,10 @@ func TestParseCLIResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, model := parseCLIResult([]byte(tc.input))
+			result, model, isError := parseCLIResult([]byte(tc.input))
 			assert.Equal(t, tc.wantResult, result)
 			assert.Equal(t, tc.wantModel, model)
+			assert.False(t, isError)
 		})
 	}
 }
