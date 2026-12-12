@@ -1374,15 +1374,15 @@ func upsertSessionProjectIdentitySnapshotExec(
 	var existingPathExact bool
 	var existingRemote string
 	var existingRecordedRemote string
-	var existingMachine, existingRoot, existingRepoPath, existingNormalizedRemote, existingObservedAtStr string
+	var existingMachine, existingRoot, existingRepoPath, existingWorktreeRoot, existingNormalizedRemote, existingObservedAtStr string
 	err := queryRow(ctx, `
 		SELECT remote_resolution, key, project, git_remote, recorded_git_remote,
-			machine, root_path, repository_path, normalized_remote, observed_at, path_exact
+			machine, root_path, repository_path, worktree_root_path, normalized_remote, observed_at, path_exact
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, obs.SessionID).Scan(
 		&existing, &existingKey, &existingProject, &existingRemote,
 		&existingRecordedRemote, &existingMachine, &existingRoot,
-		&existingRepoPath, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
+		&existingRepoPath, &existingWorktreeRoot, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
 	)
 	liveRemoteUpdate := false
 	exactCheckout := false
@@ -1422,13 +1422,28 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingNormalizedRemote != obs.NormalizedRemote &&
 			notOlder &&
 			(exactCheckout || descendantCheckout)
-		obs.PathExact = obs.PathExact && (existingPathExact || !liveRemoteUpdate)
+		// A source-backed root equal to the stored one verifies it; a live
+		// remote refresh at another path proves nothing about the stored one.
+		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
+			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
+			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
+		obs.PathExact = obs.PathExact &&
+			(existingPathExact || confirmsStoredPaths || !liveRemoteUpdate)
 		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
+			if confirmsStoredPaths {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE session_project_identity_snapshots
+					SET path_exact = 1 WHERE session_id = ?`,
+					obs.SessionID); err != nil {
+					return nil, fmt.Errorf("verifying stored session paths: %w", err)
+				}
+			}
 			// Keep parser evidence even when the historical identity wins.
 			if obs.SourceRecorded {
 				if _, err := tx.ExecContext(ctx, `

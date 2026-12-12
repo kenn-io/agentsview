@@ -2219,9 +2219,10 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 		current.ObservedAt = obs.ObservedAt.Add(time.Hour)
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, current))
 		read()
-		require.False(t, exact)
+		// A different spelling stays unknown; the same spelling is what the
+		// source recorded, so it verifies the path and still updates the remote.
+		require.Equal(t, i == 1, exact)
 		require.Equal(t, "/old/app", root)
-		// A matching spelling updates the remote but never verifies the path.
 		require.Equal(t, []string{"https://example.com/org/app.git", "https://example.com/org/new.git"}[i], remote)
 	}
 	obs.SourceRecorded = true
@@ -2231,6 +2232,6 @@ func TestSnapshotPathExactRequiresSourceEvidence(t *testing.T) {
 	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, obs.SessionID).Scan(&recorded))
 	require.Equal(t, obs.GitRemote, recorded)
 	read()
-	require.False(t, exact)
+	require.True(t, exact)
 	require.Equal(t, "https://example.com/org/new.git", remote)
 }

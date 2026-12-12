@@ -28,3 +28,37 @@ func TestPathEvidenceClearedByChangedWrites(t *testing.T) {
 		require.False(t, exact, id)
 	}
 }
+
+// A stored path that matches what the source records is verified by that
+// source; one the source contradicts stays unknown.
+func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		id, stored, observed string
+		withRemote           bool
+		want                 bool
+	}{
+		{id: "same", stored: "/work/app", observed: "/work/app", want: true},
+		{id: "same-remote", stored: "/work/app", observed: "/work/app", withRemote: true, want: true},
+		{id: "trimmed", stored: "/work/app", observed: "/work/app ", want: false},
+		{id: "relocated", stored: "/work/old", observed: "/work/app", want: false},
+	} {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: tc.id, Project: "app", Machine: "local", Agent: "claude", Cwd: tc.observed}))
+		legacy := export.ProjectIdentityObservation{SessionID: tc.id, Project: "app", Machine: "local", RootPath: tc.stored, ObservedAt: time.Now()}
+		if tc.withRemote {
+			legacy.GitRemote, legacy.GitRemoteName = "https://example.com/org/app.git", "origin"
+			legacy.RemoteResolution = export.ProjectResolutionResolved
+		}
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, legacy))
+		exact := legacy
+		exact.RootPath, exact.PathExact = tc.observed, true
+		exact.ObservedAt = legacy.ObservedAt.Add(time.Hour)
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
+		var root string
+		var got bool
+		require.NoError(t, d.getReader().QueryRow(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&root, &got))
+		require.Equal(t, tc.want, got, tc.id)
+		require.Equal(t, tc.stored, root, tc.id+": a write never replaces the stored root")
+	}
+}

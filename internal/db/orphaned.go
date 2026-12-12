@@ -1953,7 +1953,15 @@ func (d *DB) CopySessionMetadataFrom(
 					normalized_remote = excluded.normalized_remote,
 					key_source = excluded.key_source,
 					key = excluded.key,
-					path_exact = excluded.path_exact
+					-- A rebuilt row the source verified keeps that proof when the
+					-- archived row holds the same root.
+					path_exact = CASE
+						WHEN session_project_identity_snapshots.path_exact = 1
+							AND session_project_identity_snapshots.machine = excluded.machine
+							AND session_project_identity_snapshots.root_path = excluded.root_path
+							AND excluded.repository_path IN ('', excluded.root_path)
+							AND excluded.worktree_root_path IN ('', excluded.root_path)
+						THEN 1 ELSE excluded.path_exact END
 			WHERE NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
