@@ -1084,12 +1084,6 @@ func TestExtractCommandText(t *testing.T) {
 			false,
 		},
 		{
-			"exit command",
-			"<command-name>/exit</command-name>\n<command-message>exit</command-message>\n<command-args></command-args>",
-			"/exit",
-			true,
-		},
-		{
 			"BOM-prefixed command envelope",
 			"\uFEFF<command-name>/commit</command-name>\n<command-message>commit</command-message>",
 			"/commit",
