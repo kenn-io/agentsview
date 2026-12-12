@@ -102,6 +102,9 @@ func (s *Server) analyticsFilterFromInput(ctx context.Context, in AnalyticsFilte
 	if _, err := time.LoadLocation(tz); err != nil {
 		return db.AnalyticsFilter{}, apiError(http.StatusBadRequest, "invalid timezone: "+tz)
 	}
+	if n, ok := s.db.(interface{ NoteAnalyticsTimezone(string) }); ok {
+		n.NoteAnalyticsTimezone(tz)
+	}
 	from, to := defaultDateRange(in.From, in.To)
 	if !timeutil.IsValidDate(from) || !timeutil.IsValidDate(to) {
 		return db.AnalyticsFilter{}, apiError(http.StatusBadRequest, "invalid date format: use YYYY-MM-DD")
