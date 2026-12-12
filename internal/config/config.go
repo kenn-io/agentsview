@@ -94,6 +94,28 @@ func (p PGConfig) PushVectorsEnabled() bool {
 	return p.PushVectors == nil || *p.PushVectors
 }
 
+// hasReplicaVectorPush reports whether a configured PG or ClickHouse target
+// has a URL and pushes vectors, which keeps an unset model on Nomic.
+func (c *Config) hasReplicaVectorPush() bool {
+	if c.PG.URL != "" && c.PG.PushVectorsEnabled() {
+		return true
+	}
+	if c.ClickHouse.URL != "" && c.ClickHouse.PushVectorsEnabled() {
+		return true
+	}
+	for _, pg := range c.PGTargets {
+		if pg.URL != "" && pg.PushVectorsEnabled() {
+			return true
+		}
+	}
+	for _, ch := range c.ClickHouseTargets {
+		if ch.URL != "" && ch.PushVectorsEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
 type pgEnvOverrides struct {
 	URL         string
 	Schema      string
@@ -2548,7 +2570,8 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	nomic := hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
+	nomic := c.hasReplicaVectorPush() ||
+		hasImplicitNomicRecipe(func(key string) bool { return meta.IsDefined("vector", "embeddings", key) })
 	if (c.Vector.Enabled || nomic) && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Model = defaultModel
 		if nomic {
