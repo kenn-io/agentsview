@@ -33,15 +33,21 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	insertMessages(t, d,
 		Message{SessionID: "started", Ordinal: 0, Role: "user", Content: "message", Timestamp: "2025-03-11T01:00:00+02:00"},
 		Message{SessionID: "started", Ordinal: 1, Role: "user", Content: "started", Timestamp: invalid},
+		Message{SessionID: "started", Ordinal: 2, Role: "user", Content: "empty", Timestamp: ""},
+		Message{SessionID: "started", Ordinal: 3, Role: "user", Content: "null", Timestamp: ""},
 		Message{SessionID: "created", Role: "user", Content: "created", Timestamp: invalid},
 		Message{SessionID: "invalid", Role: "user", Content: "invalid", Timestamp: invalid},
 	)
+	_, err = d.rawWriter().ExecContext(t.Context(), `UPDATE messages SET timestamp = NULL WHERE session_id = 'started' AND ordinal = 3`)
+	require.NoError(t, err)
+	_, err = d.rawWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = NULL WHERE id = 'created'`)
+	require.NoError(t, err)
 	got := map[string]string{}
 	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"started", "created", "invalid"}, func(_, content string, ts time.Time) {
 		got[content] = ts.Format(time.RFC3339)
 	})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "created": "2025-03-08T12:00:00Z"}, got)
+	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "empty": started, "null": started, "created": "2025-03-08T12:00:00Z"}, got)
 }
 
 func TestVisitTrendMessagesReadersAndCancellation(t *testing.T) {

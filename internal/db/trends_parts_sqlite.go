@@ -7,6 +7,8 @@ import (
 	"encoding/json/v2"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 func (db *DB) trendsPartsDisk() {
@@ -70,41 +72,31 @@ func (db *DB) TrendWindowSessions(ctx context.Context, f AnalyticsFilter, ids []
 }
 
 func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
-	var releases []func()
-	for len(releases) < 2 && len(releases)+1 < len(ids) {
-		release, ok := db.tryAcquireBulkRead()
-		if !ok {
-			break
-		}
-		releases = append(releases, release)
-	}
-	defer func() {
-		for _, release := range releases {
+	release, ok := db.tryAcquireBulkRead()
+	if !ok || len(ids) < 2 {
+		if ok {
 			release()
 		}
-	}()
-	if len(releases) == 0 {
 		return db.visitTrendMessages(ctx, f, ids, visit)
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	rows := make(chan []trendWork, len(releases)+1)
-	errs := make(chan error, len(releases)+1)
-	var wg sync.WaitGroup
-	n := len(releases) + 1
-	for i := range n {
-		chunk := ids[len(ids)*i/n : len(ids)*(i+1)/n]
-		wg.Go(func() {
+	defer release()
+	parent := ctx
+	group, ctx := errgroup.WithContext(ctx)
+	var mu sync.Mutex
+	for i := range 2 {
+		chunk := ids[len(ids)*i/2 : len(ids)*(i+1)/2]
+		group.Go(func() error {
 			batch := make([]trendWork, 0, 64)
 			flush := func() {
-				if len(batch) == 0 {
-					return
+				mu.Lock()
+				defer mu.Unlock()
+				for _, row := range batch {
+					if ctx.Err() != nil {
+						break
+					}
+					visit(row.sessionID, row.content, row.local)
 				}
-				select {
-				case rows <- batch:
-				case <-ctx.Done():
-				}
-				batch = make([]trendWork, 0, 64)
+				batch = batch[:0]
 			}
 			err := db.visitTrendMessages(ctx, f, chunk, func(id, content string, local time.Time) {
 				batch = append(batch, trendWork{id, content, local})
@@ -113,25 +105,13 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 				}
 			})
 			flush()
-			if err != nil {
-				errs <- err
-				cancel()
-			}
+			return err
 		})
 	}
-	go func() { wg.Wait(); close(rows); close(errs) }()
-	for batch := range rows {
-		for _, row := range batch {
-			if ctx.Err() != nil {
-				break
-			}
-			visit(row.sessionID, row.content, row.local)
-		}
-	}
-	for err := range errs {
+	if err := group.Wait(); err != nil {
 		return err
 	}
-	return ctx.Err()
+	return parent.Err()
 }
 
 func (db *DB) visitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
@@ -139,20 +119,47 @@ func (db *DB) visitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if err != nil {
 		return err
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, COALESCE(m.timestamp, ''), COALESCE(s.started_at, ''), COALESCE(s.created_at, '') FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
+	type fallback struct{ started, created string }
+	fallbacks := make(map[string]fallback, len(ids))
+	sessions, err := db.getReader().QueryContext(ctx, `SELECT id, COALESCE(started_at, ''), created_at FROM sessions WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
+	if err != nil {
+		return err
+	}
+	for sessions.Next() {
+		var id string
+		var value fallback
+		if err := sessions.Scan(&id, &value.started, &value.created); err != nil {
+			sessions.Close()
+			return err
+		}
+		fallbacks[id] = value
+	}
+	err = sessions.Err()
+	sessions.Close()
+	if err != nil {
+		return err
+	}
+	rows, err := db.getReader().QueryContext(ctx, `SELECT m.session_id, m.content, COALESCE(m.timestamp, '') FROM messages m WHERE m.session_id IN (SELECT value FROM json_each(?)) AND m.role IN ('user', 'assistant') AND m.is_system = 0 AND `+SystemPrefixSQL("m.content", "m.role")+` ORDER BY m.session_id, m.ordinal`, string(encoded))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	loc := f.location()
 	for rows.Next() {
-		var id, content, timestamp, started, created string
-		if err := rows.Scan(&id, &content, &timestamp, &started, &created); err != nil {
+		var id, content, timestamp string
+		if err := rows.Scan(&id, &content, &timestamp); err != nil {
 			return err
 		}
-		if parsed, value := trendTimestamp(timestamp, started, created); value != "" {
-			visit(id, content, parsed.In(loc))
+		parsed, err := time.Parse(time.RFC3339Nano, timestamp)
+		if err != nil {
+			fallback := fallbacks[id]
+			var value string
+			parsed, value = trendTimestamp(timestamp, fallback.started, fallback.created)
+			if value == "" {
+				continue
+			}
 		}
+		visit(id, content, parsed.In(loc))
 	}
 	return rows.Err()
 }
