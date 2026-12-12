@@ -666,7 +666,9 @@ func (db *DB) exportAllSessionSummariesBulk(
 	}
 	where, args := buildSessionExportFilterForAlias(opts.Filter, "sessions")
 	initCap := 4096
-	if !hasTimeFilter && allowBulk {
+	if len(opts.Filter.StartFolders) > 0 {
+		initCap = 64
+	} else if !hasTimeFilter && allowBulk {
 		initCap = 65536
 	} else if speculateBulk {
 		initCap = 32768
