@@ -282,11 +282,7 @@ func ResolveProjectReference(
 		reference.Checkout = CheckoutReference{State: CheckoutUnknown}
 	}
 
-	rootPath := input.RootPath
-	if rootPath == "" {
-		rootPath = input.WorktreeRootPath
-	}
-	normalizedRoot, hasRoot := NormalizeStoredRootPath(rootPath)
+	normalizedRoot, hasRoot := normalizedProjectRoot(input.RootPath, input.WorktreeRootPath)
 	hasLocalScope := strings.TrimSpace(scope.ArchiveID) != "" &&
 		strings.TrimSpace(scope.ArchiveSalt) != "" &&
 		strings.TrimSpace(scope.MachineID) != ""
@@ -362,14 +358,18 @@ func ResolveProjectReference(
 
 // ProjectRepositoryPath returns the normalized path used for a local repository key.
 func ProjectRepositoryPath(rootPath, worktreeRootPath, repositoryPath string) string {
-	if rootPath == "" {
-		rootPath = worktreeRootPath
-	}
-	root, ok := NormalizeStoredRootPath(rootPath)
+	root, ok := normalizedProjectRoot(rootPath, worktreeRootPath)
 	if !ok {
 		return ""
 	}
 	return projectRepositoryPath(root, repositoryPath)
+}
+
+func normalizedProjectRoot(rootPath, worktreeRootPath string) (string, bool) {
+	if rootPath == "" {
+		rootPath = worktreeRootPath
+	}
+	return NormalizeStoredRootPath(rootPath)
 }
 
 func projectRepositoryPath(normalizedRoot, repositoryPath string) string {

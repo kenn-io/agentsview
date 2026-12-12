@@ -37,10 +37,11 @@ deprecated and prints a warning on stderr after a successful export.
 
 List `project_root` in `--fields` to include the normalized repository path used
 for a local session's `machine_root` project identity. A linked worktree uses
-its main repository path. The field is omitted for remote identities, sessions
-from other computers, missing or ambiguous observations, and sessions whose
-origin cannot be established. Keep these paths on this computer. Repeat the
-field list on each page when resuming with a cursor.
+its main repository path. The field is omitted for remote identities,
+account-hosted sessions, sessions from other computers, missing or ambiguous
+observations, and sessions whose origin cannot be established. Keep these paths
+on this computer. Repeat the field list on each page when resuming with a
+cursor.
 
 List `locality` in `--fields` to add each session's locality: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its
@@ -465,8 +466,8 @@ snapshots remain authoritative. To check migration progress, run
 completed states. When a migration fails, the status output includes its cause
 and recovery commands, even if the daemon could not save the failure. To start
 the local daemon if needed and wait for this work before exporting, run
-`agentsview export sessions --wait`. A `--fields` list without `project` does
-not need this evidence and exports without waiting.
+`agentsview export sessions --wait`. A `--fields` list without `project` or
+`project_root` does not need this evidence and exports without waiting.
 
 ## Versioning
 

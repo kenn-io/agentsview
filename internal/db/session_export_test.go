@@ -2764,14 +2764,16 @@ func TestSessionExportProjectRoot(t *testing.T) {
 	require.NoError(t, err)
 	d.SetReportingMachine("this-machine")
 	cases := []struct {
-		id, machine, observationMachine, root, repo, remote, want string
-		kind                                                      export.WorktreeRelationship
-		resolution                                                export.ProjectResolution
+		id, agent, machine, observationMachine, root, repo, remote, want string
+		kind                                                             export.WorktreeRelationship
+		resolution                                                       export.ProjectResolution
 	}{
 		{id: "moved", machine: "local", observationMachine: "local", root: "/b/project", repo: "/b/project/", want: "/b/project"},
 		{id: "same-name", machine: "local", observationMachine: "local", root: "/a/project", repo: "/a/project", want: "/a/project"},
 		{id: "linked", machine: "local", observationMachine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "invalid-repo", machine: "local", observationMachine: "local", root: "/fallback", repo: "invalid", want: "/fallback"},
+		{id: "cloud", agent: "codex-cloud", machine: "local", observationMachine: "local", root: "/cloud", repo: "/cloud"},
+		{id: "imported", agent: "chatgpt", machine: "local", observationMachine: "local", root: "/imported", repo: "/imported"},
 		{id: "remote", machine: "local", observationMachine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
 		{id: "foreign", machine: "other-machine", observationMachine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "mismatch", machine: "local", observationMachine: "other-machine", root: "/foreign", repo: "/foreign"},
@@ -2783,7 +2785,11 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		if tc.id == "moved" || tc.id == "same-name" {
 			project = "mapped-label"
 		}
-		insertExportSession(t, d, Session{ID: tc.id, Project: project, Machine: tc.machine, Agent: "codex", StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
+		agent := tc.agent
+		if agent == "" {
+			agent = "codex"
+		}
+		insertExportSession(t, d, Session{ID: tc.id, Project: project, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
 		if tc.observationMachine != "" {
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: project, Machine: tc.observationMachine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
 		}
@@ -2814,6 +2820,10 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				require.Len(t, got, len(cases))
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
+				}
+				for _, id := range []string{"cloud", "imported"} {
+					require.NotNil(t, got[id].ProjectReference.Identity)
+					assert.Equal(t, export.ProjectKindMachineRoot, got[id].ProjectReference.Identity.Kind)
 				}
 			})
 		}

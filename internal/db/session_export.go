@@ -486,7 +486,7 @@ func (db *DB) attachSessionExportMachineFields(
 		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
 			row.StartFolder = ""
 		}
-		if !opts.wantsProjectRoot() || local == "" || ids.origin(row.Machine, archiveID) != local || ids.origin(row.projectRootMachine, archiveID) != local {
+		if !opts.wantsProjectRoot() || local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local || ids.origin(row.projectRootMachine, archiveID) != local {
 			row.ProjectRoot = ""
 		}
 	}
@@ -812,7 +812,7 @@ func (db *DB) querySessionExportAllRows(
 	col(wants("local_modified_at"), "sessions.local_modified_at", &localModifiedAt)
 	col(wantProject, "sessions.project", &row.Project)
 	col(wantProject || opts.StartFolders || opts.Locality, "sessions.machine", &row.Machine)
-	col(wantUsage || wantPlan || opts.Locality || wants("agent"), "sessions.agent", &row.Agent)
+	col(wantUsage || wantPlan || opts.Locality || opts.wantsProjectRoot() || wants("agent"), "sessions.agent", &row.Agent)
 	col(opts.Fields == nil, "sessions.cwd", &row.Cwd)
 	col(opts.StartFolders, "sessions.start_cwd", &row.StartFolder)
 	col(opts.Fields == nil, "sessions.git_branch", &row.GitBranch)

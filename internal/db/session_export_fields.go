@@ -109,5 +109,5 @@ func (o SessionExportOptions) wantsPlanUsage() bool {
 
 // wantsProjectRoot requires an explicit field list because paths are local-only.
 func (o SessionExportOptions) wantsProjectRoot() bool {
-	return o.Fields != nil && slices.Contains(o.Fields, "project_root")
+	return slices.Contains(o.Fields, "project_root")
 }
