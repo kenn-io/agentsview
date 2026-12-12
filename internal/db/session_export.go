@@ -485,7 +485,7 @@ func (db *DB) attachSessionExportMachineFields(
 		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
 			row.StartFolder = ""
 		}
-		if !opts.wantsProjectRoot() || local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local {
+		if local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local {
 			row.ProjectRoot = ""
 		}
 	}
@@ -493,7 +493,7 @@ func (db *DB) attachSessionExportMachineFields(
 }
 
 func setSessionProjectRoot(row *SessionSummaryRow, obs export.ProjectIdentityObservation) {
-	if row.ProjectReference.Resolution != export.ProjectResolutionResolved || row.ProjectReference.Identity == nil || row.ProjectReference.Identity.Kind != export.ProjectKindMachineRoot {
+	if row.ProjectReference.Identity == nil || row.ProjectReference.Identity.Kind != export.ProjectKindMachineRoot {
 		return
 	}
 	row.ProjectRoot = export.ProjectRepositoryPath(obs.RootPath, obs.WorktreeRootPath, obs.RepositoryPath)
@@ -1192,12 +1192,8 @@ func (db *DB) exportSessionSummariesTx(
 		if txCache.projectRefMemo == nil {
 			txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 		}
-		var observations map[string]export.ProjectIdentityObservation
-		if opts.wantsProjectRoot() {
-			observations = make(map[string]export.ProjectIdentityObservation, len(resultRows))
-		}
-		refs, err := loadExportProjectReferencesWithRepoRoots(
-			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, nil, observations,
+		loaded, err := loadExportProjectReferencesWithDetails(
+			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, false, opts.wantsProjectRoot(),
 		)
 		if err != nil {
 			return SessionExportResult{}, err
@@ -1206,7 +1202,7 @@ func (db *DB) exportSessionSummariesTx(
 			projects = make(map[string]export.ProjectMapEntry, len(resultRows))
 		}
 		for i := range resultRows {
-			reference, ok := refs[resultRows[i].ID]
+			reference, ok := loaded.references[resultRows[i].ID]
 			if !ok {
 				reference = resolveExportProjectRef(export.ProjectIdentityObservation{
 					Project: resultRows[i].Project,
@@ -1214,7 +1210,7 @@ func (db *DB) exportSessionSummariesTx(
 				}, archiveScope, txCache.projectRefMemo)
 			}
 			resultRows[i].ProjectReference = reference
-			if obs, ok := observations[resultRows[i].ID]; ok {
+			if obs, ok := loaded.observations[resultRows[i].ID]; ok {
 				setSessionProjectRoot(&resultRows[i], obs)
 			}
 			if opts.wants("project") {

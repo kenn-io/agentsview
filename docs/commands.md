@@ -2258,7 +2258,7 @@ agentsview export sessions [flags]
 | `--wait`              | `false` | Wait for project identification                           |
 | `--start-folders`     | `false` | Deprecated: add `start_folder` to `--fields`              |
 | `--include-locality`  | `false` | Deprecated: add `locality` to `--fields`                  |
-| `--fields`            |         | Comma-separated session fields to write; default is standard fields |
+| `--fields`            |         | Comma-separated session fields to write; excludes start_folder, project_root, and locality by default |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |

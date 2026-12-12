@@ -18,9 +18,8 @@ func (db *DB) reportingSessionReferences(
 	for i, session := range sessions {
 		ids[i] = session.SessionID
 	}
-	repoRootKeys := make(map[string]string)
-	refs, err := loadExportProjectReferencesWithRepoRoots(ctx, tx, ids, scope, nil, repoRootKeys, nil)
-	return refs, repoRootKeys, err
+	loaded, err := loadExportProjectReferencesWithDetails(ctx, tx, ids, scope, nil, true, false)
+	return loaded.references, loaded.repoRootKeys, err
 }
 
 // Partition before aggregation so missing evidence cannot erase a known
