@@ -46,15 +46,15 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(release)
 
-	oldInspect := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
-	inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+	oldInspect := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
-			return embedlocal.Status{DownloadBytes: 1024}, nil
+			return embedlocal.Installation{}, errors.New("model missing")
 		case <-ctx.Done():
-			return embedlocal.Status{}, ctx.Err()
+			return embedlocal.Installation{}, ctx.Err()
 		}
 	}
 
@@ -374,15 +374,15 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInspect := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
-	inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+	oldInspect := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
-			return embedlocal.Status{DownloadBytes: 1024}, nil
+			return embedlocal.Installation{}, errors.New("model missing")
 		case <-ctx.Done():
-			return embedlocal.Status{}, ctx.Err()
+			return embedlocal.Installation{}, ctx.Err()
 		}
 	}
 
@@ -450,15 +450,15 @@ func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testi
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInspect := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
-	inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+	oldInspect := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
 		case <-inspectRelease:
-			return embedlocal.Status{DownloadBytes: 0}, nil
+			return embedlocal.Installation{}, nil
 		case <-ctx.Done():
-			return embedlocal.Status{}, ctx.Err()
+			return embedlocal.Installation{}, ctx.Err()
 		}
 	}
 
@@ -733,7 +733,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				idleFired := make(chan struct{})
 				var idleOnce sync.Once
-				idleTracker := server.NewIdleTracker(time.Minute, func() {
+				idleTracker := server.NewIdleTracker(10*time.Second, func() {
 					idleOnce.Do(func() { close(idleFired) })
 				})
 				idleTracker.Touch()
@@ -747,15 +747,15 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 					releaseInspect()
 				}
 
-				oldInspect := inspectLocalEmbeddings
-				defer func() { inspectLocalEmbeddings = oldInspect }()
-				inspectLocalEmbeddings = func(ctx context.Context, _ embedlocal.Options) (embedlocal.Status, error) {
+				oldInspect := installLocalEmbeddings
+				defer func() { installLocalEmbeddings = oldInspect }()
+				installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 					inspectEnteredOnce.Do(func() { close(inspectEntered) })
 					select {
 					case <-inspectRelease:
-						return embedlocal.Status{DownloadBytes: 1024}, nil
+						return embedlocal.Installation{}, errors.New("model missing")
 					case <-ctx.Done():
-						return embedlocal.Status{}, ctx.Err()
+						return embedlocal.Installation{}, ctx.Err()
 					}
 				}
 
@@ -815,7 +815,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 				synctest.Wait()
 
 				// Advance past the idle timeout while only the selected initializer holds its lease.
-				time.Sleep(2 * time.Minute)
+				time.Sleep(20 * time.Second)
 				synctest.Wait()
 				select {
 				case <-idleFired:
@@ -832,7 +832,7 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 					releaseInspect()
 					vectorServe.waitStartup()
 				}
-				time.Sleep(time.Minute)
+				time.Sleep(10 * time.Second)
 				synctest.Wait()
 				select {
 				case <-idleFired:

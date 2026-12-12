@@ -26,8 +26,6 @@ var (
 	errLocalDownloadNotApproved = errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
 )
 
-const localBundleAllowance = 20_000_000
-
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
@@ -43,18 +41,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return "", err
 	}
 	if approve == nil {
-		approved := false
-		if info, ok := embedlocal.TextInfoFor(model); ok && info.Name != embedlocal.TextModel {
-			status, inspectErr := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: embedlocal.TextModel, SkipOllama: true})
-			if inspectErr != nil {
-				return "", inspectErr
-			}
-			approved = status.DownloadBytes <= localBundleAllowance
-		}
 		approve = func(context.Context, int64) (bool, error) {
-			if approved {
-				return true, nil
-			}
 			return false, errLocalApprovalRequired
 		}
 	}
@@ -187,7 +174,10 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if err != nil {
 			return err
 		}
-		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
+		if status.Installing {
+			return fmt.Errorf("%w: model download in progress", errLocalDownloadNotApproved)
+		}
+		if status.OllamaAvailable || status.DownloadBytes == 0 {
 			return nil
 		}
 		_, err = resolve(ctx)

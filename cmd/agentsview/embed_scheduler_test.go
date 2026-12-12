@@ -1179,66 +1179,52 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	assert.NotEmpty(t, hits)
 }
 
-func TestSetupVectorServingQueuesBuiltinModelMigration(t *testing.T) {
+func TestMigrateLocalModel(t *testing.T) {
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
 	for _, tc := range []struct {
-		name       string
-		oldModel   string
-		wantQueued bool
+		name, model              string
+		state                    sqlitevec.State
+		arctic, nomic            bool
+		wantDownload, wantNotify bool
 	}{
-		{"nomic index", embedlocal.TextModel, true},
-		{"current index", embedlocal.ArcticXSModel, false},
+		{"active nomic", embedlocal.TextModel, sqlitevec.StateActive, false, false, true, true},
+		{"building nomic", embedlocal.TextModel, sqlitevec.StateBuilding, false, false, true, true},
+		{"arctic already installed", embedlocal.TextModel, sqlitevec.StateBuilding, true, false, false, true},
+		{"installed nomic", "", "", false, true, true, true},
+		{"other model", "other", sqlitevec.StateActive, false, false, false, false},
+		{"retired nomic", embedlocal.TextModel, sqlitevec.StateRetired, false, false, false, false},
+		{"fresh install", "", "", false, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := testDataDir(t)
-			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
-			cfg, err := config.LoadReadOnly()
+			setTestHome(t, t.TempDir())
+			ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
 			require.NoError(t, err)
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-			ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
-			require.NoError(t, err)
-			old := cfg.Vector.Embeddings
-			old.Model = tc.oldModel
-			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
-			require.NoError(t, err)
-			require.NoError(t, ix.Close())
-			serving, err := setupVectorServing(t.Context(), cfg, database, nil)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, serving.Close()) })
-			select {
-			case release := <-serving.Scheduler.dirty:
-				release()
-				assert.True(t, tc.wantQueued)
-			default:
-				assert.False(t, tc.wantQueued)
+			t.Cleanup(func() { require.NoError(t, ix.Close()) })
+			if tc.model != "" {
+				gen := kitvec.Generation{Model: tc.model, Dimensions: 384}
+				_, err := ix.EnsureGeneration(t.Context(), gen, tc.state)
+				require.NoError(t, err)
 			}
+			downloaded, notified := false, false
+			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				if opts.Confirm != nil {
+					approved, err := opts.Confirm(ctx, 1)
+					require.NoError(t, err)
+					require.True(t, approved)
+					downloaded = true
+					return embedlocal.Installation{DataDir: opts.DataDir}, nil
+				}
+				if opts.Model == embedlocal.ArcticXSModel && tc.arctic || opts.Model == embedlocal.TextModel && tc.nomic {
+					return embedlocal.Installation{}, nil
+				}
+				return embedlocal.Installation{}, errors.New("missing or corrupt model")
+			}
+			localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+			migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true })
+			assert.Equal(t, tc.wantDownload, downloaded)
+			assert.Equal(t, tc.wantNotify, notified)
 		})
-	}
-}
-
-func TestSetupVectorServingQueuesSharedBuiltinMigration(t *testing.T) {
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	cfg, eligible, err := cfg.SharedVectorSetup(nil)
-	require.NoError(t, err)
-	require.True(t, eligible)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	old := cfg.Vector.Embeddings
-	old.Model = embedlocal.TextModel
-	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
-	require.NoError(t, err)
-	require.NoError(t, ix.Close())
-	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, serving.Close()) })
-	select {
-	case release := <-serving.Scheduler.dirty:
-		release()
-	default:
-		t.Error("migration was not queued")
 	}
 }
 
@@ -2448,4 +2434,57 @@ func TestEmbedSchedulerFiltersAgents(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Contains(t, encoded[0], "claude question")
+}
+
+func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	old := cfg.Vector.Embeddings
+	old.Model = embedlocal.TextModel
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+	started, resume := make(chan struct{}), make(chan struct{})
+	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm == nil {
+			return embedlocal.Installation{}, errors.New("missing")
+		}
+		close(started)
+		select {
+		case <-resume:
+			return embedlocal.Installation{DataDir: opts.DataDir}, nil
+		case <-ctx.Done():
+			return embedlocal.Installation{}, ctx.Err()
+		}
+	}
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("migration did not start")
+	}
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+		t.Fatal("build queued before download finished")
+	default:
+	}
+	close(resume)
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("migration did not queue a build")
+	}
 }
