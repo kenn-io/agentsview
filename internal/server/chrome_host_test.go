@@ -196,10 +196,8 @@ func TestClaudeAIChromeStatus(t *testing.T) {
 				srv.cfg.DataDir = t.TempDir()
 				program := filepath.Join(srv.cfg.DataDir, "agentsview")
 				launcher := chromehost.LauncherPath(srv.cfg.DataDir)
-				socket, err := chromehost.SocketPath(srv.cfg.DataDir)
-				require.NoError(t, err)
 				require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0o700))
-				require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, socket, runtime.GOOS)), 0o600))
+				require.NoError(t, os.WriteFile(launcher, []byte(chromehost.BuildLauncher(program, "host.sock", runtime.GOOS)), 0o600))
 				if tt.launcher == "present" {
 					require.NoError(t, os.WriteFile(program, nil, 0o600))
 				}

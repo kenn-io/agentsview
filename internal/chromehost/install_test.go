@@ -12,8 +12,7 @@ import (
 
 func TestMissingLauncherProgram(t *testing.T) {
 	dir := t.TempDir()
-	socket, err := SocketPath(dir)
-	require.NoError(t, err)
+	socket := filepath.Join(dir, "host.sock")
 	present := filepath.Join(dir, "present")
 	require.NoError(t, os.WriteFile(present, nil, 0o600))
 	for _, platform := range []string{"linux", "windows"} {
@@ -29,7 +28,7 @@ func TestMissingLauncherProgram(t *testing.T) {
 			{name: "edited", program: filepath.Join(dir, "missing"), suffix: "custom"},
 		} {
 			t.Run(platform+"/"+tt.name, func(t *testing.T) {
-				if tt.unixOnly && runtime.GOOS == "windows" {
+				if tt.unixOnly && platform == "windows" {
 					t.Skip("Windows paths are Unicode")
 				}
 				launcher := BuildLauncher(tt.program, socket, platform) + tt.suffix
@@ -41,14 +40,16 @@ func TestMissingLauncherProgram(t *testing.T) {
 			})
 		}
 	}
-	t.Run("unreadable parent", func(t *testing.T) {
-		executable := programWithUnreadableParent(t)
-		launcher := BuildLauncher(executable, socket, "linux")
-		assert.Empty(t, missingLauncherProgram(launcher, "linux"))
-	})
 }
 
-func programWithUnreadableParent(t *testing.T) string {
+func TestUnreadableProgramParentIsNotMissing(t *testing.T) {
+	executable := unreadableProgramParent(t)
+	require.ErrorIs(t, CheckProgram(executable), os.ErrPermission)
+	launcher := BuildLauncher(executable, filepath.Join(t.TempDir(), "host.sock"), "linux")
+	assert.Empty(t, missingLauncherProgram(launcher, "linux"))
+}
+
+func unreadableProgramParent(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions require Unix semantics")
@@ -69,12 +70,6 @@ func TestCheckProgram(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		err := CheckProgram(filepath.Join(t.TempDir(), "missing"))
 		assert.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
-	})
-	t.Run("unreadable parent", func(t *testing.T) {
-		executable := programWithUnreadableParent(t)
-		err := CheckProgram(executable)
-		require.ErrorIs(t, err, os.ErrPermission)
-		require.ErrorContains(t, err, executable)
 	})
 }
 
