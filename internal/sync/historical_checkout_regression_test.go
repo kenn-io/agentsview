@@ -54,14 +54,14 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 			if remote == "" {
 				assert.Nil(t, identity, "the replacement repository cannot identify the historical session")
 			} else if assert.NotNil(t, identity) {
-				assert.Empty(t, identity.RootKey)
+				assert.NotEmpty(t, identity.RootKey)
 				assert.NotEmpty(t, identity.RepositoryKey)
 			}
 		})
 	}
 }
 
-func TestSourceCwdAloneNeverProvesHistoricalRoot(t *testing.T) {
+func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 	git := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
@@ -101,7 +101,7 @@ func TestSourceCwdAloneNeverProvesHistoricalRoot(t *testing.T) {
 			pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd}}
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
-			assert.False(t, obs.PathExact)
+			assert.True(t, obs.PathExact)
 			assert.Empty(t, obs.RepositoryPath)
 			assert.Empty(t, obs.GitRemote, "today's remote is not session-time evidence")
 			_, err := e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
@@ -109,8 +109,36 @@ func TestSourceCwdAloneNeverProvesHistoricalRoot(t *testing.T) {
 			var exact bool
 			var remote string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &remote))
-			assert.False(t, exact)
+			assert.True(t, exact)
 			assert.Empty(t, remote)
 		})
 	}
+}
+
+func TestBackfillKeepsReplacementCheckoutUnknown(t *testing.T) {
+	cwd := t.TempDir()
+	out, err := exec.CommandContext(t.Context(), "git", "init", cwd).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	out, err = exec.CommandContext(t.Context(), "git", "-C", cwd, "remote", "add", "origin", "https://example.com/new/repo.git").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	for _, agent := range []string{"claude", "codex"} {
+		e := &Engine{db: openTestDB(t), machine: "machine"}
+		obs := e.projectIdentityObservationForBackfill(db.Session{ID: agent, Project: "project", Machine: "machine", Agent: agent, Cwd: cwd, GitBranch: "archived"})
+		assert.Empty(t, obs.GitRemote)
+		assert.Empty(t, obs.RepositoryPath)
+		assert.Empty(t, obs.WorktreeRootPath)
+		assert.Equal(t, "archived", obs.GitBranch)
+		assert.False(t, obs.PathExact)
+	}
+}
+
+func TestUnsupportedProviderCheckoutIsUnverified(t *testing.T) {
+	cwd := t.TempDir()
+	archive := openTestDB(t)
+	e := &Engine{db: archive, machine: "machine"}
+	s := db.Session{ID: "unsupported", Project: "project", Machine: "machine", Agent: "grok", Cwd: cwd}
+	pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd}}
+	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+	require.True(t, ok)
+	assert.False(t, obs.PathExact)
 }

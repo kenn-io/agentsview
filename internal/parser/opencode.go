@@ -591,7 +591,7 @@ func parseOpenCodeDBSessionContext(
 		)
 	}
 
-	projectWorktree := projects[s.projectID]
+	projectWorktree := strings.TrimSpace(projects[s.projectID])
 	cwd := resolveOpenCodeWorktree(s.directory, projectWorktree)
 	if cwd == "" &&
 		(strings.TrimSpace(s.directory) == "" ||
@@ -618,17 +618,16 @@ func parseOpenCodeDBSessionContext(
 func resolveOpenCodeWorktree(
 	sessionDirectory, projectWorktree string,
 ) string {
-	if openCodeUsableWorktree(sessionDirectory) {
-		return sessionDirectory
+	if dir := strings.TrimSpace(sessionDirectory); openCodeUsableWorktree(dir) {
+		return dir
 	}
-	if openCodeUsableWorktree(projectWorktree) {
-		return projectWorktree
+	if worktree := strings.TrimSpace(projectWorktree); openCodeUsableWorktree(worktree) {
+		return worktree
 	}
 	return ""
 }
 
 func openCodeUsableWorktree(path string) bool {
-	path = strings.TrimSpace(path)
 	if path == "" {
 		return false
 	}
@@ -651,6 +650,7 @@ func openCodeProjectPath(sessionPath string) string {
 func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
+	sessionDirectory = strings.TrimSpace(sessionDirectory)
 	if openCodeUsableWorktree(sessionDirectory) {
 		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}

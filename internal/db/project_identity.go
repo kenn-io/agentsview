@@ -1394,18 +1394,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
-		// A source-backed root containing the stored root replaces a stored
-		// root that was only ever a cwd: no remote or recorded URL backs it,
-		// and it never was verified.
-		adoptsSourceRoot := obs.PathExact && !existingPathExact &&
-			existing == export.ProjectResolutionUnknown &&
-			existingMachine == obs.Machine &&
-			strings.TrimSpace(existingRemote) == "" &&
-			strings.TrimSpace(existingRecordedRemote) == "" &&
-			existingRepoPath == "" &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) &&
-			storedRootWithin(existingRoot, obs.RootPath)
-		preserveExisting := !recordedRepair && !liveRemoteUpdate && !adoptsSourceRoot &&
+
+		preserveExisting := !recordedRepair && !liveRemoteUpdate &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -2416,11 +2406,4 @@ func newUUIDv4() (string, error) {
 		encoded[0:8], encoded[8:12], encoded[12:16],
 		encoded[16:20], encoded[20:32],
 	), nil
-}
-
-// storedRootWithin reports whether stored is a strict descendant of root.
-func storedRootWithin(stored, root string) bool {
-	normStored, ok1 := export.NormalizeStoredRootPath(stored)
-	normRoot, ok2 := export.NormalizeStoredRootPath(root)
-	return ok1 && ok2 && strings.HasPrefix(normStored, normRoot+"/")
 }

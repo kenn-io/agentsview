@@ -94,3 +94,22 @@ func TestSourceRecordedRemoteStaysBesideVerifiedCheckout(t *testing.T) {
 	require.Equal(t, "https://example.com/org/new.git", remote)
 	require.True(t, verified)
 }
+
+func TestRemoteOriginChangeClearsPathEvidence(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	s := Session{ID: "devbox~s", Project: "app", Machine: "devbox", Agent: "claude", Cwd: "/old"}
+	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "app"))
+	tx, err := d.getWriter().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	changed, err := applyOriginSessionTx(ctx, tx, originSessionScope{machine: "devbox", idPrefix: "devbox~"}, nil, RemoteOriginSessionIdentity{SessionID: "s", Project: "app", RootPath: "/new", RepositoryPath: "/new", GitRemote: "https://example.com/org/app.git"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	var root string
+	var exact bool
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
+	require.Equal(t, "/new", root)
+	require.False(t, exact)
+}
