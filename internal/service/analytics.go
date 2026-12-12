@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-// AnalyticsRequest is the shared filter for tool and quality-signal
+// AnalyticsRequest is the shared filter for tool, skill, and quality-signal
 // analytics. It mirrors the /api/v1/analytics query: an empty range covers
 // the 30 days ending today (UTC), and one-shot and automated sessions are
 // excluded unless included.
@@ -24,6 +24,12 @@ type AnalyticsRequest struct {
 	Machine          string `json:"machine,omitempty"`
 	IncludeOneShot   bool   `json:"include_one_shot,omitempty"`
 	IncludeAutomated bool   `json:"include_automated,omitempty"`
+}
+
+// SkillAnalyticsRequest selects skill usage and the size of its trend buckets.
+type SkillAnalyticsRequest struct {
+	AnalyticsRequest
+	Granularity string `json:"granularity,omitempty"`
 }
 
 // SignalSessionsRequest asks for example sessions behind one quality signal.
@@ -54,6 +60,18 @@ type ActivityReportRequest struct {
 type AnalyticsInputError struct{ Msg string }
 
 func (e *AnalyticsInputError) Error() string { return e.Msg }
+
+// NormalizeTrendGranularity validates the bucket size shared by skill and term trends.
+func NormalizeTrendGranularity(granularity string) (string, error) {
+	switch granularity {
+	case "":
+		return "week", nil
+	case "day", "week", "month":
+		return granularity, nil
+	default:
+		return "", &AnalyticsInputError{Msg: "invalid granularity: use day, week, or month"}
+	}
+}
 
 // BuildAnalyticsFilter validates req and applies the analytics defaults.
 // Machine is passed through unresolved.
@@ -183,6 +201,24 @@ func (b *directBackend) ToolAnalytics(
 		return nil, err
 	}
 	res, err := b.db.GetAnalyticsTools(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (b *directBackend) SkillAnalytics(
+	ctx context.Context, req SkillAnalyticsRequest,
+) (*db.SkillsAnalyticsResponse, error) {
+	granularity, err := NormalizeTrendGranularity(req.Granularity)
+	if err != nil {
+		return nil, err
+	}
+	f, err := b.analyticsFilter(ctx, req.AnalyticsRequest)
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.db.GetAnalyticsSkills(ctx, f, granularity)
 	if err != nil {
 		return nil, err
 	}

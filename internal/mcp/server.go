@@ -38,10 +38,13 @@ const (
 	ToolGetSessionUsage      = "get_session_usage"
 	ToolGetToolCalls         = "get_tool_calls"
 	ToolGetRecentEdits       = "get_recent_edits"
+	ToolGetSessionCommits    = "get_session_commits"
+	ToolGetCommitSessions    = "get_commit_sessions"
 	ToolGetChildSessions     = "get_child_sessions"
 	ToolCompareUsage         = "compare_usage"
 	ToolGetActivityReport    = "get_activity_report"
 	ToolGetToolUsage         = "get_tool_usage"
+	ToolGetSkillUsage        = "get_skill_usage"
 	ToolGetQualitySignals    = "get_quality_signals"
 	ToolGetTermTrends        = "get_term_trends"
 	ToolSearchDocs           = "search_docs"
@@ -324,6 +327,18 @@ func newServer(opts ServeOptions) *mcp.Server {
 		}, t.recentEdits)
 
 		mcp.AddTool(s, &mcp.Tool{
+			Name:        ToolGetSessionCommits,
+			Description: "List Git commits linked to one session in the archive.",
+			Annotations: readOnly,
+		}, t.sessionCommits)
+
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        ToolGetCommitSessions,
+			Description: "Find sessions linked to each Git commit SHA, optionally filtered by repository origin.",
+			Annotations: readOnly,
+		}, t.commitSessions)
+
+		mcp.AddTool(s, &mcp.Tool{
 			Name:        ToolGetChildSessions,
 			Description: "List the sub-agent and fork sessions started from one session.",
 			Annotations: readOnly,
@@ -351,6 +366,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"with a weekly trend. Use get_quality_signals for tool failures and retries.",
 			Annotations: readOnly,
 		}, t.toolUsage)
+
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        ToolGetSkillUsage,
+			Description: "Count skill calls and sessions by skill, with agent and project breakdowns and usage over time.",
+			Annotations: readOnly,
+		}, t.skillUsage)
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetQualitySignals,

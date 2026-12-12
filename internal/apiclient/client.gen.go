@@ -250,6 +250,50 @@ func (o *GetAPIV1AnalyticsSignalsRequestOptions) GetHeader() (map[string]string,
 	return nil, nil
 }
 
+// GetAPIV1AnalyticsSkillsRequestOptions is the options needed to make a request to GetAPIV1AnalyticsSkills.
+type GetAPIV1AnalyticsSkillsRequestOptions struct {
+	Query *GetAPIV1AnalyticsSkillsQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1AnalyticsSkillsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1AnalyticsSkillsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1AnalyticsSkillsRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1AnalyticsSkillsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1AnalyticsSkillsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetAPIV1AnalyticsToolsRequestOptions is the options needed to make a request to GetAPIV1AnalyticsTools.
 type GetAPIV1AnalyticsToolsRequestOptions struct {
 	Query *GetAPIV1AnalyticsToolsQuery
@@ -6401,6 +6445,7 @@ type ClientInterface interface {
 	GetAPIV1ActivityReportReportIDSessionsWithResponse(ctx context.Context, options *GetAPIV1ActivityReportReportIDSessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ActivityReportReportIDSessionsResp, error)
 	GetAPIV1AnalyticsSignalSessionsWithResponse(ctx context.Context, options *GetAPIV1AnalyticsSignalSessionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1AnalyticsSignalSessionsResp, error)
 	GetAPIV1AnalyticsSignalsWithResponse(ctx context.Context, options *GetAPIV1AnalyticsSignalsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1AnalyticsSignalsResp, error)
+	GetAPIV1AnalyticsSkillsWithResponse(ctx context.Context, options *GetAPIV1AnalyticsSkillsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1AnalyticsSkillsResp, error)
 	GetAPIV1AnalyticsToolsWithResponse(ctx context.Context, options *GetAPIV1AnalyticsToolsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1AnalyticsToolsResp, error)
 	PostAPIV1ArtifactsExchangeWithResponse(ctx context.Context, options *PostAPIV1ArtifactsExchangeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1ArtifactsExchangeResp, error)
 	GetAPIV1CodexCloudStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1CodexCloudStatusResp, error)
@@ -7410,6 +7455,229 @@ func (c *Client) GetAPIV1AnalyticsSignalsWithResponse(ctx context.Context, optio
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1AnalyticsSignalsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetAPIV1AnalyticsSkills Get skill analytics
+func (c *Client) GetAPIV1AnalyticsSkillsWithResponse(ctx context.Context, options *GetAPIV1AnalyticsSkillsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1AnalyticsSkillsResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/analytics/skills",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/analytics/skills")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1AnalyticsSkillsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1AnalyticsSkillsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1AnalyticsSkillsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1AnalyticsSkillsErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1AnalyticsSkillsErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -24034,6 +24302,44 @@ func (g GetAPIV1AnalyticsSignalsQueryAutomatedScope) Validate() error {
 	}
 }
 
+// GetAPIV1AnalyticsSkillsQueryAutomatedScope Automation scope
+type GetAPIV1AnalyticsSkillsQueryAutomatedScope string
+
+const (
+	GetAPIV1AnalyticsSkillsQueryAutomatedScopeAll       GetAPIV1AnalyticsSkillsQueryAutomatedScope = "all"
+	GetAPIV1AnalyticsSkillsQueryAutomatedScopeAutomated GetAPIV1AnalyticsSkillsQueryAutomatedScope = "automated"
+	GetAPIV1AnalyticsSkillsQueryAutomatedScopeHuman     GetAPIV1AnalyticsSkillsQueryAutomatedScope = "human"
+)
+
+// Validate checks if the GetAPIV1AnalyticsSkillsQueryAutomatedScope value is valid
+func (g GetAPIV1AnalyticsSkillsQueryAutomatedScope) Validate() error {
+	switch g {
+	case GetAPIV1AnalyticsSkillsQueryAutomatedScopeAll, GetAPIV1AnalyticsSkillsQueryAutomatedScopeAutomated, GetAPIV1AnalyticsSkillsQueryAutomatedScopeHuman:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1AnalyticsSkillsQueryAutomatedScope value, got: %v", g))
+	}
+}
+
+// GetAPIV1AnalyticsSkillsQueryGranularity Trend bucket granularity
+type GetAPIV1AnalyticsSkillsQueryGranularity string
+
+const (
+	GetAPIV1AnalyticsSkillsQueryGranularityDay   GetAPIV1AnalyticsSkillsQueryGranularity = "day"
+	GetAPIV1AnalyticsSkillsQueryGranularityMonth GetAPIV1AnalyticsSkillsQueryGranularity = "month"
+	GetAPIV1AnalyticsSkillsQueryGranularityWeek  GetAPIV1AnalyticsSkillsQueryGranularity = "week"
+)
+
+// Validate checks if the GetAPIV1AnalyticsSkillsQueryGranularity value is valid
+func (g GetAPIV1AnalyticsSkillsQueryGranularity) Validate() error {
+	switch g {
+	case GetAPIV1AnalyticsSkillsQueryGranularityDay, GetAPIV1AnalyticsSkillsQueryGranularityMonth, GetAPIV1AnalyticsSkillsQueryGranularityWeek:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1AnalyticsSkillsQueryGranularity value, got: %v", g))
+	}
+}
+
 // GetAPIV1AnalyticsToolsQueryAutomatedScope Automation scope
 type GetAPIV1AnalyticsToolsQueryAutomatedScope string
 
@@ -24853,6 +25159,110 @@ func (g GetAPIV1AnalyticsSignalsQuery) Validate() error {
 		if v, ok := any(g.AutomatedScope).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("AutomatedScope", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type GetAPIV1AnalyticsSkillsQuery struct {
+	// From Range start date
+	From *runtime.Date `json:"from,omitempty"`
+
+	// To Range end date
+	To *runtime.Date `json:"to,omitempty"`
+
+	// Timezone IANA timezone name
+	Timezone *string `json:"timezone,omitempty"`
+
+	// Machine Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
+	Machine *string `json:"machine,omitempty"`
+
+	// Project Filter by project
+	Project *string `json:"project,omitempty"`
+
+	// GitBranch Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+	GitBranch *string `json:"git_branch,omitempty"`
+
+	// Agent Filter by agent
+	Agent *string `json:"agent,omitempty"`
+
+	// Model Comma-separated model filter
+	Model *string `json:"model,omitempty"`
+
+	// Dow Day of week, Monday=0 through Sunday=6
+	Dow *int64 `json:"dow,omitempty" validate:"omitempty,gte=0,lte=6"`
+
+	// Hour Hour of day, 0 through 23
+	Hour *int64 `json:"hour,omitempty" validate:"omitempty,gte=0,lte=23"`
+
+	// MinUserMessages Minimum user message count
+	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
+
+	// ActiveSince Filter sessions active since this RFC3339 timestamp
+	ActiveSince *time.Time `json:"active_since,omitempty"`
+
+	// AutomatedScope Automation scope
+	AutomatedScope *GetAPIV1AnalyticsSkillsQueryAutomatedScope `json:"automated_scope,omitempty"`
+
+	// IncludeOneShot Include one-shot sessions
+	IncludeOneShot *bool `json:"include_one_shot,omitempty"`
+
+	// IncludeAutomated Include automated sessions
+	IncludeAutomated *bool `json:"include_automated,omitempty"`
+
+	// Termination Filter by termination reason
+	Termination *string `json:"termination,omitempty"`
+
+	// Granularity Trend bucket granularity
+	Granularity *GetAPIV1AnalyticsSkillsQueryGranularity `json:"granularity,omitempty"`
+}
+
+func (g GetAPIV1AnalyticsSkillsQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if g.From != nil {
+		if v, ok := any(g.From).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("From", err)
+			}
+		}
+	}
+	if g.To != nil {
+		if v, ok := any(g.To).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("To", err)
+			}
+		}
+	}
+	if g.Dow != nil {
+		if err := typesValidator.Var(g.Dow, "omitempty,gte=0,lte=6"); err != nil {
+			errors = errors.Append("Dow", err)
+		}
+	}
+	if g.Hour != nil {
+		if err := typesValidator.Var(g.Hour, "omitempty,gte=0,lte=23"); err != nil {
+			errors = errors.Append("Hour", err)
+		}
+	}
+	if g.MinUserMessages != nil {
+		if err := typesValidator.Var(g.MinUserMessages, "omitempty,gte=0"); err != nil {
+			errors = errors.Append("MinUserMessages", err)
+		}
+	}
+	if g.AutomatedScope != nil {
+		if v, ok := any(g.AutomatedScope).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("AutomatedScope", err)
+			}
+		}
+	}
+	if g.Granularity != nil {
+		if v, ok := any(g.Granularity).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Granularity", err)
 			}
 		}
 	}
@@ -26223,6 +26633,30 @@ type GetAPIV1AnalyticsSignalsErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1AnalyticsSignalsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1AnalyticsSignalsErrorResponseJSON504 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsResponse = db.SkillsAnalyticsResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponse = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1AnalyticsSkillsErrorResponseJSON504 = APIErrorResponse
 
 type GetAPIV1AnalyticsToolsResponse = db.ToolsAnalyticsResponse
 
@@ -28155,6 +28589,24 @@ type GetAPIV1AnalyticsSignalsResp struct {
 	JSON502      *GetAPIV1AnalyticsSignalsErrorResponseJSON502
 	JSON503      *GetAPIV1AnalyticsSignalsErrorResponseJSON503
 	JSON504      *GetAPIV1AnalyticsSignalsErrorResponseJSON504
+}
+
+type GetAPIV1AnalyticsSkillsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1AnalyticsSkillsResponse
+	JSON400      *GetAPIV1AnalyticsSkillsErrorResponse
+	JSON401      *GetAPIV1AnalyticsSkillsErrorResponseJSON
+	JSON403      *GetAPIV1AnalyticsSkillsErrorResponseJSON403
+	JSON404      *GetAPIV1AnalyticsSkillsErrorResponseJSON404
+	JSON409      *GetAPIV1AnalyticsSkillsErrorResponseJSON409
+	JSON422      *GetAPIV1AnalyticsSkillsErrorResponseJSON422
+	JSON500      *GetAPIV1AnalyticsSkillsErrorResponseJSON500
+	JSON501      *GetAPIV1AnalyticsSkillsErrorResponseJSON501
+	JSON502      *GetAPIV1AnalyticsSkillsErrorResponseJSON502
+	JSON503      *GetAPIV1AnalyticsSkillsErrorResponseJSON503
+	JSON504      *GetAPIV1AnalyticsSkillsErrorResponseJSON504
 }
 
 type GetAPIV1AnalyticsToolsResp struct {
@@ -31009,6 +31461,79 @@ type DBSignalsTrendBucket struct {
 func (d DBSignalsTrendBucket) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
+
+type DBSkillAgentBreakdown struct {
+	Agent string `json:"agent" validate:"required"`
+	Count int64  `json:"count"`
+}
+
+func (d DBSkillAgentBreakdown) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DBSkillProjectBreakdown struct {
+	Count   int64  `json:"count"`
+	Project string `json:"project" validate:"required"`
+}
+
+func (d DBSkillProjectBreakdown) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DBSkillTrendEntry struct {
+	BySkill map[string]int64 `json:"by_skill"`
+	Date    string           `json:"date" validate:"required"`
+}
+
+func (d DBSkillTrendEntry) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DBSkillUsage struct {
+	AgentBreakdown   []DBSkillAgentBreakdown   `json:"agent_breakdown" validate:"required"`
+	CallCount        int64                     `json:"call_count"`
+	LastUsedAt       string                    `json:"last_used_at" validate:"required"`
+	Pct              float64                   `json:"pct"`
+	ProjectBreakdown []DBSkillProjectBreakdown `json:"project_breakdown" validate:"required"`
+	SessionCount     int64                     `json:"session_count"`
+	SkillName        string                    `json:"skill_name" validate:"required"`
+}
+
+func (d DBSkillUsage) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.AgentBreakdown, "required"); err != nil {
+		errors = errors.Append("AgentBreakdown", err)
+	}
+	for i, item := range d.AgentBreakdown {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("AgentBreakdown[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.LastUsedAt, "required"); err != nil {
+		errors = errors.Append("LastUsedAt", err)
+	}
+	if err := typesValidator.Var(d.ProjectBreakdown, "required"); err != nil {
+		errors = errors.Append("ProjectBreakdown", err)
+	}
+	for i, item := range d.ProjectBreakdown {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("ProjectBreakdown[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(d.SkillName, "required"); err != nil {
+		errors = errors.Append("SkillName", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DBSkillsAnalyticsResponse = db.SkillsAnalyticsResponse
 
 type DBStatsAdoption struct {
 	ClaudeOnly          bool    `json:"claude_only"`
