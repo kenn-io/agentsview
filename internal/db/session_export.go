@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
@@ -403,6 +404,11 @@ func (db *DB) normalizeSessionExportRequest(
 		return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
 			fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
 	}
+	for _, folder := range opts.Filter.StartFolders {
+		if !utf8.ValidString(folder) {
+			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{}, errors.New("start-folder filter must be valid UTF-8")
+		}
+	}
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 	filters := sessionExportFilters(opts.Filter)
 	if opts.Fields != nil {
@@ -484,6 +490,15 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 	}
 	if db.reportingMachine == "" {
 		return errors.New("start-folder filtering requires this installation's identity; run agentsview source sync first")
+	}
+	if ids.local == "" {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE machine = 'local' AND start_cwd IS NOT NULL AND start_cwd != '')`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return errors.New("start-folder filtering requires the archive local installation identity; run agentsview source sync first")
+		}
 	}
 	filter.StartFolderMachineID = db.reportingMachine
 	// Aliases override direct machine identities; local has its own meaning.
@@ -1359,7 +1374,7 @@ func buildSessionExportFilterForAlias(
 }
 
 func hasNarrowSessionExportIndex(f SessionFilter) bool {
-	return f.Project != "" || f.Machine != "" || f.Agent != "" || len(f.StartFolders) > 0 ||
+	return f.Project != "" || f.Machine != "" || f.Agent != "" ||
 		f.GitBranch != "" || f.HasSecret || f.Starred
 }
 

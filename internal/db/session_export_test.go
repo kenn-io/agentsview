@@ -2800,7 +2800,7 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
 	require.NoError(t, err)
 	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "archive local installation identity")
 }
 
 func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) {
@@ -2814,6 +2814,9 @@ func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) 
 	for _, machine := range []string{"ABCDEF0123456789ABCDEF0123456789", "abcdef0123456789abcdef0123456789", "former", "local", "foreign"} {
 		insertExportSession(t, d, Session{ID: machine, Project: "p", Machine: machine, StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
 	}
+	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
+	require.ErrorContains(t, err, "archive local installation identity")
+	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "foreign"))
 	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
 	require.NoError(t, err)
 	var ids []string
@@ -2836,4 +2839,10 @@ func TestSessionExportFilterStartingFolderIdentityCase(t *testing.T) {
 	d.SetReportingMachine("")
 	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
 	require.ErrorContains(t, err, "installation's identity")
+}
+
+func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
+	d := testSessionExportDB(t)
+	_, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{Filter: SessionFilter{StartFolders: []string{string([]byte{0xff})}}})
+	require.ErrorContains(t, err, "valid UTF-8")
 }
