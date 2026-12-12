@@ -152,8 +152,6 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			status.State = agentsetup.StateOutdated
 			status.Reason = "MCP command needs updating"
 			status.NextStep = ""
-		} else {
-			status.Reason = "existing agentsview MCP entry differs; rerun with --replace"
 		}
 		return status, nil
 	}
