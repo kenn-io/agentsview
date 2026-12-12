@@ -424,6 +424,8 @@ go.kenn.io/kit v0.66.1-0.20261212200303-deb1c1b48e0a h1:3LHEgeJx/Uq++DRHWS7n01MF
 go.kenn.io/kit v0.66.1-0.20261212200303-deb1c1b48e0a/go.mod h1:8kDcbNxFyl72CFPTJxFvg3jAOJscx3nONcTdotakDZg=
 go.kenn.io/kit v0.66.1-0.20261212222524-ec7097dd6e28 h1:b3BkJZOS0+JXllT8AZBwEnpn8p+iedTc+yecpRV1G68=
 go.kenn.io/kit v0.66.1-0.20261212222524-ec7097dd6e28/go.mod h1:8kDcbNxFyl72CFPTJxFvg3jAOJscx3nONcTdotakDZg=
+go.kenn.io/kit v0.66.1-0.20261212223857-d33a06f305c1 h1:6sQxLgBmO6UgebX8CmjjbW5rgaLeeEkPeM4XUrw4fOo=
+go.kenn.io/kit v0.66.1-0.20261212223857-d33a06f305c1/go.mod h1:8kDcbNxFyl72CFPTJxFvg3jAOJscx3nONcTdotakDZg=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=
 go.mongodb.org/mongo-driver/v2 v2.10.0/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

@@ -24,17 +24,19 @@ concurrency, and the search path, see
 
 Semantic search is off by default. To turn it on in the UI, open **Settings →
 Search by meaning** and select **Turn on**, or select it from the search
-palette. AgentsView asks for the required download through that button, shows
-download and indexing progress, and starts semantic search without a restart.
+palette. AgentsView shows an estimated download size and indexing progress, and
+starts semantic search without a restart. If installation needs a larger
+download than the estimate, approve the revised amount to retry.
 Full-text search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
 writable daemon is running. AgentsView uses Kit's shared local server by default;
 an explicit Nomic recipe can also use a running Ollama server. If the local
-server needs files, the CLI asks before downloading them. Searches and
-automatic builds reuse installed files,
-and they point you to the CLI when a download needs approval. If you decline,
-the download and build stop.
+server needs installation, the CLI asks before downloading its files. A running
+shared server can download a missing text model on its first request. Outside
+the default model migration, an automatic build that needs a server installation
+points you to the CLI to approve the download. If you decline, the download and
+build stop.
 
 ### Turned on in another app
 
@@ -306,9 +308,8 @@ A built-in server has no `endpoint`; it uses either automatic discovery or a
 server with `local = true`. It runs one of two programs:
 
 - **Kit's shared local server.** Runs Granite 30M or `nomic-embed-text` with
-  ONNX Runtime on the CPU and has no GPU support yet. Because it embeds one input at a time
-  across all requests, `batch_size` and `concurrency` do not change its
-  throughput; they only change how long each request waits. A full Nomic
+  llama.cpp. On the CPU, it embeds one input at a time across all requests, so
+  `batch_size` and `concurrency` change how long each request waits. A full Nomic
   2,048-token chunk can take a few seconds on a laptop CPU.
 - **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a
   GPU when one is available, such as Metal on Apple Silicon. It can process several
@@ -1177,9 +1178,11 @@ available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
 download size disclosed to the user. It returns `202` with `{"started":true}`
 when setup is accepted, or `409` if another setup is already running.
 
-Approval covers at most `approved_bytes`. If installation verifies that a larger
-download is needed, it declines the download and reports the verified size in
-`setup.missing_bytes`. A retry must disclose and approve that amount.
+The initial estimate covers pinned files and may omit the text model. Installer
+approval covers at most `approved_bytes`. If installation needs a larger
+download, it declines and reports a larger estimate in `setup.missing_bytes`. A
+retry must disclose and approve that amount. A running shared server can fetch
+a missing text model on its first request.
 
 ## Error taxonomy
 
