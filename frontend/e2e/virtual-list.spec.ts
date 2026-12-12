@@ -101,7 +101,9 @@ test.describe("Virtual list behavior", () => {
     // sessions.length, so scrolling before loading completes
     // would land at the wrong position.
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    const rowHeight = await sp.sessionItems.first().evaluate((row) => row.getBoundingClientRect().height);
+    const rowHeight = await sp.sessionItems
+      .first()
+      .evaluate((row) => row.getBoundingClientRect().height);
     await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
 
     await scrollListTo(sp.sessionListScroll, "middle");
@@ -117,7 +119,9 @@ test.describe("Virtual list behavior", () => {
     await sp.filterByProject("deep");
 
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    const rowHeight = await sp.sessionItems.first().evaluate((row) => row.getBoundingClientRect().height);
+    const rowHeight = await sp.sessionItems
+      .first()
+      .evaluate((row) => row.getBoundingClientRect().height);
     await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
 
     await scrollListTo(sp.sessionListScroll, "bottom");

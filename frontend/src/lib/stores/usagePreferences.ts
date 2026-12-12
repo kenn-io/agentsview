@@ -114,7 +114,11 @@ const usageFiltersCodec: SettingCodec<UsageFilterState> = {
     }),
 };
 
-const usageFiltersSetting = new Setting(USAGE_FILTERS_KEY, defaultUsageFilters(), usageFiltersCodec);
+const usageFiltersSetting = new Setting(
+  USAGE_FILTERS_KEY,
+  defaultUsageFilters(),
+  usageFiltersCodec,
+);
 
 export function loadUsageFilters(): UsageFilterState {
   Setting.sync(usageFiltersSetting, USAGE_FILTERS_KEY);
