@@ -535,6 +535,11 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		{"finished turn automated sdk-cli run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.Entrypoint, s.IsAutomated = "sdk-cli", true
+		}, "", "unknown", "person waiting to reply"},
+		{"finished turn headless sdk-cli worker", func(s *db.Session) {
+			state("awaiting_user", old)(s)
+			s.Entrypoint, s.SessionKind = "sdk-cli", parser.SessionKindNonInteractive
+			s.IsAutomated = true
 		}, "", "ended", "nobody to reply"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)

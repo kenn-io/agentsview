@@ -557,31 +557,50 @@ func (t *toolset) sessionOverview(
 	out.Status, out.StatusGuess = sessionStatus(
 		strval(detail.TerminationStatus),
 		cmp.Or(strval(detail.EndedAt), strval(detail.StartedAt)),
-		exited, nobodyCanReply(detail.Session), t.clock(),
+		exited, replyState(detail.Session), t.clock(),
 	)
 	return nil, out, nil
 }
 
-// nobodyCanReply reports whether a session has no user to answer it:
-// a subagent, or a run its tool or launch marks as automated.
-func nobodyCanReply(s db.Session) bool {
-	return s.RelationshipType == string(parser.RelSubagent) ||
-		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
-		s.SessionKind == parser.SessionKindNonInteractive ||
-		(s.IsAutomated && s.Entrypoint == "sdk-cli")
+// Whether anyone can answer a session whose turn finished.
+const (
+	userCanReply = iota
+	nobodyCanReply
+	replyUnclear
+)
+
+// replyState reports whether a session has a user to answer it. A subagent
+// with a parent or spawn record, a roborev or non-interactive run, and a
+// session its tool marks as automated have none. A parentless Claude sdk-cli
+// session may be a worker or a person relaying a conversation, and the
+// parser calls both subagents, so it stays unclear.
+func replyState(s db.Session) int {
+	switch {
+	case s.RelationshipType == string(parser.RelSubagent) &&
+		!db.SessionRelationshipInferred(s),
+		db.IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint),
+		s.SessionKind == parser.SessionKindNonInteractive:
+		return nobodyCanReply
+	case s.Entrypoint == "sdk-cli" &&
+		(s.IsAutomated || db.SessionRelationshipInferred(s)):
+		return replyUnclear
+	}
+	return userCanReply
 }
 
 // sessionStatus judges whether a session may still be working from how
 // its last turn stopped and how recent its last recorded activity is.
 // No transcript records a process exit, so most answers are guesses.
 func sessionStatus(
-	termination, lastActivity string, exited, noReplier bool, now time.Time,
+	termination, lastActivity string, exited bool, reply int, now time.Time,
 ) (status, guess string) {
 	switch {
 	case exited:
 		return "ended", ""
-	case termination == string(parser.TerminationAwaitingUser) && noReplier:
+	case termination == string(parser.TerminationAwaitingUser) && reply == nobodyCanReply:
 		return "ended", "the run finished its turn with nobody to reply; background work may still be running"
+	case termination == string(parser.TerminationAwaitingUser) && reply == replyUnclear:
+		return "unknown", "the turn finished; it may be a finished automated run or a person waiting to reply"
 	case termination == string(parser.TerminationAwaitingUser):
 		return "waiting_on_user", "the turn finished; background work may still be running, or the run may be over"
 	}
