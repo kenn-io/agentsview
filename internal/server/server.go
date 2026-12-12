@@ -2001,6 +2001,12 @@ func WithDaemonPersistence(publish func() error) Option {
 	return func(s *Server) { s.persistDaemon = publish }
 }
 
+// WithChromeSetup installs the Chrome setup that the Import window runs. It
+// writes Chrome's files and returns the extension folder.
+func WithChromeSetup(setup func() (folder string, err error)) Option {
+	return func(s *Server) { s.chrome.setup = setup }
+}
+
 // WithDaemonRestart installs the background daemon's restart launcher.
 func WithDaemonRestart(restart func(context.Context, config.Config) error) Option {
 	return func(s *Server) { s.restartDaemon = restart }

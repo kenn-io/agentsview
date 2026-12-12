@@ -17,6 +17,7 @@ const host = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), fetch: vi.fn(
 const getBrowserHost = vi.hoisted(() => vi.fn());
 const isRemoteConnection = vi.hoisted(() => vi.fn());
 const chromeStatus = vi.hoisted(() => vi.fn());
+const chromeSetup = vi.hoisted(() => vi.fn());
 const listChatGPTProjects = vi.hoisted(() => vi.fn());
 const saveChatGPTProject = vi.hoisted(() => vi.fn());
 const saveChatGPTProjectSelection = vi.hoisted(() => vi.fn());
@@ -31,6 +32,7 @@ vi.mock("../../api/generated/index.js", async (original) => ({
   ...(await original<typeof import("../../api/generated/index.js")>()),
   ImportService: {
     getApiV1ImportClaudeAiChrome: chromeStatus,
+    postApiV1ImportClaudeAiChrome: chromeSetup,
     getApiV1ImportChatgptProjects: listChatGPTProjects,
     postApiV1ImportChatgptProjects: saveChatGPTProject,
     putApiV1ImportChatgptProjectsSelection: saveChatGPTProjectSelection,
@@ -48,6 +50,9 @@ const ready = { connected: true };
 const stats = { imported: 12, updated: 3, skipped: 297, errors: 0 };
 const props = () => ({ open: true, onclose: vi.fn(), onimported: vi.fn() });
 const syncButton = () => screen.getByRole("button", { name: m.import_sync() }) as HTMLButtonElement;
+const setupButton = () =>
+  screen.getByRole("button", { name: m.import_sync_setup() }) as HTMLButtonElement;
+const folder = "/home/me/.agentsview/chrome/extension";
 async function clickSync() {
   await waitFor(() => expect(syncButton().disabled).toBe(false));
   await fireEvent.click(syncButton());
@@ -96,31 +101,81 @@ it("disables Sync while checking, then shows the live connection", async () => {
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
-it("shows setup instructions when disconnected", async () => {
-  chromeStatus.mockResolvedValue({ connected: false });
+it.each([
+  {
+    state: "disconnected",
+    disconnected: true,
+    steps:
+      "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
+  },
+  {
+    state: "extension-update",
+    disconnected: false,
+    steps: "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
+  },
+])("sets up Chrome from the card when $state", async ({ disconnected, steps }) => {
+  let resolve!: (out: { folder: string }) => void;
+  chromeSetup.mockReturnValue(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
   const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
-    render(ImportModal, props());
-    await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
-    expect(syncButton().disabled).toBe(true);
-    expect(
-      screen.getByText(
-        "Open Chrome with the AgentsView extension enabled. If you ran setup after starting AgentsView, restart AgentsView.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText("Terminal")).toBeTruthy();
-    const command = screen.getByRole("button", {
-      name: "Copy command: agentsview source chrome setup",
-    });
-    expect(screen.getByText(m.import_sync_setup_load({ url: "chrome://extensions" }))).toBeTruthy();
-    await fireEvent.click(command);
-    expect(writeText).toHaveBeenCalledWith("agentsview source chrome setup");
+    if (disconnected) {
+      chromeStatus.mockResolvedValue({ connected: false });
+      render(ImportModal, props());
+    } else {
+      syncBrowser.mockRejectedValueOnce(
+        new ApiError(0, "Server error text", "chrome_host_update_required"),
+      );
+      render(ImportModal, props());
+      await clickSync();
+    }
+    await waitFor(() => expect(setupButton()).toBeTruthy());
+    expect(syncButton().disabled).toBe(disconnected);
+    expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
+    await fireEvent.click(setupButton());
+    expect(setupButton().getAttribute("aria-busy")).toBe("true");
+    resolve({ folder });
+    await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
+    expect(setupButton().getAttribute("aria-busy")).toBeNull();
+    expect(screen.getByText(steps)).toBeTruthy();
+    if (!disconnected) {
+      expect(screen.queryByText(/Load unpacked/)).toBeNull();
+      expect(screen.queryByText(/Set up Chrome to update it/)).toBeNull();
+    }
+    await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
+    expect(writeText).toHaveBeenCalledWith(folder);
+    if (disconnected) {
+      chromeStatus.mockResolvedValue(ready);
+      await fireEvent.focus(window);
+      await waitFor(() =>
+        expect(screen.queryByRole("button", { name: m.import_sync_setup() })).toBeNull(),
+      );
+      expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
+      expect(screen.queryByText(/Load unpacked/)).toBeNull();
+    }
   } finally {
     if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
   }
+});
+
+it("shows the server's error when Chrome setup fails", async () => {
+  chromeStatus.mockResolvedValue({ connected: false });
+  chromeSetup.mockRejectedValue(new ApiError(500, "extension assets missing"));
+  render(ImportModal, props());
+  await waitFor(() => expect(screen.getByText("Not connected")).toBeTruthy());
+  await fireEvent.click(setupButton());
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("extension assets missing"),
+  );
+  expect(screen.getByText(m.import_sync_setup_failed())).toBeTruthy();
+  expect(setupButton().getAttribute("aria-busy")).toBeNull();
+  expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
 });
 
 it("syncs ChatGPT through Chrome above the ZIP upload and opens ChatGPT sign-in after auth failure", async () => {
@@ -167,9 +222,6 @@ it("uses Chrome for ChatGPT in the desktop app and polls its status", async () =
   expect(screen.getByText("Chrome")).toBeTruthy();
   expect(screen.queryByText("Account")).toBeNull();
   expect(screen.queryByText(m.import_claude_desktop_note())).toBeNull();
-  expect(
-    screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
-  ).toBeTruthy();
   expect(syncButton().disabled).toBe(true);
   chromeStatus.mockResolvedValue(ready);
   await fireEvent.focus(window);
@@ -403,19 +455,52 @@ it.each(["browser_sync_auth_required", "chrome_host_update_required"])(
     if (code === "chrome_host_update_required") {
       chromeStatus.mockResolvedValue({ connected: false });
       await fireEvent.focus(window);
-      await tick();
-      expect(screen.getByText("Restart AgentsView if you upgraded it.")).toBeTruthy();
-      expect(
-        screen.getByRole("button", { name: "Copy command: agentsview source chrome setup" }),
-      ).toBeTruthy();
+      await waitFor(() => expect(syncButton().disabled).toBe(true));
+      expect(screen.getByText("Update needed")).toBeTruthy();
+      chromeStatus.mockResolvedValue(ready);
+      await fireEvent.focus(window);
+      await waitFor(() => expect(syncButton().disabled).toBe(false));
     }
-    expect(syncButton().disabled).toBe(false);
     await clickSync();
     await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
     expect(screen.queryByText("Signed out")).toBeNull();
     expect(screen.queryByText("Update needed")).toBeNull();
   },
 );
+
+async function failsWithUpdate(start: "Claude.ai" | "ChatGPT") {
+  syncBrowser.mockRejectedValueOnce(
+    new ApiError(0, "Server error text", "chrome_host_update_required"),
+  );
+  const p = props();
+  const view = render(ImportModal, p);
+  await fireEvent.click(screen.getByRole("button", { name: start }));
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("Update needed")).toBeTruthy());
+  return { p, view };
+}
+
+it("keeps the extension update step after closing and reopening on another provider", async () => {
+  const { p, view } = await failsWithUpdate("Claude.ai");
+  await view.rerender({ ...p, open: false });
+  await view.rerender({ ...p, open: true, initialProvider: "chatgpt" });
+  await tick();
+  expect(screen.getByText("Update needed")).toBeTruthy();
+  expect(screen.getByText(m.import_sync_update_app())).toBeTruthy();
+  expect(screen.queryByText(m.import_sync_signed_out({ site: "chatgpt.com" }))).toBeNull();
+});
+
+it("hides the extension update step for the desktop account", async () => {
+  getBrowserHost.mockReturnValue(host);
+  await failsWithUpdate("ChatGPT");
+  await fireEvent.click(screen.getByRole("button", { name: "Claude.ai" }));
+  await tick();
+  expect(screen.getByText("Account")).toBeTruthy();
+  expect(screen.queryByText("Update needed")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  await tick();
+  expect(screen.getByText("Update needed")).toBeTruthy();
+});
 
 it("clears a Sync conflict after closing while status hangs", async () => {
   syncBrowser.mockRejectedValueOnce(

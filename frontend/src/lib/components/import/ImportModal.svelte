@@ -57,12 +57,13 @@
   let progressStats = $state<ImportStats | null>(null);
   const host = getBrowserHost();
   // The desktop app relays Claude.ai only; other platforms use Chrome there too.
-  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag ? browserSync.provider : provider);
+  const syncProvider = $derived(browserSync.running || browserSync.error || browserSync.flag === "browser_sync_auth_required" ? browserSync.provider : provider);
   const activeHost = $derived(relayHost(syncProvider, host));
   const platform = $derived(browserSyncPlatforms[syncProvider]);
   let chromeRefused = $state(false);
   const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
   let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
+  let chromeSetup = $state<{ running: boolean; folder?: string; error?: string }>({ running: false });
   let signInError = $state<string | null>(null);
   const chromeRead = new LatestRead();
   const projectsRead = new LatestRead();
@@ -87,15 +88,16 @@
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
     browserSync.running ? "connected" :
-    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
+    !activeHost && browserSync.flag === "chrome_host_update_required" ? "extension-update" :
     !activeHost && !chromeStatus ? "checking" :
     !activeHost && !chromeStatus?.connected ? "disconnected" :
     browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
   );
+  const needsSetup = $derived(!activeHost && (chromeState === "disconnected" || chromeState === "extension-update"));
   const syncDisabled = $derived(
     busy ||
       (syncProvider === "chatgpt" && (loadingProjects || savingProject || savingSelection || selectedScopes.length === 0)) ||
-      ["checking", "disconnected"].includes(chromeState),
+      (!activeHost && !chromeStatus?.connected),
   );
 
   async function loadProjects() {
@@ -205,10 +207,26 @@
 
   $effect(() => {
     if (!open || !initialProvider) return;
-    if (!browserSync.running) browserSync.dismiss();
+    dismissOutcome();
     provider = initialProvider;
     initialProvider = null;
   });
+
+  // A running Sync's outcome waits for the next open. Status can't detect an
+  // outdated extension, so its flag stays until Sync succeeds.
+  function dismissOutcome() {
+    if (!browserSync.running && browserSync.flag !== "chrome_host_update_required") browserSync.dismiss();
+  }
+
+  async function setUpChrome() {
+    chromeSetup = { running: true };
+    try {
+      const { folder } = await ImportService.postApiV1ImportClaudeAiChrome();
+      chromeSetup = { running: false, folder };
+    } catch (e) {
+      chromeSetup = { running: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
 
   async function refreshChrome() {
     if (!canSync || activeHost || browserSync.running || document.hidden) return;
@@ -253,10 +271,7 @@
     chromeStatus = null;
     chromeRefused = false;
     signInError = null;
-    // Closing hides a running Sync; its outcome waits for the next open.
-    untrack(() => {
-      if (!browserSync.running) browserSync.dismiss();
-    });
+    untrack(dismissOutcome);
   });
 
   async function connect() {
@@ -308,8 +323,8 @@
     untrack(() => {
       if (fileInput) fileInput.value = "";
       // Provider pills are disabled while Sync runs, so any outcome here
-      // belongs to the previous provider.
-      if (!browserSync.running) browserSync.dismiss();
+      // belongs to the previous provider; the extension flag belongs to Chrome.
+      dismissOutcome();
       signInError = null;
     });
   });
@@ -561,7 +576,10 @@
               {#if activeHost || chromeState === "signed-out"}
                 <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
               {/if}
-              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" ? "neutral" : "info"} surface={chromeState === "signed-out" ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
+              {#if needsSetup}
+                <Button size="sm" label={m.import_sync_setup()} tone={chromeSetup.folder ? "neutral" : "info"} surface={chromeSetup.folder ? "outline" : "soft"} busy={chromeSetup.running} onclick={setUpChrome} />
+              {/if}
+              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "neutral" : "info"} surface={chromeState === "signed-out" || (needsSetup && !chromeSetup.folder) ? "outline" : "soft"} disabled={syncDisabled} onclick={() => sync(syncProvider)} />
             {/if}
           {/snippet}
           <div class="chrome-body">
@@ -573,15 +591,20 @@
               <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
             {:else if chromeState === "signed-out"}
               <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
-            {:else if chromeState === "extension-update"}
+            {:else if chromeState === "extension-update" && !chromeSetup.folder}
               <p class="hint">{m.import_sync_update_app()}</p>
             {/if}
-            {#if !activeHost && (chromeState === "extension-update" || chromeState === "disconnected")}
-              <p class="hint">{m.import_sync_terminal()}</p>
-              <CopyCommand command="agentsview source chrome setup" ariaLabel={m.common_copy_command({ command: "agentsview source chrome setup" })} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
+            {#if needsSetup && chromeSetup.folder}
+              <div class="chrome-folder">
+                <p class="hint">{m.import_sync_extension_folder()}</p>
+                <CopyCommand command={chromeSetup.folder} width="fill" ariaLabel={m.import_sync_copy_folder()} copiedLabel={m.common_copied()} failedLabel={m.common_copy_failed()} />
+              </div>
               <p class="hint">
-                {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
+                {chromeState === "extension-update" ? m.import_sync_setup_reload({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
+            {/if}
+            {#if !activeHost && chromeSetup.error}
+              <Notice tone="error" toneLabel={m.import_sync_setup_failed()} message={chromeSetup.error} />
             {/if}
             {#if syncProvider === "chatgpt"}
               <div class="chatgpt-scope">
@@ -784,6 +807,28 @@
 
   .chrome-body .hint {
     margin-bottom: 0;
+  }
+
+  .chrome-folder {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  /* A folder path wraps flush left, without a command's hanging indent. */
+  .chrome-folder :global(.kit-copy-command__text),
+  .chrome-folder :global(.kit-copy-command__text span.first) {
+    width: auto;
+    padding-left: 0;
+    text-indent: 0;
+  }
+
+  /* On a phone, the status stays beside the title and the buttons wrap
+   * together onto the next row, left-aligned with the title. */
+  @media (max-width: 640px) {
+    :global(.chrome-card .kit-card__actions) {
+      display: contents;
+    }
   }
 
   .chatgpt-scope {

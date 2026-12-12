@@ -235,14 +235,14 @@ func TestChromeHostRelayRefusesLoosePermissions(t *testing.T) {
 }
 
 func TestServeChromeHostRequiresSetup(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		setup bool
-	}{
-		{name: "disabled"},
-		{name: "enabled", setup: true},
+	for _, mode := range []string{
+		"disabled",
+		"enabled",
+		// Setup from the Import window on a running server starts the host,
+		// so Chrome connects without a restart.
+		"set up while serving",
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CHROME_CONFIG_HOME", "")
 			t.Setenv("XDG_CONFIG_HOME", "")
 			home := t.TempDir()
@@ -253,9 +253,10 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-			if tt.setup {
-				assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
-				_, err := setupChrome(dir, home, chromeTestExecutable(t), assets, func(string) error { return nil })
+			assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
+			executable := chromeTestExecutable(t)
+			if mode == "enabled" {
+				_, err := setupChrome(dir, home, executable, assets, func(string) error { return nil })
 				require.NoError(t, err)
 			}
 			socket, err := chromehost.SocketPath(dir)
@@ -265,19 +266,27 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			require.NoError(t, err)
 			defer listener.Close()
 			cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: dir}
-			srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var srv *server.Server
+			setup := chromeSetupServing(ctx, dir, func() *server.Server { return srv }, func(dataDir string) (string, error) {
+				return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
+			})
+			srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
 			run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
 			require.NoError(t, err)
 			defer func() {
 				require.NoError(t, srv.Shutdown(t.Context()))
 				require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
 			}()
-			if !tt.setup {
+			if mode == "disabled" {
 				_, err := os.Lstat(filepath.Join(dir, "chrome"))
 				assert.ErrorIs(t, err, os.ErrNotExist, "serve must not create the Chrome socket directory before setup")
 				return
+			}
+			if mode == "set up while serving" {
+				_, err := setup()
+				require.NoError(t, err)
 			}
 			conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 			require.NoError(t, err)

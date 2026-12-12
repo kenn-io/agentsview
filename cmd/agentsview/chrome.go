@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/web"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/safefileio"
@@ -36,19 +37,7 @@ func newChromeCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		executable, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		assets, err := web.Assets()
-		if err != nil {
-			return err
-		}
-		folder, err := setupChrome(cfg.DataDir, home, executable, assets, registerChromeHost)
+		folder, err := setupInstalledChrome(cfg.DataDir)
 		if err != nil {
 			return err
 		}
@@ -56,6 +45,18 @@ func newChromeCommand() *cobra.Command {
 		return nil
 	}})
 	return cmd
+}
+
+// chromeSetupServing runs setup, then starts the Chrome host on the running
+// server so Chrome can connect without a restart.
+func chromeSetupServing(ctx context.Context, dataDir string, srv func() *server.Server, setup func(string) (string, error)) func() (string, error) {
+	return func() (string, error) {
+		folder, err := setup(dataDir)
+		if err != nil {
+			return "", err
+		}
+		return folder, startChromeHost(ctx, dataDir, srv())
+	}
 }
 
 func newChromeHostCommand() *cobra.Command {
@@ -169,6 +170,24 @@ func (r chromeHostSocketReader) Read(p []byte) (int, error) {
 		}
 		return n, err
 	}
+}
+
+// setupInstalledChrome writes Chrome's files for this executable and its
+// bundled extension, and returns the extension folder.
+func setupInstalledChrome(dataDir string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	assets, err := web.Assets()
+	if err != nil {
+		return "", err
+	}
+	return setupChrome(dataDir, home, executable, assets, registerChromeHost)
 }
 
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {

@@ -44,6 +44,8 @@ func (s *Server) registerImportRoutes() {
 	}
 	registerRoute(group, http.MethodGet, "/claude-ai/chrome", "Get Chrome Sync status", s.humaChromeStatus,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	registerRoute(group, http.MethodPost, "/claude-ai/chrome", "Set up Chrome Sync", s.humaChromeSetup,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	registerRoute(group, http.MethodGet, "/chatgpt/projects", "List saved ChatGPT Projects", s.humaListChatGPTProjects,
 		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
 	registerRoute(group, http.MethodPost, "/chatgpt/projects", "Save a ChatGPT Project", s.humaSaveChatGPTProject,
@@ -106,6 +108,26 @@ func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatus
 	}
 	out := &chromeStatusOutput{}
 	out.Body.Connected = s.chrome.Connected()
+	return out, nil
+}
+
+type chromeSetupOutput struct {
+	Body struct {
+		Folder string `json:"folder" doc:"Extension folder to load unpacked in Chrome"`
+	}
+}
+
+func (s *Server) humaChromeSetup(_ context.Context, _ *struct{}) (*chromeSetupOutput, error) {
+	// Replica and read-only servers have no archive to set Chrome up for.
+	if s.chrome.setup == nil || s.db.ReadOnly() {
+		return nil, apiError(http.StatusNotImplemented, "Chrome setup is not available from this server")
+	}
+	folder, err := s.chrome.setup()
+	if err != nil {
+		return nil, apiError(http.StatusInternalServerError, err.Error())
+	}
+	out := &chromeSetupOutput{}
+	out.Body.Folder = folder
 	return out, nil
 }
 
