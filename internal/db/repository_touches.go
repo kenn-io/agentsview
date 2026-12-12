@@ -79,9 +79,11 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	return refs, nil
 }
 
-// decodeArtifactRepositoryTouches removes local root keys from remote references.
+// decodeArtifactRepositoryTouches removes local root keys from remote references
+// and withholds local identities without exact-path evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := decodeRepositoryTouches(raw)
+	export.WithholdUnprovenTouchIdentities(refs)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
 		refs[i].LocalAncestorRootKeys = nil
@@ -767,6 +769,10 @@ func promoteRepositoryTouchReferences(
 			continue
 		}
 		if old.Identity.Kind != export.ProjectKindMachineRoot && old.Identity.Kind != export.ProjectKindGitRemote {
+			continue
+		}
+		// An unproven local key may stand for another spelling of the folder.
+		if old.Identity.Kind == export.ProjectKindMachineRoot && !old.PathExact {
 			continue
 		}
 		if matchRemote {

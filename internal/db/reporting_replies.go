@@ -74,7 +74,7 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?))`, string(encoded), string(wanted))
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?)) AND (json_extract(touch.value,'$.identity.kind')<>'machine_root' OR json_extract(touch.value,'$.path_exact'))`, string(encoded), string(wanted))
 		if err != nil {
 			return err
 		}
@@ -164,6 +164,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 				rows.Close()
 				return fmt.Errorf("decode repository touch: %w", err)
 			}
+			export.WithholdUnprovenTouchIdentities(references)
 			replies := result[id]
 			i := sort.Search(len(replies), func(i int) bool { return replies[i].start > touch.ordinal }) - 1
 			if i < 0 {

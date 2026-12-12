@@ -162,6 +162,10 @@ type ProjectReference struct {
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
 	ReadOnly              bool              `json:"read_only,omitzero"`
+	// PathExact marks a stored touch whose local key came from the exact
+	// checkout path. Touches saved without it cannot say which spelling of a
+	// folder produced their key, so shared outputs withhold them.
+	PathExact bool `json:"path_exact,omitzero"`
 	// PathWithheld marks a session whose recorded folder was blanked because
 	// it is unverified. Reporting still treats it as the session's own evidence.
 	PathWithheld bool `json:"-"`

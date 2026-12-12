@@ -1288,5 +1288,19 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 	if ref.Identity == nil || label == "" {
 		return ProjectReference{}, false
 	}
-	return ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity)}, true
+	return ProjectReference{
+		DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity),
+		PathExact: ref.Identity.Kind == ProjectKindMachineRoot,
+	}, true
+}
+
+// WithholdUnprovenTouchIdentities returns touches fit for shared output: a
+// local identity without exact-path evidence becomes unknown.
+func WithholdUnprovenTouchIdentities(refs []ProjectReference) []ProjectReference {
+	for i := range refs {
+		if refs[i].Identity != nil && refs[i].Identity.Kind == ProjectKindMachineRoot && !refs[i].PathExact {
+			refs[i].Resolution, refs[i].Identity, refs[i].LocalAncestorRootKeys = ProjectResolutionUnknown, nil, nil
+		}
+	}
+	return refs
 }

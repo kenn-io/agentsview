@@ -1228,3 +1228,113 @@ func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testin
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
 	assert.Equal(t, "custom-label", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].DisplayLabel)
 }
+
+// An archive upgraded from a build that folded `/work/a\b` into `/work/a/b`
+// holds touches whose saved key cannot say which folder produced it.
+func TestReportingWithholdsLegacyLocalTouchIdentity(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "claude", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
+	})
+	legacy := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "b", Machine: "local", RootPath: "/work/a/b"})
+	exact := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "c", Machine: "local", RootPath: "/work/c"})
+	remote := repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/work/lib", GitRemote: "https://example.com/lib.git"})
+	edit := func(id string, refs []export.ProjectReference) []ToolCall {
+		return []ToolCall{{ToolUseID: id, ToolName: "Edit", Category: "Edit", RepositoryTouches: refs}}
+	}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: edit("legacy", legacy)},
+		{SessionID: "s", Ordinal: 2, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: edit("exact", exact)},
+		{SessionID: "s", Ordinal: 4, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:04:00Z"},
+		{SessionID: "s", Ordinal: 5, Role: "assistant", Timestamp: "2026-07-28T12:04:30Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":40}`), ToolCalls: edit("remote", remote)},
+	}))
+	// Earlier builds stored no sign that a key came from an exact path.
+	var raw string
+	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
+	var stored []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &stored))
+	for _, ref := range stored {
+		delete(ref, "path_exact")
+	}
+	legacyJSON, err := json.Marshal(stored)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET repository_touches=? WHERE tool_use_id='legacy'`, string(legacyJSON))
+	require.NoError(t, err)
+
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	export8 := func(keys ...string) export.ReportingHour {
+		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, ProjectKeys: keys})
+		require.NoError(t, err)
+		return day.Hours[12]
+	}
+	hour := export8()
+	assert.Equal(t, int64(70), hour.Usage.Totals.OutputTokens, "usage survives")
+	encoded, err := json.Marshal(hour)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), legacy[0].Identity.RootKey, "a saved key that may belong to either folder is not exported")
+	assert.NotContains(t, string(encoded), legacy[0].Identity.Key)
+	assert.Contains(t, string(encoded), exact[0].Identity.Key, "a key from an exact path stays resolved")
+	assert.Contains(t, string(encoded), "example.com/lib", "a supported remote stays resolved")
+
+	// The folder at the collapsed spelling appears later and owns the key.
+	insertSession(t, d, "sibling", "b", func(s *Session) {
+		s.Agent, s.Machine, s.Cwd = "claude", "local", "/work/a/b"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
+	})
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "sibling", Project: "b", Machine: "local", RootPath: "/work/a/b", RepositoryPath: "/work/a/b", PathExact: true,
+	}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "sibling", []Message{
+		{SessionID: "sibling", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "sibling", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`)},
+	}))
+	hour = export8()
+	var siblingKey string
+	for key, entry := range hour.Joint.Projects {
+		if entry.Identity != nil && entry.Identity.Key == legacy[0].Identity.Key {
+			siblingKey = key
+		}
+	}
+	require.NotEmpty(t, siblingKey)
+	assert.Equal(t, int64(75), hour.Usage.Totals.OutputTokens)
+	for _, row := range hour.Usage.ByProject {
+		if row.ProjectKey == siblingKey {
+			assert.Equal(t, int64(5), row.OutputTokens, "the folded touch is not charged to the sibling folder")
+		}
+	}
+	assert.Equal(t, int64(5), export8(siblingKey).Usage.Totals.OutputTokens, "a filter on the sibling folder gets only its own usage")
+
+	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
+	assert.Contains(t, raw, legacy[0].Identity.RootKey, "the stored touch stays intact")
+	artifact, err := decodeArtifactRepositoryTouches(raw)
+	require.NoError(t, err)
+	require.Len(t, artifact, 1)
+	assert.Nil(t, artifact[0].Identity, "artifact and conversation exports withhold the unproven key")
+	assert.Equal(t, export.ProjectResolutionUnknown, artifact[0].Resolution)
+	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='exact'`).Scan(&raw))
+	artifact, err = decodeArtifactRepositoryTouches(raw)
+	require.NoError(t, err)
+	require.Len(t, artifact, 1)
+	assert.Equal(t, exact[0].Identity.Key, artifact[0].Identity.Key, "a key from an exact path is exported")
+}
+
+// A saved local key that may stand for either spelling of a folder must not
+// pick up the remote of whichever checkout is live today.
+func TestLegacyLocalTouchIsNotPromotedToARemote(t *testing.T) {
+	legacy := export.ProjectReference{
+		DisplayLabel: export.LocalRepositoryLabel, Resolution: export.ProjectResolutionResolved,
+		Identity: &export.ProjectIdentity{Kind: export.ProjectKindMachineRoot, Key: "local", RootKey: "root"},
+	}
+	fresh := export.ProjectReference{
+		DisplayLabel: "lib", Resolution: export.ProjectResolutionResolved,
+		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "remote", RootKey: "root", NormalizedRemote: "example.com/lib"},
+	}
+	saved := []export.ProjectReference{legacy}
+	assert.False(t, promoteRepositoryTouchReferences(saved, []export.ProjectReference{fresh}, true, false, ""))
+	assert.Equal(t, export.ProjectKindMachineRoot, saved[0].Identity.Kind)
+}
