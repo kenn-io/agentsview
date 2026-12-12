@@ -41,10 +41,7 @@ func newAgentCommand() *cobra.Command {
 		}
 		agents, _ := cmd.Flags().GetStringSlice("agent")
 		check, _ := cmd.Flags().GetBool("check")
-		replace, err := cmd.Flags().GetBool("replace")
-		if err != nil {
-			return fmt.Errorf("read --replace: %w", err)
-		}
+		replace, _ := cmd.Flags().GetBool("replace")
 		setup := agentsetup.NewCommand(agentsetup.Options{
 			Agents: agents, CheckOnly: check, ReplaceForeign: replace, SetupCommand: "agentsview agent setup --mcp=false",
 			Items: func(agent string) ([]agentsetup.Item, error) { return setupItems(agent, force, false) },
@@ -54,7 +51,7 @@ func newAgentCommand() *cobra.Command {
 		}
 		setup.SetOut(cmd.OutOrStdout())
 		setup.SetContext(cmd.Context())
-		err = setup.RunE(setup, args)
+		err := setup.RunE(setup, args)
 		cmd.SilenceUsage, cmd.SilenceErrors = setup.SilenceUsage, setup.SilenceErrors
 		return err
 	}
