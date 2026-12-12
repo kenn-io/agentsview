@@ -64,7 +64,8 @@ recipe get Arctic XS in the background; keyword search remains available while
 the new index builds. If automatic discovery previously used Ollama for Nomic,
 the default switches to Kit's CPU server for Arctic XS. To keep using Ollama,
 set `model = "nomic-embed-text"` under `[vector.embeddings]`. Configs that name
-a model or customize the recipe keep their settings, including empty prefixes.
+a model, customize the recipe, or push vectors to a PostgreSQL or ClickHouse
+replica keep their settings, including empty prefixes.
 Arctic XS and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
 `endpoint` or `local = true`.
