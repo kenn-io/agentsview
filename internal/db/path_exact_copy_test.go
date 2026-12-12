@@ -27,6 +27,7 @@ func TestCopyOrphanedSnapshotsKeepsPathExact(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination")
+	t.Cleanup(func() { _ = destination.Close() })
 	insertSession(t, destination, "codex:"+legacyThread, "app", func(s *Session) { s.Agent = "codex" })
 	_, err = destination.CopyOrphanedDataFrom(ctx, path)
 	require.NoError(t, err)
@@ -49,6 +50,7 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 	path := filepath.Join(dir, "source.db")
 	source := testDBAtPath(t, path, "source")
 	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination")
+	t.Cleanup(func() { _ = destination.Close() })
 	for id, archived := range map[string]string{"same": "/work/app", "moved": "/work/old"} {
 		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "claude", Cwd: "/work/app"}))
 		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, path_exact = 0 WHERE session_id = ?`, archived, id)

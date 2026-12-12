@@ -20,7 +20,7 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 	cwd := filepath.Join(parent, "checkout")
 	git := func(args ...string) {
 		t.Helper()
-		out, err := exec.Command("git", args...).CombinedOutput()
+		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	}
 	git("init", cwd)

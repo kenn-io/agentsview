@@ -16,16 +16,18 @@ import (
 
 func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 	root := t.TempDir()
+	sep := string(filepath.Separator)
+	recorded := filepath.VolumeName(root) + sep + "recorded" + sep
 	for _, tc := range []struct{ id, gitRoot string }{
-		{"exact", "/recorded/repo"},
-		{"lossy", "/recorded/\uFFFDrepo"},
+		{"exact", recorded + "repo"},
+		{"lossy", recorded + "\uFFFDrepo"},
 	} {
 		dir := filepath.Join(root, tc.id, tc.id)
-		require.NoError(t, os.MkdirAll(dir, 0755))
-		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":"/recorded/repo/subdir"},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, tc.id, tc.gitRoot)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0644))
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, tc.id, recorded+"repo"+sep+"subdir", tc.gitRoot)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
 		usage := `{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}` + "\n"
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(usage), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(usage), 0o644))
 	}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"})
@@ -35,7 +37,7 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 	require.Len(t, snapshots, 2)
 	for _, snapshot := range snapshots {
 		if snapshot.SessionID == "grok:exact" {
-			assert.Equal(t, "/recorded/repo", snapshot.RootPath)
+			assert.Equal(t, filepath.ToSlash(recorded+"repo"), filepath.ToSlash(snapshot.RootPath))
 			assert.True(t, snapshot.PathExact)
 		} else {
 			assert.False(t, snapshot.PathExact, snapshot.SessionID)

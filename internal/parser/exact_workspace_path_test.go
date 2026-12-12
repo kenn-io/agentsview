@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"context"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -13,15 +12,17 @@ import (
 )
 
 func TestJunieRecordedWorkspacePath(t *testing.T) {
+	sep := string(filepath.Separator)
+	work := filepath.VolumeName(t.TempDir()) + sep + "work" + sep
 	for _, tc := range []struct{ recorded, want string }{
-		{"/work/proj ", "/work/proj "},
-		{"/work/a/../b/", "/work/b"},
-		{" /work/proj", ""},
+		{work + "proj ", work + "proj "},
+		{work + "a" + sep + ".." + sep + "b" + sep, work + "b"},
+		{" " + work + "proj", ""},
 		{"   ", ""},
 	} {
 		t.Run(tc.recorded, func(t *testing.T) {
 			state := junieParserState{sessionNameFound: true}
-			session, _, err := state.session(context.Background(), "", "machine", "session", 0, 0, junieSessionSummary{projectDir: tc.recorded}, true)
+			session, _, err := state.session(t.Context(), "", "machine", "session", 0, 0, junieSessionSummary{projectDir: tc.recorded}, true)
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Equal(t, tc.want, session.Cwd)
@@ -44,8 +45,8 @@ func TestRecordedWorkspacePaths(t *testing.T) {
 					cache, err := json.Marshal(map[string]string{tc.recorded: summaryTestCLIID})
 					require.NoError(t, err)
 					cachePath := filepath.Join(root, "cache", "last_conversations.json")
-					require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0755))
-					require.NoError(t, os.WriteFile(cachePath, cache, 0600))
+					require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o755))
+					require.NoError(t, os.WriteFile(cachePath, cache, 0o600))
 					provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}, Machine: "machine"})
 					require.True(t, ok)
 					sources, err := provider.Discover(t.Context())
@@ -123,7 +124,7 @@ func TestRecordedWorkspacePaths(t *testing.T) {
 				msg := filepath.Join(filepath.Dir(index), "messages", "u1.json")
 				raw, err := json.Marshal(map[string]any{"role": "user", "message": map[string]any{"content": []map[string]string{{"type": "text", "text": "Workspace Folder: " + tc.recorded + "\n<user_query>hello</user_query>"}}}})
 				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(msg, raw, 0600))
+				require.NoError(t, os.WriteFile(msg, raw, 0o600))
 				sess, _, err := parseCodeBuddySession(t.Context(), index, "workspace", "machine")
 				require.NoError(t, err)
 				require.NotNil(t, sess)

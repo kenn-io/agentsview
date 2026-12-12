@@ -19,7 +19,7 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 	repo, spaced, linked := filepath.Join(dir, "repo"), filepath.Join(dir, "repo "), filepath.Join(dir, "linked")
 	git := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	}
@@ -28,7 +28,7 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
 	git("-C", repo, "worktree", "add", "-b", "linked", linked)
 	for _, sub := range []string{"sub1", "sub2"} {
-		require.NoError(t, os.Mkdir(filepath.Join(repo, sub), 0755))
+		require.NoError(t, os.Mkdir(filepath.Join(repo, sub), 0o755))
 	}
 	e := &Engine{machine: "machine"}
 	d, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "project", Machine: "machine", Cwd: spaced})

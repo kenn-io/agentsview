@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -145,12 +146,12 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 	assert.Zero(t, status.Pending)
 }
 
-func TestAttachedSourceWriteVerifiesSourceCwd(t *testing.T) {
+func TestAttachedSourceWriteLeavesCodexCwdRootUnproven(t *testing.T) {
 	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	cwd := t.TempDir()
-	root := writeCodexTranscriptRoot(t, id, strings.ReplaceAll(codexParityTranscript(id), "/workspace/project-a", cwd))
+	root := writeCodexTranscriptRoot(t, id, strings.ReplaceAll(codexParityTranscript(id), "/workspace/project-a", strings.ReplaceAll(cwd, `\`, `\\`)))
 	database := openTestDB(t)
 	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
 	p := db.ArchiveSourceProvenance{Attachment: key, ManifestID: "manifest", Source: db.ArchiveSourceIdentity{
@@ -172,9 +173,11 @@ func TestAttachedSourceWriteVerifiesSourceCwd(t *testing.T) {
 		return cfg, path, func() error { return nil }, nil
 	}, nil)
 	require.NoError(t, err)
+	storedCwd, ok := export.NormalizeStoredRootPath(cwd)
+	require.True(t, ok)
 	var exact bool
-	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE root_path = ?`, cwd).Scan(&exact))
-	assert.True(t, exact)
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE root_path = ?`, storedCwd).Scan(&exact))
+	assert.False(t, exact)
 }
 
 func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
