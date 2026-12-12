@@ -146,7 +146,6 @@ func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pending
 	}
 	// Claude and Codex record only a cwd, which can sit inside a checkout, so
 	// neither it nor a checkout found today proves the root the session ran in.
-	obs.PathExact = false
 	return withUnknownCheckout(obs, s, s.Cwd)
 }
 
