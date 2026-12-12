@@ -40,8 +40,7 @@ for a local session's `machine_root` project identity. A linked worktree uses
 its main repository path. The field is omitted for remote identities,
 account-hosted sessions, sessions from other computers, missing or ambiguous
 observations, and sessions whose origin cannot be established. Keep these paths
-on this computer. Repeat the field list on each page when resuming with a
-cursor.
+on this computer.
 
 List `locality` in `--fields` to add each session's locality: `local` for this
 installation, `foreign` for another known installation, or `unknown` when its

@@ -893,7 +893,7 @@ func (db *DB) querySessionExportAllRows(
 				obs.SessionID = row.ID
 			}
 			row.ProjectReference = resolveExportProjectRef(obs, archiveScope, projectRefMemo)
-			if hasSnapshot && opts.wantsProjectRoot() {
+			if opts.wantsProjectRoot() {
 				setSessionProjectRoot(&row, obs)
 			}
 		}
