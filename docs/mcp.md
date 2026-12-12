@@ -432,16 +432,28 @@ Pass a match's revision as `expected_revision` to `get_messages`. If the
 transcript changed in the meantime, `get_messages` returns `source_changed`, so
 repeat the search and use the updated citation.
 
+`get_messages` returns archived message text by default (`text_mode: "stored"`).
+Set `text_mode: "visible"` to read conversation text without inline thinking or
+tool renderings. Messages with a known empty projection, such as tool-only
+turns, count toward `filtered`. If the visible text is unavailable, the message
+includes the archived text and `gap: "visible_text_unavailable"`. When MCP reads
+through the daemon's REST API, it receives only archived text. A direct
+PostgreSQL connection (`agentsview mcp --pg`) can read the visible projection.
+If the byte limit cuts a visible `around` window before the anchor, continue
+with `next_from` as `from` and omit `around`, `before`, and `after`.
+
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep
 calling `get_messages` with that cursor until the message finishes before
-following `next_from`. That opaque cursor is bound to the archive instance,
-session, revision, message ordinal, and next content offset, so it cannot
-silently continue against replaced transcript content, and it stops working if
-the archive server restarts. If a continuation fails with `source_changed` or
-`invalid body_cursor`, start a fresh `get_messages` call. Because role and
-system filtering still happens after each scanned page, an empty or short page
-can still include a `next_from` cursor that you should follow.
+following `next_from`. The cursor retains the original text mode, so you can
+omit `text_mode` during body continuations. Use the same mode again when
+following `next_from`. The opaque body cursor binds the archive instance,
+session, revision, message ordinal, and next content offset. It stops working if
+the transcript is replaced or the archive server restarts. A change to the
+visible message body also returns `source_changed` on continuation. If a
+continuation fails with `source_changed` or `invalid body_cursor`, start a fresh
+`get_messages` call. Filtering can leave a page empty or short even when it
+includes a `next_from` cursor that you should follow.
 
 ### Session details, reports, and guides
 

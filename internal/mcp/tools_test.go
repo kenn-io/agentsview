@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -679,6 +681,58 @@ func TestGetMessages_RoleFilterAndTruncation(t *testing.T) {
 	assert.Len(t, first.Content, 10)
 }
 
+func TestGetMessages_TextMode(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "text-modes"
+	const rendered = "[Thinking] plan\n[Bash] echo hi\nHello"
+	const toolOnly = "[Bash] echo hi"
+	const legacy = "[Thinking] old plan\nLegacy answer"
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", []db.Message{
+		{SessionID: sessionID, Ordinal: 0, Role: "assistant", Content: rendered, ThinkingText: "plan", DialogueText: new("Hello"), HasThinking: true, HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 1, Role: "assistant", Content: toolOnly, DialogueText: new(""), HasToolUse: true},
+		{SessionID: sessionID, Ordinal: 2, Role: "assistant", Content: legacy, ThinkingText: "old plan", HasThinking: true},
+	}, dbtest.WithMessageCounts(3, 0))
+
+	_, visible, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "visible"})
+	require.NoError(t, err)
+	require.Len(t, visible.Messages, 2)
+	assert.Equal(t, 1, visible.Filtered)
+	assert.Equal(t, "Hello", visible.Messages[0].Content)
+	assert.True(t, visible.Messages[0].HasToolUse)
+	assert.Empty(t, visible.Messages[0].Gap)
+	assert.Equal(t, 2, visible.Messages[1].Ordinal)
+	assert.Equal(t, legacy, visible.Messages[1].Content)
+	assert.Equal(t, "visible_text_unavailable", visible.Messages[1].Gap)
+
+	// A trailing tool-only turn was scanned and counted in the window;
+	// continuing from next_from must not count it a second time.
+	_, around, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+		SessionID: sessionID, TextMode: "visible", Around: new(0), Before: new(0), After: new(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, visible.Messages[:1], around.Messages)
+	assert.Equal(t, 1, around.Filtered)
+	assert.Equal(t, new(2), around.NextFrom)
+
+	_, implicit, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID})
+	require.NoError(t, err)
+	_, stored, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "stored"})
+	require.NoError(t, err)
+	assert.Equal(t, implicit, stored)
+	require.Len(t, stored.Messages, 3)
+	assert.Zero(t, stored.Filtered)
+	for i, want := range []string{rendered, toolOnly, legacy} {
+		assert.Equal(t, want, stored.Messages[i].Content)
+		assert.Empty(t, stored.Messages[i].Gap)
+	}
+	body, err := json.Marshal(stored)
+	require.NoError(t, err)
+	assert.NotContains(t, string(body), `"gap"`)
+
+	_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "unknown"})
+	require.ErrorContains(t, err, "text_mode must be stored or visible")
+}
+
 func TestGetMessages_BodyCursorContinuesUnicodeMessage(t *testing.T) {
 	ts, d := newTestToolset(t)
 	dbtest.SeedSession(t, d, "body", "proj", func(s *db.Session) {
@@ -798,6 +852,72 @@ func TestGetMessages_BodyCursorRejectsChangedTranscript(t *testing.T) {
 		MaxCharsPerMessage: 4,
 	})
 	require.ErrorIs(t, err, service.ErrSourceChanged)
+}
+
+func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		updated  string
+		maxChars int
+		gap      bool
+	}{
+		{name: "same length", body: "abcdefghij", updated: "abcde12345", maxChars: 4},
+		{name: "shorter than offset", body: "abcdefghij", updated: "ab", maxChars: 4},
+		{name: "byte budget", body: strings.Repeat("界", 5000), updated: "short", maxChars: maxMaxCharsPerMessage},
+		{name: "gap fallback", body: "stored output", updated: "visible only", maxChars: 4, gap: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "visible-body"
+			m := dbtest.UserMsg(id, 0, "rendered: "+tc.body)
+			m.DialogueText = &tc.body
+			if tc.gap {
+				m.Content, m.DialogueText = tc.body, nil
+			}
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{m}, dbtest.WithMessageCounts(1, 1))
+			in := getMessagesIn{SessionID: id, TextMode: "visible", MaxCharsPerMessage: tc.maxChars}
+			_, first, err := ts.getMessages(t.Context(), nil, in)
+			require.NoError(t, err)
+			require.Len(t, first.Messages, 1)
+			cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
+			require.NoError(t, err)
+			assert.NotEmpty(t, cursor.BodyHash)
+			if tc.gap {
+				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
+			}
+			// Update only the projection; the ordinary transcript revision is unchanged.
+			raw, err := sql.Open("sqlite3", d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)
+			require.NoError(t, err)
+			_, updated, err := ts.getMessages(t.Context(), nil, in)
+			require.NoError(t, err)
+			assert.Equal(t, first.TranscriptRevision, updated.TranscriptRevision)
+			_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: first.Messages[0].BodyCursor})
+			require.ErrorIs(t, err, service.ErrSourceChanged)
+		})
+	}
+}
+
+func TestGetMessages_StoredBodyCursorRetainsV2Encoding(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const id = "stored-v2"
+	dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+		dbtest.UserMsg(id, 0, "abcdefghij"),
+	}, dbtest.WithMessageCounts(1, 1))
+	_, first, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, TextMode: "stored", MaxCharsPerMessage: 4})
+	require.NoError(t, err)
+	require.Len(t, first.Messages, 1)
+	cursor, err := decodeMessageBodyCursor(first.Messages[0].BodyCursor)
+	require.NoError(t, err)
+	legacy := fmt.Sprintf(`{"v":2,"s":%q,"i":"stored-v2","r":%q,"o":0,"p":4}`, cursor.EvidenceSource, cursor.Revision)
+	assert.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(legacy)), first.Messages[0].BodyCursor)
+	_, continued, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: first.Messages[0].BodyCursor})
+	require.NoError(t, err)
+	require.Len(t, continued.Messages, 1)
+	assert.Equal(t, "efghij", continued.Messages[0].Content)
 }
 
 func TestGetMessages_RevisionDoesNotSwitchHostCopy(t *testing.T) {
@@ -2635,6 +2755,52 @@ func TestGetMessages_BudgetPages(t *testing.T) {
 	}
 }
 
+func TestGetMessages_VisibleBudgetCountsFilteredOnce(t *testing.T) {
+	ts, d := newTestToolset(t)
+	const sessionID = "visible-budget"
+	messages := make([]db.Message, 9)
+	for i := range messages {
+		projection := ""
+		if i%2 != 0 {
+			projection = strings.Repeat("界", 1700)
+		}
+		messages[i] = db.Message{SessionID: sessionID, Ordinal: i, Role: "assistant", Content: "[Bash] tool output\n" + projection, DialogueText: &projection}
+	}
+	dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", messages, dbtest.WithMessageCounts(len(messages), 0))
+	for _, direction := range []string{"asc", "desc"} {
+		t.Run(direction, func(t *testing.T) {
+			in := getMessagesIn{SessionID: sessionID, Direction: direction, TextMode: "visible"}
+			var ordinals []int
+			filtered := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages), "message pagination did not end")
+				_, page, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), page))
+				if i == 0 {
+					assert.Positive(t, page.Omitted)
+					assert.Equal(t, len(messages), page.MessageCount)
+				}
+				filtered += page.Filtered
+				for _, m := range page.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+					assert.Empty(t, m.BodyCursor)
+				}
+				in.From = page.NextFrom
+				if in.From == nil {
+					break
+				}
+			}
+			want := []int{1, 3, 5, 7}
+			if direction == "desc" {
+				want = []int{7, 5, 3, 1}
+			}
+			assert.Equal(t, want, ordinals)
+			assert.Equal(t, len(messages), len(ordinals)+filtered)
+		})
+	}
+}
+
 func TestGetMessages_BudgetOversizedMetadata(t *testing.T) {
 	ts, d := newTestToolset(t)
 	message := dbtest.UserMsg("large-model", 0, "message")
@@ -2743,6 +2909,84 @@ func TestGetMessages_BudgetAroundLinearContinuation(t *testing.T) {
 	assert.Equal(t, anchor, out.Messages[0].Ordinal)
 	require.NotNil(t, out.NextFrom)
 	assert.Equal(t, 0, *out.NextFrom)
+}
+
+func TestGetMessages_VisibleAroundBudgetPreservesScanOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		chars int
+		first []int
+	}{
+		{name: "fitting prefix", chars: 1700, first: []int{1, 3}},
+		{name: "first body needs continuation", chars: 5000, first: []int{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const id = "visible-around-budget"
+			body := strings.Repeat("界", tc.chars)
+			messages := make([]db.Message, 9)
+			for i := range messages {
+				projection := ""
+				if i%2 != 0 {
+					projection = body
+				}
+				messages[i] = db.Message{SessionID: id, Ordinal: i, Role: "assistant", Content: "[Bash] output\n" + projection, DialogueText: &projection}
+			}
+			dbtest.SeedSessionWithMessages(t, d, id, "proj", messages, dbtest.WithMessageCounts(len(messages), 0))
+			in := getMessagesIn{SessionID: id, TextMode: "visible", Around: new(5), Before: new(5), After: new(3), MaxCharsPerMessage: tc.chars}
+			var ordinals []int
+			filtered := 0
+			for i := 0; ; i++ {
+				require.Less(t, i, len(messages), "pagination must finish")
+				_, page, err := ts.getMessages(t.Context(), nil, in)
+				require.NoError(t, err)
+				assert.True(t, fitsResponse(t.Context(), page))
+				filtered += page.Filtered
+				next := page.NextFrom
+				for _, m := range page.Messages {
+					ordinals = append(ordinals, m.Ordinal)
+					var full strings.Builder
+					full.WriteString(m.Content)
+					for j, cursor := 0, m.BodyCursor; cursor != ""; j++ {
+						require.Less(t, j, 4, "body continuation must finish")
+						_, part, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, BodyCursor: cursor, MaxCharsPerMessage: tc.chars})
+						require.NoError(t, err)
+						require.Len(t, part.Messages, 1)
+						assert.Equal(t, m.Ordinal, part.Messages[0].Ordinal)
+						assert.Zero(t, part.Filtered)
+						full.WriteString(part.Messages[0].Content)
+						cursor, next = part.Messages[0].BodyCursor, part.NextFrom
+					}
+					assert.Equal(t, body, full.String())
+				}
+				if i == 0 {
+					assert.Equal(t, tc.first, ordinals)
+					assert.Equal(t, len(tc.first), page.Filtered)
+					assert.Equal(t, new(tc.first[len(tc.first)-1]+1), next)
+				}
+				if next == nil {
+					break
+				}
+				in = getMessagesIn{SessionID: id, TextMode: "visible", From: next, MaxCharsPerMessage: tc.chars}
+			}
+			assert.Equal(t, []int{1, 3, 5, 7}, ordinals)
+			assert.Equal(t, 5, filtered)
+
+			// Stored mode keeps prioritizing the around anchor when the cut misses it.
+			_, stored, err := ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: id, Around: new(5), Before: new(5), After: new(3), MaxCharsPerMessage: maxMaxCharsPerMessage})
+			require.NoError(t, err)
+			require.Len(t, stored.Messages, 1)
+			assert.Equal(t, 5, stored.Messages[0].Ordinal)
+			assert.Zero(t, stored.Filtered)
+			if stored.Messages[0].BodyCursor != "" {
+				cursor, err := decodeMessageBodyCursor(stored.Messages[0].BodyCursor)
+				require.NoError(t, err)
+				assert.Equal(t, new(0), cursor.NextFrom)
+			} else {
+				assert.Equal(t, new(0), stored.NextFrom)
+			}
+		})
+	}
 }
 
 func TestSessionToolsResolvePlainIDs(t *testing.T) {

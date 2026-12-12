@@ -1,12 +1,14 @@
 package mcp
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +18,74 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
+
+func TestGetMessages_BodyCursorTextMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		dialogue   *string
+		want, gap  string
+		maxChars   int
+	}{
+		{name: "visible", mode: "visible", dialogue: new("αβγδεζηθικ"), want: "αβγδεζηθικ", maxChars: 4},
+		{name: "visible fallback", mode: "visible", want: "[Thinking] stored text", gap: "visible_text_unavailable", maxChars: 4},
+		{name: "visible byte budget", mode: "visible", dialogue: new(strings.Repeat("界", 9000)), want: strings.Repeat("界", 9000), maxChars: 10000},
+		{name: "legacy v2 stored", mode: "stored", dialogue: new("visible text"), want: "[Thinking] stored text", maxChars: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			const sessionID = "body-mode"
+			dbtest.SeedSessionWithMessages(t, d, sessionID, "proj", []db.Message{{
+				SessionID: sessionID, Role: "assistant", Content: "[Thinking] stored text",
+				ThinkingText: "stored", DialogueText: tc.dialogue, HasToolUse: true,
+			}}, dbtest.WithMessageCounts(1, 0))
+			_, page, err := ts.getMessages(t.Context(), nil, getMessagesIn{
+				SessionID: sessionID, TextMode: tc.mode, Limit: 1, MaxCharsPerMessage: tc.maxChars,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Messages, 1)
+			require.NotEmpty(t, page.Messages[0].BodyCursor)
+			assert.Nil(t, page.NextFrom)
+			if tc.mode == "stored" {
+				raw, err := base64.RawURLEncoding.DecodeString(page.Messages[0].BodyCursor)
+				require.NoError(t, err)
+				assert.NotContains(t, string(raw), `"m"`)
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(raw, &fields))
+				// Rebuild the pre-text_mode v2 payload using the live bindings.
+				raw, err = json.Marshal(map[string]json.RawMessage{
+					"v": fields["v"], "s": fields["s"], "i": fields["i"],
+					"r": fields["r"], "o": fields["o"], "p": fields["p"], "n": fields["n"],
+				})
+				require.NoError(t, err)
+				page.Messages[0].BodyCursor = base64.RawURLEncoding.EncodeToString(raw)
+			}
+
+			var got strings.Builder
+			for i := 0; ; i++ {
+				require.Less(t, i, 10, "body continuation did not end")
+				require.Len(t, page.Messages, 1)
+				item := page.Messages[0]
+				assert.True(t, fitsResponse(t.Context(), page))
+				assert.NotEmpty(t, item.Content)
+				assert.Equal(t, utf8.RuneCountInString(tc.want), item.FullLength)
+				assert.True(t, item.HasToolUse)
+				assert.Equal(t, tc.gap, item.Gap)
+				got.WriteString(item.Content)
+				if item.BodyCursor == "" {
+					assert.False(t, item.Truncated)
+					assert.Equal(t, new(1), page.NextFrom)
+					break
+				}
+				assert.True(t, item.Truncated)
+				_, page, err = ts.getMessages(t.Context(), nil, getMessagesIn{
+					SessionID: sessionID, BodyCursor: item.BodyCursor, MaxCharsPerMessage: tc.maxChars,
+				})
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, got.String())
+		})
+	}
+}
 
 // A cursor repointed at a system row must not surface that
 // row's content: the continuation applies the same visibility contract as

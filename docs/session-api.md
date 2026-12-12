@@ -981,13 +981,13 @@ is close to the size of the `content` index, the reasoning index grows with
 stored reasoning, and both slow message writes. Building them on an existing
 mirror blocks writes to `messages` until each index finishes. The first push
 after upgrading publishes every session in its scope once to fill existing
-rows. A restricted hosted runtime role needs `UPDATE(dialogue_text)` on
-`messages`. For hosted raw uploads, run
-`agentsview replica pg raw-reparse hosted --run-id <id>` after upgrading the
-server, repeating the same run ID until it reports `complete=true`. Changing
-dialogue derivation alone keeps session IDs, content revisions, and embeddings
-intact. A parser upgrade that changes other fields, such as Pi reasoning text,
-produces a new content revision and session ID.
+rows. A restricted hosted runtime role needs
+`UPDATE (dialogue_text, dialogue_is_content)` on `messages`. For hosted raw
+uploads, run `agentsview replica pg raw-reparse hosted --run-id <id>` after
+upgrading the server, repeating the same run ID until it reports
+`complete=true`. Changing dialogue derivation alone keeps session IDs, content
+revisions, and embeddings intact. A parser upgrade that changes other fields,
+such as Pi reasoning text, produces a new content revision and session ID.
 
 Artifact transport is a separate follow-up. Transcript display, block order,
 and artifact format v4 remain unchanged.
