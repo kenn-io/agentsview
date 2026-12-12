@@ -130,7 +130,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 						return row.ProjectReference
 					}
 				}
-				t.Fatal("session missing from export")
+				require.FailNow(t, "session missing from export")
 				return export.ProjectReference{}
 			}
 			var remoteKey string

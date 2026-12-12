@@ -414,3 +414,23 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 	require.NoError(t, err)
 	assert.Equal(t, "completed", status.State)
 }
+
+func TestResyncPreservesVerifiedWorktreeLink(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source, err := Open(ctx, path)
+	require.NoError(t, err)
+	s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/work", PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+	require.NoError(t, source.Close())
+	destination := testDB(t)
+	linked := old
+	linked.RepositoryPath, linked.WorktreeRootPath, linked.WorktreeRelationship = "/repo", "/work", export.WorktreeLinked
+	require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
+	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+	snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+	require.NoError(t, err)
+	require.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
+	require.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
+}

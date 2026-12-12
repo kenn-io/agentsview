@@ -127,7 +127,7 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		repository := ""
-		if pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && obs.WorktreeRelationship == export.WorktreeLinked {
+		if pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) && obs.WorktreeRelationship == export.WorktreeLinked {
 			source, sourceErr := filepath.EvalSymlinks(pw.sess.SourceRepositoryPath)
 			root, rootErr := filepath.EvalSymlinks(pw.sess.SourceRootPath)
 			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == root && obs.RepositoryPath == source {

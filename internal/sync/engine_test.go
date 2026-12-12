@@ -12790,3 +12790,26 @@ func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 	assert.Equal(t, 1, stats.Deferred)
 	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
 }
+
+func TestGrokRecordedRepositoryProtectedFromProbe(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "work")
+	repo := filepath.Join(home, "Documents", "repo")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	root, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	repo, err = filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+	home, err = filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	e := &Engine{goos: "darwin", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
+		"local\x00" + root: {rootPath: root, repositoryPath: repo, worktreeRootPath: root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
+	}}
+	s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: root}
+	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, SourceRootPath: root, SourceRepositoryPath: repo}}
+	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+	require.True(t, ok)
+	assert.Equal(t, root, obs.RepositoryPath)
+	assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
+}

@@ -2009,6 +2009,14 @@ func (d *DB) CopySessionMetadataFrom(
 				AND trim(session_project_identity_snapshots.root_path) != ''
 				AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
 			) AND NOT (
+				session_project_identity_snapshots.path_exact = 1
+				AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+				AND session_project_identity_snapshots.machine = excluded.machine
+				AND session_project_identity_snapshots.root_path = excluded.root_path
+				AND excluded.repository_path IN ('', excluded.root_path)
+				AND excluded.worktree_root_path IN ('', excluded.root_path)
+				AND excluded.worktree_relationship = 'unknown'
+			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
 				-- publishable identity the rebuild just recorded.

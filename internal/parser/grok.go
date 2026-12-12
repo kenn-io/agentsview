@@ -1300,10 +1300,6 @@ func grokSourceRepository(summary grokSummaryFields) string {
 	if summary.ProducerSessionKind != "worktree" || root == "" || !grokExactPath(source) {
 		return ""
 	}
-	rel, err := filepath.Rel(root, source)
-	if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-		return ""
-	}
 	return source
 }
 
