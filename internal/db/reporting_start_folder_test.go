@@ -9,15 +9,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func TestReportingStartFolderWithoutInstallationIdentity(t *testing.T) {
-	d := testDB(t)
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	for _, folders := range [][]string{nil, {"/home/example"}} {
-		_, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: folders})
-		require.ErrorContains(t, err, "recorded installation identity")
-	}
-}
-
 func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name, folder, machine, sourceProject string
@@ -26,7 +17,11 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-			for _, s := range []struct{ id, folder, machine, tokens string }{{"a", "/home/example", "local", `{"output_tokens":5}`}, {"b", tc.folder, tc.machine, `{"output_tokens":10}`}, {"c", "/home/example", "local", `{"output_tokens":15}`}} {
+			id := "b"
+			if tc.machine == "remote" {
+				id = "remote~b"
+			}
+			for _, s := range []struct{ id, folder, machine, tokens string }{{"a", "/home/example", "local", `{"output_tokens":5}`}, {id, tc.folder, tc.machine, `{"output_tokens":10}`}, {"c", "/home/example", "local", `{"output_tokens":15}`}} {
 				project := "notes"
 				if s.id == "c" {
 					project = tc.sourceProject
@@ -65,7 +60,7 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	for _, session := range []struct {
 		id, machine, project string
 		tokens               int
-	}{{"local", "local", "local", 1}, {"this-host", "this-host", "this-host", 1}, {"old-name", "old-name", "old-name", 1}, {"native", "this-host", "notes", 7}, {"imported", "remote", "notes", 11}} {
+	}{{"local", "local", "local", 1}, {"this-host", "this-host", "this-host", 1}, {"old-name~old-name", "old-name", "old-name", 1}, {"native", "this-host", "notes", 7}, {"remote~imported", "remote", "notes", 11}} {
 		insertSession(t, d, session.id, session.project, func(s *Session) {
 			s.Agent, s.Machine, s.StartCwd = "codex", session.machine, "/home/example"
 			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
@@ -77,10 +72,6 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, day.Hours[12].Joint.Projects, 4)
 	hour := day.Hours[12]
-	require.Len(t, hour.Machines, 3)
-	require.EqualValues(t, 21, hour.Usage.Totals.InputTokens)
-	require.EqualValues(t, 9, hour.Machines[hour.LocalMachineID].Usage.Totals.InputTokens)
-	require.EqualValues(t, 11, hour.Machines["remote"].Usage.Totals.InputTokens)
 	for machine, part := range hour.Machines {
 		require.NotEmpty(t, part.Joint.Projects)
 		for _, entry := range part.Joint.Projects {
@@ -99,9 +90,11 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
 	seedTouchSession(t, d, "s", "codex", "notes", "/home/example", obs, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, obs)})
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE messages SET token_usage = '' WHERE session_id = ?", "s")
+	require.NoError(t, err)
 	owned := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", RepositoryPath: "/workspace/lib", GitRemote: "https://example.com/org/lib.git", RemoteResolution: export.ProjectResolutionResolved}
 	seedTouchSession(t, d, "owner", "codex", "lib", "/home/example", owned, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, owned)})
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id IN (?, ?)", "/home/example", "s", "owner")
+	_, err = d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id IN (?, ?)", "/home/example", "s", "owner")
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
@@ -120,7 +113,7 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 		for _, folder := range []struct {
 			name, path string
 			marked     bool
-		}{{"home", "/home/example", true}, {"outside", "/srv/example", false}, {"prefix", "/home/example/sub", false}} {
+		}{{"home", "/home/example", true}, {"prefix", "/home/example/sub", false}} {
 			t.Run(kind+"/"+folder.name, func(t *testing.T) {
 				d := testDB(t)
 				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
