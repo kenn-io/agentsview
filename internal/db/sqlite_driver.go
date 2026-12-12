@@ -123,6 +123,9 @@ func (db *DB) openReaderDSN(dsn string) *sql.DB {
 }
 
 func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
+	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}

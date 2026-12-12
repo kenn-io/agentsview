@@ -2003,11 +2003,11 @@ func (d *DB) CopySessionMetadataFrom(
 				AND excluded.remote_resolution = 'unknown'
 				AND trim(excluded.git_remote) = ''
 				AND trim(excluded.recorded_git_remote) = ''
-				AND excluded.repository_path = '' AND excluded.worktree_root_path = ''
+				AND excluded.repository_path = ''
+				AND excluded.worktree_root_path IN ('', excluded.root_path)
 				AND NOT excluded.path_exact
 				AND trim(session_project_identity_snapshots.root_path) != ''
-				AND substr(replace(rtrim(excluded.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
-					= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+				AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
 			) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a

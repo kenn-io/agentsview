@@ -1432,7 +1432,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine &&
 			strings.TrimSpace(existingRemote) == "" &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
-			existingRepoPath == "" && existingWorktreeRoot == "" &&
+			existingRepoPath == "" &&
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) &&
 			storedRootWithin(existingRoot, obs.RootPath)
 		preserveExisting := !recordedRepair && !liveRemoteUpdate && !adoptsSourceRoot &&
 			(existing == export.ProjectResolutionResolved ||

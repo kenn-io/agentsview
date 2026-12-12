@@ -2,6 +2,7 @@ package remotesync_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -66,9 +67,12 @@ func writePiSession(t *testing.T, root, id, cwd string, turns ...string) string 
 	dir := filepath.Join(root, "--repos-worktree--")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "2026-07-04T10-00-00-000Z_"+id+".jsonl")
-	b := testjsonl.NewSessionBuilder().AddRaw(
-		`{"type":"session","version":3,"id":"` + id +
-			`","timestamp":"2026-07-04T10:00:00Z","cwd":"` + cwd + `"}`)
+	header, err := json.Marshal(map[string]any{
+		"type": "session", "version": 3, "id": id,
+		"timestamp": "2026-07-04T10:00:00Z", "cwd": cwd,
+	})
+	require.NoError(t, err)
+	b := testjsonl.NewSessionBuilder().AddRaw(string(header))
 	at := time.Date(2026, 7, 4, 10, 0, 1, 0, time.UTC)
 	for i, turn := range turns {
 		b.AddRaw(fmt.Sprintf(`{"type":"message","id":"u%d","timestamp":%q,`+

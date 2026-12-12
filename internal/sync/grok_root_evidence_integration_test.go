@@ -25,7 +25,7 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 	} {
 		dir := filepath.Join(root, tc.id, tc.id)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
-		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, tc.id, recorded+"repo"+sep+"subdir", tc.gitRoot)
+		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, tc.id, tc.gitRoot+sep+"subdir", tc.gitRoot)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
 		usage := `{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}` + "\n"
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(usage), 0o644))
@@ -81,10 +81,11 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"})
 		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 3)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-			// What a build before path evidence stored: the cwd as an unknown root.
+			// What a build before path evidence stored: the cwd as an unknown
+			// root, repeated as its worktree root.
 			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
-				SET path_exact = 0, root_path = ?, repository_path = '', worktree_root_path = '',
-					remote_resolution = 'unknown', key = 'sha256:legacy-cwd', git_remote = '', normalized_remote = ''`, cwd); err != nil {
+				SET path_exact = 0, root_path = ?, repository_path = '', worktree_root_path = ?,
+					remote_resolution = 'unknown', key = 'sha256:legacy-cwd', git_remote = '', normalized_remote = ''`, cwd, cwd); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:relocated'`, relocated); err != nil {

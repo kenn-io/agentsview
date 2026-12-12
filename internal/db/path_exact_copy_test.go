@@ -67,3 +67,29 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 		require.Equal(t, want, got, id)
 	}
 }
+
+// An archived POSIX folder whose name holds a backslash is not inside the
+// rebuilt root: only Windows paths read a backslash as a separator.
+func TestCopySnapshotsKeepsPosixBackslashFolderOutsideRebuiltRoot(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "source.db")
+	source := testDBAtPath(t, path, "source")
+	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination")
+	t.Cleanup(func() { _ = destination.Close() })
+	for id, archived := range map[string]string{"backslash": `/work/a\b`, "nested": "/work/a/b"} {
+		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "claude", Cwd: archived}))
+		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, path_exact = 0 WHERE session_id = ?`, archived, id)
+		require.NoError(t, err)
+		require.NoError(t, destination.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "claude", Cwd: archived}))
+		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/a', path_exact = 1 WHERE session_id = ?`, id)
+		require.NoError(t, err)
+	}
+	require.NoError(t, source.Close())
+	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]string{"backslash": `/work/a\b`, "nested": "/work/a"} {
+		var got string
+		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT root_path FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&got))
+		require.Equal(t, want, got, id)
+	}
+}
