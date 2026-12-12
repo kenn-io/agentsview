@@ -84,7 +84,6 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 		var id string
 		var value fallback
 		if err := sessions.Scan(&id, &value.started, &value.created); err != nil {
-			sessions.Close()
 			return err
 		}
 		fallbacks[id] = value
@@ -105,16 +104,16 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 		if err := rows.Scan(&id, &content, &timestamp); err != nil {
 			return err
 		}
-		parsed, err := time.Parse(time.RFC3339Nano, timestamp)
-		if err != nil {
+		local, ok := LocalTime(timestamp, loc)
+		if !ok {
 			fallback := fallbacks[id]
-			var value string
-			parsed, value = trendTimestamp(timestamp, fallback.started, fallback.created)
+			parsed, value := trendTimestamp(timestamp, fallback.started, fallback.created)
 			if value == "" {
 				continue
 			}
+			local = parsed.In(loc)
 		}
-		visit(id, content, parsed.In(loc))
+		visit(id, content, local)
 	}
 	return rows.Err()
 }
