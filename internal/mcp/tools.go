@@ -1088,13 +1088,14 @@ func (t *toolset) getMessageBodyContinuation(
 // --- search_content ---
 
 type searchContentIn struct {
-	Pattern          string   `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required unless concepts or session_id is set. Fully quoted substring matches exact text. Mutually exclusive with concepts."`
-	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern."`
+	Pattern          *string  `json:"pattern,omitempty" jsonschema:"Semantic/hybrid query, whitespace-separated literals for terms, substring, or regex over messages, thinking, and tools. Required without query/concepts/session_id. Fully quoted substring matches exact text."`
+	Query            *string  `json:"query,omitempty" jsonschema:"Same as pattern."`
+	Concepts         []string `json:"concepts,omitempty" jsonschema:"Two to five concepts with evidence in the same session, possibly across messages. Always uses semantic mode, does not page, and is mutually exclusive with pattern and query."`
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
-	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
+	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern, query, or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
 	Failed           bool     `json:"failed,omitempty" jsonschema:"Only failed tool results."`
 	Tool             string   `json:"tool,omitempty" jsonschema:"Only calls to this exact tool."`
@@ -1104,9 +1105,9 @@ type searchContentIn struct {
 	Limit            int      `json:"limit,omitempty" jsonschema:"Max matches, default 10, max 50."`
 	Cursor           int      `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor; also pass activity_cutoff when the recent-activity heuristic applies."`
 	ActivityCutoff   string   `json:"activity_cutoff,omitempty" jsonschema:"RFC3339 cutoff returned by the previous page. Required with a positive cursor when the recent-activity heuristic applies."`
-	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in pattern and concept searches. Default false to exclude the current conversation."`
-	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in pattern and concept searches. Default false."`
-	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in pattern and concept searches. Default false."`
+	IncludeActive    bool     `json:"include_active,omitempty" jsonschema:"Include sessions active in the last 10 minutes in searches. Default false to exclude the current conversation."`
+	IncludeOneShot   bool     `json:"include_one_shot,omitempty" jsonschema:"Include one-shot sessions in searches. Default false."`
+	IncludeAutomated bool     `json:"include_automated,omitempty" jsonschema:"Include automated sessions in searches. Default false."`
 	ExcludeSystem    *bool    `json:"exclude_system,omitempty" jsonschema:"Drop system messages such as hook output. Default true."`
 	Context          int      `json:"context,omitempty" jsonschema:"Messages of context before/after each match (max 10)."`
 }
@@ -1251,20 +1252,35 @@ func (t *toolset) countContentMatches(ctx context.Context, req service.ContentSe
 	}
 }
 
+// searchPattern returns the text to search for, sent as pattern or query.
+func searchPattern(in searchContentIn) (string, error) {
+	if in.Pattern != nil && in.Query != nil && *in.Pattern != *in.Query {
+		return "", fmt.Errorf("pattern %q and query %q differ: pass only one", *in.Pattern, *in.Query)
+	}
+	pattern := *cmp.Or(in.Pattern, in.Query, new(""))
+	if len(in.Concepts) > 0 && strings.TrimSpace(pattern) != "" {
+		return "", errors.New("query/pattern and concepts are mutually exclusive")
+	}
+	return pattern, nil
+}
+
 func (t *toolset) searchContent(
 	ctx context.Context, _ *mcp.CallToolRequest, in searchContentIn,
 ) (*mcp.CallToolResult, searchContentOut, error) {
 	if in.Cursor < 0 {
 		return nil, searchContentOut{}, errors.New("cursor must not be negative")
 	}
-	listing := strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
+	pattern, err := searchPattern(in)
+	if err != nil {
+		return nil, searchContentOut{}, err
+	}
+	listing := strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 && in.SessionID != ""
 	if listing {
-		in.Pattern, in.Mode = "^", "regex"
+		pattern, in.Mode = "^", "regex"
 		in.IncludeActive, in.IncludeOneShot, in.IncludeAutomated = true, true, true
-	} else if strings.TrimSpace(in.Pattern) == "" && len(in.Concepts) == 0 {
+	} else if strings.TrimSpace(pattern) == "" && len(in.Concepts) == 0 {
 		return nil, searchContentOut{}, errors.New("pattern or concepts required")
 	}
-	var err error
 	in.SessionID, err = t.resolveOptionalSessionID(ctx, in.SessionID)
 	if err != nil {
 		return nil, searchContentOut{}, err
@@ -1272,7 +1288,7 @@ func (t *toolset) searchContent(
 	limit := clampLimit(in.Limit, defaultSearchLimit, maxContentSearchLimit)
 	excludeSystem := in.ExcludeSystem == nil || *in.ExcludeSystem
 	normalized, err := service.NormalizeContentSearchRequest(service.ContentSearchRequest{
-		Pattern: in.Pattern, Concepts: in.Concepts, Mode: in.Mode,
+		Pattern: pattern, Concepts: in.Concepts, Mode: in.Mode,
 		Limit: limit, Cursor: in.Cursor,
 	})
 	if err != nil {
@@ -1315,7 +1331,7 @@ func (t *toolset) searchContent(
 		}
 	}
 	req := service.ContentSearchRequest{
-		Pattern:            in.Pattern,
+		Pattern:            pattern,
 		Concepts:           in.Concepts,
 		Mode:               mode,
 		KeywordFallback:    mode == "hybrid",

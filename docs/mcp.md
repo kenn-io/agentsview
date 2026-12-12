@@ -347,6 +347,9 @@ word count too). A single word, a fully quoted pattern, or a search that omits
 the `messages` source matches exact text only, and a quoted phrase inside a
 longer query requires those words together in order.
 
+`search_content` also accepts `query` as an alias for `pattern`. A call that
+sets both to different text is rejected.
+
 `search_content` supports five values for `mode`: `substring` (the default),
 `regex`, `terms`, `semantic`, and `hybrid`. `terms` splits `pattern` on
 whitespace and requires every literal term to appear within one exchange (a user
