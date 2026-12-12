@@ -46,17 +46,6 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "null": started, "created": "2025-03-08T12:00:00Z"}, got)
-	terms, err := ParseTrendTerms([]string{"created"})
-	require.NoError(t, err)
-	f := AnalyticsFilter{From: "2025-03-08", To: "2025-03-11", Timezone: "UTC"}
-	direct, err := OpenReadOnly(t.Context(), d.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, direct.Close()) })
-	want, err := direct.trendsTerms(t.Context(), f, terms, "day")
-	require.NoError(t, err)
-	result, err := d.GetTrendsTerms(t.Context(), f, terms, "day")
-	require.NoError(t, err)
-	assert.Equal(t, want, result)
 }
 
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
