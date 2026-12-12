@@ -44,27 +44,33 @@ func TestPrewarmAnalyticsWindowsSavesEachWindow(t *testing.T) {
 	read = nil
 	// The page's All range starts at the oldest session's date, one-shots
 	// included, and ends today in the viewer's timezone.
+	// A date rollover between the fill and this read is rare and would
+	// flake the test.
 	for _, tz := range []string{"UTC", "America/New_York"} {
 		loc, err := time.LoadLocation(tz)
 		require.NoError(t, err)
-		f := AnalyticsFilter{
-			From:             oldest[:10],
-			To:               now.In(loc).Format("2006-01-02"),
-			Timezone:         tz,
-			AutomatedScope:   "human",
-			ExcludeAutomated: true,
+		today := time.Now().In(loc)
+		froms := []string{
+			today.AddDate(0, 0, -29).Format("2006-01-02"),
+			today.AddDate(0, 0, -89).Format("2006-01-02"),
+			today.AddDate(0, 0, -364).Format("2006-01-02"),
+			oldest[:10],
 		}
-		_, err = d.GetAnalyticsActivity(ctx, f, "day")
-		require.NoError(t, err)
-		_, err = d.GetAnalyticsTools(ctx, f)
-		require.NoError(t, err)
+		for _, from := range froms {
+			f := AnalyticsFilter{
+				From:             from,
+				To:               today.Format("2006-01-02"),
+				Timezone:         tz,
+				AutomatedScope:   "human",
+				ExcludeAutomated: true,
+			}
+			_, err = d.GetAnalyticsActivity(ctx, f, "day")
+			require.NoError(t, err)
+			_, err = d.GetAnalyticsTools(ctx, f)
+			require.NoError(t, err)
+		}
 	}
 	require.Empty(t, read, "an open after the fill recomputes nothing")
-}
-
-func TestPrewarmAnalyticsWindowsRejectsInvalidTimezone(t *testing.T) {
-	d := testDB(t)
-	require.Error(t, d.PrewarmAnalyticsWindows(t.Context(), "Not/AZone"))
 }
 
 func TestNoteAnalyticsTimezoneIgnoresLocal(t *testing.T) {

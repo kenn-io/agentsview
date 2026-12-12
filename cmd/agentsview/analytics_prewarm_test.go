@@ -15,11 +15,10 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
-// A burst of sync emits spread across the broadcaster's coalescing window
-// costs the prewarm two passes (leading and trailing edge), rather than one per
-// emit. A closed database makes every pass log an error, so log lines count
-// passes without touching analytics internals.
-func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
+// A sync emit reaches the prewarm and costs it one pass. A closed database
+// makes every pass log an error, so log lines count passes without touching
+// analytics internals. The broadcaster's own tests cover coalescing.
+func TestAnalyticsPrewarmRunsOnSyncEmit(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "prewarm.db"))
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
@@ -30,21 +29,15 @@ func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(prevOut) })
 
 	synctest.Test(t, func(t *testing.T) {
-		const interval = 100 * time.Millisecond
-		b := server.NewBroadcaster(interval)
+		b := server.NewBroadcaster(100 * time.Millisecond)
 		stop := startAnalyticsPrewarm(t.Context(), database, b)
 		defer stop()
 		synctest.Wait()
 		passes := func() int { return strings.Count(logs.String(), "analytics prewarm:") }
 		require.Equal(t, 1, passes(), "startup pass")
 
-		// Five emits 10ms apart land inside one coalescing window.
-		for range 5 {
-			b.Emit("sync")
-			synctest.Sleep(10 * time.Millisecond)
-		}
-		synctest.Sleep(interval)
+		b.Emit("sync")
 		synctest.Wait()
-		require.Equal(t, 3, passes(), "startup, leading edge, and one trailing edge")
+		require.Equal(t, 2, passes(), "one more pass after the emit")
 	})
 }
