@@ -13,13 +13,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestProjectIdentityPathEvidence(t *testing.T) {
 	e := &Engine{machine: "machine"}
 	s := db.Session{ID: "session", Project: "project", Machine: "machine", Cwd: t.TempDir()}
 	for _, retry := range []bool{false, true} {
-		pw := pendingWrite{needsRetry: retry}
+		pw := pendingWrite{needsRetry: retry, sess: parser.ParsedSession{Cwd: s.Cwd}}
 		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 		require.True(t, ok)
 		assert.True(t, obs.PathExact)

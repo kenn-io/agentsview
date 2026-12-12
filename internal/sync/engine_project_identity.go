@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type projectIdentityCacheEntry struct {
@@ -122,7 +123,7 @@ func (e *Engine) projectIdentityObservationForWrite(
 
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
-	if ok && !obs.OriginImported && obs.RootPath == s.Cwd && obs.RepositoryPath == "" && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd) {
+	if ok && !obs.OriginImported && pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd != "" && pw.sess.Cwd == s.Cwd && obs.RootPath == s.Cwd && obs.RepositoryPath == "" && (obs.WorktreeRootPath == "" || obs.WorktreeRootPath == s.Cwd) {
 		obs.PathExact = true
 	}
 	return obs, ok
