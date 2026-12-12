@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
@@ -175,13 +174,8 @@ func (db *DB) ExportReportingDay(
 	if err != nil {
 		return export.ReportingDay{}, err
 	}
-	if len(opts.StartFolders) > 0 && (schemaVersion != export.ReportingStartFolderSchemaVersion || !opts.ByMachine) {
-		return export.ReportingDay{}, errors.New("start folders require schema version 9 and by-machine")
-	}
-	for _, folder := range opts.StartFolders {
-		if folder == "" || !utf8.ValidString(folder) {
-			return export.ReportingDay{}, errors.New("start folder must be a non-empty UTF-8 path")
-		}
+	if err := export.ValidateReportingStartFolders(schemaVersion, opts.ByMachine, opts.StartFolders); err != nil {
+		return export.ReportingDay{}, err
 	}
 	date, _, hourCount, complete, err := resolveReportingExportRange(opts)
 	if err != nil {
@@ -545,7 +539,8 @@ func reportingHoursFromMachineSource(
 		return func(id string) bool {
 			original, _, virtual := strings.Cut(id, "\x00")
 			session, ok := sessionByID[original]
-			if !ok || session.Machine != "local" ||
+			origin := source.sessionOrigin(session, schemaVersion)
+			if !ok || (origin != source.machineID("local", schemaVersion) && (source.reportingMachineID == "" || origin != source.reportingMachineID)) ||
 				!source.startFolders[source.startCwd[original]] {
 				return false
 			}
