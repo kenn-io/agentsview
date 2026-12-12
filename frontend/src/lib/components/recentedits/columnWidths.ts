@@ -26,14 +26,13 @@ const widthsCodec = {
   format: (widths: ColumnWidths) => JSON.stringify(widths),
 };
 
-function setting(): Setting<ColumnWidths> {
-  return new Setting(COLUMN_WIDTHS_STORAGE_KEY, {}, widthsCodec);
-}
+const setting = new Setting<ColumnWidths>(COLUMN_WIDTHS_STORAGE_KEY, {}, widthsCodec);
 
 export function loadColumnWidths(): ColumnWidths {
-  return setting().value;
+  Setting.sync(setting, COLUMN_WIDTHS_STORAGE_KEY);
+  return setting.value;
 }
 
 export function saveColumnWidths(widths: ColumnWidths): void {
-  setting().set(widths);
+  setting.set(widths);
 }

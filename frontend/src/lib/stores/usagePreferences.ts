@@ -68,16 +68,15 @@ const togglesCodec: SettingCodec<Toggles> = {
   format: (value) => JSON.stringify(value),
 };
 
-function togglesSetting(): Setting<Toggles> {
-  return new Setting(TOGGLES_KEY, defaultToggles(), togglesCodec);
-}
+const togglesSetting = new Setting(TOGGLES_KEY, defaultToggles(), togglesCodec);
 
 export function loadToggles(): Toggles {
-  return togglesSetting().value;
+  Setting.sync(togglesSetting, TOGGLES_KEY);
+  return togglesSetting.value;
 }
 
 export function saveToggles(t: Toggles): void {
-  togglesSetting().set(t);
+  togglesSetting.set(t);
 }
 
 const USAGE_FILTERS_KEY = "usage-filters";
@@ -115,14 +114,13 @@ const usageFiltersCodec: SettingCodec<UsageFilterState> = {
     }),
 };
 
-function usageFiltersSetting(): Setting<UsageFilterState> {
-  return new Setting(USAGE_FILTERS_KEY, defaultUsageFilters(), usageFiltersCodec);
-}
+const usageFiltersSetting = new Setting(USAGE_FILTERS_KEY, defaultUsageFilters(), usageFiltersCodec);
 
 export function loadUsageFilters(): UsageFilterState {
-  return usageFiltersSetting().value;
+  Setting.sync(usageFiltersSetting, USAGE_FILTERS_KEY);
+  return usageFiltersSetting.value;
 }
 
 export function saveUsageFilters(f: UsageFilterState): void {
-  usageFiltersSetting().set(f);
+  usageFiltersSetting.set(f);
 }

@@ -123,23 +123,21 @@ const filtersCodec: SettingCodec<SavedFilters> = {
   },
 };
 
-function filtersSetting(): Setting<SavedFilters> {
-  return new Setting(
-    SESSION_FILTERS_KEY,
-    { filters: defaultFilters(), windowDays: null },
-    filtersCodec,
-  );
-}
+const filtersSetting = new Setting<SavedFilters>(
+  SESSION_FILTERS_KEY,
+  { filters: defaultFilters(), windowDays: null },
+  filtersCodec,
+);
 
 export function loadSavedFilters(): SavedFilters {
   legacyLoaded = false;
-  const setting = filtersSetting();
-  if (legacyLoaded) setting.set({ filters: setting.value.filters, windowDays: null });
-  return setting.value;
+  Setting.sync(filtersSetting, SESSION_FILTERS_KEY);
+  if (legacyLoaded) filtersSetting.set({ filters: filtersSetting.value.filters, windowDays: null });
+  return filtersSetting.value;
 }
 
 export function saveFilters(filters: Filters, windowDays: number | null = null): void {
-  filtersSetting().set({ filters, windowDays });
+  filtersSetting.set({ filters, windowDays });
 }
 
 /** Serialize a Filters object into URL query params.
