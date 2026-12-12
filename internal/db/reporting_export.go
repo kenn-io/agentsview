@@ -174,9 +174,6 @@ func (db *DB) ExportReportingDay(
 	if err != nil {
 		return export.ReportingDay{}, err
 	}
-	if err := export.ValidateReportingStartFolders(schemaVersion, opts.ByMachine, opts.StartFolders); err != nil {
-		return export.ReportingDay{}, err
-	}
 	date, _, hourCount, complete, err := resolveReportingExportRange(opts)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -459,23 +456,29 @@ func reportingHoursFromMachineSource(
 	for _, session := range allSessions {
 		sessionByID[session.SessionID] = session
 	}
+	// A session started here when it belongs to this installation and its
+	// saved start folder is one of the requested folders.
+	var startedHere func(id string) bool
 	type snapshotKey struct{ message, request string }
 	var uncertainSnapshots map[snapshotKey]bool
 	if source.startedInFolder != nil {
-		// Accounting chooses one transcript for a shared Claude snapshot. Every
-		// eligible copy must support the folder marker, including discarded copies.
-		uncertainSnapshots = make(map[snapshotKey]bool)
 		localMachineID := source.machineID("local", schemaVersion)
 		if source.reportingMachineID != "" {
 			localMachineID = source.reportingMachineID
 		}
+		startedHere = func(id string) bool {
+			session, ok := sessionByID[id]
+			return ok && localMachineID != "" && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
+		}
+		// Accounting chooses one transcript for a shared Claude snapshot. Every
+		// eligible copy must support the folder marker, including discarded copies.
+		uncertainSnapshots = make(map[snapshotKey]bool)
 		for _, row := range usage {
 			at, parseErr := parseTimestamp(row.Timestamp)
 			if row.ClaudeMessageID == "" || parseErr != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
 				continue
 			}
-			session, ok := sessionByID[row.SessionID]
-			if !ok || localMachineID == "" || source.sessionOrigin(session, schemaVersion) != localMachineID || !source.startedInFolder[row.SessionID] {
+			if !startedHere(row.SessionID) {
 				uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] = true
 			}
 		}
@@ -550,26 +553,15 @@ func reportingHoursFromMachineSource(
 	candidateStartsAt := func(c activity.IntervalCandidate, at time.Time) int {
 		return c.Start.Compare(at)
 	}
-	// A session started here when it belongs to this installation and its
-	// saved start folder is one of the requested folders. A virtual session
-	// (one reply charged to a touched project) counts only for its own project.
-	startedHere := func(byID map[string]activity.SessionMeta) func(string) bool {
-		if source.startedInFolder == nil {
+	// A virtual session (one reply charged to a touched project) counts only
+	// for its own project.
+	startedFor := func(byID map[string]activity.SessionMeta) func(string) bool {
+		if startedHere == nil {
 			return nil
-		}
-		localMachineID := source.machineID("local", schemaVersion)
-		if source.reportingMachineID != "" {
-			localMachineID = source.reportingMachineID
 		}
 		return func(id string) bool {
 			original, _, virtual := strings.Cut(id, "\x00")
-			session, ok := sessionByID[original]
-			origin := source.sessionOrigin(session, schemaVersion)
-			if !ok || localMachineID == "" || origin != localMachineID ||
-				!source.startedInFolder[original] {
-				return false
-			}
-			return !virtual || byID[id].Project == session.Project
+			return startedHere(original) && (!virtual || byID[id].Project == sessionByID[original].Project)
 		}
 	}
 	for i := range hours {
@@ -652,7 +644,7 @@ func reportingHoursFromMachineSource(
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			started := startedHere(hourByID)
+			started := startedFor(hourByID)
 			if started != nil && len(uncertainSnapshots) > 0 {
 				uncertainSessions := make(map[string]bool)
 				for _, row := range hourUsage {
