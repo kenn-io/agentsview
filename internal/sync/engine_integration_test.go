@@ -3791,6 +3791,18 @@ func TestDeletedLinkedWorktreeProjectKeepsNoDiscoveredRepository(t *testing.T) {
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
 	assert.Empty(t, initialSnapshots[0].GitRemote)
+	observations, err := env.db.ListProjectIdentityObservations(
+		ctx, []string{"asset_library"},
+	)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	assert.Equal(t, worktreeRoot, observations[0].RootPath)
+	assert.Empty(t, observations[0].RepositoryPath)
+	assert.Empty(t, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.WorktreeUnknown, observations[0].WorktreeRelationship)
+	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
+	assert.Empty(t, observations[0].GitBranch)
+	assert.Empty(t, observations[0].NormalizedRemote)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)

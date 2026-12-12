@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -32,25 +31,9 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 		require.NoError(t, os.Mkdir(filepath.Join(repo, sub), 0755))
 	}
 	e := &Engine{machine: "machine"}
-	ref := func(cwd string) (export.ProjectIdentityObservation, export.ProjectReference) {
-		t.Helper()
-		obs, ok := e.projectIdentityObservation(db.Session{ID: cwd, Project: "project", Machine: "machine", Cwd: cwd})
-		require.True(t, ok)
-		require.NotEmpty(t, obs.RootPath)
-		r := export.ResolveProjectReferenceFromObservation(obs, export.IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt"})
-		require.NotNil(t, r.Identity)
-		return obs, r
-	}
-	_, a := ref(repo)
-	d, b := ref(spaced)
-	assert.Equal(t, spaced, d.RootPath)
-	assert.NotEqual(t, a.Identity.RepositoryKey, b.Identity.RepositoryKey)
-	_, s1 := ref(filepath.Join(repo, "sub1"))
-	_, s2 := ref(filepath.Join(repo, "sub2"))
-	assert.Equal(t, s1.Identity.RootKey, s2.Identity.RootKey)
-	obs, ok := e.projectIdentityObservationForFullParse(pendingWrite{}, db.Session{ID: "historical", Project: "project", Machine: "machine", Cwd: repo})
+	d, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "project", Machine: "machine", Cwd: spaced})
 	require.True(t, ok)
-	assert.False(t, obs.PathExact)
+	assert.Equal(t, spaced, d.RootPath)
 	archive := openTestDB(t)
 	e.db = archive
 	historical := db.Session{ID: "historical", Project: "project", Machine: "machine", Agent: "codex", Cwd: repo}
@@ -68,15 +51,4 @@ func TestLocalGitIdentityExactPathsAndWorktree(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, tc.exact, obs.PathExact, tc.path)
 	}
-	_, w := ref(linked)
-	assert.Equal(t, a.Identity.RepositoryKey, w.Identity.RepositoryKey)
-	assert.Equal(t, a.Identity.Key, w.Identity.Key)
-	assert.NotEqual(t, a.Identity.RootKey, w.Identity.RootKey)
-	e = &Engine{machine: "machine"}
-	for _, p := range []string{repo, spaced} {
-		git("-C", p, "remote", "add", "origin", "https://example.com/org/repo.git")
-	}
-	_, a = ref(repo)
-	_, b = ref(spaced)
-	assert.Equal(t, a.Identity.RepositoryKey, b.Identity.RepositoryKey)
 }

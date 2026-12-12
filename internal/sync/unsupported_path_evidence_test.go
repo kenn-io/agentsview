@@ -12,7 +12,7 @@ import (
 func TestUnsupportedProviderCheckoutIsUnverified(t *testing.T) {
 	root := t.TempDir()
 	s := db.Session{ID: "session", Project: "project", Machine: "machine", Agent: "other", Cwd: root}
-	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, GitRemote: "https://example.com/org/repo.git"}}
+	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, StartCwd: root, GitRemote: "https://example.com/org/repo.git"}}
 	e := &Engine{machine: "machine"}
 	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 	require.True(t, ok)

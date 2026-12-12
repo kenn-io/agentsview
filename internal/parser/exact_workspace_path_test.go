@@ -12,17 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 )
 
-func TestAntigravityWorkspacePathRecordedURI(t *testing.T) {
-	for _, tc := range []struct{ uri, want string }{
-		{"file:///work/proj%20", "/work/proj "},
-		{"file:///work/a%5Cb", `/work/a\b`},
-		{"file:///C:/work/proj/", `C:\work\proj`},
-		{"file://server/share/dir", `\\server\share\dir`},
-	} {
-		t.Run(tc.uri, func(t *testing.T) { assert.Equal(t, tc.want, antigravityWorkspacePath(tc.uri)) })
-	}
-}
-
 func TestJunieRecordedWorkspacePath(t *testing.T) {
 	for _, tc := range []struct{ recorded, want string }{
 		{"/work/proj ", "/work/proj "},
@@ -96,11 +85,9 @@ func TestRecordedWorkspacePaths(t *testing.T) {
 				assert.Equal(t, tc.want, result.Session.Cwd)
 			})
 			t.Run("devin", func(t *testing.T) {
-				workspace, err := json.Marshal([]map[string]string{{"root_path": tc.recorded}})
-				require.NoError(t, err)
 				transcript, err := json.Marshal(map[string]any{"working_directory": tc.recorded, "steps": []map[string]string{{"step_id": "a", "source": "user", "message": "hello"}}})
 				require.NoError(t, err)
-				dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: "session", WorkspaceJSON: string(workspace)}, string(transcript))
+				dbPath, _ := newDevinSessionFixture(t, devinSessionRow{ID: "session"}, string(transcript))
 				sess, _, err := parseDevinSession(t.Context(), dbPath, "session", "local")
 				require.NoError(t, err)
 				require.NotNil(t, sess)

@@ -37,6 +37,8 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 		if snapshot.SessionID == "grok:exact" {
 			assert.Equal(t, "/recorded/repo", snapshot.RootPath)
 			assert.True(t, snapshot.PathExact)
+		} else {
+			assert.False(t, snapshot.PathExact, snapshot.SessionID)
 		}
 	}
 	result, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})

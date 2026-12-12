@@ -15,12 +15,24 @@ func TestCopyOrphanedSnapshotsKeepsPathExact(t *testing.T) {
 	for _, id := range []string{"verified", "legacy"} {
 		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "codex"}))
 	}
-	_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = 'verified'`)
+	// A legacy Codex page copies under a new ID, so its snapshot is inserted
+	// from the source's by the mapped-orphan path.
+	insertSession(t, source, "codex:"+legacyRoll1, "app", func(s *Session) {
+		s.Agent = "codex"
+		s.FilePath = legacyPageFile(legacyRoll1)
+	})
+	_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id IN ('verified', 'codex:`+legacyRoll1+`')`)
+	require.NoError(t, err)
+	_, err = source.getWriter().ExecContext(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination")
+	insertSession(t, destination, "codex:"+legacyThread, "app", func(s *Session) { s.Agent = "codex" })
 	_, err = destination.CopyOrphanedDataFrom(ctx, path)
 	require.NoError(t, err)
+	var mapped int
+	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, "codex:"+legacyThread+"_"+legacyRoll1).Scan(&mapped))
+	require.Equal(t, 1, mapped)
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
 	for id, want := range map[string]int{"verified": 1, "legacy": 0} {
 		var got int

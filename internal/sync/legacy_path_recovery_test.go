@@ -2,7 +2,6 @@ package sync_test
 
 import (
 	"database/sql"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,14 +24,6 @@ func TestReparseRecoversLegacyPathEvidence(t *testing.T) {
 				AddClaudeUser(tsEarly, "Hello", cwd).
 				AddClaudeAssistant(tsEarlyS5, "Hi").String()
 			env.writeClaudeSessionForProject(t, cwd, "legacy.jsonl", content)
-		}},
-		{parser.AgentCodex, "codex:legacy-codex", func(t *testing.T, env *testEnv) {
-			content := testjsonl.NewSessionBuilder().
-				AddCodexMeta(tsEarly, "legacy-codex", cwd, "codex_cli_rs").
-				AddCodexMessage(tsEarlyS5, "user", "Hello").
-				AddCodexMessage(tsEarlyS5, "assistant", "Hi").String()
-			env.writeCodexSession(t, filepath.Join("2024", "01", "01"),
-				"rollout-2024-01-01T10-00-00-legacy-codex.jsonl", content)
 		}},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {

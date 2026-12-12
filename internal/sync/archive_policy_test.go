@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -142,6 +143,38 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 	status, err = database.ArchiveAttachmentStatus(t.Context(), key)
 	require.NoError(t, err)
 	assert.Zero(t, status.Pending)
+}
+
+func TestAttachedSourceWriteVerifiesSourceCwd(t *testing.T) {
+	t.Parallel()
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
+	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	cwd := t.TempDir()
+	root := writeCodexTranscriptRoot(t, id, strings.ReplaceAll(codexParityTranscript(id), "/workspace/project-a", cwd))
+	database := openTestDB(t)
+	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
+	p := db.ArchiveSourceProvenance{Attachment: key, ManifestID: "manifest", Source: db.ArchiveSourceIdentity{
+		ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
+	}}
+	require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
+	cfg := EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: device, IDPrefix: device + "~",
+		Ephemeral: true, ArchiveReparse: true, DiscardPendingWritesOnCancel: true, StagedCodexParseMinBytes: 1,
+		ArchiveWriteProvenance: func(_ *db.Session, native string) (db.ArchiveSessionProvenance, error) {
+			return db.ArchiveSessionProvenance{ArchiveSourceProvenance: p, NativeSessionID: native}, nil
+		},
+	}
+	parent := NewEngine(t.Context(), database, EngineConfig{Ephemeral: true})
+	defer parent.Close()
+	path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+id+".jsonl")
+	_, err := parent.SyncAttachedSource(t.Context(), p, "target", func() (EngineConfig, string, func() error, error) {
+		return cfg, path, func() error { return nil }, nil
+	}, nil)
+	require.NoError(t, err)
+	var exact bool
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE root_path = ?`, cwd).Scan(&exact))
+	assert.True(t, exact)
 }
 
 func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {

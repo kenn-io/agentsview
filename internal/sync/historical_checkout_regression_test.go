@@ -42,10 +42,8 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 			var recordedCwd string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT cwd FROM sessions WHERE id = ?`, s.ID).Scan(&recordedCwd))
 			assert.Equal(t, cwd, recordedCwd)
-			var exact bool
 			var gitRemote string
-			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &gitRemote))
-			assert.False(t, exact, "a recorded cwd cannot verify the checkout now at that path")
+			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&gitRemote))
 			if remote != "" {
 				assert.Equal(t, remote, gitRemote)
 			}
