@@ -378,11 +378,9 @@ func (s *junieParserState) session(
 	if project == "" {
 		project = "junie"
 	}
-	projectDir := strings.TrimSpace(summary.projectDir)
+	projectDir := firstPath(summary.projectDir)
 	cwd := projectDir
-	if filepath.IsAbs(projectDir) {
-		cwd = filepath.Clean(projectDir)
-	} else if !strings.HasPrefix(projectDir, "/") && !looksLikeWindowsPath(projectDir) {
+	if !filepath.IsAbs(projectDir) && !strings.HasPrefix(projectDir, "/") && !looksLikeWindowsPath(projectDir) {
 		cwd = ""
 	}
 

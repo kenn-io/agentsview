@@ -15,7 +15,7 @@ import (
 // zencoderCwdRe extracts the working directory from a Zencoder
 // system message's environment block.
 var zencoderCwdRe = regexp.MustCompile(
-	`Working directory:\s+(.+)`,
+	`Working directory:[\t ]([^\r\n]*)`,
 )
 
 // zencoderSessionIDRe extracts a subagent session ID from a
@@ -122,7 +122,7 @@ func (b *zencoderSessionBuilder) handleSystemMessage(
 
 	// Extract project from "Working directory: /path".
 	if m := zencoderCwdRe.FindStringSubmatch(content); len(m) > 1 {
-		cwd := strings.TrimSpace(m[1])
+		cwd := firstPath(m[1])
 		if b.cwd == "" {
 			b.cwd = cwd
 		}

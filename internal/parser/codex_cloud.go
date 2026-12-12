@@ -290,7 +290,7 @@ func (t *codexCloudThread) cwd() string {
 	if t.listing == nil {
 		return ""
 	}
-	return firstNonEmpty(t.environmentCwd, t.listing.Cwd)
+	return firstPath(t.environmentCwd, t.listing.Cwd)
 }
 
 func codexCloudEnvironmentCwd(environments []mirror.Environment) string {

@@ -221,6 +221,8 @@ func TestAntigravityWorkspacePath(t *testing.T) {
 		{uri: "file:///home/dev/proj", want: "/home/dev/proj"},
 		{uri: "file:///home/dev/proj/", want: "/home/dev/proj"},
 		{uri: "file:///home/dev/my%20proj", want: "/home/dev/my proj"},
+		{uri: "file:///work/proj%20", want: "/work/proj "},
+		{uri: "file:///work/a%5Cb", want: `/work/a\b`},
 		{uri: "file://localhost/home/dev/proj", want: "/home/dev/proj"},
 		{uri: "file:///", want: "/"},
 		{uri: "file:///c%3A/Users/dev/proj", want: `c:\Users\dev\proj`},

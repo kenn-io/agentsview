@@ -207,7 +207,7 @@ func parseReasonixSession(
 			b.model = meta.Model
 		}
 		sessionName = strings.TrimSpace(meta.TopicTitle)
-		cwd = strings.TrimSpace(meta.WorkspaceRoot)
+		cwd = firstPath(meta.WorkspaceRoot)
 		if cwd != "" {
 			project = ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 		}
