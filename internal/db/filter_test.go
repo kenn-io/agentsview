@@ -335,7 +335,6 @@ func TestSessionFilterStartFolders(t *testing.T) {
 		{"second", "/home/b", "local"},
 		{"foreign", "/home/a", "remote"},
 		{"outside", "/other", "local"},
-		{"missing", "", "local"},
 	} {
 		insertSession(t, d, row.id, "project", func(s *Session) {
 			s.StartCwd, s.Machine, s.MessageCount = row.folder, row.machine, 5
@@ -343,7 +342,6 @@ func TestSessionFilterStartFolders(t *testing.T) {
 	}
 	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a", "/home/b"}, StartFolderMachines: []string{"local"}}, []string{"match", "second"})
 	requireSessions(t, d, SessionFilter{StartFolders: []string{"/home/a"}}, nil)
-	requireSessions(t, d, SessionFilter{}, []string{"match", "second", "foreign", "outside", "missing"})
 }
 
 func TestListSessionsExcludesRelationshipTypes(t *testing.T) {

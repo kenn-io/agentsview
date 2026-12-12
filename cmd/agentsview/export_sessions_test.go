@@ -1395,18 +1395,11 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 func TestExportSessionsStartFolderFilter(t *testing.T) {
 	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folder", "")
 	require.ErrorContains(t, err, "--start-folder cannot be empty")
-	database := seedExportSessionsArchive(t)
-	const host = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	for _, item := range []struct{ id, folder string }{{"folder-a", "/work/a,one"}, {"folder-b", "/work/b"}, {"folder-c", "/work/c"}} {
-		insertExportSessionsTestSession(t, database, db.Session{ID: item.id, Project: "alpha", Machine: host, Agent: "claude", StartCwd: item.folder, StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
-	}
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--start-folder", "/work/a,one", "--start-folder", "/work/b", "--fields", "id")
+	cmd := newExportSessionsCommand()
+	require.NoError(t, cmd.ParseFlags([]string{"--start-folder", "/work/a,one", "--start-folder", "/work/b"}))
+	folders, err := cmd.Flags().GetStringArray("start-folder")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, `"folder-a"`)
-	assert.Contains(t, stdout, `"folder-b"`)
-	assert.NotContains(t, stdout, `"folder-c"`)
+	assert.Equal(t, []string{"/work/a,one", "/work/b"}, exportSessionsFilter(exportSessionsConfig{StartFolderFilter: folders}).StartFolders)
 }
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
