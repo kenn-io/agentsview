@@ -1398,9 +1398,9 @@ func TestGrokSourceRepository(t *testing.T) {
 		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/src/\uFFFD" }, ""},
 		{"same", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir }, ""},
 		{"inside", func(s *grokSummaryFields) { s.SourceWorkspaceDir = s.GitRootDir + "/sub" }, ""},
-		{"label", func(s *grokSummaryFields) { s.WorktreeLabel = "other" }, ""},
-		{"layout", func(s *grokSummaryFields) { s.GitRootDir = "/other/repo/task" }, ""},
-		{"source contains worktree", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/home/grok" }, ""},
+		{"label", func(s *grokSummaryFields) { s.WorktreeLabel = "other" }, "/src/repo"},
+		{"layout", func(s *grokSummaryFields) { s.GitRootDir = "/other/repo/task" }, "/src/repo"},
+		{"source contains worktree", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/home/grok" }, "/home/grok"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })

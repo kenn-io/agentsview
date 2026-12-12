@@ -157,18 +157,13 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 	require.NoError(t, err)
 	for _, s := range snapshots {
-		if s.SessionID == "grok:unverified" {
-			assert.Equal(t, export.WorktreeLinked, s.WorktreeRelationship)
-			assert.Equal(t, filepath.Join(root, "missing"), s.RepositoryPath)
-			assert.Equal(t, filepath.Join(root, "worktrees", "repo", "unverified"), s.WorktreeRootPath)
+		if s.SessionID == "grok:unverified" || s.SessionID == "grok:deleted" {
+			assert.Equal(t, export.WorktreeUnknown, s.WorktreeRelationship)
+			assert.Equal(t, s.RootPath, s.RepositoryPath)
 		}
-		if s.SessionID == "grok:linked" || s.SessionID == "grok:fork" || s.SessionID == "grok:subdir" || s.SessionID == "grok:deleted" {
+		if s.SessionID == "grok:linked" || s.SessionID == "grok:fork" || s.SessionID == "grok:subdir" {
 			assert.Equal(t, main, s.RepositoryPath)
-			expectedRoot := worktree
-			if s.SessionID == "grok:deleted" {
-				expectedRoot = deleted
-			}
-			assert.Equal(t, expectedRoot, s.WorktreeRootPath)
+			assert.Equal(t, worktree, s.WorktreeRootPath)
 			assert.Equal(t, export.WorktreeLinked, s.WorktreeRelationship)
 			assert.True(t, s.PathExact)
 		}

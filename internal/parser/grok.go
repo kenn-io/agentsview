@@ -1284,26 +1284,24 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 // a replacement character marks bytes that cannot be recovered.
 func grokSourceRoot(summary grokSummaryFields) string {
 	root := summary.GitRootDir
-	if !filepath.IsAbs(root) || !utf8.ValidString(root) || strings.ContainsRune(root, utf8.RuneError) {
+	if !grokExactPath(root) {
 		return ""
 	}
 	return root
 }
 
+func grokExactPath(path string) bool {
+	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, utf8.RuneError)
+}
+
 func grokSourceRepository(summary grokSummaryFields) string {
 	root := grokSourceRoot(summary)
 	source := summary.SourceWorkspaceDir
-	if summary.ProducerSessionKind != "worktree" || root == "" || summary.WorktreeLabel == "" ||
-		filepath.Base(root) != summary.WorktreeLabel || filepath.Base(filepath.Dir(filepath.Dir(root))) != "worktrees" ||
-		!filepath.IsAbs(source) || !utf8.ValidString(source) || strings.ContainsRune(source, utf8.RuneError) {
+	if summary.ProducerSessionKind != "worktree" || root == "" || !grokExactPath(source) {
 		return ""
 	}
 	rel, err := filepath.Rel(root, source)
 	if err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-		return ""
-	}
-	rel, err = filepath.Rel(source, root)
-	if err != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
 		return ""
 	}
 	return source
