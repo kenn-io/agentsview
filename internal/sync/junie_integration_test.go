@@ -203,6 +203,75 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 	assert.Equal(t, int64(1_250), usage[0].Cost.Microdollars)
 }
 
+func TestSyncJunieOversizedEvent(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session-one", "events.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"kind":"UserResponseEvent","prompt":"`)
+	require.NoError(t, err)
+	chunk := strings.Repeat("x", 1<<20)
+	for range 64 {
+		_, err = file.WriteString(chunk)
+		require.NoError(t, err)
+	}
+	_, err = file.WriteString(`"}` + "\n")
+	require.NoError(t, err)
+	oversized, err := file.Stat()
+	require.NoError(t, err)
+	_, err = file.WriteString(`{"kind":"UserPromptEvent","prompt":"Keep me"}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentJunie: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+	first := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, first.Failed)
+	require.Equal(t, 1, first.Synced)
+	stored, err := database.GetSessionFull(t.Context(), "junie:session-one")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, 1, stored.ParserMalformedLines)
+	unchanged := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, unchanged.Failed)
+	assert.Zero(t, unchanged.Synced)
+	assert.Equal(t, 1, unchanged.Skipped)
+
+	appendEvent := func(event string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = f.WriteString(event + "\n")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+	appendEvent(`{"kind":"UserResponseEvent","prompt":"Later"}`)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	messages, err := database.GetMessages(t.Context(), "junie:session-one", 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Keep me", messages[0].Content)
+	assert.Equal(t, "Later", messages[1].Content)
+
+	require.NoError(t, os.Truncate(path, oversized.Size()))
+	for _, event := range []string{"", `{"kind":"SessionTitleSetEvent","name":"Title only"}`} {
+		if event != "" {
+			appendEvent(event)
+		}
+		rewrite := engine.SyncAll(t.Context(), nil)
+		assert.Zero(t, rewrite.Failed)
+		assert.Zero(t, rewrite.Synced)
+		retained, err := database.GetMessages(t.Context(), "junie:session-one", 0, 10, true)
+		require.NoError(t, err)
+		assert.Equal(t, messages, retained)
+	}
+}
+
 func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

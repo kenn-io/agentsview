@@ -906,7 +906,7 @@ func TestOpenJuniePinnedFileRejectsReplacement(t *testing.T) {
 	require.ErrorContains(t, err, "changed while opening")
 }
 
-func TestJunieRejectsOversizedRecords(t *testing.T) {
+func TestJunieOversizedRecords(t *testing.T) {
 	for _, target := range []string{"events.jsonl", "index.jsonl"} {
 		t.Run(target, func(t *testing.T) {
 			root := t.TempDir()
@@ -930,14 +930,39 @@ func TestJunieRejectsOversizedRecords(t *testing.T) {
 			}
 			file, err := os.OpenFile(oversizedPath, os.O_WRONLY|os.O_APPEND, 0)
 			require.NoError(t, err)
-			_, err = file.WriteString(`{"sessionId":"session-one","kind":"UserResponseEvent","prompt":"` + strings.Repeat("x", maxLineSize) + `"}` + "\n")
-			require.NoError(t, err)
+			writeOversized := func() {
+				t.Helper()
+				_, err := file.WriteString(`{"sessionId":"session-one","kind":"UserResponseEvent","prompt":"`)
+				require.NoError(t, err)
+				chunk := strings.Repeat("x", 1<<20)
+				for written := 0; written < maxLineSize; written += len(chunk) {
+					_, err = file.WriteString(chunk)
+					require.NoError(t, err)
+				}
+				_, err = file.WriteString(`"}` + "\n")
+				require.NoError(t, err)
+			}
+			writeOversized()
+			if target == "events.jsonl" {
+				_, err = file.WriteString("invalid json\n" +
+					`{"kind":"UserResponseEvent","prompt":"After"}` + "\n" +
+					`{"kind":"SessionA2uxEvent","event":{"agentEvent":{"kind":"LlmResponseMetadataEvent","modelUsage":[{"inputTokens":12}]}}}` + "\n")
+				require.NoError(t, err)
+				writeOversized()
+			}
 			require.NoError(t, file.Close())
 
 			if target == "events.jsonl" {
 				outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-				require.ErrorContains(t, err, "record exceeds")
-				assert.Empty(t, outcome.Results)
+				require.NoError(t, err)
+				require.Len(t, outcome.Results, 1)
+				result := outcome.Results[0].Result
+				assert.Equal(t, 3, result.Session.MalformedLines, "two oversized records and one invalid line")
+				require.Len(t, result.Messages, 2)
+				assert.Equal(t, "Keep me", result.Messages[0].Content)
+				assert.Equal(t, "After", result.Messages[1].Content)
+				require.Len(t, result.Session.UsageEvents, 1)
+				assert.Equal(t, "junie:session-one:llm-response:5:0", result.Session.UsageEvents[0].DedupKey)
 			} else {
 				_, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: indexPath})
 				require.ErrorContains(t, err, "record exceeds")
