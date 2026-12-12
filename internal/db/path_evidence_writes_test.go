@@ -94,3 +94,42 @@ func TestSourceRecordedRemoteStaysBesideVerifiedCheckout(t *testing.T) {
 	require.Equal(t, "https://example.com/org/new.git", remote)
 	require.True(t, verified)
 }
+
+func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, repo, worktree  string
+		exact, remote, linked bool
+	}{
+		{name: "live probe", repo: "/main", worktree: "/work", linked: true},
+		{name: "verified root", repo: "/work", exact: true, linked: true},
+		{name: "different repository", repo: "/other"},
+		{name: "resolved remote", repo: "/work", exact: true, remote: true, linked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Session{ID: tc.name, Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
+			require.NoError(t, d.UpsertSession(ctx, s))
+			stored := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, PathExact: tc.exact, ObservedAt: time.Now()}
+			if tc.remote {
+				stored.GitRemote, stored.GitRemoteName = "https://example.com/org/app.git", "origin"
+				stored.RemoteResolution = export.ProjectResolutionResolved
+			}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, stored))
+			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, ObservedAt: stored.ObservedAt.Add(time.Hour)}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
+			var repo, worktree, relationship string
+			var exact bool
+			require.NoError(t, d.getReader().QueryRow(ctx, `SELECT repository_path, worktree_root_path, worktree_relationship, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&repo, &worktree, &relationship, &exact))
+			if tc.linked {
+				require.True(t, exact)
+				require.Equal(t, "/main", repo)
+				require.Equal(t, "/work", worktree)
+				require.Equal(t, string(export.WorktreeLinked), relationship)
+			} else {
+				require.False(t, exact)
+				require.Equal(t, tc.repo, repo)
+			}
+		})
+	}
+}
