@@ -36,7 +36,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ACTIVITY_MAX_CUSTOM_RANGE_MS = 365 * 24 * 60 * 60 * 1000;
 
 function isDateString(value: unknown): value is string {
-  return typeof value === "string" && DATE_RE.test(value);
+  return typeof value === "string" && parseLocalDate(value) !== null;
 }
 
 function dateOnly(value: string | undefined): string | undefined {

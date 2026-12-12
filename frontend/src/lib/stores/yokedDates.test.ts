@@ -60,6 +60,23 @@ describe("YokedDatesStore", () => {
     expect(store.seedForPanel()).toBeNull();
   });
 
+  it("rejects an impossible stored date", () => {
+    vi.stubGlobal(
+      "localStorage",
+      fakeStorage({
+        "yoked-dates": JSON.stringify({
+          version: 2,
+          enabled: true,
+          range: { from: "2026-02-30", to: "2026-03-05", mode: "fixed", updatedAt: 1 },
+        }),
+      }),
+    );
+    const store = new YokedDatesStore();
+
+    expect(store.range).toBeNull();
+    expect(store.seedForPanel()).toBeNull();
+  });
+
   it("hydrates an enabled version 2 rolling range", () => {
     const storage = fakeStorage({
       "yoked-dates": JSON.stringify({
