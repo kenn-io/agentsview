@@ -31,7 +31,8 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "gemini", Cwd: repo}
 	require.NoError(t, database.UpsertSession(ctx, sessA))
 
-	// A -> B (batch) -> stale A rejection -> real revert to A must succeed.
+	// The batch keeps A; a live observation writes B, rejects stale A, and
+	// then accepts a real revert to A.
 	setRemote("https://example.com/org/repo-a.git")
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
@@ -44,6 +45,11 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 		msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hi", Timestamp: start}},
 	}}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
+	// A full parse no longer treats checkout discovery as historical evidence.
+	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
+	require.NoError(t, err)
+	assert.Equal(t, "example.com/org/repo-a", snaps["sess-a"].NormalizedRemote)
+	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
 	// Simulate a stale cached entry from before B so the DB rejects it.
 	engine.projectIdentityMu.Lock()
@@ -54,7 +60,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	engine.projectIdentityMu.Unlock()
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
-	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
+	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/repo-b", snaps["sess-a"].NormalizedRemote)
 
