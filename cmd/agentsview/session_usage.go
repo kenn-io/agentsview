@@ -578,6 +578,10 @@ func resolveStoreSessionID(
 // when the figures cover subagent transcripts, so the reader can tell
 // why the total exceeds what the session's own file records.
 func renderSessionUsageHuman(w io.Writer, out *sessionUsageOutput) error {
+	return renderSessionUsageHumanAt(w, out, time.Local) //nolint:forbidigo // Display timestamps in the system's local timezone.
+}
+
+func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.Location) error {
 	label := func(name string) string {
 		return fmt.Sprintf("%-14s", name+":")
 	}
@@ -635,10 +639,10 @@ func renderSessionUsageHuman(w io.Writer, out *sessionUsageOutput) error {
 	if out.RefreshIncomplete {
 		fmt.Fprintln(w, "Usage refresh is incomplete. Saved totals may be out of date.")
 	}
-	if line := planUsageLine(out.Agent, out.Plan); line != "" {
+	if line := planUsageLine(out.Agent, out.Plan, loc); line != "" {
 		fmt.Fprintf(w, "%s %s\n", label("Plan usage"), sanitizeTerminal(line))
 	}
-	if line := captureCoverageLine(out.Coverage, out.Plan); line != "" {
+	if line := captureCoverageLine(out.Coverage, out.Plan, loc); line != "" {
 		fmt.Fprintf(w, "%s %s\n", label("Captured"), sanitizeTerminal(line))
 	}
 	return nil
@@ -689,7 +693,7 @@ func sessionTotalLine(total *db.SessionUsageTotal) string {
 
 // planUsageLine describes a session's plan usage in one line, "" for a
 // session that is not a codex-cloud chat and has no plan usage.
-func planUsageLine(agent string, plan *db.PlanUsageView) string {
+func planUsageLine(agent string, plan *db.PlanUsageView, loc *time.Location) string {
 	// A codex-cloud chat with nothing recorded yet has an empty row, so it
 	// counts as plan usage; it reads the same as having no row.
 	if plan == nil || (!hasPlanFigures(plan) && plan.OutcomeKind == "" &&
@@ -709,7 +713,7 @@ func planUsageLine(agent string, plan *db.PlanUsageView) string {
 		if plan.Final {
 			return "not reported by OpenAI"
 		}
-		return "not reported yet" + asOfLocal(cmp.Or(plan.OutcomeAt, plan.DataAsOf))
+		return "not reported yet" + asOfLocal(cmp.Or(plan.OutcomeAt, plan.DataAsOf), loc)
 	}
 	var parts []string
 	if plan.WeeklyPercent != nil {
@@ -721,7 +725,7 @@ func planUsageLine(agent string, plan *db.PlanUsageView) string {
 	if plan.Credits != nil {
 		parts = append(parts, planCredits(*plan.Credits)+" credits")
 	}
-	line := strings.Join(parts, ", ") + asOfLocal(plan.DataAsOf)
+	line := strings.Join(parts, ", ") + asOfLocal(plan.DataAsOf, loc)
 	if plan.DataStatus == "partial" {
 		if plan.Final {
 			line = "partial: " + line
@@ -733,7 +737,7 @@ func planUsageLine(agent string, plan *db.PlanUsageView) string {
 	// be stale; say what the later check found.
 	if plan.OutcomeKind != "" {
 		line += "; later, " + laterPlanCheck(plan.OutcomeKind)
-		if at := localTime(plan.OutcomeAt); at != "" {
+		if at := localTime(plan.OutcomeAt, loc); at != "" {
 			line += " (" + at + ")"
 		}
 		line += ", so these figures may be out of date"
@@ -804,12 +808,12 @@ func planCredits(credits string) string {
 // captureCoverageLine describes live token capture for a session, "" when
 // no live capture saw it.
 func captureCoverageLine(
-	coverage *db.CaptureCoverageView, plan *db.PlanUsageView,
+	coverage *db.CaptureCoverageView, plan *db.PlanUsageView, loc *time.Location,
 ) string {
 	if coverage == nil {
 		return ""
 	}
-	line := "tokens captured live" + asOfLocal(coverage.LastCaptureAt)
+	line := "tokens captured live" + asOfLocal(coverage.LastCaptureAt, loc)
 	if coverage.UncapturedTurns == 0 {
 		return line
 	}
@@ -829,7 +833,7 @@ func captureCoverageLine(
 	if plan == nil || plan.DataStatus != "available" || plan.OutcomeKind != "" || !hasPlanFigures(plan) {
 		return line
 	}
-	asOf := localTime(plan.DataAsOf)
+	asOf := localTime(plan.DataAsOf, loc)
 	if asOf == "" {
 		return line
 	}
@@ -841,8 +845,8 @@ func captureCoverageLine(
 
 // asOfLocal renders an RFC 3339 time as ", as of <local time>", or "" when
 // the time is absent or unreadable.
-func asOfLocal(ts string) string {
-	if t := localTime(ts); t != "" {
+func asOfLocal(ts string, loc *time.Location) string {
+	if t := localTime(ts, loc); t != "" {
 		return ", as of " + t
 	}
 	return ""
@@ -850,10 +854,10 @@ func asOfLocal(ts string) string {
 
 // localTime renders an RFC 3339 time in the local zone, or "" when the
 // time is absent or unreadable.
-func localTime(ts string) string {
+func localTime(ts string, loc *time.Location) string {
 	t, err := time.Parse(time.RFC3339Nano, ts)
 	if err != nil {
 		return ""
 	}
-	return t.Local().Format("2006-01-02 15:04 MST")
+	return t.In(loc).Format("2006-01-02 15:04 MST")
 }

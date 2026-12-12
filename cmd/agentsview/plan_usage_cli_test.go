@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -111,13 +110,7 @@ func TestPlanUsageNotesPlural(t *testing.T) {
 }
 
 func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
-	if os.Getenv("AGENTSVIEW_TEST_PLAN_LOCAL_TIME") != "1" {
-		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSessionUsageHumanShowsPlanUsage$")
-		cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_PLAN_LOCAL_TIME=1", "TZ=America/New_York")
-		output, err := cmd.CombinedOutput()
-		require.NoError(t, err, "%s", output)
-		return
-	}
+	loc := time.FixedZone("EST", -5*60*60)
 	for _, tc := range []struct {
 		name string
 		out  sessionUsageOutput
@@ -134,9 +127,9 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				Coverage: &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 2},
 			},
 			want: []string{
-				"Plan usage:    2.25% of weekly limit, 12.5% of 5-hour limit, 0 credits, as of 2026-10-02 05:30 EDT",
-				"Captured:      tokens captured live, as of 2026-10-01 08:30 EDT; 2 turns not captured, so some of their tokens may be missing from the totals; " +
-					"plan usage counts the ones that ran before 2026-10-02 05:30 EDT",
+				"Plan usage:    2.25% of weekly limit, 12.5% of 5-hour limit, 0 credits, as of 2026-10-02 04:30 EST",
+				"Captured:      tokens captured live, as of 2026-10-01 07:30 EST; 2 turns not captured, so some of their tokens may be missing from the totals; " +
+					"plan usage counts the ones that ran before 2026-10-02 04:30 EST",
 			},
 		},
 		{
@@ -146,7 +139,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				Coverage:     &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 2},
 			},
 			want: []string{
-				"Captured:      tokens captured live, as of 2026-10-01 08:30 EDT; 2 turns not captured, so some of their tokens may be missing from the totals",
+				"Captured:      tokens captured live, as of 2026-10-01 07:30 EST; 2 turns not captured, so some of their tokens may be missing from the totals",
 			},
 		},
 		{
@@ -160,7 +153,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				},
 			},
 			want: []string{
-				"Plan usage:    2.61% of weekly limit, <0.01% of 5-hour limit, 0 credits, as of 2026-10-02 05:30 EDT",
+				"Plan usage:    2.61% of weekly limit, <0.01% of 5-hour limit, 0 credits, as of 2026-10-02 04:30 EST",
 			},
 		},
 		{
@@ -189,9 +182,9 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				Coverage: &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 2},
 			},
 			want: []string{
-				"Plan usage:    2.25% of weekly limit, as of 2026-10-02 05:30 EDT; " +
-					"later, AgentsView could not check plan usage (2026-10-09 05:30 EDT), so these figures may be out of date",
-				"Captured:      tokens captured live, as of 2026-10-01 08:30 EDT; " +
+				"Plan usage:    2.25% of weekly limit, as of 2026-10-02 04:30 EST; " +
+					"later, AgentsView could not check plan usage (2026-10-09 04:30 EST), so these figures may be out of date",
+				"Captured:      tokens captured live, as of 2026-10-01 07:30 EST; " +
 					"2 turns not captured, so some of their tokens may be missing from the totals",
 			},
 		},
@@ -205,8 +198,8 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				},
 			},
 			want: []string{
-				"Plan usage:    2.25% of weekly limit, as of 2026-10-02 05:30 EDT; " +
-					"later, OpenAI's usage report left this chat out (2026-10-03 05:30 EDT), so these figures may be out of date",
+				"Plan usage:    2.25% of weekly limit, as of 2026-10-02 04:30 EST; " +
+					"later, OpenAI's usage report left this chat out (2026-10-03 04:30 EST), so these figures may be out of date",
 			},
 		},
 		{
@@ -219,8 +212,8 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				Coverage: &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 1},
 			},
 			want: []string{
-				"Captured:      tokens captured live, as of 2026-10-01 08:30 EDT; 1 turn not captured, so some of its tokens may be missing from the totals; " +
-					"plan usage counts it if it ran before 2026-10-02 05:30 EDT",
+				"Captured:      tokens captured live, as of 2026-10-01 07:30 EST; 1 turn not captured, so some of its tokens may be missing from the totals; " +
+					"plan usage counts it if it ran before 2026-10-02 04:30 EST",
 			},
 		},
 		{
@@ -233,7 +226,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 				Coverage: &db.CaptureCoverageView{LastCaptureAt: "2026-10-01T12:30:00Z", UncapturedTurns: 1},
 			},
 			want: []string{
-				"Captured:      tokens captured live, as of 2026-10-01 08:30 EDT; " +
+				"Captured:      tokens captured live, as of 2026-10-01 07:30 EST; " +
 					"1 turn not captured, so some of its tokens may be missing from the totals",
 			},
 		},
@@ -264,7 +257,7 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
-			require.NoError(t, renderSessionUsageHuman(&b, &tc.out))
+			require.NoError(t, renderSessionUsageHumanAt(&b, &tc.out, loc))
 			for _, line := range tc.want {
 				assert.Contains(t, b.String(), line+"\n")
 			}
