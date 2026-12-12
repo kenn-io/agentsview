@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -72,13 +73,13 @@ func (db *DB) prewarmTimezones(fallbackTimezone string) []string {
 // PrewarmDayKey names today's date in each prewarmed timezone. It changes when
 // a date rolls over, which moves the windows.
 func (db *DB) PrewarmDayKey(fallbackTimezone string) string {
-	key := ""
+	var key strings.Builder
 	for _, tz := range db.prewarmTimezones(fallbackTimezone) {
 		if loc, err := time.LoadLocation(tz); err == nil {
-			key += tz + "=" + time.Now().In(loc).Format("2006-01-02") + ";"
+			key.WriteString(tz + "=" + time.Now().In(loc).Format("2006-01-02") + ";")
 		}
 	}
-	return key
+	return key.String()
 }
 
 // PrewarmAnalyticsWindows fills the saved dashboard and tools parts for each
