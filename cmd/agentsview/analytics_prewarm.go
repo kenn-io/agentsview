@@ -18,23 +18,37 @@ func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *se
 	done := make(chan struct{})
 	wakes, unsubscribe := broadcaster.Subscribe()
 	zoneWakes := database.AnalyticsTimezoneWakes()
+	tz := localTimezone()
+	pass := func(ctx context.Context) error {
+		return database.PrewarmAnalyticsWindows(ctx, tz)
+	}
+	dayKey := func() string { return database.PrewarmDayKey(tz) }
 	go func() {
 		defer close(done)
 		defer unsubscribe()
-		tz := localTimezone()
-		for {
-			dayKey := database.PrewarmDayKey(tz)
-			if err := database.PrewarmAnalyticsWindows(ctx, tz); err != nil && ctx.Err() == nil {
-				log.Printf("analytics prewarm: %v", err)
-			}
-			if !waitForPrewarm(ctx, wakes, zoneWakes, func() bool {
-				return database.PrewarmDayKey(tz) != dayKey
-			}) {
-				return
-			}
-		}
+		runAnalyticsPrewarm(ctx, pass, dayKey, wakes, zoneWakes)
 	}()
 	return func() { cancel(); <-done }
+}
+
+// runAnalyticsPrewarm runs a pass at startup and after each wake until ctx
+// ends. A failed pass is logged and the windows fill on the next wake.
+func runAnalyticsPrewarm(
+	ctx context.Context,
+	pass func(context.Context) error,
+	dayKey func() string,
+	wakes <-chan server.Event,
+	zoneWakes <-chan struct{},
+) {
+	for {
+		key := dayKey()
+		if err := pass(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("analytics prewarm: %v", err)
+		}
+		if !waitForPrewarm(ctx, wakes, zoneWakes, func() bool { return dayKey() != key }) {
+			return
+		}
+	}
 }
 
 // waitForPrewarm blocks until another pass is due: a sync wake, a new

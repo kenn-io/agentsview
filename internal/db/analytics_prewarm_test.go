@@ -90,3 +90,20 @@ func TestNoteAnalyticsTimezoneIgnoresLocal(t *testing.T) {
 		require.Fail(t, "a real zone wakes the prewarm")
 	}
 }
+
+func TestPrewarmTimezonesKeepsTheNewestEight(t *testing.T) {
+	d := testDB(t)
+	zones := []string{
+		"Africa/Cairo", "America/Chicago", "America/New_York", "Asia/Tokyo",
+		"Australia/Sydney", "Europe/Berlin", "Europe/London", "Pacific/Auckland",
+		"America/Denver", "Asia/Kolkata",
+	}
+	for _, tz := range zones {
+		d.NoteAnalyticsTimezone(tz)
+	}
+	got := d.prewarmTimezones("UTC")
+	require.Len(t, got, 1+maxPrewarmZones)
+	require.NotContains(t, got, "Africa/Cairo", "the oldest zone is evicted")
+	require.NotContains(t, got, "America/Chicago", "the second oldest zone is evicted")
+	require.Contains(t, got, "Asia/Kolkata")
+}

@@ -15,9 +15,13 @@ var PrewarmWindowDays = []int{30, 90, 365, 0}
 // so the fill keys its saved parts for the zones real browsers use.
 type prewarmZones struct {
 	mu    sync.Mutex
-	seen  map[string]struct{}
+	seen  []string // oldest first, at most maxPrewarmZones
 	wakes chan struct{}
 }
+
+// maxPrewarmZones bounds the zones the fill covers; a new zone past it evicts
+// the oldest, since each zone costs a full pass on every wake.
+const maxPrewarmZones = 8
 
 // NoteAnalyticsTimezone records a request's timezone and wakes the prewarm
 // when it is new.
@@ -28,14 +32,16 @@ func (db *DB) NoteAnalyticsTimezone(tz string) {
 	z := &db.prewarmZones
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if _, ok := z.seen[tz]; ok {
+	if slices.Contains(z.seen, tz) {
 		return
 	}
-	if z.seen == nil {
-		z.seen = map[string]struct{}{}
+	if z.wakes == nil {
 		z.wakes = make(chan struct{}, 1)
 	}
-	z.seen[tz] = struct{}{}
+	if len(z.seen) == maxPrewarmZones {
+		z.seen = z.seen[1:]
+	}
+	z.seen = append(z.seen, tz)
 	select {
 	case z.wakes <- struct{}{}:
 	default:
@@ -49,7 +55,6 @@ func (db *DB) AnalyticsTimezoneWakes() <-chan struct{} {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if z.wakes == nil {
-		z.seen = map[string]struct{}{}
 		z.wakes = make(chan struct{}, 1)
 	}
 	return z.wakes
@@ -61,7 +66,7 @@ func (db *DB) prewarmTimezones(fallbackTimezone string) []string {
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	zones := []string{fallbackTimezone}
-	for tz := range z.seen {
+	for _, tz := range z.seen {
 		if tz != fallbackTimezone {
 			zones = append(zones, tz)
 		}
