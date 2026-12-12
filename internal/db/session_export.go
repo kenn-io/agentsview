@@ -1197,7 +1197,7 @@ func (db *DB) exportSessionSummariesTx(
 			txCache.projectRefMemo = make(map[export.ProjectIdentityObservation]export.ProjectReference, 64)
 		}
 		loaded, err := loadExportProjectReferencesWithDetails(
-			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, false, opts.wantsProjectRoot(),
+			ctx, tx, sessionExportIDs(resultRows), archiveScope, txCache.projectRefMemo, opts.wantsProjectRoot(),
 		)
 		if err != nil {
 			return SessionExportResult{}, err

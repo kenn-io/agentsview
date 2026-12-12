@@ -19,7 +19,6 @@ func (db *DB) reportingSessionReferences(
 		ids[i] = session.SessionID
 	}
 	return loadExportProjectReferences(ctx, tx, ids, scope, nil)
-
 }
 
 // Partition before aggregation so missing evidence cannot erase a known
