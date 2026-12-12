@@ -100,7 +100,7 @@ func TestChromeSetup(t *testing.T) {
 
 func TestChromeSetupAppImage(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("AppImage substitution is Linux-only")
+		t.Skip("AppImage is a Linux format")
 	}
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
