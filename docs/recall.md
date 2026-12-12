@@ -276,7 +276,9 @@ is encoded. Results always reflect the entries as the query reads them, so any
 entry deleted or rejected since the last build drops out automatically. Once lag
 passes the bound, vector and hybrid queries fail closed until the Recall store
 is rebuilt manually or by automatic refresh (when enabled), while lexical mode
-keeps working. For shared embedding configuration and endpoint privacy details,
+keeps working. During the Nomic-to-Arctic XS index rebuild, Recall vector and
+hybrid queries are unavailable while lexical queries continue to work. For
+shared embedding configuration and endpoint privacy details,
 see [Semantic Search](/docs/semantic-search/#enabling-vector).
 
 AgentsView ranks vector candidates before applying Recall filters. The embedding
