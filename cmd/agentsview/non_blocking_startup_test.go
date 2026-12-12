@@ -46,8 +46,8 @@ func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	release := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(release)
 
-	oldInspect := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	oldInstall := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
 	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
@@ -374,8 +374,8 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInspect := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	oldInstall := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
 	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
@@ -450,8 +450,8 @@ func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testi
 	releaseInspect := func() { releaseOnce.Do(func() { close(inspectRelease) }) }
 	t.Cleanup(releaseInspect)
 
-	oldInspect := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = oldInspect })
+	oldInstall := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
 	installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		enteredOnce.Do(func() { close(inspectEntered) })
 		select {
@@ -733,6 +733,8 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				idleFired := make(chan struct{})
 				var idleOnce sync.Once
+				// Under localModelUsable's one-minute timeout, so the stubbed
+				// install call stays blocked while the tracker's timer runs.
 				idleTracker := server.NewIdleTracker(10*time.Second, func() {
 					idleOnce.Do(func() { close(idleFired) })
 				})
@@ -747,8 +749,8 @@ func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 					releaseInspect()
 				}
 
-				oldInspect := installLocalEmbeddings
-				defer func() { installLocalEmbeddings = oldInspect }()
+				oldInstall := installLocalEmbeddings
+				defer func() { installLocalEmbeddings = oldInstall }()
 				installLocalEmbeddings = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
 					inspectEnteredOnce.Do(func() { close(inspectEntered) })
 					select {

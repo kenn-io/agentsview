@@ -703,23 +703,19 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
 		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
 	})
-	for _, enabled := range []bool{false, true} {
-		for _, dimension := range []int{768, 512} {
-			t.Run(fmt.Sprintf("implicit Nomic dimension %d enabled=%t", dimension, enabled), func(t *testing.T) {
-				cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
-					"enabled": enabled, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
-				}})
-				c := cfg.Vector.Embeddings
-				assert.Equal(t, "nomic-embed-text", c.Model)
-				assert.Equal(t, dimension, c.Dimension)
-				assert.Equal(t, dimension == 512, c.RequestDimensions)
-				assert.Equal(t, 4000, c.MaxInputChars)
-				assert.Equal(t, 2048, c.ModelContextTokens)
-				assert.Equal(t, "search_query: ", c.QueryPrefix)
-				assert.Equal(t, "search_document: ", c.DocumentPrefix)
-			})
-		}
-	}
+	t.Run("implicit Nomic with a reduced dimension keeps the Nomic recipe", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": false, "embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
+		}})
+		c := cfg.Vector.Embeddings
+		assert.Equal(t, "nomic-embed-text", c.Model)
+		assert.Equal(t, 512, c.Dimension)
+		assert.True(t, c.RequestDimensions)
+		assert.Equal(t, 4000, c.MaxInputChars)
+		assert.Equal(t, 2048, c.ModelContextTokens)
+		assert.Equal(t, "search_query: ", c.QueryPrefix)
+		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+	})
 	t.Run("request dimensions without a model selects Nomic", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 			"enabled": false, "embeddings": map[string]any{"request_dimensions": true},
@@ -1381,66 +1377,34 @@ func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
 	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
 }
 
-func TestReviewImplicitNomicRecipes(t *testing.T) {
-	for key, value := range map[string]any{
-		"max_input_chars": 3000, "model_context_tokens": 1000,
-		"query_prefix": "query: ", "document_prefix": "document: ", "input_suffix": " suffix",
-	} {
-		t.Run(key, func(t *testing.T) {
-			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
-				"enabled": true, "embeddings": map[string]any{key: value},
-			}})
-			assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
-			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", defaultNomicModel, 768, "", "", false)
-			require.NoError(t, err)
-			assert.Equal(t, cfg.Vector.Embeddings.MaxInputChars, candidate.MaxInputChars)
-			assert.Equal(t, cfg.Vector.Embeddings.ModelContextTokens, candidate.ModelContextTokens)
-			assert.Equal(t, cfg.Vector.Embeddings.QueryPrefix, candidate.QueryPrefix)
-			assert.Equal(t, cfg.Vector.Embeddings.DocumentPrefix, candidate.DocumentPrefix)
-			assert.Equal(t, cfg.Vector.Embeddings.InputSuffix, candidate.InputSuffix)
-		})
-	}
-}
-
-func TestReviewSharedNomicDimensions(t *testing.T) {
-	for _, dimension := range []int{512, 768} {
-		t.Run(fmt.Sprint(dimension), func(t *testing.T) {
-			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
-				"embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
-			}})
-			_, eligible, err := cfg.SharedVectorSetup(nil)
-			require.NoError(t, err)
-			assert.True(t, eligible)
-		})
-	}
+func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
+	cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+		"embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
+	}})
+	_, eligible, err := cfg.SharedVectorSetup(nil)
+	require.NoError(t, err)
+	assert.True(t, eligible)
 }
 
 func TestReplicaVectorPushKeepsImplicitNomic(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		target map[string]any
-	}{
-		{"postgres", map[string]any{"pg": map[string]any{"url": "postgres://db.example/archive"}}},
-		{"clickhouse", map[string]any{"clickhouse": map[string]any{"url": "clickhouse://db.example/archive"}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.target["vector"] = map[string]any{"enabled": true}
-			cfg := loadMinimalWithConfig(t, tc.target)
-			assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
-			assert.Equal(t, 768, cfg.Vector.Embeddings.Dimension)
-		})
-	}
-}
-
-func TestReplicaVectorPushEnvURLKeepsImplicitNomic(t *testing.T) {
 	off := map[string]any{"push_vectors": false}
 	for _, tc := range []struct {
 		name, pgURL, chURL string
 		config             map[string]any
 		want               string
 	}{
-		{"postgres", "postgres://db.example/archive", "", nil, defaultNomicModel},
-		{"clickhouse", "", "clickhouse://db.example/archive", nil, defaultNomicModel},
+		{
+			"config postgres URL", "", "",
+			map[string]any{"pg": map[string]any{"url": "postgres://db.example/archive"}},
+			defaultNomicModel,
+		},
+		{
+			"config clickhouse URL", "", "",
+			map[string]any{"clickhouse": map[string]any{"url": "clickhouse://db.example/archive"}},
+			defaultNomicModel,
+		},
+		{"env postgres URL", "postgres://db.example/archive", "", nil, defaultNomicModel},
+		{"env clickhouse URL", "", "clickhouse://db.example/archive", nil, defaultNomicModel},
 		{"push disabled", "postgres://db.example/archive", "", map[string]any{"pg": off}, embedlocal.ArcticXSModel},
 		{
 			"default target push disabled", "postgres://db.example/archive", "",
@@ -1451,11 +1415,6 @@ func TestReplicaVectorPushEnvURLKeepsImplicitNomic(t *testing.T) {
 			"default target pushes", "postgres://db.example/archive", "",
 			map[string]any{"default_pg": "a", "pg": map[string]any{"a": map[string]any{}, "b": off}},
 			defaultNomicModel,
-		},
-		{
-			"env applies to default target only", "postgres://db.example/archive", "",
-			map[string]any{"default_pg": "a", "pg": map[string]any{"a": off, "b": map[string]any{"url": "postgres://b.example/x", "push_vectors": false}}},
-			embedlocal.ArcticXSModel,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

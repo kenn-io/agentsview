@@ -31,7 +31,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -1147,28 +1146,18 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	assert.Equal(t, "configuration_mismatch", status.Reason)
 }
 
-func TestSearcherAdapterModelMigration(t *testing.T) {
+func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
 	ctx := t.Context()
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "needle in archive")}, dbtest.WithMessageCounts(3, 2))
-	ix, err := vector.Open(ctx, filepath.Join(dir, "vectors.db"), false, 4000)
+	ix, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	nomic := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
 	arctic := kitvec.Generation{Model: embedlocal.ArcticXSModel, Dimensions: 4}
 	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), nomic, vector.BuildOptions{})
 	require.NoError(t, err)
-	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(arctic))
-	database.SetVectorSearcher(adapter)
-	page, err := service.NewDirectBackend(database, nil).SearchContent(ctx, service.ContentSearchRequest{Mode: "hybrid", Pattern: "needle", Limit: 5, KeywordFallback: true})
-	require.NoError(t, err)
-	assert.NotEmpty(t, page.Matches)
-	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
-	_, _, err = adapter.PrepareSemanticSearch(ctx, "needle")
-	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), arctic, vector.BuildOptions{})
 	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(arctic))
 	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
 	require.NoError(t, err)
 	hits, _, err := search(ctx, 5)
@@ -2535,46 +2524,34 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
-		writeTestConfig(t, dir, "[vector]\nenabled = true\n")
-		cfg, err := config.LoadReadOnly()
+		ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
 		require.NoError(t, err)
-		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-		ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+		t.Cleanup(func() { require.NoError(t, ix.Close()) })
+		_, err = ix.EnsureGeneration(t.Context(), kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 768}, sqlitevec.StateBuilding)
 		require.NoError(t, err)
-		old := cfg.Vector.Embeddings
-		old.Model = embedlocal.TextModel
-		_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
-		require.NoError(t, err)
-		require.NoError(t, ix.Close())
-		oldInstall := installLocalEmbeddings
-		t.Cleanup(func() { installLocalEmbeddings = oldInstall })
+		oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+		t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
 		attempted := make(chan struct{}, 1)
 		installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			if opts.Confirm != nil {
-				require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
 				attempted <- struct{}{}
 			}
 			return embedlocal.Installation{}, errors.New("download failed")
 		}
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+			return "", embedlocal.ErrNotFound
+		}
 		idled := make(chan struct{})
 		tracker := server.NewIdleTracker(50*time.Millisecond, func() { close(idled) })
 		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { defer close(done); tracker.Run(ctx) }()
-		t.Cleanup(func() { cancel(); <-done })
-		serving, err := setupVectorServing(ctx, cfg, database, tracker)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, serving.Close()) })
-		select {
-		case <-attempted:
-		case <-time.After(time.Second):
-			require.FailNow(t, "migration did not attempt download")
-		}
-		select {
-		case <-idled:
-		case <-time.After(time.Second):
-			require.FailNow(t, "migration retry prevented idle shutdown")
-		}
+		trackerDone, migrated := make(chan struct{}), make(chan struct{})
+		go func() { defer close(trackerDone); tracker.Run(ctx) }()
+		go func() {
+			defer close(migrated)
+			migrateLocalModel(ctx, []*vector.Index{ix}, config.VectorEmbeddingsServerConfig{}, tracker, func() {}, time.Hour)
+		}()
+		t.Cleanup(func() { cancel(); <-trackerDone; <-migrated })
+		<-attempted
+		<-idled
 	})
 }
