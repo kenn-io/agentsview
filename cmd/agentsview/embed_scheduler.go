@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
-	"go.kenn.io/kit/vector/sqlitevec"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -783,14 +782,12 @@ type vectorServing struct {
 // hasLiveNomic reports whether any index holds a Nomic generation that is not retired.
 func hasLiveNomic(ctx context.Context, indexes []*vector.Index) (bool, error) {
 	for _, ix := range indexes {
-		generations, err := ix.Generations(ctx)
+		found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
 		if err != nil {
 			return false, err
 		}
-		for _, generation := range generations {
-			if generation.Model == embedlocal.TextModel && generation.State != string(sqlitevec.StateRetired) {
-				return true, nil
-			}
+		if found {
+			return true, nil
 		}
 	}
 	return false, nil

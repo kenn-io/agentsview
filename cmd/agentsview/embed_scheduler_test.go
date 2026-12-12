@@ -1179,6 +1179,26 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	assert.NotEmpty(t, hits)
 }
 
+func TestHasLiveNomicDoesNotReadMirror(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "vectors.db")
+	ix, err := vector.Open(ctx, path, false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	_, err = ix.EnsureGeneration(ctx, kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 384}, sqlitevec.StateActive)
+	require.NoError(t, err)
+
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(ctx, "ALTER TABLE vector_messages RENAME TO unavailable_mirror")
+	require.NoError(t, err)
+
+	found, err := hasLiveNomic(ctx, []*vector.Index{ix})
+	require.NoError(t, err, "model detection should only read generation metadata")
+	assert.True(t, found)
+}
+
 func TestMigrateLocalModel(t *testing.T) {
 	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
 	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
