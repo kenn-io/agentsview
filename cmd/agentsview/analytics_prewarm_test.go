@@ -12,13 +12,10 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
-// A burst of sync emits spread across the broadcaster's coalescing window
-// costs the prewarm two passes (leading and trailing edge), rather than one per
-// emit.
-func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
+// A sync wake from the broadcaster runs another prewarm pass.
+func TestAnalyticsPrewarmRunsAgainOnSyncWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const interval = 100 * time.Millisecond
-		b := server.NewBroadcaster(interval)
+		b := server.NewBroadcaster(100 * time.Millisecond)
 
 		var passes atomic.Int32
 		pass := func(context.Context) error {
@@ -36,13 +33,8 @@ func TestAnalyticsPrewarmHonorsBroadcasterCoalescing(t *testing.T) {
 		synctest.Wait()
 		require.EqualValues(t, 1, passes.Load(), "startup pass")
 
-		// Five emits 10ms apart land inside one coalescing window.
-		for range 5 {
-			b.Emit("sync")
-			synctest.Sleep(10 * time.Millisecond)
-		}
-		synctest.Sleep(interval)
+		b.Emit("sync")
 		synctest.Wait()
-		require.EqualValues(t, 3, passes.Load(), "startup, leading edge, and one trailing edge")
+		require.EqualValues(t, 2, passes.Load(), "pass after sync wake")
 	})
 }

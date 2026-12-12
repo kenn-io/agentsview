@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPrewarmAnalyticsWindowsSavesEachWindow(t *testing.T) {
+func TestPrewarmAnalyticsWindowsFillsEachWindow(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	ctx := t.Context()
