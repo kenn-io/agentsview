@@ -3803,6 +3803,7 @@ func TestDeletedLinkedWorktreeProjectKeepsNoDiscoveredRepository(t *testing.T) {
 	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
 	assert.Empty(t, observations[0].GitBranch)
 	assert.Empty(t, observations[0].NormalizedRemote)
+	assert.Equal(t, export.ProjectResolutionUnknown, observations[0].RemoteResolution)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)

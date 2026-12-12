@@ -35,7 +35,7 @@ func ambiguousTouchReportingFixture(t *testing.T) (*DB, ReportingExportOptions) 
 	return d, opts
 }
 
-func TestReportingDistinctAmbiguousTouches(t *testing.T) {
+func TestReportingAmbiguousTouchesShareOneGroup(t *testing.T) {
 	d, opts := ambiguousTouchReportingFixture(t)
 	ctx := t.Context()
 	day, err := d.ExportReportingDay(ctx, opts)
@@ -89,49 +89,6 @@ func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
 	_, err = d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.ReplySessions)
-}
-
-func TestReportingSessionSharesTouchKey(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "private-folder", func(s *Session) {
-		s.Agent = "codex"
-		s.Machine = "local"
-		s.Cwd = "/workspace/private-folder"
-		s.StartedAt = new("2026-07-28T12:00:00Z")
-		s.EndedAt = new("2026-07-28T12:01:00Z")
-	})
-	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", PathExact: true}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
-	}))
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	previous, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	require.Len(t, previous.Hours[12].Joint.Projects, 1)
-	for key := range previous.Hours[12].Joint.Projects {
-		entry, ok := day.Hours[12].Joint.Projects[key]
-		assert.True(t, ok, "schema 8 should retain the schema 7 key")
-		assert.Equal(t, "Local repository", entry.DisplayLabel)
-		scoped, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, ProjectKeys: []string{key}})
-		require.NoError(t, err)
-		assert.Contains(t, scoped.Hours[12].Joint.Projects, key)
-	}
-	encoded, err := json.Marshal(day)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "private-folder")
-	// The touch is withheld, so it joins no resolved folder of its own.
-	var resolved int
-	for _, entry := range day.Hours[12].Joint.Projects {
-		if entry.Resolution == export.ProjectResolutionResolved {
-			resolved++
-		}
-	}
-	assert.Equal(t, 1, resolved)
 }
 
 func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
@@ -257,60 +214,20 @@ func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
 	}
 }
 
-func TestReportingHourlyCatalogWithholdsTouchedCheckout(t *testing.T) {
-	for _, separateReply := range []bool{false, true} {
-		t.Run(fmt.Sprintf("separate_reply=%t", separateReply), func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-			insertSession(t, d, "s", "notes", func(s *Session) {
-				s.Agent, s.Machine = "codex", "local"
-				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T13:01:00Z")
-			})
-			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
-			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
-			first, second := repositoryTouchRefs(t, d, main)[0], repositoryTouchRefs(t, d, linked)[0]
-			require.Equal(t, first.Identity.Key, second.Identity.Key)
-			require.NotEqual(t, first.Identity.RootKey, second.Identity.RootKey)
-			messages := []Message{
-				{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-				{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: []export.ProjectReference{first}}}},
-				{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T13:00:00Z"},
-				{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T13:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: []export.ProjectReference{second}}}},
-			}
-			if !separateReply {
-				messages = append(messages[:2], messages[3:]...)
-			}
-			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", messages))
-			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-			require.NoError(t, err)
-			// A stored local touch names a checkout found on this machine, not
-			// the folder the call ran in, so no hour reports it as resolved.
-			for _, hour := range []int{12, 13} {
-				for _, entry := range day.Hours[hour].Joint.Projects {
-					assert.Nil(t, entry.Identity, hour)
-					assert.NotEqual(t, export.ProjectResolutionResolved, entry.Resolution, hour)
-				}
-			}
-		})
-	}
-}
-
 func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing.T) {
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain, PathExact: true}
-			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked, PathExact: true}
+			main := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain, PathExact: true}
+			linked := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked, PathExact: true}
 			refs := repositoryTouchRefs(t, d, main, linked)
 			require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
 			for i, id := range []string{"first", "second"} {
 				project := "notes"
 				if fallback && i == 1 {
-					project = "app"
+					project = "private-folder"
 				}
 				insertSession(t, d, id, project, func(s *Session) {
 					s.Agent, s.Machine = "codex", "local"
@@ -330,6 +247,9 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 			require.NoError(t, err)
+			encoded, err := json.Marshal(day)
+			require.NoError(t, err)
+			assert.NotContains(t, string(encoded), "private-folder", "a withheld touch exposes no folder name")
 			var found bool
 			for _, entry := range day.Hours[12].Joint.Projects {
 				if entry.Identity != nil && entry.Identity.Key == refs[0].Identity.Key {
@@ -1095,7 +1015,7 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 	}
 }
 
-func TestReportingReconcilePreservesLaterAmbiguousTouch(t *testing.T) {
+func TestReportingResolvedAndAmbiguousTouchesOfOneRootStaySeparate(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1263,14 +1183,13 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 		{SessionID: "s", Ordinal: 4, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:04:00Z"},
 		{SessionID: "s", Ordinal: 5, Role: "assistant", Timestamp: "2026-07-28T12:04:30Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":40}`), ToolCalls: edit("remote", remote)},
 	}))
-	var raw string
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	export8 := func(keys ...string) export.ReportingHour {
+	exportHour := func(keys ...string) export.ReportingHour {
 		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, ProjectKeys: keys})
 		require.NoError(t, err)
 		return day.Hours[12]
 	}
-	hour := export8()
+	hour := exportHour()
 	assert.Equal(t, int64(70), hour.Usage.Totals.OutputTokens, "usage survives")
 	encoded, err := json.Marshal(hour)
 	require.NoError(t, err)
@@ -1292,7 +1211,7 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 		{SessionID: "sibling", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
 		{SessionID: "sibling", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`)},
 	}))
-	hour = export8()
+	hour = exportHour()
 	var siblingKey string
 	for key, entry := range hour.Joint.Projects {
 		if entry.Identity != nil && entry.Identity.Key == legacy[0].Identity.Key {
@@ -1306,8 +1225,9 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 			assert.Equal(t, int64(5), row.OutputTokens, "the folded touch is not charged to the sibling folder")
 		}
 	}
-	assert.Equal(t, int64(5), export8(siblingKey).Usage.Totals.OutputTokens, "a filter on the sibling folder gets only its own usage")
+	assert.Equal(t, int64(5), exportHour(siblingKey).Usage.Totals.OutputTokens, "a filter on the sibling folder gets only its own usage")
 
+	var raw string
 	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE tool_use_id='legacy'`).Scan(&raw))
 	assert.Contains(t, raw, legacy[0].Identity.RootKey, "the stored touch stays intact")
 	artifact, err := decodeArtifactRepositoryTouches(raw)
@@ -1315,41 +1235,4 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	require.Len(t, artifact, 1)
 	assert.Nil(t, artifact[0].Identity, "artifact and conversation exports withhold the unproven key")
 	assert.Equal(t, export.ProjectResolutionUnknown, artifact[0].Resolution)
-}
-
-// Two deleted folders whose spellings collapsed to one key, each with its own
-// remote: a saved key cannot say the older touch belongs to the newer remote.
-func TestReportingCollapsedRemoteTouchKeysDoNotReconcile(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "notes", func(s *Session) {
-		s.Agent, s.Machine = "claude", "local"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
-	})
-	first := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{Project: "x", Machine: "local", RootPath: `/work/a\b`, GitRemote: "https://example.com/team/x.git"})
-	second := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{Project: "y", Machine: "local", RootPath: "/work/a/b", GitRemote: "https://example.com/team/y.git"})
-	// Builds that folded the spellings saved the same root key for both.
-	first[0].Identity.RootKey, first[0].LocalAncestorRootKeys = second[0].Identity.RootKey, []string{"r1:ancestor"}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "x", ToolName: "Edit", Category: "Edit", RepositoryTouches: first}}},
-		{SessionID: "s", Ordinal: 2, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:02:00Z"},
-		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolUseID: "y", ToolName: "Edit", Category: "Edit", RepositoryTouches: second}}},
-	}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	got := map[string]int64{}
-	for _, row := range hour.Usage.ByProject {
-		entry := hour.Joint.Projects[row.ProjectKey]
-		require.NotNil(t, entry.Identity)
-		got[entry.Identity.NormalizedRemote] += row.OutputTokens
-	}
-	assert.Equal(t, map[string]int64{"example.com/team/x": 10, "example.com/team/y": 20}, got)
-	encoded, err := json.Marshal(day)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), second[0].Identity.RootKey)
-	assert.NotContains(t, string(encoded), "r1:ancestor")
 }

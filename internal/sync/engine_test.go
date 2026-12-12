@@ -6146,53 +6146,6 @@ func TestSessionWithoutIdentityStillUsesOrdinaryUpsert(t *testing.T) {
 	assert.Empty(t, stored.Project)
 }
 
-func TestProjectIdentityKeepsLinkedWorktreeCheckoutUnknown(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	mainRoot := filepath.Join(t.TempDir(), "main")
-	linkedRoot := filepath.Join(t.TempDir(), "feature")
-	gitDir := filepath.Join(mainRoot, ".git")
-	linkedGitDir := filepath.Join(gitDir, "worktrees", "feature")
-	require.NoError(t, os.MkdirAll(linkedGitDir, 0o755))
-	require.NoError(t, os.MkdirAll(linkedRoot, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(gitDir, "config"), []byte(
-		"[remote \"origin\"]\n\turl = https://github.com/acme/app.git\n",
-	), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedRoot, ".git"), []byte(
-		"gitdir: "+linkedGitDir+"\n",
-	), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "commondir"),
-		[]byte("../..\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "HEAD"),
-		[]byte("ref: refs/heads/feature/receipts\n"), 0o644))
-
-	e := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: parser.ParsedSession{
-			ID: "linked-identity", Project: "app", Machine: "laptop",
-			Agent: parser.AgentCodex, Cwd: linkedRoot, StartedAt: time.Now(),
-		},
-	}}, syncWriteDefault, true)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	observations, err := database.ListProjectIdentityObservations(
-		t.Context(), []string{"app"},
-	)
-	require.NoError(t, err)
-	require.Len(t, observations, 1)
-	// A linked worktree found today does not prove the session's checkout.
-	assert.Equal(t, linkedRoot, observations[0].RootPath)
-	assert.Empty(t, observations[0].RepositoryPath)
-	assert.Empty(t, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeUnknown,
-		observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
-	assert.Empty(t, observations[0].GitBranch)
-	assert.Empty(t, observations[0].NormalizedRemote)
-	assert.Equal(t, export.ProjectResolutionUnknown, observations[0].RemoteResolution)
-}
-
 func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
@@ -6220,6 +6173,13 @@ func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, firstObservedAt, observations[0].ObservedAt)
+
+	// A folder whose name ends in a space keeps it in the stored root.
+	spaced := filepath.Join(root, "repo ")
+	require.NoError(t, os.Mkdir(spaced, 0o755))
+	obs, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "spaced", Machine: "laptop", Agent: "codex", Cwd: spaced})
+	require.True(t, ok)
+	assert.Equal(t, spaced, obs.RootPath)
 }
 
 func TestProjectIdentityObservationCachesLocalGitDiscovery(t *testing.T) {

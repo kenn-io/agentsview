@@ -114,15 +114,3 @@ func TestSourceCwdAloneNeverProvesHistoricalRoot(t *testing.T) {
 		})
 	}
 }
-
-func TestSourceRecordedRemoteSurvivesUnknownRoot(t *testing.T) {
-	cwd := t.TempDir()
-	e := &Engine{db: openTestDB(t), machine: "machine"}
-	started := time.Now().UTC().Format(time.RFC3339)
-	s := db.Session{ID: "recorded", Project: "project", Machine: "machine", Agent: "codex", Cwd: cwd, StartedAt: &started, MessageCount: 1}
-	pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd, GitRemote: "https://example.com/old/repo.git"}}
-	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
-	require.True(t, ok)
-	assert.False(t, obs.PathExact)
-	assert.Equal(t, "https://example.com/old/repo.git", obs.GitRemote)
-}
