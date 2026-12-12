@@ -4888,7 +4888,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if err != nil {
 			return err
 		}
-		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultModel && c.Vector.Embeddings.Model != defaultNomicModel) {
+		if c.Vector.Embeddings.Servers != nil || c.Vector.Embeddings.DefaultServer != "" || (c.Vector.Embeddings.Model != "" && c.Vector.Embeddings.Model != defaultNomicModel) {
 			return nil
 		}
 		section, _ := existing["vector"].(map[string]any)
@@ -4896,7 +4896,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 			return nil
 		}
 		embeddings, _ := section["embeddings"].(map[string]any)
-		if model, _ := embeddings["model"].(string); model != "" && model != defaultModel && model != defaultNomicModel {
+		if model, _ := embeddings["model"].(string); model != "" && model != defaultNomicModel {
 			return nil
 		}
 		if _, ok := embeddings["servers"]; ok {

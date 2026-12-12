@@ -1386,6 +1386,23 @@ func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
 	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
 }
 
+func TestReviewSharedServerPreservesExplicitGranite(t *testing.T) {
+	for _, clearLoadedModel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clear loaded model=%t", clearLoadedModel), func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+				"embeddings": map[string]any{"model": embedlocal.Granite30MModel, "dimension": 384},
+			}})
+			if clearLoadedModel {
+				cfg.Vector.Embeddings.Model = ""
+			}
+			named := &embedlocal.Server{URL: "https://embed.example/v1", Model: "other-model", Dimensions: 4}
+			_, eligible, err := cfg.SharedVectorSetup(named)
+			require.NoError(t, err)
+			assert.False(t, eligible, "an explicit Granite model must not be replaced by the shared server")
+		})
+	}
+}
+
 func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
 	cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 		"embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
