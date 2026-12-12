@@ -523,14 +523,13 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		guess   string
 	}{
 		{"clean quiet two hours", state("clean", old), "", "unknown", "waiting for approval"},
-		{"finished turn automated-looking prompt", func(s *db.Session) {
+		{"automated flag alone does not end a finished turn", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.IsAutomated = true
 		}, "", "waiting_on_user", "the turn finished"},
 		{"finished turn non-interactive run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
 			s.SessionKind = parser.SessionKindNonInteractive
-			s.IsAutomated = true
 		}, "", "ended", "nobody to reply"},
 		{"finished turn automated sdk-cli run", func(s *db.Session) {
 			state("awaiting_user", old)(s)
@@ -543,8 +542,11 @@ func TestGetSessionOverview_Status(t *testing.T) {
 		}, "", "ended", "nobody to reply"},
 		{"finished turn subagent", func(s *db.Session) {
 			state("awaiting_user", old)(s)
-			s.RelationshipType = "subagent"
+			s.RelationshipType, s.ParentSessionID = "subagent", new("parent")
 		}, "", "ended", "nobody to reply"},
+		{"Claude /exit ends the session", func(s *db.Session) {
+			state(string(parser.TerminationToolCallPending), recent)(s)
+		}, "/exit", "ended", ""},
 		// Only Claude records /exit as a command; elsewhere it's plain prompt text.
 		{"plain exit prompt outside Claude", func(s *db.Session) {
 			state(string(parser.TerminationToolCallPending), recent)(s)
