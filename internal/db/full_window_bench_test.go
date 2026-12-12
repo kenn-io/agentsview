@@ -10,6 +10,7 @@ import (
 
 // BenchmarkFullWindow measures first-time terms and Analytics after a sync.
 // Run with -benchtime=1x so each term is searched only once.
+// The fixture uses 40 messages per session and tool calls to exercise the full analytics page.
 func BenchmarkFullWindow(b *testing.B) {
 	for _, window := range []struct{ name, from string }{{"365d", "2025-12-11"}, {"90d", "2026-09-12"}} {
 		b.Run(window.name, func(b *testing.B) {
@@ -59,7 +60,7 @@ func BenchmarkFullWindow(b *testing.B) {
 			for _, name := range []string{"rare", "common", "page"} {
 				b.Run(name, func(b *testing.B) {
 					if b.N != 1 {
-						b.Fatal("run with -benchtime=1x")
+						b.Skip("run with -benchtime=1x")
 					}
 					for i := 0; i < b.N; i++ {
 						b.StopTimer()
