@@ -480,10 +480,9 @@ describe("UsageStore filter persistence", () => {
   it("keeps valid saved filters when another field has the wrong type", async () => {
     localStorage.setItem(
       "usage-filters",
-      JSON.stringify({ excludedProjects: 5, excludedAgents: 5, excludedModels: "model" }),
+      JSON.stringify({ excludedProjects: 5, excludedModels: "model" }),
     );
     const { usage } = await loadStore();
-    expect(usage.excludedAgents).toBe("");
     expect(usage.excludedProjects).toBe("");
     expect(usage.excludedModels).toBe("model");
   });

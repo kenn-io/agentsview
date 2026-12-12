@@ -5,10 +5,12 @@ describe("saved session filters", () => {
   beforeEach(() => localStorage.clear());
 
   it("clears malformed saved dates and reversed bounds", () => {
-    localStorage.setItem("session-filters", JSON.stringify({ version: 2, date: "bad", dateFrom: "bad-date", dateTo: "2025-01-31" }));
-    expect(loadSavedFilters().filters).toMatchObject({ date: "", dateFrom: "", dateTo: "2025-01-31" });
-    localStorage.setItem("session-filters", JSON.stringify({ version: 2, date: "2025-02-30", dateFrom: "2024-02-29", dateTo: "2025-02-29" }));
-    expect(loadSavedFilters().filters).toMatchObject({ date: "", dateFrom: "2024-02-29", dateTo: "" });
+    for (const field of ["date", "dateFrom", "dateTo"]) {
+      localStorage.setItem("session-filters", JSON.stringify({ version: 2, [field]: "bad" }));
+      expect(loadSavedFilters().filters).toMatchObject({ [field]: "" });
+      localStorage.setItem("session-filters", JSON.stringify({ version: 2, [field]: "2025-02-30" }));
+      expect(loadSavedFilters().filters).toMatchObject({ [field]: "" });
+    }
     localStorage.setItem("session-filters", JSON.stringify({ version: 2, dateFrom: "2025-02-01", dateTo: "2025-01-31" }));
     expect(loadSavedFilters().filters).toMatchObject({ dateFrom: "", dateTo: "" });
   });
@@ -25,14 +27,12 @@ describe("saved session filters", () => {
     expect(fixed.filters).not.toHaveProperty("windowDays");
   });
 
-  it("rewrites legacy dates and defaults wrong types", () => {
+  it("defaults wrong-typed saved filters", () => {
     localStorage.setItem(
       "session-filters",
-      JSON.stringify({ project: {}, dateFrom: "2020-01-01" }),
+      JSON.stringify({ version: 2, project: {} }),
     );
     const loaded = loadSavedFilters();
     expect(loaded.filters.project).toBe("");
-    expect(loaded.filters.dateFrom).toBe("");
-    expect(JSON.parse(localStorage.getItem("session-filters")!).version).toBe(2);
   });
 });

@@ -5,7 +5,7 @@ import type { SearchResponse } from "../api/generated/index.js";
 import type { DbContentMatch, ServiceContentSearchResult } from "../api/generated/index.js";
 import {
   SEARCH_MODE_STORAGE_KEY,
-  createSearchStore as createStore,
+  createSearchStore as newSearchStore,
   type SearchMode,
 } from "./search.svelte.js";
 import { reportErrorShown, reportTelemetry } from "../utils/telemetry.js";
@@ -48,9 +48,9 @@ function memoryStorage(initial: Record<string, string> = {}) {
   };
 }
 
-function createSearchStore(storage: Pick<Storage, "getItem" | "setItem"> | null) {
-  vi.stubGlobal("localStorage", storage ?? memoryStorage());
-  return createStore();
+function createSearchStore(storage: Pick<Storage, "getItem" | "setItem">) {
+  vi.stubGlobal("localStorage", storage);
+  return newSearchStore();
 }
 
 function fullTextResponse(query: string, count = 1): SearchResponse {
@@ -155,7 +155,7 @@ describe("SearchStore", () => {
 
   it("works without storage", () => {
     vi.stubGlobal("localStorage", undefined);
-    const store = createStore();
+    const store = newSearchStore();
     store.setMode("semantic");
     expect(store.mode).toBe("semantic");
   });
@@ -705,7 +705,7 @@ describe("SearchStore telemetry", () => {
   });
 
   it("counts a palette open once when it ends on an accepted empty result", async () => {
-    const store = createSearchStore(null);
+    const store = createSearchStore(memoryStorage());
     const emptyCount = () =>
       vi.mocked(reportTelemetry).mock.calls.filter(([event]) => event === "search_empty").length;
     const run = async (query: string, results: number) => {
