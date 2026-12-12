@@ -78,9 +78,11 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 			require.Equal(t, machine == hour.LocalMachineID, entry.StartFolderOnly)
 		}
 	}
+	markers := make(map[string]bool)
 	for _, entry := range hour.Joint.Projects {
-		require.Equal(t, entry.DisplayLabel != "local" && entry.DisplayLabel != "notes", entry.StartFolderOnly)
+		markers[entry.DisplayLabel] = entry.StartFolderOnly
 	}
+	require.Equal(t, map[string]bool{"local": false, "this-host": true, "old-name": true, "notes": false}, markers)
 }
 
 func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
@@ -88,19 +90,20 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
 	seedTouchSession(t, d, "s", "codex", "notes", "/home/example", obs, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, obs)})
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
+	owned := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", RepositoryPath: "/workspace/lib", GitRemote: "https://example.com/org/lib.git", RemoteResolution: export.ProjectResolutionResolved}
+	seedTouchSession(t, d, "owner", "codex", "lib", "/home/example", owned, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, owned)})
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id IN (?, ?)", "/home/example", "s", "owner")
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
-	var found bool
+	markers := make(map[string]bool)
 	for _, entry := range day.Hours[12].Joint.Projects {
 		if entry.Resolution == export.ProjectResolutionResolved {
-			found = true
-			require.False(t, entry.StartFolderOnly)
+			markers[entry.DisplayLabel] = entry.StartFolderOnly
 		}
 	}
-	require.True(t, found, "identified repository must appear in the report")
+	require.Equal(t, map[string]bool{"app": false, "lib": true}, markers)
 }
 
 func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
