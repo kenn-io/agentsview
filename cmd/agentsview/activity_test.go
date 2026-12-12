@@ -36,9 +36,6 @@ func TestNewActivityCommand_RegistersReport(t *testing.T) {
 
 func TestResolveCLIActivitySelection(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	oldNow := activityReportNow
 	activityReportNow = func() time.Time {
 		return time.Date(2026, 3, 9, 2, 30, 0, 0, time.UTC)

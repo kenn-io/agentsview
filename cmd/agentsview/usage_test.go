@@ -664,9 +664,6 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 		t.Skip("requires the Windows local timezone resolver")
 	}
 	t.Setenv("TZ", "")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	expected, err := tzlocal.LocalTZ()
 	require.NoError(t, err)
 	require.NotEmpty(t, expected)
@@ -693,7 +690,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 
 	base, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "",
 		dailyUsageQuery{Filter: db.UsageFilter{
-			Timezone: time.Now().Location().String(),
+			Timezone: time.FixedZone("Eastern Standard Time", -5*60*60).String(),
 		}, NoDefaultRange: true})
 	assert.Equal(t, dailyUsageReport{}, base)
 	require.EqualError(t, err,
@@ -717,11 +714,8 @@ func TestUsageDateForTimezoneFallsBackToUTC(t *testing.T) {
 	assert.Equal(t, "2026-07-04", usageDateForTimezone(now, "not/a-zone"))
 }
 
-func TestRunUsageDailyDefaultsToMappedLocalTimezone(t *testing.T) {
+func TestRunUsageDailyDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	dataDir := newAgentDataDir(t)
 	var gotTimezone string
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -736,11 +730,8 @@ func TestRunUsageDailyDefaultsToMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "America/New_York", gotTimezone)
 }
 
-func TestRunUsageStatuslineDefaultsToMappedLocalTimezone(t *testing.T) {
+func TestRunUsageStatuslineDefaultsToTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 	dataDir := newAgentDataDir(t)
 	var gotTimezone string
 	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -755,11 +746,8 @@ func TestRunUsageStatuslineDefaultsToMappedLocalTimezone(t *testing.T) {
 	assert.Equal(t, "America/New_York", gotTimezone)
 }
 
-func TestCursorUsageWindowUsesMappedLocalTimezone(t *testing.T) {
+func TestCursorUsageWindowUsesTimezoneFromTZ(t *testing.T) {
 	t.Setenv("TZ", "America/New_York")
-	oldLocal := time.Local                                         //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	time.Local = time.FixedZone("Eastern Standard Time", -5*60*60) //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
-	t.Cleanup(func() { time.Local = oldLocal })                    //nolint:forbidigo // Exercise report formatting and date buckets in the local calendar timezone.
 
 	loc := timeutil.LocalLocation()
 	assert.Equal(t, "America/New_York", loc.String())

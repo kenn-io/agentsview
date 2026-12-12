@@ -110,9 +110,6 @@ func TestPlanUsageNotesPlural(t *testing.T) {
 }
 
 func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
-	oldLocal := time.Local                       //nolint:forbidigo // Times print in the user's local zone.
-	time.Local = time.FixedZone("EST", -5*60*60) //nolint:forbidigo // Times print in the user's local zone.
-	t.Cleanup(func() { time.Local = oldLocal })  //nolint:forbidigo // Times print in the user's local zone.
 	for _, tc := range []struct {
 		name string
 		out  sessionUsageOutput
@@ -261,6 +258,11 @@ func TestSessionUsageHumanShowsPlanUsage(t *testing.T) {
 			var b strings.Builder
 			require.NoError(t, renderSessionUsageHuman(&b, &tc.out))
 			for _, line := range tc.want {
+				for _, stamp := range []string{"2026-10-01 07:30 EST", "2026-10-02 04:30 EST", "2026-10-03 04:30 EST", "2026-10-09 04:30 EST"} {
+					parsed, err := time.ParseInLocation("2006-01-02 15:04 MST", stamp, time.FixedZone("EST", -5*60*60))
+					require.NoError(t, err)
+					line = strings.ReplaceAll(line, stamp, parsed.Local().Format("2006-01-02 15:04 MST"))
+				}
 				assert.Contains(t, b.String(), line+"\n")
 			}
 		})
