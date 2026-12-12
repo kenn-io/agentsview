@@ -442,6 +442,15 @@ func TestGetTrendsTermsSQLiteTimestampFallback(t *testing.T) {
 	insertMessages(t, d,
 		Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "seam", Timestamp: "not-a-time", ContentLength: 4},
 	)
+	invalid := "not-a-time"
+	insertSession(t, d, "s2", "proj-a", func(s *Session) {
+		s.StartedAt = &invalid
+		s.MessageCount = 1
+		s.UserMessageCount = 1
+	})
+	insertMessages(t, d, Message{SessionID: "s2", Role: "user", Content: "seam", Timestamp: invalid})
+	_, err := d.rawWriter().ExecContext(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, created, "s2")
+	require.NoError(t, err)
 	terms, err := ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
 	got, err := d.GetTrendsTerms(ctx, AnalyticsFilter{
@@ -450,6 +459,9 @@ func TestGetTrendsTermsSQLiteTimestampFallback(t *testing.T) {
 	require.NoError(t, err, "GetTrendsTerms")
 	assert.Equal(t, 1, trendSeriesByTerm(got.Series)["seam"].Total,
 		"fallback timestamp total")
+	got, err = d.trendsTerms(ctx, AnalyticsFilter{From: "2024-06-04", To: "2024-06-04", Timezone: "UTC"}, terms, "day")
+	require.NoError(t, err)
+	assert.Equal(t, 1, trendSeriesByTerm(got.Series)["seam"].Total)
 }
 
 func TestGetTrendsTermsSQLiteExcludesLegacySystemPrefixes(t *testing.T) {
