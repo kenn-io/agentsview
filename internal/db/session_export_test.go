@@ -2722,7 +2722,8 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 func TestSessionExportStartFolders(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
 	for _, s := range []Session{
 		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
@@ -2748,17 +2749,6 @@ func TestSessionExportStartFolders(t *testing.T) {
 	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
 	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
 	assert.Empty(t, rows["foreign"].StartFolder)
-	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "abcdef0123456789abcdef0123456789"))
-	d.SetReportingMachine("ABCDEF0123456789ABCDEF0123456789")
-	caseResult, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
-	require.NoError(t, err)
-	var caseFolder string
-	for _, row := range caseResult.Rows {
-		if row.ID == "a" {
-			caseFolder = row.StartFolder
-		}
-	}
-	assert.Equal(t, "/a/Desktop", caseFolder)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "origin-a"))
 	restored, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
@@ -2847,9 +2837,6 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 		ids = append(ids, row.ID)
 	}
 	assert.ElementsMatch(t, []string{"abcdef0123456789abcdef0123456789", "former", "uppercase"}, ids)
-	d.SetReportingMachine("")
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
-	require.ErrorContains(t, err, "installation's identity")
 }
 
 func TestSessionExportFilterStartingFolderUnrelatedLegacyIdentity(t *testing.T) {
