@@ -117,6 +117,7 @@ func TestWindowsTerminalOpener(t *testing.T) {
 	dir := `C:\my project\folder`
 	cmd := launchTerminalInDir(t.Context(), *terminal, dir)
 	assert.Equal(t, []string{bin, "-d", dir}, cmd.Args)
+	assert.Nil(t, launchResumeInOpener(t.Context(), *terminal, "claude", "claude --resume", dir))
 }
 
 func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {

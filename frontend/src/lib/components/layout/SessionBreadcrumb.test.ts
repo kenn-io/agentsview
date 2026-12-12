@@ -2088,7 +2088,7 @@ describe("SessionBreadcrumb", () => {
         (el) => el.textContent === "Open in",
       );
       expect(section).toBeTruthy();
-      // The resume list names it too; the entry after the section opens the folder.
+      expect(Array.from(document.querySelectorAll(".open-menu-item")).filter((el) => el.textContent?.includes("Windows Terminal"))).toHaveLength(1);
       const opener = section!.nextElementSibling as HTMLButtonElement;
       expect(opener.textContent).toContain("Windows Terminal");
       opener.click();

@@ -80,7 +80,7 @@ export class SessionOpeners {
 
   readonly canCopyCommand = $derived(this.session ? canResumeSession(this.session) : false);
 
-  readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal"));
+  readonly terminalOpeners = $derived(this.openers.filter((o) => o.kind === "terminal" && o.id !== "windows-terminal"));
 
   readonly claudeDesktopOpener = $derived(
     this.session?.agent === "claude"
