@@ -23,17 +23,16 @@ import (
 
 func newAgentCommand() *cobra.Command {
 	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory by installing skills, a SessionStart hook, and the agentsview MCP server.", GroupID: groupMeta}
-	var force, replace bool
+	var force bool
 	mcp := true
 	cmd := agentsetup.NewCommand(agentsetup.Options{
 		SetupCommand: "agentsview agent setup",
 		Items: func(agent string) ([]agentsetup.Item, error) {
-			return setupItems(agent, force, replace, true)
+			return setupItems(agent, force, true)
 		},
 	})
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		replace, _ = cmd.Flags().GetBool("replace")
 		if mcp {
 			return run(cmd, args)
 		}
@@ -44,8 +43,7 @@ func newAgentCommand() *cobra.Command {
 		check, _ := cmd.Flags().GetBool("check")
 		setup := agentsetup.NewCommand(agentsetup.Options{
 			Agents: agents, CheckOnly: check, SetupCommand: "agentsview agent setup --mcp=false",
-			ReplaceForeign: replace,
-			Items:          func(agent string) ([]agentsetup.Item, error) { return setupItems(agent, force, replace, false) },
+			Items: func(agent string) ([]agentsetup.Item, error) { return setupItems(agent, force, false) },
 		})
 		if err := setup.Flags().Set("json", cmd.Flag("json").Value.String()); err != nil {
 			return err
@@ -71,7 +69,7 @@ func newAgentCommand() *cobra.Command {
 	return group
 }
 
-func setupItems(agent string, force, replace, withMCP bool) ([]agentsetup.Item, error) {
+func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	var harness skills.Harness
 	switch agent {
 	case "claude":
@@ -165,25 +163,23 @@ func setupItems(agent string, force, replace, withMCP bool) ([]agentsetup.Item, 
 		if force {
 			return forceMCP(ctx, agentmcp.Agent(agent), installMCP)
 		}
-		if !replace {
-			status, err := mcp.Check(ctx)
+		status, err := mcp.Check(ctx)
+		if err != nil {
+			return err
+		}
+		command, err := ownMCPEntry(agentmcp.Agent(agent))
+		if err != nil {
+			return err
+		}
+		if status.State == agentsetup.StateForeign {
+			return errors.New(
+				"existing agentsview MCP entry differs; rerun with --force")
+		}
+		if command != "" {
+			// Record the old registration before moving its executable path.
+			_, err := agentmcp.Install(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(command)})
 			if err != nil {
 				return err
-			}
-			command, err := ownMCPEntry(agentmcp.Agent(agent))
-			if err != nil {
-				return err
-			}
-			if status.State == agentsetup.StateForeign {
-				return errors.New(
-					"existing agentsview MCP entry differs; rerun with --force")
-			}
-			if command != "" {
-				// Record the old registration before moving its executable path.
-				_, err := agentmcp.Install(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServerRunning(command)})
-				if err != nil {
-					return err
-				}
 			}
 		}
 		return installMCP(ctx)

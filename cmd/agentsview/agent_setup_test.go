@@ -349,22 +349,6 @@ func TestAgentSetupForcePreservesLegacyCodexOptions(t *testing.T) {
 	assert.Equal(t, 45, entry.StartupTimeoutSec)
 }
 
-func TestAgentSetupReplaceTakesOverForeignMCP(t *testing.T) {
-	for _, config := range mcpConfigs {
-		t.Run(config.agent, func(t *testing.T) {
-			home := t.TempDir()
-			setDoctorMemoryTestEnvironment(t, home)
-			fakeAgent(t, config.agent, "")
-			path := filepath.Join(home, config.config)
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
-			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--replace")
-			require.NoError(t, err, out)
-			requireMCPCheckOK(t, config.agent)
-		})
-	}
-}
-
 func TestAgentSetupUpdatesOrProtectsSkillChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
