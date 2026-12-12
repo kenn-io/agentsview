@@ -92,6 +92,12 @@ export class SessionOpeners {
 
   readonly fileOpeners = $derived(this.openers.filter((o) => o.kind === "files"));
 
+  // Windows Terminal opens the session's folder like an editor does; other
+  // terminals only resume the session.
+  readonly folderTerminalOpeners = $derived(
+    this.openers.filter((o) => o.id === "windows-terminal"),
+  );
+
   readonly showDropdown = $derived(
     sync.hostSessionActionsAvailable &&
       (this.canCopyCommand ||
@@ -99,6 +105,7 @@ export class SessionOpeners {
         (this.isLocal &&
           (this.editorOpeners.length > 0 ||
             this.fileOpeners.length > 0 ||
+            this.folderTerminalOpeners.length > 0 ||
             (this.sessionDir !== null && !!this.session?.file_path)))),
   );
 

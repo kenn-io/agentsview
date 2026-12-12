@@ -2066,6 +2066,43 @@ describe("SessionBreadcrumb", () => {
     }
   });
 
+  it("offers Windows Terminal under Open in and opens the session folder", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "windows-terminal", name: "Windows Terminal", kind: "terminal", bin: "wt.exe" }],
+    });
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "C:\\project" });
+    vi.mocked(SessionsService.postApiV1SessionsByIdOpen).mockResolvedValueOnce({
+      launched: true,
+      opener: "Windows Terminal",
+      path: "C:\\project",
+    });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude", { id: "claude:abc-123" }), onBack: () => {} },
+    });
+    try {
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+      await tick();
+      const section = Array.from(document.querySelectorAll(".open-menu-section")).find(
+        (el) => el.textContent === "Open in",
+      );
+      expect(section).toBeTruthy();
+      // The resume list names it too; the entry after the section opens the folder.
+      const opener = section!.nextElementSibling as HTMLButtonElement;
+      expect(opener.textContent).toContain("Windows Terminal");
+      opener.click();
+      await vi.waitFor(() =>
+        expect(SessionsService.postApiV1SessionsByIdOpen).toHaveBeenCalledWith(
+          { id: "claude:abc-123" },
+          { opener_id: "windows-terminal" },
+        ),
+      );
+    } finally {
+      await unmount(component);
+    }
+  });
+
   describe("plan usage", () => {
     const cloudSession = () => makeSession("codex-cloud", { id: "codex-cloud:thread-a" });
 
