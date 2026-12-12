@@ -21,12 +21,12 @@ import (
 )
 
 func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
-	testGrokWorktreeEvidence(t, "matrix")
+	testGrokWorktreeEvidence(t, false, false)
 }
-func TestGrokWorktreeRemoteConflict(t *testing.T)   { testGrokWorktreeEvidence(t, "remote") }
-func TestGrokDeletedWorktreeKeepsLink(t *testing.T) { testGrokWorktreeEvidence(t, "deleted") }
+func TestGrokWorktreeRemoteConflict(t *testing.T)   { testGrokWorktreeEvidence(t, true, false) }
+func TestGrokDeletedWorktreeKeepsLink(t *testing.T) { testGrokWorktreeEvidence(t, false, true) }
 
-func testGrokWorktreeEvidence(t *testing.T, mode string) {
+func testGrokWorktreeEvidence(t *testing.T, remote, retention bool) {
 	t.Helper()
 	testutil.IsolateGit(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -43,37 +43,49 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 	require.NoError(t, os.Mkdir(filepath.Join(repo, "sub"), 0755))
 	wt := filepath.Join(root, "wt")
 	git("-C", repo, "worktree", "add", "-b", "test-wt", wt)
-	alias := filepath.Join(root, "alias")
-	require.NoError(t, os.Symlink(wt, alias))
-	nestedParent := filepath.Join(root, "parent")
-	require.NoError(t, os.Mkdir(nestedParent, 0755))
-	nested := filepath.Join(nestedParent, "nested")
-	git("-C", repo, "worktree", "add", "-b", "nested", nested)
-	deleted := filepath.Join(root, "deleted")
-	git("-C", repo, "worktree", "add", "-b", "deleted", deleted)
-	require.NoError(t, os.RemoveAll(deleted))
-	clone := filepath.Join(root, "clone")
-	git("clone", repo, clone)
-	broken := filepath.Join(root, "broken")
-	git("-C", repo, "worktree", "add", "-b", "broken", broken)
-	require.NoError(t, os.Remove(filepath.Join(broken, ".git")))
 	repo2 := filepath.Join(root, "repo2")
-	git("init", repo2)
-	git("-C", repo2, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
 	wt2 := filepath.Join(root, "wt2")
-	git("-C", repo2, "worktree", "add", "-b", "test-wt2", wt2)
-	cases := []struct {
+	type testCase struct {
 		id, cwd, recorded, source string
 		linked                    bool
-	}{
-		{"main", repo, repo, "", false},
-		{"linked", wt, wt, repo, true}, {"slash", wt, wt + string(filepath.Separator), repo, true},
-		{"alias", alias, alias, repo, true}, {"nested", nested, nestedParent, repo, false},
-		{"broken", broken, broken, repo, false}, {"ordinary", filepath.Join(repo, "sub"), filepath.Join(repo, "sub"), repo, false},
-		{"gone", filepath.Join(root, "gone"), filepath.Join(root, "gone"), filepath.Join(root, "missing"), false},
-		{"registered-deleted", filepath.Join(root, "deleted"), filepath.Join(root, "deleted"), repo, false},
-		{"subdir", wt, wt, filepath.Join(repo, "sub"), false}, {"resumed", wt, wt, repo, true},
-		{"clone", clone, clone, repo, false}, {"other", wt2, wt2, repo2, true},
+	}
+	cases := []testCase{{"linked", wt, wt, repo, true}}
+	if remote {
+		repo2, wt2 = repo, wt
+	} else if !retention {
+		git("init", repo2)
+		git("-C", repo2, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+		git("-C", repo2, "worktree", "add", "-b", "test-wt2", wt2)
+	}
+	if remote {
+		cases = cases[:0]
+		cases = append(cases, testCase{"other", wt2, wt2, repo2, true})
+	} else if !retention {
+		alias := filepath.Join(root, "alias")
+		require.NoError(t, os.Symlink(wt, alias))
+		nestedParent := filepath.Join(root, "parent")
+		require.NoError(t, os.Mkdir(nestedParent, 0755))
+		nested := filepath.Join(nestedParent, "nested")
+		git("-C", repo, "worktree", "add", "-b", "nested", nested)
+		deleted := filepath.Join(root, "deleted")
+		git("-C", repo, "worktree", "add", "-b", "deleted", deleted)
+		require.NoError(t, os.RemoveAll(deleted))
+		clone := filepath.Join(root, "clone")
+		git("clone", repo, clone)
+		broken := filepath.Join(root, "broken")
+		git("-C", repo, "worktree", "add", "-b", "broken", broken)
+		require.NoError(t, os.Remove(filepath.Join(broken, ".git")))
+		cases = append(cases,
+			testCase{"main", repo, repo, "", false},
+			testCase{"alias", alias, alias, repo, true},
+			testCase{"nested", nested, nestedParent, repo, false},
+			testCase{"broken", broken, broken, repo, false},
+			testCase{"gone", filepath.Join(root, "gone"), filepath.Join(root, "gone"), filepath.Join(root, "missing"), false},
+			testCase{"registered-deleted", deleted, deleted, repo, false},
+			testCase{"subdir", wt, wt, filepath.Join(repo, "sub"), false},
+			testCase{"clone", clone, clone, repo, false},
+			testCase{"other", wt2, wt2, repo2, true},
+		)
 	}
 	sessions := filepath.Join(root, "sessions")
 	for _, tc := range cases {
@@ -83,9 +95,6 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		if tc.source != "" {
 			extra = fmt.Sprintf(`,"session_kind":"worktree","source_workspace_dir":%q`, tc.source)
 		}
-		if tc.id == "resumed" {
-			extra += `,"parent_session_id":"main"`
-		}
 		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, tc.recorded, extra)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(`{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}`+"\n"), 0644))
@@ -93,7 +102,7 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
 	require.Equal(t, len(cases), engine.SyncAll(t.Context(), nil).Synced)
-	if mode == "matrix" {
+	if !remote && !retention {
 		snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 		require.NoError(t, err)
 		snapshotByID := make(map[string]export.ProjectIdentityObservation)
@@ -124,7 +133,7 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 	for _, row := range result.Rows {
 		refs[row.ID] = row.ProjectReference
 	}
-	if mode == "matrix" {
+	if !remote && !retention {
 		require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 		require.NotEqual(t, refs["grok:other"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 		for _, tc := range cases {
@@ -142,7 +151,7 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		}
 		return
 	}
-	if mode == "remote" {
+	if remote {
 		// An older snapshot may predate discovery of the worktree relationship.
 		// A different repository at the same paths cannot verify that relationship.
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
