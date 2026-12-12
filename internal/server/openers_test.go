@@ -86,13 +86,37 @@ func TestOpenerCandidatesFor(t *testing.T) {
 			assert.Equal(t, "Explorer", files[0].name)
 			assert.Equal(t, tc.wantExe, files[0].bins[0])
 
-			assert.Equal(t, ids(openerCandidates, notFiles), ids(got, notFiles))
+			assert.Equal(t, append([]string{"windows-terminal"}, ids(openerCandidates, notFiles)...), ids(got, notFiles))
 		})
 	}
 
 	t.Run("darwin", func(t *testing.T) {
 		assert.Equal(t, darwinOpenerCandidates, openerCandidatesFor("darwin"))
 	})
+}
+
+func TestWindowsTerminalOpener(t *testing.T) {
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+	bin := filepath.Join(binDir, "wt.exe")
+	openers := findOpeners(openerCandidatesFor("windows"))
+	for _, o := range openers {
+		assert.NotEqual(t, "windows-terminal", o.ID)
+	}
+	require.NoError(t, os.WriteFile(bin, []byte("fixture"), 0o755))
+	openers = findOpeners(openerCandidatesFor("windows"))
+	var terminal *Opener
+	for _, o := range openers {
+		if o.ID == "windows-terminal" {
+			terminal = &o
+		}
+	}
+	require.NotNil(t, terminal)
+	assert.Equal(t, "Windows Terminal", terminal.Name)
+	assert.Equal(t, "terminal", terminal.Kind)
+	dir := `C:\my project\folder`
+	cmd := launchTerminalInDir(t.Context(), *terminal, dir)
+	assert.Equal(t, []string{bin, "-d", dir}, cmd.Args)
 }
 
 func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {

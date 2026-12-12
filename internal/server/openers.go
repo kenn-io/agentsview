@@ -127,6 +127,7 @@ func openerCandidatesFor(goos string) []openerCandidate {
 			[]string{systemRoot + `\explorer.exe`},
 			"",
 		}}
+		candidates = append(candidates, openerCandidate{"windows-terminal", "Windows Terminal", "terminal", []string{"wt.exe"}, ""})
 		for _, c := range openerCandidates {
 			if c.kind != "files" {
 				candidates = append(candidates, c)
@@ -305,8 +306,10 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 		}
 	}
 
-	// Linux: launch via CLI binary directly.
+	// Launch via CLI binary directly.
 	switch o.ID {
+	case "windows-terminal":
+		return consolewindow.CommandContext(ctx, o.Bin, "-d", dir)
 	case "kitty":
 		return consolewindow.CommandContext(ctx, o.Bin, "--directory", dir)
 	case "alacritty":
