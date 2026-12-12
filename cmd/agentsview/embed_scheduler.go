@@ -780,7 +780,7 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-func migrateLocalModel(ctx context.Context, ix *vector.Index, deployment config.VectorEmbeddingsServerConfig, notify func()) {
+func migrateLocalModel(ctx context.Context, ix *vector.Index, deployment config.VectorEmbeddingsServerConfig, notify func(), retryInterval time.Duration) {
 	generations, err := ix.Generations(ctx)
 	if err != nil {
 		log.Printf("search by meaning: check existing index: %v", err)
@@ -802,17 +802,30 @@ func migrateLocalModel(ctx context.Context, ix *vector.Index, deployment config.
 	if !nomic && !localModelUsable(ctx, embedlocal.TextModel) {
 		return
 	}
-	dir, err := embedlocal.DefaultDir()
-	approve := func(context.Context, int64) (bool, error) { return true, nil }
-	if err == nil {
-		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.ArcticXSModel, Confirm: approve})
-	}
-	if err == nil {
-		_, err = resolveLocalEmbeddings(ctx, embedlocal.ArcticXSModel, deployment, approve, nil)
-	}
-	if err != nil {
+	for {
+		dir, err := embedlocal.DefaultDir()
+		approve := func(context.Context, int64) (bool, error) { return true, nil }
+		if err == nil {
+			var installation embedlocal.Installation
+			installation, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.ArcticXSModel, Confirm: approve})
+			if err == nil {
+				_, err = resolveLocalEmbeddingsInstalled(ctx, embedlocal.ArcticXSModel, deployment, approve, nil, &installation)
+			}
+		}
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		log.Printf("search by meaning: migrate local model: %v", err)
-		return
+		timer := time.NewTimer(retryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 	notify()
 }
@@ -943,7 +956,12 @@ func setupVectorServing(
 				go func() {
 					defer close(migrationDone)
 					defer release()
-					migrateLocalModel(warmCtx, ix, selectedServer, scheduler.Notify)
+					migrateLocalModel(warmCtx, ix, selectedServer, func() {
+						scheduler.Notify()
+						if cfg.Vector.Embed.Recall {
+							recallScheduler.Notify()
+						}
+					}, time.Minute)
 				}()
 			}
 		}

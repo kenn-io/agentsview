@@ -1221,11 +1221,47 @@ func TestMigrateLocalModel(t *testing.T) {
 				return embedlocal.Installation{}, errors.New("missing or corrupt model")
 			}
 			localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
-			migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true })
+			migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true }, time.Millisecond)
 			assert.Equal(t, tc.wantDownload, downloaded)
 			assert.Equal(t, tc.wantNotify, notified)
 		})
 	}
+}
+
+func TestMigrateLocalModelRetriesInstall(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	_, err = ix.EnsureGeneration(t.Context(), kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 384}, sqlitevec.StateActive)
+	require.NoError(t, err)
+	oldInstall, oldEndpoint := installLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { installLocalEmbeddings, localEmbeddingEndpoint = oldInstall, oldEndpoint })
+	attempts := 0
+	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm == nil {
+			return embedlocal.Installation{}, errors.New("missing")
+		}
+		attempts++
+		if attempts == 1 {
+			return embedlocal.Installation{}, errors.New("temporary failure")
+		}
+		return embedlocal.Installation{DataDir: opts.DataDir}, nil
+	}
+	endpointCalls := 0
+	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		endpointCalls++
+		if endpointCalls == 1 {
+			return "", embedlocal.ErrNotFound
+		}
+		assert.NotEmpty(t, opts.DataDir)
+		return "http://127.0.0.1:1/v1", nil
+	}
+	notified := false
+	migrateLocalModel(t.Context(), ix, config.VectorEmbeddingsServerConfig{}, func() { notified = true }, time.Millisecond)
+	assert.Equal(t, 2, attempts)
+	assert.Equal(t, 2, endpointCalls)
+	assert.True(t, notified)
 }
 
 // generationSpace describes gen the way vectorSpace does for configured
@@ -2442,6 +2478,7 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
+	cfg.Vector.Embed.Recall = true
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
 	require.NoError(t, err)
@@ -2480,7 +2517,16 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 		t.Fatal("build queued before download finished")
 	default:
 	}
+	// Consume the startup notification while the download is in flight.
+	release := <-serving.RecallScheduler.dirty
+	release()
 	close(resume)
+	select {
+	case release := <-serving.RecallScheduler.dirty:
+		release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("migration did not queue a recall build")
+	}
 	select {
 	case release := <-serving.Scheduler.dirty:
 		release()
