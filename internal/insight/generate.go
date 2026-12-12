@@ -284,7 +284,7 @@ func generateClaude(
 	if isError && strings.TrimSpace(content) != "" {
 		return Result{}, fmt.Errorf("claude CLI failed: %s", content)
 	}
-	if !isError && strings.TrimSpace(content) != "" {
+	if strings.TrimSpace(content) != "" {
 		return Result{
 			Content: content,
 			Agent:   "claude",
