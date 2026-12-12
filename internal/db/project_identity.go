@@ -2090,7 +2090,32 @@ func loadExportProjectReferences(
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
-	out := make(map[string]export.ProjectReference, len(sessionIDs))
+	loaded, err := loadExportProjectReferencesWithDetails(ctx, q, sessionIDs, scope, memo, false, false)
+	return loaded.references, err
+}
+
+type exportProjectReferences struct {
+	references   map[string]export.ProjectReference
+	repoRootKeys map[string]string
+	observations map[string]export.ProjectIdentityObservation
+}
+
+func loadExportProjectReferencesWithDetails(
+	ctx context.Context,
+	q sessionExportQuerier,
+	sessionIDs []string,
+	scope export.IdentityScope,
+	memo map[export.ProjectIdentityObservation]export.ProjectReference,
+	includeRepoRoots, includeObservations bool,
+) (exportProjectReferences, error) {
+	out := exportProjectReferences{references: make(map[string]export.ProjectReference, len(sessionIDs))}
+	if includeRepoRoots {
+		out.repoRootKeys = make(map[string]string)
+	}
+	if includeObservations {
+		out.observations = make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
+	}
+
 	if len(sessionIDs) == 0 {
 		return out, nil
 	}
@@ -2128,9 +2153,20 @@ func loadExportProjectReferences(
 				withheld = full.Resolution == export.ProjectResolutionResolved && full.Identity != nil
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
+			if includeObservations {
+				out.observations[obs.SessionID] = obs
+			}
+			if includeRepoRoots && obs.RepositoryPath != "" && obs.RepositoryPath != obs.RootPath {
+				repoObs := obs
+				repoObs.RootPath = obs.RepositoryPath
+				if repoRef := resolveExportProjectRef(repoObs, scope, memo); repoRef.Identity != nil && repoRef.Identity.RootKey != "" {
+					out.repoRootKeys[obs.SessionID] = repoRef.Identity.RootKey
+				}
+
+			}
 			ref := resolveExportProjectRef(obs, scope, memo)
 			ref.PathWithheld = withheld
-			out[obs.SessionID] = ref
+			out.references[obs.SessionID] = ref
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterating session project identity snapshots: %w", err)

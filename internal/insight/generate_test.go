@@ -401,6 +401,24 @@ func TestGenerateCopilot_PreservesBlankLines(t *testing.T) {
 	assert.Contains(t, result.Content, "\n\n", "blank lines lost")
 }
 
+func TestGenerateClaude_FailedResult(t *testing.T) {
+	for _, output := range []string{
+		`{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}`,
+		`[{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}]`,
+	} {
+		bin := fakeClaudeBin(t, output, 0)
+		result, err := generateClaude(t.Context(), bin, "test", nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Not logged in · Please run /login")
+		assert.Empty(t, result.Content)
+	}
+	message := strings.Repeat("error ", 1000)
+	bin := fakeClaudeBin(t, fmt.Sprintf(`{"type":"result","is_error":true,"result":%q}`, message), 0)
+	_, err := generateClaude(t.Context(), bin, "test", nil)
+	require.Error(t, err)
+	assert.Equal(t, "claude CLI failed: "+message, err.Error())
+}
+
 func TestGenerateClaude_SalvageOnNonZeroExit(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -610,7 +628,20 @@ func TestParseCLIResult(t *testing.T) {
 		input      string
 		wantResult string
 		wantModel  string
+		wantError  bool
 	}{
+		{
+			name:       "array error after other event",
+			input:      `[{"type":"system"},{"type":"result","is_error":true,"result":"Not logged in"}]`,
+			wantResult: "Not logged in",
+			wantError:  true,
+		},
+		{
+			name:       "legacy error",
+			input:      `{"result":"Not logged in","is_error":true}`,
+			wantResult: "Not logged in",
+			wantError:  true,
+		},
 		{
 			name:       "array format with result event",
 			input:      `[{"type":"result","result":"# Summary","modelUsage":{"claude-3":{}}}]`,
@@ -644,9 +675,10 @@ func TestParseCLIResult(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, model := parseCLIResult([]byte(tc.input))
+			result, model, isError := parseCLIResult([]byte(tc.input))
 			assert.Equal(t, tc.wantResult, result)
 			assert.Equal(t, tc.wantModel, model)
+			assert.Equal(t, tc.wantError, isError)
 		})
 	}
 }

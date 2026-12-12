@@ -171,6 +171,36 @@ func (r chromeHostSocketReader) Read(p []byte) (int, error) {
 	}
 }
 
+// publishChromeExtension swaps the staged extension in tmp/new into folder.
+// If the swap fails, the previous release is moved back; if that also fails,
+// it stays in tmp/old and the error names it. Once the swap succeeds, a failed
+// delete of tmp leaves only a hidden scratch folder, so setup goes on.
+func publishChromeExtension(tmp, folder string) error {
+	backup := filepath.Join(tmp, "old")
+	moved := true
+	if err := atomicfile.Replace(folder, backup); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			_ = os.RemoveAll(tmp)
+			if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+				err = linkErr.Err
+			}
+			return fmt.Errorf("replace extension %s: %w", folder, err)
+		}
+		moved = false
+	}
+	if err := atomicfile.Replace(filepath.Join(tmp, "new"), folder); err != nil {
+		if moved {
+			if restoreErr := atomicfile.Replace(backup, folder); restoreErr != nil {
+				return fmt.Errorf("%w; restoring the previous extension failed: %w; it is kept in %s", err, restoreErr, backup)
+			}
+		}
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	_ = os.RemoveAll(tmp)
+	return nil
+}
+
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {
 	manifest, err := fs.ReadFile(assets, "chrome-extension/manifest.json")
 	if err != nil {
@@ -200,6 +230,10 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 		return "", err
 	}
 	folder := filepath.Join(dir, "extension")
+	tmp, err := os.MkdirTemp(dir, ".extension-")
+	if err != nil {
+		return "", err
+	}
 	if err := fs.WalkDir(assets, "chrome-extension", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -208,7 +242,7 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 		if path == "chrome-extension" {
 			relative = ""
 		}
-		target := filepath.Join(folder, relative)
+		target := filepath.Join(tmp, "new", relative)
 		if entry.IsDir() {
 			return os.MkdirAll(target, 0o700)
 		}
@@ -216,9 +250,13 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 		if err != nil {
 			return err
 		}
-		return atomicfile.WriteFile(target, data, atomicfile.WithPerm(0o600))
+		return os.WriteFile(target, data, 0o600)
 	}); err != nil {
+		_ = os.RemoveAll(tmp)
 		return "", fmt.Errorf("extension assets: %w; build the frontend first", err)
+	}
+	if err := publishChromeExtension(tmp, folder); err != nil {
+		return "", err
 	}
 	executable, err = filepath.Abs(executable)
 	if err != nil {

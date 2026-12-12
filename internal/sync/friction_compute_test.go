@@ -510,8 +510,8 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 		wantRules     string
 	}{
 		{"usage-only startup", EngineConfig{ArchiveContent: config.ArchiveContentUsage, FrictionEnabled: true}, 1, friction.RulesVersion},
-		{"signal recomputation disabled", EngineConfig{DisableSignalRecomputation: true, FrictionEnabled: true}, 0, "older-rules"},
-		{"friction disabled", EngineConfig{}, 0, "older-rules"},
+		{"signal recomputation disabled", EngineConfig{DisableSignalRecomputation: true, FrictionEnabled: true}, 0, "friction-v1"},
+		{"friction disabled", EngineConfig{}, 0, "friction-v1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -524,7 +524,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 			// friction snapshot still needs settlement before the next mirror push.
 			require.NoError(t, store.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
 				QualitySignals: db.QualitySignals{Version: db.CurrentQualitySignalVersion},
-				Friction:       &db.SessionFrictionUpdate{RulesVersion: "older-rules"},
+				Friction:       &db.SessionFrictionUpdate{RulesVersion: "friction-v1"},
 			}))
 			engine := NewEngine(t.Context(), store, tt.cfg)
 			t.Cleanup(engine.Close)
@@ -653,7 +653,7 @@ func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
 // Seed the old detector version through the same signal write transaction as sync.
 func seedStaleFriction(ctx context.Context, store *db.DB, ids ...string) error {
 	for _, id := range ids {
-		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "older-rules"}}); err != nil {
+		if err := store.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v1"}}); err != nil {
 			return err
 		}
 	}
