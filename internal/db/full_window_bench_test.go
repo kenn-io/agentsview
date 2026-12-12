@@ -31,12 +31,14 @@ func BenchmarkFullWindow(b *testing.B) {
 					func() error { _, e := d.GetAnalyticsTopSessions(ctx, f, "messages"); return e },
 				}
 				errs := make([]error, len(calls))
-				var wg sync.WaitGroup
+				var wg, launched sync.WaitGroup
+				launched.Add(len(calls))
 				for i, call := range calls {
 					wg.Add(1)
-					go func() { defer wg.Done(); errs[i] = call() }()
+					go func() { defer wg.Done(); launched.Done(); errs[i] = call() }()
 				}
 				if started != nil {
+					launched.Wait()
 					started()
 				}
 				wg.Wait()
