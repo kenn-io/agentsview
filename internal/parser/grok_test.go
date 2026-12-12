@@ -1392,8 +1392,7 @@ func TestGrokSourceRepository(t *testing.T) {
 		want string
 	}{
 		{"linked", func(*grokSummaryFields) {}, "/src/repo"},
-		{"parent", func(s *grokSummaryFields) { s.ParentSessionID = "parent" }, ""},
-		{"fork", func(s *grokSummaryFields) { s.ForkedAt = "date" }, ""},
+		{"parent", func(s *grokSummaryFields) { s.ParentSessionID = "parent" }, "/src/repo"},
 		{"subagent", func(s *grokSummaryFields) { s.ProducerSessionKind = "subagent" }, ""},
 		{"relative", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "repo" }, ""},
 		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "/src/\uFFFD" }, ""},

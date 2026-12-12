@@ -32,7 +32,6 @@ type grokSummaryFields struct {
 	Cwd                 string
 	HeadBranch          string
 	ParentSessionID     string
-	ForkedAt            string
 	SourceWorkspaceDir  string
 	ProducerSessionKind string
 }
@@ -1273,7 +1272,6 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 		ParentSessionID: strings.TrimSpace(
 			root.Get("parent_session_id").String(),
 		),
-		ForkedAt:           firstNonEmptyJSONLString(root.Get("forked_at").String(), root.Get("forkedAt").String()),
 		SourceWorkspaceDir: firstPath(root.Get("source_workspace_dir").String()),
 		ProducerSessionKind: strings.TrimSpace(
 			root.Get("session_kind").String(),
@@ -1295,7 +1293,7 @@ func grokSourceRoot(summary grokSummaryFields) string {
 func grokSourceRepository(summary grokSummaryFields) string {
 	root := grokSourceRoot(summary)
 	source := summary.SourceWorkspaceDir
-	if summary.ProducerSessionKind != "worktree" || summary.ParentSessionID != "" || summary.ForkedAt != "" || root == "" || summary.WorktreeLabel == "" || filepath.Base(root) != summary.WorktreeLabel || filepath.Base(filepath.Dir(filepath.Dir(root))) != "worktrees" || !filepath.IsAbs(source) || !utf8.ValidString(source) || strings.ContainsRune(source, utf8.RuneError) {
+	if summary.ProducerSessionKind != "worktree" || root == "" || summary.WorktreeLabel == "" || filepath.Base(root) != summary.WorktreeLabel || filepath.Base(filepath.Dir(filepath.Dir(root))) != "worktrees" || !filepath.IsAbs(source) || !utf8.ValidString(source) || strings.ContainsRune(source, utf8.RuneError) {
 		return ""
 	}
 	rel, err := filepath.Rel(root, source)

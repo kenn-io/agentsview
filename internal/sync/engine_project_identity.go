@@ -122,14 +122,20 @@ func (e *Engine) projectIdentityObservationForWrite(
 }
 
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
-	if pw.sess.SourceRepositoryPath != "" && !pw.sourceIdentityUnverified {
-		if _, imported := e.originProjectIdentityObservation(s, pw.sess.GitRemote); !imported {
-			e.refreshProjectIdentity(s.Machine, s.Cwd)
-		}
-	}
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
-		obs = historicalProjectIdentity(obs, pw, s)
+		repository := ""
+		source := pw.sess.SourceRepositoryPath
+		if source != "" && !pw.sourceIdentityUnverified {
+			if obs.WorktreeRelationship == export.WorktreeLinked {
+				repository = obs.RepositoryPath
+			} else if obs.WorktreeRelationship == export.WorktreeUnknown && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) {
+				if _, err := os.Stat(pw.sess.SourceRootPath); os.IsNotExist(err) {
+					repository = e.cachedProjectIdentity(s.Machine, source).repositoryPath
+				}
+			}
+		}
+		obs = historicalProjectIdentity(obs, pw, s, repository)
 	}
 	return obs, ok
 }
@@ -138,17 +144,19 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 // and the repository URL. For Claude and Codex, a git checkout found on this
 // filesystem today may not be the one the session ran in, and the cwd may sit
 // inside it, so paths, branch, and a remote the source didn't record stay unknown.
-func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session, repository string) export.ProjectIdentityObservation {
 	agent := parser.AgentType(s.Agent)
 	if agent != parser.AgentClaude && agent != parser.AgentCodex {
 		// Grok's recorded git root holds the cwd, whatever a later folder at
 		// the path holds.
 		if root := grokSourceCheckoutRoot(pw, s); root != "" {
-			linked := obs.WorktreeRelationship == export.WorktreeLinked && obs.WorktreeRootPath == root && obs.RepositoryPath == pw.sess.SourceRepositoryPath && pw.sess.SourceRepositoryPath != ""
+			rel, err := filepath.Rel(repository, pw.sess.SourceRepositoryPath)
+			linked := repository != "" && err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
+				(obs.WorktreeRelationship != export.WorktreeLinked || obs.WorktreeRootPath == root)
 			obs = withUnknownCheckout(obs, s, root)
 			obs.RepositoryPath, obs.PathExact = root, true
 			if linked {
-				obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship = pw.sess.SourceRepositoryPath, root, export.WorktreeLinked
+				obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship = repository, root, export.WorktreeLinked
 			}
 		}
 		return obs

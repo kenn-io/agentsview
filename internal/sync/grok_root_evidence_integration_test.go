@@ -134,10 +134,15 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	require.NoError(t, os.MkdirAll(worktree, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+gitdir), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("../.."), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(main, "sub"), 0o755))
+	deleted := filepath.Join(root, "worktrees", "repo", "deleted")
 	sessions := filepath.Join(root, "sessions")
 	for _, tc := range []struct{ id, cwd, extra string }{
 		{"main", main, ""},
 		{"linked", worktree, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"task","source_workspace_dir":%q`, main)},
+		{"subdir", worktree, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"task","source_workspace_dir":%q`, filepath.Join(main, "sub"))},
+		{"unverified", filepath.Join(root, "worktrees", "repo", "unverified"), fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"unverified","source_workspace_dir":%q`, filepath.Join(root, "missing"))},
+		{"deleted", deleted, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"deleted","source_workspace_dir":%q`, main)},
 		{"fork", worktree, fmt.Sprintf(`,"session_kind":"worktree","worktree_label":"task","source_workspace_dir":%q,"parent_session_id":"parent"`, main)},
 	} {
 		dir := filepath.Join(sessions, tc.id, tc.id)
@@ -152,15 +157,18 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 	require.NoError(t, err)
 	for _, s := range snapshots {
-		if s.SessionID == "grok:linked" {
+		if s.SessionID == "grok:unverified" {
+			assert.Equal(t, export.WorktreeUnknown, s.WorktreeRelationship)
+		}
+		if s.SessionID == "grok:linked" || s.SessionID == "grok:fork" || s.SessionID == "grok:subdir" || s.SessionID == "grok:deleted" {
 			assert.Equal(t, main, s.RepositoryPath)
-			assert.Equal(t, worktree, s.WorktreeRootPath)
+			expectedRoot := worktree
+			if s.SessionID == "grok:deleted" {
+				expectedRoot = deleted
+			}
+			assert.Equal(t, expectedRoot, s.WorktreeRootPath)
 			assert.Equal(t, export.WorktreeLinked, s.WorktreeRelationship)
 			assert.True(t, s.PathExact)
-		}
-		if s.SessionID == "grok:fork" {
-			assert.Equal(t, worktree, s.RepositoryPath)
-			assert.NotEqual(t, export.WorktreeLinked, s.WorktreeRelationship)
 		}
 	}
 	// Recreate the verified-root row stored before worktree associations were
