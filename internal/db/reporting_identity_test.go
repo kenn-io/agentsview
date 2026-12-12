@@ -67,7 +67,7 @@ func TestReportingWorktreeIdentityExportsRemainStable(t *testing.T) {
 		require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 			SessionID: id, Project: "api", Machine: "synthetic", RootPath: root,
 			RepositoryPath: "/synthetic/main", WorktreeRootPath: root,
-			WorktreeRelationship: []export.WorktreeRelationship{export.WorktreeMain, export.WorktreeLinked}[i], ObservedAt: date,
+			WorktreeRelationship: []export.WorktreeRelationship{export.WorktreeMain, export.WorktreeLinked}[i], PathExact: true, ObservedAt: date,
 		}))
 	}
 	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: version, Bucket: "5m"}
