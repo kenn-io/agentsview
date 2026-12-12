@@ -900,6 +900,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	if !hosted && !database.ReadOnly() {
 		startDaemonUsageCacheBackfill(ctx, database, idleTracker)
+		defer startAnalyticsPrewarm(ctx, database, broadcaster)()
 		repairDone := make(chan struct{})
 		go func() {
 			defer close(repairDone)
