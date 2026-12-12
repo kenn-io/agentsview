@@ -157,7 +157,22 @@ func TestVectorConfigValidate(t *testing.T) {
 				c.Embeddings.Model = "other-model"
 				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
 			},
-			wantErr: "changing models requires rebuilding",
+			wantErr: "local requires a supported built-in model",
+		},
+		{
+			name: "local Arctic accepts its width",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model, c.Embeddings.Dimension = embedlocal.ArcticXSModel, 384
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+		},
+		{
+			name: "local Arctic rejects a reduced width",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model, c.Embeddings.Dimension, c.Embeddings.RequestDimensions = embedlocal.ArcticXSModel, 256, true
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+			wantErr: "dimension must match the built-in model width",
 		},
 		{
 			name: "local server preserves nomic-embed-text",
@@ -648,15 +663,15 @@ func minimalServers() map[string]any {
 // isolation) is covered, including per-server defaults and the ability to
 // explicitly override a zero-value field like max_retries.
 func TestVectorConfigTOMLLoad(t *testing.T) {
-	t.Run("enabled only selects the Nomic recipe", func(t *testing.T) {
+	t.Run("enabled only selects the Arctic recipe", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true}})
 		c := cfg.Vector.Embeddings
-		assert.Equal(t, "nomic-embed-text", c.Model)
-		assert.Equal(t, 768, c.Dimension)
+		assert.Equal(t, embedlocal.ArcticXSModel, c.Model)
+		assert.Equal(t, 384, c.Dimension)
 		assert.Equal(t, 4000, c.MaxInputChars)
-		assert.Equal(t, 2048, c.ModelContextTokens)
-		assert.Equal(t, "search_query: ", c.QueryPrefix)
-		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+		assert.Equal(t, 512, c.ModelContextTokens)
+		assert.Equal(t, "Represent this sentence for searching relevant passages: ", c.QueryPrefix)
+		assert.Empty(t, c.DocumentPrefix)
 	})
 	t.Run("default recipe preserves explicit overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
@@ -958,10 +973,10 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Equal(t, "automatic", name)
 		assert.Empty(t, server.Endpoint)
 		assert.False(t, server.Local)
-		assert.Equal(t, 8192, c.MaxInputChars)
-		assert.Zero(t, c.ModelContextTokens)
-		assert.Empty(t, c.QueryPrefix)
-		assert.Empty(t, c.DocumentPrefix)
+		assert.Equal(t, 4000, c.MaxInputChars)
+		assert.Equal(t, 2048, c.ModelContextTokens)
+		assert.Equal(t, "search_query: ", c.QueryPrefix)
+		assert.Equal(t, "search_document: ", c.DocumentPrefix)
 	})
 	for _, model := range []string{"other-model", "nomic-embed-text:latest"} {
 		t.Run(model+" requires a named server", func(t *testing.T) {

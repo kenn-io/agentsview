@@ -76,11 +76,16 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
-			status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: true})
-			if err != nil {
-				log.Printf("search by meaning: inspect shared files: %v", err)
-			} else if status.DownloadBytes == 0 {
-				cfg, shared.automatic = sharedVectorSetup(cfg, nil)
+			for _, model := range []string{embedlocal.ArcticXSModel, embedlocal.TextModel} {
+				status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: model, SkipOllama: true})
+				if err != nil {
+					log.Printf("search by meaning: inspect shared files: %v", err)
+					break
+				}
+				if status.DownloadBytes <= localBundleAllowance {
+					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
+					break
+				}
 			}
 		}
 	}
@@ -482,7 +487,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 		}
 		return status, nil
 	}
-	inspected, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: deployment.Local})
+	inspected, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: cfg.Vector.Embeddings.BuiltinModel(), SkipOllama: deployment.Local})
 	if err != nil {
 		return status, err
 	}
@@ -666,7 +671,7 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 
 func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, approvedBytes int64, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, deployment,
+	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment,
 		func(_ context.Context, size int64) (bool, error) {
 			if size > approvedBytes {
 				v.mu.Lock()
