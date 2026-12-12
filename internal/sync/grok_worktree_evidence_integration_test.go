@@ -67,12 +67,12 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		linked                    bool
 	}{
 		{"main", repo, repo, "", false},
-		{"linked", wt, wt, repo, true},
+		{"linked", wt, wt, repo, true}, {"slash", wt, wt + string(filepath.Separator), repo, true},
 		{"alias", alias, alias, repo, true}, {"nested", nested, nestedParent, repo, false},
-		{"broken", broken, broken, repo, false},
+		{"broken", broken, broken, repo, false}, {"ordinary", filepath.Join(repo, "sub"), filepath.Join(repo, "sub"), repo, false},
 		{"gone", filepath.Join(root, "gone"), filepath.Join(root, "gone"), filepath.Join(root, "missing"), false},
 		{"registered-deleted", filepath.Join(root, "deleted"), filepath.Join(root, "deleted"), repo, false},
-		{"subdir", wt, wt, filepath.Join(repo, "sub"), false},
+		{"subdir", wt, wt, filepath.Join(repo, "sub"), false}, {"resumed", wt, wt, repo, true},
 		{"clone", clone, clone, repo, false}, {"other", wt2, wt2, repo2, true},
 	}
 	sessions := filepath.Join(root, "sessions")
@@ -82,6 +82,9 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		extra := ""
 		if tc.source != "" {
 			extra = fmt.Sprintf(`,"session_kind":"worktree","source_workspace_dir":%q`, tc.source)
+		}
+		if tc.id == "resumed" {
+			extra += `,"parent_session_id":"main"`
 		}
 		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, tc.recorded, extra)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0644))
