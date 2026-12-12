@@ -1213,7 +1213,7 @@ func (db *DB) exportSessionSummariesTx(
 			if obs, ok := loaded.observations[resultRows[i].ID]; ok {
 				setSessionProjectRoot(&resultRows[i], obs)
 			}
-			if opts.wants("project") {
+			if projects != nil {
 				addSessionExportProjectEntry(projects, reference)
 			}
 		}

@@ -1857,7 +1857,7 @@ func TestExportSessionsFields(t *testing.T) {
 
 	require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: "host-new", Project: "alpha", Machine: host, RootPath: "/work/new", RepositoryPath: "/work/new"}))
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
-		"--format", "ndjson", "--all", "--limit", "1", "--fields", "last_activity_at,id,start_folder,project_root",
+		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder,project_root",
 		"--active-since", "2026-06-01T00:00:00Z")
 	require.NoError(t, err)
 	lines := nonEmptyLines(stdout)

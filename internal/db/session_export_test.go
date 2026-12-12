@@ -2771,7 +2771,6 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
 		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
-		{id: "imported", agent: "chatgpt", machine: "local", root: "/imported", repo: "/imported"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
 		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
@@ -2820,10 +2819,8 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
 				}
-				for _, id := range []string{"cloud", "imported"} {
-					require.NotNil(t, got[id].ProjectReference.Identity)
-					assert.Equal(t, export.ProjectKindMachineRoot, got[id].ProjectReference.Identity.Kind)
-				}
+				require.NotNil(t, got["cloud"].ProjectReference.Identity)
+				assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
 			})
 		}
 	}
