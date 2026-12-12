@@ -346,6 +346,8 @@ func frictionNotRestarted(reason string) error {
 			"restart AgentsView to start reviewing", reason)
 }
 
+var errFrictionDryRunOldServer = errors.New("friction run: the server is too old to report whether a dry run is complete; update agentsview on the server, then try again")
+
 func runFrictionReviewHTTP(
 	ctx context.Context, baseURL, token string, req review.RunRequest,
 ) ([]frictionRunReport, error) {
@@ -361,7 +363,7 @@ func runFrictionReviewHTTP(
 	}
 	if resp.StatusCode != http.StatusOK {
 		// A failed run still lists the days it saved before failing.
-		out, decErr := decodeFrictionRunReports(resp.Body)
+		out, decErr := decodeFrictionRunReports(resp.Body, false)
 		if decErr != nil {
 			out = nil
 		}
@@ -370,14 +372,17 @@ func runFrictionReviewHTTP(
 	if err != nil {
 		return nil, fmt.Errorf("friction run: %w", err)
 	}
-	out, err := decodeFrictionRunReports(resp.Body)
+	out, err := decodeFrictionRunReports(resp.Body, req.DryRun)
 	if err != nil {
+		if errors.Is(err, errFrictionDryRunOldServer) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("decoding friction run: %w", err)
 	}
 	return out, nil
 }
 
-func decodeFrictionRunReports(raw []byte) ([]frictionRunReport, error) {
+func decodeFrictionRunReports(raw []byte, dryRun bool) ([]frictionRunReport, error) {
 	var body struct {
 		Reports []struct {
 			Date    string         `json:"date"`
@@ -398,8 +403,8 @@ func decodeFrictionRunReports(raw []byte) ([]frictionRunReport, error) {
 		pending := 0
 		if r.Pending != nil {
 			pending = *r.Pending
-		} else if req.DryRun {
-			return nil, errors.New("friction run: the server is too old to report whether a dry run is complete; update agentsview on the server, then try again")
+		} else if dryRun {
+			return nil, errFrictionDryRunOldServer
 		}
 		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
 	}

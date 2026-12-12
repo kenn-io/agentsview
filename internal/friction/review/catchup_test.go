@@ -146,11 +146,12 @@ func TestStaleSubjects(t *testing.T) {
 		seed(t, d,
 			subject{id: "current", ended: "2026-09-21T10:00:00Z"},
 			subject{id: "pending", ended: "2026-09-21T11:00:00Z", rules: "friction-v0"},
+			subject{id: "newer", ended: "2026-09-21T12:00:00Z", rules: "friction-v99"},
 		)
 		rep, err := newRunner(d).BuildDate(t.Context(), "2026-09-21", review.BuildOptions{DryRun: true})
 		require.NoError(t, err)
 		assert.Equal(t, 1, rep.Snapshot.SessionsScanned)
-		assert.Equal(t, 1, rep.Pending)
+		assert.Equal(t, 2, rep.Pending)
 
 		clean := dbtest.OpenTestDB(t)
 		seed(t, clean, subject{id: "current", ended: "2026-09-21T10:00:00Z"})

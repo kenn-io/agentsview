@@ -222,7 +222,7 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 // reviewable keeps the subjects a report can include. It also returns
 // ErrStaleSubjects when a writable store holds sessions saved under other
 // rules, saying to upgrade when they came from a newer AgentsView.
-func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, error) {
+func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, int, error) {
 	subjects := make([]db.FrictionSubject, 0, len(all))
 	stale, newer := 0, 0
 	for _, s := range all {
@@ -242,12 +242,12 @@ func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.Frictio
 		}
 	}
 	if newer > 0 {
-		return subjects, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
+		return subjects, stale + newer, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
 	}
 	if stale > 0 {
-		return subjects, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+		return subjects, stale, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
 	}
-	return subjects, nil
+	return subjects, 0, nil
 }
 
 func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) (Report, error) {
@@ -275,7 +275,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	sortSubjects(all)
-	subjects, err := r.reviewable(all, date)
+	subjects, pending, err := r.reviewable(all, date)
 	if err != nil && !opts.DryRun {
 		return Report{}, err
 	}
@@ -370,7 +370,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		Spend: fold.summary(), ArchiveSpend: archive,
 	}
 	if opts.DryRun {
-		return Report{Date: date, Snapshot: snap, Pending: stale}, nil
+		return Report{Date: date, Snapshot: snap, Pending: pending}, nil
 	}
 
 	md := friction.RenderMarkdown(snap.DigestSnapshot)
