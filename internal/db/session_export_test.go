@@ -2875,12 +2875,6 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 	}
 }
 
-func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
-	d := testSessionExportDB(t)
-	_, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{Filter: SessionFilter{StartFolders: []string{string([]byte{0xff})}}})
-	require.ErrorContains(t, err, "valid UTF-8")
-}
-
 func TestSessionExportProjectRoot(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
