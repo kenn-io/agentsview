@@ -1516,20 +1516,53 @@ func (t *toolset) fileReferences(ctx context.Context, _ *mcp.CallToolRequest, in
 }
 
 type compactionSummariesIn struct {
-	SessionID   string `json:"session_id,omitempty" jsonschema:"Full session ID or unique raw UUID."`
-	ActiveSince string `json:"active_since,omitempty" jsonschema:"RFC3339 timestamp."`
-	Cursor      string `json:"cursor,omitempty" jsonschema:"Session cursor; resume with the same active_since."`
-	Limit       uint   `json:"limit,omitempty" jsonschema:"Sessions per page; 0 uses the default 20, max 100."`
+	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full session ID or unique raw UUID."`
+	ActiveSince      string   `json:"active_since,omitempty" jsonschema:"RFC3339 timestamp."`
+	Cursor           string   `json:"cursor,omitempty" jsonschema:"Session cursor; resume with the same active_since."`
+	Limit            uint     `json:"limit,omitempty" jsonschema:"Sessions per page; 0 uses the default 20, max 100."`
+	IncludeAutomated *bool    `json:"include_automated,omitempty" jsonschema:"Include automated runs (default true)."`
+	IncludeOneShot   *bool    `json:"include_one_shot,omitempty" jsonschema:"Include single-prompt sessions (default true)."`
+	IncludeChildren  *bool    `json:"include_children,omitempty" jsonschema:"Include child sessions (default true)."`
+	ExcludeLabels    []string `json:"exclude_labels,omitempty" jsonschema:"Skip sessions with any of these exact labels."`
+	LatestOnly       *bool    `json:"latest_only,omitempty" jsonschema:"Return just the newest valid summary per session."`
+	MaxBytes         *int     `json:"max_bytes,omitempty" jsonschema:"JSON byte budget (0: unlimited). Always returns the first session with summaries."`
 }
 
-func (t *toolset) compactionSummaries(ctx context.Context, _ *mcp.CallToolRequest, in compactionSummariesIn) (*mcp.CallToolResult, service.CompactionSummariesResult, error) {
-	if in.SessionID != "" && in.ActiveSince == "" {
+func (t *toolset) compactionSummaries(ctx context.Context, call *mcp.CallToolRequest, in compactionSummariesIn) (*mcp.CallToolResult, service.CompactionSummariesResult, error) {
+	req := service.CompactionSummariesRequest{
+		SessionID: in.SessionID, ActiveSince: in.ActiveSince, Cursor: in.Cursor,
+		Limit:            int(min(in.Limit, service.MaxCompactionSessionLimit)),
+		IncludeAutomated: in.IncludeAutomated, IncludeOneShot: in.IncludeOneShot,
+		IncludeChildren: in.IncludeChildren, ExcludeLabels: in.ExcludeLabels,
+	}
+	if in.LatestOnly != nil {
+		req.LatestOnly = *in.LatestOnly
+	}
+	if in.MaxBytes != nil {
+		req.MaxBytes = *in.MaxBytes
+	}
+	if err := req.Validate(); err != nil {
+		return nil, service.CompactionSummariesResult{}, err
+	}
+	// The typed input loses the distinction between null and an absent key.
+	args, err := toolArguments(call)
+	if err != nil {
+		return nil, service.CompactionSummariesResult{}, err
+	}
+	if _, ok := args["session_id"]; ok {
+		for _, name := range []string{"include_automated", "include_one_shot", "include_children", "exclude_labels", "latest_only", "max_bytes"} {
+			if _, present := args[name]; present {
+				return nil, service.CompactionSummariesResult{}, fmt.Errorf("%s requires active_since", name)
+			}
+		}
+	}
+	if in.SessionID != "" {
 		detail, err := t.resolveSession(ctx, in.SessionID)
 		if err != nil {
 			return nil, service.CompactionSummariesResult{}, err
 		}
-		in.SessionID = detail.ID
+		req.SessionID = detail.ID
 	}
-	out, err := service.CompactionSummaries(ctx, t.svc, service.CompactionSummariesRequest{SessionID: in.SessionID, ActiveSince: in.ActiveSince, Cursor: in.Cursor, Limit: int(min(in.Limit, service.MaxCompactionSessionLimit))})
+	out, err := service.CompactionSummaries(ctx, t.svc, req)
 	return nil, out, err
 }

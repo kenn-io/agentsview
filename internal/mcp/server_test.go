@@ -222,11 +222,11 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 	assert.Equal(t, service.MemoryPartial, status.Status)
 }
 
-// Measured catalogs: full 99,221 bytes, memory 24,940 bytes.
+// Measured catalogs: full 100,041 bytes, memory 25,808 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 99_500
-	memoryCatalogBudget = 25_000
+	fullCatalogBudget   = 100_100
+	memoryCatalogBudget = 25_900
 )
 
 func listCatalog(t *testing.T, srv *mcp.Server) *mcp.ListToolsResult {
@@ -592,6 +592,136 @@ func TestCompactionSummaryTool(t *testing.T) {
 	require.Len(t, out.Summaries, 1)
 	assert.Equal(t, "summary", out.Summaries[0].Content)
 	assert.Equal(t, "codex:session", out.Summaries[0].SessionID)
+	assert.NotContains(t, string(raw), "truncated")
+	assert.NotContains(t, string(raw), "omitted_sessions")
+
+	for name, value := range map[string]any{
+		"include_automated": true, "include_one_shot": false, "include_children": true,
+		"exclude_labels": []string{}, "latest_only": false, "max_bytes": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, id := range []string{"codex:session", "missing"} {
+				for _, arg := range []any{value, nil} {
+					result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, map[string]any{"session_id": id, name: arg}))
+					require.NoError(t, err)
+					assert.True(t, result.IsError, "session_id=%s %s=%v", id, name, arg)
+					assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, name+" requires active_since")
+				}
+			}
+		})
+	}
+}
+
+func TestCompactionSummaryToolActiveSince(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for i, id := range []string{"bot", "single", "child", "labelled", "first", "second"} {
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{
+			{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: "old"},
+			{SessionID: id, Ordinal: 1, Role: "assistant", IsCompactBoundary: true, Content: "latest <&>"},
+		}, dbtest.WithMessageCounts(4, 2), func(s *db.Session) {
+			s.EndedAt = new(fmt.Sprintf("2024-06-%02dT00:00:00Z", 20-i))
+			switch id {
+			case "bot":
+				s.IsAutomated, s.SessionKind = true, "roborev"
+			case "single":
+				s.UserMessageCount = 1
+			case "child":
+				s.RelationshipType, s.ParentSessionID = "subagent", new("first")
+			}
+		})
+	}
+	_, err := d.SetSessionLabels(t.Context(), "labelled", []string{"skip"})
+	require.NoError(t, err)
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	args := map[string]any{
+		"active_since": "2024-06-01T00:00:00Z", "include_automated": false, "include_one_shot": false,
+		"include_children": false, "exclude_labels": []string{"skip"}, "latest_only": true,
+	}
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	full := decodeStructured[service.CompactionSummariesResult](t, result)
+	require.Len(t, full.Summaries, 2)
+	assert.Equal(t, "first", full.Summaries[0].SessionID)
+	assert.Equal(t, "latest <&>", full.Summaries[0].Content)
+	// The SDK escapes HTML in text content. One byte less must drop the last session.
+	budget := len(result.Content[0].(*mcp.TextContent).Text) - 1
+	args["max_bytes"] = budget
+	result, err = ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	out := decodeStructured[service.CompactionSummariesResult](t, result)
+	assert.True(t, out.Truncated)
+	assert.Equal(t, full.Summaries[:1], out.Summaries)
+	assert.Equal(t, []string{"second"}, out.OmittedSessions)
+	assert.LessOrEqual(t, len(result.Content[0].(*mcp.TextContent).Text), budget)
+}
+
+func TestCompactionSummaryToolAmbiguousBudget(t *testing.T) {
+	for _, order := range []string{"AB", "C", "AC", "CA", "ABC", "CAB"} {
+		t.Run(order, func(t *testing.T) {
+			d := dbtest.OpenTestDB(t)
+			want := []service.CompactionSummary{}
+			for i, key := range order {
+				id, agent := string(key), "claude"
+				msgs := []db.Message{{SessionID: id, Role: "assistant", IsCompactBoundary: true, Content: strings.ToLower(id)}}
+				if key == 'C' {
+					id, agent = "evener:c", "evener"
+					msgs = make([]db.Message, 100)
+					for j := range msgs {
+						msgs[j] = db.Message{SessionID: id, Ordinal: j, Role: "system", IsSystem: true, IsCompactBoundary: true, SourceType: "entry", SourceSubtype: "SUMMARY", Content: "[SUMMARY]"}
+					}
+				} else {
+					want = append(want, service.CompactionSummary{SessionID: id, Content: msgs[0].Content})
+				}
+				dbtest.SeedSessionWithMessages(t, d, id, "project", msgs, func(s *db.Session) {
+					s.Agent, s.EndedAt = agent, new(fmt.Sprintf("2024-06-%02dT00:00:00Z", 20-i))
+				})
+			}
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+			defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+			for _, latest := range []bool{false, true} {
+				args := map[string]any{"active_since": "2024-06-01T00:00:00Z", "latest_only": latest}
+				call := func() (service.CompactionSummariesResult, string) {
+					t.Helper()
+					res, err := ct.CallTool(t.Context(), callParams(ToolGetCompactionSummaries, args))
+					require.NoError(t, err)
+					return decodeStructured[service.CompactionSummariesResult](t, res), res.Content[0].(*mcp.TextContent).Text
+				}
+				full, text := call()
+				hasLabels := strings.Contains(order, "C")
+				if hasLabels {
+					assert.Len(t, full.Ambiguous, 100)
+				}
+				for _, limit := range []int{0, len(text)} {
+					args["max_bytes"] = limit
+					_, got := call()
+					assert.Equal(t, text, got)
+				}
+				args["max_bytes"] = 200
+				out, capped := call()
+				t.Logf("latest_only=%t bytes=%d→%d summaries=%d ambiguous=%d truncated=%t omitted=%v", latest, len(text), len(capped), len(out.Summaries), len(out.Ambiguous), out.Truncated, out.OmittedSessions)
+				assert.LessOrEqual(t, len(capped), 200)
+				assert.Equal(t, want, out.Summaries)
+				assert.Empty(t, out.Ambiguous)
+				assert.Equal(t, hasLabels, out.Truncated)
+				assert.Empty(t, out.OmittedSessions)
+
+				// Only the first session with summaries can exceed the budget.
+				args["max_bytes"] = 1
+				tiny, _ := call()
+				assert.True(t, tiny.Truncated)
+				assert.Equal(t, want[:min(1, len(want))], tiny.Summaries)
+				assert.Empty(t, tiny.Ambiguous)
+				if len(want) > 1 {
+					assert.Equal(t, []string{"B"}, tiny.OmittedSessions)
+				} else {
+					assert.Empty(t, tiny.OmittedSessions)
+				}
+			}
+		})
+	}
 }
 
 func TestServer_BudgetTextResults(t *testing.T) {

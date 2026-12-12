@@ -191,7 +191,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	memoryOnly := opts.Profile == ProfileMemory
 
-	mcp.AddTool(s, &mcp.Tool{Name: ToolGetCompactionSummaries, Description: "Read full compaction summaries for one session_id or sessions active since active_since. Use next_cursor to continue.", Annotations: readOnly}, t.compactionSummaries)
+	mcp.AddTool(s, &mcp.Tool{
+		Name: ToolGetCompactionSummaries,
+		Description: "Read one session_id, or use active_since to filter and cap compaction summaries. " +
+			"next_cursor skips the whole page; read omitted_sessions by ID.",
+		Annotations: readOnly,
+	}, t.compactionSummaries)
 
 	if !memoryOnly {
 		addFileReferencesTool(s, t, externalRead)
