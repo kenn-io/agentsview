@@ -2443,7 +2443,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			case "checkout":
 				assert.False(t, raw.Valid)
 			}
-			assert.Equal(t, 196, database.GetSessionDataVersion(ctx, "unaffected"))
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "unaffected"))
 			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)
 			require.Len(t, unaffectedAfter, 1)

@@ -169,11 +169,14 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentFx}, ScopedDataVersionProviders(221, 222))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(222, 223))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude}, ScopedDataVersionProviders(223, 224))
-	pathProviders := ScopedDataVersionProviders(224, 225)
-	require.NotNil(t, pathProviders)
-	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex, parser.AgentGrok, parser.AgentCrush, parser.AgentOpenCode, parser.AgentCodeBuddy} {
-		assert.Contains(t, pathProviders, agent)
-	}
+	assert.ElementsMatch(t, []parser.AgentType{
+		parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate,
+		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter,
+		parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode,
+		parser.AgentOpenClaude, parser.AgentCodexCloud, parser.AgentAntigravityCLI,
+		parser.AgentCodeBuddy, parser.AgentCrush, parser.AgentDevin, parser.AgentGrok,
+		parser.AgentJunie, parser.AgentReasonix, parser.AgentShelley, parser.AgentZencoder,
+	}, ScopedDataVersionProviders(224, 225))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentFx}, ScopedDataVersionProviders(220, 222))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
@@ -291,7 +294,7 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, completedVersion, reopened.GetSessionDataVersion(t.Context(), "vibe"))
+	assert.Equal(t, CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), "vibe"))
 	assert.Equal(t, completedVersion, reopened.GetSessionDataVersion(t.Context(), "codex"))
 	assert.Equal(t, completedVersion, reopened.GetSessionDataVersion(t.Context(), "pi"))
 }
