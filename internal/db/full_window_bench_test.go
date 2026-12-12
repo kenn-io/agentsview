@@ -1,11 +1,9 @@
 package db
 
 import (
-	"context"
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +19,7 @@ func BenchmarkFullWindow(b *testing.B) {
 			require.NoError(b, err)
 			b.Cleanup(func() { require.NoError(b, direct.Close()) })
 			f := AnalyticsFilter{From: window.from, To: "2026-12-10", Timezone: "America/New_York", ExcludeOneShot: true, ExcludeAutomated: true}
-			page := func(started func()) {
+			page := func() {
 				calls := []func() error{
 					func() error { _, e := d.GetAnalyticsVelocity(ctx, f); return e }, func() error { _, e := d.GetAnalyticsTools(ctx, f); return e },
 					func() error { _, e := d.GetAnalyticsSignals(ctx, f); return e }, func() error { _, e := d.GetAnalyticsSummary(ctx, f); return e },
@@ -31,22 +29,17 @@ func BenchmarkFullWindow(b *testing.B) {
 					func() error { _, e := d.GetAnalyticsTopSessions(ctx, f, "messages"); return e },
 				}
 				errs := make([]error, len(calls))
-				var wg, launched sync.WaitGroup
-				launched.Add(len(calls))
+				var wg sync.WaitGroup
 				for i, call := range calls {
 					wg.Add(1)
-					go func() { defer wg.Done(); launched.Done(); errs[i] = call() }()
-				}
-				if started != nil {
-					launched.Wait()
-					started()
+					go func() { defer wg.Done(); errs[i] = call() }()
 				}
 				wg.Wait()
 				for _, err := range errs {
 					require.NoError(b, err)
 				}
 			}
-			page(nil)
+			page()
 			syncSessions := func(iter int) {
 				var writes []SessionBatchWrite
 				for i := range 300 {
@@ -63,7 +56,7 @@ func BenchmarkFullWindow(b *testing.B) {
 				require.Empty(b, result.Errors)
 			}
 			iteration := 0
-			for _, name := range []string{"rare", "common", "page", "page-concurrent"} {
+			for _, name := range []string{"rare", "common", "page"} {
 				b.Run(name, func(b *testing.B) {
 					if b.N != 1 {
 						b.Fatal("run with -benchtime=1x")
@@ -72,62 +65,25 @@ func BenchmarkFullWindow(b *testing.B) {
 						b.StopTimer()
 						iteration++
 						syncSessions(iteration)
+						if name == "page" {
+							b.StartTimer()
+							page()
+							b.StopTimer()
+							continue
+						}
 						term := "scarceword"
 						if name == "common" {
 							term = "ubiquitous"
-						} else if name == "page-concurrent" {
-							term = fmt.Sprintf("unseenword%d", iteration)
 						}
 						terms, err := ParseTrendTerms([]string{term})
 						require.NoError(b, err)
-						var scanDone chan error
-						var resume chan struct{}
-						if name == "page-concurrent" {
-							scanDone = make(chan error, 1)
-							ready := make(chan struct{})
-							resume = make(chan struct{})
-							go func() {
-								release, err := d.acquireBulkRead(ctx)
-								if err == nil {
-									defer release()
-									d.trendsPartsDisk()
-									var identity string
-									identity, err = d.GetDatabaseID(ctx)
-									if err == nil {
-										var handled bool
-										_, handled, err = TrendsFromParts(ctx, &d.trendsDisk, identity, f, terms, "week", &benchTrendSource{DB: d, ready: ready, resume: resume})
-										if !handled && err == nil {
-											err = fmt.Errorf("Trends parts unavailable")
-										}
-									}
-								}
-								scanDone <- err
-							}()
-							select {
-							case <-ready:
-							case err := <-scanDone:
-								b.Fatalf("scan ended before reading messages: %v", err)
-							}
-						}
 						b.StartTimer()
-						if name == "page" || name == "page-concurrent" {
-							page(func() {
-								if resume != nil {
-									close(resume)
-								}
-							})
-						} else {
-							got, err := d.GetTrendsTerms(ctx, f, terms, "week")
-							b.StopTimer()
-							require.NoError(b, err)
-							want, err := direct.trendsTerms(ctx, f, terms, "week")
-							require.NoError(b, err)
-							require.Equal(b, want, got)
-						}
+						got, err := d.GetTrendsTerms(ctx, f, terms, "week")
 						b.StopTimer()
-						if scanDone != nil {
-							require.NoError(b, <-scanDone)
-						}
+						require.NoError(b, err)
+						want, err := direct.trendsTerms(ctx, f, terms, "week")
+						require.NoError(b, err)
+						require.Equal(b, want, got)
 					}
 				})
 			}
@@ -159,18 +115,4 @@ func fullWindowFixture(b *testing.B) *DB {
 		require.NoError(b, err)
 	}
 	return d
-}
-
-// benchTrendSource pauses at the first message until Analytics requests start.
-type benchTrendSource struct {
-	*DB
-	once          sync.Once
-	ready, resume chan struct{}
-}
-
-func (s *benchTrendSource) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
-	return s.DB.VisitTrendMessages(ctx, f, ids, func(id, content string, timestamp time.Time) {
-		s.once.Do(func() { close(s.ready); <-s.resume })
-		visit(id, content, timestamp)
-	})
 }

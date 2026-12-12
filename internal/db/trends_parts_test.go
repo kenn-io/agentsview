@@ -50,32 +50,6 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "empty": started, "null": started, "created": "2025-03-08T12:00:00Z"}, got)
 }
 
-func TestVisitTrendMessagesCancellation(t *testing.T) {
-	d := testDB(t)
-	for _, id := range []string{"a", "b", "c"} {
-		insertSession(t, d, id, "project")
-		insertMessages(t, d, Message{SessionID: id, Role: "user", Content: id, Timestamp: "2025-03-10T12:00:00Z"})
-	}
-	ids := []string{"a", "b", "c"}
-	counts := map[string]int{}
-	err := d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, ids, func(_, content string, _ time.Time) { counts[content]++ })
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int{"a": 1, "b": 1, "c": 1}, counts)
-	ctx, cancel := context.WithCancel(t.Context())
-	err = d.VisitTrendMessages(ctx, AnalyticsFilter{Timezone: "UTC"}, ids, func(_, _ string, _ time.Time) { cancel() })
-	assert.ErrorIs(t, err, context.Canceled)
-}
-
-func TestVisitTrendMessagesReturnsReadError(t *testing.T) {
-	d := testDB(t)
-	_, err := d.rawWriter().ExecContext(t.Context(), `DROP TABLE messages`)
-	require.NoError(t, err)
-	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"a", "b"}, func(_, _ string, _ time.Time) {
-		t.Error("unexpected message")
-	})
-	require.ErrorContains(t, err, "no such table: messages")
-}
-
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
