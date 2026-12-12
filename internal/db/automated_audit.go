@@ -138,18 +138,20 @@ func auditAutomatedFull(ctx context.Context,
 			s.first_message,
 			s.user_message_count,
 			s.is_automated,
-			(
-				SELECT m.content
-				FROM messages m
-				WHERE m.session_id = s.id
-				  AND m.role = 'user'
-				  AND m.source_subtype <> 'tool_result'
-				  AND m.is_system = 0
-				  AND TRIM(m.content) <> ''
-				ORDER BY m.ordinal
-				LIMIT 1
-			) AS first_user_message
-		 FROM sessions s`,
+			first_user.content AS first_user_message,
+			first_user.source_subtype AS first_user_subtype
+		 FROM sessions s
+		 LEFT JOIN messages first_user ON first_user.id = (
+			SELECT m.id
+			FROM messages m
+			WHERE m.session_id = s.id
+			  AND m.role = 'user'
+			  AND m.source_subtype <> 'tool_result'
+			  AND m.is_system = 0
+			  AND TRIM(m.content) <> ''
+			ORDER BY m.ordinal
+			LIMIT 1
+		)`,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
@@ -174,6 +176,7 @@ const auditAutomatedMatchingHashSQL = `SELECT
 			substr(CAST(first_user.content AS BLOB), 1, ?)
 				AS first_user_prefix,
 			octet_length(first_user.content) AS first_user_length,
+			first_user.source_subtype AS first_user_subtype,
 			CASE
 				WHEN s.user_message_count <= 1
 				 AND s.first_message IS NOT NULL
@@ -225,6 +228,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 			rowAutomated     bool
 			firstUser        boundedAutomationText
 			firstMessage     boundedAutomationText
+			firstUserSubtype sql.NullString
 		)
 		if err := rows.Scan(
 			&id,
@@ -234,6 +238,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 			&rowAutomated,
 			&firstUser.prefix,
 			&firstUser.fullByteLength,
+			&firstUserSubtype,
 			&firstMessage.prefix,
 			&firstMessage.fullByteLength,
 		); err != nil {
@@ -251,6 +256,7 @@ func auditAutomatedMatchingHash(ctx context.Context,
 
 		want, conclusive := patterns.verdictFromEvidence(
 			userMessageCount, firstUser.evidence(), firstMessage.evidence(),
+			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
 		)
 		if !conclusive {
 			unresolved = append(unresolved, id)
@@ -278,18 +284,20 @@ func auditAutomatedMatchingHash(ctx context.Context,
 				s.first_message,
 				s.user_message_count,
 				s.is_automated,
-				(
-					SELECT m.content
-					FROM messages m
-					WHERE m.session_id = s.id
-					  AND m.role = 'user'
-					  AND m.source_subtype <> 'tool_result'
-					  AND m.is_system = 0
-					  AND TRIM(m.content) <> ''
-					ORDER BY m.ordinal
-					LIMIT 1
-				) AS first_user_message
+				first_user.content AS first_user_message,
+				first_user.source_subtype AS first_user_subtype
 			 FROM sessions s
+			 LEFT JOIN messages first_user ON first_user.id = (
+				SELECT m.id
+				FROM messages m
+				WHERE m.session_id = s.id
+				  AND m.role = 'user'
+				  AND m.source_subtype <> 'tool_result'
+				  AND m.is_system = 0
+				  AND TRIM(m.content) <> ''
+				ORDER BY m.ordinal
+				LIMIT 1
+			)
 			 WHERE s.id IN `+placeholders,
 			args...,
 		)
@@ -331,10 +339,11 @@ func scanFullAutomationCandidates(
 			firstUser    sql.NullString
 			userCount    int
 			rowAutomated bool
+			subtype      sql.NullString
 		)
 		if err := rows.Scan(
 			&id, &sessionKind, &entrypoint,
-			&firstMessage, &userCount, &rowAutomated, &firstUser,
+			&firstMessage, &userCount, &rowAutomated, &firstUser, &subtype,
 		); err != nil {
 			return nil, nil, fmt.Errorf(
 				"scanning automated audit candidate: %w", err,
@@ -343,6 +352,7 @@ func scanFullAutomationCandidates(
 		want := IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
 			patterns.matchesTextCandidates(
 				userCount, firstUser, firstMessage,
+				subtype.String == parser.SourceSubtypeAcceptedPlan,
 			)
 		setIDs, clearIDs = AppendAutomationFlagChange(
 			setIDs, clearIDs, id, rowAutomated, want,

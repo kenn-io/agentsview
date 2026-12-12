@@ -71,7 +71,7 @@ const sessionBaseCols = `id, project, machine, agent,
 	missing_verification_count, duplicate_prompt_count,
 	no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	deleted_at, termination_status, transcript_revision, created_at,
@@ -117,7 +117,7 @@ const sessionPruneCols = `id, project, machine, agent,
 	missing_verification_count, duplicate_prompt_count,
 	no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	deleted_at, termination_status, transcript_revision,
@@ -156,7 +156,7 @@ const sessionFullColsAfterRelationship = `,
 	missing_verification_count, duplicate_prompt_count,
 	no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	last_write_incremental,
@@ -221,7 +221,7 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
 		&s.DeletedAt, &s.TerminationStatus,
@@ -425,6 +425,7 @@ type Session struct {
 	// sorted. Set on list pages only; omitted elsewhere.
 	Models               []string `json:"models,omitempty"`
 	SourceSessionID      string   `json:"source_session_id,omitempty"`
+	ForkedFromSessionID  string   `json:"forked_from_session_id,omitempty"`
 	SourceVersion        string   `json:"source_version,omitempty"`
 	GroupKey             string   `json:"group_key,omitempty"`
 	TranscriptFidelity   string   `json:"transcript_fidelity,omitempty"`
@@ -472,6 +473,11 @@ type Session struct {
 	// PreserveStoredAutomation is transient write intent set by the usage-only
 	// projection when metadata cannot reclassify a one-turn session.
 	PreserveStoredAutomation bool `json:"-"`
+	// acceptedPlanPrompt is transient write intent: the session's first prompt
+	// is one a person started by accepting a plan, so the built-in automation
+	// patterns skip its first-message preview. The stored source_subtype of
+	// that message keeps the fact across audits.
+	acceptedPlanPrompt bool
 	// UsageAutomationProjected keeps repeated projections from treating the
 	// prompt they already discarded as missing classification evidence.
 	UsageAutomationProjected bool `json:"-"`
@@ -1377,7 +1383,7 @@ func scanSessionFullRow(row interface{ Scan(...any) error }, id string) (*Sessio
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
 		&s.LastWriteIncremental,
@@ -1722,7 +1728,7 @@ const insertSessionSQL = `
 			has_total_output_tokens, has_peak_context_tokens,
 			is_automated,
 			termination_status,
-			cwd, start_cwd, git_branch, source_session_id,
+			cwd, start_cwd, git_branch, source_session_id, forked_from_session_id,
 			source_version, group_key, transcript_fidelity,
 			parser_malformed_lines,
 			is_truncated,
@@ -1732,7 +1738,7 @@ const insertSessionSQL = `
 			file_inode, file_device, file_hash,
 			pr_links, structured_pr_links, parser_relationship_type,
 			relationship_inferred
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertSessionIfAbsentSQL inserts a session only when its id does not already
 // exist, leaving an existing row untouched.
@@ -1777,6 +1783,7 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 			start_cwd = excluded.start_cwd,
 			git_branch = excluded.git_branch,
 			source_session_id = excluded.source_session_id,
+			forked_from_session_id = excluded.forked_from_session_id,
 			source_version = excluded.source_version,
 			group_key = excluded.group_key,
 			transcript_fidelity = excluded.transcript_fidelity,
@@ -1808,12 +1815,21 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
 
+// SetAcceptedPlanPrompt records that the session's first prompt is an
+// accepted plan, so its first-message preview skips the built-in automation
+// patterns when the session is written.
+func (s *Session) SetAcceptedPlanPrompt(accepted bool) {
+	s.acceptedPlanPrompt = accepted
+}
+
 func sessionIsAutomated(s Session) bool {
 	return s.IsAutomated ||
 		IsAutomatedSessionMetadata(s.SessionKind, s.Entrypoint) ||
 		(s.UserMessageCount <= 1 &&
 			s.FirstMessage != nil &&
-			IsAutomatedSession(*s.FirstMessage))
+			SnapshotAutomationClassifier().patterns.matches(
+				*s.FirstMessage, s.acceptedPlanPrompt,
+			))
 }
 
 func parserParentSessionID(s Session) *string {
@@ -1872,7 +1888,7 @@ func upsertSessionArgs(s Session) []any {
 		s.HasTotalOutputTokens, s.HasPeakContextTokens,
 		s.IsAutomated,
 		s.TerminationStatus,
-		s.Cwd, s.StartCwd, s.GitBranch, s.SourceSessionID,
+		s.Cwd, s.StartCwd, s.GitBranch, s.SourceSessionID, s.ForkedFromSessionID,
 		s.SourceVersion, s.GroupKey, s.TranscriptFidelity,
 		s.ParserMalformedLines,
 		s.IsTruncated,
@@ -6740,7 +6756,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context,
 			&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 			&s.DataVersion,
 			&s.Cwd, &s.GitBranch,
-			&s.SourceSessionID, &s.SourceVersion,
+			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
@@ -7137,7 +7153,7 @@ func (db *DB) ListSessionsModifiedBetween(
 			&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 			&s.DataVersion,
 			&s.Cwd, &s.GitBranch,
-			&s.SourceSessionID, &s.SourceVersion,
+			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.LastWriteIncremental,
@@ -7346,7 +7362,7 @@ func (db *DB) ListSessionsForMirrorWindow(
 			&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 			&s.DataVersion,
 			&s.Cwd, &s.GitBranch,
-			&s.SourceSessionID, &s.SourceVersion,
+			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.LastWriteIncremental,

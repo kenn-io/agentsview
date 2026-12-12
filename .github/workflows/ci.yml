@@ -7,7 +7,9 @@ env:
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
   # Go build cache across checkouts and worktrees.
-  GOFLAGS: -trimpath
+  # Tests run in random order, seeded by the run ID so a rerun keeps the order.
+  # To reproduce a failure, pass the -shuffle value from the step log to go test.
+  GOFLAGS: -trimpath -shuffle=${{ github.run_id }}
 
 on:
   workflow_call:
@@ -402,7 +404,7 @@ jobs:
       # the job's CGO_CFLAGS for a release-style binary.
       - name: Run Go tests (Linux, single package)
         if: runner.os == 'Linux' && matrix.package != ''
-        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -466,7 +468,7 @@ jobs:
         run: |
           packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/perfsim|internal/sync)$')"
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -499,7 +501,7 @@ jobs:
             'go.kenn.io/agentsview/internal/sync'
           )
           $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -561,7 +563,7 @@ jobs:
 
       - name: Run archive, signing, and volume identity tests (macOS)
         if: runner.os == 'macOS' && matrix.testSet != 'cli'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
         env:
           CGO_ENABLED: "1"
 
@@ -571,14 +573,14 @@ jobs:
           # The full CLI suite can exceed its package timer before parallel tests start.
           # Use the same complementary name groups as Windows, keeping every test.
           cli_prefix='^Test[A-P]'
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-a-p.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-a-p-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-rest.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-rest-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-a-p.json --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-rest.json --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
       - name: Run file identity and signing race tests (macOS)
         if: runner.os == 'macOS' && matrix.testSet != 'cli'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-race-reruns.txt --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
@@ -806,7 +808,7 @@ jobs:
       - name: Run ${{ matrix.name }} tests
         shell: pwsh
         run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -1000,13 +1002,13 @@ jobs:
         shell: bash
         run: |
           packages="$(go list ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -p 4 -tags "fts5" -race -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -p 4 -tags "fts5" -race -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
       - name: Run ${{ matrix.name }} tests (race detector)
         if: matrix.package != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -race -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -race -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -1209,7 +1211,6 @@ jobs:
           done
           make test-postgres-core-heavy-ci POSTGRES_CORE_HEAVY_TEST=TestCockroachSchemaAndCodexScope
           mv gotestsum/postgres-core-heavy.json gotestsum/cockroach-schema.json
-          if [ -f gotestsum/postgres-core-heavy-reruns.txt ]; then mv gotestsum/postgres-core-heavy-reruns.txt gotestsum/cockroach-schema-reruns.txt; fi
           make test-postgres-core-heavy-ci POSTGRES_CORE_HEAVY_TEST=TestPushSessionWithCodexScope
         env:
           TEST_PG_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
@@ -1224,7 +1225,7 @@ jobs:
       # Suite names are fixed by the Makefile CI targets. Each leg uploads
       # only the suites it ran.
       - name: Upload gotestsum postgres-core-fast results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-fast-reruns.txt', 'gotestsum/postgres-core-fast-activity-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-fast-attempt-${{ github.run_attempt }}
@@ -1235,7 +1236,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-core-fast-service results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-fast-service-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-fast-service-attempt-${{ github.run_attempt }}
@@ -1244,7 +1245,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-raw-sync results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-raw-sync-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-raw-sync-attempt-${{ github.run_attempt }}
@@ -1253,7 +1254,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-core-heavy results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-heavy-reruns.txt', 'gotestsum/cockroach-schema-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-heavy-${{ matrix.name }}-attempt-${{ github.run_attempt }}
@@ -1264,7 +1265,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum clickhouse results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/clickhouse-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-clickhouse-${{ matrix.name }}-attempt-${{ github.run_attempt }}
@@ -1273,7 +1274,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum clickhouse-service results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/clickhouse-service-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-clickhouse-service-${{ matrix.name }}-attempt-${{ github.run_attempt }}

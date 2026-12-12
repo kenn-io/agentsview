@@ -12,11 +12,15 @@
   let url = $derived.by(() => {
     const server = getServerUrl();
     const href = router.buildMessageHref(sessionId, ordinal);
+    // A host app that embeds the page sets this only for the archive on this computer.
+    const hostBase = (window as { __KIT_UI_HOST_APP_LINK_BASE__?: unknown }).__KIT_UI_HOST_APP_LINK_BASE__;
     return server
       ? server.replace(/\/+$/, "") + href.slice(getBasePath().length)
-      : sync.isDesktop
-        ? `agentsview://sessions/${encodeURIComponent(sessionId)}?msg=${ordinal}`
-        : window.location.origin + href;
+      : typeof hostBase === "string"
+        ? hostBase + href.slice(getBasePath().length + 1)
+        : sync.isDesktop
+          ? `agentsview://sessions/${encodeURIComponent(sessionId)}?msg=${ordinal}`
+          : window.location.origin + href;
   });
 
   // A link icon, not a copy icon: the button sits beside copy buttons in

@@ -205,7 +205,7 @@ func (s *Store) activityTranscriptSource(ctx context.Context, ids []string, yiel
 	}
 	rows, err := s.pg.QueryContext(ctx, `SELECT session_id, ordinal, role, timestamp, model,
  role IN ('user', 'assistant') AND is_system = false
- AND source_subtype <> 'tool_result'
+ AND `+db.CountsAsPromptSQL("source_subtype")+`
  FROM messages WHERE session_id = ANY($1) AND timestamp IS NOT NULL
  ORDER BY session_id, ordinal`, pgx.QueryExecModeDescribeExec, ids)
 	if err != nil {

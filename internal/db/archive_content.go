@@ -133,6 +133,9 @@ func (db *DB) sessionAndMessagesForStorage(
 func ProjectSessionForStoragePolicy(
 	session Session, messages []Message, policy config.ArchiveContent,
 ) (Session, []Message) {
+	if IsAcceptedPlanSession(messages) {
+		session.SetAcceptedPlanPrompt(true)
+	}
 	switch policy {
 	case config.ArchiveContentUsage:
 		// Some importers do not precompute IsAutomated. Classify from the raw
@@ -398,7 +401,12 @@ const usageReplyBoundarySource = "usage_reply_boundary"
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries, keepCodexType bool) (Message, bool) {
 	if keepBoundaries && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}, true
+		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
+		// Activity must keep telling harness deliveries from typed prompts.
+		if message.SourceSubtype == parser.SourceSubtypeHarnessMessage {
+			boundary.SourceSubtype = parser.SourceSubtypeHarnessMessage
+		}
+		return boundary, true
 	}
 	if !usageOnlyMessageRequired(message) {
 		return Message{}, false
@@ -891,7 +899,8 @@ func compactCopiedSessionsForUsageTx(
 			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
 			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' THEN '' ELSE source_uuid END,
-			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `) THEN 'usage_reply_boundary' ELSE '' END, source_subtype = '', prompt_source = '',
+			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (` + boundarySessions + `) THEN 'usage_reply_boundary' ELSE '' END,
+			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype ELSE '' END, prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = 0
 			WHERE session_id` + inCopied},

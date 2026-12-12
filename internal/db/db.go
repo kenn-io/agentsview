@@ -791,9 +791,18 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // and session identities are unchanged.)
 // (219: drop a marked Claude fork's copied lead-in and link subprocess
 // launchers; reparse Claude in place.)
+// (220: mark stop-hook replies and T3 Code deliveries with source_subtype
+// harness_message so Activity message counts skip them. Re-parse Claude and
+// Codex sources in place; source and session identities are unchanged.)
+// (221: keep the fork source of a launched Claude fork in
+// forked_from_session_id; reparse Claude in place.)
+// (222: preserve evidence of complete local file-tool results in fx. Re-parse
+// fx sources in place; source and session identities are unchanged.)
+// (223: tag accepted Claude plan prompts; reparse Claude, Cowork, Qoder, and
+// Icodemate in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 219
+	dataVersion                         = 223
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3366,6 +3375,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"sessions", "source_session_id",
 			"ALTER TABLE sessions ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''",
+		},
+		{
+			"sessions", "forked_from_session_id",
+			"ALTER TABLE sessions ADD COLUMN forked_from_session_id TEXT NOT NULL DEFAULT ''",
 		},
 		{
 			"sessions", "source_version",

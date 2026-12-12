@@ -437,6 +437,63 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 	assert.Equal(t, 2, count)
 }
 
+func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
+	const oldVersion, newVersion = 221, 222
+	const sessionID = "fx:retry-session"
+	ctx := t.Context()
+	assert.Equal(t, []parser.AgentType{parser.AgentFx}, db.ScopedDataVersionProviders(oldVersion, newVersion))
+	database := dbtest.OpenTestDB(t)
+	root := filepath.Join("..", "parser", "testdata", "fx-retry")
+	cfg := sync.EngineConfig{
+		Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, FrictionEnabled: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	_, err := engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+	engine.Close()
+	source := database.GetSessionFilePath(ctx, sessionID)
+	require.NotEmpty(t, source)
+
+	// Model a 221 archive of the same unchanged transcript without the parser's
+	// file-result evidence. Keep its source freshness and session identity.
+	require.NoError(t, database.SetSessionDataVersion(ctx, sessionID, oldVersion))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_result_events SET source = 'tool_result'
+			WHERE session_id = ? AND source IN (?, ?)`, sessionID,
+			parser.FXCompleteFileResultSourcePrefix+"read_file", parser.FXCompleteFileResultSourcePrefix+"edit_file"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", oldVersion))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	reopened, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	require.False(t, reopened.NeedsResync(), "fx must reparse in place")
+	assert.Equal(t, oldVersion, reopened.GetSessionDataVersion(ctx, sessionID))
+	filter := db.FrictionFindingFilter{SessionID: sessionID, Kind: "error"}
+	before, _, err := reopened.ListFrictionFindings(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, before, 3)
+	assert.Nil(t, before[0].Retry)
+	engine = sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	_, err = engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, source, reopened.GetSessionFilePath(ctx, sessionID))
+	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, sessionID))
+	findings, _, err := reopened.ListFrictionFindings(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, findings, 3)
+	assert.Equal(t, &db.FrictionRetry{MessageOrdinal: 11, CallIndex: 1}, findings[0].Retry)
+	assert.Nil(t, findings[2].Retry)
+}
+
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -448,6 +505,10 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		{"unpromoted version 188", 188, 0, true, false}, // Version 189 reparses Claude sessions.
 		{"unpromoted version 204", 204, 0, true, false},
 		{"unpromoted version 208", 208, 0, true, false}, // Version 209 reparses Codex-family sessions with token_usage_record.
+		{"unpromoted version 218", 218, 0, true, false}, // Version 219 reparses Claude sessions.
+		{"unpromoted version 219", 219, 0, true, false}, // Version 220 reparses Claude and Codex family sessions.
+		{"unpromoted version 220", 220, 0, true, false}, // Version 221 reparses Claude sessions.
+		{"unpromoted version 221", 221, 0, true, false}, // Version 222 reparses fx sessions.
 		{"unpromoted empty scope", db.CurrentDataVersion() - 1, 0, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3207,4 +3268,72 @@ func TestCodexPostCompactionUpgradeReparsesOnlyRecordSessions(t *testing.T) {
 		totalOutput += m.OutputTokens
 	}
 	assert.Equal(t, 450, totalOutput)
+}
+
+func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := t.Context()
+			root := t.TempDir()
+			line := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",%s"message":{"role":"user","content":"Implement the following plan:\n\n# Add dark mode"}}` + "\n"
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "accepted.jsonl"), fmt.Appendf(nil, line, `"planContent":"# Add dark mode",`))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "fix-request.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"# Add dark mode","message":{"role":"user","content":"# Fix Request\n\nAdd dark mode"}}`+"\n"))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "pasted.jsonl"), fmt.Appendf(nil, line, ""))
+			dbtest.WriteTestFile(t, filepath.Join(root, "project", "unrelated.jsonl"), []byte(`{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","planContent":"unrelated","message":{"role":"user","content":"Ordinary prompt"}}`+"\n"))
+
+			database := dbtest.OpenTestDB(t)
+			database.SetArchiveContent(policy)
+			cfg := sync.EngineConfig{
+				Machine:                           "local",
+				AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+				DisableFilesystemProjectDiscovery: true,
+			}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Put the archive back in the state the version 222 parser left.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET is_automated = 1 WHERE id IN ('accepted', 'pasted', 'fix-request')`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 222`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE messages SET source_subtype = ''`); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, `PRAGMA user_version = 222`)
+				return err
+			}))
+			dbPath := database.Path()
+			require.NoError(t, database.Close())
+
+			database, err := db.OpenIsolatedWithArchiveContent(ctx, dbPath, policy)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 2, stats.Synced)
+			assert.Equal(t, 2, stats.Skipped)
+			fixRequest, err := database.GetSession(ctx, "fix-request")
+			require.NoError(t, err)
+			require.NotNil(t, fixRequest)
+			assert.False(t, fixRequest.IsAutomated)
+
+			session, err := database.GetSession(ctx, "accepted")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.False(t, session.IsAutomated)
+			if policy == config.ArchiveContentUsage {
+				return
+			}
+			messages, err := database.GetAllMessages(ctx, "accepted")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, parser.SourceSubtypeAcceptedPlan, messages[0].SourceSubtype)
+		})
+	}
 }

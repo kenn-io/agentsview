@@ -345,6 +345,10 @@ func appendSessionMetadataDiffs(
 		stored.SourceSessionID, prepared.SourceSessionID,
 	)
 	diffs = appendScalarSessionDiff(
+		diffs, FieldForkedFromSessionID, agent,
+		stored.ForkedFromSessionID, prepared.ForkedFromSessionID,
+	)
+	diffs = appendScalarSessionDiff(
 		diffs, FieldSourceVersion, agent,
 		stored.SourceVersion, prepared.SourceVersion,
 	)
