@@ -1487,8 +1487,8 @@ func upsertSessionProjectIdentitySnapshotExec(
 			git_remote_name, recorded_git_remote, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, path_exact
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			observed_at, normalized_remote, key_source, key, path_exact, checkout_remote
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(session_id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -1509,6 +1509,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			normalized_remote = excluded.normalized_remote,
 			key_source = excluded.key_source,
 			key = excluded.key,
+			checkout_remote = excluded.checkout_remote,
 			path_exact = CASE
 				WHEN excluded.path_exact = 1 THEN 1
 				WHEN root_path != excluded.root_path OR repository_path != excluded.repository_path OR worktree_root_path != excluded.worktree_root_path OR machine != excluded.machine THEN 0
@@ -1519,6 +1520,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		obs.CheckoutState, obs.GitBranch, obs.RemoteResolution,
 		obs.RemoteCandidateCount, obs.ObservedAt.UTC().Format(time.RFC3339Nano),
 		obs.NormalizedRemote, obs.KeySource, obs.Key, obs.PathExact,
+		obs.CheckoutRemote,
 	)
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
