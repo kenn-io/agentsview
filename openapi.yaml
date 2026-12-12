@@ -5805,6 +5805,9 @@ components:
       properties:
         date:
           type: string
+        sessions_pending:
+          format: int64
+          type: integer
         summary:
           $ref: "#/components/schemas/FrictionSummary"
         written:
@@ -5813,6 +5816,7 @@ components:
         - date
         - written
         - summary
+        - sessions_pending
       type: object
     FrictionRunRequest:
       additionalProperties: false

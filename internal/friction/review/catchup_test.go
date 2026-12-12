@@ -143,9 +143,20 @@ func TestStaleSubjects(t *testing.T) {
 	})
 	t.Run("dry_run_ignores_staleness", func(t *testing.T) {
 		d := dbtest.OpenTestDB(t)
-		seed(t, d, subject{id: "pending", ended: "2026-09-21T11:00:00Z", rules: "friction-v0"})
-		_, err := newRunner(d).BuildDate(t.Context(), "2026-09-21", review.BuildOptions{DryRun: true})
+		seed(t, d,
+			subject{id: "current", ended: "2026-09-21T10:00:00Z"},
+			subject{id: "pending", ended: "2026-09-21T11:00:00Z", rules: "friction-v0"},
+		)
+		rep, err := newRunner(d).BuildDate(t.Context(), "2026-09-21", review.BuildOptions{DryRun: true})
 		require.NoError(t, err)
+		assert.Equal(t, 1, rep.Snapshot.SessionsScanned)
+		assert.Equal(t, 1, rep.Pending)
+
+		clean := dbtest.OpenTestDB(t)
+		seed(t, clean, subject{id: "current", ended: "2026-09-21T10:00:00Z"})
+		rep, err = newRunner(clean).BuildDate(t.Context(), "2026-09-21", review.BuildOptions{DryRun: true})
+		require.NoError(t, err)
+		assert.Zero(t, rep.Pending)
 	})
 }
 

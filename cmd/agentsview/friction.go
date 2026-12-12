@@ -97,6 +97,11 @@ func newFrictionRunCommand() *cobra.Command {
 					if _, err := w.Write(r.Summary); err != nil {
 						return err
 					}
+					if r.Pending > 0 {
+						if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", r.Date, frictionPendingNote(r.Pending)); err != nil {
+							return err
+						}
+					}
 				}
 				return nil
 			}
@@ -130,6 +135,7 @@ type frictionRunReport struct {
 	Date    string
 	Written bool
 	Summary []byte
+	Pending int
 }
 
 // runFrictionReview runs on --server, else a running (or auto-started)
@@ -173,7 +179,7 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest) ([]frictionRun
 	var out []frictionRunReport
 	err = runner.Run(cmd.Context(), req, nil, func(r review.Report) {
 		out = append(out, frictionRunReport{
-			Date: r.Date, Written: r.Written,
+			Date: r.Date, Written: r.Written, Pending: r.Pending,
 			Summary: friction.RenderSummaryJSON(r.Snapshot.DigestSnapshot),
 		})
 	})
@@ -211,6 +217,7 @@ func runFrictionReviewHTTP(
 			Date    string         `json:"date"`
 			Written bool           `json:"written"`
 			Summary jsontext.Value `json:"summary"`
+			Pending *int           `json:"sessions_pending"`
 		} `json:"reports"`
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil {
@@ -222,9 +229,20 @@ func runFrictionReviewHTTP(
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary})
+		pending := 0
+		if r.Pending != nil {
+			pending = *r.Pending
+		} else if req.DryRun {
+			return nil, errors.New("friction run: the server is too old to report whether a dry run is complete; update agentsview on the server, then try again")
+		}
+		out = append(out, frictionRunReport{Date: r.Date, Written: r.Written, Summary: summary, Pending: pending})
 	}
 	return out, nil
+}
+
+// frictionPendingNote is the shared wording for a dry run that left sessions out.
+func frictionPendingNote(pending int) string {
+	return fmt.Sprintf("incomplete preview, leaves out %d session(s) waiting for review", pending)
 }
 
 // frictionRunLine summarizes one report for a terminal.
@@ -247,6 +265,9 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 	state := "written"
 	if !r.Written {
 		state = "not written"
+		if r.Pending > 0 {
+			state = "not written; " + frictionPendingNote(r.Pending)
+		}
 	}
 	diagnosticCount := ""
 	if s.Diagnostics > 0 {
