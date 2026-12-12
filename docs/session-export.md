@@ -426,8 +426,6 @@ pair it with `--project`, `--start-folder`, `--exclude-project`, `--machine`, `-
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or
 `--all`.
 
-Repeat `--start-folder` to match any exact stored path for local sessions. Sessions without a stored folder do not match. With `--include-children`, children of matching sessions are included regardless of their folder.
-
 If a cursor belongs to another archive or requires a reset for any other reason,
 stdout stays empty, stderr receives one JSON object, and the command exits with
 code 4:
