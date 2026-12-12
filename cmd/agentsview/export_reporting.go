@@ -46,11 +46,11 @@ func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion, export.ReportingStartFolderSchemaVersion),
 	)
 	command.Flags().StringArrayVar(&flags.projectKeys, "project-key", nil,
-		"Limit the complete export to an archive project key (repeatable; schemas 5 through 8)")
+		"Limit the complete export to an archive project key (repeatable; schemas 5 through 9)")
 	command.Flags().StringVar(&flags.bucket, "bucket", "",
 		"Bucket duration: whole-minute divisor of one hour (schemas 5 and 6; default 5m)")
 	command.Flags().BoolVar(&flags.byMachine, "by-machine", false,
-		"Include snapshots by originating machine (schemas 5 through 8)")
+		"Include snapshots by originating machine (schemas 5 through 9)")
 	return flags
 }
 
