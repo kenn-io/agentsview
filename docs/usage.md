@@ -1211,8 +1211,8 @@ Select a session and open **Resume** in the detail header. For supported local
 agents, you can launch the configured terminal, use the default terminal, or
 copy the exact resume command. Cursor resume resolves the original workspace
 path and passes it as `--workspace` to `cursor agent --resume`. From the same
-menu, you can copy the session directory and open it in detected editors or file
-browsers.
+menu, you can copy the session directory and open it in detected editors, file
+browsers, or Windows Terminal.
 
 Pi sessions use `pi --session` with the transcript path when available, or the
 native session ID. For Pi, **Copy command** includes the working directory so

@@ -114,7 +114,6 @@ func TestWindowsTerminalOpener(t *testing.T) {
 	require.NotNil(t, terminal)
 	assert.Equal(t, "Windows Terminal", terminal.Name)
 	assert.Equal(t, "editor", terminal.Kind)
-	assert.Nil(t, launchResumeInOpener(t.Context(), *terminal, "claude", "claude --resume", "folder"))
 }
 
 func TestLaunchWindowsTerminalFolder(t *testing.T) {

@@ -312,7 +312,7 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 		}
 	}
 
-	// Launch via CLI binary directly.
+	// Linux: launch via CLI binary directly.
 	switch o.ID {
 	case "kitty":
 		return consolewindow.CommandContext(ctx, o.Bin, "--directory", dir)
