@@ -1165,6 +1165,29 @@ func TestSearcherAdapterServesBuiltGenerationBesideOlderModel(t *testing.T) {
 	assert.NotEmpty(t, hits)
 }
 
+func TestMigrateLocalModelSkipsCompletedMigration(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	ix, err := vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	_, err = ix.EnsureGeneration(t.Context(), kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 768}, sqlitevec.StateRetired)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), kitvec.Generation{Model: embedlocal.Granite30MModel, Dimensions: 384}, sqlitevec.StateActive)
+	require.NoError(t, err)
+	oldInstall := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = oldInstall })
+	downloaded, notified := false, false
+	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if opts.Confirm != nil {
+			downloaded = true
+		}
+		return embedlocal.Installation{}, nil
+	}
+	migrateLocalModel(t.Context(), ix, nil, func() { notified = true }, time.Millisecond)
+	assert.False(t, downloaded)
+	assert.False(t, notified)
+}
+
 func TestMigrateLocalModel(t *testing.T) {
 	oldInstall := installLocalEmbeddings
 	t.Cleanup(func() { installLocalEmbeddings = oldInstall })

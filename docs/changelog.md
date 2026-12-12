@@ -14,7 +14,9 @@ The latest release is
 - The built-in semantic search model changes to Granite 30M. Existing users of
   the default Nomic recipe get the new model and index in the background, with
   keyword search available until indexing finishes. Configs that name a model
-  or customize the recipe stay on their current model.
+  or customize the recipe stay on their current model. After migration, a
+  PostgreSQL replica that adopts the recipe needs its endpoint to serve Granite
+  30M and its old Nomic generation removed with `agentsview replica pg vectors drop <id>`.
 - If you installed a PostgreSQL or ClickHouse auto-push service from Homebrew
   before this release, rerun `agentsview replica pg service install` or
   `agentsview replica clickhouse service install` after upgrading so the service

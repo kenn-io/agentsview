@@ -1285,6 +1285,10 @@ configured machine pushes them again. If `pg serve` starts before a workstation
 pushes its first generation, restart `pg serve` after that push to enable
 semantic search.
 
+After the default-model migration, an adopting PostgreSQL replica needs its
+deployment endpoint to serve Granite 30M and the old Nomic generation removed
+with `agentsview replica pg vectors drop <id>`.
+
 If no generation matches, `pg serve` still starts normally. Semantic search
 returns the 501 "not available" error, and CLI and MCP hybrid searches return
 keyword matches with the mismatch reason in a note. That reason lists the
