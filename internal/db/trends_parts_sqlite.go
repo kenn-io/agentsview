@@ -5,10 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
-	"sync"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 )
 
 func (db *DB) trendsPartsDisk() {
@@ -72,49 +69,6 @@ func (db *DB) TrendWindowSessions(ctx context.Context, f AnalyticsFilter, ids []
 }
 
 func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
-	release, ok := db.tryAcquireBulkRead()
-	if !ok || len(ids) < 2 {
-		if ok {
-			release()
-		}
-		return db.visitTrendMessages(ctx, f, ids, visit)
-	}
-	defer release()
-	parent := ctx
-	group, ctx := errgroup.WithContext(ctx)
-	var mu sync.Mutex
-	for i := range 2 {
-		chunk := ids[len(ids)*i/2 : len(ids)*(i+1)/2]
-		group.Go(func() error {
-			batch := make([]trendWork, 0, 64)
-			flush := func() {
-				mu.Lock()
-				defer mu.Unlock()
-				for _, row := range batch {
-					if ctx.Err() != nil {
-						break
-					}
-					visit(row.sessionID, row.content, row.local)
-				}
-				batch = batch[:0]
-			}
-			err := db.visitTrendMessages(ctx, f, chunk, func(id, content string, local time.Time) {
-				batch = append(batch, trendWork{id, content, local})
-				if len(batch) == cap(batch) {
-					flush()
-				}
-			})
-			flush()
-			return err
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return err
-	}
-	return parent.Err()
-}
-
-func (db *DB) visitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []string, visit func(string, string, time.Time)) error {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return err

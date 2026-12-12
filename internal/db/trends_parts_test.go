@@ -50,36 +50,20 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	assert.Equal(t, map[string]string{"message": "2025-03-10T23:00:00Z", "started": started, "empty": started, "null": started, "created": "2025-03-08T12:00:00Z"}, got)
 }
 
-func TestVisitTrendMessagesReadersAndCancellation(t *testing.T) {
+func TestVisitTrendMessagesCancellation(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"a", "b", "c"} {
 		insertSession(t, d, id, "project")
 		insertMessages(t, d, Message{SessionID: id, Role: "user", Content: id, Timestamp: "2025-03-10T12:00:00Z"})
 	}
 	ids := []string{"a", "b", "c"}
-	for _, held := range []int{1, 2, 3} {
-		var releases []func()
-		for range held {
-			release, ok := d.tryAcquireBulkRead()
-			require.True(t, ok)
-			releases = append(releases, release)
-		}
-		counts := map[string]int{}
-		err := d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, ids, func(_, content string, _ time.Time) { counts[content]++ })
-		require.NoError(t, err)
-		assert.Equal(t, map[string]int{"a": 1, "b": 1, "c": 1}, counts)
-		for _, release := range releases {
-			release()
-		}
-	}
+	counts := map[string]int{}
+	err := d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, ids, func(_, content string, _ time.Time) { counts[content]++ })
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"a": 1, "b": 1, "c": 1}, counts)
 	ctx, cancel := context.WithCancel(t.Context())
-	err := d.VisitTrendMessages(ctx, AnalyticsFilter{Timezone: "UTC"}, ids, func(_, _ string, _ time.Time) { cancel() })
+	err = d.VisitTrendMessages(ctx, AnalyticsFilter{Timezone: "UTC"}, ids, func(_, _ string, _ time.Time) { cancel() })
 	assert.ErrorIs(t, err, context.Canceled)
-	for range bulkReadSlots {
-		release, ok := d.tryAcquireBulkRead()
-		require.True(t, ok)
-		defer release()
-	}
 }
 
 func TestVisitTrendMessagesReturnsReadError(t *testing.T) {
@@ -90,11 +74,6 @@ func TestVisitTrendMessagesReturnsReadError(t *testing.T) {
 		t.Error("unexpected message")
 	})
 	require.ErrorContains(t, err, "no such table: messages")
-	for range bulkReadSlots {
-		release, ok := d.tryAcquireBulkRead()
-		require.True(t, ok)
-		defer release()
-	}
 }
 
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
