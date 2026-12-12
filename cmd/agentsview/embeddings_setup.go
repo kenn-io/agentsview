@@ -77,12 +77,7 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 			log.Printf("search by meaning: read shared choice: %v", err)
 		} else if chosen {
 			for _, model := range []string{embedlocal.ArcticXSModel, embedlocal.TextModel} {
-				status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: model, SkipOllama: true})
-				if err != nil {
-					log.Printf("search by meaning: inspect shared files: %v", err)
-					break
-				}
-				if status.DownloadBytes <= localBundleAllowance {
+				if localModelUsable(ctx, model) {
 					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
 					break
 				}
@@ -90,6 +85,21 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 		}
 	}
 	return cfg, shared
+}
+
+// localModelUsable checks files and a usable cached bundle without downloading.
+func localModelUsable(ctx context.Context, model string) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	dir, err := embedlocal.DefaultDir()
+	if err == nil {
+		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
+	}
+	if err != nil {
+		log.Printf("search by meaning: check local model %s: %v", model, err)
+		return false
+	}
+	return true
 }
 
 // sharedDimensionsField reports whether requests to a shared server carry the

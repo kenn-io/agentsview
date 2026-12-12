@@ -244,14 +244,17 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 		}
 	}))
 	defer stub.Close()
-	oldInspect, oldEndpoint, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery
+	oldInspect, oldEndpoint, oldBattery, oldInstall := inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery, installLocalEmbeddings
 	t.Cleanup(func() {
-		inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery = oldInspect, oldEndpoint, oldBattery
+		inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery, installLocalEmbeddings = oldInspect, oldEndpoint, oldBattery, oldInstall
 	})
 	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.True(t, opts.SkipOllama)
 		return stub.URL + "/v1", nil
+	}
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, nil
 	}
 	onBattery = func() bool { return false }
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
@@ -282,14 +285,14 @@ func TestSharedChoiceMigratesInstalledNomic(t *testing.T) {
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = old })
-	inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-		assert.True(t, opts.SkipOllama)
+	old := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = old })
+	installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		assert.Nil(t, opts.Confirm)
 		if opts.Model == embedlocal.TextModel {
-			return embedlocal.Status{DownloadBytes: localBundleAllowance}, nil
+			return embedlocal.Installation{}, nil
 		}
-		return embedlocal.Status{DownloadBytes: 66_000_000}, nil
+		return embedlocal.Installation{}, errors.New("missing")
 	}
 	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
 	assert.True(t, choice.automatic)
@@ -432,9 +435,11 @@ func TestUnreadableSharedServerFallsBackToBuiltInChoice(t *testing.T) {
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := inspectLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings = old })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+	old := installLocalEmbeddings
+	t.Cleanup(func() { installLocalEmbeddings = old })
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, nil
+	}
 	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
 	assert.True(t, choice.automatic, "the built-in choice still applies")
 	assert.False(t, choice.server)

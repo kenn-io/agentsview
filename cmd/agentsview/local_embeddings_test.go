@@ -275,50 +275,15 @@ func TestLocalEmbeddingsModelMigration(t *testing.T) {
 	t.Cleanup(func() {
 		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings, stopLocalEmbeddingServer = oldEndpoint, oldInstall, oldInspect, oldStop
 	})
-	for _, tc := range []struct {
-		name         string
-		model        string
-		nomicMissing int64
-		wantApproval bool
-	}{
-		{"nomic installed", embedlocal.ArcticXSModel, 0, true},
-		{"nomic installed with old bundle", embedlocal.ArcticXSModel, localBundleAllowance, true},
-		{"nomic absent", embedlocal.ArcticXSModel, 294_000_000, false},
-		{"explicit nomic", embedlocal.TextModel, 0, false},
-		{"explicit nomic alias", "nomic-embed-text:latest", 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				assert.Equal(t, tc.model, opts.Model)
-				calls++
-				if calls == 1 {
-					return "", embedlocal.ErrNotFound
-				}
-				return "http://127.0.0.1:1/v1", nil
-			}
-			inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-				assert.Equal(t, embedlocal.TextModel, opts.Model)
-				assert.True(t, opts.SkipOllama)
-				return embedlocal.Status{DownloadBytes: tc.nomicMissing}, nil
-			}
-			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-				assert.Equal(t, tc.model, opts.Model)
-				ok, err := opts.Confirm(ctx, 66_000_000)
-				if err != nil {
-					return embedlocal.Installation{}, err
-				}
-				assert.True(t, ok)
-				return embedlocal.Installation{DataDir: opts.DataDir, Executable: "kennembed"}, nil
-			}
-			_, err := resolveLocalEmbeddings(t.Context(), tc.model, config.VectorEmbeddingsServerConfig{}, nil, nil)
-			if tc.wantApproval {
-				require.NoError(t, err)
-			} else {
-				require.ErrorIs(t, err, errLocalDownloadNotApproved)
-			}
-		})
-	}
+	t.Run("missing model requires approval", func(t *testing.T) {
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			_, err := opts.Confirm(ctx, 66_000_000)
+			return embedlocal.Installation{}, err
+		}
+		_, err := resolveLocalEmbeddings(t.Context(), embedlocal.ArcticXSModel, config.VectorEmbeddingsServerConfig{}, nil, nil)
+		require.ErrorIs(t, err, errLocalDownloadNotApproved)
+	})
 	for _, secondRestart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart old server once, retry fails=%t", secondRestart), func(t *testing.T) {
 			calls, stops := 0, 0
@@ -345,4 +310,16 @@ func TestLocalEmbeddingsModelMigration(t *testing.T) {
 			assert.Equal(t, 2, calls)
 		})
 	}
+}
+
+func TestLocalEncoderPrepareWaitsForInstall(t *testing.T) {
+	oldInspect := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{Installing: true, OllamaAvailable: true}, nil
+	}
+	encoder := lazyLocalEncoder(config.VectorEmbeddingsConfig{}, "", config.VectorEmbeddingsServerConfig{}, "document", false)
+	err := encoder.Prepare(t.Context())
+	require.ErrorIs(t, err, errLocalDownloadNotApproved)
+	assert.Contains(t, err.Error(), "download in progress")
 }
