@@ -152,6 +152,9 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			status.State = agentsetup.StateOutdated
 			status.Reason = "MCP command needs updating"
 			status.NextStep = ""
+		} else {
+			// This app can replace the entry after an explicit --force.
+			status.NextStep = fmt.Sprintf("agentsview agent setup --agent %s --force", agent)
 		}
 		return status, nil
 	}
