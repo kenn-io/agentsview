@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -1144,6 +1145,74 @@ func TestSearcherAdapterSemanticReadinessCoverageAndCompatibility(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", status.State)
 	assert.Equal(t, "configuration_mismatch", status.Reason)
+}
+
+func TestSearcherAdapterModelMigration(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "needle in archive")}, dbtest.WithMessageCounts(3, 2))
+	ix, err := vector.Open(ctx, filepath.Join(dir, "vectors.db"), false, 4000)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	nomic := kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 4}
+	arctic := kitvec.Generation{Model: embedlocal.ArcticXSModel, Dimensions: 4}
+	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), nomic, vector.BuildOptions{})
+	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(arctic))
+	database.SetVectorSearcher(adapter)
+	page, err := service.NewDirectBackend(database, nil).SearchContent(ctx, service.ContentSearchRequest{Mode: "hybrid", Pattern: "needle", Limit: 5, KeywordFallback: true})
+	require.NoError(t, err)
+	assert.NotEmpty(t, page.Matches)
+	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
+	assert.Contains(t, page.Note, "embedding model changed")
+	_, _, err = adapter.PrepareSemanticSearch(ctx, "needle")
+	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
+	assert.Contains(t, err.Error(), "embedding model changed")
+	assert.NotContains(t, err.Error(), "--full-rebuild")
+	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), arctic, vector.BuildOptions{})
+	require.NoError(t, err)
+	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
+	require.NoError(t, err)
+	hits, _, err := search(ctx, 5)
+	require.NoError(t, err)
+	assert.NotEmpty(t, hits)
+}
+
+func TestSetupVectorServingQueuesBuiltinModelMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		oldModel   string
+		wantQueued bool
+	}{
+		{"nomic index", embedlocal.TextModel, true},
+		{"current index", embedlocal.ArcticXSModel, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+			require.NoError(t, err)
+			old := cfg.Vector.Embeddings
+			old.Model = tc.oldModel
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+			serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, serving.Close()) })
+			select {
+			case release := <-serving.Scheduler.dirty:
+				release()
+				assert.True(t, tc.wantQueued)
+			default:
+				assert.False(t, tc.wantQueued)
+			}
+		})
+	}
 }
 
 // generationSpace describes gen the way vectorSpace does for configured

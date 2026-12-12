@@ -13,6 +13,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
@@ -665,8 +666,8 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}
 	if stale {
 		return nil, 0, db.NewSemanticUnavailableError(
-			"index is stale (embedding config changed): run " +
-				"'agentsview index embeddings build --full-rebuild'")
+			"embedding model changed; keyword search is available until the new index is built; run " +
+				"'agentsview index embeddings build' to start or resume it")
 	}
 
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
@@ -895,6 +896,14 @@ func setupVectorServing(
 	if cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0 {
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
+		if cfg.Vector.Embeddings.Servers == nil && cfg.Vector.Embeddings.Model == embedlocal.ArcticXSModel {
+			stale, err := ix.StaleActive(ctx, vectorSpace(cfg.Vector.Embeddings, gen), "")
+			if err != nil {
+				log.Printf("search by meaning: check existing index: %v", err)
+			} else if stale {
+				scheduler.Notify()
+			}
+		}
 	}
 	var recallMutationNotify func()
 	if cfg.Vector.Embed.Recall {

@@ -237,7 +237,7 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		writeEmbeddingsResponse(t, w, len(request.Input), 768)
+		writeEmbeddingsResponse(t, w, len(request.Input), 384)
 		select {
 		case encoded <- struct{}{}:
 		default:
@@ -273,6 +273,28 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 	out, err := executeCommand(newRootCommand(), "index", "embeddings", "build", "--repair-invalid")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Repair")
+}
+
+func TestSharedChoiceMigratesInstalledNomic(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	old := inspectLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings = old })
+	inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+		assert.True(t, opts.SkipOllama)
+		if opts.Model == embedlocal.TextModel {
+			return embedlocal.Status{DownloadBytes: localBundleAllowance}, nil
+		}
+		return embedlocal.Status{DownloadBytes: 66_000_000}, nil
+	}
+	resolved, choice := resolveSharedVectorConfig(t.Context(), cfg, database)
+	assert.True(t, choice.automatic)
+	assert.True(t, resolved.Vector.Enabled)
+	assert.Equal(t, embedlocal.ArcticXSModel, resolved.Vector.Embeddings.Model)
 }
 
 func TestSharedChoiceRespectsSettings(t *testing.T) {
@@ -685,6 +707,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 					return
 				}
 				dimension := 768
+				if recipe == "fresh" || recipe == "automatic" {
+					dimension = 384
+				}
 				if recipe == "fresh" && encoded.Load() == 0 {
 					close(building)
 					select {
@@ -1116,10 +1141,10 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedRepairSize(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 	shared, err := embedlocal.DefaultDir()
 	require.NoError(t, err)
-	modelDir := filepath.Join(shared, "nomic-embed-text-v1.5", "e9b6763023c676ca8431644204f50c2b100d9aab")
+	modelDir := filepath.Join(shared, "snowflake-arctic-embed-xs", "d8c86521100d3556476a063fc2342036d45c106f")
 	require.NoError(t, os.MkdirAll(modelDir, 0o700))
 	// Correct metadata hides corrupt content from Inspect's inexpensive probe.
-	require.NoError(t, os.WriteFile(filepath.Join(modelDir, "tokenizer.json"), make([]byte, 711396), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(modelDir, "tokenizer.json"), make([]byte, 711649), 0o600))
 	oldInspect, oldEndpoint, oldInstall := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
@@ -1459,7 +1484,7 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		writeEmbeddingsResponse(t, w, len(request.Input), 768)
+		writeEmbeddingsResponse(t, w, len(request.Input), 384)
 	}))
 	t.Cleanup(encoder.Close)
 	oldInspect, oldEndpoint, oldInstall, oldBattery := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings, onBattery
