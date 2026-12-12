@@ -434,3 +434,44 @@ func TestResyncPreservesVerifiedWorktreeLink(t *testing.T) {
 	require.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
 	require.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
 }
+
+func TestResyncPreservesRemoteEvidenceWhenRebuildingWorktreeLink(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		checkoutRemote   string
+		wantRelationship export.WorktreeRelationship
+		wantRepository   string
+	}{
+		{"matching", "example.com/org/app", export.WorktreeLinked, "/repo"},
+		{"conflicting", "example.com/org/other", export.WorktreeUnknown, "/work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "source.db")
+			source, err := Open(ctx, path)
+			require.NoError(t, err)
+			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
+			old := export.ProjectIdentityObservation{
+				SessionID: s.ID, Project: s.Project, Machine: s.Machine,
+				RootPath: "/work", RepositoryPath: "/work", PathExact: true,
+				GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved,
+				ObservedAt: time.Now(),
+			}
+			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+			require.NoError(t, source.Close())
+			destination := testDB(t)
+			linked := old
+			linked.GitRemote, linked.RemoteResolution = "", export.ProjectResolutionUnknown
+			linked.RepositoryPath, linked.WorktreeRootPath, linked.WorktreeRelationship = "/repo", "/work", export.WorktreeLinked
+			linked.CheckoutRemote = tc.checkoutRemote
+			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
+			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+			snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+			require.NoError(t, err)
+			require.Contains(t, snapshots, s.ID)
+			assert.Equal(t, old.GitRemote, snapshots[s.ID].GitRemote)
+			assert.Equal(t, tc.wantRelationship, snapshots[s.ID].WorktreeRelationship)
+			assert.Equal(t, tc.wantRepository, snapshots[s.ID].RepositoryPath)
+		})
+	}
+}
