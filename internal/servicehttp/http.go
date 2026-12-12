@@ -377,7 +377,7 @@ func (b *httpBackend) List(
 		if err := b.requireAPIVersion(ctx, service.SessionModelFilterAPIVersion, "the session model filter"); err != nil {
 			return nil, err
 		}
-	} else if len(f.Labels) > 0 || f.PR != "" {
+	} else if f.RequireLabels || len(f.Labels) > 0 || f.PR != "" {
 		if err := b.requireAPIVersion(ctx, service.SessionAnnotationsAPIVersion, "session labels, parent links, or their filters"); err != nil {
 			return nil, err
 		}

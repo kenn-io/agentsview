@@ -507,6 +507,8 @@ type ListFilter struct {
 	Starred            bool   `json:"starred,omitempty"`
 	// Labels keeps sessions carrying every listed label.
 	Labels []string `json:"label,omitempty"`
+	// RequireLabels rejects servers that omit labels needed for local filtering.
+	RequireLabels bool `json:"-"`
 	// Model keeps sessions with a message or usage event recorded under this exact model.
 	Model string `json:"model,omitempty"`
 	// PR keeps sessions linked to a pull request: owner/repo,

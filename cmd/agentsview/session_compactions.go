@@ -11,6 +11,9 @@ import (
 )
 
 func newSessionCompactionsCommand() *cobra.Command {
+	var includeAutomated, includeOneShot, includeChildren, latestOnly bool
+	var excludeLabels []string
+	var maxBytes int
 	cmd := &cobra.Command{
 		Use: "compactions [<id>]", Short: "Show compaction summaries", Args: cobra.MaximumNArgs(1), SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -23,15 +26,37 @@ func newSessionCompactionsCommand() *cobra.Command {
 				return cliUsageError(errors.New("--limit must be 0 or more"), "")
 			}
 			cursor, _ := cmd.Flags().GetString("cursor")
-			if len(args) == 1 && cursor != "" {
-				return cliUsageError(errors.New("--cursor requires --active-since"), "")
+			if len(args) == 1 {
+				if cursor != "" {
+					return cliUsageError(errors.New("--cursor requires --active-since"), "")
+				}
+				for _, name := range []string{"include-automated", "include-one-shot", "include-children", "exclude-label", "latest-only", "max-bytes"} {
+					if cmd.Flags().Changed(name) {
+						return cliUsageError(fmt.Errorf("--%s requires --active-since", name), "")
+					}
+				}
+			}
+			if maxBytes < 0 {
+				return cliUsageError(errors.New("--max-bytes must be 0 or more"), "")
 			}
 			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-			req := service.CompactionSummariesRequest{ActiveSince: since, Limit: limit, Cursor: cursor}
+			req := service.CompactionSummariesRequest{
+				ActiveSince: since, Limit: limit, Cursor: cursor,
+				ExcludeLabels: excludeLabels, LatestOnly: latestOnly, MaxBytes: maxBytes,
+			}
+			if cmd.Flags().Changed("include-automated") {
+				req.IncludeAutomated = &includeAutomated
+			}
+			if cmd.Flags().Changed("include-one-shot") {
+				req.IncludeOneShot = &includeOneShot
+			}
+			if cmd.Flags().Changed("include-children") {
+				req.IncludeChildren = &includeChildren
+			}
 			if len(args) == 1 {
 				req.SessionID, err = resolveServiceSessionID(cmd.Context(), svc, args[0])
 				if err != nil {
@@ -51,6 +76,16 @@ func newSessionCompactionsCommand() *cobra.Command {
 			for _, item := range result.Ambiguous {
 				fmt.Fprintf(cmd.OutOrStdout(), "Ambiguous compaction label: %s #%d\n", sanitizeTerminal(item.SessionID), item.Ordinal)
 			}
+			if result.Truncated {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Truncated: compaction summaries exceeded --max-bytes."); err != nil {
+					return err
+				}
+			}
+			for _, id := range result.OmittedSessions {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Omitted session: %s\n", sanitizeTerminal(id)); err != nil {
+					return err
+				}
+			}
 			if result.NextCursor != "" {
 				fmt.Fprintf(cmd.OutOrStdout(), "More results: --cursor %s\n", sanitizeTerminal(result.NextCursor))
 			}
@@ -60,5 +95,11 @@ func newSessionCompactionsCommand() *cobra.Command {
 	cmd.Flags().String("active-since", "", "Sessions active since this RFC3339 timestamp")
 	cmd.Flags().Int("limit", service.DefaultCompactionSessionLimit, fmt.Sprintf("Sessions per page (0: default, max %d)", service.MaxCompactionSessionLimit))
 	cmd.Flags().String("cursor", "", "Resume value; use the same --active-since")
+	cmd.Flags().BoolVar(&includeAutomated, "include-automated", true, "Include automated runs with --active-since")
+	cmd.Flags().BoolVar(&includeOneShot, "include-one-shot", true, "Include single-prompt sessions with --active-since")
+	cmd.Flags().BoolVar(&includeChildren, "include-children", true, "Include child sessions with --active-since")
+	cmd.Flags().StringArrayVar(&excludeLabels, "exclude-label", nil, "Skip sessions with this exact label (repeatable, with --active-since)")
+	cmd.Flags().BoolVar(&latestOnly, "latest-only", false, "Show only the newest summary per session with --active-since")
+	cmd.Flags().IntVar(&maxBytes, "max-bytes", 0, "JSON byte budget with --active-since; keep the first session with summaries (0: unlimited)")
 	return cmd
 }

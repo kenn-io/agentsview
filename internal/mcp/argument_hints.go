@@ -10,6 +10,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func toolArguments(req *mcp.CallToolRequest) (map[string]jsontext.Value, error) {
+	var arguments map[string]jsontext.Value
+	err := json.Unmarshal(req.Params.Arguments, &arguments, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	return arguments, err
+}
+
 func argumentHints(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 		result, err := next(ctx, method, request)
@@ -18,8 +24,8 @@ func argumentHints(next mcp.MethodHandler) mcp.MethodHandler {
 		if method != "tools/call" || !ok || call == nil || !call.IsError || !isCall {
 			return result, err
 		}
-		var arguments map[string]jsontext.Value
-		if json.Unmarshal(req.Params.Arguments, &arguments, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
+		arguments, argsErr := toolArguments(req)
+		if argsErr != nil {
 			return result, err
 		}
 		listed, listErr := next(ctx, "tools/list", &mcp.ListToolsRequest{Session: req.Session})

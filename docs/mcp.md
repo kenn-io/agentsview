@@ -121,11 +121,26 @@ Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
 version 29 or later.
 
-`get_compaction_summaries` accepts either a session ID or an `active_since`
-timestamp. Its limit counts sessions, and passing 0 uses the default of 20. When
-you paginate with `next_cursor`, keep the same `active_since` value even if a
-page returns no summaries. Ambiguous older Evener labels appear separately with
-their session ID and ordinal.
+`get_compaction_summaries` accepts either `session_id` or an RFC3339
+`active_since` timestamp. Ambiguous older Evener labels appear separately with
+their session ID and ordinal. With `active_since`, you can narrow the results:
+
+- Set `include_automated`, `include_one_shot`, or `include_children` to `false`
+  to skip those sessions. All three default to `true`.
+- Pass `exclude_labels` to skip sessions with any of the exact labels in the
+  array. AgentsView applies this filter after fetching the session page.
+- Set `latest_only` to `true` for the newest valid summary per session.
+- Set `max_bytes` to a positive JSON byte budget (0 means unlimited). The tool
+  returns whole sessions in order and sets `truncated` if the page exceeds the
+  budget. It always keeps the first session with summaries, even if that takes
+  the result over budget. Sessions with only ambiguous labels use the
+  remaining space. Dropping their labels sets `truncated` but does not add
+  their IDs to `omitted_sessions`.
+
+`limit` counts sessions before label exclusions (0 uses the default 20, max
+100). `next_cursor` advances past the entire page, including `omitted_sessions`.
+Read those IDs individually with `session_id`. When you resume with `cursor`,
+keep the same `active_since` and filters, even if a page has no summaries.
 
 When your backend stores the Friction Log, the server also exposes
 `get_friction_digest` and `list_friction_patterns`. `get_friction_digest`
@@ -150,8 +165,8 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 99 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 99.5 KB.
+With Docbank and all optional tools, the full tool list is about 100 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 100.1 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -185,8 +200,8 @@ on every successful `search_content` response, while older remote servers report
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 
-The memory profile's tool list is about 24 KB, and the same test holds it under
-25 KB.
+The memory profile's tool list is about 25.8 KB, and the same test holds it
+under 25.9 KB.
 
 ### Choose an installation route
 
