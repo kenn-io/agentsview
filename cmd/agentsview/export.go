@@ -308,7 +308,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.Locality, "include-locality", false,
 		"Deprecated: add locality to --fields. Include each session's locality")
 	flags.StringVar(&cfg.Fields, "fields", "",
-		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: every field)")
+		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default excludes start_folder, project_root, locality)")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
@@ -380,9 +380,8 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	defer func() { _ = database.Close() }()
 
 	ctx := cmd.Context()
-	// Project identity evidence only feeds the project field, so a field
-	// list without it can export before the backfill finishes.
-	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project")
+	// Both project fields use the stored project identity evidence.
+	needsProjects := cfg.fieldList == nil || slices.Contains(cfg.fieldList, "project") || slices.Contains(cfg.fieldList, "project_root")
 	backfill := db.BackgroundMigrationStatus{State: "not_needed"}
 	if needsProjects {
 		if backfill, err = database.ProjectIdentityBackfillStatus(ctx); err != nil {

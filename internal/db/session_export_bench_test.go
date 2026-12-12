@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -330,4 +331,75 @@ func BenchmarkSessionExportLargeArchive(b *testing.B) {
 		b.Cleanup(func() { _ = ro.Close() })
 		runPaginated(b, ro, f.activeSince, f.activeCount, export.SessionSummaryIDOrderSchemaVersion)
 	})
+}
+
+func BenchmarkSessionExportFolderFields(b *testing.B) {
+	fixture := buildSessionExportBenchFixture(b, false)
+	ctx := b.Context()
+	_, err := fixture.db.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET git_remote = '', git_remote_name = '', normalized_remote = '', remote_resolution = '', remote_candidate_count = 0`)
+	require.NoError(b, err)
+	for project := range 20 {
+		for worktree := range 3 {
+			root := fmt.Sprintf("/work/proj-%02d/wt-%d", project, worktree)
+			identity := export.BuildProjectIdentity(export.ProjectIdentityInput{RootPath: root})
+			_, err := fixture.db.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET key_source = ?, key = ? WHERE root_path = ?`, identity.KeySource, identity.Key, root)
+			require.NoError(b, err)
+		}
+	}
+	_, err = fixture.db.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'bench-machine')`)
+	require.NoError(b, err)
+	fixture.db.SetReportingMachine("bench-machine")
+
+	type benchCase struct {
+		name    string
+		fields  []string
+		project string
+		rows    int
+	}
+	folderFields := []string{"id", "start_folder", "last_activity_at"}
+	rootFields := []string{"id", "start_folder", "last_activity_at", "project_root"}
+	projectFields := []string{"id", "start_folder", "last_activity_at", "project", "project_root"}
+	run := func(tc benchCase) {
+		b.Run(tc.name, func(b *testing.B) {
+			opts := SessionExportOptions{Fields: tc.fields, Filter: SessionFilter{Project: tc.project}}
+			pages, err := fixture.db.ExportAllSessionSummaries(b.Context(), opts)
+			require.NoError(b, err)
+			total := 0
+			for _, page := range pages {
+				for _, row := range page.Rows {
+					total++
+					if slices.Contains(tc.fields, "project_root") {
+						require.Equal(b, "/work/"+row.Project, row.ProjectRoot)
+					}
+				}
+			}
+			require.Equal(b, tc.rows, total)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				_, err := fixture.db.ExportAllSessionSummaries(b.Context(), opts)
+				require.NoError(b, err)
+			}
+		})
+	}
+	for _, tc := range []benchCase{
+		{"folders", folderFields, "", 6400},
+		{"folders_and_root", rootFields, "", 6400},
+		{"folders_and_projects", projectFields, "", 6400},
+		{"filtered_folders", folderFields, "proj-01", 400},
+		{"filtered_folders_and_root", rootFields, "proj-01", 400},
+		{"filtered_folders_and_projects", projectFields, "proj-01", 400},
+	} {
+		run(tc)
+	}
+	// Compare the same 400 sessions with and without the other projects.
+	_, err = fixture.db.getWriter().ExecContext(ctx, `DELETE FROM sessions WHERE project != 'proj-01'`)
+	require.NoError(b, err)
+	for _, tc := range []benchCase{
+		{"filtered_alone_folders", folderFields, "proj-01", 400},
+		{"filtered_alone_folders_and_root", rootFields, "proj-01", 400},
+		{"filtered_alone_folders_and_projects", projectFields, "proj-01", 400},
+	} {
+		run(tc)
+	}
 }

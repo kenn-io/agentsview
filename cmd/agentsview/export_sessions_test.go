@@ -803,7 +803,7 @@ func TestExportSessionsArchiveOnlyPending(t *testing.T) {
 	}
 }
 
-func TestExportSessionsFieldsWithoutProjectSkipPendingBackfill(t *testing.T) {
+func TestExportSessionsFieldsWithoutProjectIdentitySkipPendingBackfill(t *testing.T) {
 	pendingExportArchive(t, true)
 	forbidStartBackgroundServeForTransport(t, "field export without project must not start a daemon")
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
@@ -813,6 +813,11 @@ func TestExportSessionsFieldsWithoutProjectSkipPendingBackfill(t *testing.T) {
 
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
 		"--format", "ndjson", "--all", "--fields", "id,project")
+	require.ErrorContains(t, err, "archive-only")
+	assert.Empty(t, stdout)
+
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions",
+		"--format", "ndjson", "--all", "--fields", "project_root")
 	require.ErrorContains(t, err, "archive-only")
 	assert.Empty(t, stdout)
 }
@@ -1839,15 +1844,11 @@ func TestExportSessionsFields(t *testing.T) {
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	for _, session := range []db.Session{
-		{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2},
-		{ID: "foreign", Project: "alpha", Machine: "fedcba9876543210fedcba9876543210", Agent: "codex", StartCwd: "/elsewhere", StartedAt: dbtest.Ptr("2026-06-02T11:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T11:10:00Z"), MessageCount: 2, UserMessageCount: 2},
-	} {
-		insertExportSessionsTestSession(t, database, session)
-	}
-
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", Cwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2}))
+	require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: "host-new", Project: "alpha", Machine: host, RootPath: "/work/new", RepositoryPath: "/work/new"}))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "foreign", Project: "alpha", Machine: "fedcba9876543210fedcba9876543210", Agent: "codex", StartCwd: "/elsewhere", StartedAt: dbtest.Ptr("2026-06-02T11:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T11:10:00Z"), MessageCount: 2, UserMessageCount: 2})
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
-		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder",
+		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder,project_root",
 		"--active-since", "2026-06-01T00:00:00Z")
 	require.NoError(t, err)
 	lines := nonEmptyLines(stdout)
@@ -1861,7 +1862,7 @@ func TestExportSessionsFields(t *testing.T) {
 	assert.Contains(t, meta, "cursor")
 	assert.Equal(t, []string{
 		`{"id":"foreign","last_activity_at":"2026-06-02T11:10:00Z"}`,
-		`{"id":"host-new","start_folder":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
+		`{"id":"host-new","start_folder":"/work/new","project_root":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
 		`{"id":"alpha-new","last_activity_at":"2026-06-01T10:10:00Z"}`,
 		`{"id":"alpha-old","last_activity_at":"2026-06-01T09:10:00Z"}`,
 	}, lines[1:])
