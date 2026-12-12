@@ -2797,10 +2797,6 @@ func TestSessionExportFilterStartingFolder(t *testing.T) {
 		require.Len(t, next.Rows, 1)
 		assert.NotEqual(t, first.Rows[0].ID, next.Rows[0].ID)
 	}
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key = 'artifact_local_installation_id'`)
-	require.NoError(t, err)
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}, Fields: []string{"project"}})
-	require.ErrorContains(t, err, "archive local installation identity")
 }
 
 func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) {

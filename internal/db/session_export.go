@@ -479,8 +479,6 @@ func ensureSessionExportTxMachineIdentities(ctx context.Context, tx *sql.Tx, cac
 
 func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache *sessionExportTxCache, filter *SessionFilter) error {
 	filter.StartFolderMachines = nil
-	filter.StartFolderMachineID = ""
-	filter.StartFolderMachineExcluded = nil
 	if len(filter.StartFolders) == 0 {
 		return nil
 	}
@@ -500,26 +498,21 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 			return errors.New("start-folder filtering requires the archive local installation identity; run agentsview source sync first")
 		}
 	}
-	filter.StartFolderMachineID = db.reportingMachine
-	// Aliases override direct machine identities; local has its own meaning.
-	filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, "local")
-	if strings.EqualFold(ids.origin("local", ""), db.reportingMachine) {
-		filter.StartFolderMachines = append(filter.StartFolderMachines, "local")
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT machine FROM sessions`)
+	if err != nil {
+		return err
 	}
-	for alias, origin := range ids.aliases {
-		if origin == "" {
-			continue
+	defer rows.Close()
+	for rows.Next() {
+		var machine string
+		if err := rows.Scan(&machine); err != nil {
+			return err
 		}
-		filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, alias)
-		// An empty key is handled as an alias here; origin reserves it for archive usage.
-		if alias != "" {
-			origin = ids.origin(alias, "")
-		}
-		if alias != "local" && strings.EqualFold(origin, db.reportingMachine) {
-			filter.StartFolderMachines = append(filter.StartFolderMachines, alias)
+		if strings.EqualFold(ids.origin(machine, ""), db.reportingMachine) {
+			filter.StartFolderMachines = append(filter.StartFolderMachines, machine)
 		}
 	}
-	return nil
+	return errors.Join(rows.Err(), rows.Close())
 }
 
 func (db *DB) attachSessionExportMachineFields(

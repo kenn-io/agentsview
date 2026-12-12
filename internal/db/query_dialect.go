@@ -949,16 +949,7 @@ func sessionFilterPredicates(
 	}
 	if len(f.StartFolders) > 0 {
 		preds = append(preds, inPredicate(q("start_cwd"), f.StartFolders, b))
-		if f.StartFolderMachineID != "" {
-			direct := "LOWER(" + q("machine") + ") = LOWER(" + b.Add(f.StartFolderMachineID) + ")"
-			if len(f.StartFolderMachineExcluded) > 0 {
-				direct += " AND NOT " + inPredicate(q("machine"), f.StartFolderMachineExcluded, b)
-			}
-			if len(f.StartFolderMachines) > 0 {
-				direct = "(" + direct + ") OR " + inPredicate(q("machine"), f.StartFolderMachines, b)
-			}
-			preds = append(preds, "("+direct+")")
-		} else if len(f.StartFolderMachines) == 0 {
+		if len(f.StartFolderMachines) == 0 {
 			preds = append(preds, "1 = 0")
 		} else {
 			preds = append(preds, inPredicate(q("machine"), f.StartFolderMachines, b))
