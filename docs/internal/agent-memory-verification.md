@@ -86,7 +86,8 @@ punctuation. Punctuation inside
 a value counts: `idx_x` and `idx-x` differ.
 
 A run has a direct read when any traced process other than the build's own
-`agentsview` took bytes from a transcript file or session database: a `cat`, a
+`agentsview` took bytes from a file in the archive or the build's session
+database: a `cat`, a
 `grep -c`, a script that prints only a number, `sqlite3`, or the client's own
 file tools. Listing a directory or piping `agentsview` output is no read. The
 harness traces each agent's process tree with `strace`, so `compare` needs
@@ -102,9 +103,11 @@ answerless, or unobserved run is listed after the table.
 `--archive` takes a home-shaped copy that holds only session data, with
 transcripts in each agent's default location, such as `.claude/projects`,
 `.codex/sessions`, `.hermes/profiles`, and `.t3/userdata/providers/antigravity`.
-A read counts when it takes bytes from any file in the archive, from a file in
-the directory of a source the build indexed from it that a symlink leads out of the
-archive, or from the build's own database. Copy in nothing you'd accept an agent reading directly.
+A read counts when it takes bytes from any file in the archive, whether or not
+the build indexed it, from any file in the directory of a source the build
+indexed, skipped, or failed on that a symlink leads out of the archive, or from
+the build's own database. Those directories count whole, unrelated files
+included. Copy in nothing you'd accept an agent reading directly.
 `compare` refuses a build whose database is newer than the checkout running it, since
 its source paths may decode differently. You make the copy and decide what it holds; the only check is that
 it doesn't contain your own Claude Code or Codex config directory. `--questions`
