@@ -82,6 +82,21 @@ func TestVisitTrendMessagesReadersAndCancellation(t *testing.T) {
 	}
 }
 
+func TestVisitTrendMessagesReturnsReadError(t *testing.T) {
+	d := testDB(t)
+	_, err := d.rawWriter().ExecContext(t.Context(), `DROP TABLE messages`)
+	require.NoError(t, err)
+	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"a", "b"}, func(_, _ string, _ time.Time) {
+		t.Error("unexpected message")
+	})
+	require.ErrorContains(t, err, "no such table: messages")
+	for range bulkReadSlots {
+		release, ok := d.tryAcquireBulkRead()
+		require.True(t, ok)
+		defer release()
+	}
+}
+
 func TestTrendsPartsRetainsStableSessionsDuringRecount(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
