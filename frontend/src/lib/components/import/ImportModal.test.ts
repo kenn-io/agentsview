@@ -164,7 +164,7 @@ it.each([
   }
 });
 
-it("shows the server's error when Chrome setup fails", async () => {
+it("shows the server's error when Chrome setup fails until Chrome connects", async () => {
   chromeStatus.mockResolvedValue({ connected: false });
   chromeSetup.mockRejectedValue(new ApiError(500, "extension assets missing"));
   render(ImportModal, props());
@@ -176,6 +176,10 @@ it("shows the server's error when Chrome setup fails", async () => {
   expect(screen.getByText(m.import_sync_setup_failed())).toBeTruthy();
   expect(setupButton().getAttribute("aria-busy")).toBeNull();
   expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
+  chromeStatus.mockResolvedValue(ready);
+  await fireEvent.focus(window);
+  await waitFor(() => expect(screen.getByText("Connected")).toBeTruthy());
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("syncs ChatGPT through Chrome above the ZIP upload and opens ChatGPT sign-in after auth failure", async () => {

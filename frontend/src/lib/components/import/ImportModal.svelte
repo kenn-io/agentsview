@@ -603,7 +603,7 @@
                 {chromeState === "extension-update" ? m.import_sync_setup_reload({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
               </p>
             {/if}
-            {#if !activeHost && chromeSetup.error}
+            {#if needsSetup && chromeSetup.error}
               <Notice tone="error" toneLabel={m.import_sync_setup_failed()} message={chromeSetup.error} />
             {/if}
             {#if syncProvider === "chatgpt"}
