@@ -21,11 +21,14 @@ func unverifiedPathKeys(ctx context.Context, q sessionExportQuerier, scope expor
 			rows.Close()
 			return nil, fmt.Errorf("scanning unverified path snapshot: %w", err)
 		}
-		addPathReferenceKeys(keys, resolveExportProjectRef(obs, scope, memo))
-		for _, path := range []string{obs.RepositoryPath, obs.WorktreeRootPath} {
+		for _, path := range []string{obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath} {
 			if path != "" {
 				other := obs
 				other.RootPath = path
+				other.RepositoryPath = path
+				other.GitRemote = ""
+				other.GitRemoteName = ""
+				other.RemoteResolution = export.ProjectResolutionUnknown
 				addPathReferenceKeys(keys, resolveExportProjectRef(other, scope, memo))
 			}
 		}
