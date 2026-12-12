@@ -71,10 +71,28 @@ func TestReportingStartFolderTouchedProject(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, day.Hours[12].Joint.Projects)
 	for _, entry := range day.Hours[12].Joint.Projects {
-		if entry.Resolution == export.ProjectResolutionAmbiguous {
+		require.False(t, entry.StartFolderOnly)
+	}
+}
+
+func TestReportingStartFolderIdentifiedRepository(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved}
+	seedTouchSession(t, d, "s", "codex", "notes", "/home/example", obs, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, obs)})
+	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
+	require.NoError(t, err)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	require.NoError(t, err)
+	var found bool
+	for _, entry := range day.Hours[12].Joint.Projects {
+		if entry.Resolution == export.ProjectResolutionResolved {
+			found = true
 			require.False(t, entry.StartFolderOnly)
 		}
 	}
+	require.True(t, found, "identified repository must appear in the report")
 }
 
 func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
