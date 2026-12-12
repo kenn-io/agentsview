@@ -4,7 +4,6 @@ import {
   handleSessionsRoute,
   sessionsRoutePattern,
 } from "./helpers/mock-sessions";
-import { ITEM_HEIGHT } from "../src/lib/components/sidebar/session-list-utils";
 import { getScrollTop, scrollListTo, waitForScrollHeight } from "./helpers/virtual-list-helpers";
 import { SessionsPage } from "./pages/sessions-page";
 
@@ -12,7 +11,6 @@ const TOTAL_SESSIONS = 500;
 const DEEP_SESSIONS = 2000;
 const MIDDLE_INDEX = Math.floor(DEEP_SESSIONS / 2);
 const LAST_INDEX = DEEP_SESSIONS - 1;
-const DEEP_SCROLL_HEIGHT = DEEP_SESSIONS * ITEM_HEIGHT;
 
 /** Expected header text after all deep sessions load (en-US). */
 // The header shows counts from 1,000 in compact form with one decimal.
@@ -103,7 +101,8 @@ test.describe("Virtual list behavior", () => {
     // sessions.length, so scrolling before loading completes
     // would land at the wrong position.
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    await waitForScrollHeight(sp.sessionListScroll, DEEP_SCROLL_HEIGHT);
+    const rowHeight = await sp.sessionItems.first().evaluate((row) => row.getBoundingClientRect().height);
+    await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
 
     await scrollListTo(sp.sessionListScroll, "middle");
 
@@ -118,7 +117,8 @@ test.describe("Virtual list behavior", () => {
     await sp.filterByProject("deep");
 
     await expect(sp.sessionListHeader).toContainText(DEEP_COUNT_TEXT, { timeout: 15_000 });
-    await waitForScrollHeight(sp.sessionListScroll, DEEP_SCROLL_HEIGHT);
+    const rowHeight = await sp.sessionItems.first().evaluate((row) => row.getBoundingClientRect().height);
+    await waitForScrollHeight(sp.sessionListScroll, DEEP_SESSIONS * rowHeight);
 
     await scrollListTo(sp.sessionListScroll, "bottom");
 
