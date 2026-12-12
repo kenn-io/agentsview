@@ -1008,7 +1008,7 @@ func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
 	skill := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
 	originalSkill, err := os.ReadFile(skill)
 	require.NoError(t, err)
-	editedSkill := append(originalSkill, []byte("\ncustom edit\n")...)
+	editedSkill := slices.Concat(originalSkill, []byte("\ncustom edit\n"))
 	require.NoError(t, os.WriteFile(skill, editedSkill, 0o600))
 	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(path), ".settings.json.agenthook")))
 	data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{
