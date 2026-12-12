@@ -46,8 +46,8 @@ func resolveExtractDistillation(
 ) (extractDistillation, error) {
 	var dist extractDistillation
 	if !cfg.Enabled {
-		return dist, errors.New("recall extraction is not enabled; set enabled = true under " +
-			"[recall.extract] and configure a model and server")
+		return dist, errors.New("recall extraction is off; turn it on in AgentsView Settings > Recall, " +
+			"or set enabled = true under [recall.extract]")
 	}
 	if err := cfg.Validate(); err != nil {
 		return dist, err
@@ -65,26 +65,9 @@ func resolveExtractDistillation(
 	if err != nil {
 		return dist, fmt.Errorf("[recall.extract.servers.%s] %w", serverName, err)
 	}
-	profile, err := extract.ResolveProfile(cfg.Prompts.Profile, cfg.Model)
+	recipe, err := extract.ResolveRecipe(cfg)
 	if err != nil {
 		return dist, err
-	}
-	var overrides map[extract.PromptRole]string
-	if cfg.Prompts.Dir != "" {
-		overrides, err = extract.LoadPromptOverrides(cfg.Prompts.Dir)
-		if err != nil {
-			return dist, err
-		}
-	}
-	request := profile.Request
-	if cfg.Request.Temperature != nil {
-		request.Temperature = *cfg.Request.Temperature
-	}
-	if cfg.MaxTokens > 0 {
-		request.MaxTokens = cfg.MaxTokens
-	}
-	if len(cfg.Request.ExtraBody) > 0 {
-		request.ExtraBody = cfg.Request.ExtraBody
 	}
 	quiet, err := time.ParseDuration(cfg.QuietPeriod)
 	if err != nil {
@@ -108,9 +91,9 @@ func resolveExtractDistillation(
 			APIKey:     apiKey,
 			Model:      cfg.Model,
 			HTTPClient: httpClient,
-			Request:    request,
+			Request:    recipe.Request,
 		},
-		Prompts:   extract.PromptsFor(profile, overrides),
+		Prompts:   recipe.Prompts,
 		Segmenter: extract.TurnsV1{MaxWindowChars: cfg.MaxWindowChars},
 		Identity: extract.ModelIdentity{
 			Model:      cfg.Model,
@@ -121,7 +104,7 @@ func resolveExtractDistillation(
 		Backstop:    backstop,
 		Concurrency: server.Concurrency,
 		Server:      serverName,
-		Profile:     profile.Name,
+		Profile:     recipe.Profile,
 	}, nil
 }
 
@@ -218,7 +201,7 @@ const extractReconcileDebounce = 2 * time.Second
 
 // openWritableExtractDB opens the archive read-write for manual extraction
 // commands, refusing while a daemon owns it: there is no extraction HTTP
-// seam yet, and a daemon with [recall.extract] enabled runs passes itself.
+// seam yet, and a daemon with Recall on runs passes itself.
 // The returned lock is the offline writer lock; the caller holds it for the
 // command's lifetime so a multi-step extraction pass cannot overlap another
 // direct writer or a resync swapping the database underneath it.
@@ -233,9 +216,12 @@ func openWritableExtractDB(
 		return nil, nil, err
 	}
 	if tr.Mode == transportHTTP {
-		return nil, nil, errors.New("a local daemon is running and owns the archive; a daemon with " +
-			"[recall.extract] enabled runs extraction passes itself — " +
-			"stop it to run extraction manually")
+		if cfg.Recall.Extract.Enabled {
+			return nil, nil, errors.New("the AgentsView daemon is running and extracts Recall entries " +
+				"itself; run 'agentsview daemon stop' first to run this command")
+		}
+		return nil, nil, errors.New("extraction is off; turn on Recall in AgentsView Settings > Recall and the " +
+			"running daemon extracts entries itself, or run 'agentsview daemon stop' first to run this command")
 	}
 	if tr.Mode == transportDirect && tr.DirectReadOnly {
 		reason := tr.DirectReason

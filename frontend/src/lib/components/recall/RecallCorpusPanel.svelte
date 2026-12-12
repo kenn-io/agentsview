@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatCount } from "../../utils/format.js";
   import {
     Button,
@@ -29,6 +30,7 @@
   import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../../icons.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
@@ -60,6 +62,7 @@
     generation: RecallExtractGeneration;
   };
 
+  const ENTRIES_PAGE = 200;
   let entries = $state<RecallEntry[]>([]);
   let nextCursor = $state("");
   let resultCap = $state(0);
@@ -202,7 +205,7 @@
     let load: LoadTiming | null = null;
     try {
       const page = await RecallService.getApiV1RecallEntries({
-        limit: 200,
+        limit: ENTRIES_PAGE,
         q: query || undefined,
         project: project || undefined,
         type: entryType || undefined,
@@ -271,6 +274,47 @@
     }
   }
 
+  // Extraction passes run in the background, so the counts and the first
+  // page of entries follow them while the page is open and visible. A
+  // failed check keeps what is shown; Refresh reports errors.
+  const STATUS_POLL_MS = 15_000;
+
+  async function pollStatus() {
+    if (document.hidden || statusRead.pending) return;
+    const signal = statusRead.begin();
+    try {
+      const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
+      if (!statusRead.isCurrent(signal)) return;
+      // A list load in flight predates this count; keep the old count so the
+      // next poll still sees the change and refetches.
+      if (entriesLoading) return;
+      // Activation swaps the shown corpus without changing the entry count.
+      const activeOf = (s: typeof next | null) =>
+        s?.generations?.find((item) => item.state === "active")?.fingerprint;
+      const entriesChanged =
+        next.stats?.entries !== status?.stats?.entries ||
+        activeOf(next) !== activeOf(status);
+      status = next;
+      statusUpdatedAt = Date.now();
+      // Leave a list the user paged past its first page alone. A failed first
+      // page reloads too, so it recovers once the connection does.
+      const firstPageFailed = entriesError !== null && entries.length === 0;
+      if ((entriesChanged || firstPageFailed) && entries.length <= ENTRIES_PAGE) {
+        void loadEntries();
+      }
+      // Same rule for progress rows, so a page the user loaded stays.
+      if (progressExpanded && !progressLoading && progress.length <= PROGRESS_PAGE) {
+        void loadProgress();
+      }
+    } catch {
+      // Refresh shows the reason.
+    } finally {
+      statusRead.finish(signal);
+    }
+  }
+
+  const PROGRESS_PAGE = 50;
+
   async function loadProgress(cursor = "") {
     const signal = progressRead.begin();
     const appending = cursor !== "";
@@ -278,7 +322,7 @@
     progressError = null;
     try {
       const page = await RecallService.getApiV1RecallExtractionProgress({
-        limit: 50,
+        limit: PROGRESS_PAGE,
         generation: status?.fingerprint || undefined,
         state: progressState || undefined,
         cursor: cursor || undefined,
@@ -511,11 +555,21 @@
     };
   });
 
+  const configured = $derived(status?.configured ?? false);
+  // A poll that returns the same generation leaves paged progress alone.
+  const fingerprint = $derived(status?.fingerprint);
+  $effect(() => {
+    if (!configured) return;
+    const timer = setInterval(() => void pollStatus(), STATUS_POLL_MS);
+    return () => clearInterval(timer);
+  });
+
   $effect(() => {
     if (!progressExpanded) return;
     void progressState;
-    void status?.fingerprint;
-    void loadProgress();
+    void fingerprint;
+    // loadProgress reads status too; only a new generation or filter reloads.
+    untrack(() => void loadProgress());
   });
 </script>
 
@@ -624,6 +678,16 @@
         <p class="status-state">
           {m.recall_page_extraction_unconfigured()}
         </p>
+        {#if !sync.readOnly}
+          <Button
+            class="status-setup"
+            size="sm"
+            surface="solid"
+            tone="info"
+            label={m.recall_page_set_up()}
+            onclick={() => router.navigate("settings", { panel: "recall" })}
+          />
+        {/if}
       {:else if status.stats}
         <div class="status-metrics">
           <span>{m.recall_page_status_done({
@@ -1153,6 +1217,10 @@
   .status-state {
     padding-bottom: 0;
     text-align: left;
+  }
+
+  .extraction-content :global(.status-setup) {
+    margin-top: var(--space-3);
   }
 
   .provenance-revoked {

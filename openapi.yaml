@@ -7060,6 +7060,48 @@ components:
       required:
         - progress
       type: object
+    RecallExtractResponse:
+      additionalProperties: false
+      properties:
+        api_key_source:
+          enum:
+            - none
+            - saved
+            - env
+          type: string
+        available:
+          description: False when this server cannot change Recall settings
+          type: boolean
+        enabled:
+          type: boolean
+        endpoint:
+          description: Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only
+          type: string
+        model:
+          type: string
+      required:
+        - enabled
+        - endpoint
+        - model
+        - api_key_source
+        - available
+      type: object
+    RecallExtractUpdate:
+      additionalProperties: false
+      properties:
+        api_key:
+          description: New API key, or empty to remove it; omit to keep it while the address is unchanged
+          type: string
+        enabled:
+          type: boolean
+        endpoint:
+          description: Model server base URL; omit to keep the saved one
+          type: string
+        model:
+          type: string
+      required:
+        - enabled
+      type: object
     RecallExtractionStatusResponse:
       additionalProperties: false
       properties:
@@ -7137,6 +7179,28 @@ components:
         - confidence_bonus
         - base_score
         - total
+      type: object
+    RecallTestInputBody:
+      additionalProperties: false
+      properties:
+        api_key:
+          description: API key; omit to use the saved key with the saved address
+          type: string
+        endpoint:
+          description: Model server base URL; omit to use the saved one
+          type: string
+        model:
+          description: Model to check; omit to list the server's models
+          type: string
+      type: object
+    RecallTestResponse:
+      additionalProperties: false
+      properties:
+        models:
+          description: The server's models, when no model was given
+          items:
+            type: string
+          type: array
       type: object
     RemoteHostStatus:
       additionalProperties: false
@@ -8830,6 +8894,8 @@ components:
           type: integer
         read_only:
           type: boolean
+        recall_extract:
+          $ref: "#/components/schemas/RecallExtractResponse"
         require_auth:
           type: boolean
         restart_required:
@@ -8893,6 +8959,7 @@ components:
         - result_content_blocked_categories
         - tool_result_images
         - insight_default_agent
+        - recall_extract
         - require_auth
         - read_only
         - restart_supported
@@ -8927,6 +8994,8 @@ components:
           enum:
             - true
           type: boolean
+        recall_extract:
+          $ref: "#/components/schemas/RecallExtractUpdate"
         require_auth:
           type: boolean
         reset_scan_dirs:
@@ -13563,6 +13632,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Set GitHub config
+      tags:
+        - Config
+  /api/v1/config/recall/test:
+    post:
+      operationId: post-api-v1-config-recall-test
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecallTestInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecallTestResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Test the Recall model server and model
       tags:
         - Config
   /api/v1/config/terminal:

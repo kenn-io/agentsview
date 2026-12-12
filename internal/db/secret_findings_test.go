@@ -3,6 +3,7 @@ package db
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -349,6 +350,72 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.NoError(t, err, "SecretScanCandidates forced")
 	// Forced rescan ignores version but still requires messages.
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
+
+	old := "2020-01-01T00:00:00Z"
+	recent := "2022-01-01T00:00:00Z"
+	for _, tc := range []struct{ id, project, ended string }{
+		{"old", "included", old},
+		{"recent", "included", recent},
+		{"elsewhere", "other", old},
+		{"excluded", "excluded", old},
+	} {
+		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
+	}
+	cutoff := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		filter SecretScanCandidateFilter
+		want   []string
+	}{
+		{"included projects", SecretScanCandidateFilter{EndedBefore: cutoff, Projects: []string{"included"}}, []string{"old"}},
+		{"excluded projects", SecretScanCandidateFilter{EndedBefore: cutoff, ExcludeProjects: []string{"excluded"}}, []string{"old", "elsewhere"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := d.SecretScanCandidates(ctx, tc.filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
+func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"never", "inline", "other"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+	}
+	ctx := t.Context()
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []SecretFinding{{
+		SessionID: "other", RuleName: "r", Confidence: "definite",
+		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+		RulesVersion: "vOther",
+	}}, 1, "vOther"))
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+		ReplaceableVersions: []string{"vInline"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+}
+
+func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
+	insertSession(t, d, "bot", "proj", func(s *Session) {
+		s.MessageCount = 1
+		s.IsAutomated = true
+	})
+	ctx := t.Context()
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, ExcludeAutomated: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"human"}, got)
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"human", "bot"}, got)
 }
 
 func TestSecretFindingSource(t *testing.T) {

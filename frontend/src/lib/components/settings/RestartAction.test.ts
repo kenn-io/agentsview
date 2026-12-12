@@ -82,4 +82,15 @@ describe("RestartAction", () => {
       else expect(getByRole("status").textContent).toContain("has not reconnected");
     },
   );
+
+  it("hides file paths in the restart reason", () => {
+    settings.restartFailed = true;
+    settings.restartError =
+      "cannot use secret file /home/user/.agentsview/key-ABC: parent directory is writable.";
+    const { queryByRole } = render(RestartAction, { notice: "Example notice" });
+
+    const alert = queryByRole("alert");
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).not.toContain("/home/user");
+  });
 });

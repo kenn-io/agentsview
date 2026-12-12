@@ -4,6 +4,7 @@ import {
   HealthService,
   SettingsService,
   type SettingsResponse,
+  type SettingsUpdateRequest,
   type SessionProviderResponse,
   type TerminalResponse,
 } from "../api/generated/index";
@@ -18,6 +19,7 @@ import {
   type ApiRequestOptions,
 } from "../api/runtime.js";
 import { DEFAULT_CHART_PALETTE, isChartPalette, type ChartPalette } from "../utils/chartPalette.js";
+import { hidePaths } from "../utils/hidePaths.js";
 import { insights } from "./insights.svelte.js";
 import { ui } from "./ui.svelte.js";
 
@@ -52,9 +54,19 @@ export type ToolResultImagesPolicy = "keep" | "drop" | "offload";
 
 type TerminalConfig = TerminalResponse;
 
+/** Recall's saved model server, as Settings reads it. */
+export type RecallExtractSettings = NonNullable<SettingsResponse["recall_extract"]>;
+/** A Recall change; an omitted field keeps its saved value. */
+export type RecallExtractSave = NonNullable<SettingsUpdateRequest["recall_extract"]>;
+
 interface AppSettings extends Omit<
   SettingsResponse,
-  "terminal" | "agent_dirs" | "chart_palette" | "session_providers" | "disabled_agents"
+  | "terminal"
+  | "agent_dirs"
+  | "chart_palette"
+  | "session_providers"
+  | "disabled_agents"
+  | "recall_extract"
 > {
   agent_dirs: Record<string, string[]>;
   session_providers: SessionProvider[];
@@ -67,6 +79,7 @@ interface AppSettings extends Omit<
   friction_enabled?: true;
   terminal: TerminalConfig;
   chart_palette: ChartPalette;
+  recall_extract?: RecallExtractSave;
 }
 
 export interface SessionProvider extends Omit<SessionProviderResponse, "dirs"> {
@@ -119,6 +132,8 @@ class SettingsStore {
   syncInterval: string = $state("");
   backgroundSyncInterval: string = $state("");
   syncIdleAfter: string = $state("");
+  /** Null when the server predates Recall settings. */
+  recallExtract: RecallExtractSettings | null = $state(null);
   loaded: boolean = $state(false);
   loading: boolean = $state(false);
   saving: boolean = $state(false);
@@ -234,6 +249,7 @@ class SettingsStore {
     this.backgroundSyncInterval = data.background_sync_interval ?? "";
     this.syncIdleAfter = data.sync_idle_after ?? "";
     this.archiveContent = data.archive_content ?? null;
+    this.recallExtract = data.recall_extract ?? null;
     this.syncIncludeCwdPrefixes = data.sync_include_cwd_prefixes ?? [];
     this.resultContentBlockedCategories = data.result_content_blocked_categories ?? [];
     this.toolResultImages =
@@ -380,7 +396,8 @@ class SettingsStore {
       this.applySaved(patch, data);
       return true;
     } catch (e) {
-      this.saveError = e instanceof Error ? e.message : m.settings_save_failed();
+      // Every panel and the app-wide error message show this text.
+      this.saveError = (e instanceof Error && hidePaths(e.message)) || m.settings_save_failed();
       return false;
     }
   }

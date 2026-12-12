@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
 	"go.kenn.io/agentsview/internal/secrets"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // extractModelStub answers every /chat/completions call with one fact entry.
@@ -117,11 +118,15 @@ func TestRecallExtractCommandsRejectRemoteServer(t *testing.T) {
 }
 
 func TestRecallExtractRunAndStatusEndToEnd(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := testutil.PrivateTempDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 	server := extractModelStub(t)
-	writeExtractConfig(t, dataDir, server.URL)
 	seedExtractCLISession(t, dataDir)
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveRecallExtract(config.RecallExtractSetup{
+		Enabled: true, Endpoint: server.URL, Model: "test-model", APIKey: new("sekret"),
+	}))
 
 	out, err := executeCommand(newRootCommand(),
 		"recall", "extract", "run", "--format", "json")
@@ -482,7 +487,7 @@ func TestResolveExtractDistillationAppliesOverrides(t *testing.T) {
 
 	cfg.Enabled = false
 	_, err = resolveExtractDistillation(cfg)
-	require.Error(t, err, "disabled extraction cannot resolve")
+	require.ErrorContains(t, err, "turn it on in AgentsView Settings > Recall")
 
 	cfg.Enabled = true
 	cfg.BackstopInterval = "off"

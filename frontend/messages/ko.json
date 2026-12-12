@@ -3329,5 +3329,45 @@
   "settings_privacy_save": "저장",
   "settings_privacy_saving": "저장 중…",
   "settings_privacy_discard": "취소",
-  "settings_privacy_restart_notice": "저장한 변경 사항은 AgentsView를 재시작한 뒤 적용됩니다."
+  "settings_privacy_restart_notice": "저장한 변경 사항은 AgentsView를 재시작한 뒤 적용됩니다.",
+  "settings_recall_description": "끝난 세션을 리콜 항목으로 바꿀 모델을 고릅니다.",
+  "settings_search_keywords_recall": "리콜 추출 모델 서버 ollama api 키 교훈",
+  "settings_recall_unavailable": "이 서버에서는 리콜 설정을 바꿀 수 없습니다.",
+  "settings_recall_server_label": "모델 서버",
+  "settings_recall_server_keep": "세션 텍스트가 이 서버로 전송됩니다. 저장된 서버를 유지하려면 비워 두세요.",
+  "settings_recall_server_hint": "세션 텍스트가 이 서버로 전송됩니다.",
+  "settings_recall_key_label": "API 키",
+  "settings_recall_key_placeholder": "Ollama에는 필요 없음",
+  "settings_recall_key_saved": "저장된 키",
+  "settings_recall_key_remove": "저장된 키 삭제",
+  "settings_recall_key_keep": "저장된 키 유지",
+  "settings_recall_key_removing": "테스트를 누른 뒤 저장하면 저장된 키가 삭제됩니다.",
+  "settings_recall_key_removing_off": "테스트를 누른 뒤 Recall을 켜면 저장된 키가 삭제됩니다.",
+  "settings_recall_key_env": "환경 변수에서 가져옴",
+  "settings_recall_model_label": "모델",
+  "settings_recall_model_placeholder": "테스트를 눌러 모델 불러오기",
+  "settings_recall_model_choose": "모델 선택",
+  "settings_recall_model_none": "일치하는 모델 없음",
+  "settings_recall_model_type_hint": "모델 이름을 입력한 뒤 테스트하세요.",
+  "settings_recall_test": "테스트",
+  "settings_recall_testing": "테스트 중",
+  "settings_recall_test_failed": "모델 서버에 연결하지 못했습니다.",
+  "settings_recall_test_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "모델 {countLabel}개를 찾았습니다",
+        "countPlural=other": "모델 {countLabel}개를 찾았습니다"
+      }
+    }
+  ],
+  "settings_recall_test_none": "서버가 모델을 나열하지 않았습니다.",
+  "settings_recall_test_works": "모델이 작동합니다",
+  "settings_recall_toggle_label": "리콜",
+  "settings_recall_save": "저장",
+  "settings_recall_saving": "저장 중…",
+  "settings_recall_test_needed": "테스트를 눌러 이 모델을 확인하세요.",
+  "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",
+  "recall_page_set_up": "리콜 설정"
 }

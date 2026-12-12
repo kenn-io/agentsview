@@ -154,7 +154,7 @@
     color: var(--text-muted);
   }
 
-  :global(.setting-input.kit-text-input) {
+  .terminal-settings :global(.setting-input.kit-text-input) {
     font-family: var(--font-mono, monospace);
   }
 

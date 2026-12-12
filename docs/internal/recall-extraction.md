@@ -55,8 +55,9 @@ model. A session is eligible only when all of the following hold:
   candidate-confidence secrets, so a session it cleared may still carry them.
   An unscanned session — leak count zero but no recorded scan version — is
   excluded, and the candidates query refuses to run without scan versions at
-  all: the boundary fails closed. In practice this means sessions need
-  `secrets scan --backfill` before they become eligible;
+  all: the boundary fails closed. While extraction is enabled, the scheduler
+  runs that scan before each AC-power pass on sessions in the configured
+  projects that ended before the quiet cutoff;
 - it has zero recorded secret findings **of any confidence**. The leak count
   only counts definite findings; a candidate finding (a JWT, a high-entropy
   blob) is exactly the material that must not reach the model either, so the
@@ -467,7 +468,7 @@ resolved configuration and fingerprint, then makes one tiny probe call), and
 a silent fallback).
 
 Manual write commands refuse while a daemon owns the archive — a daemon with
-`[recall.extract]` enabled runs passes itself, and there is no extraction HTTP
+Recall on runs passes itself, and there is no extraction HTTP
 seam yet. They also reject `--server` rather than silently operating on the
 local archive while the user targets a remote daemon, and they hold the offline
 writer lock for their lifetime, so a multi-step extraction pass can never

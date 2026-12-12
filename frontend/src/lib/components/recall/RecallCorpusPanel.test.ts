@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
 import type { RecallEntry } from "../../api/types/recall.js";
 
 // @ts-ignore
@@ -31,9 +32,53 @@ function reviewFixture(overrides: Partial<RecallEntry> = {}): RecallEntry {
   };
 }
 
+function statusFixture(done: number, entries = done) {
+  return {
+    configured: true,
+    fingerprint: "generation-active",
+    source_runs: ["generation-active"],
+    generations: [],
+    stats: {
+      pending: 3 - done,
+      partial: 0,
+      done,
+      failed: 0,
+      units_done: 0,
+      units_total: 0,
+      entries,
+    },
+    eligible_backlog: 3,
+  };
+}
+
+function entryList(show: boolean) {
+  return {
+    entries: show ? [reviewFixture({ id: "recall-first", title: "First distilled entry" })] : [],
+    trusted_only: false,
+  };
+}
+
 describe("RecallCorpusPanel", () => {
   let component: ReturnType<typeof mount> | undefined;
   let fetchMock: ReturnType<typeof vi.fn>;
+
+  function json(body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function overrideFetch(
+    handler: (
+      input: RequestInfo | URL,
+      fallback: (input: RequestInfo | URL) => Promise<Response>,
+    ) => Promise<Response>,
+  ) {
+    const fallback = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn((input: RequestInfo | URL) => handler(input, fallback));
+    vi.stubGlobal("fetch", fetchMock);
+  }
 
   // Opens the refresh control's timeline and returns its row labels and
   // total duration.
@@ -235,6 +280,7 @@ describe("RecallCorpusPanel", () => {
     }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    sync.serverVersion = null;
     document.body.innerHTML = "";
   });
 
@@ -404,6 +450,149 @@ describe("RecallCorpusPanel", () => {
     expect(statusRequests).toBe(2);
     // A completed refresh reports both requests in the query timeline.
     expect((await queryTimeline()).names).toEqual(["Entries", "Extraction status"]);
+  });
+
+  it.each([
+    { name: "after the list loads", slow: false },
+    { name: "while the list is loading", slow: true },
+  ])("updates extraction progress $name", async ({ slow }) => {
+    let statusRequests = 0;
+    let entryRequests = 0;
+    const slowEntries: { release: () => void } = { release: () => {} };
+    overrideFetch(async (input, defaultFetch) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        return json(statusRequests > 1 ? statusFixture(2, slow ? 2 : 1) : statusFixture(0));
+      }
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        if (entryRequests === 1) {
+          if (slow) {
+            await new Promise<void>((resolve) => {
+              slowEntries.release = resolve;
+            });
+          }
+          return json(entryList(false));
+        }
+        return json(entryList(true));
+      }
+      return defaultFetch(input);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+      if (!slow) await vi.waitFor(() => expect(document.body.textContent).toContain("0 done"));
+      await vi.advanceTimersByTimeAsync(15_000);
+      if (slow) {
+        await vi.waitFor(() => expect(statusRequests).toBe(2));
+        expect(entryRequests).toBe(1);
+        slowEntries.release();
+        await vi.advanceTimersByTimeAsync(15_000);
+      }
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("2 done");
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reloads entries on a poll when the active generation changes with the same count", async () => {
+    let statusRequests = 0;
+    let entryRequests = 0;
+    overrideFetch(async (input, defaultFetch) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        const active = statusRequests > 1 ? "generation-new" : "generation-old";
+        return json({
+          ...statusFixture(3, 1),
+          generations: [{ fingerprint: active, state: "active" }],
+        });
+      }
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        return json(entryList(entryRequests > 1));
+      }
+      return defaultFetch(input);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a failed first page of entries on the next poll", async () => {
+    let entryRequests = 0;
+    overrideFetch(async (input, defaultFetch) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/entries?")) {
+        entryRequests++;
+        if (entryRequests === 1) return new Response("unavailable", { status: 503 });
+        return json(entryList(true));
+      }
+      return defaultFetch(input);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(entryRequests).toBe(1));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("First distilled entry");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets a slow status poll finish instead of cancelling it on the next tick", async () => {
+    let statusRequests = 0;
+    const slowPoll: { release: () => void } = { release: () => {} };
+    overrideFetch(async (input, defaultFetch) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        statusRequests++;
+        if (statusRequests === 2) {
+          await new Promise<void>((resolve) => {
+            slowPoll.release = resolve;
+          });
+        }
+        return json(statusFixture(statusRequests === 1 ? 0 : 2));
+      }
+      if (url.includes("/recall/entries?")) return json(entryList(false));
+      return defaultFetch(input);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("0 done");
+      });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(statusRequests).toBe(2));
+      // The next tick lands while the slow poll is still in flight.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(statusRequests).toBe(2);
+
+      slowPoll.release();
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain("2 done");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the previous query timing when a refresh's status request fails", async () => {
@@ -612,6 +801,72 @@ describe("RecallCorpusPanel", () => {
     });
   });
 
+  it.each([
+    { name: "refreshes the first page", paged: false },
+    { name: "keeps pages the user loaded", paged: true },
+  ])("$name on a status poll", async ({ paged }) => {
+    const progressUrls: string[] = [];
+    let statusRequests = 0;
+    const row = (id: string, title: string) => ({
+      session_id: id,
+      generation_fingerprint: "generation-active",
+      state: "pending",
+      unit_cursor: 0,
+      units_total: 3,
+      updated_at: "2026-07-23T11:45:00Z",
+      session_title: title,
+      project: "agentsview",
+      agent: "codex",
+    });
+    overrideFetch(async (input, defaultFetch) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) statusRequests++;
+      if (url.includes("/recall/extraction/progress")) {
+        progressUrls.push(url);
+        const second = url.includes("cursor=page-2");
+        return json({
+          generation_fingerprint: "generation-active",
+          progress: second
+            ? [row("s2", "Second page session")]
+            : [
+                row("s1", "First page session"),
+                ...Array.from({ length: 49 }, (_, i) => row(`f${i}`, `Filler ${i}`)),
+              ],
+          ...(second ? {} : { next_cursor: "page-2" }),
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const button = (label: string) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+        (candidate) => candidate.textContent?.trim() === label,
+      );
+    try {
+      component = mount(RecallCorpusPanel, { target: document.body });
+      await vi.waitFor(() => expect(button("Show progress")).toBeDefined());
+      button("Show progress")!.click();
+      await vi.waitFor(() => expect(button("Load more progress")).toBeDefined());
+      if (paged) {
+        button("Load more progress")!.click();
+        await vi.waitFor(() => expect(document.body.textContent).toContain("Second page session"));
+      }
+      const requestsBefore = progressUrls.length;
+      const statusBefore = statusRequests;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await tick();
+      expect(statusRequests).toBeGreaterThan(statusBefore);
+      if (paged) {
+        expect(progressUrls).toHaveLength(requestsBefore);
+        expect(document.body.textContent).toContain("Second page session");
+      } else {
+        await vi.waitFor(() => expect(progressUrls).toHaveLength(requestsBefore + 1));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns refresh to idle when pending progress is hidden", async () => {
     const defaultFetch = fetchMock as unknown as (
       input: RequestInfo | URL,
@@ -695,6 +950,38 @@ describe("RecallCorpusPanel", () => {
       expect.stringContaining("/recall/extraction/progress"),
       expect.anything(),
     );
+  });
+
+  it.each([
+    { name: "links", serverVersion: null, shown: true },
+    { name: "hides", serverVersion: { read_only: true }, shown: false },
+  ])("$name Set up Recall on an unconfigured extraction card", async ({ serverVersion, shown }) => {
+    sync.serverVersion = serverVersion as typeof sync.serverVersion;
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => true);
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        return new Response(JSON.stringify({ configured: false, source_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    component = mount(RecallCorpusPanel, { target: document.body });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Recall extraction is not configured.");
+    });
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (item) => item.textContent?.trim() === "Set up Recall",
+    );
+
+    expect(button !== undefined).toBe(shown);
+    button?.click();
+    expect(navigate.mock.calls).toEqual(shown ? [["settings", { panel: "recall" }]] : []);
   });
 
   it("activates a configured retired generation and retires an abandoned build", async () => {

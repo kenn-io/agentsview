@@ -314,3 +314,38 @@ func TestScanSecretsCanceledContextReturnsError(t *testing.T) {
 	require.NotNil(t, s)
 	assert.Zero(t, s.SecretLeakCount, "SecretLeakCount = %d, want 0 (canceled scan persisted nothing)", s.SecretLeakCount)
 }
+
+// A session whose scan version changed to an unknown one after the candidate
+// query may come from rules newer than this binary's, so the scan leaves its
+// findings alone, whether it holds any or not.
+func TestScanOneSessionKeepsUnknownNewerVersion(t *testing.T) {
+	t.Parallel()
+	fx := newEngineFixture(t)
+	t.Cleanup(fx.engine.Close)
+	ctx := t.Context()
+	require.NoError(t, fx.db.UpsertSession(ctx, db.Session{
+		ID: "s1", Project: "proj", Machine: "m", Agent: "claude",
+		MessageCount: 1, UserMessageCount: 1,
+	}))
+	require.NoError(t, fx.db.ReplaceSessionMessages(ctx, "s1", []db.Message{{
+		SessionID: "s1", Ordinal: 0, Role: "user",
+		Content: "refactor the parser",
+	}}))
+	findings := []db.SecretFinding{{
+		SessionID: "s1", RuleName: "future-rule", Confidence: "definite",
+		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+		RulesVersion: "newer-rules",
+	}}
+	require.NoError(t, fx.db.ReplaceSessionSecretFindings(
+		ctx, "s1", findings, len(findings), "newer-rules"))
+
+	_, _, ok := fx.engine.scanOneSession(
+		ctx, "s1", secrets.RulesVersion(), secrets.ReplaceableRulesVersions())
+	assert.False(t, ok)
+
+	got, err := fx.db.GetSession(ctx, "s1")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "newer-rules", got.SecretsRulesVersion)
+	assert.Equal(t, len(findings), got.SecretLeakCount)
+}

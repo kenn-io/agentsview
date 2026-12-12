@@ -123,6 +123,7 @@ type Server struct {
 	cfg                     config.Config
 	activeDisabledAgents    []parser.AgentType
 	activeArchiveContent    config.ArchiveContent
+	activeRecallExtract     config.RecallExtractConfig
 	activeCwdPrefixes       []string
 	activeBlockedCategories []string
 	// ingestionReloader applies saved provider settings to the running
@@ -327,6 +328,7 @@ func New(
 		modelGroups:               modelGroups,
 		activeDisabledAgents:      append([]parser.AgentType(nil), cfg.DisabledAgents...),
 		activeArchiveContent:      cfg.ArchiveContent,
+		activeRecallExtract:       cloneRecallExtract(cfg.Recall.Extract),
 		activeCwdPrefixes:         append([]string{}, cfg.SyncIncludeCwdPrefixes...),
 		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,

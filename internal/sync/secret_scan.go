@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"sync/atomic"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -152,6 +154,23 @@ type SecretScanInput struct {
 	Agent    string
 	DateFrom string
 	DateTo   string
+	// EndedBefore, when set, skips sessions still running or ended after it.
+	EndedBefore time.Time
+	// Projects and ExcludeProjects restrict the scan to or away from exact
+	// project names.
+	Projects        []string
+	ExcludeProjects []string
+	// ExcludeAutomated skips automated sessions.
+	ExcludeAutomated bool
+	// Limit caps the sessions one scan visits; zero visits all.
+	Limit int
+	// ReplaceableVersions, when non-nil, leaves alone any session whose stored
+	// scan version is neither empty nor listed: it may come from rules newer
+	// than this binary's, and replacing its findings could lose some.
+	ReplaceableVersions []string
+	// NewestEndedFirst scans the newest ended session first, the order
+	// extraction takes its work in.
+	NewestEndedFirst bool
 }
 
 // SecretScanProgress is one progress tick.
@@ -171,6 +190,8 @@ type SecretScanSummary struct {
 	TotalFindings     int `json:"total_findings"`
 	DefiniteFindings  int `json:"definite_findings"`
 	CandidateFindings int `json:"candidate_findings"`
+	// Listed counts the candidates the scan took, failed ones included.
+	Listed int `json:"listed"`
 }
 
 // ScanSecrets scans candidate sessions and persists their findings, invoking
@@ -191,17 +212,23 @@ func (e *Engine) ScanSecrets(
 		CurrentVersion: ver, OnlyStale: in.Backfill,
 		Project: in.Project, Agent: in.Agent,
 		DateFrom: in.DateFrom, DateTo: in.DateTo,
+		EndedBefore: in.EndedBefore,
+		Projects:    in.Projects, ExcludeProjects: in.ExcludeProjects,
+		ExcludeAutomated:    in.ExcludeAutomated,
+		Limit:               in.Limit,
+		ReplaceableVersions: in.ReplaceableVersions,
+		NewestEndedFirst:    in.NewestEndedFirst,
 	})
 	if err != nil {
 		return SecretScanSummary{}, err
 	}
-	var sum SecretScanSummary
+	sum := SecretScanSummary{Listed: len(ids)}
 	total := len(ids)
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			return sum, ctx.Err()
 		}
-		nf, leak, ok := e.scanOneSession(ctx, id, ver)
+		nf, leak, ok := e.scanOneSession(ctx, id, ver, in.ReplaceableVersions)
 		if ok {
 			sum.Scanned++
 			sum.TotalFindings += nf
@@ -242,7 +269,7 @@ func (e *Engine) ScanSecrets(
 // taken per session, not for the whole scan, so a long backfill does not stall
 // the file watcher and periodic sync.
 func (e *Engine) scanOneSession(
-	ctx context.Context, id, ver string,
+	ctx context.Context, id, ver string, replaceable []string,
 ) (int, int, bool) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
@@ -250,14 +277,30 @@ func (e *Engine) scanOneSession(
 	if err != nil || sess == nil {
 		return 0, 0, false
 	}
+	if replaceable != nil && sess.SecretsRulesVersion != "" &&
+		!slices.Contains(replaceable, sess.SecretsRulesVersion) {
+		return 0, 0, false
+	}
+	// Read before the messages: a change after this point shows as a
+	// different revision when the findings save.
+	revision := sess.TranscriptRevision
 	msgs, err := e.db.GetAllMessages(ctx, id)
 	if err != nil {
 		return 0, 0, false
 	}
 	projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
 	findings, leak := scanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
-	if err := e.db.ReplaceSessionSecretFindings(ctx, id, findings, leak, ver); err != nil {
+	if e.afterSecretScanRead != nil {
+		e.afterSecretScanRead(ctx, id)
+	}
+	saved, err := e.db.ReplaceSessionSecretFindingsAtRevision(
+		ctx, id, findings, leak, ver, revision)
+	if err != nil {
 		log.Printf("secrets scan: persist %s: %v", id, err)
+		return 0, 0, false
+	}
+	if !saved {
+		// The transcript changed during the scan; a later scan retries.
 		return 0, 0, false
 	}
 	return len(findings), leak, true

@@ -264,7 +264,7 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 		{"classifier", []string{"classifier", "rebuild"}, "local daemon is serving on"},
 		{"chrome", nil, "authenticated API reached"},
 		{"conversation initialization", nil, ""},
-		{"recall extraction", nil, "a local daemon is running and owns the archive"},
+		{"recall extraction", nil, "turn on Recall in AgentsView Settings > Recall"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			seedScopedConfigArchive(t)

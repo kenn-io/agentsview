@@ -419,6 +419,19 @@ describe("SettingsStore chart palette", () => {
     expect(settings.chartPalette).toBe("agentsview");
     expect(settings.saveError).toBe("save failed");
   });
+
+  it("hides file paths in a save error", async () => {
+    settingsService.putApiV1Settings.mockRejectedValue(
+      apiError(
+        400,
+        "cannot use secret file /home/user/.agentsview/recall-api-key: parent directory is writable",
+      ),
+    );
+
+    await settings.save({ chart_palette: "matplotlib" });
+
+    expect(settings.saveError).not.toContain("/home/user");
+  });
 });
 
 describe("SettingsStore session providers", () => {
