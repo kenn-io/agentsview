@@ -37,14 +37,9 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 		return ToolsAnalyticsResponse{}, false, nil
 	}
 	// A saved part holds all of a session's rows, so one slot serves every
-	// window: sessions come from the window-free filter, and the window only
-	// picks which sessions to fill and which rows to return.
+	// window: the window picks which sessions to fill and which rows to return.
 	free := f.WithoutWindow()
-	sessions, err := db.toolSessions(ctx, free, true)
-	if err != nil {
-		return ToolsAnalyticsResponse{}, false, err
-	}
-	windowSessions, err := db.toolSessions(ctx, f, false)
+	sessions, err := db.toolSessions(ctx, f, true)
 	if err != nil {
 		return ToolsAnalyticsResponse{}, false, err
 	}
@@ -82,6 +77,11 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
 	version := fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, CurrentQualitySignalVersion)
 	parts := kept.LoadParts[[]ToolAnalyticsRow](&db.trendsDisk, slot, version)
+	// The saved slot also holds other windows' parts; they stay on disk.
+	gone, err := dropOtherWindowParts(ctx, db, parts, versions)
+	if err != nil {
+		return ToolsAnalyticsResponse{}, true, err
+	}
 	changed := kept.StaleParts(parts, versions)
 	ids := make([]string, 0, len(changed))
 	dropped := false
@@ -90,10 +90,8 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 			dropped = true
 		}
 		delete(parts, id)
-		if _, ok := windowSessions[id]; ok {
-			if _, ok := versions[id]; ok {
-				ids = append(ids, id)
-			}
+		if _, ok := versions[id]; ok {
+			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
@@ -129,7 +127,7 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 	if before != latest {
 		return ToolsAnalyticsResponse{}, false, nil
 	}
-	if len(filled) > 0 || dropped {
+	if len(filled) > 0 || dropped || len(gone) > 0 {
 		for i := range filled {
 			rows := slices.Clone(filled[i].Value)
 			for j := range rows {
@@ -138,7 +136,7 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 			}
 			filled[i].Value = rows
 		}
-		kept.UpdateParts(&db.trendsDisk, slot, version, versions, filled, func(rows []ToolAnalyticsRow) int64 {
+		kept.UpdateParts(&db.trendsDisk, slot, version, versions, gone, filled, func(rows []ToolAnalyticsRow) int64 {
 			var size int64
 			for _, row := range rows {
 				size += int64(256 + len(row.SessionID) + len(row.Agent) + len(row.ToolName) + len(row.Category) + len(row.Date))
@@ -147,7 +145,7 @@ func (db *DB) toolsFromParts(ctx context.Context, identity string, f AnalyticsFi
 		})
 	}
 	ids = ids[:0]
-	for id := range windowSessions {
+	for id := range sessions {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)

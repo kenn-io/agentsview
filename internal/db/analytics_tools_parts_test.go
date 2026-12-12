@@ -554,7 +554,7 @@ func mustToolRows(t *testing.T, d *DB, f AnalyticsFilter) []ToolAnalyticsRow {
 	return rows
 }
 
-func TestToolsPartsDropDeletedSession(t *testing.T) {
+func TestToolsPartsDeletedSessionLeavesTotals(t *testing.T) {
 	t.Setenv("CACHE_DIRECTORY", t.TempDir())
 	d := testDB(t)
 	ctx := t.Context()
@@ -565,19 +565,33 @@ func TestToolsPartsDropDeletedSession(t *testing.T) {
 		insertMessages(t, d, msg)
 	}
 	f := AnalyticsFilter{Timezone: "UTC"}
-	_, err := d.GetAnalyticsTools(ctx, f)
+	got, err := d.GetAnalyticsTools(ctx, f)
 	require.NoError(t, err)
+	require.Equal(t, 2, got.TotalCalls)
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM sessions WHERE id='a'`)
 	require.NoError(t, err)
-	got, err := d.analyticsTools(ctx, f.WithoutWindow())
+	got, err = d.GetAnalyticsTools(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.TotalCalls)
-	identity, err := d.GetDatabaseID(ctx)
+}
+
+func TestToolsPartsWindowLeavesOtherSessionsAlone(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	ctx := t.Context()
+	for _, c := range []struct{ id, at string }{{"jan", "2024-01-10T09:00:00Z"}, {"jun", "2024-06-01T09:00:00Z"}} {
+		insertSession(t, d, c.id, "project", func(s *Session) { s.StartedAt = new(c.at) })
+		msg := asstMsgAt(c.id, 0, "call", c.at)
+		msg.ToolCalls = []ToolCall{{SessionID: c.id, ToolName: "Read", Category: "Read"}}
+		insertMessages(t, d, msg)
+	}
+	var reads [][]string
+	defer setToolsPartsReadObserver(func(ids []string) { reads = append(reads, append([]string(nil), ids...)) })()
+	got, err := d.GetAnalyticsTools(ctx, AnalyticsFilter{Timezone: "UTC", From: "2024-06-01", To: "2024-06-30"})
 	require.NoError(t, err)
-	key, err := json.Marshal(f, json.Deterministic(true))
-	require.NoError(t, err)
-	slot := "tools-parts|" + TrendsTimezoneKey(f) + "|" + string(key)
-	parts := kept.LoadParts[[]ToolAnalyticsRow](&d.trendsDisk, slot, fmt.Sprintf("%s|%d|%d", identity, toolsPartsVersion, CurrentQualitySignalVersion))
-	require.Len(t, parts, 1)
-	require.Contains(t, parts, "b")
+	require.Equal(t, 1, got.TotalCalls)
+	var generation *string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT tools_generation FROM sessions WHERE id='jan'`).Scan(&generation))
+	require.Nil(t, generation, "a window must not stamp sessions it doesn't read")
+	require.Equal(t, [][]string{{"jun"}}, reads)
 }
