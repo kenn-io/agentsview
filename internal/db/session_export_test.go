@@ -2809,6 +2809,8 @@ func TestSessionExportFilterStartingFolderWithoutRecordedIdentity(t *testing.T) 
 	d.SetReportingMachine("ABCDEF0123456789ABCDEF0123456789")
 	require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "abcdef0123456789abcdef0123456789"))
 	require.NoError(t, d.SetSyncState(ctx, "machine_alias:abcdef0123456789abcdef0123456789", "foreign"))
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:ABCDEF0123456789ABCDEF0123456789", ""))
+	require.NoError(t, d.SetSyncState(ctx, "machine_alias:local", "ABCDEF0123456789ABCDEF0123456789"))
 	for _, machine := range []string{"ABCDEF0123456789ABCDEF0123456789", "abcdef0123456789abcdef0123456789", "former", "local", "foreign"} {
 		insertExportSession(t, d, Session{ID: machine, Project: "p", Machine: machine, StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
 	}

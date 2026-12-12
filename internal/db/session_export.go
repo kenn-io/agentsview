@@ -55,26 +55,22 @@ type sessionExportActivitySource struct {
 }
 
 type sessionExportTxCache struct {
-	identity              exportArchiveIdentity
-	identityLoaded        bool
-	ids                   machineIdentities
-	idsLoaded             bool
-	folderMachines        []string
-	folderMachineID       string
-	folderMachineExcluded []string
-	folderMachinesLoaded  bool
-	pricingRows           []export.EffectivePricingRow
-	pricingDigest         string
-	pricingLoaded         bool
-	rateMemo              *usageRateMemo
-	usageCache            *sessionExportUsageCache
-	usageCachePin         *sessionExportUsageCachePin
-	usageCacheTried       bool
-	bulkUsageCache        *sessionExportBulkUsageCache
-	worktrees             map[string]map[string]sessionExportWorktreeValue
-	worktreesLoaded       bool
-	projectRefMemo        map[export.ProjectIdentityObservation]export.ProjectReference
-	allPages              bool
+	identity        exportArchiveIdentity
+	identityLoaded  bool
+	ids             machineIdentities
+	idsLoaded       bool
+	pricingRows     []export.EffectivePricingRow
+	pricingDigest   string
+	pricingLoaded   bool
+	rateMemo        *usageRateMemo
+	usageCache      *sessionExportUsageCache
+	usageCachePin   *sessionExportUsageCachePin
+	usageCacheTried bool
+	bulkUsageCache  *sessionExportBulkUsageCache
+	worktrees       map[string]map[string]sessionExportWorktreeValue
+	worktreesLoaded bool
+	projectRefMemo  map[export.ProjectIdentityObservation]export.ProjectReference
+	allPages        bool
 }
 
 func (c *sessionExportTxCache) close() {
@@ -482,12 +478,6 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 	if len(filter.StartFolders) == 0 {
 		return nil
 	}
-	if cache != nil && cache.folderMachinesLoaded {
-		filter.StartFolderMachines = cache.folderMachines
-		filter.StartFolderMachineID = cache.folderMachineID
-		filter.StartFolderMachineExcluded = cache.folderMachineExcluded
-		return nil
-	}
 	ids, err := ensureSessionExportTxMachineIdentities(ctx, tx, cache)
 	if err != nil {
 		return err
@@ -498,7 +488,7 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 	filter.StartFolderMachineID = db.reportingMachine
 	// Aliases override direct machine identities; local has its own meaning.
 	filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, "local")
-	if strings.EqualFold(ids.local, db.reportingMachine) {
+	if strings.EqualFold(ids.origin("local", ""), db.reportingMachine) {
 		filter.StartFolderMachines = append(filter.StartFolderMachines, "local")
 	}
 	for alias, origin := range ids.aliases {
@@ -506,15 +496,13 @@ func (db *DB) sessionExportFolderMachines(ctx context.Context, tx *sql.Tx, cache
 			continue
 		}
 		filter.StartFolderMachineExcluded = append(filter.StartFolderMachineExcluded, alias)
+		// An empty key is handled as an alias here; origin reserves it for archive usage.
+		if alias != "" {
+			origin = ids.origin(alias, "")
+		}
 		if alias != "local" && strings.EqualFold(origin, db.reportingMachine) {
 			filter.StartFolderMachines = append(filter.StartFolderMachines, alias)
 		}
-	}
-	if cache != nil {
-		cache.folderMachines = filter.StartFolderMachines
-		cache.folderMachineID = filter.StartFolderMachineID
-		cache.folderMachineExcluded = filter.StartFolderMachineExcluded
-		cache.folderMachinesLoaded = true
 	}
 	return nil
 }
