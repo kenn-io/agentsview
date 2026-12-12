@@ -34,7 +34,8 @@ export function rollingRange(days: number, now: Date = new Date()): { from: stri
 export function parseLocalDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const d = new Date(value + "T00:00:00");
-  return Number.isNaN(d.getTime()) ? null : d;
+  const [year, month, day] = value.split("-").map(Number);
+  return d.getFullYear() === year && d.getMonth() + 1 === month && d.getDate() === day ? d : null;
 }
 
 export function addDays(value: string, days: number): string {

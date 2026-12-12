@@ -476,6 +476,16 @@ describe("UsageStore filter persistence", () => {
     expect(usage.excludedProjects).toBe("");
     expect(usage.excludedAgents).toBe("");
   });
+
+  it("keeps valid saved filters when another field has the wrong type", async () => {
+    localStorage.setItem(
+      "usage-filters",
+      JSON.stringify({ excludedProjects: 5, excludedModels: "model" }),
+    );
+    const { usage } = await loadStore();
+    expect(usage.excludedProjects).toBe("");
+    expect(usage.excludedModels).toBe("model");
+  });
 });
 
 describe("UsageStore group-by linking", () => {
@@ -483,6 +493,16 @@ describe("UsageStore group-by linking", () => {
     installStorage();
     localStorage.removeItem(TOGGLES_KEY);
     vi.clearAllMocks();
+  });
+
+  it("defaults an invalid attribution view and keeps valid choices", async () => {
+    localStorage.setItem(
+      TOGGLES_KEY,
+      JSON.stringify({ attribution: { view: 5, groupBy: "agent" } }),
+    );
+    const { usage } = await loadStore();
+    expect(usage.toggles.attribution.view).toBe("treemap");
+    expect(usage.toggles.attribution.groupBy).toBe("agent");
   });
 
   it("normalizes legacy split groupBy values onto shared state", async () => {

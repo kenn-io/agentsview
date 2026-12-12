@@ -5,6 +5,13 @@ import { COLUMN_WIDTHS_STORAGE_KEY, loadColumnWidths, saveColumnWidths } from ".
 describe("recent edits column widths", () => {
   afterEach(() => localStorage.clear());
 
+  it("rereads widths changed in storage", () => {
+    localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify({ file: 200 }));
+    expect(loadColumnWidths()).toEqual({ file: 200 });
+    localStorage.setItem(COLUMN_WIDTHS_STORAGE_KEY, JSON.stringify({ file: 400 }));
+    expect(loadColumnWidths()).toEqual({ file: 400 });
+  });
+
   it("round-trips saved widths and drops unusable values", () => {
     saveColumnWidths({ project: 300, file: 500 });
     expect(loadColumnWidths()).toEqual({ project: 300, file: 500 });
