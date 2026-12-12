@@ -48,6 +48,8 @@ const (
 	ToolResolveProject       = "resolve_project"
 	ToolGetFrictionDigest    = "get_friction_digest"
 	ToolListFrictionPatterns = "list_friction_patterns"
+
+	ToolListFrictionErrorGroups = "list_friction_error_groups"
 )
 
 const ToolGetSessionFileReferences = "get_session_file_references"
@@ -402,6 +404,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"Filter by kind or since (YYYY-MM-DD).",
 			Annotations: readOnly,
 		}, t.listFrictionPatterns)
+		mcp.AddTool(s, &mcp.Tool{
+			Name: ToolListFrictionErrorGroups,
+			Description: "Rank current stored tool failures grouped by normalized error text. Includes call and session counts " +
+				"and the latest failed call's location. Optionally restrict the counts to one session.",
+			Annotations: readOnly,
+		}, t.listFrictionErrorGroups)
 	}
 
 	return s
