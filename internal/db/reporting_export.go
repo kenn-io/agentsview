@@ -459,6 +459,27 @@ func reportingHoursFromMachineSource(
 	for _, session := range allSessions {
 		sessionByID[session.SessionID] = session
 	}
+	type snapshotKey struct{ message, request string }
+	var uncertainSnapshots map[snapshotKey]bool
+	if source.startedInFolder != nil {
+		// Accounting chooses one transcript for a shared Claude snapshot. Every
+		// eligible copy must support the folder marker, including discarded copies.
+		uncertainSnapshots = make(map[snapshotKey]bool)
+		localMachineID := source.machineID("local", schemaVersion)
+		if source.reportingMachineID != "" {
+			localMachineID = source.reportingMachineID
+		}
+		for _, row := range usage {
+			at, parseErr := parseTimestamp(row.Timestamp)
+			if row.ClaudeMessageID == "" || parseErr != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
+				continue
+			}
+			session, ok := sessionByID[row.SessionID]
+			if !ok || source.sessionOrigin(session, schemaVersion) != localMachineID || !source.startedInFolder[row.SessionID] {
+				uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] = true
+			}
+		}
+	}
 	usage, err = finalizeReportingUsage(
 		query, usage, sessionByID,
 	)
@@ -631,7 +652,19 @@ func reportingHoursFromMachineSource(
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, startedHere(hourByID))
+			started := startedHere(hourByID)
+			if started != nil && len(uncertainSnapshots) > 0 {
+				uncertainSessions := make(map[string]bool)
+				for _, row := range hourUsage {
+					at, parseErr := parseTimestamp(row.Timestamp)
+					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] {
+						uncertainSessions[row.SessionID] = true
+					}
+				}
+				originalStarted := started
+				started = func(id string) bool { return !uncertainSessions[id] && originalStarted(id) }
+			}
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, started)
 			if err != nil {
 				return nil, err
 			}

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json/jsontext"
 	"testing"
 	"time"
 
@@ -8,6 +9,36 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/export"
 )
+
+func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		name, folder, machine string
+		marked                bool
+	}{{"same folder", "/home/example", "local", true}, {"outside", "/other", "local", false}, {"missing", "", "local", false}, {"other machine", "/home/example", "remote", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+			for _, s := range []struct{ id, folder, machine, tokens string }{{"a", "/home/example", "local", `{"output_tokens":5}`}, {"b", tc.folder, tc.machine, `{"output_tokens":10}`}, {"c", "/home/example", "local", `{"output_tokens":15}`}} {
+				insertSession(t, d, s.id, "notes", func(session *Session) {
+					session.Agent, session.Machine, session.StartCwd = "claude", s.machine, s.folder
+					session.StartedAt, session.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+				})
+				insertMessages(t, d, Message{SessionID: s.id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model", TokenUsage: jsontext.Value(s.tokens), ClaudeMessageID: "shared", ClaudeRequestID: "request"})
+			}
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+			require.NoError(t, err)
+			hour := day.Hours[12]
+			for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
+				require.EqualValues(t, 15, part.Usage.Totals.OutputTokens)
+				require.NotEmpty(t, part.Joint.Projects)
+				for _, entry := range part.Joint.Projects {
+					require.Equal(t, tc.marked, entry.StartFolderOnly)
+				}
+			}
+		})
+	}
+}
 
 func TestReportingStartFolderCanonicalProject(t *testing.T) {
 	entry := export.ProjectMapEntry{DisplayLabel: "example", Resolution: export.ProjectResolutionUnknown}
