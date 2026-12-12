@@ -86,16 +86,6 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if len(releases) == 0 {
 		return db.visitTrendMessages(ctx, f, ids, visit)
 	}
-	unique := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !seen[id] {
-			seen[id] = true
-			unique = append(unique, id)
-		}
-	}
-	ids = unique
-
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	rows := make(chan []trendWork, len(releases)+1)
@@ -160,12 +150,18 @@ func (db *DB) visitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 		if err := rows.Scan(&id, &content, &timestamp, &started, &created); err != nil {
 			return err
 		}
-		for _, value := range []string{timestamp, started, created} {
-			if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
-				visit(id, content, parsed.In(loc))
-				break
-			}
+		if parsed, value := trendTimestamp(timestamp, started, created); value != "" {
+			visit(id, content, parsed.In(loc))
 		}
 	}
 	return rows.Err()
+}
+
+func trendTimestamp(message, started, created string) (time.Time, string) {
+	for _, value := range []string{message, started, created} {
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			return parsed, value
+		}
+	}
+	return time.Time{}, ""
 }

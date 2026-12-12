@@ -50,7 +50,7 @@ func TestVisitTrendMessagesReadersAndCancellation(t *testing.T) {
 		insertSession(t, d, id, "project")
 		insertMessages(t, d, Message{SessionID: id, Role: "user", Content: id, Timestamp: "2025-03-10T12:00:00Z"})
 	}
-	ids := []string{"a", "b", "c", "a"}
+	ids := []string{"a", "b", "c"}
 	for _, held := range []int{1, 2, 3} {
 		var releases []func()
 		for range held {

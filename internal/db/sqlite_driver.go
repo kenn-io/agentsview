@@ -133,12 +133,8 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_trend_timestamp", func(message, started, created string) string {
-		for _, value := range []string{message, started, created} {
-			if _, err := time.Parse(time.RFC3339Nano, value); err == nil {
-				return value
-			}
-		}
-		return ""
+		_, value := trendTimestamp(message, started, created)
+		return value
 	}, true); err != nil {
 		return err
 	}
