@@ -106,10 +106,13 @@ client sees these tools:
 | `get_session_file_references` | Find retained image bytes in Docbank, including prior versions and trash                                  |
 | `get_tool_calls`              | List tool calls, inputs, result sizes, and optional result text                                           |
 | `get_recent_edits`            | Find which sessions edited a file, newest edit first                                                      |
+| `get_session_commits`         | List Git commits linked to one session                                                                    |
+| `get_commit_sessions`         | Find sessions linked to each Git commit SHA or prefix                                                     |
 | `get_child_sessions`          | List the sub-agent and fork sessions started from one session                                             |
 | `compare_usage`               | Compare token usage and cost between two models or two projects                                           |
 | `get_activity_report`         | Report agent time, sessions, and cost for a day, week, month, or range                                    |
 | `get_tool_usage`              | Count tool calls by category, agent, and tool name                                                        |
+| `get_skill_usage`             | Count skill calls and sessions by skill and track usage over time                                         |
 | `get_quality_signals`         | Show health grades, outcomes, failures, and example sessions                                              |
 | `get_term_trends`             | Legacy term-frequency counts over time, kept for agent harnesses                                          |
 | `agentsview_skills`           | List and read the bundled conversation-history guide                                                      |
@@ -150,8 +153,8 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 99 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 99.5 KB.
+With Docbank and every optional tool enabled, the full tool list is about 104.6
+KB. `TestNewServer_CatalogFitsBudget` fails if it grows past 105 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -479,6 +482,15 @@ paths, or lists every recently edited file if you omit `path`. Files come back
 newest edit first at 10 per page (maximum 50), and each file includes up to 20
 of its newest Edit and Write calls along with the session that made each one.
 
+`get_session_commits` lists the Git commits linked to `session_id`. A session
+with no links returns `{"commits": []}`. To look up sessions from commits, pass
+`get_commit_sessions` a `shas` array of 1 to 200 SHAs or prefixes (7 to 64 hex
+characters each). The `commits` array lists each `sha` and its `links` in
+request order. An unknown SHA has an empty `links` array. Set `origin` to a Git
+remote URL or `host/owner/repo` to narrow matches to one repository (server API
+version 35 or later). Both tools report an error when the backend lacks
+[commit links](/docs/session-api/#commit-lookups).
+
 `get_child_sessions` returns the sub-agent and fork sessions started from
 `session_id`, along with each child's `relationship`.
 
@@ -524,14 +536,22 @@ and `to`. `date` picks the day, week, or month and defaults to today in
 `sessions_sort: "cost"`; pass `sessions_next_cursor` back as `sessions_cursor`
 for the next page.
 
-`get_tool_usage` and `get_quality_signals` share the analytics filters: `from`
-and `to` default to the 30 days ending today in UTC, and one-shot and automated
-sessions are excluded unless you set `include_one_shot` or `include_automated`.
+`get_tool_usage`, `get_skill_usage`, and `get_quality_signals` share the same
+filters. Narrow results by `project`, `agent`, or `machine`. `to` defaults to
+today in UTC and `from` to 30 days before `to`. One-shot and automated sessions
+are excluded unless you set `include_one_shot` or `include_automated`.
+
 `get_tool_usage` counts tool calls by category, agent, and tool name with a
-weekly trend. `get_quality_signals` reports health grades, outcomes, tool
-failures and retries, edit churn, context pressure, and prompt quality by agent
-and project. Pass a `signal` such as `tool_failure_signals` or `edit_churn` to
-also include up to `examples` sessions (default 5, maximum 20) that show it.
+weekly trend.
+
+`get_skill_usage` reports total calls, distinct skills, and each skill's call
+and session counts, last use, and breakdowns by agent and project. Set
+`granularity` to `day`, `week` (default), or `month` to group the usage trend.
+
+`get_quality_signals` reports health grades, outcomes, tool failures and
+retries, edit churn, context pressure, and prompt quality by agent and project.
+Pass a `signal` such as `tool_failure_signals` or `edit_churn` to also include
+up to `examples` sessions (default 5, maximum 20) that show it.
 
 `get_term_trends` exposes the data behind the Trends page, which shipped in
 0.26.0 (April 2026) and is no longer in the web UI. It remains available for

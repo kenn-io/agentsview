@@ -277,6 +277,46 @@ func sessionTotalHandler(t *testing.T, total int) http.HandlerFunc {
 	}
 }
 
+func TestMCPDaemonServiceSkillAnalytics(t *testing.T) {
+	dir := runtimeTestDir(t)
+	forbidStartBackgroundServeForTransport(t, "MCP must use the running daemon")
+	host, port, _ := newMCPCacheDaemon(t, map[string]http.HandlerFunc{
+		"/api/v1/analytics/skills": func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, http.MethodGet, r.Method)
+			q := r.URL.Query()
+			if q.Get("project") == "unavailable" {
+				http.Error(w, "archive offline", http.StatusServiceUnavailable)
+				return
+			}
+			for key, value := range map[string]string{
+				"from": "2024-06-01", "to": "2024-06-30", "timezone": "UTC", "project": "app",
+				"agent": "codex", "machine": "local", "include_one_shot": "true",
+				"include_automated": "true", "granularity": "month",
+			} {
+				assert.Equal(t, value, q.Get(key), key)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"total_skill_calls":3,"distinct_skills":1,"by_skill":[],"trend":[]}`)
+		},
+	})
+	writeDaemonRuntimeForTest(t, dir, host, port, "test", false)
+	svc := newMCPDaemonService(config.Config{DataDir: dir})
+	req := service.SkillAnalyticsRequest{
+		From: "2024-06-01", To: "2024-06-30", Timezone: "UTC", Project: "app",
+		Agent: "codex", Machine: "local", IncludeOneShot: true, IncludeAutomated: true,
+		Granularity: "month",
+	}
+	got, err := svc.SkillAnalytics(t.Context(), req)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 3, got.TotalSkillCalls)
+
+	req.Project = "unavailable"
+	_, err = svc.SkillAnalytics(t.Context(), req)
+	require.ErrorContains(t, err, "HTTP 503")
+	require.ErrorContains(t, err, "archive offline")
+}
+
 func TestMCPDaemonServiceReusesVerifiedDaemon(t *testing.T) {
 	testMCPDaemonServiceReusesVerifiedDaemon(t, false)
 }

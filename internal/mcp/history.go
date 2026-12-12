@@ -1,5 +1,5 @@
 // ABOUTME: Read-only MCP tools for one session's details: its tool calls,
-// ABOUTME: the files sessions edited, and its child sessions.
+// ABOUTME: edited files, commit links, and child sessions.
 package mcp
 
 import (
@@ -481,6 +481,47 @@ func (t *toolset) recentEdits(
 		out.NextCursor = &next
 	}
 	return nil, out, nil
+}
+
+// --- get_session_commits ---
+
+type sessionCommitsIn struct {
+	SessionID string `json:"session_id" jsonschema:"A full stored session ID or a raw UUID that matches one session."`
+}
+
+func (t *toolset) sessionCommits(
+	ctx context.Context, _ *mcp.CallToolRequest, in sessionCommitsIn,
+) (*mcp.CallToolResult, *db.SessionCommitList, error) {
+	detail, err := t.resolveSession(ctx, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	res, err := t.svc.SessionCommits(ctx, detail.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, res, nil
+}
+
+// --- get_commit_sessions ---
+
+type commitSessionsIn struct {
+	SHAs   []string `json:"shas" jsonschema:"1 to 200 commit SHAs or prefixes, each 7 to 64 hexadecimal characters."`
+	Origin string   `json:"origin,omitempty" jsonschema:"Git remote URL or host/path to match."`
+}
+
+func (t *toolset) commitSessions(
+	ctx context.Context, _ *mcp.CallToolRequest, in commitSessionsIn,
+) (*mcp.CallToolResult, *db.CommitSessionList, error) {
+	// Match the REST body's minItems even when reading the archive directly.
+	if len(in.SHAs) == 0 {
+		return nil, nil, errors.New("shas must contain at least one commit SHA")
+	}
+	res, err := t.svc.CommitSessions(ctx, in.SHAs, in.Origin)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, res, nil
 }
 
 // --- get_child_sessions ---

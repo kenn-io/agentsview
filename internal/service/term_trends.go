@@ -26,15 +26,9 @@ func BuildTermTrendsQuery(
 	if err != nil {
 		return db.AnalyticsFilter{}, nil, "", err
 	}
-	granularity := req.Granularity
-	switch granularity {
-	case "":
-		granularity = "week"
-	case "day", "week", "month":
-	default:
-		return db.AnalyticsFilter{}, nil, "", &AnalyticsInputError{
-			Msg: "invalid granularity: use day, week, or month",
-		}
+	granularity, err := NormalizeTrendGranularity(req.Granularity)
+	if err != nil {
+		return db.AnalyticsFilter{}, nil, "", err
 	}
 	terms, err := db.ParseTrendTerms(req.Terms)
 	if err != nil {

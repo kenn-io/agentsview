@@ -43,8 +43,9 @@ StreamableHTTP, exposing tools for searching and reading
 recorded agent sessions: search_sessions, list_sessions,
 get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
-get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
-get_quality_signals, and search_docs, plus query_recall for distilled session
+get_session_commits, get_commit_sessions, get_child_sessions, compare_usage,
+get_activity_report, get_tool_usage, get_skill_usage, get_quality_signals,
+and search_docs, plus query_recall for distilled session
 knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
 The agentsview_skills tool lists and reads the bundled history guide.
 Use --profile memory to advertise agentsview_skills, get_memory_status,
@@ -532,6 +533,14 @@ func (s *mcpDaemonService) ToolAnalytics(
 ) (*db.ToolsAnalyticsResponse, error) {
 	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.ToolsAnalyticsResponse, error) {
 		return svc.ToolAnalytics(ctx, req)
+	})
+}
+
+func (s *mcpDaemonService) SkillAnalytics(
+	ctx context.Context, req service.SkillAnalyticsRequest,
+) (*db.SkillsAnalyticsResponse, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*db.SkillsAnalyticsResponse, error) {
+		return svc.SkillAnalytics(ctx, req)
 	})
 }
 

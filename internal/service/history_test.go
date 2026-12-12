@@ -1,7 +1,9 @@
 package service_test
 
 import (
+	"encoding/json/v2"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -186,6 +188,79 @@ func TestToolAndSignalAnalyticsBothBackends(t *testing.T) {
 			_, err = svc.ToolAnalytics(t.Context(), service.AnalyticsRequest{From: "2024-06-02", To: "2024-06-01"})
 			require.ErrorAs(t, err, &inputErr)
 			assert.EqualError(t, err, "from must not be after to")
+		})
+	}
+}
+
+func TestSkillAnalyticsBothBackends(t *testing.T) {
+	t.Parallel()
+	env := newHTTPBackendEnv(t)
+	const timestamp = "2024-06-04T10:00:00Z"
+	for _, id := range []string{"first", "second"} {
+		msg := dbtest.AsstMsg(id, 0, "Reviewing")
+		msg.Timestamp = timestamp
+		msg.HasToolUse = true
+		msg.ToolCalls = []db.ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
+		dbtest.SeedSessionWithMessages(t, env.DB, id, "app", []db.Message{msg}, func(s *db.Session) {
+			s.StartedAt = new(timestamp)
+			s.UserMessageCount = 2
+		})
+	}
+	window := service.AnalyticsRequest{From: "2024-06-04", To: "2024-06-04"}
+	for name, svc := range map[string]service.SessionService{
+		"direct": service.NewDirectBackend(env.DB, nil),
+		"http":   env.Backend("", false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct{ granularity, date string }{
+				{"", "2024-06-03"}, {"day", "2024-06-04"}, {"week", "2024-06-03"}, {"month", "2024-06-01"},
+			} {
+				got, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{
+					AnalyticsRequest: window, Granularity: tc.granularity,
+				})
+				require.NoError(t, err)
+				require.NotNil(t, got)
+				assert.Equal(t, 2, got.TotalSkillCalls)
+				assert.Equal(t, 1, got.DistinctSkills)
+				require.Len(t, got.BySkill, 1)
+				assert.Equal(t, "review", got.BySkill[0].SkillName)
+				assert.Equal(t, 2, got.BySkill[0].SessionCount)
+				assert.Equal(t, []db.SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{"review": 2}}}, got.Trend, "granularity %q", tc.granularity)
+			}
+
+			empty, err := svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{AnalyticsRequest: june1})
+			require.NoError(t, err)
+			assert.Equal(t, &db.SkillsAnalyticsResponse{BySkill: []db.SkillUsage{}, Trend: []db.SkillTrendEntry{}}, empty)
+
+			_, err = svc.SkillAnalytics(t.Context(), service.SkillAnalyticsRequest{Granularity: "year"})
+			var inputErr *service.AnalyticsInputError
+			require.ErrorAs(t, err, &inputErr)
+			require.ErrorContains(t, err, "granularity")
+		})
+	}
+
+	// Check the daemon's own defaults and validation, bypassing the client.
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{
+		{"", http.StatusOK}, {"&granularity=", http.StatusOK}, {"&granularity=year", http.StatusBadRequest},
+	} {
+		t.Run("REST"+tc.query, func(t *testing.T) {
+			t.Parallel()
+			url := env.BaseURL + "/api/v1/analytics/skills?from=2024-06-04&to=2024-06-04" + tc.query
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			require.Equal(t, tc.status, resp.StatusCode)
+			if tc.status == http.StatusOK {
+				var got db.SkillsAnalyticsResponse
+				require.NoError(t, json.UnmarshalRead(resp.Body, &got))
+				assert.Equal(t, []db.SkillTrendEntry{{Date: "2024-06-03", BySkill: map[string]int{"review": 2}}}, got.Trend)
+			}
 		})
 	}
 }
