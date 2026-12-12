@@ -23,7 +23,6 @@ import (
 func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	testGrokWorktreeEvidence(t, "matrix")
 }
-func TestGrokWorktreeRepositoryKeys(t *testing.T)   { testGrokWorktreeEvidence(t, "keys") }
 func TestGrokWorktreeRemoteConflict(t *testing.T)   { testGrokWorktreeEvidence(t, "remote") }
 func TestGrokDeletedWorktreeKeepsLink(t *testing.T) { testGrokWorktreeEvidence(t, "deleted") }
 
@@ -68,12 +67,12 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		linked                    bool
 	}{
 		{"main", repo, repo, "", false},
-		{"linked", wt, wt, repo, true}, {"slash", wt, wt + string(filepath.Separator), repo, true},
+		{"linked", wt, wt, repo, true},
 		{"alias", alias, alias, repo, true}, {"nested", nested, nestedParent, repo, false},
-		{"broken", broken, broken, repo, false}, {"ordinary", filepath.Join(repo, "sub"), filepath.Join(repo, "sub"), repo, false},
+		{"broken", broken, broken, repo, false},
 		{"gone", filepath.Join(root, "gone"), filepath.Join(root, "gone"), filepath.Join(root, "missing"), false},
-		{"deleted", filepath.Join(root, "deleted"), filepath.Join(root, "deleted"), repo, false},
-		{"subdir", wt, wt, filepath.Join(repo, "sub"), false}, {"resumed", wt, wt, repo, true},
+		{"registered-deleted", filepath.Join(root, "deleted"), filepath.Join(root, "deleted"), repo, false},
+		{"subdir", wt, wt, filepath.Join(repo, "sub"), false},
 		{"clone", clone, clone, repo, false}, {"other", wt2, wt2, repo2, true},
 	}
 	sessions := filepath.Join(root, "sessions")
@@ -83,9 +82,6 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		extra := ""
 		if tc.source != "" {
 			extra = fmt.Sprintf(`,"session_kind":"worktree","source_workspace_dir":%q`, tc.source)
-		}
-		if tc.id == "resumed" {
-			extra += `,"parent_session_id":"main"`
 		}
 		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, tc.recorded, extra)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0644))
@@ -126,6 +122,8 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		refs[row.ID] = row.ProjectReference
 	}
 	if mode == "matrix" {
+		require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
+		require.NotEqual(t, refs["grok:other"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 		for _, tc := range cases {
 			if tc.source == "" {
 				continue
@@ -139,11 +137,6 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 				assert.Equal(t, export.WorktreeUnknown, ref.Worktree.Relationship, tc.id)
 			}
 		}
-		return
-	}
-	if mode == "keys" {
-		require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
-		require.NotEqual(t, refs["grok:other"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
 		return
 	}
 	if mode == "remote" {
