@@ -20,14 +20,18 @@ func TestReportingStartFolderWithoutInstallationIdentity(t *testing.T) {
 
 func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 	for _, tc := range []struct {
-		name, folder, machine string
-		marked                bool
-	}{{"same folder", "/home/example", "local", true}, {"outside", "/other", "local", false}, {"missing", "", "local", false}, {"other machine", "/home/example", "remote", false}} {
+		name, folder, machine, sourceProject string
+		marked                               bool
+	}{{"same folder", "/home/example", "local", "notes", true}, {"outside", "/other", "local", "notes", false}, {"missing", "", "local", "notes", false}, {"other machine", "/home/example", "remote", "notes", false}, {"other project", "/home/example", "local", "other", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
 			for _, s := range []struct{ id, folder, machine, tokens string }{{"a", "/home/example", "local", `{"output_tokens":5}`}, {"b", tc.folder, tc.machine, `{"output_tokens":10}`}, {"c", "/home/example", "local", `{"output_tokens":15}`}} {
-				insertSession(t, d, s.id, "notes", func(session *Session) {
+				project := "notes"
+				if s.id == "c" {
+					project = tc.sourceProject
+				}
+				insertSession(t, d, s.id, project, func(session *Session) {
 					session.Agent, session.Machine, session.StartCwd = "claude", s.machine, s.folder
 					session.StartedAt, session.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 				})
@@ -40,9 +44,14 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 			for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
 				require.EqualValues(t, 15, part.Usage.Totals.OutputTokens)
 				require.NotEmpty(t, part.Joint.Projects)
+				found := false
 				for _, entry := range part.Joint.Projects {
-					require.Equal(t, tc.marked, entry.StartFolderOnly)
+					if entry.DisplayLabel == "notes" {
+						found = true
+						require.Equal(t, tc.marked, entry.StartFolderOnly)
+					}
 				}
+				require.True(t, found)
 			}
 		})
 	}
