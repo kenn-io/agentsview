@@ -2827,6 +2827,7 @@ func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
 	for _, machine := range []string{"abcdef0123456789abcdef0123456789", "former", "foreign"} {
 		insertExportSession(t, d, Session{ID: machine, Project: "p", Machine: machine, StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
 	}
+	insertExportSession(t, d, Session{ID: "local", Project: "p", Machine: "local", StartCwd: "/home", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1})
 	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/home"}}})
 	require.ErrorContains(t, err, "archive local installation identity")
 	require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "11111111111111111111111111111111"))
