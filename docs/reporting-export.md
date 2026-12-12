@@ -431,8 +431,9 @@ an empty catalog, and standalone usage has no project identity.
 For a schema 9 day export with `--by-machine`, repeat `--mark-start-folder PATH`
 to mark projects whose contributors all started in one of those exact local
 folders and were charged to their own project. Marked entries contain
-`start_folder_only: true` in the combined hour and machine parts. An absent
-field means the condition was not proven. Paths are not included in the export.
+`start_folder_only: true` in the combined hour and local machine part. Remote
+machine parts remain unmarked. An absent field means the condition was not
+proven. Paths are not included in the export.
 If a shared Claude snapshot has a copy from another computer or a copy without
 a matching starting folder, its project stays unmarked.
 
