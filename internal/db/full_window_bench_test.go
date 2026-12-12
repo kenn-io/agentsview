@@ -74,7 +74,7 @@ func BenchmarkFullWindow(b *testing.B) {
 						if name == "common" {
 							term = "ubiquitous"
 						} else if name == "page-concurrent" {
-							term = "unseenword"
+							term = fmt.Sprintf("unseenword%d", iteration)
 						}
 						terms, err := ParseTrendTerms([]string{term})
 						require.NoError(b, err)
