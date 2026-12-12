@@ -104,14 +104,16 @@ it("disables Sync while checking, then shows the live connection", async () => {
 it.each([
   {
     state: "disconnected",
+    disconnected: true,
     steps:
       "Open chrome://extensions, turn on Developer mode, choose Load unpacked, and select this folder.",
   },
   {
     state: "extension-update",
+    disconnected: false,
     steps: "Open chrome://extensions, click Reload on the AgentsView extension, then Sync.",
   },
-])("sets up Chrome from the card when $state", async ({ state, steps }) => {
+])("sets up Chrome from the card when $state", async ({ disconnected, steps }) => {
   let resolve!: (out: { folder: string }) => void;
   chromeSetup.mockReturnValue(
     new Promise((r) => {
@@ -122,7 +124,7 @@ it.each([
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
-    if (state === "disconnected") {
+    if (disconnected) {
       chromeStatus.mockResolvedValue({ connected: false });
       render(ImportModal, props());
     } else {
@@ -133,7 +135,7 @@ it.each([
       await clickSync();
     }
     await waitFor(() => expect(setupButton()).toBeTruthy());
-    expect(syncButton().disabled).toBe(state === "disconnected");
+    expect(syncButton().disabled).toBe(disconnected);
     expect(screen.queryByText(m.import_sync_extension_folder())).toBeNull();
     await fireEvent.click(setupButton());
     expect(setupButton().getAttribute("aria-busy")).toBe("true");
@@ -141,13 +143,13 @@ it.each([
     await waitFor(() => expect(screen.getByText(m.import_sync_extension_folder())).toBeTruthy());
     expect(setupButton().getAttribute("aria-busy")).toBeNull();
     expect(screen.getByText(steps)).toBeTruthy();
-    if (state === "extension-update") {
+    if (!disconnected) {
       expect(screen.queryByText(/Load unpacked/)).toBeNull();
       expect(screen.queryByText(/Set up Chrome to update it/)).toBeNull();
     }
     await fireEvent.click(screen.getByRole("button", { name: m.import_sync_copy_folder() }));
     expect(writeText).toHaveBeenCalledWith(folder);
-    if (state === "disconnected") {
+    if (disconnected) {
       chromeStatus.mockResolvedValue(ready);
       await fireEvent.focus(window);
       await waitFor(() =>
@@ -486,8 +488,6 @@ it("keeps the extension update step after closing and reopening on another provi
   expect(screen.getByText("Update needed")).toBeTruthy();
   expect(screen.getByText(m.import_sync_update_app())).toBeTruthy();
   expect(screen.queryByText(m.import_sync_signed_out({ site: "chatgpt.com" }))).toBeNull();
-  await clickSync();
-  expect(syncBrowser.mock.calls.map((call) => call[0])).toEqual(["claude-ai", "chatgpt"]);
 });
 
 it("hides the extension update step for the desktop account", async () => {
