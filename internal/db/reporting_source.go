@@ -47,10 +47,9 @@ type reportingExportSource struct {
 	references          map[string]export.ProjectReference
 	repoRootKeys        map[string]string
 	localProjectKeys    map[string]string
-	// startCwd holds each loaded session's saved start folder, only when the
-	// export was asked to mark start folders.
-	startCwd     map[string]string
-	startFolders map[string]bool
+	// startedInFolder holds the sessions whose saved start folder was
+	// requested; nil when no folder was.
+	startedInFolder map[string]bool
 
 	loadStats reportingSourceLoadStats
 }
@@ -94,8 +93,7 @@ type reportingDaySource struct {
 	// holds more than once that no origin reports.
 	codexCloudAccounts map[string]string
 	codexCloudRepeats  reportingCodexCloudRepeats
-	startCwd           map[string]string
-	startFolders       map[string]bool
+	startedInFolder    map[string]bool
 }
 
 // reportingCodexCloudRepeats records how a Codex cloud chat that the
@@ -357,11 +355,11 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	if len(startFolders) > 0 {
-		source.startFolders = make(map[string]bool, len(startFolders))
+		folders := make(map[string]bool, len(startFolders))
 		for _, folder := range startFolders {
-			source.startFolders[folder] = true
+			folders[folder] = true
 		}
-		source.startCwd = make(map[string]string, len(allSessions))
+		source.startedInFolder = make(map[string]bool)
 		ids := make([]string, len(allSessions))
 		for i, session := range allSessions {
 			ids[i] = session.SessionID
@@ -378,7 +376,9 @@ func (db *DB) loadReportingExportSource(
 				if err := rows.Scan(&id, &cwd); err != nil {
 					return err
 				}
-				source.startCwd[id] = cwd
+				if folders[cwd] {
+					source.startedInFolder[id] = true
+				}
 			}
 			return rows.Err()
 		}); err != nil {
@@ -517,8 +517,7 @@ func (src reportingExportSource) forDate(
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,
-		startCwd:           src.startCwd,
-		startFolders:       src.startFolders,
+		startedInFolder:    src.startedInFolder,
 	}
 }
 
