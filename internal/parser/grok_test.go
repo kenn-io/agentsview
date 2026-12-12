@@ -1365,12 +1365,13 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 }
 
 func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
+	recorded := filepath.VolumeName(os.TempDir()) + string(filepath.Separator) + "recorded" + string(filepath.Separator)
 	for root, want := range map[string]string{
-		"/recorded/repo":     "/recorded/repo",
-		"/recorded/�repo":    "",
-		"/recorded/\xffrepo": "",
-		"relative/repo":      "",
-		"":                   "",
+		recorded + "repo":     recorded + "repo",
+		recorded + "�repo":    "",
+		recorded + "\xffrepo": "",
+		"relative/repo":       "",
+		"":                    "",
 	} {
 		got := grokSourceRoot(grokSummaryFields{GitRootDir: root})
 		assert.Equal(t, want, got, root)

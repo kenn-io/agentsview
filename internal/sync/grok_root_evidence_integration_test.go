@@ -82,20 +82,20 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 3)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 			// What a build before path evidence stored: the cwd as an unknown root.
-			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots
+			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
 				SET path_exact = 0, root_path = ?, repository_path = '', worktree_root_path = '',
 					remote_resolution = 'unknown', key = 'sha256:legacy-cwd', git_remote = '', normalized_remote = ''`, cwd); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:relocated'`, relocated); err != nil {
+			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:relocated'`, relocated); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE session_project_identity_snapshots
+			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
 				SET remote_resolution = 'resolved', key = 'github.com/o/r', git_remote = 'https://github.com/o/r.git', normalized_remote = 'github.com/o/r'
 				WHERE session_id = 'grok:remote'`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`UPDATE sessions SET data_version = 224`)
+			_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 224`)
 			return err
 		}))
 		if resync {
