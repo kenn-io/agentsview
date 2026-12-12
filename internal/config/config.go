@@ -2539,9 +2539,13 @@ func (c *Config) applyConfigTOML(data string) error {
 	if meta.IsDefined("vector", "embeddings", "servers") {
 		c.Vector.Embeddings.Servers = normalizedEmbeddingsServers(file.Vector.Embeddings.Servers, meta)
 	}
-	if c.Vector.Enabled && (c.Vector.Embeddings.Model == "" || c.Vector.Embeddings.Model == defaultNomicModel) && !meta.IsDefined("vector", "embeddings", "servers") {
-		if c.Vector.Embeddings.Model == "" {
-			c.Vector.Embeddings.Model = defaultModel
+	if c.Vector.Enabled && c.Vector.Embeddings.Model == "" && !meta.IsDefined("vector", "embeddings", "servers") {
+		c.Vector.Embeddings.Model = defaultModel
+		for _, key := range []string{"dimension", "request_dimensions", "max_input_chars", "model_context_tokens", "query_prefix", "document_prefix", "input_suffix"} {
+			if meta.IsDefined("vector", "embeddings", key) {
+				c.Vector.Embeddings.Model = defaultNomicModel
+				break
+			}
 		}
 		info, _ := embedlocal.TextInfoFor(c.Vector.Embeddings.Model)
 		if !meta.IsDefined("vector", "embeddings", "dimension") {
@@ -4786,7 +4790,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings, _ := section["embeddings"].(map[string]any)
 		oldModel, _ := embeddings["model"].(string)
 		_, hasServers := embeddings["servers"]
-		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == defaultModel
+		preserveDefaultModelConfig := oldModel == "" && !hasServers && model == c.Vector.Embeddings.Model
 		if oldModel == model {
 			servers, _ := embeddings["servers"].(map[string]any)
 			name, _ := embeddings["default_server"].(string)

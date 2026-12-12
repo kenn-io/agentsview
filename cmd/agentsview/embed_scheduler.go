@@ -666,7 +666,7 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}
 	if stale {
 		return nil, 0, db.NewSemanticUnavailableError(
-			"embedding model changed; keyword search is available until the new index is built; run " +
+			"embedding settings changed; keyword search is available until the new index is built; run " +
 				"'agentsview index embeddings build' to start or resume it")
 	}
 
@@ -896,7 +896,8 @@ func setupVectorServing(
 	if cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0 {
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
-		if cfg.Vector.Embeddings.Servers == nil && cfg.Vector.Embeddings.Model == embedlocal.ArcticXSModel {
+		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
+		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.Model == embedlocal.ArcticXSModel {
 			stale, err := ix.StaleActive(ctx, vectorSpace(cfg.Vector.Embeddings, gen), "")
 			if err != nil {
 				log.Printf("search by meaning: check existing index: %v", err)

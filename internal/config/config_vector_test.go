@@ -680,11 +680,26 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				"query_prefix": "", "document_prefix": "custom: ",
 			},
 		}})
+		assert.Equal(t, "nomic-embed-text", cfg.Vector.Embeddings.Model)
 		assert.Equal(t, 3000, cfg.Vector.Embeddings.MaxInputChars)
 		assert.Zero(t, cfg.Vector.Embeddings.ModelContextTokens)
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
 		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
 	})
+	for _, dimension := range []int{768, 512} {
+		t.Run(fmt.Sprintf("implicit Nomic dimension %d", dimension), func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+				"enabled": true, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension < 768},
+			}})
+			c := cfg.Vector.Embeddings
+			assert.Equal(t, "nomic-embed-text", c.Model)
+			assert.Equal(t, dimension, c.Dimension)
+			assert.Equal(t, 4000, c.MaxInputChars)
+			assert.Equal(t, 2048, c.ModelContextTokens)
+			assert.Equal(t, "search_query: ", c.QueryPrefix)
+			assert.Equal(t, "search_document: ", c.DocumentPrefix)
+		})
+	}
 	t.Run("unset server fields keep defaults, explicit zero overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{
 			"vector": map[string]any{
@@ -973,10 +988,10 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		assert.Equal(t, "automatic", name)
 		assert.Empty(t, server.Endpoint)
 		assert.False(t, server.Local)
-		assert.Equal(t, 4000, c.MaxInputChars)
-		assert.Equal(t, 2048, c.ModelContextTokens)
-		assert.Equal(t, "search_query: ", c.QueryPrefix)
-		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+		assert.Equal(t, 8192, c.MaxInputChars)
+		assert.Zero(t, c.ModelContextTokens)
+		assert.Empty(t, c.QueryPrefix)
+		assert.Empty(t, c.DocumentPrefix)
 	})
 	for _, model := range []string{"other-model", "nomic-embed-text:latest"} {
 		t.Run(model+" requires a named server", func(t *testing.T) {

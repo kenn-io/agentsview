@@ -1165,10 +1165,10 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, page.Matches)
 	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
-	assert.Contains(t, page.Note, "embedding model changed")
+	assert.Contains(t, page.Note, "embedding settings changed")
 	_, _, err = adapter.PrepareSemanticSearch(ctx, "needle")
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
-	assert.Contains(t, err.Error(), "embedding model changed")
+	assert.Contains(t, err.Error(), "embedding settings changed")
 	assert.NotContains(t, err.Error(), "--full-rebuild")
 	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), arctic, vector.BuildOptions{})
 	require.NoError(t, err)
@@ -1212,6 +1212,33 @@ func TestSetupVectorServingQueuesBuiltinModelMigration(t *testing.T) {
 				assert.False(t, tc.wantQueued)
 			}
 		})
+	}
+}
+
+func TestSetupVectorServingQueuesSharedBuiltinMigration(t *testing.T) {
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	cfg, eligible, err := cfg.SharedVectorSetup(nil)
+	require.NoError(t, err)
+	require.True(t, eligible)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	old := cfg.Vector.Embeddings
+	old.Model = embedlocal.TextModel
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	select {
+	case release := <-serving.Scheduler.dirty:
+		release()
+	default:
+		t.Error("migration was not queued")
 	}
 }
 
