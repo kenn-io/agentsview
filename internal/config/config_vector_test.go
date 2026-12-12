@@ -483,13 +483,13 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
 	})
 
-	t.Run("implicit Nomic keeps requested dimensions", func(t *testing.T) {
+	t.Run("switching the default model resets requested dimensions", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\ndimension = 512\nrequest_dimensions = true\n")
 		cfg := f.LoadFile(t)
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 512, "", "", false))
 		got := f.LoadFile(t).Vector.Embeddings
-		assert.True(t, got.RequestDimensions)
+		assert.False(t, got.RequestDimensions)
 		assert.Equal(t, 4000, got.MaxInputChars)
 		assert.Equal(t, 2048, got.ModelContextTokens)
 		assert.Equal(t, "search_query: ", got.QueryPrefix)
@@ -680,24 +680,18 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 				"query_prefix": "", "document_prefix": "custom: ",
 			},
 		}})
-		assert.Equal(t, "nomic-embed-text", cfg.Vector.Embeddings.Model)
+		assert.Equal(t, embedlocal.ArcticXSModel, cfg.Vector.Embeddings.Model)
 		assert.Equal(t, 3000, cfg.Vector.Embeddings.MaxInputChars)
 		assert.Zero(t, cfg.Vector.Embeddings.ModelContextTokens)
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
 		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
 	})
 	for _, dimension := range []int{768, 512} {
-		t.Run(fmt.Sprintf("implicit Nomic dimension %d", dimension), func(t *testing.T) {
-			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
-				"enabled": true, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension < 768},
+		t.Run(fmt.Sprintf("model-less dimension %d requires an explicit model", dimension), func(t *testing.T) {
+			err := loadMinimalErrWithConfig(t, map[string]any{"vector": map[string]any{
+				"enabled": true, "embeddings": map[string]any{"dimension": dimension, "request_dimensions": dimension == 512},
 			}})
-			c := cfg.Vector.Embeddings
-			assert.Equal(t, "nomic-embed-text", c.Model)
-			assert.Equal(t, dimension, c.Dimension)
-			assert.Equal(t, 4000, c.MaxInputChars)
-			assert.Equal(t, 2048, c.ModelContextTokens)
-			assert.Equal(t, "search_query: ", c.QueryPrefix)
-			assert.Equal(t, "search_document: ", c.DocumentPrefix)
+			require.ErrorContains(t, err, `set model = "nomic-embed-text" to keep Nomic`)
 		})
 	}
 	t.Run("unset server fields keep defaults, explicit zero overrides", func(t *testing.T) {

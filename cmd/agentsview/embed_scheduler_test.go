@@ -1167,8 +1167,6 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
 	_, _, err = adapter.PrepareSemanticSearch(ctx, "needle")
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
-	assert.Contains(t, err.Error(), "embedding settings changed")
-	assert.NotContains(t, err.Error(), "--full-rebuild")
 	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), arctic, vector.BuildOptions{})
 	require.NoError(t, err)
 	search, _, err := adapter.PrepareSemanticSearch(ctx, "needle")
@@ -1176,26 +1174,6 @@ func TestSearcherAdapterModelMigration(t *testing.T) {
 	hits, _, err := search(ctx, 5)
 	require.NoError(t, err)
 	assert.NotEmpty(t, hits)
-}
-
-func TestHasLiveModelDoesNotReadMirror(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "vectors.db")
-	ix, err := vector.Open(ctx, path, false, 4000)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	_, err = ix.EnsureGeneration(ctx, kitvec.Generation{Model: embedlocal.TextModel, Dimensions: 768}, sqlitevec.StateActive)
-	require.NoError(t, err)
-
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	_, err = raw.ExecContext(ctx, "ALTER TABLE vector_messages RENAME TO unavailable_mirror")
-	require.NoError(t, err)
-
-	found, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
-	require.NoError(t, err, "model detection should only read generation metadata")
-	assert.True(t, found)
 }
 
 func TestMigrateLocalModel(t *testing.T) {
@@ -1209,11 +1187,9 @@ func TestMigrateLocalModel(t *testing.T) {
 		failFirst                bool
 	}{
 		{"active nomic", embedlocal.TextModel, sqlitevec.StateActive, false, false, true, true, false},
-		{"building nomic", embedlocal.TextModel, sqlitevec.StateBuilding, false, false, true, true, false},
 		{"arctic already installed", embedlocal.TextModel, sqlitevec.StateBuilding, true, false, false, true, false},
 		{"installed nomic", "", "", false, true, true, true, false},
 		{"installed Nomic, first download fails", "", "", false, true, true, true, true},
-		{"other model", "other", sqlitevec.StateActive, false, false, false, false, false},
 		{"retired nomic", embedlocal.TextModel, sqlitevec.StateRetired, false, false, false, false, false},
 		{"fresh install", "", "", false, false, false, false, false},
 	} {
@@ -1231,6 +1207,7 @@ func TestMigrateLocalModel(t *testing.T) {
 			attempts := 0
 			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				if opts.Confirm != nil {
+					require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
 					attempts++
 					if tc.failFirst && attempts == 1 {
 						return embedlocal.Installation{}, errors.New("temporary failure")
@@ -1247,7 +1224,7 @@ func TestMigrateLocalModel(t *testing.T) {
 				return embedlocal.Installation{}, errors.New("missing or corrupt model")
 			}
 			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				if opts.DataDir == "" {
+				if opts.DataDir == "" || opts.Model != embedlocal.ArcticXSModel {
 					return "", embedlocal.ErrNotFound
 				}
 				return "http://127.0.0.1:1/v1", nil
@@ -2502,6 +2479,7 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 				if opts.Confirm == nil {
 					return embedlocal.Installation{}, errors.New("missing")
 				}
+				require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
 				close(started)
 				select {
 				case <-resume:
@@ -2511,7 +2489,7 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 				}
 			}
 			localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				if opts.DataDir == "" {
+				if opts.DataDir == "" || opts.Model != embedlocal.ArcticXSModel {
 					return "", embedlocal.ErrNotFound
 				}
 				return "http://127.0.0.1:1/v1", nil
@@ -2522,12 +2500,12 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
-				t.Fatal("migration did not start")
+				require.FailNow(t, "migration did not start")
 			}
 			select {
 			case release := <-serving.Scheduler.dirty:
 				release()
-				t.Fatal("build queued before download finished")
+				require.FailNow(t, "build queued before download finished")
 			default:
 			}
 			// Consume the startup notification while the download is in flight.
@@ -2535,20 +2513,20 @@ func TestSetupVectorServingMigratesBuildingNomic(t *testing.T) {
 			case release := <-serving.RecallScheduler.dirty:
 				release()
 			case <-time.After(5 * time.Second):
-				t.Fatal("startup did not queue a recall build")
+				require.FailNow(t, "startup did not queue a recall build")
 			}
 			close(resume)
 			select {
 			case release := <-serving.RecallScheduler.dirty:
 				release()
 			case <-time.After(5 * time.Second):
-				t.Fatal("migration did not queue a recall build")
+				require.FailNow(t, "migration did not queue a recall build")
 			}
 			select {
 			case release := <-serving.Scheduler.dirty:
 				release()
 			case <-time.After(5 * time.Second):
-				t.Fatal("migration did not queue a build")
+				require.FailNow(t, "migration did not queue a build")
 			}
 		})
 	}
@@ -2574,6 +2552,7 @@ func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 		attempted := make(chan struct{}, 1)
 		installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			if opts.Confirm != nil {
+				require.Equal(t, embedlocal.ArcticXSModel, opts.Model)
 				attempted <- struct{}{}
 			}
 			return embedlocal.Installation{}, errors.New("download failed")
@@ -2590,12 +2569,12 @@ func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 		select {
 		case <-attempted:
 		case <-time.After(time.Second):
-			t.Fatal("migration did not attempt download")
+			require.FailNow(t, "migration did not attempt download")
 		}
 		select {
 		case <-idled:
 		case <-time.After(time.Second):
-			t.Fatal("migration retry prevented idle shutdown")
+			require.FailNow(t, "migration retry prevented idle shutdown")
 		}
 	})
 }

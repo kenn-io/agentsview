@@ -666,8 +666,8 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 	}
 	if stale {
 		return nil, 0, db.NewSemanticUnavailableError(
-			"embedding settings changed; keyword search is available until the new index is built; run " +
-				"'agentsview index embeddings build' to start or resume it")
+			"index is stale (embedding config changed): run " +
+				"'agentsview index embeddings build --full-rebuild'")
 	}
 
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
