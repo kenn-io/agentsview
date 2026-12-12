@@ -2302,7 +2302,7 @@ func (db *DB) ListSessionProjectIdentitySnapshots(
 			git_remote_name, repository_path, worktree_name,
 			worktree_root_path, worktree_relationship, checkout_state,
 			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key
+			observed_at, normalized_remote, key_source, key, path_exact
 		FROM session_project_identity_snapshots
 		ORDER BY session_id`)
 	if err != nil {
@@ -2319,7 +2319,7 @@ func (db *DB) ListSessionProjectIdentitySnapshots(
 			&obs.WorktreeName, &obs.WorktreeRootPath,
 			&obs.WorktreeRelationship, &obs.CheckoutState, &obs.GitBranch,
 			&obs.RemoteResolution, &obs.RemoteCandidateCount, &observedAt,
-			&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
+			&obs.NormalizedRemote, &obs.KeySource, &obs.Key, &obs.PathExact,
 		); err != nil {
 			return nil, fmt.Errorf("scanning session project identity snapshot: %w", err)
 		}

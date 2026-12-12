@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -194,14 +195,14 @@ func ParseGrokSummary(
 
 	result := ParseResult{
 		Session: ParsedSession{
-			ID:                 "grok:" + rawID,
-			Project:            project,
-			Machine:            machine,
-			Agent:              AgentGrok,
-			SessionKind:        sessionKind,
-			ParentSessionID:    parentSessionID,
-			RelationshipType:   relationshipType,
-			Cwd:                cwd,
+			ID:               "grok:" + rawID,
+			Project:          project,
+			Machine:          machine,
+			Agent:            AgentGrok,
+			SessionKind:      sessionKind,
+			ParentSessionID:  parentSessionID,
+			RelationshipType: relationshipType,
+			Cwd:              cwd, SourceRootPath: grokSourceRoot(summary),
 			GitBranch:          summary.HeadBranch,
 			SourceSessionID:    rawID,
 			SourceVersion:      sourceVersion,
@@ -1275,6 +1276,17 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 			root.Get("session_kind").String(),
 		),
 	}
+}
+
+// grokSourceRoot returns the recorded git root only when it is an absolute
+// path with exact bytes. The producer converts paths with to_string_lossy, so
+// a replacement character marks bytes that cannot be recovered.
+func grokSourceRoot(summary grokSummaryFields) string {
+	root := summary.GitRootDir
+	if !filepath.IsAbs(root) || !utf8.ValidString(root) || strings.ContainsRune(root, utf8.RuneError) {
+		return ""
+	}
+	return root
 }
 
 func grokProjectAndCwd(

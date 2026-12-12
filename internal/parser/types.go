@@ -1657,8 +1657,11 @@ type ParsedSession struct {
 	RelationshipType RelationshipType
 	Cwd              string
 	// StartCwd is the first recorded working folder; empty means unknown.
-	StartCwd  string
-	GitBranch string
+	StartCwd string
+	// SourceRootPath is the git root the source recorded as exact bytes; empty
+	// means the source recorded none or only a lossy spelling.
+	SourceRootPath string
+	GitBranch      string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote       string

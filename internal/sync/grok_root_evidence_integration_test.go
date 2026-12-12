@@ -18,7 +18,7 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 	root := t.TempDir()
 	for _, tc := range []struct{ id, gitRoot string }{
 		{"exact", "/recorded/repo"},
-		{"lossy", " /recorded/repo"},
+		{"lossy", "/recorded/\uFFFDrepo"},
 	} {
 		dir := filepath.Join(root, tc.id, tc.id)
 		require.NoError(t, os.MkdirAll(dir, 0755))
