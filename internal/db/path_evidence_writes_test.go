@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -203,4 +204,35 @@ func TestSourceRemotePreservesEarlierSourceRemote(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &recorded))
 	require.Equal(t, first.GitRemote, remote)
 	require.Equal(t, first.GitRemote, recorded)
+}
+
+func TestRecordedCwdClearsReplacementCheckoutIdentity(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	started := time.Now().UTC().Format(time.RFC3339)
+	s := Session{ID: "legacy", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app", StartedAt: &started, MessageCount: 1}
+	checkout := export.ProjectIdentityObservation{
+		SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd,
+		RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeMain,
+		GitRemote: "https://example.com/replacement/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
+	}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, checkout, s.Project))
+	recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
+
+	var remote, repo, worktree string
+	var exact bool
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree, &exact))
+	assert.Empty(t, remote)
+	assert.Empty(t, repo)
+	assert.Empty(t, worktree)
+	assert.True(t, exact)
+
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, checkout.GitRemote).Scan(&count))
+	assert.Zero(t, count, "an unsupported checkout must not remain in project aggregates")
+	exported, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, exported.Rows, 1)
+	assert.Nil(t, exported.Rows[0].ProjectReference.Identity)
 }
