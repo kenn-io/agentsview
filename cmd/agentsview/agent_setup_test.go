@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
@@ -317,6 +318,35 @@ func TestAgentSetupMovesLegacyMCPAndPreservesOptions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, self, readMCPEntry(t, "codex", path).Command)
 	requireMCPCheckOK(t, "codex")
+}
+
+func TestAgentSetupForcePreservesLegacyCodexOptions(t *testing.T) {
+	home := t.TempDir()
+	setDoctorMemoryTestEnvironment(t, home)
+	fakeAgent(t, "codex", "")
+	path := filepath.Join(home, ".codex", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	old := filepath.Join(home, "old-install", "agentsview"+exeSuffix())
+	config := fmt.Sprintf("[mcp_servers.agentsview]\ncommand = %q\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\nstartup_timeout_sec = 45\n", old)
+	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", "codex", "--force")
+	require.NoError(t, err, out)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var result struct {
+		Servers map[string]struct {
+			Command           string   `toml:"command"`
+			EnabledTools      []string `toml:"enabled_tools"`
+			StartupTimeoutSec int      `toml:"startup_timeout_sec"`
+		} `toml:"mcp_servers"`
+	}
+	require.NoError(t, toml.Unmarshal(data, &result))
+	entry := result.Servers["agentsview"]
+	self, err := os.Executable()
+	require.NoError(t, err)
+	assert.Equal(t, self, entry.Command)
+	assert.Equal(t, []string{"get_memory_status"}, entry.EnabledTools)
+	assert.Equal(t, 45, entry.StartupTimeoutSec)
 }
 
 func TestAgentSetupReplaceTakesOverForeignMCP(t *testing.T) {
