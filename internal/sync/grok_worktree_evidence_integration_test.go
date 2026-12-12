@@ -182,12 +182,32 @@ func testGrokWorktreeEvidence(t *testing.T, mode string) {
 		}
 		return
 	}
+	snapshotsBefore, err := database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	var before export.ProjectIdentityObservation
+	for _, snapshot := range snapshotsBefore {
+		if snapshot.SessionID == "grok:linked" {
+			before = snapshot
+		}
+	}
+	require.Equal(t, export.WorktreeLinked, before.WorktreeRelationship)
 	require.NoError(t, os.RemoveAll(wt))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)
 		return err
 	}))
+	engine = sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
 	engine.SyncAll(t.Context(), nil)
+	snapshotsAfter, err := database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	found := false
+	for _, snapshot := range snapshotsAfter {
+		if snapshot.SessionID == "grok:linked" {
+			found = true
+			require.Equal(t, before.WorktreeRelationship, snapshot.WorktreeRelationship)
+		}
+	}
+	require.True(t, found)
 	result, err = database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
 	require.NoError(t, err)
 	for _, row := range result.Rows {

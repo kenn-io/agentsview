@@ -106,7 +106,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 		{name: "live probe", repo: "/main", worktree: "/work", linked: true},
 		{name: "verified root", repo: "/work", exact: true, linked: true},
 		{name: "different repository", repo: "/other"},
-		{name: "verified repository", repo: "/main", exact: true},
+		{name: "verified repository differs from stored root", repo: "/main", exact: true},
 		{name: "resolved remote", repo: "/work", exact: true, remote: true, linked: true},
 		{name: "conflicting checkout remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
 	} {
@@ -120,16 +120,22 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				stored.RemoteResolution = export.ProjectResolutionResolved
 			}
 			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, stored, s.Project))
-			var remoteKey string
-			if tc.remote {
-				before, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+			reference := func() export.ProjectReference {
+				t.Helper()
+				result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 				require.NoError(t, err)
-				for _, row := range before.Rows {
+				for _, row := range result.Rows {
 					if row.ID == s.ID {
 						require.NotNil(t, row.ProjectReference.Identity)
-						remoteKey = row.ProjectReference.Identity.RepositoryKey
+						return row.ProjectReference
 					}
 				}
+				t.Fatal("session missing from export")
+				return export.ProjectReference{}
+			}
+			var remoteKey string
+			if tc.remote {
+				remoteKey = reference().Identity.RepositoryKey
 				require.NotEmpty(t, remoteKey)
 			}
 			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, CheckoutRemote: tc.checkoutRemote, ObservedAt: stored.ObservedAt.Add(time.Hour)}
@@ -143,18 +149,9 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				require.Equal(t, "/work", worktree)
 				require.Equal(t, string(export.WorktreeLinked), relationship)
 				if tc.remote {
-					result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
-					require.NoError(t, err)
-					found := false
-					for _, row := range result.Rows {
-						if row.ID == s.ID {
-							found = true
-							require.NotNil(t, row.ProjectReference.Identity)
-							require.Equal(t, remoteKey, row.ProjectReference.Identity.RepositoryKey)
-							require.Equal(t, remoteKey, row.ProjectReference.Worktree.RepositoryKey)
-						}
-					}
-					require.True(t, found)
+					ref := reference()
+					require.Equal(t, remoteKey, ref.Identity.RepositoryKey)
+					require.Equal(t, remoteKey, ref.Worktree.RepositoryKey)
 				}
 			} else {
 				require.Equal(t, tc.exact, exact)
