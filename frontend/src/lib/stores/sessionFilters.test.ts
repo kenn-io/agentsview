@@ -7,6 +7,8 @@ describe("saved session filters", () => {
   it("clears malformed saved dates and reversed bounds", () => {
     localStorage.setItem("session-filters", JSON.stringify({ version: 2, date: "bad", dateFrom: "bad-date", dateTo: "2025-01-31" }));
     expect(loadSavedFilters().filters).toMatchObject({ date: "", dateFrom: "", dateTo: "2025-01-31" });
+    localStorage.setItem("session-filters", JSON.stringify({ version: 2, date: "2025-02-30", dateFrom: "2024-02-29", dateTo: "2025-02-29" }));
+    expect(loadSavedFilters().filters).toMatchObject({ date: "", dateFrom: "2024-02-29", dateTo: "" });
     localStorage.setItem("session-filters", JSON.stringify({ version: 2, dateFrom: "2025-02-01", dateTo: "2025-01-31" }));
     expect(loadSavedFilters().filters).toMatchObject({ dateFrom: "", dateTo: "" });
   });
