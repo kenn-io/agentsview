@@ -459,8 +459,6 @@ func reportingHoursFromMachineSource(
 	// A session started here when it belongs to this installation and its
 	// saved start folder is one of the requested folders.
 	var startedHere func(id string) bool
-	type snapshotKey struct{ message, request string }
-	var uncertainSnapshots map[snapshotKey]bool
 	if source.startedInFolder != nil {
 		localMachineID := source.machineID("local", schemaVersion)
 		if source.reportingMachineID != "" {
@@ -470,19 +468,8 @@ func reportingHoursFromMachineSource(
 			session, ok := sessionByID[id]
 			return ok && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
 		}
-		// Accounting chooses one transcript for a shared Claude snapshot. Every
-		// eligible copy must support the folder marker, including discarded copies.
-		uncertainSnapshots = make(map[snapshotKey]bool)
-		for _, row := range usage {
-			at, parseErr := parseTimestamp(row.Timestamp)
-			if row.ClaudeMessageID == "" || parseErr != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
-				continue
-			}
-			if !startedHere(row.SessionID) {
-				uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] = true
-			}
-		}
 	}
+	copies := usage
 	usage, err = finalizeReportingUsage(
 		query, usage, sessionByID,
 	)
@@ -522,6 +509,10 @@ func reportingHoursFromMachineSource(
 		for i := range sessions {
 			sessions[i].ProjectKey = export.ProjectKeyForEntry(projects[sessions[i].Project])
 		}
+	}
+	var uncertainSnapshots map[reportingSnapshot]bool
+	if startedHere != nil {
+		uncertainSnapshots = uncertainReportingSnapshots(query, copies, sessionByID, startedHere)
 	}
 	activityIDs := reportingSessionIDSet(ids)
 	activityUsage := reportingActivityUsage(usage, activityIDs)
@@ -649,7 +640,7 @@ func reportingHoursFromMachineSource(
 				uncertainSessions := make(map[string]bool)
 				for _, row := range hourUsage {
 					at, parseErr := parseTimestamp(row.Timestamp)
-					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && (uncertainSnapshots[snapshotKey{row.ClaudeMessageID, row.ClaudeRequestID}] || row.SourceSessionID != row.SessionID && sessionByID[row.SourceSessionID].Project != row.Project) {
+					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && uncertainSnapshots[reportingSnapshot{row.ClaudeMessageID, row.ClaudeRequestID}] {
 						uncertainSessions[row.SessionID] = true
 					}
 				}
@@ -668,6 +659,37 @@ func reportingHoursFromMachineSource(
 		hours[i] = hour
 	}
 	return hours, nil
+}
+
+type reportingSnapshot struct{ message, request string }
+
+// uncertainReportingSnapshots finds shared Claude snapshots that cannot support
+// a start-folder marker. Accounting keeps one transcript's row, so every copy
+// in range, including discarded ones, must have started in a requested folder
+// and belong to the same project.
+func uncertainReportingSnapshots(
+	query activity.Query, copies []activity.UsageRow,
+	sessionByID map[string]activity.SessionMeta, startedHere func(string) bool,
+) map[reportingSnapshot]bool {
+	uncertain := make(map[reportingSnapshot]bool)
+	projects := make(map[reportingSnapshot]string)
+	for _, row := range copies {
+		at, err := parseTimestamp(row.Timestamp)
+		if row.ClaudeMessageID == "" || err != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
+			continue
+		}
+		key := reportingSnapshot{row.ClaudeMessageID, row.ClaudeRequestID}
+		project := sessionByID[row.SessionID].Project
+		if first, seen := projects[key]; !seen {
+			projects[key] = project
+		} else if first != project {
+			uncertain[key] = true
+		}
+		if !startedHere(row.SessionID) {
+			uncertain[key] = true
+		}
+	}
+	return uncertain
 }
 
 func (db *DB) reportingUsageSessionsFrom(

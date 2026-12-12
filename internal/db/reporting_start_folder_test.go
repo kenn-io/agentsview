@@ -10,31 +10,47 @@ import (
 )
 
 func TestReportingStartFolderSearchFromOtherProject(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-	for _, s := range []struct{ id, project, usage string }{
-		{"a", "notes", `{"output_tokens":5}`},
-		{"b", "other", `{"output_tokens":10,"server_tool_use":{"web_search_requests":3}}`},
-		{"c", "notes", `{"output_tokens":15}`},
+	for _, tc := range []struct{ name, project, repository string }{
+		{"other name", "other", "other"},
+		{"same name, other repository", "notes", "other"},
 	} {
-		insertSession(t, d, s.id, s.project, func(session *Session) {
-			session.Agent, session.Machine, session.StartCwd = "claude", "local", "/home/example"
-			session.StartedAt, session.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+			for _, s := range []struct{ id, project, usage string }{
+				{"a", "notes", `{"output_tokens":5}`},
+				{"b", tc.project, `{"output_tokens":10,"server_tool_use":{"web_search_requests":3}}`},
+				{"c", "notes", `{"output_tokens":15}`},
+			} {
+				insertSession(t, d, s.id, s.project, func(session *Session) {
+					session.Agent, session.Machine, session.StartCwd = "claude", "local", "/home/example"
+					session.StartedAt, session.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+				})
+				repository := "notes"
+				if s.id == "b" {
+					repository = tc.repository
+				}
+				require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+					SessionID: s.id, Project: s.project, Machine: "local", RootPath: "/workspace/" + repository, RepositoryPath: "/workspace/" + repository,
+					GitRemote: "https://example.com/org/" + repository + ".git", RemoteResolution: export.ProjectResolutionResolved,
+				}))
+				insertMessages(t, d, Message{SessionID: s.id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "synthetic-unpriced-model", TokenUsage: jsontext.Value(s.usage), ClaudeMessageID: "shared", ClaudeRequestID: "request"})
+			}
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+			require.NoError(t, err)
+			hour := day.Hours[12]
+			for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
+				require.EqualValues(t, 15, part.Usage.Totals.OutputTokens)
+				require.EqualValues(t, 30_000, part.Usage.Totals.Cost.Microdollars)
+				require.Len(t, part.Joint.Projects, 1)
+				for _, project := range part.Joint.Projects {
+					require.Equal(t, export.ProjectResolutionResolved, project.Resolution)
+					require.Equal(t, "notes", project.DisplayLabel)
+					require.False(t, project.StartFolderOnly)
+				}
+			}
 		})
-		insertMessages(t, d, Message{SessionID: s.id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "synthetic-unpriced-model", TokenUsage: jsontext.Value(s.usage), ClaudeMessageID: "shared", ClaudeRequestID: "request"})
-	}
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
-		require.EqualValues(t, 15, part.Usage.Totals.OutputTokens)
-		require.EqualValues(t, 30_000, part.Usage.Totals.Cost.Microdollars)
-		require.Len(t, part.Joint.Projects, 1)
-		for _, project := range part.Joint.Projects {
-			require.Equal(t, "notes", project.DisplayLabel)
-			require.False(t, project.StartFolderOnly)
-		}
 	}
 }
 
