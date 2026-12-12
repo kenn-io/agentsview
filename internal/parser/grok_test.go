@@ -1365,7 +1365,7 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 }
 
 func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
-	recorded := filepath.VolumeName(os.TempDir()) + string(filepath.Separator) + "recorded" + string(filepath.Separator)
+	recorded := filepath.VolumeName(t.TempDir()) + string(filepath.Separator) + "recorded" + string(filepath.Separator)
 	for root, want := range map[string]string{
 		recorded + "repo":     recorded + "repo",
 		recorded + "�repo":    "",
