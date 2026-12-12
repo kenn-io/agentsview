@@ -2068,7 +2068,9 @@ describe("SessionBreadcrumb", () => {
 
   it("offers Windows Terminal under Open in and opens the session folder", async () => {
     openersService.getApiV1Openers.mockResolvedValue({
-      openers: [{ id: "windows-terminal", name: "Windows Terminal", kind: "editor", bin: "wt.exe" }],
+      openers: [
+        { id: "windows-terminal", name: "Windows Terminal", kind: "editor", bin: "wt.exe" },
+      ],
     });
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "C:\\project" });
     vi.mocked(SessionsService.postApiV1SessionsByIdOpen).mockResolvedValueOnce({
@@ -2088,7 +2090,11 @@ describe("SessionBreadcrumb", () => {
         (el) => el.textContent === "Open in",
       );
       expect(section).toBeTruthy();
-      expect(Array.from(document.querySelectorAll(".open-menu-item")).filter((el) => el.textContent?.includes("Windows Terminal"))).toHaveLength(1);
+      expect(
+        Array.from(document.querySelectorAll(".open-menu-item")).filter((el) =>
+          el.textContent?.includes("Windows Terminal"),
+        ),
+      ).toHaveLength(1);
       const opener = section!.nextElementSibling as HTMLButtonElement;
       expect(opener.textContent).toContain("Windows Terminal");
       expect(opener.querySelector("svg")?.classList.contains("lucide-square-terminal")).toBe(true);
