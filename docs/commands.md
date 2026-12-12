@@ -2386,6 +2386,7 @@ agentsview export hour 2026-07-28-13
 agentsview export day 2026-07-28
 agentsview export day --schema-version 5 --bucket 1m 2026-07-28
 agentsview export day --schema-version 5 --by-machine 2026-07-28
+agentsview export day --schema-version 9 --by-machine --mark-start-folder /path/to/folder 2026-07-28
 agentsview export digest --from 2026-06-28 --to 2026-07-27
 ```
 
@@ -2399,6 +2400,8 @@ repositories that share a project name separate. Version 5 also accepts
 repeatable `--project-key` filters and a `--bucket` duration such as `1m`,
 `5m`, or `15m`, which must be a positive whole-minute divisor of one hour;
 version 3 rejects both options. Versions 1, 2, and 4 are no longer available.
+For schema 9 day exports, repeat `--mark-start-folder PATH` with `--by-machine` to mark projects whose contributing work started in the specified local folders. Combine evidence across hours when assessing a longer period, and distinguish resolved repositories even when they share a display label.
+
 Validate your chosen `schema_version` and content digest before accepting a
 document, and refresh saved digests whenever you change versions.
 

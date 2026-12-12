@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -128,13 +127,8 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			if _, err := flags.validate(); err != nil {
 				return err
 			}
-			if len(startFolders) > 0 && (flags.schemaVersion != export.ReportingStartFolderSchemaVersion || !flags.byMachine) {
-				return errors.New("--mark-start-folder requires --schema-version 9 and --by-machine")
-			}
-			for _, folder := range startFolders {
-				if folder == "" || !utf8.ValidString(folder) {
-					return errors.New("--mark-start-folder needs a non-empty UTF-8 path")
-				}
+			if err := export.ValidateReportingStartFolders(flags.schemaVersion, flags.byMachine, startFolders); err != nil {
+				return err
 			}
 			date, err := export.ParseReportingDate(args[0])
 			if err != nil {

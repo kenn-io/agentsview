@@ -62,6 +62,27 @@ func TestReportingStartFolder(t *testing.T) {
 	}
 }
 
+func TestReportingStartFolderLocalOrigins(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	d.SetReportingMachine("this-host")
+	require.NoError(t, d.SetSyncState(t.Context(), "machine_alias:old-name", "this-host"))
+	for _, machine := range []string{"local", "this-host", "old-name"} {
+		insertSession(t, d, machine, machine, func(s *Session) {
+			s.Agent, s.Machine, s.StartCwd = "codex", machine, "/home/example"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), machine, []UsageEvent{{SessionID: machine, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
+	}
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Joint.Projects, 3)
+	for _, entry := range day.Hours[12].Joint.Projects {
+		require.True(t, entry.StartFolderOnly)
+	}
+}
+
 func TestReportingStartFolderTouchedProject(t *testing.T) {
 	d, opts := ambiguousTouchReportingFixture(t)
 	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")

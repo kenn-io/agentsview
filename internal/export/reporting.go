@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -488,6 +489,19 @@ func validateReportingBuckets(
 				"reporting bucket %d starts at %q, want %q",
 				i, bucket.Start, want,
 			)
+		}
+	}
+	return nil
+}
+
+// ValidateReportingStartFolders checks the day export attribution options.
+func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
+	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion || !byMachine) {
+		return fmt.Errorf("--mark-start-folder requires --schema-version 9 and --by-machine")
+	}
+	for _, folder := range folders {
+		if folder == "" || !utf8.ValidString(folder) {
+			return fmt.Errorf("--mark-start-folder needs a non-empty UTF-8 path")
 		}
 	}
 	return nil
