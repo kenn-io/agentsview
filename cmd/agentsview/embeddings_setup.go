@@ -24,10 +24,6 @@ import (
 // AgentsView use it.
 const sharedServerApp = "agentsview"
 
-// graniteModelDownloadBytes matches kit's Granite 30M model size, which
-// Inspect leaves out of its estimate.
-const graniteModelDownloadBytes = 62_523_136
-
 var (
 	inspectLocalEmbeddings = embedlocal.Inspect
 	onBattery              = power.OnBattery
@@ -510,12 +506,7 @@ func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupSta
 	if err != nil {
 		return status, err
 	}
-	download := inspected.DownloadBytes
-	if download > 0 && !inspected.Installing && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
-		// Inspect leaves out the GGUF model that a fresh install also fetches.
-		download += graniteModelDownloadBytes
-	}
-	status.MissingBytes = max(status.MissingBytes, download)
+	status.MissingBytes = max(status.MissingBytes, inspected.DownloadBytes)
 	if inspected.OllamaAvailable {
 		status.Provider = "ollama"
 	}

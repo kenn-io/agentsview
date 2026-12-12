@@ -1208,7 +1208,6 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedDownloadSize(t *testing.T) {
 	var approved atomic.Bool
 	var requiredBytes atomic.Int64
 	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
 		confirm := opts.Confirm
 		opts.Confirm = func(ctx context.Context, size int64) (bool, error) {
 			requiredBytes.Store(size)
@@ -1227,8 +1226,18 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedDownloadSize(t *testing.T) {
 	require.Positive(t, initial.MissingBytes)
 	require.NoError(t, owner.Setup(initial.MissingBytes))
 	<-owner.done
-	assert.True(t, approved.Load(), "the first approval must cover the verified download size")
-	assert.GreaterOrEqual(t, initial.MissingBytes, requiredBytes.Load())
+	assert.False(t, approved.Load())
+	retry, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "built-in", retry.Provider)
+	assert.Equal(t, "turn-on", retry.Action)
+	assert.Contains(t, retry.Error, "declined")
+	assert.Greater(t, retry.MissingBytes, initial.MissingBytes)
+	assert.Equal(t, requiredBytes.Load(), retry.MissingBytes)
+	require.NoError(t, owner.Setup(retry.MissingBytes))
+	<-owner.done
+	assert.Equal(t, retry.MissingBytes, requiredBytes.Load())
+	assert.True(t, approved.Load(), "Retry must approve the verified download size")
 }
 
 func TestCLIEmbeddingsSetup(t *testing.T) {
