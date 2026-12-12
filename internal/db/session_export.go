@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
@@ -403,6 +404,11 @@ func (db *DB) normalizeSessionExportRequest(
 	default:
 		return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{},
 			fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
+	}
+	for _, folder := range opts.Filter.StartFolders {
+		if !utf8.ValidString(folder) {
+			return opts, "", sessionExportCursorPayload{}, sessionExportCursorFilters{}, errors.New("start-folder filter must be valid UTF-8")
+		}
 	}
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 	filters := sessionExportFilters(opts.Filter)
