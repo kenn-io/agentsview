@@ -32,8 +32,7 @@ func BenchmarkFullWindow(b *testing.B) {
 				errs := make([]error, len(calls))
 				var wg sync.WaitGroup
 				for i, call := range calls {
-					wg.Add(1)
-					go func() { defer wg.Done(); errs[i] = call() }()
+					wg.Go(func() { errs[i] = call() })
 				}
 				wg.Wait()
 				for _, err := range errs {
@@ -62,7 +61,7 @@ func BenchmarkFullWindow(b *testing.B) {
 					if b.N != 1 {
 						b.Skip("run with -benchtime=1x")
 					}
-					for i := 0; i < b.N; i++ {
+					for range b.N {
 						b.StopTimer()
 						iteration++
 						syncSessions(iteration)
@@ -93,6 +92,7 @@ func BenchmarkFullWindow(b *testing.B) {
 }
 
 func fullWindowFixture(b *testing.B) *DB {
+	b.Helper()
 	b.Setenv("CACHE_DIRECTORY", b.TempDir())
 	d := testDB(b)
 	ctx := b.Context()

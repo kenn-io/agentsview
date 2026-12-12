@@ -79,6 +79,7 @@ func (db *DB) VisitTrendMessages(ctx context.Context, f AnalyticsFilter, ids []s
 	if err != nil {
 		return err
 	}
+	defer sessions.Close()
 	for sessions.Next() {
 		var id string
 		var value fallback
