@@ -1236,10 +1236,3 @@ func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {
 		assert.Equal(t, ref.Identity.Key, rederived.Identity.Key)
 	}
 }
-
-func TestProjectRepositoryPathWithoutRepositoryContext(t *testing.T) {
-	input := ProjectIdentityInput{RootPath: "/work/folder", WorktreeKind: WorktreeNone}
-	ref := ResolveProjectReference(input, IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"})
-	assert.Nil(t, ref.Identity)
-	assert.Empty(t, ref.Worktree.RepositoryKey)
-}

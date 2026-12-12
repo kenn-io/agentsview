@@ -168,11 +168,10 @@ type SessionSummaryRow struct {
 	// PlanUsage and CaptureCoverage are the session's codex-cloud plan
 	// usage and live capture coverage. A session with only plan usage has
 	// no model_usage, so it exports no token or cost figures.
-	PlanUsage          *PlanUsageView       `json:"plan_usage,omitempty"`
-	CaptureCoverage    *CaptureCoverageView `json:"capture_coverage,omitempty"`
-	lastActivitySort   float64
-	syncMarker         string
-	projectRootMachine string
+	PlanUsage        *PlanUsageView       `json:"plan_usage,omitempty"`
+	CaptureCoverage  *CaptureCoverageView `json:"capture_coverage,omitempty"`
+	lastActivitySort float64
+	syncMarker       string
 }
 
 type SessionModelUsage struct {
@@ -486,7 +485,7 @@ func (db *DB) attachSessionExportMachineFields(
 		if !opts.StartFolders || local == "" || ids.origin(row.Machine, archiveID) != local {
 			row.StartFolder = ""
 		}
-		if !opts.wantsProjectRoot() || local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local || ids.origin(row.projectRootMachine, archiveID) != local {
+		if !opts.wantsProjectRoot() || local == "" || parser.IsAccountHostedAgent(parser.AgentType(row.Agent)) || ids.origin(row.Machine, archiveID) != local {
 			row.ProjectRoot = ""
 		}
 	}
@@ -498,7 +497,6 @@ func setSessionProjectRoot(row *SessionSummaryRow, obs export.ProjectIdentityObs
 		return
 	}
 	row.ProjectRoot = export.ProjectRepositoryPath(obs.RootPath, obs.WorktreeRootPath, obs.RepositoryPath)
-	row.projectRootMachine = obs.Machine
 }
 
 func addSessionExportProjectEntry(
