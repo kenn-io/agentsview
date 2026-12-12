@@ -2091,6 +2091,7 @@ describe("SessionBreadcrumb", () => {
       expect(Array.from(document.querySelectorAll(".open-menu-item")).filter((el) => el.textContent?.includes("Windows Terminal"))).toHaveLength(1);
       const opener = section!.nextElementSibling as HTMLButtonElement;
       expect(opener.textContent).toContain("Windows Terminal");
+      expect(opener.querySelector("svg")?.classList.contains("lucide-square-terminal")).toBe(true);
       opener.click();
       await vi.waitFor(() =>
         expect(SessionsService.postApiV1SessionsByIdOpen).toHaveBeenCalledWith(
