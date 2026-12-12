@@ -653,7 +653,7 @@ jobs:
           GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
 
       - name: Save macOS linter cache
-        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.testSet != 'cli' && steps.prepare_macos_linter.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.prepare_macos_linter.outcome == 'success' }}
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
 
