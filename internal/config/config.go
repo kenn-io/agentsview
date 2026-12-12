@@ -325,6 +325,7 @@ const (
 	defaultModel            = embedlocal.Granite30MModel
 	defaultNomicModel       = "nomic-embed-text"
 	nomicMaxInputChars      = 4000
+	graniteMaxInputChars    = 1500
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
@@ -2559,7 +2560,10 @@ func (c *Config) applyConfigTOML(data string) error {
 			c.Vector.Embeddings.Dimension = info.Dimensions
 		}
 		if !meta.IsDefined("vector", "embeddings", "max_input_chars") {
-			c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
+			c.Vector.Embeddings.MaxInputChars = graniteMaxInputChars
+			if nomic {
+				c.Vector.Embeddings.MaxInputChars = nomicMaxInputChars
+			}
 		}
 		if !meta.IsDefined("vector", "embeddings", "model_context_tokens") {
 			c.Vector.Embeddings.ModelContextTokens = info.MaxTokens
@@ -4839,7 +4843,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				defaults["query_prefix"] = info.QueryPrefix
 				defaults["document_prefix"] = info.DocumentPrefix
 				if oldModel != model {
-					defaults["max_input_chars"] = nomicMaxInputChars
+					defaults["max_input_chars"] = graniteMaxInputChars
 					defaults["model_context_tokens"] = info.MaxTokens
 				}
 			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {

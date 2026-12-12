@@ -57,7 +57,7 @@ assumes it accepts the field until the next start. Restart AgentsView after the
 server recovers if it rejects the field. A shared server that leaves AgentsView
 off its list, or that AgentsView can't read, changes nothing.
 
-The default recipe uses Granite 30M with 384 dimensions, 4,000 input characters,
+The default recipe uses Granite 30M with 384 dimensions, 1,500 input characters,
 512 context tokens, and empty query and document prefixes. The model download is
 about 63 MB. Users of the default Nomic recipe get Granite 30M in the background;
 keyword search remains available while the new index builds. Configs that name a
