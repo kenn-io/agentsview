@@ -690,7 +690,7 @@ func claudeParseFile(
 		}
 		results[i].Session.TerminationStatus = Classify(
 			results[i].Messages,
-			lastAssistantStopReason(results[i].Messages),
+			opts.stopReason(results[i].Messages),
 			lastLineFailed,
 		)
 		results[i].Session.claudeRenameSeen = renameSeen
@@ -982,20 +982,45 @@ func writeClaudeCompactSeparator(b *strings.Builder, first *bool) {
 	b.WriteByte(',')
 }
 
+// lastAssistantMessage returns the most recent non-system assistant message.
+func lastAssistantMessage(messages []ParsedMessage) ParsedMessage {
+	for _, m := range slices.Backward(messages) {
+		if !m.IsSystem && m.Role == RoleAssistant {
+			return m
+		}
+	}
+	return ParsedMessage{}
+}
+
 // lastAssistantStopReason returns the StopReason of the most
 // recent assistant message in the slice, or "" when there is
 // none. Used by Classify to decide between awaiting_user and
 // clean for sessions that ended without an orphan tool_use.
 func lastAssistantStopReason(messages []ParsedMessage) string {
-	for _, v := range slices.Backward(messages) {
-		if v.IsSystem {
-			continue
-		}
-		if v.Role == RoleAssistant {
-			return v.StopReason
-		}
+	m := lastAssistantMessage(messages)
+	return m.StopReason
+}
+
+// stopReason reads how the last turn stopped. Other agents share this
+// transcript format, so Claude Code's own notices count only for it.
+func (o claudeParseOptions) stopReason(messages []ParsedMessage) string {
+	if o.claudeCode {
+		return claudeStopReason(messages)
 	}
-	return ""
+	return lastAssistantStopReason(messages)
+}
+
+// claudeStopReason is lastAssistantStopReason for Claude Code transcripts.
+// Claude Code ends a run it can't continue, such as one that isn't logged in,
+// with a message it writes itself: model "<synthetic>", stop_reason
+// "stop_sequence". That counts as a finished turn. A real model's
+// stop_sequence doesn't.
+func claudeStopReason(messages []ParsedMessage) string {
+	m := lastAssistantMessage(messages)
+	if m.Model == "<synthetic>" && m.StopReason == "stop_sequence" {
+		return "end_turn"
+	}
+	return m.StopReason
 }
 
 // claudeParseSessionFrom parses only new lines from a Claude JSONL

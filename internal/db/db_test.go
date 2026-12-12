@@ -8842,18 +8842,25 @@ func TestUpdateSessionIncremental(t *testing.T) {
 func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 	tests := []struct {
 		name              string
+		seed              string
 		terminationStatus *string
 		wantStatus        string
-		wantNull          bool
 	}{
 		{
 			name:              "stores authoritative status",
+			seed:              "tool_call_pending",
 			terminationStatus: new("awaiting_user"),
 			wantStatus:        "awaiting_user",
 		},
 		{
-			name:     "nil clears status",
-			wantNull: true,
+			name:       "nil keeps stored status",
+			seed:       "tool_call_pending",
+			wantStatus: "tool_call_pending",
+		},
+		{
+			name:       "nil clears truncated",
+			seed:       "truncated",
+			wantStatus: "",
 		},
 	}
 
@@ -8863,7 +8870,7 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 			require.NoError(t, d.UpsertSession(t.Context(), Session{
 				ID:                "incremental-status",
 				Agent:             "claude",
-				TerminationStatus: new("tool_call_pending"),
+				TerminationStatus: new(tt.seed),
 			}), "seed session")
 
 			update := IncrementalSessionUpdate{
@@ -8876,7 +8883,7 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 			got, err := d.GetSessionFull(t.Context(), "incremental-status")
 			require.NoError(t, err, "read updated session")
 			require.NotNil(t, got, "updated session")
-			if tt.wantNull {
+			if tt.wantStatus == "" {
 				assert.Nil(t, got.TerminationStatus, "termination_status")
 				return
 			}

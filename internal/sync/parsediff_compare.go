@@ -266,8 +266,8 @@ func compareSessionFields(
 
 	// termination_status: NULL and "" are the same pipeline state.
 	// Stored NULL with a parsed value is only explained as pipeline
-	// history for the incremental-append agents: UpdateSessionIncremental
-	// clears the column to NULL by design, and only Claude and Codex
+	// history for the incremental-append agents: earlier incremental
+	// writes cleared the column to NULL, and only Claude and Codex
 	// take that path. For full-replace agents a stored NULL means the
 	// writing parser emitted nothing, so newly producing a value is
 	// real parser drift (precisely the new-field detection the tool
@@ -423,8 +423,8 @@ func markIncrementalHistory(d *FieldDiff, agent string) {
 	}
 }
 
-// usesIncrementalAppend reports whether an agent's sync path can clear
-// termination_status to NULL via UpdateSessionIncremental. Only the
+// usesIncrementalAppend reports whether an agent's sync path writes through
+// UpdateSessionIncremental. Only the
 // JSONL-tail agents (Claude and the Codex format family) take that path; see
 // tryIncrementalJSONL call sites in engine_incremental.go.
 func usesIncrementalAppend(agent string) bool {
