@@ -40,7 +40,6 @@ func testGrokWorktreeEvidence(t *testing.T, remote, retention bool) {
 	repo := filepath.Join(root, "repo")
 	git("init", repo)
 	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
-	require.NoError(t, os.Mkdir(filepath.Join(repo, "sub"), 0755))
 	wt := filepath.Join(root, "wt")
 	git("-C", repo, "worktree", "add", "-b", "test-wt", wt)
 	repo2 := filepath.Join(root, "repo2")
@@ -61,6 +60,7 @@ func testGrokWorktreeEvidence(t *testing.T, remote, retention bool) {
 		cases = cases[:0]
 		cases = append(cases, testCase{"other", wt2, wt2, repo2, true})
 	} else if !retention {
+		require.NoError(t, os.Mkdir(filepath.Join(repo, "sub"), 0755))
 		alias := filepath.Join(root, "alias")
 		require.NoError(t, os.Symlink(wt, alias))
 		nestedParent := filepath.Join(root, "parent")
