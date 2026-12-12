@@ -856,7 +856,7 @@ func launchResumeInOpener(ctx context.Context,
 	if o.ID == "claude-desktop" {
 		return nil // handled separately via launchClaudeDesktop
 	}
-	if o.Kind != "terminal" || o.ID == "windows-terminal" {
+	if o.Kind != "terminal" {
 		return nil
 	}
 

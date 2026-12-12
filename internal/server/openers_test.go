@@ -86,7 +86,7 @@ func TestOpenerCandidatesFor(t *testing.T) {
 			assert.Equal(t, "Explorer", files[0].name)
 			assert.Equal(t, tc.wantExe, files[0].bins[0])
 
-			assert.Equal(t, append([]string{"windows-terminal"}, ids(openerCandidates, notFiles)...), ids(got, notFiles))
+			assert.Equal(t, append(ids(openerCandidates, notFiles), "windows-terminal"), ids(got, notFiles))
 		})
 	}
 
@@ -113,11 +113,34 @@ func TestWindowsTerminalOpener(t *testing.T) {
 	}
 	require.NotNil(t, terminal)
 	assert.Equal(t, "Windows Terminal", terminal.Name)
-	assert.Equal(t, "terminal", terminal.Kind)
-	dir := `C:\my project\folder`
-	cmd := launchTerminalInDir(t.Context(), *terminal, dir)
-	assert.Equal(t, []string{bin, "-d", dir}, cmd.Args)
-	assert.Nil(t, launchResumeInOpener(t.Context(), *terminal, "claude", "claude --resume", dir))
+	assert.Equal(t, "editor", terminal.Kind)
+	assert.Nil(t, launchResumeInOpener(t.Context(), *terminal, "claude", "claude --resume", "folder"))
+}
+
+func TestLaunchWindowsTerminalFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test fixture uses a POSIX executable script")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "wt.exe")
+	out := filepath.Join(root, "args")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OUTPUT\"\n"), 0o755))
+	t.Setenv("OUTPUT", out)
+	for _, tc := range []struct{ dir, want string }{
+		{`C:\work`, `C:\work`},
+		{`C:\my project\folder`, `C:\my project\folder`},
+		{`C:\work\one;two`, `C:\work\one\;two`},
+		{`C:\work\;folder`, `C:\work\\;folder`},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			_ = os.Remove(out)
+			require.NoError(t, launchOpener(t.Context(), Opener{ID: "windows-terminal", Kind: "editor", Bin: bin}, tc.dir))
+			require.Eventually(t, func() bool {
+				data, err := os.ReadFile(out)
+				return err == nil && string(data) == "-d\n"+tc.want+"\n"
+			}, 5*time.Second, 5*time.Millisecond)
+		})
+	}
 }
 
 func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
