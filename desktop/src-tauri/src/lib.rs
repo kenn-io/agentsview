@@ -359,6 +359,21 @@ enum BackendRecoveryAction {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Chrome native messaging calls the AppImage with `chrome-host`; hand
+    // off to the sibling Go binary so Tauri never opens a window.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("chrome-host")) {
+        use std::os::unix::process::CommandExt;
+        let err = std::env::current_exe()
+            .map(|exe| {
+                std::process::Command::new(exe.with_file_name("agentsview"))
+                    .args(std::env::args_os().skip(1))
+                    .exec()
+            })
+            .unwrap_or_else(|err| err);
+        eprintln!("[agentsview] chrome-host exec failed: {err}");
+        std::process::exit(1);
+    }
     // WebKitGTK 2.40+ DMABUF renderer aborts on some Linux EGL
     // setups (NVIDIA, headless, certain Wayland sessions); fall
     // back to the legacy compositing path unless the user opted

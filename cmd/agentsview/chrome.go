@@ -243,6 +243,11 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 	if err != nil {
 		return "", err
 	}
+	if appimage := os.Getenv("APPIMAGE"); appimage != "" {
+		if appdir, err := filepath.EvalSymlinks(os.Getenv("APPDIR")); err == nil && pathWithinRoot(executable, appdir) {
+			executable = appimage
+		}
+	}
 	socket, err := chromehost.SocketPath(dataDir)
 	if err != nil {
 		return "", err

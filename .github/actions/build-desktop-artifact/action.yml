@@ -140,6 +140,9 @@ runs:
         AGENTSVIEW_TARGET_TRIPLE: ${{ inputs.target_triple }}
       run: |
         test_cmd=(cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib)
+        if [ "$RUNNER_OS" = Linux ]; then
+          test_cmd+=(--test chrome_host_dispatch)
+        fi
         if [ -n "$AGENTSVIEW_TARGET_TRIPLE" ]; then
           export TAURI_ENV_TARGET_TRIPLE="$AGENTSVIEW_TARGET_TRIPLE"
           test_cmd+=(--target "$AGENTSVIEW_TARGET_TRIPLE")

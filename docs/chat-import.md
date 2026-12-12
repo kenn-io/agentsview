@@ -91,6 +91,10 @@ supported. Set up Chrome once:
 
 Keep Chrome open while Sync runs. If your executable path or data directory
 changes, rerun setup and reload the extension at `chrome://extensions`. After
+moving an AppImage, quit AgentsView and stop its background server. If you have
+the CLI installed, run `agentsview serve stop`; otherwise, restart your computer.
+Open the AppImage from its new location, click **Set up Chrome**, and reload the
+extension. After
 an upgrade, Sync may report that the extension needs an update. Click **Set up
 Chrome**, reload the extension, and click **Sync** again. If you use the command
 instead, restart AgentsView first so the running server matches the extension
