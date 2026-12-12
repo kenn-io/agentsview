@@ -2382,9 +2382,6 @@ func reconcileRebuiltCheckoutRemotesTx(ctx context.Context, tx *sql.Tx) error {
 					return fmt.Errorf("reconciling rebuilt sibling checkout snapshots: %w", err)
 				}
 			}
-			if err := promoteLiveSnapshotRepositoryTouchesTx(ctx, tx, u.obs); err != nil {
-				return fmt.Errorf("promoting rebuilt session touches: %w", err)
-			}
 		}
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, u.obs.Machine, u.oldRoot, u.oldRemote, []string{u.oldProject, u.sessionProject},

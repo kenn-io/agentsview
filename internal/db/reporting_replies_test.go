@@ -485,7 +485,7 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
 	replies := reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
 	projects := map[string]export.ProjectMapEntry{}
-	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil, nil)
+	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil)
 	entry := projects[partitioned["a"][0].touches[0].project]
 	require.NotNil(t, entry.Identity)
 	assert.Equal(t, main.Identity.RootKey, entry.Identity.RootKey)
@@ -1317,22 +1317,6 @@ func TestReportingWithholdsStoredLocalTouchEvidence(t *testing.T) {
 	assert.Equal(t, export.ProjectResolutionUnknown, artifact[0].Resolution)
 }
 
-// A saved local key that may stand for either spelling of a folder must not
-// pick up the remote of whichever checkout is live today.
-func TestLegacyLocalTouchIsNotPromotedToARemote(t *testing.T) {
-	legacy := export.ProjectReference{
-		DisplayLabel: export.LocalRepositoryLabel, Resolution: export.ProjectResolutionResolved,
-		Identity: &export.ProjectIdentity{Kind: export.ProjectKindMachineRoot, Key: "local", RootKey: "root"},
-	}
-	fresh := export.ProjectReference{
-		DisplayLabel: "lib", Resolution: export.ProjectResolutionResolved,
-		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "remote", RootKey: "root", NormalizedRemote: "example.com/lib"},
-	}
-	saved := []export.ProjectReference{legacy}
-	assert.False(t, promoteRepositoryTouchReferences(saved, []export.ProjectReference{fresh}, true, false, ""))
-	assert.Equal(t, export.ProjectKindMachineRoot, saved[0].Identity.Kind)
-}
-
 // Two deleted folders whose spellings collapsed to one key, each with its own
 // remote: a saved key cannot say the older touch belongs to the newer remote.
 func TestReportingCollapsedRemoteTouchKeysDoNotReconcile(t *testing.T) {
@@ -1368,17 +1352,4 @@ func TestReportingCollapsedRemoteTouchKeysDoNotReconcile(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), second[0].Identity.RootKey)
 	assert.NotContains(t, string(encoded), "r1:ancestor")
-}
-
-func TestCollapsedRemoteTouchKeyDoesNotPromoteToAnotherRemote(t *testing.T) {
-	saved := []export.ProjectReference{{
-		DisplayLabel: "x", Resolution: export.ProjectResolutionResolved,
-		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "x", RootKey: "root", NormalizedRemote: "example.com/team/x"},
-	}}
-	fresh := []export.ProjectReference{{
-		DisplayLabel: "y", Resolution: export.ProjectResolutionResolved,
-		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "y", RootKey: "root", NormalizedRemote: "example.com/team/y"},
-	}}
-	assert.False(t, promoteRepositoryTouchReferences(saved, fresh, true, false, ""))
-	assert.Equal(t, "example.com/team/x", saved[0].Identity.NormalizedRemote)
 }

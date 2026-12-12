@@ -1256,7 +1256,8 @@ func TestWithholdLocalTouchEvidence(t *testing.T) {
 	ambiguous.Resolution = ProjectResolutionAmbiguous
 	shared := &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}
 	remote := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: shared}
-	refs := WithholdLocalTouchEvidence([]ProjectReference{local, ambiguous, remote})
+	refs := []ProjectReference{local, ambiguous, remote}
+	WithholdLocalTouchEvidence(refs)
 	assert.Nil(t, refs[0].Identity)
 	assert.Equal(t, ProjectResolutionUnknown, refs[0].Resolution)
 	assert.Empty(t, refs[0].LocalAncestorRootKeys)

@@ -13,14 +13,12 @@ import (
 // Aggregate label catalogs are not evidence for individual contributions.
 func (db *DB) reportingSessionReferences(
 	ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, scope export.IdentityScope,
-) (map[string]export.ProjectReference, map[string]string, error) {
+) (map[string]export.ProjectReference, error) {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.SessionID
 	}
-	repoRootKeys := make(map[string]string)
-	refs, err := loadExportProjectReferencesWithRepoRoots(ctx, tx, ids, scope, nil, repoRootKeys)
-	return refs, repoRootKeys, err
+	return loadExportProjectReferences(ctx, tx, ids, scope, nil)
 }
 
 // Partition before aggregation so missing evidence cannot erase a known
