@@ -116,7 +116,6 @@ func (e *Engine) projectIdentityObservationForWrite(
 	}
 	// The source records the repository at session time. A checkout may
 	// since have disappeared or changed remotes, so prefer that evidence.
-	obs.CheckoutRemote, _ = export.NormalizeGitRemote(obs.GitRemote)
 	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
 	e.invalidateWrittenIdentityForCheckout(obs)
 	return obs, true

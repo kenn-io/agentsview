@@ -1340,6 +1340,17 @@ func (d *DB) CopyExcludedSessionsFrom(
 	return nil
 }
 
+const keepRebuiltLinkedWorktreeSQL = `NOT (
+	session_project_identity_snapshots.path_exact = 1
+	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+	AND session_project_identity_snapshots.machine = excluded.machine
+	AND session_project_identity_snapshots.root_path = excluded.root_path
+	AND excluded.repository_path IN ('', excluded.root_path, session_project_identity_snapshots.repository_path)
+	AND excluded.worktree_root_path IN ('', excluded.root_path, session_project_identity_snapshots.worktree_root_path)
+	AND excluded.worktree_relationship = 'unknown'
+	AND excluded.normalized_remote IN ('', session_project_identity_snapshots.normalized_remote)
+)`
+
 // CopySessionMetadataFrom merges user-managed data from the
 // source DB into sessions that were re-synced into this DB.
 // This preserves display_name, deleted_at, starred_sessions, pinned_messages,
@@ -1905,8 +1916,123 @@ func (d *DB) CopySessionMetadataFrom(
 
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&
 		oldDBHasTable(ctx, tx, "session_project_identity_snapshots") {
-		if err := copyProjectIdentitySnapshotsTx(ctx, tx); err != nil {
-			return err
+		pathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			pathExact = "path_exact"
+		}
+		recordedRemote := "''"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
+			recordedRemote = "recorded_git_remote"
+		}
+		// An old thread row may contain a page's parser-source evidence.
+		// Move that evidence with the page instead of replacing the head's.
+		// Retain recovered source evidence when the old identity was unusable.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO main.session_project_identity_snapshots (
+				session_id, project, machine, root_path, git_remote,
+				git_remote_name, recorded_git_remote, repository_path, worktree_name,
+				worktree_root_path, worktree_relationship, checkout_state,
+				git_branch, remote_resolution, remote_candidate_count,
+				observed_at, normalized_remote, key_source, key, path_exact
+			)
+			SELECT COALESCE(mapped.target_id, snapshot.session_id),
+				project, machine, root_path, git_remote,
+				git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
+				worktree_root_path, worktree_relationship, checkout_state,
+				git_branch, remote_resolution, remote_candidate_count,
+				observed_at, normalized_remote, key_source, key, `+pathExact+`
+			FROM old_db.session_project_identity_snapshots snapshot
+			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
+			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
+			ON CONFLICT(session_id) DO UPDATE SET
+				project = excluded.project,
+				machine = excluded.machine,
+				root_path = excluded.root_path,
+				git_remote = excluded.git_remote,
+				git_remote_name = excluded.git_remote_name,
+				recorded_git_remote = COALESCE(NULLIF(session_project_identity_snapshots.recorded_git_remote, ''),
+					excluded.recorded_git_remote),
+				repository_path = excluded.repository_path,
+				worktree_name = excluded.worktree_name,
+				worktree_root_path = excluded.worktree_root_path,
+				worktree_relationship = excluded.worktree_relationship,
+				checkout_state = excluded.checkout_state,
+				git_branch = excluded.git_branch,
+				remote_resolution = excluded.remote_resolution,
+				remote_candidate_count = excluded.remote_candidate_count,
+					observed_at = excluded.observed_at,
+					normalized_remote = excluded.normalized_remote,
+					key_source = excluded.key_source,
+					key = excluded.key,
+					-- A rebuilt row the source verified keeps that proof when the
+					-- archived row holds the same root.
+					path_exact = CASE
+						WHEN session_project_identity_snapshots.path_exact = 1
+							AND session_project_identity_snapshots.machine = excluded.machine
+							AND session_project_identity_snapshots.root_path = excluded.root_path
+							AND excluded.repository_path IN ('', excluded.root_path)
+							AND excluded.worktree_root_path IN ('', excluded.root_path)
+						THEN 1 ELSE excluded.path_exact END
+			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
+				session_project_identity_snapshots.recorded_git_remote != ''
+				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
+			) AND NOT (
+				-- Preserve a freshly discovered live checkout remote on the
+				-- same checkout when the repository was renamed or gained a
+				-- remote since the old snapshot was written.
+				trim(excluded.recorded_git_remote) = ''
+				AND trim(session_project_identity_snapshots.git_remote_name) != ''
+				AND session_project_identity_snapshots.remote_resolution = 'resolved'
+				AND trim(session_project_identity_snapshots.git_remote) != ''
+				AND excluded.remote_resolution = 'resolved'
+				AND excluded.normalized_remote != session_project_identity_snapshots.normalized_remote
+				AND NOT (session_project_identity_snapshots.path_exact = 1
+					AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+					AND excluded.worktree_relationship = 'unknown'
+					AND excluded.root_path = session_project_identity_snapshots.root_path)
+				AND excluded.machine = session_project_identity_snapshots.machine
+				AND (
+					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
+					OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
+					OR (
+						trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
+						AND substr(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1)
+							= replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
+						AND EXISTS (
+							SELECT 1 FROM main.sessions s
+							WHERE s.id = session_project_identity_snapshots.session_id
+							  AND (
+								replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
+								OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
+									= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
+							  )
+						)
+					)
+				)
+			) AND NOT (
+				-- A rebuilt row whose source proved its root keeps it over an
+				-- old unverified row that only recorded a cwd inside that root
+				-- and had no remote evidence.
+				session_project_identity_snapshots.path_exact = 1
+				AND session_project_identity_snapshots.machine = excluded.machine
+				AND excluded.remote_resolution = 'unknown'
+				AND trim(excluded.git_remote) = ''
+				AND trim(excluded.recorded_git_remote) = ''
+				AND excluded.repository_path = ''
+				AND excluded.worktree_root_path IN ('', excluded.root_path)
+				AND NOT excluded.path_exact
+				AND trim(session_project_identity_snapshots.root_path) != ''
+				AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
+			) AND NOT (
+				-- An old placeholder with no identity key and no recorded root
+				-- carries no historical evidence, so it never replaces a
+				-- publishable identity the rebuild just recorded.
+				trim(excluded.key_source) = '' AND trim(excluded.worktree_root_path) = ''
+				AND trim(excluded.root_path) = ''
+				AND (trim(session_project_identity_snapshots.key_source) != ''
+					OR trim(session_project_identity_snapshots.worktree_root_path) != '')
+			)`); err != nil {
+			return fmt.Errorf("copying session project identity snapshots: %w", err)
 		}
 	}
 
@@ -2202,153 +2328,6 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 	return tx.Commit()
-}
-
-// rebuiltLinkedWorktreeSQL matches a rebuilt snapshot whose source verified a
-// linked worktree over the same root that an archived snapshot recorded
-// without any link.
-const rebuiltLinkedWorktreeSQL = `session_project_identity_snapshots.path_exact = 1
-	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
-	AND session_project_identity_snapshots.machine = excluded.machine
-	AND session_project_identity_snapshots.root_path = excluded.root_path
-	AND excluded.repository_path IN ('', excluded.root_path)
-	AND excluded.worktree_root_path IN ('', excluded.root_path)
-	AND excluded.worktree_relationship = 'unknown'`
-
-// copyProjectIdentitySnapshotsTx restores archived identity snapshots over
-// the rebuilt ones, keeping rebuilt evidence the archive cannot supersede.
-func copyProjectIdentitySnapshotsTx(ctx context.Context, tx *sql.Tx) error {
-	pathExact := "0"
-	if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
-		pathExact = "path_exact"
-	}
-	recordedRemote := "''"
-	if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
-		recordedRemote = "recorded_git_remote"
-	}
-	// An old thread row may contain a page's parser-source evidence.
-	// Move that evidence with the page instead of replacing the head's.
-	// Retain recovered source evidence when the old identity was unusable.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO main.session_project_identity_snapshots (
-			session_id, project, machine, root_path, git_remote,
-			git_remote_name, recorded_git_remote, repository_path, worktree_name,
-			worktree_root_path, worktree_relationship, checkout_state,
-			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, path_exact
-		)
-		SELECT COALESCE(mapped.target_id, snapshot.session_id),
-			project, machine, root_path, git_remote,
-			git_remote_name, `+recordedRemote+`, repository_path, worktree_name,
-			worktree_root_path, worktree_relationship, checkout_state,
-			git_branch, remote_resolution, remote_candidate_count,
-			observed_at, normalized_remote, key_source, key, `+pathExact+`
-		FROM old_db.session_project_identity_snapshots snapshot
-		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
-		WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
-		ON CONFLICT(session_id) DO UPDATE SET
-			project = excluded.project,
-			machine = excluded.machine,
-			root_path = excluded.root_path,
-			git_remote = excluded.git_remote,
-			git_remote_name = excluded.git_remote_name,
-			recorded_git_remote = COALESCE(NULLIF(session_project_identity_snapshots.recorded_git_remote, ''),
-				excluded.recorded_git_remote),
-			repository_path = CASE WHEN `+rebuiltLinkedWorktreeSQL+`
-				AND excluded.normalized_remote != ''
-				AND session_project_identity_snapshots.checkout_remote = excluded.normalized_remote
-				THEN session_project_identity_snapshots.repository_path ELSE excluded.repository_path END,
-			worktree_name = CASE WHEN `+rebuiltLinkedWorktreeSQL+`
-				AND excluded.normalized_remote != ''
-				AND session_project_identity_snapshots.checkout_remote = excluded.normalized_remote
-				THEN session_project_identity_snapshots.worktree_name ELSE excluded.worktree_name END,
-			worktree_root_path = CASE WHEN `+rebuiltLinkedWorktreeSQL+`
-				AND excluded.normalized_remote != ''
-				AND session_project_identity_snapshots.checkout_remote = excluded.normalized_remote
-				THEN session_project_identity_snapshots.worktree_root_path ELSE excluded.worktree_root_path END,
-			worktree_relationship = CASE WHEN `+rebuiltLinkedWorktreeSQL+`
-				AND excluded.normalized_remote != ''
-				AND session_project_identity_snapshots.checkout_remote = excluded.normalized_remote
-				THEN session_project_identity_snapshots.worktree_relationship ELSE excluded.worktree_relationship END,
-			checkout_state = excluded.checkout_state,
-			git_branch = excluded.git_branch,
-			remote_resolution = excluded.remote_resolution,
-			remote_candidate_count = excluded.remote_candidate_count,
-				observed_at = excluded.observed_at,
-				normalized_remote = excluded.normalized_remote,
-				key_source = excluded.key_source,
-				key = excluded.key,
-				-- A rebuilt row the source verified keeps that proof when the
-				-- archived row holds the same root.
-				path_exact = CASE
-					WHEN session_project_identity_snapshots.path_exact = 1
-						AND session_project_identity_snapshots.machine = excluded.machine
-						AND session_project_identity_snapshots.root_path = excluded.root_path
-						AND excluded.repository_path IN ('', excluded.root_path)
-						AND excluded.worktree_root_path IN ('', excluded.root_path)
-					THEN 1 ELSE excluded.path_exact END
-		WHERE NOT (
-			session_project_identity_snapshots.recorded_git_remote != ''
-			AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
-		) AND NOT (
-			-- Preserve a freshly discovered live checkout remote on the
-			-- same checkout when the repository was renamed or gained a
-			-- remote since the old snapshot was written.
-			trim(excluded.recorded_git_remote) = ''
-			AND trim(session_project_identity_snapshots.git_remote_name) != ''
-			AND session_project_identity_snapshots.remote_resolution = 'resolved'
-			AND trim(session_project_identity_snapshots.git_remote) != ''
-			AND excluded.remote_resolution = 'resolved'
-			AND excluded.normalized_remote != session_project_identity_snapshots.normalized_remote
-			AND excluded.machine = session_project_identity_snapshots.machine
-			AND (
-				(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)
-				OR (trim(excluded.repository_path) != '' AND excluded.repository_path = session_project_identity_snapshots.repository_path)
-				OR (
-					trim(excluded.root_path) != '' AND trim(session_project_identity_snapshots.root_path) != ''
-					AND substr(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/'), 1, length(replace(rtrim(excluded.root_path, '/\'), '\', '/')) + 1)
-						= replace(rtrim(excluded.root_path, '/\'), '\', '/') || '/'
-					AND EXISTS (
-						SELECT 1 FROM main.sessions s
-						WHERE s.id = session_project_identity_snapshots.session_id
-						  AND (
-							replace(rtrim(s.cwd, '/\'), '\', '/') = replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')
-							OR substr(replace(rtrim(s.cwd, '/\'), '\', '/'), 1, length(replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/')) + 1)
-								= replace(rtrim(session_project_identity_snapshots.root_path, '/\'), '\', '/') || '/'
-						  )
-					)
-				)
-			)
-		) AND NOT (
-			-- A rebuilt row whose source proved its root keeps it over an
-			-- old unverified row that only recorded a cwd inside that root
-			-- and had no remote evidence.
-			session_project_identity_snapshots.path_exact = 1
-			AND session_project_identity_snapshots.machine = excluded.machine
-			AND excluded.remote_resolution = 'unknown'
-			AND trim(excluded.git_remote) = ''
-			AND trim(excluded.recorded_git_remote) = ''
-			AND excluded.repository_path = ''
-			AND excluded.worktree_root_path IN ('', excluded.root_path)
-			AND NOT excluded.path_exact
-			AND trim(session_project_identity_snapshots.root_path) != ''
-			AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)
-		) AND NOT (
-			`+rebuiltLinkedWorktreeSQL+`
-			AND trim(excluded.git_remote) = ''
-			AND trim(excluded.recorded_git_remote) = ''
-		) AND NOT (
-			-- An old placeholder with no identity key and no recorded root
-			-- carries no historical evidence, so it never replaces a
-			-- publishable identity the rebuild just recorded.
-			trim(excluded.key_source) = '' AND trim(excluded.worktree_root_path) = ''
-			AND trim(excluded.root_path) = ''
-			AND (trim(session_project_identity_snapshots.key_source) != ''
-				OR trim(session_project_identity_snapshots.worktree_root_path) != '')
-		)`); err != nil {
-		return fmt.Errorf("copying session project identity snapshots: %w", err)
-	}
-	return nil
 }
 
 // reconcileRebuiltCheckoutRemotesTx aligns restored non-source-recorded

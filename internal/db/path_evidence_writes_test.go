@@ -139,7 +139,12 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				remoteKey = reference().Identity.RepositoryKey
 				require.NotEmpty(t, remoteKey)
 			}
-			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, CheckoutRemote: tc.checkoutRemote, ObservedAt: stored.ObservedAt.Add(time.Hour)}
+			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, SourceRecorded: true, GitRemote: "https://" + tc.checkoutRemote + ".git", ObservedAt: stored.ObservedAt.Add(time.Hour)}
+			if tc.checkoutRemote == "" {
+				incoming.GitRemote = ""
+			} else {
+				incoming.RemoteResolution = export.ProjectResolutionResolved
+			}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, incoming))
 			var repo, worktree, relationship string
 			var exact bool

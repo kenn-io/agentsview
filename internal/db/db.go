@@ -2319,7 +2319,6 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     key_source         TEXT NOT NULL DEFAULT '',
     key                TEXT NOT NULL DEFAULT '',
     path_exact         INTEGER NOT NULL DEFAULT 0,
-    checkout_remote    TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -2367,7 +2366,6 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
 	{"session_project_identity_snapshots", "path_exact", "ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0"},
-	{"session_project_identity_snapshots", "checkout_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_remote TEXT NOT NULL DEFAULT ''"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -3623,10 +3621,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0",
 		},
 		{
-			"session_project_identity_snapshots", "checkout_remote",
-			"ALTER TABLE session_project_identity_snapshots ADD COLUMN checkout_remote TEXT NOT NULL DEFAULT ''",
-		},
-		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -4282,7 +4276,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			key_source         TEXT NOT NULL DEFAULT '',
 			key                TEXT NOT NULL DEFAULT '',
 			path_exact         INTEGER NOT NULL DEFAULT 0,
-			checkout_remote    TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence

@@ -435,15 +435,20 @@ func TestResyncPreservesVerifiedWorktreeLink(t *testing.T) {
 	require.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
 }
 
-func TestResyncPreservesRemoteEvidenceWhenRebuildingWorktreeLink(t *testing.T) {
+func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		checkoutRemote   string
-		wantRelationship export.WorktreeRelationship
-		wantRepository   string
+		name, archivedRemote, rebuiltRemote, machine, root string
+		archivedLinkedPaths                                bool
+		linked                                             bool
 	}{
-		{"matching", "example.com/org/app", export.WorktreeLinked, "/repo"},
-		{"conflicting", "example.com/org/other", export.WorktreeUnknown, "/work"},
+		{"no remote", "", "", "local", "/work", false, true},
+		{"matching paths no remote", "", "", "local", "/work", true, true},
+		{"matching paths conflicting remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", true, false},
+		{"same remote", "https://example.com/org/app.git", "https://example.com/org/app.git", "local", "/work", false, true},
+		{"different remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false, false},
+		{"missing rebuilt remote", "https://example.com/org/other.git", "", "local", "/work", false, false},
+		{"different machine", "", "", "other", "/work", false, false},
+		{"different root", "", "", "local", "/other", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -451,27 +456,36 @@ func TestResyncPreservesRemoteEvidenceWhenRebuildingWorktreeLink(t *testing.T) {
 			source, err := Open(ctx, path)
 			require.NoError(t, err)
 			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
-			old := export.ProjectIdentityObservation{
-				SessionID: s.ID, Project: s.Project, Machine: s.Machine,
-				RootPath: "/work", RepositoryPath: "/work", PathExact: true,
-				GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved,
-				ObservedAt: time.Now(),
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.root, PathExact: true, GitRemote: tc.archivedRemote, ObservedAt: time.Now()}
+			if tc.archivedLinkedPaths {
+				old.RepositoryPath, old.WorktreeRootPath = "/repo", "/work"
+			}
+			if tc.archivedRemote != "" {
+				old.RemoteResolution = export.ProjectResolutionResolved
 			}
 			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
 			require.NoError(t, source.Close())
 			destination := testDB(t)
-			linked := old
-			linked.GitRemote, linked.RemoteResolution = "", export.ProjectResolutionUnknown
-			linked.RepositoryPath, linked.WorktreeRootPath, linked.WorktreeRelationship = "/repo", "/work", export.WorktreeLinked
-			linked.CheckoutRemote = tc.checkoutRemote
+			linked := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: "local", RootPath: "/work", RepositoryPath: "/repo", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: tc.rebuiltRemote, ObservedAt: old.ObservedAt}
+			if tc.rebuiltRemote != "" {
+				linked.RemoteResolution = export.ProjectResolutionResolved
+				linked.GitRemoteName = "origin"
+			}
 			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
 			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
 			snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
 			require.NoError(t, err)
-			require.Contains(t, snapshots, s.ID)
-			assert.Equal(t, old.GitRemote, snapshots[s.ID].GitRemote)
-			assert.Equal(t, tc.wantRelationship, snapshots[s.ID].WorktreeRelationship)
-			assert.Equal(t, tc.wantRepository, snapshots[s.ID].RepositoryPath)
+			if tc.linked {
+				assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
+				assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
+			} else {
+				assert.Equal(t, export.WorktreeUnknown, snapshots[s.ID].WorktreeRelationship)
+				expectedRepo := tc.root
+				if tc.archivedLinkedPaths {
+					expectedRepo = "/repo"
+				}
+				assert.Equal(t, expectedRepo, snapshots[s.ID].RepositoryPath)
+			}
 		})
 	}
 }
