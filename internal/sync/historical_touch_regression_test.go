@@ -15,7 +15,7 @@ import (
 
 // Ingesting a call reads whatever checkout sits at the path today. Nothing
 // ties it to the checkout the call ran in, however recent the call is, so
-// shared output keeps a local touch unknown and a remote touch's remote.
+// shared output keeps a local touch unknown and a remote touch's remote without its local keys.
 func TestObservedTouchesStayUnknownInSharedOutput(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -44,5 +44,7 @@ func TestObservedTouchesStayUnknownInSharedOutput(t *testing.T) {
 		assert.Equal(t, export.ProjectResolutionUnknown, refs[0].Resolution)
 		require.NotNil(t, refs[1].Identity)
 		assert.Equal(t, "example.com/team/remote", refs[1].Identity.NormalizedRemote)
+		assert.Empty(t, refs[1].Identity.RootKey)
+		assert.Empty(t, refs[1].LocalAncestorRootKeys)
 	}
 }

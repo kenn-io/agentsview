@@ -978,7 +978,9 @@ func seedTouchSession(t *testing.T, d *DB, id, agent, project, cwd string, snap 
 	require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
 }
 
-func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
+// A saved touch's root key cannot say its checkout is the session's, so a
+// renamed remote does not pull touches onto the session's remote or back.
+func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	baseOpts := ReportingExportOptions{
 		Date: date, Now: date.Add(24 * time.Hour),
@@ -998,7 +1000,6 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 		cwd            string
 		snap           export.ProjectIdentityObservation
 		touchObs       []export.ProjectIdentityObservation // nil entry => untouched reply
-		wantLabel      string
 		wantRemotes    map[string]int64
 		checkOldScoped bool
 	}{
@@ -1006,15 +1007,14 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 			name: "same checkout root", agent: "codex", project: "old-name", cwd: "/workspace/repo",
 			snap:           obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeMain, false),
 			touchObs:       []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
-			wantLabel:      "new-name",
-			wantRemotes:    map[string]int64{"example.com/org/new-name": 30},
+			wantRemotes:    map[string]int64{"example.com/org/new-name": 10, "example.com/org/old-name": 20},
 			checkOldScoped: true,
 		},
 		{
 			name: "linked worktree snapshot with main checkout touch", agent: "claude", project: "old-name", cwd: "/workspace/repo/.claude/worktrees/wt-1",
 			snap:        obs("old-name", "/workspace/repo/.claude/worktrees/wt-1", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeLinked, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
-			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
+			wantRemotes: map[string]int64{"example.com/org/new-name": 10, "example.com/org/old-name": 20},
 		},
 		{
 			name: "unrelated repository touch preserves starting project", agent: "codex", project: "app", cwd: "/workspace/app",
@@ -1023,21 +1023,20 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 			wantRemotes: map[string]int64{"example.com/org/other": 10, "example.com/org/app": 20},
 		},
 		{
-			name: "snapshot updated to new remote reconciles old label", agent: "claude", project: "old-name", cwd: "/workspace/repo",
+			name: "snapshot already on the new remote", agent: "claude", project: "old-name", cwd: "/workspace/repo",
 			snap:        obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
-			wantLabel:   "new-name",
 			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
 		},
 		{
-			name: "worktree touch, repo-root touch, and untouched reply unify", agent: "codex", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
+			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "codex", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
 			snap: obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
 			touchObs: []export.ProjectIdentityObservation{
 				obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, false),
 				obs("new-repo", "/workspace/old-repo", "/workspace/old-repo", "https://example.com/org/new-repo.git", export.WorktreeMain, false),
 				{},
 			},
-			wantRemotes: map[string]int64{"example.com/org/new-repo": 60},
+			wantRemotes: map[string]int64{"example.com/org/old-repo": 40, "example.com/org/new-repo": 20},
 		},
 	}
 
@@ -1058,25 +1057,30 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 			require.NoError(t, err)
 			hour := day.Hours[12]
 			got := map[string]int64{}
-			var singleKey string
+			var newKey string
 			for _, row := range hour.Usage.ByProject {
 				entry := hour.Joint.Projects[row.ProjectKey]
 				require.NotNil(t, entry.Identity)
 				got[entry.Identity.NormalizedRemote] += row.OutputTokens
-				singleKey = row.ProjectKey
-				if tc.wantLabel != "" {
-					assert.Equal(t, tc.wantLabel, entry.DisplayLabel)
+				if entry.Identity.NormalizedRemote == "example.com/org/new-name" {
+					newKey = row.ProjectKey
 				}
 			}
-			require.Len(t, hour.Joint.Projects, len(tc.wantRemotes))
+			remotes := map[string]bool{}
+			for _, entry := range hour.Joint.Projects {
+				if entry.Identity != nil {
+					remotes[entry.Identity.NormalizedRemote] = true
+				}
+			}
+			assert.Len(t, remotes, len(tc.wantRemotes))
 			assert.Equal(t, tc.wantRemotes, got)
 
 			if tc.checkOldScoped {
 				scopedNew := baseOpts
-				scopedNew.ProjectKeys = []string{singleKey}
+				scopedNew.ProjectKeys = []string{newKey}
 				newDay, err := d.ExportReportingDay(ctx, scopedNew)
 				require.NoError(t, err)
-				assert.Equal(t, int64(30), newDay.Hours[12].Usage.Totals.OutputTokens)
+				assert.Equal(t, int64(10), newDay.Hours[12].Usage.Totals.OutputTokens)
 
 				scope, err := d.RepositoryTouchScope(ctx)
 				require.NoError(t, err)
@@ -1085,7 +1089,7 @@ func TestReportingRenamedRemoteReconcilesSessionReplies(t *testing.T) {
 				scopedOld.ProjectKeys = []string{oldRef.ProjectKey + "/resolved/" + oldRef.Identity.Key}
 				oldDay, err := d.ExportReportingDay(ctx, scopedOld)
 				require.NoError(t, err)
-				assert.Zero(t, oldDay.Hours[12].Usage.Totals.OutputTokens)
+				assert.Equal(t, int64(20), oldDay.Hours[12].Usage.Totals.OutputTokens)
 			}
 		})
 	}
@@ -1121,7 +1125,7 @@ func TestReportingReconcilePreservesLaterAmbiguousTouch(t *testing.T) {
 	assert.Equal(t, int64(20), tokensByRes[export.ProjectResolutionAmbiguous])
 }
 
-func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
+func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -1151,8 +1155,8 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 	_, err := d.AssignSessionProject(ctx, "nested-live", "manual_override")
 	require.NoError(t, err)
 
-	// Live remote update promotes stored touches without new tool calls while
-	// keeping captured touch labels and LocalAncestorRootKeys intact.
+	// A live remote update leaves stored touches alone: their root keys cannot
+	// say the touch belongs to this checkout.
 	childNew := childOld
 	childNew.GitRemote = "https://example.com/org/child-new.git"
 	childNew.ObservedAt = now.Add(time.Hour)
@@ -1165,16 +1169,16 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 	stored, err := decodeRepositoryTouches(rawTouches)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	assert.Equal(t, "example.com/org/child-new", stored[0].Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/org/child-old", stored[0].Identity.NormalizedRemote)
 	assert.Equal(t, "captured-child-label", stored[0].DisplayLabel)
 	assert.Equal(t, []string{parentRootKey}, stored[0].LocalAncestorRootKeys)
 
 	// MergeRepositoryTouchEvidence still rejects parent repo if nested .git disappears.
 	merged := MergeRepositoryTouchEvidence(stored, []export.ProjectReference{parentTouch})
 	require.Len(t, merged, 1)
-	assert.Equal(t, "example.com/org/child-new", merged[0].Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/org/child-old", merged[0].Identity.NormalizedRemote)
 
-	// Unassigned session exports unified tokens under the new remote.
+	// The touched reply reports the touch's own remote; the untouched reply follows the session.
 	_, err = d.ClearSessionProjectAssignment(ctx, "nested-live")
 	require.NoError(t, err)
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
@@ -1183,9 +1187,11 @@ func TestReportingLiveSnapshotRemoteChangePromotesStoredTouches(t *testing.T) {
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
-	require.Len(t, hour.Usage.ByProject, 1)
-	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
-	assert.Equal(t, "example.com/org/child-new", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+	got := map[string]int64{}
+	for _, row := range hour.Usage.ByProject {
+		got[hour.Joint.Projects[row.ProjectKey].Identity.NormalizedRemote] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"example.com/org/child-old": 10, "example.com/org/child-new": 20}, got)
 }
 
 func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testing.T) {
@@ -1325,4 +1331,54 @@ func TestLegacyLocalTouchIsNotPromotedToARemote(t *testing.T) {
 	saved := []export.ProjectReference{legacy}
 	assert.False(t, promoteRepositoryTouchReferences(saved, []export.ProjectReference{fresh}, true, false, ""))
 	assert.Equal(t, export.ProjectKindMachineRoot, saved[0].Identity.Kind)
+}
+
+// Two deleted folders whose spellings collapsed to one key, each with its own
+// remote: a saved key cannot say the older touch belongs to the newer remote.
+func TestReportingCollapsedRemoteTouchKeysDoNotReconcile(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "claude", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
+	})
+	first := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{Project: "x", Machine: "local", RootPath: `/work/a\b`, GitRemote: "https://example.com/team/x.git"})
+	second := repositoryTouchRefsWithRoot(t, d, export.ProjectIdentityObservation{Project: "y", Machine: "local", RootPath: "/work/a/b", GitRemote: "https://example.com/team/y.git"})
+	// Builds that folded the spellings saved the same root key for both.
+	first[0].Identity.RootKey, first[0].LocalAncestorRootKeys = second[0].Identity.RootKey, []string{"r1:ancestor"}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "x", ToolName: "Edit", Category: "Edit", RepositoryTouches: first}}},
+		{SessionID: "s", Ordinal: 2, Role: "user", SourceSubtype: "queued_command", Timestamp: "2026-07-28T12:02:00Z"},
+		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolUseID: "y", ToolName: "Edit", Category: "Edit", RepositoryTouches: second}}},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	got := map[string]int64{}
+	for _, row := range hour.Usage.ByProject {
+		entry := hour.Joint.Projects[row.ProjectKey]
+		require.NotNil(t, entry.Identity)
+		got[entry.Identity.NormalizedRemote] += row.OutputTokens
+	}
+	assert.Equal(t, map[string]int64{"example.com/team/x": 10, "example.com/team/y": 20}, got)
+	encoded, err := json.Marshal(day)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), second[0].Identity.RootKey)
+	assert.NotContains(t, string(encoded), "r1:ancestor")
+}
+
+func TestCollapsedRemoteTouchKeyDoesNotPromoteToAnotherRemote(t *testing.T) {
+	saved := []export.ProjectReference{{
+		DisplayLabel: "x", Resolution: export.ProjectResolutionResolved,
+		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "x", RootKey: "root", NormalizedRemote: "example.com/team/x"},
+	}}
+	fresh := []export.ProjectReference{{
+		DisplayLabel: "y", Resolution: export.ProjectResolutionResolved,
+		Identity: &export.ProjectIdentity{Kind: export.ProjectKindGitRemote, Key: "y", RootKey: "root", NormalizedRemote: "example.com/team/y"},
+	}}
+	assert.False(t, promoteRepositoryTouchReferences(saved, fresh, true, false, ""))
+	assert.Equal(t, "example.com/team/x", saved[0].Identity.NormalizedRemote)
 }

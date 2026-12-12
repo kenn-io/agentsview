@@ -1292,20 +1292,28 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 }
 
 // WithholdLocalTouchEvidence returns touches fit for reporting and shared
-// output. A stored machine-root touch records the checkout found on this
-// machine when it was observed, and nothing ties that checkout to the folder
-// the call ran in, so it loses its identity and, if resolved, becomes unknown.
-// A remote touch keeps its remote. Its local root keys only join it to the
-// session's own folder inside reports; no output carries them.
+// output. A stored touch records the checkout found on this machine when it
+// was observed, and its keys may stand for several spellings of a folder, so
+// nothing ties them to the folder the call ran in. A machine-root touch loses
+// its identity and, if resolved, becomes unknown. A remote touch keeps its
+// remote and loses its root and ancestor keys, so it cannot join another
+// checkout's remote.
 func WithholdLocalTouchEvidence(refs []ProjectReference) []ProjectReference {
 	for i := range refs {
-		if refs[i].Identity == nil || refs[i].Identity.Kind != ProjectKindMachineRoot {
+		if refs[i].Identity == nil {
+			continue
+		}
+		refs[i].LocalAncestorRootKeys = nil
+		if refs[i].Identity.Kind != ProjectKindMachineRoot {
+			identity := *refs[i].Identity
+			identity.RootKey = ""
+			refs[i].Identity = &identity
 			continue
 		}
 		if refs[i].Resolution == ProjectResolutionResolved {
 			refs[i].Resolution = ProjectResolutionUnknown
 		}
-		refs[i].Identity, refs[i].LocalAncestorRootKeys = nil, nil
+		refs[i].Identity = nil
 	}
 	return refs
 }

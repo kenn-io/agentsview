@@ -1861,7 +1861,7 @@ func TestLiveCheckoutRemoteChangeUpdatesSnapshotAndAggregate(t *testing.T) {
 	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
 }
 
-func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndReconcilesPrunedSiblings(t *testing.T) {
+func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
@@ -1928,7 +1928,8 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndReconcilesPrunedSibling
 		stored, err := decodeRepositoryTouches(rawTouches)
 		require.NoError(t, err)
 		require.Len(t, stored, 1, "session %s", id)
-		assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote, "session %s", id)
+		// A saved root key cannot say its touch belongs to the renamed checkout.
+		assert.Equal(t, "example.com/org/old-name", stored[0].Identity.NormalizedRemote, "session %s", id)
 	}
 
 	obs, err := fresh.ListProjectIdentityObservations(ctx, []string{"repo"})
@@ -1970,7 +1971,7 @@ func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {
 	})
 }
 
-func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) {
+func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	ctx := t.Context()
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -2012,7 +2013,8 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 	stored, err := decodeRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
+	// A saved root key cannot say its touch belongs to the renamed checkout.
+	assert.Equal(t, "example.com/org/old-name", stored[0].Identity.NormalizedRemote)
 
 	// An unseen session arriving from a stale cache adopts new-name for both snapshot and touches.
 	staleNewObs := oldObs
@@ -2038,7 +2040,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 	stored, err = decodeRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/org/old-name", stored[0].Identity.NormalizedRemote)
 
 	// Unchanged cached session observation must not overwrite a freshly discovered touch.
 	freshRepoObs := export.ProjectIdentityObservation{
@@ -2074,7 +2076,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 	require.Len(t, stored, 1)
 	assert.Equal(t, "example.com/org/other-new", stored[0].Identity.NormalizedRemote)
 
-	// A delayed stale-rejected batch must not replace saved new-name touches with old-name.
+	// A delayed batch leaves the saved touches as they are.
 	delayedObs := oldObs
 	delayedObs.ObservedAt = now.Add(30 * time.Minute)
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
@@ -2097,9 +2099,9 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 	stored, err = decodeRepositoryTouches(raw)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	assert.Equal(t, "example.com/org/new-name", stored[0].Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/org/old-name", stored[0].Identity.NormalizedRemote)
 
-	// Two existing sibling sessions arriving in one batch with fresh B and cached A touches both end on B.
+	// Two existing sibling sessions arriving in one batch keep their saved A touches.
 	sibOld := export.ProjectIdentityObservation{
 		SessionID: "sib-1", Project: "sib", Machine: "local",
 		RootPath: "/workspace/sib", RepositoryPath: "/workspace/sib",
@@ -2144,10 +2146,10 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		stored, err = decodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		require.Len(t, stored, 1, "session %s", id)
-		assert.Equal(t, "example.com/org/sib-new", stored[0].Identity.NormalizedRemote, "session %s", id)
+		assert.Equal(t, "example.com/org/sib-old", stored[0].Identity.NormalizedRemote, "session %s", id)
 	}
 
-	// Distinct linked worktrees sharing one repository in one batch promote each worktree's own root touches.
+	// Distinct linked worktrees sharing one repository in one batch keep their saved touches.
 	wtOld1 := export.ProjectIdentityObservation{
 		SessionID: "wt-batch-1", Project: "wt-b", Machine: "local",
 		RootPath: "/workspace/wt-batch/wt1", RepositoryPath: "/workspace/wt-batch",
@@ -2192,7 +2194,7 @@ func TestWriteSessionBatchPromotesCarriedStaleTouchesToLiveRemote(t *testing.T) 
 		stored, err = decodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		require.Len(t, stored, 1, "session %s", id)
-		assert.Equal(t, "example.com/org/wt-new", stored[0].Identity.NormalizedRemote, "session %s", id)
+		assert.Equal(t, "example.com/org/wt-old", stored[0].Identity.NormalizedRemote, "session %s", id)
 	}
 }
 

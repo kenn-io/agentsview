@@ -757,6 +757,12 @@ func promoteSessionRepositoryTouches(
 	return nil
 }
 
+// savedTouchKeyIsEvidence reports whether a saved touch's root key is known to
+// belong to the folder its call ran in. A key saved by an earlier build may
+// stand for several spellings of a folder, and nothing stored with a touch
+// tells them apart, so no saved key claims a remote found today.
+func savedTouchKeyIsEvidence(export.ProjectReference) bool { return false }
+
 func promoteRepositoryTouchReferences(
 	saved, observed []export.ProjectReference,
 	preserveTouchLabel bool,
@@ -771,9 +777,7 @@ func promoteRepositoryTouchReferences(
 		if old.Identity.Kind != export.ProjectKindMachineRoot && old.Identity.Kind != export.ProjectKindGitRemote {
 			continue
 		}
-		// A saved local key may stand for another spelling of the folder, so a
-		// remote found today cannot claim it.
-		if old.Identity.Kind == export.ProjectKindMachineRoot {
+		if !savedTouchKeyIsEvidence(old) {
 			continue
 		}
 		if matchRemote {
