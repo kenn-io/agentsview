@@ -66,3 +66,21 @@ func TestPrewarmAnalyticsWindowsRejectsInvalidTimezone(t *testing.T) {
 	d := testDB(t)
 	require.Error(t, d.PrewarmAnalyticsWindows(t.Context(), "Not/AZone"))
 }
+
+func TestNoteAnalyticsTimezoneIgnoresLocal(t *testing.T) {
+	d := testDB(t)
+	wakes := d.AnalyticsTimezoneWakes()
+	d.NoteAnalyticsTimezone("Local")
+	select {
+	case <-wakes:
+		require.Fail(t, "Local is not a cacheable zone and must not wake the prewarm")
+	default:
+	}
+	require.Equal(t, []string{"UTC"}, d.prewarmTimezones("UTC"))
+	d.NoteAnalyticsTimezone("America/New_York")
+	select {
+	case <-wakes:
+	default:
+		require.Fail(t, "a real zone wakes the prewarm")
+	}
+}
