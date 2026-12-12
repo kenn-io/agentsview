@@ -5,10 +5,14 @@
   },
   "session_summary": "Inspect worktree",
   "created_at": "2026-07-18T10:00:00Z",
+  "updated_at": "2026-07-18T10:30:00Z",
   "num_messages": 1,
+  "num_chat_messages": 0,
+  "current_model_id": "grok-4.5",
   "next_trace_turn": 0,
+  "chat_format_version": 1,
   "session_kind": "worktree",
-  "worktree_label": "task",
   "source_workspace_dir": "/workspace/repo",
-  "git_root_dir": "/workspace/worktrees/repo/task"
+  "git_root_dir": "/workspace/worktrees/repo/task",
+  "worktree_label": "task"
 }
