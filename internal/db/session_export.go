@@ -1216,7 +1216,7 @@ func (db *DB) exportSessionSummariesTx(
 				}, archiveScope, txCache.projectRefMemo)
 			}
 			resultRows[i].ProjectReference = reference
-			if obs, ok := observations[resultRows[i].ID]; ok && opts.wantsProjectRoot() {
+			if obs, ok := observations[resultRows[i].ID]; ok {
 				setSessionProjectRoot(&resultRows[i], obs)
 			}
 			if opts.wants("project") {

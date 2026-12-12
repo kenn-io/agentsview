@@ -308,7 +308,7 @@ func newExportSessionsCommand() *cobra.Command {
 	flags.BoolVar(&cfg.Locality, "include-locality", false,
 		"Deprecated: add locality to --fields. Include each session's locality")
 	flags.StringVar(&cfg.Fields, "fields", "",
-		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: every field)")
+		"Comma-separated session fields to write, such as id,start_folder,last_activity_at (default: standard fields)")
 	flags.BoolVar(&cfg.All, "all", false,
 		"Export every page as one output stream")
 	return cmd
