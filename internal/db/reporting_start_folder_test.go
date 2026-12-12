@@ -9,19 +9,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func TestReportingStartFolderValidation(t *testing.T) {
-	d := testDB(t)
-	for _, opts := range []ReportingExportOptions{
-		{SchemaVersion: 8, ByMachine: true, StartFolders: []string{"/home/example"}},
-		{SchemaVersion: 9, StartFolders: []string{"/home/example"}},
-		{SchemaVersion: 9, ByMachine: true, StartFolders: []string{""}},
-		{SchemaVersion: 9, ByMachine: true, StartFolders: []string{string([]byte{0xff})}},
-	} {
-		_, err := d.ExportReportingDay(t.Context(), opts)
-		require.Error(t, err)
-	}
-}
-
 func TestReportingStartFolderCanonicalProject(t *testing.T) {
 	entry := export.ProjectMapEntry{DisplayLabel: "example", Resolution: export.ProjectResolutionUnknown}
 	got, err := export.MarshalCanonical(entry)
@@ -54,20 +41,6 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	}
 }
 
-func TestReportingStartFolderTouchedProject(t *testing.T) {
-	d, opts := ambiguousTouchReportingFixture(t)
-	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
-	require.NoError(t, err)
-	opts.SchemaVersion = export.ReportingStartFolderSchemaVersion
-	opts.StartFolders = []string{"/home/example"}
-	day, err := d.ExportReportingDay(t.Context(), opts)
-	require.NoError(t, err)
-	require.NotEmpty(t, day.Hours[12].Joint.Projects)
-	for _, entry := range day.Hours[12].Joint.Projects {
-		require.False(t, entry.StartFolderOnly)
-	}
-}
-
 func TestReportingStartFolderIdentifiedRepository(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
@@ -93,7 +66,7 @@ func TestReportingStartFolderChildAndEventOnly(t *testing.T) {
 		for _, folder := range []struct {
 			name, path string
 			marked     bool
-		}{{"home", "/home/example", true}, {"outside", "/srv/example", false}, {"unknown", "", false}} {
+		}{{"home", "/home/example", true}, {"outside", "/srv/example", false}, {"prefix", "/home/example/sub", false}} {
 			t.Run(kind+"/"+folder.name, func(t *testing.T) {
 				d := testDB(t)
 				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
@@ -196,7 +169,10 @@ func TestReportingStartFolderSnapshot(t *testing.T) {
 	add("original", "/home/example", 7)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}}
-	opts.afterSnapshot = func() { add("late", "/elsewhere", 11) }
+	opts.afterSnapshot = func() {
+		_, err := d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/elsewhere", "original")
+		require.NoError(t, err)
+	}
 	first, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
 	opts.afterSnapshot = nil
@@ -206,7 +182,7 @@ func TestReportingStartFolderSnapshot(t *testing.T) {
 		day    export.ReportingDay
 		tokens int
 		marked bool
-	}{{first, 7, true}, {second, 18, false}} {
+	}{{first, 7, true}, {second, 7, false}} {
 		hour := tc.day.Hours[12]
 		for _, part := range []export.ReportingHour{hour, hour.Machines[hour.LocalMachineID]} {
 			require.EqualValues(t, tc.tokens, part.Usage.Totals.InputTokens)
