@@ -675,6 +675,15 @@ func minimalServers() map[string]any {
 	}
 }
 
+func TestGraniteSwitchInputLimit(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n")
+	cfg := f.LoadFile(t)
+	candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", embedlocal.Granite30MModel, 384, "", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1500, candidate.MaxInputChars)
+}
+
 // TestVectorConfigTOMLLoad exercises the full config-file load path so the
 // default-merge logic in applyConfigTOML (not just the section types in
 // isolation) is covered, including per-server defaults and the ability to
@@ -685,7 +694,7 @@ func TestVectorConfigTOMLLoad(t *testing.T) {
 		c := cfg.Vector.Embeddings
 		assert.Equal(t, embedlocal.Granite30MModel, c.Model)
 		assert.Equal(t, 384, c.Dimension)
-		assert.Equal(t, 4000, c.MaxInputChars)
+		assert.Equal(t, 1500, c.MaxInputChars)
 		assert.Equal(t, 512, c.ModelContextTokens)
 		assert.Empty(t, c.QueryPrefix)
 		assert.Empty(t, c.DocumentPrefix)
