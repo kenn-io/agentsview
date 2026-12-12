@@ -133,7 +133,7 @@
           </span>
           <span class="open-menu-name">{m.session_breadcrumb_copy_directory_path()}</span>
         </button>
-        {#if openers.editorOpeners.length > 0 || openers.fileOpeners.length > 0 || openers.folderTerminalOpeners.length > 0}
+        {#if openers.editorOpeners.length > 0 || openers.fileOpeners.length > 0}
           <div class="open-menu-divider"></div>
           <div class="open-menu-section">{m.session_breadcrumb_open_in()}</div>
           {#each openers.editorOpeners as opener (opener.id)}
@@ -143,17 +143,6 @@
             >
               <span class="open-menu-num">
                 <CodeIcon size="14" aria-hidden="true" />
-              </span>
-              <span class="open-menu-name">{opener.name}</span>
-            </button>
-          {/each}
-          {#each openers.folderTerminalOpeners as opener (opener.id)}
-            <button
-              class="open-menu-item"
-              onclick={() => openers.openIn(opener)}
-            >
-              <span class="open-menu-num">
-                <SquareTerminalIcon size="14" aria-hidden="true" />
               </span>
               <span class="open-menu-name">{opener.name}</span>
             </button>

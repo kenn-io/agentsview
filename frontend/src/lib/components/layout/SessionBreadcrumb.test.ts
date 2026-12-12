@@ -2068,7 +2068,7 @@ describe("SessionBreadcrumb", () => {
 
   it("offers Windows Terminal under Open in and opens the session folder", async () => {
     openersService.getApiV1Openers.mockResolvedValue({
-      openers: [{ id: "windows-terminal", name: "Windows Terminal", kind: "terminal", bin: "wt.exe" }],
+      openers: [{ id: "windows-terminal", name: "Windows Terminal", kind: "editor", bin: "wt.exe" }],
     });
     sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "C:\\project" });
     vi.mocked(SessionsService.postApiV1SessionsByIdOpen).mockResolvedValueOnce({
