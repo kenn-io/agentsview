@@ -2918,7 +2918,10 @@ type fileWatcher struct {
 }
 
 // newFileWatcher is replaced by tests that check the watcher's settings.
-var newFileWatcher = sync.NewWatcherWithCallback
+var (
+	newFileWatcher             = sync.NewWatcherWithCallback
+	startFileWatcherCollection = (*sync.Watcher).StartCollecting
+)
 
 // startFileWatcher watches cfg's session roots and delivers change batches
 // whose starts are at least minInterval apart.
@@ -3027,19 +3030,21 @@ func startFileWatcher(
 	}
 	collecting := false
 	flushPending := startWatcherCollection(func() error {
-		err := watcher.StartCollecting()
+		err := startFileWatcherCollection(watcher)
 		collecting = err == nil
 		return err
 	}, watcher.FlushPending)
 	flushRetry := watcher.FlushPendingAndRetry
+	queueRetry := watcher.QueueRetryBatch
 	if !collecting {
 		flushRetry = flushPending
+		queueRetry = nil
 	}
 	return fileWatcher{
 		stop:          watcher.Stop,
 		openDispatch:  watcher.OpenDispatch,
 		pauseDispatch: watcher.PauseDispatch,
-		queueRetry:    watcher.QueueRetryBatch,
+		queueRetry:    queueRetry,
 		flushPending:  flushPending,
 		flushRetry:    flushRetry,
 		unwatchedDirs: unwatchedDirs,

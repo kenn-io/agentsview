@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -116,6 +117,18 @@ func TestQueueWatchRetryStopsDuringEnqueue(t *testing.T) {
 		ingestion.mu.Unlock()
 	}}
 
+	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
+}
+
+func TestQueueWatchRetryWhenWatcherCollectionFails(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	original := startFileWatcherCollection
+	t.Cleanup(func() { startFileWatcherCollection = original })
+	startFileWatcherCollection = func(*agentsync.Watcher) error { return errors.New("collection failed") }
+
+	watcher := startFileWatcher(config.Config{}, time.Second, nil, func(context.Context, agentsync.WatchBatch) error { return nil }, agentsync.WatcherOptions{})
+	t.Cleanup(watcher.stop)
+	ingestion := &daemonIngestion{watchers: &ingestionWatchers{queueRetry: watcher.queueRetry}}
 	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
 }
 
