@@ -8,6 +8,7 @@ import { sessions } from "../../stores/sessions.svelte.js";
 import { filtersToParams } from "../../stores/sessionFilters.js";
 import { ApiError } from "../../api/runtime.js";
 import { MetadataService } from "../../api/generated/index.js";
+import { branchFilterToken } from "../../branchFilters.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -23,7 +24,25 @@ afterEach(() => {
   sessions.filters.minUserMessages = 0;
   sessions.filters.labels = [];
   sessions.filters.pr = "";
+  sessions.filters.branch = "";
   vi.restoreAllMocks();
+});
+
+it("names the project on the branch picker when the filter is one project's branch", async () => {
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  sessions.filters.branch = branchFilterToken("alpha", "main");
+
+  component = mount(SessionFilterControl, { target: document.body });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+
+  const trigger = document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!;
+  expect(trigger.textContent?.trim()).toBe("alpha/main");
+
+  sessions.filters.branch = "main";
+  flushSync();
+  expect(trigger.textContent?.trim()).toBe("main");
 });
 
 it("shows and searches machine labels while selecting the stored machine key", async () => {

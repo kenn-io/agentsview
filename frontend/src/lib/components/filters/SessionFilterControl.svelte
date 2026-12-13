@@ -18,7 +18,9 @@
   import { searchBranches } from "../../api/client.js";
   import {
     branchPickerValues,
+    branchTokenLabel,
     reconcileBranchFilterValues,
+    splitBranchFilterToken,
   } from "../../branchFilters.js";
 
   interface Props {
@@ -176,6 +178,15 @@
   const selectedBranchNames = $derived(
     branchPickerValues(sessions.selectedBranches),
   );
+
+  // A filter of one project's branch, which only a link can set, names that
+  // project; "main" alone would read as main in every project.
+  const selectedBranchLabel = $derived.by(() => {
+    const [only, ...rest] = sessions.selectedBranches;
+    return only && rest.length === 0 && splitBranchFilterToken(only).project
+      ? branchTokenLabel(only, m.shared_no_branch())
+      : undefined;
+  });
 
   function updateBranches(values: string[]) {
     sessions.setBranchFilters(reconcileBranchFilterValues(
@@ -458,6 +469,7 @@
         search={searchSessionBranches}
         label={m.sidebar_filters_branch()}
         allLabel={m.activity_all_branches()}
+        selectedLabel={selectedBranchLabel}
         placeholder={m.sidebar_filters_search_branches()}
         clearSearchLabel={m.shared_branch_clear_search()}
         loadingLabel={m.shared_branch_loading()}
