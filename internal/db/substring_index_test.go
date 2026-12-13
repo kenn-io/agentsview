@@ -255,9 +255,15 @@ func requireSubstringIndexIntact(t *testing.T, d *DB) {
 // distinct, LIKE wildcards and quotes taken literally, patterns too short
 // for the index, patterns longer than the trigram cap, and thinking text.
 func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
-	oldBatch := substringWalkFirstBatch
+	oldBatch, oldThreshold, oldLimit := substringWalkFirstBatch, substringCandidateBatchThreshold, substringMaterializeLimit
 	substringWalkFirstBatch = 2
-	t.Cleanup(func() { substringWalkFirstBatch = oldBatch })
+	substringCandidateBatchThreshold = 2
+	substringMaterializeLimit = 8
+	t.Cleanup(func() {
+		substringWalkFirstBatch = oldBatch
+		substringCandidateBatchThreshold = oldThreshold
+		substringMaterializeLimit = oldLimit
+	})
 	d := testDB(t)
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
 		{"user", "Please check the Deploy-Window settings"},
@@ -306,58 +312,95 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 		insertSession(t, d, id, project, func(s *Session) {
 			s.Agent = agent
 			s.UserMessageCount = 2
+			s.StartedAt = new("2026-05-20T10:00:00Z")
 			if i < 4 {
 				s.EndedAt = new("2026-05-20T12:00:00Z")
 			}
 		})
-		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: "shared needle", ThinkingText: "shared needle"})
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: "shared needle overflowtoken", ThinkingText: "shared needle overflowtoken"})
 	}
+	// Overflow the cache limit while keeping the quarter-of-scope limit higher.
+	_, err := d.getWriter().ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
+ INSERT INTO messages(session_id, ordinal, role, content, thinking_text)
+ SELECT 's2', i, 'user', 'overflowtoken', 'overflowtoken' FROM n`, substringMaterializeLimit)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 100 WHERE id IN ('s2','s3','s4','s5','s6','s7')`)
+	require.NoError(t, err)
 	type pageCase struct {
-		mode, project, agent, pattern string
-		cursor                        int
+		mode, project, agent, date, pattern string
+		cursor                              int
 	}
 	pages := make(map[pageCase]ContentSearchPage)
 	for _, mode := range []string{"substring", "regex"} {
 		for _, scope := range [][2]string{{"", ""}, {"proj", ""}, {"", "claude"}} {
-			for _, pattern := range []string{"shared needle", "absentxyz"} {
-				for _, cursor := range []int{0, 4} {
-					tc := pageCase{mode, scope[0], scope[1], pattern, cursor}
-					page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: mode, Project: scope[0], Agent: scope[1], Pattern: pattern, Limit: 2, Cursor: cursor, IncludeOneShot: true})
-					require.NoError(t, err)
-					pages[tc] = page
+			for _, pattern := range []string{"shared needle", "overflowtoken", "absentxyz"} {
+				for _, date := range []string{"", "2026-05-20"} {
+					for _, cursor := range []int{0, 2} {
+						tc := pageCase{mode, scope[0], scope[1], date, pattern, cursor}
+						f := ContentSearchFilter{Mode: mode, Project: scope[0], Agent: scope[1], Date: date, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages", "thinking"}, IncludeOneShot: true}
+						candidates, err := testSubstringCandidates(t, d, t.Context(), f, []string{pattern})
+						require.NoError(t, err)
+						switch pattern {
+						case "shared needle":
+							require.Contains(t, candidates.message.sql, "+m.id IN", "%+v candidates=%+v", tc, candidates)
+							require.Contains(t, candidates.thinking.sql, "+m.id IN")
+						case "overflowtoken":
+							require.Empty(t, candidates.message.sql)
+							require.False(t, candidates.message.empty)
+							require.Empty(t, candidates.thinking.sql)
+							require.False(t, candidates.thinking.empty)
+						}
+						page, err := d.SearchContent(t.Context(), f)
+						require.NoError(t, err)
+						if pattern != "absentxyz" {
+							require.Len(t, page.Matches, 1, "%+v", tc)
+							require.Equal(t, cursor+1, page.NextCursor, "%+v", tc)
+						}
+						pages[tc] = page
+					}
 				}
 			}
 		}
 	}
 	for _, mode := range []string{"substring", "regex"} {
-		f := ContentSearchFilter{Mode: mode, Pattern: "shared needle", Limit: 2, Cursor: 4, Sources: []string{"messages"}, IncludeOneShot: true}
-		_, err := searchWithSubstringCandidates(t.Context(), d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-			id := "new-" + mode
-			insertSession(t, d, id, "proj", func(s *Session) { s.UserMessageCount = 2 })
-			insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: "shared needle"})
-			var visible int
-			require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE id = ?`, id).Scan(&visible))
-			assert.Zero(t, visible)
-			scan := substringCandidateFilters{sessions: candidates.sessions}
-			if mode == "regex" {
-				re := regexp.MustCompile(f.Pattern)
-				literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
-				indexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, candidates)
+		for _, pattern := range []string{"shared needle", "overflowtoken"} {
+			for _, cursor := range []int{0, 2} {
+				id := fmt.Sprintf("new-%s-%s-%d", mode, pattern, cursor)
+				f := ContentSearchFilter{Mode: mode, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages"}, IncludeOneShot: true}
+				_, err := searchWithSubstringCandidates(t.Context(), d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
+					if pattern == "shared needle" {
+						require.Contains(t, candidates.message.sql, "+m.id IN")
+					} else {
+						require.Empty(t, candidates.message.sql)
+						require.False(t, candidates.message.empty)
+					}
+					insertSession(t, d, id, "proj", func(s *Session) { s.UserMessageCount = 2 })
+					insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: pattern})
+					var visible int
+					require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE id = ?`, id).Scan(&visible))
+					assert.Zero(t, visible)
+					scan := substringCandidateFilters{sessions: candidates.sessions}
+					if mode == "regex" {
+						re := regexp.MustCompile(f.Pattern)
+						literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
+						indexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, candidates)
+						require.NoError(t, err)
+						unindexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, scan)
+						require.NoError(t, err)
+						assert.Equal(t, f.Page(unindexed), f.Page(indexed))
+						return indexed, nil
+					}
+					indexed, _, err := exactContentRows(t.Context(), tx, f, candidates, 0)
+					require.NoError(t, err)
+					unindexed, _, err := exactContentRows(t.Context(), tx, f, scan, 0)
+					require.NoError(t, err)
+					assert.Equal(t, f.Page(unindexed), f.Page(indexed))
+					return indexed, nil
+				})
 				require.NoError(t, err)
-				unindexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, scan)
-				require.NoError(t, err)
-				assert.Equal(t, unindexed, indexed)
-				return indexed, nil
+				require.NoError(t, d.DeleteSession(t.Context(), id))
 			}
-			indexed, _, err := exactContentRows(t.Context(), tx, f, candidates, 0)
-			require.NoError(t, err)
-			unindexed, _, err := exactContentRows(t.Context(), tx, f, scan, 0)
-			require.NoError(t, err)
-			assert.Equal(t, unindexed, indexed)
-			return indexed, nil
-		})
-		require.NoError(t, err)
-		require.NoError(t, d.DeleteSession(t.Context(), "new-"+mode))
+		}
 	}
 
 	for _, stmt := range dropSubstringIndexSQL {
@@ -366,7 +409,7 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 	}
 	require.False(t, d.hasSubstringIndex(t.Context(), d.getReader()))
 	for tc, want := range pages {
-		got, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: tc.mode, Project: tc.project, Agent: tc.agent, Pattern: tc.pattern, Limit: 2, Cursor: tc.cursor, IncludeOneShot: true})
+		got, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: tc.mode, Project: tc.project, Agent: tc.agent, Date: tc.date, Pattern: tc.pattern, Limit: 1, Cursor: tc.cursor, Sources: []string{"messages", "thinking"}, IncludeOneShot: true})
 		require.NoError(t, err)
 		assert.Equal(t, want, got, "%+v", tc)
 	}

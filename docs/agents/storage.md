@@ -1533,7 +1533,9 @@ indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
 Candidate selection and body checks share one snapshot. The message and thinking
-branches keep candidate lists of up to 16,384 IDs in temporary tables. Tool
+branches keep candidate lists of up to 16,384 IDs in temporary tables and scan
+when the list exceeds that limit. Above 1,024 IDs, `+m.id IN` directs SQLite to
+read each session batch before testing the candidate list. Tool
 branches use lists with at most 4 million IDs and at most a quarter of their
 scoped source rows. A fill may include one extra ID to detect overflow. The
 index only narrows candidates. A search intersects the listed IDs for the
@@ -1554,7 +1556,7 @@ quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
-next-page row. The first batch holds sessions totaling 16,384 messages and each
+next-page row. The first batch holds sessions totaling 2,048 messages and each
 later batch doubles that. Results sort by session recency, then session ID, then
 position, so a session's rows never split across batches and the batches
 together return the same rows in the same order as one query. A walk that
