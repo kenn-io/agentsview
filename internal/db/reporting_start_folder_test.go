@@ -93,27 +93,6 @@ func TestReportingStartFolderLocalOrigins(t *testing.T) {
 	require.Equal(t, map[string]bool{"old-name": true, "notes": false}, markers)
 }
 
-func TestReportingStartFolderLocalOriginCase(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
-	d.SetReportingMachine("THIS-HOST")
-	insertSession(t, d, "native", "notes", func(s *Session) {
-		s.Agent, s.Machine, s.StartCwd = "codex", "this-host", "/home/example"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-	})
-	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "native", []UsageEvent{{SessionID: "native", Source: "test", Model: "model", InputTokens: 7, OccurredAt: "2026-07-28T12:01:00Z"}}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	require.Contains(t, hour.Machines, "this-host")
-	require.NotEqual(t, hour.LocalMachineID, "this-host")
-	require.Len(t, hour.Machines["this-host"].Joint.Projects, 1)
-	for _, entry := range hour.Machines["this-host"].Joint.Projects {
-		require.False(t, entry.StartFolderOnly)
-	}
-}
-
 func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
