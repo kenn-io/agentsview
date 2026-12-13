@@ -4,6 +4,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -484,4 +485,91 @@ func TestAnalyticsKeptRestoreRewrite(t *testing.T) {
 			require.Equal(t, [3]int{1, 1, 1}, calls)
 		})
 	}
+}
+
+// expiringContext is a request context whose deadline passes on demand.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// timeOutAnalyticsLoad starts a Velocity fill that keeps a reader connection
+// open, expires its only request, and returns the fill's context.
+func timeOutAnalyticsLoad(t *testing.T, d *DB, f AnalyticsFilter, beforeExpiry func()) context.Context {
+	t.Helper()
+	req := expiringContext{Context: t.Context(), done: make(chan struct{})}
+	started := make(chan context.Context, 1)
+	result := make(chan error, 1)
+	go func() {
+		_, err := keptAnalytics(req, d, "velocity", f, func(ctx context.Context, _ AnalyticsFilter) (VelocityResponse, error) {
+			rows, err := d.getReader().QueryContext(ctx, "SELECT 1")
+			if err != nil {
+				return VelocityResponse{}, err
+			}
+			defer rows.Close()
+			started <- ctx
+			<-ctx.Done()
+			return VelocityResponse{}, errors.Join(ctx.Err(), rows.Err())
+		})
+		result <- err
+	}()
+	var fill context.Context
+	select {
+	case fill = <-started:
+	case err := <-result:
+		require.FailNow(t, "load did not start", err)
+	}
+	if beforeExpiry != nil {
+		beforeExpiry()
+	}
+	close(req.done)
+	require.ErrorIs(t, <-result, context.DeadlineExceeded)
+	return fill
+}
+
+// openedDB opens through Open, which the copied test templates skip.
+func openedDB(t *testing.T) *DB {
+	t.Helper()
+	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	return d
+}
+
+func TestAnalyticsKeptHeldLoad(t *testing.T) {
+	t.Run("closing connections cancels it", func(t *testing.T) {
+		d := openedDB(t)
+		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{}, nil)
+		require.NoError(t, fill.Err())
+		require.NoError(t, d.CloseConnections(t.Context()))
+		require.ErrorIs(t, fill.Err(), context.Canceled)
+		require.NoError(t, d.Reopen())
+	})
+	t.Run("not held during a read pause", func(t *testing.T) {
+		d := openedDB(t)
+		var resume func()
+		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{}, func() {
+			d.mu.Lock()
+			resume = d.pauseReadsLocked()
+		})
+		defer d.mu.Unlock()
+		defer resume()
+		require.ErrorIs(t, fill.Err(), context.Canceled)
+	})
+	t.Run("not held when recently active", func(t *testing.T) {
+		d := openedDB(t)
+		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{ActiveSince: "2026-01-01T00:00:00Z"}, nil)
+		require.ErrorIs(t, fill.Err(), context.Canceled)
+	})
 }
