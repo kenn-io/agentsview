@@ -1876,12 +1876,12 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	seedTouchSession(t, oldDB, "s-live", "grok", "repo", "/workspace/repo", oldLiveObs, [][]export.ProjectReference{
+	seedTouchSession(t, oldDB, "s-live", "claude", "repo", "/workspace/repo", oldLiveObs, [][]export.ProjectReference{
 		repositoryTouchRefsWithRoot(t, oldDB, oldLiveObs),
 	})
 	oldPrunedObs := oldLiveObs
 	oldPrunedObs.SessionID = "s-pruned"
-	seedTouchSession(t, oldDB, "s-pruned", "grok", "repo", "/workspace/repo", oldPrunedObs, [][]export.ProjectReference{
+	seedTouchSession(t, oldDB, "s-pruned", "claude", "repo", "/workspace/repo", oldPrunedObs, [][]export.ProjectReference{
 		repositoryTouchRefsWithRoot(t, oldDB, oldPrunedObs),
 	})
 	// Checkout that initially had no remote (machine_root) and gains one before rebuild.
@@ -1898,7 +1898,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	newLiveObs := oldLiveObs
 	newLiveObs.GitRemote = "https://example.com/org/new-name.git"
 	newLiveObs.ObservedAt = now.Add(time.Hour)
-	seedTouchSession(t, fresh, "s-live", "grok", "repo", "/workspace/repo", newLiveObs, [][]export.ProjectReference{nil})
+	seedTouchSession(t, fresh, "s-live", "claude", "repo", "/workspace/repo", newLiveObs, [][]export.ProjectReference{nil})
 	// Give s-live a tool_call matching old.db's tool_use_id without touches so rebuild recovers old touches.
 	_, err = fresh.getWriter().ExecContext(ctx,
 		`INSERT INTO tool_calls (message_id, session_id, tool_name, category, tool_use_id, input_json)
@@ -1984,7 +1984,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	staleTouches := repositoryTouchRefsWithRoot(t, d, oldObs)
-	seedTouchSession(t, d, "batch-1", "grok", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
+	seedTouchSession(t, d, "batch-1", "claude", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
 
 	// Batch reparse carries stale A touches while live session observation sees B.
 	newObs := oldObs
@@ -1993,7 +1993,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	snapProj := "repo"
 	_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
 		Session: Session{
-			ID: "batch-1", Project: "repo", Machine: "local", Agent: "grok", Cwd: "/workspace/repo",
+			ID: "batch-1", Project: "repo", Machine: "local", Agent: "claude", Cwd: "/workspace/repo",
 			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z"),
 		},
 		Messages: []Message{
@@ -2022,7 +2022,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	staleNewObs.ObservedAt = now.Add(30 * time.Minute)
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
 		Session: Session{
-			ID: "batch-stale-new", Project: "repo", Machine: "local", Agent: "grok", Cwd: "/workspace/repo",
+			ID: "batch-stale-new", Project: "repo", Machine: "local", Agent: "claude", Cwd: "/workspace/repo",
 			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z"),
 		},
 		Messages: []Message{
@@ -2049,14 +2049,14 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/other-old.git",
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
-	seedTouchSession(t, d, "batch-fresh-touch", "grok", "other", "/workspace/other", freshRepoObs, nil)
+	seedTouchSession(t, d, "batch-fresh-touch", "claude", "other", "/workspace/other", freshRepoObs, nil)
 	freshTouchObs := freshRepoObs
 	freshTouchObs.GitRemote = "https://example.com/org/other-new.git"
 	freshTouches := repositoryTouchRefsWithRoot(t, d, freshTouchObs)
 	otherProj := "other"
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
 		Session: Session{
-			ID: "batch-fresh-touch", Project: "other", Machine: "local", Agent: "grok", Cwd: "/workspace/other",
+			ID: "batch-fresh-touch", Project: "other", Machine: "local", Agent: "claude", Cwd: "/workspace/other",
 			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z"),
 		},
 		Messages: []Message{
@@ -2081,7 +2081,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	delayedObs.ObservedAt = now.Add(30 * time.Minute)
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
 		Session: Session{
-			ID: "batch-1", Project: "repo", Machine: "local", Agent: "grok", Cwd: "/workspace/repo",
+			ID: "batch-1", Project: "repo", Machine: "local", Agent: "claude", Cwd: "/workspace/repo",
 			StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:03:00Z"),
 		},
 		Messages: []Message{
@@ -2109,10 +2109,10 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	sibStaleTouches := repositoryTouchRefsWithRoot(t, d, sibOld)
-	seedTouchSession(t, d, "sib-1", "grok", "sib", "/workspace/sib", sibOld, [][]export.ProjectReference{sibStaleTouches})
+	seedTouchSession(t, d, "sib-1", "claude", "sib", "/workspace/sib", sibOld, [][]export.ProjectReference{sibStaleTouches})
 	sibOld2 := sibOld
 	sibOld2.SessionID = "sib-2"
-	seedTouchSession(t, d, "sib-2", "grok", "sib", "/workspace/sib", sibOld2, [][]export.ProjectReference{sibStaleTouches})
+	seedTouchSession(t, d, "sib-2", "claude", "sib", "/workspace/sib", sibOld2, [][]export.ProjectReference{sibStaleTouches})
 
 	sibNew1 := sibOld
 	sibNew1.GitRemote = "https://example.com/org/sib-new.git"
@@ -2122,7 +2122,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	sibProj := "sib"
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{
 		{
-			Session: Session{ID: "sib-1", Project: "sib", Machine: "local", Agent: "grok", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Session: Session{ID: "sib-1", Project: "sib", Machine: "local", Agent: "claude", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
 			Messages: []Message{
 				{SessionID: "sib-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
 				{SessionID: "sib-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: sibStaleTouches}}},
@@ -2130,7 +2130,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 			ReplaceMessages: true, IdentityObservation: sibNew1, IdentitySnapshotProject: &sibProj,
 		},
 		{
-			Session: Session{ID: "sib-2", Project: "sib", Machine: "local", Agent: "grok", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Session: Session{ID: "sib-2", Project: "sib", Machine: "local", Agent: "claude", Cwd: "/workspace/sib", StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
 			Messages: []Message{
 				{SessionID: "sib-2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
 				{SessionID: "sib-2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: sibStaleTouches}}},
@@ -2160,8 +2160,8 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	wtOld2.SessionID, wtOld2.RootPath = "wt-batch-2", "/workspace/wt-batch/wt2"
 	wtTouches1 := repositoryTouchRefsWithRoot(t, d, wtOld1)
 	wtTouches2 := repositoryTouchRefsWithRoot(t, d, wtOld2)
-	seedTouchSession(t, d, "wt-batch-1", "grok", "wt-b", wtOld1.RootPath, wtOld1, [][]export.ProjectReference{wtTouches1})
-	seedTouchSession(t, d, "wt-batch-2", "grok", "wt-b", wtOld2.RootPath, wtOld2, [][]export.ProjectReference{wtTouches2})
+	seedTouchSession(t, d, "wt-batch-1", "claude", "wt-b", wtOld1.RootPath, wtOld1, [][]export.ProjectReference{wtTouches1})
+	seedTouchSession(t, d, "wt-batch-2", "claude", "wt-b", wtOld2.RootPath, wtOld2, [][]export.ProjectReference{wtTouches2})
 
 	wtNew1 := wtOld1
 	wtNew1.GitRemote, wtNew1.ObservedAt = "https://example.com/org/wt-new.git", now.Add(time.Hour)
@@ -2170,7 +2170,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	wtProj := "wt-b"
 	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{
 		{
-			Session: Session{ID: "wt-batch-1", Project: "wt-b", Machine: "local", Agent: "grok", Cwd: wtOld1.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Session: Session{ID: "wt-batch-1", Project: "wt-b", Machine: "local", Agent: "claude", Cwd: wtOld1.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
 			Messages: []Message{
 				{SessionID: "wt-batch-1", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
 				{SessionID: "wt-batch-1", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: wtTouches1}}},
@@ -2178,7 +2178,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 			ReplaceMessages: true, IdentityObservation: wtNew1, IdentitySnapshotProject: &wtProj,
 		},
 		{
-			Session: Session{ID: "wt-batch-2", Project: "wt-b", Machine: "local", Agent: "grok", Cwd: wtOld2.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
+			Session: Session{ID: "wt-batch-2", Project: "wt-b", Machine: "local", Agent: "claude", Cwd: wtOld2.RootPath, StartedAt: Ptr("2026-07-28T12:00:00Z"), EndedAt: Ptr("2026-07-28T12:02:00Z")},
 			Messages: []Message{
 				{SessionID: "wt-batch-2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
 				{SessionID: "wt-batch-2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "t0", ToolName: "Edit", RepositoryTouches: wtTouches2}}},

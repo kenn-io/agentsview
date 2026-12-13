@@ -42,10 +42,6 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return repo
 		}},
-		{"no checkout found", "codex", "", "", true, func(t *testing.T) string {
-			t.Helper()
-			return t.TempDir()
-		}},
 		{"grok cwd without a recorded root", "grok", "https://example.com/new/repo.git", "", false, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")

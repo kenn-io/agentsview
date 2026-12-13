@@ -271,7 +271,7 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 		ID:               "stable-project-session",
 		Project:          "/Users/alice/private/project",
 		Machine:          "laptop",
-		Agent:            "grok",
+		Agent:            "codex",
 		Cwd:              "/Users/alice/private/project/pkg",
 		StartedAt:        Ptr("2026-05-01T10:00:00Z"),
 		EndedAt:          Ptr("2026-05-01T10:01:00Z"),
@@ -387,7 +387,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	ctx := t.Context()
 	insertExportSession(t, d, Session{
 		ID: "machine-root-session", Project: "local-app", Machine: "laptop",
-		Agent: "grok", Cwd: "/workspace/local-app",
+		Agent: "codex", Cwd: "/workspace/local-app",
 		StartedAt: Ptr("2026-05-01T10:00:00Z"),
 		EndedAt:   Ptr("2026-05-01T10:01:00Z"),
 	})
@@ -2904,7 +2904,7 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		{id: "linked", agent: "grok", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
-		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "foreign", agent: "grok", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
 		{id: "unverified", machine: "local", root: "/unverified", repo: "/unverified"},
 		{id: "missing", machine: "local"},

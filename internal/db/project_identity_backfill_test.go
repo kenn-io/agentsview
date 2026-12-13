@@ -505,7 +505,7 @@ func TestResyncAmbiguousRemoteKeepsHistoricalEvidence(t *testing.T) {
 	assert.Empty(t, snapshots[s.ID].GitRemote)
 	var exact bool
 	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
-	assert.True(t, exact)
+	assert.False(t, exact, "the archived paths differ from the verified linked paths")
 	result, err := destination.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)

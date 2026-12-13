@@ -173,6 +173,7 @@ func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact
 		}
 	case parser.AgentClaude, parser.AgentCodex:
 		_, exact = export.NormalizeStoredRootPath(s.Cwd)
+	default:
 	}
 	return s.Cwd, "", exact
 }

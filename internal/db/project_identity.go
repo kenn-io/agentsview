@@ -1399,13 +1399,14 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// A source-backed root equal to the stored one verifies it.
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
-			existingRepoPath == "" && existingWorktreeRoot == ""
+			existingRepoPath == obs.RepositoryPath && existingWorktreeRoot == obs.WorktreeRootPath
 		confirmsLinkedPaths := obs.PathExact && (!existingPathExact || existingRepoPath == existingRoot) &&
 			obs.WorktreeRelationship == export.WorktreeLinked &&
 			(existingNormalizedRemote == "" || existingNormalizedRemote == obs.NormalizedRemote) &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
+
 		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
 		adoptsLinkedRoot := obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked && !existingPathExact &&
 			existing != export.ProjectResolutionAmbiguous && existingMachine == obs.Machine &&

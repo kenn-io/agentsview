@@ -349,11 +349,11 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 // different remote at the root of the saved remote it replaces: the folder
 // was found on disk later, and nothing shows the transcript recorded it.
 func distrustReplacedCheckout(saved []export.ProjectReference, match int, fresh export.ProjectReference) export.ProjectReference {
-	if match == 0 {
+	if match == 0 || match > len(saved) {
 		return fresh
 	}
 	old := saved[match-1].Identity
-	if old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && old.Key != fresh.Identity.Key {
+	if old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && (old.Key != fresh.Identity.Key || saved[match-1].Resolution == export.ProjectResolutionUnknown) {
 		fresh.Resolution = export.ProjectResolutionUnknown
 	}
 	return fresh
