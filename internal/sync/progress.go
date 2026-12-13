@@ -74,6 +74,7 @@ type SyncStats struct {
 	Synced        int `json:"synced"`
 	Skipped       int `json:"skipped"`
 	Failed        int `json:"failed"`
+	fileFailures  int
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
 	Deferred       int      `json:"-"`
@@ -504,6 +505,11 @@ func (s *SyncStats) RecordLinksUpdated(n int) {
 // RecordFailed increments the hard-failure counter.
 func (s *SyncStats) RecordFailed() {
 	s.Failed++
+}
+
+// OnlyFileFailures reports whether every failure can be retried as a file.
+func (s *SyncStats) OnlyFileFailures() bool {
+	return s.Failed > 0 && s.Failed == s.fileFailures
 }
 
 func (s *SyncStats) recordProviderProcessingFailure() {

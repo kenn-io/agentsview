@@ -395,6 +395,13 @@ func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
 			wantDone: false,
 		},
 		{
+			name:       "completed discovery with file failures",
+			result:     workerResult{Status: "failed", Synced: 1, Failed: 1, OnlyFileFailures: true, DiscoveryComplete: true},
+			err:        &workerReportedError{detail: "worker failed"},
+			wantDone:   true,
+			wantSynced: 1,
+		},
+		{
 			name: "ran and failed carries aborted result",
 			result: workerResult{
 				Status: "aborted", Synced: 1, DiscoveryComplete: false,

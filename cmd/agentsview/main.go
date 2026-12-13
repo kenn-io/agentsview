@@ -502,6 +502,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					return
 				}
 				workerStartupResult, _ := startupWorkerOutcome(result, err)
+				workerStats := statsFromWorkerResult(workerStartupResult)
+				if !queueWorkerRetries(ctx, engine, database, workerStartupResult, &workerStats, err) {
+					workerStats.Aborted = true
+				}
 				if err != nil {
 					log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
 					if emitter != nil {
@@ -512,7 +516,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				completeWorkerStartupReconciliation(
 					ctx,
 					reconcileRootPaths(ingestion.Config()),
-					statsFromWorkerResult(workerStartupResult),
+					workerStats,
 					engine.RetainSubagentLinkRetry,
 					engine,
 					ingestion.QueueWatchRetry,
@@ -1286,6 +1290,8 @@ func startupWorkerOutcome(result workerResult, err error) (workerResult, bool) {
 		return result, true
 	case errors.Is(err, errWorkerSpawn):
 		return workerResult{}, false
+	case workerRetryableResult(result, err):
+		return result, true
 	default:
 		if result.Status == "" {
 			result.Status = "aborted"
@@ -1339,6 +1345,7 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 		Aborted:    !r.DiscoveryComplete,
 	}
 	stats.SetPlaceholdersDeleted(r.PlaceholdersDeleted)
+	stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
 	return stats
 }
 
@@ -3813,7 +3820,6 @@ func startArchiveAudit(
 		ctx,
 		first,
 		func(ctx context.Context, delay time.Duration) bool {
-			remaining := delay
 			step := delay
 			if firstWait && delay == archiveAuditInterval && !cfg.NoSync {
 				step = archiveAuditRetryInitial
@@ -3826,12 +3832,11 @@ func startArchiveAudit(
 				case <-ctx.Done():
 					return false
 				case <-timer.C:
-					remaining -= step
-					if remaining > 0 {
+					if step == archiveAuditRetryInitial && delay == archiveAuditInterval {
+						step = 0
 						pending, err := database.ScopedUpgradePending(ctx)
 						if err == nil && engine.StartupReconciled() && !pending {
-							step = min(archiveAuditRetryInitial, remaining)
-							timer.Reset(step)
+							timer.Reset(archiveAuditInterval - archiveAuditRetryInitial)
 							continue
 						}
 					}
@@ -3956,22 +3961,21 @@ func runArchiveAudit(
 	if err != nil {
 		return err
 	}
+	var pendingErr error
 	if !engine.StartupReconciled() || pending {
-		stats, ran, syncErr := runWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil)
-		if ran && syncErr != nil && ctx.Err() == nil && stats.AuthoritativeDiscoveryComplete() {
-			engine.RecordStartupReconciled(stats, nil)
-		}
+		_, _, syncErr := runWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil)
 		pending, err = database.ScopedUpgradePending(ctx)
 		if err != nil {
 			return err
 		}
 		if !engine.StartupReconciled() || pending {
-			if syncErr != nil {
-				return syncErr
+			pendingErr = syncErr
+			if pendingErr == nil {
+				pendingErr = errors.New("startup or upgrade reconciliation remains pending")
 			}
-			return errors.New("startup or upgrade reconciliation remains pending")
+		} else {
+			return nil
 		}
-		return nil
 	}
 	result, err := runWorkerWritePass(
 		ctx, ctx, cfg, engine, database, lock, "audit", nil,
@@ -3979,7 +3983,7 @@ func runArchiveAudit(
 	if workerResultHasSessionChanges(result) && emitter != nil {
 		emitter.Emit("sessions")
 	}
-	return err
+	return errors.Join(pendingErr, err)
 }
 
 // workerResultHasSessionChanges reports whether a worker pass changed rows

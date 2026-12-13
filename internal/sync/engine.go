@@ -3143,6 +3143,23 @@ func (e *Engine) NotifyRebuildDeferred(stats SyncStats) {
 	}
 }
 
+// QueueWorkerRetries transfers unfinished worker sources to the daemon watcher.
+func (e *Engine) QueueWorkerRetries(stats *SyncStats, fileFailures bool) bool {
+	if stats.Deferred == 0 && !fileFailures {
+		return true
+	}
+	if e.onRebuildDeferred == nil {
+		return false
+	}
+	batch := stats.DeferredRetryBatch()
+	if fileFailures {
+		batch = WatchBatch{FullSync: true}
+	}
+	e.onRebuildDeferred(batch)
+	stats.deferredRetryScheduled = true
+	return true
+}
+
 // swapResyncDatabaseLocked installs a built replacement archive at tempPath over
 // the original: it closes the original's connections (quiescing and
 // checkpointing it), removes the WAL sidecars, renames the replacement into
@@ -3823,7 +3840,7 @@ func (e *Engine) recordStartupReconciled(
 	if ctx.Err() != nil {
 		return
 	}
-	if !e.StartupReconciled() && !stats.ArchiveRebuilt && stats.Deferred > 0 &&
+	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled && stats.Deferred > 0 &&
 		err == nil && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
 		e.onRebuildDeferred(stats.DeferredRetryBatch())
 		stats.deferredRetryScheduled = true
@@ -6673,6 +6690,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Synced += src.Synced
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	dst.fileFailures += src.fileFailures
 	dst.filesOK += src.filesOK
 	dst.filesDiscovered += src.filesDiscovered
 	dst.nonContainerDiscovered += src.nonContainerDiscovered
@@ -7408,7 +7426,7 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.ephemeral &&
+	if recordSyncState && since.IsZero() && !e.ephemeral && stats.Failed == 0 &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)
@@ -9437,6 +9455,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				continue
 			}
 			stats.RecordFailed()
+			stats.fileFailures++
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}

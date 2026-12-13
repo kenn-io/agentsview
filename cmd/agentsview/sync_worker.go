@@ -61,6 +61,7 @@ type workerResult struct {
 	Tombstoned          int             `json:"tombstoned,omitempty"`
 	PlaceholdersDeleted int             `json:"placeholdersDeleted,omitempty"`
 	DiscoveryComplete   bool            `json:"discoveryComplete"`
+	OnlyFileFailures    bool            `json:"onlyFileFailures,omitempty"`
 	Error               string          `json:"error,omitempty"`
 	Deferred            int             `json:"deferred,omitempty"`
 	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
@@ -462,6 +463,7 @@ func workerResultFromStats(
 		Tombstoned:          stats.Tombstoned,
 		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
 		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
+		OnlyFileFailures:    stats.OnlyFileFailures(),
 		Stats:               &statsCopy,
 		Deferred:            stats.Deferred,
 		DeferredRetry:       stats.DeferredRetryBatch(),

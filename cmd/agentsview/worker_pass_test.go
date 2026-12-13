@@ -386,12 +386,9 @@ func TestRunWorkerSyncPassRecordsSyncBookkeeping(t *testing.T) {
 		"last-sync state must reflect the worker-backed pass")
 	assert.Equal(t, stats, engine.LastSyncStats())
 	assert.True(t, engine.StartupReconciled())
-	select {
-	case scope := <-em.scopes:
-		assert.Equal(t, "sync", scope)
-	default:
-		require.FailNow(t, "a worker-backed sync with changes must emit the sync event")
-	}
+	require.Len(t, em.scopes, 2)
+	assert.Equal(t, "sessions", <-em.scopes)
+	assert.Equal(t, "sync", <-em.scopes)
 }
 
 func TestRunForegroundWorkerSyncPassRejectsBusyEngineBeforeWorkerLaunch(
@@ -813,7 +810,7 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
 	reconciled := make(chan error, 1)
-	em := &scopedEmitter{scopes: make(chan string, 1)}
+	em := &scopedEmitter{scopes: make(chan string, 2)}
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		Emitter: em,
 		OnStartupReconciled: func(_ sync.SyncStats, err error) {
@@ -840,12 +837,9 @@ func TestRunWorkerSyncPassWorkerFailureStillRecords(t *testing.T) {
 		"an incomplete worker pass must surface as aborted stats")
 	assert.Equal(t, stats, engine.LastSyncStats(),
 		"the failed pass must reach last-sync bookkeeping")
-	select {
-	case scope := <-em.scopes:
-		assert.Equal(t, "sync", scope)
-	default:
-		require.FailNow(t, "committed worker tombstones must emit despite a later failure")
-	}
+	require.Len(t, em.scopes, 2)
+	assert.Equal(t, "sessions", <-em.scopes)
+	assert.Equal(t, "sync", <-em.scopes)
 	select {
 	case cbErr := <-reconciled:
 		require.ErrorIs(t, cbErr, workerErr,
