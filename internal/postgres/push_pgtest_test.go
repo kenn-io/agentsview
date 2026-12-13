@@ -162,7 +162,9 @@ func TestPGUsageEventFingerprintsPreserveExactMicrodollars(t *testing.T) {
 	require.NoError(t, err)
 	defer tx.Rollback()
 	fingerprints := make(map[string]string, 1)
-	require.NoError(t, loadPushUsageEventFingerprints(ctx, tx, []string{"exact-money"}, fingerprints))
+	require.NoError(t, runPGBatchQueries(ctx, nil, tx, []pgBatchQuery{
+		pushUsageEventFingerprintQuery([]string{"exact-money"}, fingerprints),
+	}))
 	assert.Equal(t, want, fingerprints["exact-money"])
 }
 
