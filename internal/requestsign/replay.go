@@ -58,8 +58,10 @@ func InitReplay(ctx context.Context, path string) error {
 	return nil
 }
 
-// resolveReplayPath refuses replay state in a folder others can write to, which
-// the checks on the file itself do not cover. Its errors never name the path.
+// resolveReplayPath resolves the replay state's folder. On Linux and macOS it
+// refuses a folder others can write to, which the checks on the file itself do
+// not cover; Windows does not check folder permissions. Its errors never name
+// the path.
 func resolveReplayPath(path string) (string, func(), error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {

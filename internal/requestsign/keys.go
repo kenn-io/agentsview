@@ -8,19 +8,53 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"runtime"
 	"strings"
 
 	"go.kenn.io/kit/secretref"
 )
 
 // readPrivate reads a signing file under secretref's ownership, permission,
-// and parent directory rules; trailing CR/LF is dropped.
+// and parent directory rules; trailing CR/LF is dropped. Outside Windows it
+// also refuses any group or other access, which secretref allows for
+// root-owned files.
 func readPrivate(path string) (string, error) {
+	if runtime.GOOS != "windows" {
+		if err := requireOwnerOnly(path); err != nil {
+			return "", fmt.Errorf("reading private signing file failed: %w", err)
+		}
+	}
 	secret, err := secretref.Ref{File: path}.Resolve()
 	if err != nil {
 		return "", fmt.Errorf("reading private signing file failed: %w", err)
 	}
 	return secret.Value, nil
+}
+
+// requireOwnerOnly stats the file secretref will open, so it expands ~/ the
+// same way, without cleaning "..". Its errors never name the path.
+func requireOwnerOnly(path string) error {
+	path = strings.TrimSpace(path)
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return errors.New("file home directory is unavailable")
+		}
+		path = home + strings.TrimPrefix(path, "~")
+	}
+	info, err := os.Stat(path)
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return pathErr.Err
+	}
+	if err != nil {
+		return errors.New("file is unavailable")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return errors.New("file must give no access to group or others")
+	}
+	return nil
 }
 
 func ReadSecret(path string) ([]byte, error) {
@@ -29,8 +63,8 @@ func ReadSecret(path string) ([]byte, error) {
 		return nil, err
 	}
 	secret, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(encoded))
-	if err != nil || len(secret) < 64 {
-		return nil, errors.New("signing secret must contain at least 64 base64-decoded bytes")
+	if err != nil || len(secret) < 64 || len(encoded) > 4096 {
+		return nil, errors.New("signing secret must contain at least 64 base64-decoded bytes in at most 4096 encoded bytes")
 	}
 	return secret, nil
 }
@@ -55,7 +89,7 @@ func ReadPolicy(file string) (Policy, map[string]Key, error) {
 	var policy Policy
 	data, err := readPrivate(file)
 	if err != nil {
-		return policy, nil, err
+		return policy, nil, fmt.Errorf("policy file: %w", err)
 	}
 	d := jsontext.NewDecoder(strings.NewReader(data))
 	if err = json.UnmarshalDecode(d, &policy, json.RejectUnknownMembers(true)); err != nil {
@@ -77,7 +111,7 @@ func ReadPolicy(file string) (Policy, map[string]Key, error) {
 		}
 		secret, err := ReadSecret(entry.File)
 		if err != nil {
-			return policy, nil, err
+			return policy, nil, fmt.Errorf("signing key %q: %w", entry.ID, err)
 		}
 		keys[entry.ID] = Key{entry.ID, secret, entry.Grant, entry.DeviceID}
 	}

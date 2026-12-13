@@ -1097,6 +1097,7 @@ browsers keep using the normal viewer listener.
 Create private key and replay files in an isolated operator-owned directory:
 
 ```sh
+mkdir -m 700 /srv/agentsview-signing
 agentsview signing keygen /srv/agentsview-signing/device-signing.key
 agentsview signing init-replay /srv/agentsview-signing/request-replay.db
 ```
@@ -1106,16 +1107,14 @@ replay database and never print the key. A key contains 64 random bytes encoded
 as base64.
 
 Key files, the policy file, and the replay database must be private regular
-files in an existing folder. Key and policy files follow the same rules as every
-other `*_file` setting:
+files in an existing folder:
 
-- Linux and macOS: your own files have mode `0600` or `0400`. A root-owned file
-  that others can read but not write, such as a mounted container secret, is
-  also accepted. The replay database must be your own, with mode `0600`. No
-  folder on the path may be writable by others.
+- Linux and macOS: key and policy files have mode `0600` or `0400`, with no
+  group or other access. The replay database must be your own, with mode `0600`.
+  No folder on the path may be writable by others.
 - macOS: the files must have no access control list.
-- Linux: access control lists that grant others access are refused, as are
-  network and FUSE filesystems.
+- Linux: files with any access control list are refused, as are network and FUSE
+  filesystems.
 - Windows: the file's permissions must not be inherited from its folder, and may
   grant access only to you, SYSTEM, and Administrators. The two commands above
   do this. For a policy or key file you wrote by hand, run:
@@ -1123,6 +1122,10 @@ other `*_file` setting:
   ```bat
   icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
   ```
+
+When upgrading an existing deployment, run `chmod go-w` on the signing folder
+and on any parent folder that group or others can write to. On Windows, run the
+`icacls` command above for copied key files as well as `policy.json`.
 
 Do not pass secret values as command arguments or place them in ordinary
 AgentsView configuration.

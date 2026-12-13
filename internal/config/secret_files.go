@@ -28,7 +28,7 @@ func readSettingSecretFile(setting, path string) (string, error) {
 // how resolvers choose a source. section prefixes the error; top-level keys
 // pass "".
 func oneSecretSource(section, keyA, valueA, keyB, valueB string) error {
-	if _, err := secretref.FromFields(keyA, secretref.Fields{Value: valueA, File: valueB}); err != nil {
+	if valueA != "" && valueB != "" {
 		return errors.New(strings.TrimSpace(
 			fmt.Sprintf("%s set only one of %s and %s", section, keyA, keyB)))
 	}

@@ -96,3 +96,28 @@ func TestGenerateSecretFileRefusesExistingKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 }
+
+func TestReadSecretRejectsOversizedKey(t *testing.T) {
+	file := filepath.Join(testutil.PrivateTempDir(t), "key")
+	testutil.WritePrivateFile(t, file, base64.StdEncoding.EncodeToString(make([]byte, 3075)))
+	_, err := ReadSecret(file)
+	require.ErrorContains(t, err, "at most 4096")
+}
+
+func TestReadSecretRequiresOwnerOnlyMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows files have no Unix mode bits")
+	}
+	home := testutil.PrivateTempDir(t)
+	t.Setenv("HOME", home)
+	file := filepath.Join(home, "key")
+	require.NoError(t, GenerateSecretFile(file))
+	_, err := ReadSecret("~/key")
+	require.NoError(t, err)
+	for _, mode := range []os.FileMode{0o640, 0o604, 0o610} {
+		require.NoError(t, os.Chmod(file, mode))
+		_, err = ReadSecret("~/key")
+		require.ErrorContains(t, err, "no access to group or others", "mode %o", mode)
+		assert.NotContains(t, err.Error(), home)
+	}
+}
