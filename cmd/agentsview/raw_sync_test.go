@@ -193,6 +193,7 @@ func TestRunRawSyncLoopAuditsRetriesAndStopsOnCancellation(t *testing.T) {
 }
 
 func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
+	clearConfiguredAgentEnvVars(t)
 	setTestHome(t, t.TempDir())
 	t.Setenv("T3CODE_HOME", t.TempDir())
 	dataDir := t.TempDir()

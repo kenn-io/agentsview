@@ -486,6 +486,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 
 func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T) {
 	t.Run("status lists S3 and active unsupported providers only", func(t *testing.T) {
+		clearConfiguredAgentEnvVars(t)
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
