@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -28,21 +27,16 @@ import (
 )
 
 func init() {
-	if runtime.GOOS != "windows" || os.Getenv("AGENTSVIEW_FAKE_AGENT") != "1" {
+	if runtime.GOOS != "windows" || os.Getenv("AGENTSVIEW_FAKE_AGENT") != "codex" {
 		return
 	}
-	executable, _ := os.Executable()
-	if strings.EqualFold(filepath.Base(executable), "codex.exe") {
-		scanner := bufio.NewScanner(os.Stdin)
-		scanner.Scan()
-		fmt.Println(`{"id":1,"result":{}}`)
-		scanner.Scan()
-		scanner.Scan()
-		fmt.Println(`{"id":2,"result":{"data":[{"name":"agentsview","tools":{"search_content":{}}}]}}`)
-		for scanner.Scan() {
-		}
-	} else {
-		fmt.Print(strings.ReplaceAll(os.Getenv("AGENTSVIEW_FAKE_RESPONSE"), `\n`, "\n"))
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Scan()
+	fmt.Println(`{"id":1,"result":{}}`)
+	scanner.Scan()
+	scanner.Scan()
+	fmt.Println(`{"id":2,"result":{"data":[{"name":"agentsview","tools":{"search_content":{}}}]}}`)
+	for scanner.Scan() {
 	}
 	os.Exit(0)
 }
@@ -278,26 +272,30 @@ func fakeAgent(t *testing.T, name, response string) {
 	if response == "" {
 		response = "Scope: User config\\nStatus: Connected\\n"
 	}
+	dir := os.Getenv("PATH")
 	if runtime.GOOS == "windows" {
-		t.Setenv("AGENTSVIEW_FAKE_AGENT", "1")
-		t.Setenv("AGENTSVIEW_FAKE_RESPONSE", response)
-		executable, err := os.Executable()
-		require.NoError(t, err)
-		source, err := os.Open(executable)
-		require.NoError(t, err)
-		defer source.Close()
-		target, err := os.Create(filepath.Join(os.Getenv("PATH"), name+".exe"))
-		require.NoError(t, err)
-		_, err = io.Copy(target, source)
-		require.NoError(t, err)
-		require.NoError(t, target.Close())
+		// Write small .cmd shims instead of copying the ~200 MB test binary per
+		// subtest. Each fresh .exe copy triggers disk I/O and Windows Defender
+		// scanning that can exceed agentmcp's 10s probe timeout.
+		if name == "codex" {
+			executable, err := os.Executable()
+			require.NoError(t, err)
+			quoted := `"` + strings.ReplaceAll(executable, "%", "%%") + `"`
+			script := "@echo off\r\nset \"AGENTSVIEW_FAKE_AGENT=codex\"\r\n" + quoted + "\r\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name+".cmd"), []byte(script), 0o755))
+			return
+		}
+		body := strings.ReplaceAll(response, `\n`, "\n")
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".txt"), []byte(body), 0o600))
+		script := fmt.Sprintf("@type \"%%~dp0%s.txt\"\r\n@exit /b 0\r\n", name)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".cmd"), []byte(script), 0o755))
 		return
 	}
 	script := "#!/bin/sh\nprintf '" + response + "'\n"
 	if name == "codex" {
 		script = "#!/bin/sh\nread line\nprintf '{\"id\":1,\"result\":{}}\\n'\nread line\nread line\nprintf '{\"id\":2,\"result\":{\"data\":[{\"name\":\"agentsview\",\"tools\":{\"search_content\":{}}}]}}\\n'\nwhile read line; do :; done\n"
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), name), []byte(script), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
 }
 
 func memoryStatusServer(t *testing.T, status service.MemoryStatus) *httptest.Server {
