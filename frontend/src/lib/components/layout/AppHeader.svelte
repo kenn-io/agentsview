@@ -784,16 +784,6 @@
       gap: 0;
     }
 
-    /* The page menu is as wide as its label, not the longest one, and keeps
-       about five characters before the ellipsis when the row is short. */
-    :global(:root .kit-top-bar__nav-select .kit-select-dropdown__value-box) {
-      min-width: 6ch;
-    }
-
-    :global(:root .kit-top-bar__nav-select .kit-select-dropdown__value-box::after) {
-      content: none;
-    }
-
     .header-home {
       display: none;
     }
