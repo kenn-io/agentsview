@@ -224,12 +224,17 @@ describe("AppHeader export actions", () => {
     },
   );
 
-  it("leaves the transcript controls to the session header on wide screens", async () => {
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-    expect(document.querySelector(".view-trigger")).toBeNull();
-    expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
-  });
+  it.each([false, true])(
+    "leaves the transcript controls to the session header when mobile=%s",
+    async (mobile) => {
+      ui.isMobileViewport = mobile;
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+      expect(document.querySelector(".view-trigger")).toBeNull();
+      expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
+      expect(document.querySelector('button[aria-label^="Toggle sort order"]')).toBeNull();
+    },
+  );
 
   it("copies markdown export link from the actions menu", async () => {
     component = mount(AppHeader, { target: document.body });
@@ -311,27 +316,6 @@ describe("AppHeader export actions", () => {
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "/tmp/agentsview/sessions/session-123.jsonl",
     );
-  });
-
-  it("shows the transcript controls in the top bar on narrow screens", async () => {
-    ui.isMobileViewport = true;
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    const followButton = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Follow latest messages"]',
-    )!;
-    expect(followButton.getAttribute("aria-pressed")).toBe("false");
-
-    followButton.click();
-    await tick();
-    expect(ui.followLatest).toBe(true);
-    expect(followButton.getAttribute("aria-pressed")).toBe("true");
-
-    followButton.click();
-    await tick();
-    expect(ui.followLatest).toBe(false);
-    expect(followButton.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("keeps the sidebar toggle out of the desktop title bar", async () => {
@@ -683,14 +667,23 @@ describe("AppHeader export actions", () => {
     const button = (label: string) =>
       document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-    it("moves Theme and Settings into More actions", async () => {
+    const menuOnly = ["Toggle theme", "Settings", "Keyboard shortcuts"];
+
+    it("keeps search and Sync as buttons and moves the rest into More actions", async () => {
       stubMatchMediaWidth(390);
       component = mount(AppHeader, { target: document.body });
       await tick();
 
-      expect(button("Toggle theme")).toBeNull();
-      expect(button("Settings")).toBeNull();
-      expect(button("Keyboard shortcuts")).not.toBeNull();
+      for (const label of menuOnly) expect(button(label)).toBeNull();
+      expect(document.querySelector(".search-hint")).toBeNull();
+      expect(button("Sync sessions")).not.toBeNull();
+
+      onTestFinished(() => {
+        ui.activeModal = null;
+      });
+      button("Search sessions...")!.click();
+      await tick();
+      expect(ui.activeModal).toBe("commandPalette");
 
       const theme = ui.theme;
       onTestFinished(() => {
@@ -702,23 +695,25 @@ describe("AppHeader export actions", () => {
       expect(ui.theme).not.toBe(theme);
 
       await openMoreActions();
+      menuItem("Keyboard shortcuts")!.click();
+      await tick();
+      expect(ui.activeModal).toBe("shortcuts");
+
+      await openMoreActions();
       menuItem("Settings")!.click();
       await tick();
       expect(router.route).toBe("settings");
     });
 
-    // 560px is above the 480px gate but below kit-ui's 640px compact
-    // breakpoint, so a wider gate fails here.
-    it("keeps Theme and Settings as buttons above 480px", async () => {
-      stubMatchMediaWidth(560);
+    it("keeps every control as a button above 640px", async () => {
+      stubMatchMediaWidth(700);
       component = mount(AppHeader, { target: document.body });
       await tick();
 
-      expect(button("Toggle theme")).not.toBeNull();
-      expect(button("Settings")).not.toBeNull();
+      for (const label of menuOnly) expect(button(label)).not.toBeNull();
+      expect(document.querySelector(".search-hint")).not.toBeNull();
       await openMoreActions();
-      expect(menuItem("Toggle theme")).toBeUndefined();
-      expect(menuItem("Settings")).toBeUndefined();
+      for (const label of menuOnly) expect(menuItem(label)).toBeUndefined();
     });
   });
 

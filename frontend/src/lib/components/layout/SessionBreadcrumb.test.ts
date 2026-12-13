@@ -1172,24 +1172,28 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it("shows the transcript controls beside the title only on wide screens", async () => {
-    ui.isMobileViewport = false;
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: { session: makeSession("claude"), onBack: () => {} },
-    });
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
-    expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
-    ).not.toBeNull();
-
-    ui.isMobileViewport = true;
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
-    ui.isMobileViewport = false;
-    unmount(component);
-  });
+  it.each([false, true])(
+    "shows the transcript controls in the session header when mobile=%s",
+    async (mobile) => {
+      ui.isMobileViewport = mobile;
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session: makeSession("claude"), onBack: () => {} },
+      });
+      await tick();
+      expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
+      const follow = document.querySelector<HTMLButtonElement>(
+        '.session-breadcrumb button[aria-label="Follow latest messages"]',
+      )!;
+      const followLatest = ui.followLatest;
+      follow.click();
+      await tick();
+      expect(ui.followLatest).toBe(!followLatest);
+      ui.followLatest = followLatest;
+      ui.isMobileViewport = false;
+      unmount(component);
+    },
+  );
 
   it("keeps the transcript controls when the session details are missing", async () => {
     ui.isMobileViewport = false;
@@ -1211,6 +1215,7 @@ describe("SessionBreadcrumb", () => {
 
     afterEach(() => {
       window.matchMedia = original;
+      ui.isMobileViewport = false;
     });
 
     // Document order is the Tab order; return each landmark's position in it.
@@ -1252,6 +1257,17 @@ describe("SessionBreadcrumb", () => {
       expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
     });
 
+    it("puts the transcript controls ahead of the actions on a mobile two-row header", async () => {
+      stubMatchMediaWidth(700);
+      ui.isMobileViewport = true;
+      mount(SessionBreadcrumb, {
+        target: document.body,
+        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      });
+      await tick();
+      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
+    });
+
     it("keeps the phone strip order with the actions last", async () => {
       stubMatchMediaWidth(400);
       ui.isMobileViewport = true;
@@ -1260,7 +1276,7 @@ describe("SessionBreadcrumb", () => {
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["grade", "id", "actions"]);
+      expect(tabOrder()).toEqual(["view", "grade", "id", "actions"]);
     });
 
     it("keeps the open menu open when the header moves it to the other row", async () => {

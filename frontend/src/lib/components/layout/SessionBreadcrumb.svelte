@@ -218,9 +218,9 @@
   }
 
   // Above phone width the header is two rows: the title with its actions,
-  // then the session metadata. From 1100px the transcript controls join
-  // the title row; below that they start the metadata row. The markup
-  // follows these rows directly (instead of CSS order) so keyboard focus
+  // then the session metadata. From 1100px, and on a mobile viewport, the
+  // transcript controls join the title row; otherwise they start the
+  // metadata row. The markup follows these rows directly (instead of CSS order) so keyboard focus
   // moves through the header in the order it reads. Keep the widths in
   // step with the media queries in the style block.
   const twoRowQuery = new MediaQuery("min-width: 641px");
@@ -394,7 +394,7 @@
       {session?.display_name ?? session?.project ?? ""}
     </span>
   {/if}
-  {#if twoRowHeader && wideHeader && !ui.isMobileViewport}
+  {#if twoRowHeader && (wideHeader || ui.isMobileViewport)}
     <TranscriptControls />
   {/if}
   {#if session && twoRowHeader}
@@ -406,7 +406,7 @@
   {/if}
   <!-- Outside the session check: the transcript controls must stay usable
        when the session details fail to load but its messages do not. -->
-  {#if !ui.isMobileViewport && !(twoRowHeader && wideHeader)}
+  {#if !(twoRowHeader && (wideHeader || ui.isMobileViewport))}
     <TranscriptControls />
   {/if}
   {#if session}

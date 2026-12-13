@@ -84,6 +84,7 @@
   "header_actions_publish_public": "공개 Gist 게시",
   "header_actions_publish_secret": "비밀 Gist 게시",
   "header_actions_more_actions": "추가 작업",
+  "header_actions_more_actions_status": "추가 작업: {status}",
   "header_actions_refresh_data": "데이터 새로고침",
   "header_actions_refresh_data_shortcut": "데이터 새로고침 (r)",
   "header_actions_sync_sessions": "세션 동기화",

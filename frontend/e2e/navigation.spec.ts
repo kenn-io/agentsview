@@ -267,59 +267,99 @@ test.describe("Top bar current tab", () => {
 test.describe("phone top bar", () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  // Answers Sync here, so a tap starts no sync on the shared server.
-  async function stubSync(page: import("@playwright/test").Page) {
-    await page.route("**/api/v1/sync", (route) =>
-      route.fulfill({ status: 200, contentType: "text/event-stream", body: "" }),
-    );
+  type Page = import("@playwright/test").Page;
+  type Locator = import("@playwright/test").Locator;
+
+  const SESSION = "/sessions/test-session-small-5";
+
+  // A trial tap runs Playwright's hit test, so it fails on a covered control.
+  async function takesOwnTaps(controls: Locator[]) {
+    for (const control of controls) await control.tap({ trial: true });
   }
 
-  // Taps Sync and Keyboard shortcuts after checking no top-bar control
-  // runs past the right edge. A tap the collapsed nav dropdown
-  // intercepted would fail here.
-  async function tapHeaderActions(page: import("@playwright/test").Page) {
-    const bar = page.locator(".kit-top-bar");
-    await expect(bar.locator(".kit-top-bar__nav-select")).toBeVisible();
-
-    // FitStages keeps its wider search stage as a hidden probe.
-    const offscreen = await bar.evaluate((el) =>
-      Array.from(el.querySelectorAll("button"))
+  async function expectNothingPastRightEdge(page: Page) {
+    // FitStages keeps a hidden probe stage that is allowed to be wider.
+    const offscreen = await page.locator(".kit-top-bar, .session-breadcrumb").evaluateAll((bars) =>
+      bars
+        .flatMap((bar) => Array.from(bar.querySelectorAll("button")))
         .filter((b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden")
+        // The details strip scrolls sideways, so its items may sit past the edge.
+        .filter((b) => !b.closest(".meta-groups"))
         .filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5)
         .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
     );
     expect(offscreen).toEqual([]);
-
-    const syncRequest = page.waitForRequest(
-      (request) => request.method() === "POST" && request.url().endsWith("/api/v1/sync"),
-    );
-    await bar.getByRole("button", { name: "Sync sessions", exact: true }).tap();
-    await syncRequest;
-
-    await bar.getByRole("button", { name: "Keyboard shortcuts", exact: true }).tap();
-    const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
-    await expect(shortcuts).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(shortcuts).toBeHidden();
   }
 
-  for (const width of [360, 390, 430, 480]) {
-    test(`every header control takes its own taps at ${width}px`, async ({ page }) => {
-      await stubSync(page);
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto("/sessions");
-      await tapHeaderActions(page);
+  async function expectPageNameWhole(page: Page, name: string) {
+    const value = page.locator(".kit-top-bar__nav-select .kit-select-dropdown__value");
+    await expect(value).toHaveText(name);
+    expect(await value.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
 
-      const bar = page.locator(".kit-top-bar");
-      await bar.getByRole("button", { name: "More actions" }).tap();
-      await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
+  function barButtons(page: Page) {
+    const bar = page.locator(".kit-top-bar");
+    return [
+      bar.getByRole("button", { name: "Search sessions...", exact: true }),
+      bar.getByRole("button", { name: "Sync sessions", exact: true }),
+      bar.getByRole("button", { name: /^More actions/ }),
+    ];
+  }
+
+  function sessionControls(page: Page) {
+    const header = page.locator(".session-breadcrumb");
+    return [
+      header.locator(".view-trigger"),
+      header.getByRole("button", { name: "Follow latest messages", exact: true }),
+      header.getByRole("button", { name: /^Toggle sort order/ }),
+    ];
+  }
+
+  for (const width of [360, 390, 430, 560, 640]) {
+    for (const [path, name] of [
+      ["/sessions", "Sessions"],
+      ["/recent-edits", "Recent Edits"],
+      [SESSION, "Sessions"],
+    ] as const) {
+      test(`${path} shows the page name and every control at ${width}px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(path);
+        const controls = barButtons(page);
+        if (path === SESSION) controls.push(...sessionControls(page));
+        await takesOwnTaps(controls);
+        await expectPageNameWhole(page, name);
+        await expectNothingPastRightEdge(page);
+      });
+    }
+  }
+
+  test("More actions opens Keyboard shortcuts at 360px", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/sessions");
+    await page.getByRole("button", { name: "More actions" }).tap();
+    await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).tap();
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  });
+
+  for (const width of [641, 760]) {
+    test(`the session controls share the title's row at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      await takesOwnTaps(sessionControls(page));
+      await expectNothingPastRightEdge(page);
+
+      const title = (await page.locator(".breadcrumb-current").boundingBox())!;
+      expect(title.width).toBeGreaterThan(0);
+      for (const control of sessionControls(page)) {
+        const box = (await control.boundingBox())!;
+        const middle = box.y + box.height / 2;
+        expect(middle).toBeGreaterThan(title.y);
+        expect(middle).toBeLessThan(title.y + title.height);
+      }
     });
   }
 
-  test("a running browser import keeps every header control tappable at 360px", async ({
-    page,
-  }) => {
-    await stubSync(page);
+  test("a running browser import shows on More actions at 360px", async ({ page }) => {
     await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
       route.fulfill({ json: { connected: true } }),
     );
@@ -337,11 +377,16 @@ test.describe("phone top bar", () => {
     await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(bar.locator(".import-btn")).toBeVisible();
 
-    await tapHeaderActions(page);
-    await bar.getByRole("button", { name: "More actions" }).tap();
-    await expect(page.getByRole("menuitem", { name: "Import conversations" })).toBeVisible();
+    const more = bar.getByRole("button", { name: /^More actions: Claude\.ai Sync is running/ });
+    await expect(more.locator(".sync-spinner")).toBeVisible();
+    await takesOwnTaps(barButtons(page));
+    await expectPageNameWhole(page, "Sessions");
+    await expectNothingPastRightEdge(page);
+
+    await more.tap();
+    await page.getByRole("menuitem", { name: "Import conversations" }).tap();
+    await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
   });
 });
 

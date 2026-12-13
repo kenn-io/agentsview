@@ -3,6 +3,7 @@
   import {
     FitStages,
     KbdBadge,
+    MEDIA,
     Menu,
     MenuContent,
     MenuItem,
@@ -43,7 +44,6 @@
   import { copyToClipboard } from "../../utils/clipboard.js";
   import { reportTelemetry } from "../../utils/telemetry.js";
   import ProjectTypeahead from "./ProjectTypeahead.svelte";
-  import TranscriptControls from "./TranscriptControls.svelte";
   import ImportModal from "../import/ImportModal.svelte";
   import { browserSync, browserSyncPlatforms } from "../../stores/browserSync.svelte.js";
 
@@ -58,9 +58,16 @@
    * side-region snippets read it to drop their labels. */
   let navCollapsed = $state(false);
 
-  /** Phone widths can't fit every right-region button beside the nav
-   * dropdown, so Theme and Settings move into the More actions menu. */
-  const compact = new MediaQuery("(max-width: 480px)");
+  /** Phone widths can't fit every control beside the nav dropdown: search
+   * shrinks to an icon button, and Theme, Settings, Keyboard shortcuts, and
+   * a running import move into the More actions menu. */
+  const phone = new MediaQuery(MEDIA.compact);
+
+  const moreActionsLabel = $derived(
+    phone.current && browserSync.running
+      ? m.header_actions_more_actions_status({ status: syncingLabel })
+      : m.header_actions_more_actions(),
+  );
 
   const frictionNavVisible = $derived(sync.serverVersion?.friction_readable === true);
 
@@ -157,6 +164,10 @@
   </button>
 {/snippet}
 
+{#snippet searchRegion()}
+  <FitStages class="search-fit" stages={[searchField, searchIconOnly]} />
+{/snippet}
+
 <!-- kit-ui charges the 16px gap before the search field to the collapse
      math, so 284 keeps the tabs collapsing at the same window width as a
      300px field did before that gap was counted. -->
@@ -166,7 +177,8 @@
   compact
   onchange={(id) => router.navigate(id as Route)}
   bind:collapsed={navCollapsed}
-  searchMinWidth={navCollapsed ? 48 : 284}
+  search={phone.current ? undefined : searchRegion}
+  searchMinWidth={phone.current ? undefined : navCollapsed ? 48 : 284}
   ariaLabel={m.nav_primary()}
 >
   {#snippet left()}
@@ -214,16 +226,16 @@
     </span>
   {/snippet}
 
-  {#snippet search()}
-    <FitStages class="search-fit" stages={[searchField, searchIconOnly]} />
-  {/snippet}
-
   {#snippet right()}
-    <!-- On wide screens the transcript controls sit beside the session
-         title instead, so this bar stays the same on every page. -->
-    {#if hasActiveSession && ui.isMobileViewport}
-      <TranscriptControls />
-      <span class="header-divider"></span>
+    {#if phone.current}
+      <button
+        class="header-btn"
+        onclick={openCommandPalette}
+        title={m.nav_search_sessions_shortcut({ shortcut: `${modKey} K` })}
+        aria-label={m.nav_search_sessions()}
+      >
+        <SearchIcon size="16" aria-hidden="true" />
+      </button>
     {/if}
 
     {#if !sync.archiveOnly}
@@ -254,10 +266,14 @@
     <Menu align="end">
       <MenuTrigger
         class="header-btn overflow-btn"
-        title={m.header_actions_more_actions()}
-        ariaLabel={m.header_actions_more_actions()}
+        title={moreActionsLabel}
+        ariaLabel={moreActionsLabel}
       >
-        <MoreHorizontalIcon size="16" aria-hidden="true" />
+        {#if phone.current && browserSync.running}
+          <span class="sync-spinner" aria-hidden="true"><Spinner size={16} /></span>
+        {:else}
+          <MoreHorizontalIcon size="16" aria-hidden="true" />
+        {/if}
       </MenuTrigger>
       <MenuContent ariaLabel={m.header_actions_more_actions()}>
         {#if hasActiveSession}
@@ -299,7 +315,7 @@
             ? m.header_actions_import_unavailable()
             : m.header_actions_import_conversations()}
         </MenuItem>
-        {#if compact.current}
+        {#if phone.current}
           <MenuSeparator />
           <MenuItem onselect={() => ui.toggleTheme()}>
             {#snippet icon()}
@@ -311,13 +327,17 @@
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
             {m.header_actions_settings()}
           </MenuItem>
+          <MenuItem onselect={() => (ui.activeModal = "shortcuts")}>
+            {#snippet icon()}<CircleQuestionMarkIcon size="14" />{/snippet}
+            {m.header_actions_keyboard_shortcuts()}
+          </MenuItem>
         {/if}
       </MenuContent>
     </Menu>
 
-    <!-- A running browser Sync keeps a visible Import button so its
-         progress is never hidden in the menu. -->
-    {#if browserSync.running}
+    <!-- A running browser Sync keeps its progress visible: an Import
+         button here, or the spinner on More actions at phone width. -->
+    {#if browserSync.running && !phone.current}
     <button
         class="import-btn"
         onclick={() => {
@@ -342,7 +362,7 @@
       </button>
     {/if}
 
-    {#if !compact.current}
+    {#if !phone.current}
       <span class="header-divider"></span>
 
       <button
@@ -367,16 +387,16 @@
       >
         <SettingsIcon size="16" aria-hidden="true" />
       </button>
-    {/if}
 
-    <button
-      class="header-btn help-btn"
-      onclick={() => (ui.activeModal = "shortcuts")}
-      title={m.header_actions_keyboard_shortcuts_shortcut()}
-      aria-label={m.header_actions_keyboard_shortcuts()}
-    >
-      <CircleQuestionMarkIcon size="16" aria-hidden="true" />
-    </button>
+      <button
+        class="header-btn help-btn"
+        onclick={() => (ui.activeModal = "shortcuts")}
+        title={m.header_actions_keyboard_shortcuts_shortcut()}
+        aria-label={m.header_actions_keyboard_shortcuts()}
+      >
+        <CircleQuestionMarkIcon size="16" aria-hidden="true" />
+      </button>
+    {/if}
   {/snippet}
 </TopBar>
 
@@ -680,14 +700,11 @@
     }
   }
 
-  /* 640px: minimal mode — collapse further */
+  /* 640px: phone bar. The logo goes so the page name fits; the nav
+   * dropdown still reaches Sessions. */
   @media (max-width: 640px) {
-    .header-title {
+    .header-home {
       display: none;
-    }
-
-    .search-hint {
-      padding: 0 8px;
     }
   }
 
