@@ -1661,7 +1661,9 @@ type ParsedSession struct {
 	// SourceRootPath is the git root the source recorded as exact bytes; empty
 	// means the source recorded none or only a lossy spelling.
 	SourceRootPath string
-	GitBranch      string
+	// SourceRepositoryPath is the main checkout of SourceRootPath as recorded by the source.
+	SourceRepositoryPath string
+	GitBranch            string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote       string

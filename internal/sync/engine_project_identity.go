@@ -121,24 +121,37 @@ func (e *Engine) projectIdentityObservationForWrite(
 	return obs, true
 }
 
+// Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
-		obs = withSourceRecordedRoot(obs, pw, s)
+		obs = e.withSourceRecordedRoot(obs, pw, s)
 	}
 	return obs, ok
 }
 
 // withSourceRecordedRoot marks the observation's root verified when the
 // source recorded that same folder. With no checkout on disk, the root the
-// source recorded stands in for the repository.
-func withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+// source recorded stands in for the repository. A Grok linked worktree keeps
+// its link only when its recorded root and checkout are the ones on disk.
+func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	root, repo, exact := sourceRecordedRoot(pw, s)
+	if parser.AgentType(s.Agent) == parser.AgentGrok && obs.WorktreeRelationship == export.WorktreeLinked {
+		if exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
+			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
+			worktree, rootErr := evalSymlinks(root)
+			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
+				obs.PathExact = true
+				return obs
+			}
+		}
+		obs.RepositoryPath, obs.WorktreeRelationship = "", export.WorktreeUnknown
+	}
 	if obs.RepositoryPath == "" {
 		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, repo
 		obs.WorktreeName = filepath.Base(root)
 	}
-	obs.PathExact = exact && obs.RootPath == root
+	obs.PathExact = exact && filepath.Clean(obs.RootPath) == filepath.Clean(root)
 	return obs
 }
 

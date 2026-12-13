@@ -1340,6 +1340,24 @@ func (d *DB) CopyExcludedSessionsFrom(
 	return nil
 }
 
+const keepRebuiltLinkedWorktreeSQL = `NOT (
+	session_project_identity_snapshots.path_exact = 1
+	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+	AND session_project_identity_snapshots.machine = excluded.machine
+	AND excluded.worktree_relationship = 'unknown'
+	AND excluded.remote_resolution != 'ambiguous'
+	AND excluded.normalized_remote IN ('', session_project_identity_snapshots.normalized_remote)
+	AND (
+		(session_project_identity_snapshots.root_path = excluded.root_path
+			AND excluded.repository_path IN ('', excluded.root_path)
+			AND excluded.worktree_root_path IN ('', excluded.root_path))
+		OR (NOT excluded.path_exact
+			AND excluded.normalized_remote = '' AND trim(excluded.git_remote) = '' AND trim(excluded.recorded_git_remote) = ''
+			AND excluded.repository_path = '' AND excluded.worktree_root_path IN ('', excluded.root_path)
+			AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path))
+	)
+)`
+
 // CopySessionMetadataFrom merges user-managed data from the
 // source DB into sessions that were re-synced into this DB.
 // This preserves display_name, deleted_at, starred_sessions, pinned_messages,
@@ -1962,7 +1980,7 @@ func (d *DB) CopySessionMetadataFrom(
 							AND session_project_identity_snapshots.repository_path = excluded.repository_path
 							AND excluded.worktree_root_path IN ('', session_project_identity_snapshots.worktree_root_path)
 						THEN 1 ELSE excluded.path_exact END
-			WHERE NOT (
+			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
 			) AND NOT (
@@ -1980,6 +1998,10 @@ func (d *DB) CopySessionMetadataFrom(
 				AND trim(session_project_identity_snapshots.git_remote) != ''
 				AND excluded.remote_resolution = 'resolved'
 				AND excluded.normalized_remote != session_project_identity_snapshots.normalized_remote
+				AND NOT (session_project_identity_snapshots.path_exact = 1
+					AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
+					AND excluded.worktree_relationship = 'unknown'
+					AND excluded.root_path = session_project_identity_snapshots.root_path)
 				AND excluded.machine = session_project_identity_snapshots.machine
 				AND (
 					(trim(excluded.root_path) != '' AND excluded.root_path = session_project_identity_snapshots.root_path)

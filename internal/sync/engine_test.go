@@ -12825,3 +12825,37 @@ func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 	assert.Equal(t, 1, stats.Deferred)
 	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
 }
+
+func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
+	home := t.TempDir()
+	original := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = original })
+	for _, tc := range []struct {
+		root, repo string
+		linked     bool
+	}{
+		{filepath.Join(home, "work"), filepath.Join(home, "repo"), true},
+		{filepath.Join(home, "work"), filepath.Join(home, "Documents", "repo"), false},
+		{filepath.Join(home, "Documents", "work"), filepath.Join(home, "repo"), false},
+	} {
+		var probed []string
+		evalSymlinks = func(path string) (string, error) {
+			probed = append(probed, path)
+			return path, nil
+		}
+		e := &Engine{goos: "darwin", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
+			"local\x00" + tc.root: {rootPath: tc.root, repositoryPath: tc.repo, worktreeRootPath: tc.root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
+		}}
+		s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: tc.root}
+		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.root, SourceRootPath: tc.root, SourceRepositoryPath: tc.repo}}
+		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+		require.True(t, ok)
+		if tc.linked {
+			assert.Equal(t, export.WorktreeLinked, obs.WorktreeRelationship)
+			assert.ElementsMatch(t, []string{tc.root, tc.repo}, probed)
+		} else {
+			assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
+			assert.Empty(t, probed)
+		}
+	}
+}

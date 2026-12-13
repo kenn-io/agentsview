@@ -195,20 +195,20 @@ func ParseGrokSummary(
 
 	result := ParseResult{
 		Session: ParsedSession{
-			ID:                 "grok:" + rawID,
-			Project:            project,
-			Machine:            machine,
-			Agent:              AgentGrok,
-			SessionKind:        sessionKind,
-			ParentSessionID:    parentSessionID,
-			RelationshipType:   relationshipType,
-			Cwd:                cwd,
-			SourceRootPath:     grokSourceRoot(summary),
-			GitBranch:          summary.HeadBranch,
-			SourceSessionID:    rawID,
-			SourceVersion:      sourceVersion,
-			TranscriptFidelity: transcriptFidelity,
-			MalformedLines:     malformed,
+			ID:               "grok:" + rawID,
+			Project:          project,
+			Machine:          machine,
+			Agent:            AgentGrok,
+			SessionKind:      sessionKind,
+			ParentSessionID:  parentSessionID,
+			RelationshipType: relationshipType,
+			Cwd:              cwd, SourceRootPath: grokSourceRoot(summary),
+			SourceRepositoryPath: grokSourceRepository(summary),
+			GitBranch:            summary.HeadBranch,
+			SourceSessionID:      rawID,
+			SourceVersion:        sourceVersion,
+			TranscriptFidelity:   transcriptFidelity,
+			MalformedLines:       malformed,
 			FirstMessage: truncate(
 				strings.ReplaceAll(firstPrompt, "\n", " "),
 				300,
@@ -1281,13 +1281,27 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 
 // grokSourceRoot returns the recorded git root only when it is an absolute
 // path with exact bytes. The producer converts paths with to_string_lossy, so
-// a replacement character marks bytes that cannot be recovered.
+// a replacement character marks bytes that cannot be recovered. A worktree
+// fork records no git root, so its cwd, the worktree Grok created, stands in.
 func grokSourceRoot(summary grokSummaryFields) string {
-	root := summary.GitRootDir
-	if !filepath.IsAbs(root) || !utf8.ValidString(root) || strings.ContainsRune(root, utf8.RuneError) {
+	root := firstPath(summary.GitRootDir, summary.Cwd)
+	if !grokExactPath(root) || root != summary.GitRootDir && summary.ProducerSessionKind != "worktree" {
 		return ""
 	}
 	return root
+}
+
+func grokExactPath(path string) bool {
+	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, utf8.RuneError)
+}
+
+func grokSourceRepository(summary grokSummaryFields) string {
+	root := grokSourceRoot(summary)
+	source := summary.SourceWorkspaceDir
+	if summary.ProducerSessionKind != "worktree" || root == "" || !grokExactPath(source) {
+		return ""
+	}
+	return source
 }
 
 func grokProjectAndCwd(

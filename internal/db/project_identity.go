@@ -1388,6 +1388,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		}
 		notOlder := !hasExistingObservedAt || obs.ObservedAt.IsZero() || !obs.ObservedAt.Before(existingObservedAt)
 		liveRemoteUpdate = !obs.SourceRecorded &&
+			(!obs.PathExact || obs.WorktreeRelationship != export.WorktreeLinked || existingNormalizedRemote == "" || (existingPathExact && existingRepoPath == obs.RepositoryPath)) &&
 			strings.TrimSpace(existingRecordedRemote) == "" &&
 			existing == export.ProjectResolutionResolved &&
 			obs.RemoteResolution == export.ProjectResolutionResolved &&
@@ -1399,6 +1400,12 @@ func upsertSessionProjectIdentitySnapshotExec(
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			existingRepoPath == obs.RepositoryPath && (existingWorktreeRoot == "" || existingWorktreeRoot == obs.WorktreeRootPath)
+		confirmsLinkedPaths := obs.PathExact && (!existingPathExact || existingRepoPath == existingRoot) &&
+			obs.WorktreeRelationship == export.WorktreeLinked &&
+			(existingNormalizedRemote == "" || existingNormalizedRemote == obs.NormalizedRemote) &&
+			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
+			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
 		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
 		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !adoptsSourceRoot &&
 			(existing == export.ProjectResolutionResolved ||
@@ -1406,6 +1413,15 @@ func upsertSessionProjectIdentitySnapshotExec(
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
 					(obs.Key == "" || strings.TrimSpace(existingKey) != "")))
 		if preserveExisting {
+			if confirmsLinkedPaths {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE session_project_identity_snapshots
+					SET path_exact = 1, repository_path = ?, worktree_root_path = ?, worktree_relationship = ?
+					WHERE session_id = ?`,
+					obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship, obs.SessionID); err != nil {
+					return fmt.Errorf("verifying linked worktree paths: %w", err)
+				}
+			}
 			if err := recordPreservedEvidenceExec(
 				ctx, tx, obs, confirmsStoredPaths, existingRecordedRemote,
 			); err != nil {
