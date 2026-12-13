@@ -5132,8 +5132,23 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			)
 			break
 		}
+		baselinePage := page
+		if len(baselineTracker.failedPaths) > 0 {
+			baselinePage = make([]reconciliationCandidate, 0, len(page))
+			for _, candidate := range page {
+				if _, failed := baselineTracker.failedPaths[candidate.Path]; !failed {
+					baselinePage = append(baselinePage, candidate)
+				}
+			}
+			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), nil); err != nil {
+				stats.RecordFailed()
+				stats.Aborted = true
+				retErr = err
+				break
+			}
+		}
 		baselineCandidates, baselineAdmitted, err := authority.eligibleBaselines(
-			ctx, page, baselineTracker.list(),
+			ctx, baselinePage, baselineTracker.list(),
 		)
 		cacheWrites := baselineTracker.listCacheWrites()
 		if err != nil {
@@ -5259,7 +5274,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			completed:   completedScopes,
 			cause:       discoveryErr,
 			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
-			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
+			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
 		}
 		if yielded && incomplete.retryCauses == "" {
@@ -9509,6 +9524,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			stats.fileFailures++
 			stats.retainFailedPath(r.path)
+			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+				if tracker.failedPaths == nil {
+					tracker.failedPaths = make(map[string]struct{})
+				}
+				tracker.failedPaths[r.path] = struct{}{}
+			}
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}

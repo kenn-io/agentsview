@@ -1754,7 +1754,7 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, so
 			}}, ResultSetComplete: true,
 		}
 	}
-	deferredPath := sources[deferredFixtureIndex].Key
+	deferredPath := sources[min(deferredFixtureIndex, len(sources)-1)].Key
 	deferred := outcomes[deferredPath]
 	deferred.Results[0].Result.Session.ID = "forked-child"
 	deferred.Results[0].Result.Session.ParentSessionID = "codex:missing-parent"
