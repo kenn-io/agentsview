@@ -12827,16 +12827,16 @@ func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 }
 
 func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
-	const home = "/Users/example"
+	home := t.TempDir()
 	original := evalSymlinks
 	t.Cleanup(func() { evalSymlinks = original })
 	for _, tc := range []struct {
 		root, repo string
 		linked     bool
 	}{
-		{home + "/work", home + "/repo", true},
-		{home + "/work", home + "/Documents/repo", false},
-		{home + "/Documents/work", home + "/repo", false},
+		{filepath.Join(home, "work"), filepath.Join(home, "repo"), true},
+		{filepath.Join(home, "work"), filepath.Join(home, "Documents", "repo"), false},
+		{filepath.Join(home, "Documents", "work"), filepath.Join(home, "repo"), false},
 	} {
 		var probed []string
 		evalSymlinks = func(path string) (string, error) {
