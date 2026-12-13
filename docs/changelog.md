@@ -13,8 +13,10 @@ The latest release is
 
 - The built-in semantic search model changes to Granite 30M. Existing users of
   the default Nomic recipe get the new model and index in the background, with
-  keyword search available until indexing finishes. Configs that name a model
-  or customize the recipe stay on their current model. After migration, a
+  keyword search available until indexing finishes. Besides the 63 MB model,
+  this may download the local server and, on supported NVIDIA machines, a GPU
+  pack of up to about 825 MB. Configs that name a model or customize the recipe
+  stay on their current model. After migration, a
   PostgreSQL replica that adopts the recipe needs its endpoint to serve Granite
   30M and its old Nomic generation removed with `agentsview replica pg vectors drop <id>`.
 - If you installed a PostgreSQL or ClickHouse auto-push service from Homebrew

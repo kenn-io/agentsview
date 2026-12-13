@@ -526,10 +526,8 @@ func (a recallSearcherAdapter) SearchRecall(
 		return nil, false, db.RecallVectorSnapshot{}, translateRecallSearchError(err)
 	}
 	if stale {
-		return nil, false, db.RecallVectorSnapshot{}, fmt.Errorf(
-			"%w: recall index is stale: run 'agentsview index embeddings build --store recall'",
-			db.ErrSemanticUnavailable,
-		)
+		return nil, false, db.RecallVectorSnapshot{}, staleIndexError(ctx, a.ix, space, translateRecallSearchError,
+			"recall index is stale: if it isn't rebuilding automatically, run 'agentsview index embeddings build --store recall'")
 	}
 	hits, exhausted, err := a.ix.SearchPage(ctx, a.enc, query, limit)
 	if err != nil {
@@ -665,9 +663,8 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 			fmt.Errorf("checking embedding index staleness: %w", err))
 	}
 	if stale {
-		return nil, 0, db.NewSemanticUnavailableError(
-			"index is stale (embedding config changed): run " +
-				"'agentsview index embeddings build --full-rebuild'")
+		return nil, 0, staleIndexError(ctx, a.ix, a.space, translateSearchError,
+			"index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
 	}
 
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
@@ -742,6 +739,18 @@ func translateSearchError(err error) error {
 	default:
 		return err
 	}
+}
+
+// staleIndexError reports build progress when a replacement index is being
+// built, and otherwise returns the rebuild guidance.
+func staleIndexError(
+	ctx context.Context, ix *vector.Index, space embedmodel.Descriptor,
+	translate func(error) error, guidance string,
+) error {
+	if err := ix.ReplacementProgress(ctx, space); err != nil {
+		return translate(err)
+	}
+	return db.NewSemanticUnavailableError(guidance)
 }
 
 // translateRecallSearchError preserves the shared semantic error taxonomy but
@@ -959,6 +968,13 @@ func setupVectorServing(
 	if messageAuto || cfg.Vector.Embed.Recall {
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
 		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
+			var automatic []*vector.Index
+			if messageAuto {
+				automatic = append(automatic, ix)
+			}
+			if cfg.Vector.Embed.Recall {
+				automatic = append(automatic, recallIX)
+			}
 			migrationDone = make(chan struct{})
 			go func() {
 				defer close(migrationDone)
@@ -969,7 +985,7 @@ func setupVectorServing(
 					if cfg.Vector.Embed.Recall {
 						recallScheduler.Notify()
 					}
-				}, time.Minute, ix, recallIX)
+				}, time.Minute, automatic...)
 			}()
 		}
 	}

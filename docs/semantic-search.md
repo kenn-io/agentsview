@@ -62,7 +62,9 @@ off its list, or that AgentsView can't read, changes nothing.
 The default recipe uses Granite 30M with 384 dimensions, 1,500 input characters,
 512 context tokens, and empty query and document prefixes. The model download is
 about 63 MB. Users of the default Nomic recipe get Granite 30M in the background;
-keyword search remains available while the new index builds. Configs that name a
+keyword search remains available while the new index builds. Besides the model,
+this automatic migration may download the local server and, on supported NVIDIA
+machines, a GPU pack of up to about 825 MB. Configs that name a
 model or customize the recipe keep their settings, including empty prefixes.
 Granite 30M and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
 `nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
@@ -1194,8 +1196,8 @@ the errors below.
 | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[vector]` not enabled                                                                                          | `vector search is not enabled: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on` (from `agentsview index embeddings ...`)                             |
 | No `VectorSearcher` wired (index never built, or a PG or ClickHouse replica with no matching pushed generation) | `semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on`                                                                     |
-| Only a building generation exists                                                                               | same message, plus `: index is building: N% complete`                                                                                                                                         |
-| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): run 'agentsview index embeddings build --full-rebuild'`                                                                      |
+| Only a building generation exists, or the active one is stale and its replacement is building                   | same message, plus `: index is building: N% complete`                                                                                                                                         |
+| Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'`                                               |
 | Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
 | `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
 | An unattended search or build needs a first local download                                                      | `local embeddings: run agentsview index embeddings build to approve the first download`; run `agentsview index embeddings build` in the CLI and approve the download.                         |

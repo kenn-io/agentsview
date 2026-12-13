@@ -1044,6 +1044,11 @@ func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
 	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(kitvec.Generation{Model: "new-model", Dimensions: 4}))
 	_, _, err = adapter.PrepareSemanticSearch(ctx, "query")
 	require.ErrorContains(t, err, "if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
+
+	_, err = ix.EnsureGeneration(ctx, kitvec.Generation{Model: "new-model", Dimensions: 4}, sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	_, _, err = adapter.PrepareSemanticSearch(ctx, "query")
+	require.ErrorContains(t, err, "index is building: 0% complete")
 }
 
 func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
@@ -2612,6 +2617,54 @@ func TestSetupVectorServingMigratesRecallOnlyNomic(t *testing.T) {
 		release()
 		require.FailNow(t, "migration queued a disabled message build")
 	default:
+	}
+}
+
+func TestSetupVectorServingMigratesOnlyAutomaticIndexes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		recall bool
+		idle   vector.IndexSpec
+	}{
+		{"manual message index", true, vector.MessageIndexSpec()},
+		{"disabled recall index", false, vector.RecallIndexSpec()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			cfg.Vector.Embed.Recall = tc.recall
+			// Only one of the two indexes is built automatically.
+			cfg.Vector.Embed.RunAfterSync = new(!tc.recall)
+			cfg.Vector.Embed.BackstopInterval = "0s"
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dir), tc.idle, false, cfg.Vector.Embeddings.MaxInputChars)
+			require.NoError(t, err)
+			old := cfg.Vector.Embeddings
+			old.Model = embedlocal.TextModel
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateBuilding)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+			oldInstall := installLocalEmbeddings
+			t.Cleanup(func() { installLocalEmbeddings = oldInstall })
+			downloads := make(chan bool, 1)
+			installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				// A call without Confirm only looks for installed Nomic files.
+				downloads <- opts.Confirm != nil
+				return embedlocal.Installation{}, errors.New("missing")
+			}
+			serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, serving.Close()) })
+			select {
+			case download := <-downloads:
+				assert.False(t, download, "an index that isn't built automatically started a migration")
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "migration check did not run")
+			}
+		})
 	}
 }
 

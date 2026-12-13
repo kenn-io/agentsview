@@ -22,7 +22,9 @@ import (
 
 func TestLocalEncoderPrepareDuringFailedInstall(t *testing.T) {
 	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
-	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect })
+	t.Cleanup(func() {
+		localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect
+	})
 	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
 		return embedlocal.Status{Installing: true, DownloadBytes: 63_000_000}, nil
 	}
