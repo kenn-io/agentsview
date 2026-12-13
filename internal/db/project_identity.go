@@ -2445,5 +2445,5 @@ func sourceRootAdoptsCwd(obs export.ProjectIdentityObservation, root, repoPath, 
 func storedRootWithin(stored, root string) bool {
 	normStored, ok1 := export.NormalizeStoredRootPath(stored)
 	normRoot, ok2 := export.NormalizeStoredRootPath(root)
-	return ok1 && ok2 && (normStored == normRoot || strings.HasPrefix(normStored, normRoot+"/"))
+	return ok1 && ok2 && (normStored == normRoot || strings.HasPrefix(normStored, strings.TrimSuffix(normRoot, "/")+"/"))
 }

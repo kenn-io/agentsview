@@ -46,20 +46,19 @@ project.
 - A tool call's working directory counts before its file target, and a relative
   file target resolves against that working directory. A directory change in
   command text alone does not count.
-- Sync saves repository identity with each tool call while the checkout exists,
-  so a later export still includes a deleted worktree. On reparse, a verified
-  checkout adopts its current remote, and a newly discovered nested checkout
-  replaces its parent. A checkout deleted before sync first saw it cannot be
-  identified.
-- The upgrade reparses affected Claude, Codex, and Antigravity CLI sessions in
-  place. Sessions whose source or checkout is gone stay under the starting
-  repository.
+- Sync saves repository evidence with each tool call while the checkout exists.
+  A saved remote can remain available after the checkout is deleted.
+  A checkout deleted before sync first saw it supplies no touch evidence.
+- The upgrade reparses affected Claude, Codex, Grok, OpenCode-family, Crush,
+  Devin, and Antigravity CLI sessions in place. A session whose source is gone
+  keeps its stored evidence.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
-- Repositories without a configured remote, or with an ambiguous one, appear as
-  "Local repository" with distinct project keys. A unique local saved name and
-  identity retain the schema 7 project key. Schema 8 cannot restore a missing
-  name-to-identity pair for old data or checkouts deleted before sync.
+- Verified session repositories without a configured remote appear as
+  "Local repository" with opaque project keys. An ambiguous remote remains
+  ambiguous, and unverified local touches remain unknown. A unique local saved
+  name and identity retain the schema 7 project key. Schema 8 cannot restore a
+  missing name-to-identity pair for old data or checkouts deleted before sync.
   Ambiguous names, imported identities, and repositories without a saved match
   use a generic key; a checkout that later gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
@@ -438,11 +437,9 @@ either case. A known repository never lends its identity to another session that
 lacks evidence. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 
-When a live checkout changes its configured remote on disk, AgentsView updates
-the stored sessions and repository touches that recorded the old remote on that
-checkout. Repository URLs that an agent wrote into its own transcript stay
-fixed, and version 8 reporting exports attribute untouched replies to the
-checkout's renamed remote when a tool call in the same session confirms it.
+An eligible live checkout refresh can update a session's stored remote.
+Repository URLs recorded by the session source stay fixed. A remote refresh
+does not rewrite saved tool-call touches; a saved remote touch keeps its remote.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.
