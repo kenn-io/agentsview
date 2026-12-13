@@ -70,11 +70,13 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions int `json:"total_sessions"`
-	Synced        int `json:"synced"`
-	Skipped       int `json:"skipped"`
-	Failed        int `json:"failed"`
-	fileFailures  int
+	TotalSessions     int `json:"total_sessions"`
+	Synced            int `json:"synced"`
+	Skipped           int `json:"skipped"`
+	Failed            int `json:"failed"`
+	fileFailures      int
+	fileRetryPaths    []string
+	fileRetryOverflow bool
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
 	Deferred       int      `json:"-"`
@@ -729,6 +731,34 @@ func (s *SyncStats) DeferredRetryBatch() WatchBatch {
 		return WatchBatch{FullSync: true}
 	}
 	return WatchBatch{Paths: append([]string(nil), s.deferredRetryPaths...)}
+}
+
+// FileRetryBatch retains failed source paths with the same bounds as deferred work.
+func (s *SyncStats) FileRetryBatch() WatchBatch {
+	if s.fileFailures == 0 && len(s.fileRetryPaths) == 0 && !s.fileRetryOverflow {
+		return WatchBatch{}
+	}
+	if s.fileRetryOverflow || len(s.fileRetryPaths) == 0 {
+		return WatchBatch{FullSync: true}
+	}
+	return WatchBatch{Paths: append([]string(nil), s.fileRetryPaths...)}
+}
+
+func (s *SyncStats) SetFileRetryBatch(batch WatchBatch) {
+	s.fileRetryPaths = append([]string(nil), batch.Paths...)
+	s.fileRetryOverflow = batch.FullSync
+}
+
+func (s *SyncStats) retainFailedPath(path string) {
+	if s.fileRetryOverflow || slices.Contains(s.fileRetryPaths, path) {
+		return
+	}
+	if path == "" || len(s.fileRetryPaths) >= reconciliationRetryPathLimit || reconciliationRetryPathBytes(s.fileRetryPaths)+len(path) > reconciliationRetryPathByteLimit {
+		s.fileRetryOverflow = true
+		s.fileRetryPaths = nil
+		return
+	}
+	s.fileRetryPaths = append(s.fileRetryPaths, path)
 }
 
 // SetDeferredRetryBatch restores retry state received from a rebuild worker.

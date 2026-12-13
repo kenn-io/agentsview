@@ -1450,7 +1450,7 @@ func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
 				admitted = err == nil && stats.ProcessingCompleteOrRetrying()
 			}}
 			if queued {
-				engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retries = append(retries, batch) }
+				engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }
 			}
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			defer engine.Close()

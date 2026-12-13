@@ -204,7 +204,7 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 			}))
 			var batches []sync.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
-			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { batches = append(batches, batch) }
+			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
 			var modes []string
@@ -240,7 +240,7 @@ func TestArchiveAuditRetryEmitsSessionsAndSyncOnce(t *testing.T) {
 	em := &scopedEmitter{scopes: make(chan string, 5)}
 	engineCfg := workerEngineConfig(cfg)
 	engineCfg.Emitter = em
-	engineCfg.OnRebuildDeferred = func(sync.WatchBatch) {}
+	engineCfg.OnRebuildDeferred = func(sync.WatchBatch) bool { return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -273,7 +273,7 @@ func TestArchiveAuditQueuesDeferredWorkerSource(t *testing.T) {
 	}))
 	var batches []sync.WatchBatch
 	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { batches = append(batches, batch) }
+	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {

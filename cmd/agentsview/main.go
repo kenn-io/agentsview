@@ -401,7 +401,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
-		var queueRebuildRetry func(sync.WatchBatch)
+		var queueRebuildRetry func(sync.WatchBatch) bool
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
 			AgentDirs:         cfg.AgentDirs,
 			ProviderFactories: opts.providerFactories,
@@ -425,7 +425,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
 			},
-			OnRebuildDeferred: func(batch sync.WatchBatch) { queueRebuildRetry(batch) },
+			OnRebuildDeferred: func(batch sync.WatchBatch) bool { return queueRebuildRetry(batch) },
 		})
 		defer engine.Close()
 		if frictionReviews != nil {
@@ -1330,6 +1330,7 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	if r.Stats != nil {
 		stats := *r.Stats
 		stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
+		stats.SetFileRetryBatch(r.FileRetry)
 		if r.Tombstoned > stats.Tombstoned {
 			stats.Tombstoned = r.Tombstoned
 		}
@@ -1346,6 +1347,7 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	}
 	stats.SetPlaceholdersDeleted(r.PlaceholdersDeleted)
 	stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
+	stats.SetFileRetryBatch(r.FileRetry)
 	return stats
 }
 
@@ -2955,7 +2957,7 @@ func startFileWatcher(
 		)
 		return fileWatcher{
 			stop: func() {}, openDispatch: func() {}, pauseDispatch: func() {},
-			queueRetry:    func(sync.WatchBatch) {},
+			queueRetry:    nil,
 			flushPending:  func(context.Context) error { return nil },
 			flushRetry:    func(context.Context) error { return nil },
 			unwatchedDirs: []string{"all"},

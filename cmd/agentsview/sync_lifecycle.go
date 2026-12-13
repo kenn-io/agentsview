@@ -33,7 +33,7 @@ func completeWorkerStartupReconciliation(
 	workerStats syncpkg.SyncStats,
 	retainLinks func(bool),
 	reconciler startupReconciler,
-	queueRetry func(syncpkg.WatchBatch),
+	queueRetry func(syncpkg.WatchBatch) bool,
 	record func(syncpkg.SyncStats, error),
 ) {
 	started := time.Now()
@@ -50,10 +50,12 @@ func completeWorkerStartupReconciliation(
 	if gapErr != nil && ctx.Err() == nil {
 		// Hand the failed gap reconciliation to the watcher's retry queue before
 		// dispatch opens, as the original inline startup path did.
-		queueRetry(gapReconciliationRetryBatch(gapErr))
-		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && deferred.ReconciliationRetryDeferOnly() {
+		retained := queueRetry(gapReconciliationRetryBatch(gapErr))
+		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && retained && deferred.ReconciliationRetryDeferOnly() {
 			gapErr = nil
-		} else if yielded, ok := gapErr.(interface{ ReconciliationRetryYieldOnly() bool }); ok && yielded.ReconciliationRetryYieldOnly() {
+		} else if files, ok := gapErr.(interface{ ReconciliationRetryFileOnly() bool }); ok && retained && files.ReconciliationRetryFileOnly() {
+			gapErr = nil
+		} else if yielded, ok := gapErr.(interface{ ReconciliationRetryYieldOnly() bool }); ok && retained && yielded.ReconciliationRetryYieldOnly() {
 			gapErr = nil
 		}
 	}

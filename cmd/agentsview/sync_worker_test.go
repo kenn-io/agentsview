@@ -723,7 +723,7 @@ func TestWorkerRebuildHandsDeferredForkToWatcher(t *testing.T) {
 	database, _ := openTestWriteDB(t, cfg)
 	var retry sync.WatchBatch
 	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retry = batch }
+	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retry = batch; return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -778,12 +778,12 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 			database, _ := openTestWriteDB(t, cfg)
 			var retries []sync.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
-			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retries = append(retries, batch) }
+			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
 			completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(result),
 				engine.RetainSubagentLinkRetry, engine,
-				func(batch sync.WatchBatch) { retries = append(retries, batch) }, engine.RecordStartupReconciled)
+				func(batch sync.WatchBatch) bool { retries = append(retries, batch); return true }, engine.RecordStartupReconciled)
 			assert.True(t, engine.StartupReconciled())
 			require.NotEmpty(t, retries)
 			assert.Contains(t, retries[0].Paths, childPath)

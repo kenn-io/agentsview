@@ -12733,7 +12733,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 			} else if fault != "recovered deferred" {
 				outcome.Results[0].DataVersion = parser.DataVersionCurrent
 			}
@@ -12762,7 +12762,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)

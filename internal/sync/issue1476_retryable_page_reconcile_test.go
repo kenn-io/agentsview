@@ -390,6 +390,20 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	t.Logf("bounded retry scope: %d paths exceed the exact-path bound and fall back to roots", stats.Deferred)
 }
 
+func TestFailedFileRetryPathsRemainBounded(t *testing.T) {
+	stats := SyncStats{fileFailures: 1}
+	stats.retainFailedPath("one")
+	assert.Equal(t, []string{"one"}, stats.FileRetryBatch().Paths)
+	for i := range reconciliationRetryPathLimit {
+		stats.retainFailedPath(strconv.Itoa(i))
+	}
+	assert.True(t, stats.FileRetryBatch().FullSync)
+	assert.Empty(t, stats.FileRetryBatch().Paths)
+	byteBound := SyncStats{fileFailures: 1}
+	byteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
+	assert.True(t, byteBound.FileRetryBatch().FullSync)
+}
+
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -338,7 +338,7 @@ type EngineConfig struct {
 	// aborted attempts leave it eligible for a later successful owner.
 	OnStartupReconciled func(SyncStats, error)
 	// OnRebuildDeferred schedules retry work after a rebuild or startup pass.
-	OnRebuildDeferred func(WatchBatch)
+	OnRebuildDeferred func(WatchBatch) bool
 	// ProgressStallAfter controls when CurrentProgress marks an active pass as
 	// stalled. Zero uses the production default. Tests and embedders may use a
 	// shorter interval without changing the daemon-wide policy.
@@ -490,7 +490,7 @@ type Engine struct {
 	startupReconciledErr          error
 	startupCallbackOnce           gosync.Once
 	onStartupReconciled           func(SyncStats, error)
-	onRebuildDeferred             func(WatchBatch)
+	onRebuildDeferred             func(WatchBatch) bool
 	// writeBatchOverride is a test seam for exercising reconciliation archive
 	// write failures after discovery and parse have succeeded.
 	writeBatchOverride func([]pendingWrite, syncWriteMode, bool) (int, int, int, int)
@@ -3153,9 +3153,22 @@ func (e *Engine) QueueWorkerRetries(stats *SyncStats, fileFailures bool) bool {
 	}
 	batch := stats.DeferredRetryBatch()
 	if fileFailures {
+		failed := stats.FileRetryBatch()
+		if len(failed.Paths) == 0 {
+			failed.FullSync = true
+		}
+		if failed.FullSync {
+			batch = failed
+		} else if !batch.FullSync {
+			batch.Paths = append(batch.Paths, failed.Paths...)
+		}
+	}
+	if len(batch.Paths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(batch.Paths) > reconciliationRetryPathByteLimit {
 		batch = WatchBatch{FullSync: true}
 	}
-	e.onRebuildDeferred(batch)
+	if !e.onRebuildDeferred(batch) {
+		return false
+	}
 	stats.deferredRetryScheduled = true
 	stats.fileRetryScheduled = fileFailures
 	return true
@@ -3843,9 +3856,10 @@ func (e *Engine) recordStartupReconciled(
 	}
 	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled && stats.Deferred > 0 &&
 		err == nil && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
-		e.onRebuildDeferred(stats.DeferredRetryBatch())
-		stats.deferredRetryScheduled = true
-		e.ReleaseStartupMaintenance()
+		stats.deferredRetryScheduled = e.onRebuildDeferred(stats.DeferredRetryBatch())
+		if stats.deferredRetryScheduled {
+			e.ReleaseStartupMaintenance()
+		}
 	}
 	e.startupAttemptOnce.Do(func() {
 		e.startupReconciledStats = stats
@@ -5060,7 +5074,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		op.recordStats(pageStats)
 		op.setPhase("baselines")
 		mergeReconciliationSyncStats(&stats, pageStats)
-		if pageStats.Aborted || pageStats.Failed > 0 {
+		if pageStats.Aborted || (pageStats.Failed > 0 && !pageStats.OnlyFileFailures()) {
 			cleanupErr := e.revokeRejectedReconciliationBaselines(
 				ctx,
 				baselineTracker.listRejected(),
@@ -5206,7 +5220,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	canTombstoneCompletedScopes :=
 		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
 			stats.Failed == 0 && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 || yielded {
+	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
 		retryRoots := append([]string(nil), failedRoots...)
 		if yielded || retErr != nil || stats.deferredRetryOverflow {
 			for _, completed := range completedScopes {
@@ -5219,13 +5233,18 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			failures:    failures,
 			deferred:    stats.Deferred,
 			roots:       retryRoots,
-			paths:       append([]string(nil), stats.deferredRetryPaths...),
-			overflow:    stats.deferredRetryOverflow,
+			paths:       append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...),
+			overflow:    stats.deferredRetryOverflow || stats.fileRetryOverflow,
+			fileOnly:    !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
 			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
+		}
+		if len(incomplete.paths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(incomplete.paths) > reconciliationRetryPathByteLimit {
+			incomplete.paths = nil
+			incomplete.overflow = true
 		}
 		if yielded && incomplete.retryCauses == "" {
 			incomplete.retryCauses = "live work interrupted missing-source checks"
@@ -5913,11 +5932,15 @@ type incompleteReconciliationError struct {
 	cause     error
 	deferOnly bool
 	yieldOnly bool
+	fileOnly  bool
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
 
 func (e *incompleteReconciliationError) Error() string {
+	if e.fileOnly {
+		return "watch root reconciliation could not read session files"
+	}
 	if e.failures == 0 {
 		msg := fmt.Sprintf(
 			"watch root reconciliation deferred: %d provider results need retry",
@@ -5943,6 +5966,8 @@ func (e *incompleteReconciliationError) Unwrap() error { return e.cause }
 func (e *incompleteReconciliationError) ReconciliationRetryDeferOnly() bool {
 	return e.deferOnly
 }
+
+func (e *incompleteReconciliationError) ReconciliationRetryFileOnly() bool { return e.fileOnly }
 
 func (e *incompleteReconciliationError) ReconciliationRetryYieldOnly() bool {
 	return e.yieldOnly
@@ -6692,6 +6717,14 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
 	dst.fileFailures += src.fileFailures
+	if src.fileRetryOverflow {
+		dst.fileRetryOverflow = true
+		dst.fileRetryPaths = nil
+	} else {
+		for _, path := range src.fileRetryPaths {
+			dst.retainFailedPath(path)
+		}
+	}
 	dst.filesOK += src.filesOK
 	dst.filesDiscovered += src.filesDiscovered
 	dst.nonContainerDiscovered += src.nonContainerDiscovered
@@ -7427,7 +7460,7 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.ephemeral && stats.Failed == 0 &&
+	if recordSyncState && since.IsZero() && !e.ephemeral && (stats.Failed == 0 || stats.OnlyFileFailures()) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)
@@ -7448,6 +7481,9 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 		if e.onRebuildDeferred != nil && ctx.Err() == nil {
 			e.onRebuildDeferred(WatchBatch{FullSync: true})
 		}
+	}
+	if recovered.Failed > 0 {
+		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
 	if !recovered.Aborted && recovered.Failed == 0 && recovered.providerFailures == 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
@@ -9457,6 +9493,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			stats.RecordFailed()
 			stats.fileFailures++
+			stats.retainFailedPath(r.path)
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}

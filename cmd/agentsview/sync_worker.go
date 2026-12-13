@@ -64,6 +64,7 @@ type workerResult struct {
 	OnlyFileFailures    bool            `json:"onlyFileFailures,omitempty"`
 	Error               string          `json:"error,omitempty"`
 	Deferred            int             `json:"deferred,omitempty"`
+	FileRetry           sync.WatchBatch `json:"fileRetry,omitempty"`
 	DeferredRetry       sync.WatchBatch `json:"deferredRetry,omitempty"`
 	// Stats carries the complete public SyncStats payload so the daemon's
 	// /sync and /resync responses keep result parity with in-process passes
@@ -464,6 +465,7 @@ func workerResultFromStats(
 		PlaceholdersDeleted: stats.PlaceholdersDeleted(),
 		DiscoveryComplete:   stats.AuthoritativeDiscoveryComplete(),
 		OnlyFileFailures:    stats.OnlyFileFailures(),
+		FileRetry:           stats.FileRetryBatch(),
 		Stats:               &statsCopy,
 		Deferred:            stats.Deferred,
 		DeferredRetry:       stats.DeferredRetryBatch(),

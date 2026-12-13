@@ -94,10 +94,19 @@ func TestCompleteWorkerStartupReconciliationYieldQueuesRetry(t *testing.T) {
 	recorded := errors.New("not recorded")
 	completeWorkerStartupReconciliation(t.Context(), []string{"/sessions"}, syncpkg.SyncStats{}, func(bool) {},
 		startupReconcilerFunc(func(context.Context, []string, bool) error { return yieldOnlyGapError{} }),
-		func(syncpkg.WatchBatch) { queued = true },
+		func(syncpkg.WatchBatch) bool { queued = true; return true },
 		func(_ syncpkg.SyncStats, err error) { recorded = err })
 	assert.True(t, queued)
 	assert.NoError(t, recorded)
+}
+
+func TestCompleteWorkerStartupReconciliationKeepsFailureWhenRetryUnavailable(t *testing.T) {
+	var recorded error
+	completeWorkerStartupReconciliation(t.Context(), []string{"/sessions"}, syncpkg.SyncStats{}, func(bool) {},
+		startupReconcilerFunc(func(context.Context, []string, bool) error { return yieldOnlyGapError{} }),
+		func(syncpkg.WatchBatch) bool { return false },
+		func(_ syncpkg.SyncStats, err error) { recorded = err })
+	assert.Error(t, recorded)
 }
 
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
@@ -130,7 +139,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					reconcileCalls++
 					return tc.err
 				}),
-				func(syncpkg.WatchBatch) { queued = true },
+				func(syncpkg.WatchBatch) bool { queued = true; return true },
 				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
 			)
 
@@ -541,7 +550,7 @@ func TestStartupWorkerLostResultRetriesParentLinks(t *testing.T) {
 	require.NotNil(t, child)
 	require.Nil(t, child.ParentSessionID)
 	completeWorkerStartupReconciliation(t.Context(), reconcileRootPaths(cfg), statsFromWorkerResult(carried),
-		engine.RetainSubagentLinkRetry, engine, func(syncpkg.WatchBatch) { assert.Fail(t, "unchanged gap should succeed") },
+		engine.RetainSubagentLinkRetry, engine, func(syncpkg.WatchBatch) bool { assert.Fail(t, "unchanged gap should succeed"); return false },
 		engine.RecordStartupReconciled)
 	child, err = database.GetSession(t.Context(), "startup-child")
 	require.NoError(t, err)
