@@ -591,7 +591,7 @@ func parseOpenCodeDBSessionContext(
 		)
 	}
 
-	projectWorktree := strings.TrimSpace(projects[s.projectID])
+	projectWorktree := projects[s.projectID]
 	cwd := resolveOpenCodeWorktree(s.directory, projectWorktree)
 	if cwd == "" &&
 		(strings.TrimSpace(s.directory) == "" ||
@@ -618,21 +618,20 @@ func parseOpenCodeDBSessionContext(
 func resolveOpenCodeWorktree(
 	sessionDirectory, projectWorktree string,
 ) string {
-	if dir := strings.TrimSpace(sessionDirectory); openCodeUsableWorktree(dir) {
-		return dir
+	if openCodeUsableWorktree(sessionDirectory) {
+		return sessionDirectory
 	}
-	if worktree := strings.TrimSpace(projectWorktree); openCodeUsableWorktree(worktree) {
-		return worktree
+	if openCodeUsableWorktree(projectWorktree) {
+		return projectWorktree
 	}
 	return ""
 }
 
 func openCodeUsableWorktree(path string) bool {
-	if path == "" {
-		return false
-	}
 	// Root is OpenCode's global-project placeholder, not a real project cwd.
-	return path != string(filepath.Separator) && path != "/"
+	// Blank and root values are unusable, but usable paths stay exact.
+	path = strings.TrimSpace(path)
+	return path != "" && path != string(filepath.Separator) && path != "/"
 }
 
 type openCodeProjectFile struct {
@@ -650,9 +649,8 @@ func openCodeProjectPath(sessionPath string) string {
 func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
-	sessionDirectory = strings.TrimSpace(sessionDirectory)
 	if openCodeUsableWorktree(sessionDirectory) {
-		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
+		return sessionDirectory, nil
 	}
 	projectPath := openCodeProjectPath(sessionPath)
 	projectWorktree := ""
