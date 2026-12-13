@@ -134,6 +134,7 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 			}
 		}
 		obs = e.historicalProjectIdentity(obs, pw, s, repository)
+		obs.OriginMachine = e.hasOriginIdentities(s.Machine)
 	}
 	return obs, ok
 }
@@ -154,10 +155,14 @@ func (e *Engine) historicalProjectIdentity(obs export.ProjectIdentityObservation
 				obs.RootPath, obs.RepositoryPath, obs.PathExact = root, root, true
 			}
 		}
-		return obs
+		if obs.PathExact {
+			return obs
+		}
 	}
+
 	obs = unknownCheckoutIdentity(obs, s)
-	if pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
+	if (agent == parser.AgentClaude || agent == parser.AgentCodex) &&
+		pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
 		_, obs.PathExact = export.NormalizeStoredRootPath(s.Cwd)
 	}
 	return obs

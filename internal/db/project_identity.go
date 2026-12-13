@@ -1353,16 +1353,22 @@ func upsertSessionProjectIdentitySnapshotExec(
 		&existingRepoPath, &existingWorktreeRoot, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
 	)
 	liveRemoteUpdate := false
-	exactCheckout := false
+	sourceOverridesCheckout := false
+	exactCheckout, clearsCheckout := false, false
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
-		// A source-recorded repository URL repairs a checkout-derived
-		// snapshot that never had a remote, but never replaces one that did.
+		// A source-recorded URL repairs an empty or ambiguous remote.
 		recordedRepair := obs.SourceRecorded && obs.GitRemote != "" &&
 			(existing == export.ProjectResolutionAmbiguous ||
 				(existing == export.ProjectResolutionResolved &&
 					strings.TrimSpace(existingRemote) == ""))
+		// A recorded URL supersedes a checkout-derived URL when this parse
+		// also proves the session's own cwd. Keep earlier source URLs intact.
+		sourceOverridesCheckout = obs.SourceRecorded && obs.PathExact && obs.GitRemote != "" &&
+			existing == export.ProjectResolutionResolved && existingRemote != "" &&
+			existingNormalizedRemote != obs.NormalizedRemote &&
+			(existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote)
 		// When a verified local checkout changes its remote on disk (for
 		// example after a repository rename or transfer), adopt the checkout's
 		// current remote so snapshots stay aligned with refreshed touches.
@@ -1393,8 +1399,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// A source-backed root equal to the stored one verifies it.
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
-			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
+			existingRepoPath == "" && existingWorktreeRoot == ""
 		confirmsLinkedPaths := obs.PathExact && (!existingPathExact || existingRepoPath == existingRoot) &&
 			obs.WorktreeRelationship == export.WorktreeLinked &&
 			(existingNormalizedRemote == "" || existingNormalizedRemote == obs.NormalizedRemote) &&
@@ -1402,13 +1407,25 @@ func upsertSessionProjectIdentitySnapshotExec(
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
 		// Recover a source-recorded root from an unverified cwd or trimmed path.
-		adoptsSourceRoot := obs.PathExact && (sessionAgent == "grok" || obs.WorktreeRelationship == export.WorktreeLinked) &&
+		adoptsSourceRoot := obs.PathExact && !obs.OriginMachine && (sessionAgent == "grok" || obs.WorktreeRelationship == export.WorktreeLinked) &&
 			!existingPathExact && existing != export.ProjectResolutionAmbiguous &&
 			existingMachine == obs.Machine && strings.TrimSpace(existingRemote) == "" && existingNormalizedRemote == "" &&
 			strings.TrimSpace(existingRecordedRemote) == "" && existingRepoPath == "" &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) &&
 			storedRootCanRecover(existingRoot, obs.RootPath)
-		preserveExisting := !recordedRepair && !liveRemoteUpdate && !adoptsSourceRoot &&
+		adoptsGrokRoot := sessionAgent == "grok" && obs.PathExact && !obs.OriginMachine && !existingPathExact &&
+			obs.GitRemote == "" && obs.RepositoryPath == obs.RootPath && obs.WorktreeRelationship == export.WorktreeUnknown &&
+			existingMachine == obs.Machine && existingRoot == obs.RootPath && existingRecordedRemote == "" &&
+			existingRemote == "" && existingNormalizedRemote == "" &&
+			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
+		clearsCheckout = obs.PathExact && !obs.OriginMachine && obs.GitRemote == "" &&
+			(obs.RepositoryPath == "" || (sessionAgent == "grok" && obs.RepositoryPath == obs.RootPath && obs.WorktreeRelationship == export.WorktreeUnknown)) &&
+			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
+			existing == export.ProjectResolutionResolved && existingRemote != "" &&
+			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
+			(existingRepoPath != "" || existingWorktreeRoot != "")
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout && !adoptsSourceRoot && !adoptsGrokRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -1422,22 +1439,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 					obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship, obs.SessionID); err != nil {
 					return fmt.Errorf("verifying linked worktree paths: %w", err)
 				}
-			} else if confirmsStoredPaths {
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET path_exact = 1 WHERE session_id = ?`,
-					obs.SessionID); err != nil {
-					return fmt.Errorf("verifying stored session paths: %w", err)
-				}
 			}
-			// Keep parser evidence even when the historical identity wins.
-			if obs.SourceRecorded {
-				if _, err := tx.ExecContext(ctx, `
-					UPDATE session_project_identity_snapshots
-					SET recorded_git_remote = ? WHERE session_id = ?`,
-					obs.GitRemote, obs.SessionID); err != nil {
-					return fmt.Errorf("saving recorded repository URL: %w", err)
-				}
+			if err := recordPreservedEvidenceExec(ctx, tx, obs, confirmsStoredPaths, existingRecordedRemote); err != nil {
+				return err
 			}
 			// Advance observed_at when a verified live checkout re-confirms the
 			// stored remote at a newer timestamp so delayed older observations
@@ -1466,7 +1470,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			}
 			return nil
 		}
-		if liveRemoteUpdate && !allowProjectCorrection && existingProject != "" {
+		if (liveRemoteUpdate || sourceOverridesCheckout) && !allowProjectCorrection && existingProject != "" {
 			obs.Project = existingProject
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -1519,11 +1523,10 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if existingMachine != "" && existingRemote == "" && obs.SourceRecorded {
-		// Reconcile the old evidence key across source and effective labels,
-		// even if the checkout disappeared and discovery now returns cwd.
+	if existingMachine != "" && (clearsCheckout || obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout)) {
+		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
-			ctx, tx, existingMachine, existingRoot, "",
+			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
 			return fmt.Errorf("reconciling recovered project identity root: %w", err)
@@ -1546,6 +1549,34 @@ func upsertSessionProjectIdentitySnapshotExec(
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
 			return fmt.Errorf("reconciling updated checkout remote: %w", err)
+		}
+	}
+	return nil
+}
+
+// recordPreservedEvidenceExec keeps source evidence on a snapshot whose
+// historical identity wins.
+func recordPreservedEvidenceExec(
+	ctx context.Context,
+	tx *sql.Tx,
+	obs export.ProjectIdentityObservation,
+	confirmsStoredPaths bool,
+	existingRecordedRemote string,
+) error {
+	if confirmsStoredPaths {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET path_exact = 1 WHERE session_id = ?`,
+			obs.SessionID); err != nil {
+			return fmt.Errorf("verifying stored session paths: %w", err)
+		}
+	}
+	if obs.SourceRecorded && (existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote) {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE session_project_identity_snapshots
+			SET recorded_git_remote = ? WHERE session_id = ?`,
+			obs.GitRemote, obs.SessionID); err != nil {
+			return fmt.Errorf("saving recorded repository URL: %w", err)
 		}
 	}
 	return nil

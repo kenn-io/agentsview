@@ -1950,8 +1950,8 @@ func (d *DB) CopySessionMetadataFrom(
 				root_path = excluded.root_path,
 				git_remote = excluded.git_remote,
 				git_remote_name = excluded.git_remote_name,
-				recorded_git_remote = COALESCE(NULLIF(session_project_identity_snapshots.recorded_git_remote, ''),
-					excluded.recorded_git_remote),
+				recorded_git_remote = COALESCE(NULLIF(excluded.recorded_git_remote, ''),
+					session_project_identity_snapshots.recorded_git_remote),
 				repository_path = excluded.repository_path,
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
@@ -1970,12 +1970,17 @@ func (d *DB) CopySessionMetadataFrom(
 						WHEN session_project_identity_snapshots.path_exact = 1
 							AND session_project_identity_snapshots.machine = excluded.machine
 							AND session_project_identity_snapshots.root_path = excluded.root_path
-							AND excluded.repository_path IN ('', excluded.root_path)
-							AND excluded.worktree_root_path IN ('', excluded.root_path)
+							AND excluded.repository_path = ''
+							AND excluded.worktree_root_path = ''
 						THEN 1 ELSE excluded.path_exact END
 			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
+			) AND NOT (
+				-- A source-recorded URL and cwd supersede checkout-only evidence.
+				session_project_identity_snapshots.path_exact = 1
+				AND session_project_identity_snapshots.recorded_git_remote != ''
+				AND (excluded.recorded_git_remote = '' OR excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote)
 			) AND NOT (
 				-- Preserve a freshly discovered live checkout remote on the
 				-- same checkout when the repository was renamed or gained a
@@ -2009,6 +2014,21 @@ func (d *DB) CopySessionMetadataFrom(
 						)
 					)
 				)
+			) AND NOT (
+				-- A Grok source root replaces an unverified snapshot of that root.
+				session_project_identity_snapshots.path_exact = 1
+				AND session_project_identity_snapshots.worktree_relationship = 'unknown'
+				AND session_project_identity_snapshots.repository_path = session_project_identity_snapshots.root_path
+				AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id = session_project_identity_snapshots.session_id AND s.agent = 'grok')
+				AND session_project_identity_snapshots.machine = excluded.machine
+				AND session_project_identity_snapshots.root_path = excluded.root_path
+				AND excluded.repository_path IN ('', excluded.root_path)
+				AND excluded.worktree_root_path IN ('', excluded.root_path)
+				AND excluded.worktree_relationship = 'unknown'
+				AND excluded.normalized_remote = ''
+				AND trim(excluded.git_remote) = ''
+				AND trim(excluded.recorded_git_remote) = ''
+				AND NOT excluded.path_exact
 			) AND NOT (
 				-- A recorded root replaces an unverified cwd or trimmed root.
 				session_project_identity_snapshots.path_exact = 1
@@ -2193,11 +2213,14 @@ func (d *DB) CopySessionMetadataFrom(
 		// A removed checkout can change the discovered root to a nested cwd.
 		// Match recovered evidence by session, then rebuild the old key from
 		// surviving snapshots under their current project assignments.
+		oldRecordedRemote := "''"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
+			oldRecordedRemote = "old.recorded_git_remote"
+		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT project, machine, root_path
+			SELECT project, machine, root_path, git_remote
 			FROM main.project_identity_observations
-			WHERE git_remote = ''
-			  AND EXISTS (
+			WHERE EXISTS (
 				SELECT 1 FROM old_db.session_project_identity_snapshots old
 				JOIN old_db.sessions previous ON previous.id = old.session_id
 				LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old.session_id
@@ -2205,19 +2228,22 @@ func (d *DB) CopySessionMetadataFrom(
 				  ON fresh.session_id = COALESCE(mapped.target_id, old.session_id)
 				WHERE old.machine = main.project_identity_observations.machine
 				  AND old.root_path = main.project_identity_observations.root_path
-				  AND old.git_remote = ''
+				  AND old.git_remote = main.project_identity_observations.git_remote
 				  AND main.project_identity_observations.project IN (old.project, previous.project)
 				  AND fresh.recorded_git_remote != '' AND fresh.remote_resolution = 'resolved'
 				  AND fresh.git_remote != ''
+				  AND (old.git_remote = '' OR (fresh.path_exact = 1 AND fresh.git_remote != old.git_remote
+					AND (`+oldRecordedRemote+` = '' OR `+oldRecordedRemote+` = fresh.recorded_git_remote)))
 			  )`)
 		if err != nil {
 			return fmt.Errorf("listing recovered project identity roots: %w", err)
 		}
 		defer rows.Close()
-		var roots []ProjectIdentityRootKey
+		type oldIdentity struct{ project, machine, root, remote string }
+		var roots []oldIdentity
 		for rows.Next() {
-			var root ProjectIdentityRootKey
-			if err := rows.Scan(&root.Project, &root.Machine, &root.RootPath); err != nil {
+			var root oldIdentity
+			if err := rows.Scan(&root.project, &root.machine, &root.root, &root.remote); err != nil {
 				rows.Close()
 				return fmt.Errorf("scanning recovered project identity root: %w", err)
 			}
@@ -2232,7 +2258,7 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		for _, root := range roots {
 			if err := reconcileProjectIdentityAggregateKeyExec(
-				ctx, tx, root.Machine, root.RootPath, "", []string{root.Project},
+				ctx, tx, root.machine, root.root, root.remote, []string{root.project},
 			); err != nil {
 				return fmt.Errorf("reconciling recovered project identity root: %w", err)
 			}

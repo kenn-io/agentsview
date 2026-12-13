@@ -536,6 +536,8 @@ func TestResyncGrokRecordedRoot(t *testing.T) {
 		name, oldRoot, rebuiltRoot, oldMachine, oldRemote string
 		preserve                                          bool
 	}{
+		{"same root", "/repo", "/repo", "local", "", true},
+		{"same recorded repository", "/repo", "/repo", "local", "", true},
 		{"nested cwd", "/repo/sub", "/repo", "local", "", true},
 		{"trimmed root", "/repo", "/repo ", "local", "", true},
 		{"trimmed unicode root", "/repo", "/repo\u00a0", "local", "", true},
@@ -554,6 +556,9 @@ func TestResyncGrokRecordedRoot(t *testing.T) {
 				s.Agent = "claude"
 			}
 			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.oldMachine, RootPath: tc.oldRoot, GitRemote: tc.oldRemote, ObservedAt: time.Now()}
+			if tc.name == "same recorded repository" {
+				old.RepositoryPath = old.RootPath
+			}
 			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
 			require.NoError(t, source.Close())
 			destination := testDB(t)
@@ -568,6 +573,7 @@ func TestResyncGrokRecordedRoot(t *testing.T) {
 			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
 			if tc.preserve {
 				assert.Equal(t, tc.rebuiltRoot, snapshots[s.ID].RootPath)
+				assert.Equal(t, tc.rebuiltRoot, snapshots[s.ID].RepositoryPath)
 				assert.True(t, exact)
 			} else {
 				assert.Equal(t, tc.oldRoot, snapshots[s.ID].RootPath)

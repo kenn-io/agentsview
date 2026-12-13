@@ -58,10 +58,8 @@ func initTestGitRepoWithWorktree(t *testing.T, baseDir, repoName, remoteURL, wor
 	return repoDir, wtDir
 }
 
-// writePiSession writes a Pi session whose header records cwd. Claude and
-// Codex record only a cwd, which can sit inside any checkout found there today,
-// so the engine leaves their checkouts unknown. Pi keeps the linked worktree
-// and remote its source finds on disk. Rewriting the same id appends turns.
+// writePiSession writes a Pi session whose header records cwd.
+// Rewriting the same id appends turns.
 func writePiSession(t *testing.T, root, id, cwd string, turns ...string) string {
 	t.Helper()
 	dir := filepath.Join(root, "--repos-worktree--")
@@ -89,6 +87,17 @@ func writePiSession(t *testing.T, root, id, cwd string, turns ...string) string 
 	return path
 }
 
+// Seed historical origin metadata independently of the current checkout.
+func seedOriginWorktree(t *testing.T, archive *db.DB, id, project, machine, repo, worktree, remote string) {
+	t.Helper()
+	require.NoError(t, archive.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: id, Project: project, Machine: machine, RootPath: worktree,
+		GitRemote: remote, GitRemoteName: "origin", RepositoryPath: repo,
+		WorktreeRootPath: worktree, WorktreeName: filepath.Base(worktree),
+		WorktreeRelationship: export.WorktreeLinked, ObservedAt: time.Now(),
+	}))
+}
+
 func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -99,7 +108,7 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sourceDataDir, 0o755))
 	require.NoError(t, os.MkdirAll(collectorDataDir, 0o755))
 
-	_, wtDir := initTestGitRepoWithWorktree(
+	repoDir, wtDir := initTestGitRepoWithWorktree(
 		t, filepath.Join(root, "repos"),
 		"widgets", "https://user:secret@example.com/acme/widgets.git",
 		"widgets-wt", "feat/sync",
@@ -132,6 +141,7 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	sourceStats := sourceEngine.SyncAll(ctx, nil)
 	sourceEngine.Close()
 	require.Zero(t, sourceStats.Failed)
+	seedOriginWorktree(t, sourceDB, "pi:sess-1", "widgets", sourceInstallID, repoDir, wtDir, "https://example.com/acme/widgets.git")
 
 	// Confirm source captured the linked worktree and sanitized Git remote.
 	srcSnaps, err := sourceDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"pi:sess-1"})
@@ -241,6 +251,7 @@ func TestRemoteSyncOriginMetadataHTTPWorktreeCatchUpAndUpdates(t *testing.T) {
 	sourceStats2 := sourceEngine2.SyncAll(ctx, nil)
 	sourceEngine2.Close()
 	require.Zero(t, sourceStats2.Failed)
+	seedOriginWorktree(t, sourceDB, "pi:sess-2", "widgets", sourceInstallID, repoDir, wtDir, "https://example.com/acme/widgets.git")
 
 	// Idle sync (no transcript changes) catches up sess-2 from the delta!
 	catchUp := runSync()
@@ -406,7 +417,7 @@ func TestRemoteSyncOriginMetadataRetryLegacyAndRebuild(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sourceDataDir, 0o755))
 	require.NoError(t, os.MkdirAll(collectorDataDir, 0o755))
 
-	_, wtDir := initTestGitRepoWithWorktree(
+	repoDir, wtDir := initTestGitRepoWithWorktree(
 		t, filepath.Join(root, "repos"),
 		"gadgets", "https://example.com/acme/gadgets.git",
 		"gadgets-wt", "feat/retry",
@@ -430,6 +441,7 @@ func TestRemoteSyncOriginMetadataRetryLegacyAndRebuild(t *testing.T) {
 	})
 	require.Zero(t, srcEngine.SyncAll(ctx, nil).Failed)
 	srcEngine.Close()
+	seedOriginWorktree(t, sourceDB, "pi:sess-r1", "gadgets", "local", repoDir, wtDir, "https://example.com/acme/gadgets.git")
 
 	srv := server.New(sourceCfg, sourceDB, nil)
 	ts := httptest.NewServer(srv.Handler())
@@ -577,7 +589,7 @@ func TestRemoteSyncOriginMetadataResendsWhenRemoteAddsDirectory(t *testing.T) {
 	require.NoError(t, os.MkdirAll(sourceDataDir, 0o755))
 	require.NoError(t, os.MkdirAll(collectorDataDir, 0o755))
 
-	_, wtDir := initTestGitRepoWithWorktree(
+	repoDir, wtDir := initTestGitRepoWithWorktree(
 		t, filepath.Join(root, "repos"),
 		"sprockets", "https://example.com/acme/sprockets.git",
 		"sprockets-wt", "feat/dirs",
@@ -600,6 +612,8 @@ func TestRemoteSyncOriginMetadataResendsWhenRemoteAddsDirectory(t *testing.T) {
 	})
 	require.Zero(t, srcEngine.SyncAll(ctx, nil).Failed)
 	srcEngine.Close()
+	seedOriginWorktree(t, sourceDB, "pi:sess-first", "sprockets", "local", repoDir, wtDir, "https://example.com/acme/sprockets.git")
+	seedOriginWorktree(t, sourceDB, "pi:sess-second", "sprockets", "local", repoDir, wtDir, "https://example.com/acme/sprockets.git")
 
 	serve := func(dirs map[parser.AgentType][]string) remotesync.HTTPSource {
 		t.Helper()

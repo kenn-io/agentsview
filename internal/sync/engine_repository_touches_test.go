@@ -588,6 +588,13 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
+	resolvedSession := func(t *testing.T, database *db.DB, id string) {
+		t.Helper()
+		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+			SessionID: id, Project: "app", Machine: "local", RootPath: filepath.Join(root, "app"),
+			GitRemote: "https://example.com/app.git", ObservedAt: time.Now(),
+		}))
+	}
 
 	t.Run("structured path extraction", func(t *testing.T) {
 		database := openTestDB(t)
@@ -656,6 +663,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 			require.Zero(t, outcome.failedSessions)
 			require.Equal(t, 1, outcome.writtenSessions)
+			resolvedSession(t, database, write.sess.ID)
 
 			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
 				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
@@ -709,6 +717,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		})
 		t.Cleanup(engine.Close)
 		engine.SyncAll(t.Context(), nil)
+		resolvedSession(t, database, "antigravity-cli:"+convID)
 
 		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
@@ -1066,8 +1075,9 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	engine.clearResyncDiscoveryCaches()
 	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
-	// The cwd alone leaves the session's own repository unknown; the file
-	// the session read still resolves to the renamed remote.
+	// The cwd alone leaves the session's own repository unknown. The file
+	// the session read now names a different remote at the same folder, which
+	// the transcript never recorded, so its touch keeps that remote as unknown.
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
 	assert.Empty(t, snaps["rename-sess"].NormalizedRemote)
@@ -1075,6 +1085,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
 	assert.NotContains(t, touches[1], "example.com/org/old-name")
+	assert.Contains(t, touches[1], `"resolution":"unknown"`)
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{
@@ -1090,5 +1101,5 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 			renamed += row.OutputTokens
 		}
 	}
-	assert.Equal(t, int64(10), renamed, "the read's reply follows the renamed remote")
+	assert.Zero(t, renamed, "the read's reply follows no remote the transcript did not record")
 }

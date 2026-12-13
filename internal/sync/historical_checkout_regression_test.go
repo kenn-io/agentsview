@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -68,11 +69,12 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 		require.NoError(t, err, "%s", out)
 	}
 	for _, tc := range []struct {
-		name  string
-		agent string
-		setup func(t *testing.T) string
+		name      string
+		agent     string
+		pathExact bool
+		setup     func(t *testing.T) string
 	}{
-		{"nested cwd replaced by a new checkout", "codex", func(t *testing.T) string {
+		{"nested cwd replaced by a new checkout", "codex", true, func(t *testing.T) string {
 			t.Helper()
 			nested := filepath.Join(t.TempDir(), "old-repo", "subdir")
 			require.NoError(t, os.MkdirAll(nested, 0o755))
@@ -80,16 +82,23 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			git("-C", nested, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return nested
 		}},
-		{"claude cwd in a checkout today", "claude", func(t *testing.T) string {
+		{"claude cwd in a checkout today", "claude", true, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return repo
 		}},
-		{"no checkout found", "codex", func(t *testing.T) string {
+		{"no checkout found", "codex", true, func(t *testing.T) string {
 			t.Helper()
 			return t.TempDir()
+		}},
+		{"grok cwd in a replacement checkout", "grok", false, func(t *testing.T) string {
+			t.Helper()
+			repo := filepath.Join(t.TempDir(), "repo")
+			git("init", repo)
+			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
+			return repo
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +110,7 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd, StartCwd: cwd}}
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
-			assert.True(t, obs.PathExact)
+			assert.Equal(t, tc.pathExact, obs.PathExact)
 			assert.Empty(t, obs.RepositoryPath)
 			assert.Empty(t, obs.GitRemote, "today's remote is not session-time evidence")
 			_, err := e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
@@ -109,7 +118,7 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			var exact bool
 			var remote string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &remote))
-			assert.True(t, exact)
+			assert.Equal(t, tc.pathExact, exact)
 			assert.Empty(t, remote)
 		})
 	}
@@ -141,4 +150,27 @@ func TestUnsupportedProviderCheckoutIsUnverified(t *testing.T) {
 	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 	require.True(t, ok)
 	assert.False(t, obs.PathExact)
+}
+
+func TestGrokRecordedRootRemovesReplacementRemoteOnReparse(t *testing.T) {
+	cwd := t.TempDir()
+	out, err := exec.CommandContext(t.Context(), "git", "init", cwd).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	out, err = exec.CommandContext(t.Context(), "git", "-C", cwd, "remote", "add", "origin", "https://example.com/replacement.git").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	archive := openTestDB(t)
+	e := &Engine{db: archive, machine: "machine"}
+	started := time.Now().UTC().Format(time.RFC3339)
+	s := db.Session{ID: "grok:legacy", Project: "project", Machine: "machine", Agent: "grok", Cwd: cwd, StartedAt: &started, MessageCount: 1}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: cwd, RepositoryPath: cwd, WorktreeRootPath: cwd, WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/replacement.git", GitRemoteName: "origin", ObservedAt: time.Now()}
+	require.NoError(t, archive.UpsertSessionWithProjectIdentity(t.Context(), s, old, s.Project))
+	pw := pendingWrite{sess: parser.ParsedSession{Project: s.Project, Cwd: cwd, SourceRootPath: cwd}}
+	_, err = e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
+	require.NoError(t, err)
+	var remote, repository string
+	var exact bool
+	require.NoError(t, archive.Reader().QueryRowContext(t.Context(), `SELECT git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repository, &exact))
+	assert.Empty(t, remote)
+	assert.Equal(t, cwd, repository)
+	assert.True(t, exact)
 }

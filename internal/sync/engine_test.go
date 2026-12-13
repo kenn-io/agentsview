@@ -5749,6 +5749,18 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 	cwd := root
 
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
+	observed, ok := e.projectIdentityObservation(db.Session{ID: "identity-local", Project: "repo", Machine: "laptop", Agent: "gemini", Cwd: cwd})
+	require.True(t, ok)
+	expectedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	assert.Equal(t, expectedRoot, observed.RootPath)
+	assert.Equal(t, "origin", observed.GitRemoteName)
+	assert.Equal(t, "git@github.com:Org/Repo.git", observed.GitRemote)
+	assert.Equal(t, expectedRoot, observed.RepositoryPath)
+	assert.Equal(t, expectedRoot, observed.WorktreeRootPath)
+	assert.Equal(t, export.WorktreeMain, observed.WorktreeRelationship)
+	assert.Equal(t, export.CheckoutBranch, observed.CheckoutState)
+	assert.Equal(t, "feature/export", observed.GitBranch)
 	written, _, failed, _ := e.writeBatch([]pendingWrite{{
 		sess: parser.ParsedSession{
 			ID:        "identity-local",
@@ -5768,18 +5780,15 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
-	expectedRoot, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
-	assert.Equal(t, expectedRoot, observations[0].RootPath)
-	assert.Equal(t, "origin", observations[0].GitRemoteName)
-	assert.Equal(t, "github.com:Org/Repo.git", observations[0].GitRemote)
-	assert.Equal(t, "github.com/Org/Repo", observations[0].NormalizedRemote)
-	assert.Equal(t, "git_remote", observations[0].KeySource)
-	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
-	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeMain, observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
-	assert.Equal(t, "feature/export", observations[0].GitBranch)
+	assert.Equal(t, cwd, observations[0].RootPath)
+	assert.Empty(t, observations[0].GitRemoteName)
+	assert.Empty(t, observations[0].GitRemote)
+	assert.Empty(t, observations[0].NormalizedRemote)
+	assert.Empty(t, observations[0].RepositoryPath)
+	assert.Empty(t, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.WorktreeUnknown, observations[0].WorktreeRelationship)
+	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
+	assert.Empty(t, observations[0].GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(

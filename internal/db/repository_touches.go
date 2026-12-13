@@ -345,6 +345,20 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
 }
 
+// distrustReplacedCheckout marks fresh evidence unknown when it names a
+// different remote at the root of the saved remote it replaces: the folder
+// was found on disk later, and nothing shows the transcript recorded it.
+func distrustReplacedCheckout(saved []export.ProjectReference, match int, fresh export.ProjectReference) export.ProjectReference {
+	if match == 0 {
+		return fresh
+	}
+	old := saved[match-1].Identity
+	if old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && old.Key != fresh.Identity.Key {
+		fresh.Resolution = export.ProjectResolutionUnknown
+	}
+	return fresh
+}
+
 func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced []bool) []export.ProjectReference {
 	var result []export.ProjectReference
 	next := 0
@@ -366,7 +380,7 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 				}
 				next++
 			}
-			result = append(result, fresh)
+			result = append(result, distrustReplacedCheckout(saved, matched[i], fresh))
 		}
 	}
 	for ; next < len(saved); next++ {

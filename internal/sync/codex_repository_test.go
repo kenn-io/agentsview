@@ -201,9 +201,6 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			observations, err := database.ListProjectIdentityObservations(t.Context(), nil)
 			require.NoError(t, err)
 			wantRemotes := []string{"example.com/team/api"}
-			if oldRemote == "https://example.com/team/previous.git" {
-				wantRemotes = append(wantRemotes, "example.com/team/previous")
-			}
 			var remotes []string
 			for _, obs := range observations {
 				remotes = append(remotes, obs.NormalizedRemote)
@@ -213,9 +210,6 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, snapshots, 1)
 			wantSnapshot := "example.com/team/api"
-			if oldRemote == "https://example.com/team/previous.git" {
-				wantSnapshot = "example.com/team/previous"
-			}
 			assert.Equal(t, wantSnapshot, snapshots[0].NormalizedRemote)
 		})
 	}
