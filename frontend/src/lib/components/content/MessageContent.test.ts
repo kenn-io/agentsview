@@ -221,10 +221,22 @@ describe("MessageContent", () => {
   it.each([
     ["file:///home/me/app/tip.py", "/home/me/app/tip.py"],
     ["file:///C:/a/my%20tip.py", "C:/a/my tip.py"],
+    ["file:C:/src/file.py", "C:/src/file.py"],
   ])("shows the path inside %s", async (target, path) => {
     const { event } = await clickLink(target);
     expect(event.defaultPrevented).toBe(true);
     expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(path);
+  });
+
+  it("shows a file link's path on browsers without URL.canParse", async () => {
+    const canParse = URL.canParse;
+    Reflect.set(URL, "canParse", undefined);
+    try {
+      const { event } = await clickLink("tip.py");
+      expect(event.defaultPrevented).toBe(true);
+    } finally {
+      Reflect.set(URL, "canParse", canParse);
+    }
   });
 
   it("keeps the session on a middle click and leaves a right click alone", async () => {

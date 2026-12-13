@@ -12,12 +12,12 @@ export const LINE_OR_DRIVE_PATH =
 
 function isFilePathHref(href: string): boolean {
   if (LINE_OR_DRIVE_PATH.test(href)) return true;
-  return !/^(?:#|\?|\/\/)/.test(href) && !URL.canParse(href);
+  return !/^(?:#|\?|\/\/|[a-z][\w+.-]*:)/i.test(href);
 }
 
 /** The path a link names: decoded, and without a `file:` URL's prefix. */
 function linkPath(href: string): string {
-  return decodePathSegment(href).replace(/^file:(\/\/(localhost)?)?(\/(?=[a-z]:)|(?=\/))/i, "");
+  return decodePathSegment(href).replace(/^file:(\/\/(localhost)?)?(\/?(?=[a-z]:)|(?=\/))/i, "");
 }
 
 /**
