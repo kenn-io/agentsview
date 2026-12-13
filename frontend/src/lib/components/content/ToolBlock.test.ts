@@ -509,12 +509,19 @@ describe("ToolBlock input source and copy", () => {
     searchState.active = true;
     searchState.current = "7:tool-input:0";
     searchState.query = "final command";
+    const result = JSON.stringify([{ type: "input_text", text: "printed output" }]);
     await render({
-      toolCall: call("exec", {}, { category: "Bash", input_json: script }),
+      toolCall: call(
+        "exec",
+        {},
+        { category: "Bash", input_json: script, commands: ["step"], result_content: result },
+      ),
       searchScope: { ordinal: 7, callIdx: 0 },
     });
     expect(document.querySelector(".tool-header")?.getAttribute("aria-expanded")).toBe("true");
     expect(text(".tool-content")).toBe(script);
+    await click(".output-header");
+    expect(text(".output-content")).toBe(result);
   });
   it("copies a complete task prompt without expanding", async () => {
     const prompt = "Work on this task\nwith all details.";
@@ -1029,33 +1036,28 @@ describe("ToolBlock Codex code-mode calls", () => {
     await click(".output-header");
   }
 
-  it("shows the commands and printed text, and copies the stored script and result", async () => {
-    await open(exec());
-    expect(text(".tool-header .tool-preview")).toContain("$ go test ./...");
-    expect(text(".tool-command")).toBe("go test ./...");
-    expect(text(".output-content")).toBe("ok  example/pkg");
-    await click(".input-copy");
-    expect(copyToClipboardMock).toHaveBeenLastCalledWith(script);
-    await click(".output-copy");
-    expect(copyToClipboardMock).toHaveBeenLastCalledWith(result);
-  });
-
-  it("shows the stored script and result during find", async () => {
-    searchState.active = true;
-    await open(exec(), { ordinal: 1, callIdx: 0 });
-    expect(text(".tool-content")).toBe(script);
-    expect(text(".output-content")).toBe(result);
-  });
-
-  it("shows the printed text of a wait result", async () => {
-    await open(
+  it.each([
+    ["exec", exec(), script],
+    [
+      "wait",
       exec({
         tool_name: "wait",
         category: "Other",
         input_json: '{"cell_id":"12"}',
         commands: undefined,
       }),
-    );
+      "12",
+    ],
+  ])("shows and copies the stored input and result for %s", async (name, toolCall, input) => {
+    await open(toolCall);
+    if (name === "exec") {
+      expect(text(".tool-header .tool-preview")).toContain("$ go test ./...");
+      expect(text(".tool-command")).toBe("go test ./...");
+    }
     expect(text(".output-content")).toBe("ok  example/pkg");
+    await click(".input-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(input);
+    await click(".output-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(result);
   });
 });

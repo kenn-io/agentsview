@@ -829,15 +829,16 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 		t.Cleanup(e.Close)
 		patch := "*** Begin Patch\n*** Update File: app/main.go\n@@\n-a\n+b\n*** End Patch"
-		script := fmt.Sprintf(`await tools.apply_patch(%q); await tools.exec_command({ cmd: "make", workdir: %q });`, patch, filepath.Join(root, "lib"))
+		script := fmt.Sprintf(`await tools.apply_patch(%q); await tools.exec_command({ cmd: "make", workdir: %q }); const path = "docs/new.md"; await tools.apply_patch("*** Begin Patch\n*** Add File: " + path + "\n+new\n*** End Patch");`, patch, filepath.Join(root, "lib"))
 		msgs := []db.Message{
 			{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script}}},
-			{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}, {ToolName: "apply_patch", Category: "Edit", FilePath: "docs/new.md"}}},
+			{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}}},
+			{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "docs/new.md"}}},
 		}
 		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
 		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[0]))
 		assert.Empty(t, msgs[1].ToolCalls[0].RepositoryTouches)
-		assert.Equal(t, []string{"docs"}, touchLabels(msgs[1].ToolCalls[1]))
+		assert.Equal(t, []string{"docs"}, touchLabels(msgs[2].ToolCalls[0]))
 	})
 
 	t.Run("reporting attribution", func(t *testing.T) {
