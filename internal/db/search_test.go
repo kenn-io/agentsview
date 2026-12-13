@@ -944,7 +944,9 @@ func newestSessionsWithoutMatch(t *testing.T) *DB {
 	}
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
-		UPDATE messages SET content = 'unrelated';`)
+		UPDATE messages SET content = 'unrelated';
+		-- The date cutoff applies only while the title index is unbuilt.
+		UPDATE stats SET value = '1:0' WHERE key = 'session_name_index_ready';`)
 	require.NoError(t, err)
 	return d
 }

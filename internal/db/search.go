@@ -747,13 +747,24 @@ func (db *DB) searchAttempt(
 	imageArgs := append([]any{f.Query}, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
+	// Sessions whose title or opening message can match, when the title index
+	// narrows them enough; empty reads every one.
+	nameQuery := ""
+	if includeNames {
+		nameQuery, err = db.sessionNameCandidates(ctx, tx, plainQuery)
+		if err != nil {
+			return SearchPage{}, false, err
+		}
+	}
 	// A newest-first page only needs names at least as new as its required-th
 	// message or image match; older name matches rank below all of those. A
 	// NULL day (too few matches, or an undated one) reads every name. Only
 	// relevance order walks ranks, so walk is nil whenever this applies.
 	// A project-filtered search of the whole archive skips the cutoff: with no
 	// (project, recency) index, idx_sessions_search_recency reads other projects.
-	boundNames := f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
+	// The title index already limits the rows read, and the cutoff's rowid
+	// list would read every session.
+	boundNames := nameQuery == "" && f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
 	if boundNames {
 		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
 		name_floor(day) AS MATERIALIZED (SELECT (
@@ -774,7 +785,9 @@ func (db *DB) searchAttempt(
 	nameBranchSQL := ""
 	if includeNames {
 		from, where := "sessions s", ""
-		if boundNames {
+		if !boundNames {
+			from = nameSource
+		} else {
 			// A rowid list lets SQLite read sessions in storage order. CROSS
 			// JOIN keeps the one-row floor as the outer loop, so the select
 			// that doesn't apply reads no sessions.
@@ -783,10 +796,19 @@ func (db *DB) searchAttempt(
 				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day) AND `
 		}
 		// optional name branch project and dates, then NOT IN
+		nameClause := nameProjectClause
 		filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
+		if nameQuery != "" {
+			// The unary + keeps the project index from driving the select
+			// instead of the rowid list.
+			nameClause = strings.Replace(nameClause, "s.project = ?", "+s.project = ?", 1)
+			nameClause += " AND s.rowid IN (SELECT rowid FROM " + sessionNameIndexTable +
+				" WHERE " + sessionNameIndexTable + " MATCH ?)"
+			filterArgs = slices.Concat(nameProjectArgs, []any{nameQuery}, ftsSessionsArgs)
+		}
 		add := func(from, where string) {
 			part, selectArgs := searchNameSelect(from, where, nameTier,
-				nameProjectClause, ftsSessionsSQL, likePattern, filterArgs)
+				nameClause, ftsSessionsSQL, likePattern, filterArgs)
 			nameBranchSQL += part
 			args = append(args, selectArgs...)
 		}

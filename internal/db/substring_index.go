@@ -180,16 +180,22 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if pending {
 		return false, nil
 	}
+	// Prepared before the tool version check, so a tool index from a newer
+	// build cannot skip the title index.
+	namesPending, err := prepareSessionNameIndexTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
 	var count int
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
 		return false, err
 	}
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
-		return false, nil
+		return namesPending, nil
 	}
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
-		return false, nil
+		return namesPending, nil
 	}
 	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
@@ -240,6 +246,7 @@ type toolSubstringCursor struct {
 }
 
 // buildToolSubstringBatch bounds each transaction by source rows and bytes.
+// The session title index builds first, one batch per call.
 // The builder carries packing scratch space and FTS5 config state across the
 // batches of one build.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *toolSubstringBuilder) (bool, error) {
@@ -253,9 +260,18 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
 		return false, err
 	}
+	if built, err := buildSessionNameBatchTx(ctx, tx); err != nil {
+		return false, err
+	} else if built {
+		return false, tx.Commit()
+	}
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
 		return false, err
+	}
+	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		// A newer build's tool index leaves nothing here to build.
+		return true, tx.Commit()
 	}
 	if !strings.HasPrefix(state.String, toolSubstringVersion+":") {
 		return false, fmt.Errorf("unknown tool substring index version %q", state.String)
