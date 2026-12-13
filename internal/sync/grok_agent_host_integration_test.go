@@ -383,3 +383,227 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.Len(t, preservedUsage, 1)
 	assert.Equal(t, 45, preservedUsage[0].OutputTokens)
 }
+
+func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	root := t.TempDir()
+	const sessionID = "00000000-0000-4000-8000-000000004001"
+	const fullID = "grok:" + sessionID
+	const syntheticAccessKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	sessionDir := filepath.Join(root, sessionID)
+	metaPath := filepath.Join(sessionDir, "meta.json")
+	usagePath := filepath.Join(sessionDir, "usage.json")
+	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+
+	writeMeta := func(title string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(metaPath, []byte(`{
+			"schemaVersion": 1,
+			"sessionId": "`+sessionID+`",
+			"createdAtMs": 1764590400000,
+			"updatedAtMs": 1764590900000,
+			"title": "`+title+`",
+			"workspacePaths": ["/workspace/signal-app"]
+		}`), 0o644))
+	}
+
+	writeMeta("Initial full session")
+	require.NoError(t, os.WriteFile(usagePath, []byte(`{
+		"sessionId": "`+sessionID+`",
+		"turns": [{"turnNumber": 1, "endedAt": "2026-12-01T12:01:00Z", "modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 25, "cachedReadTokens": 100}}}]
+	}`), 0o644))
+	store := grokfixture.Open(t, sqlitePath, false)
+	store.WriteSnapshot("grok-example", 1764590400000, []string{
+		`{"role":"user","content":"<user_query>Inspect key ` + syntheticAccessKey + `</user_query>"}`,
+		`{"role":"assistant","content":[{"type":"text","text":"Running test."},{"type":"tool-call","toolCallId":"tc-1","toolName":"Bash","args":{"command":"go test ./..."}}]}`,
+		`{"role":"tool","content":[{"type":"tool-result","toolCallId":"tc-1","toolName":"Bash","isError":true,"result":"exit status 1"}]}`,
+	})
+	store.Close()
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	base, err := database.GetSessionFull(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, base)
+	require.Positive(t, base.ToolFailureSignalCount)
+	require.Positive(t, base.SecretLeakCount)
+
+	// Remove session.sqlite and update meta.json + usage.json; refreshes and
+	// forced reparses must preserve archived messages, signals, and findings.
+	require.NoError(t, os.Remove(sqlitePath))
+	require.NoError(t, os.WriteFile(usagePath, []byte(`{
+		"sessionId": "`+sessionID+`",
+		"turns": [
+			{"turnNumber": 1, "endedAt": "2026-12-01T12:01:00Z", "modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 25, "cachedReadTokens": 100}}},
+			{"turnNumber": 2, "endedAt": "2026-12-01T12:05:00Z", "modelUsage": {"grok-example": {"inputTokens": 700, "outputTokens": 40, "cachedReadTokens": 200}}}
+		]
+	}`), 0o644))
+
+	checkPreserved := func(stage, wantTitle string) {
+		t.Helper()
+		msgs, msgErr := database.GetAllMessages(t.Context(), fullID)
+		require.NoError(t, msgErr, stage)
+		require.Len(t, msgs, 2, stage)
+		assert.Contains(t, msgs[0].Content, "Inspect key", stage)
+
+		sess, sessErr := database.GetSessionFull(t.Context(), fullID)
+		require.NoError(t, sessErr, stage)
+		require.NotNil(t, sess, stage)
+		assert.Equal(t, parser.TranscriptFidelityFull, sess.TranscriptFidelity, stage)
+		assert.Equal(t, base.ToolFailureSignalCount, sess.ToolFailureSignalCount, stage)
+		assert.Equal(t, base.SecretLeakCount, sess.SecretLeakCount, stage)
+		findings, findErr := database.SessionSecretFindings(t.Context(), fullID)
+		require.NoError(t, findErr, stage)
+		assert.NotEmpty(t, findings, stage)
+		assert.Equal(t, 65, sess.TotalOutputTokens, stage)
+		require.NotNil(t, sess.DisplayName, stage)
+		assert.Equal(t, wantTitle, *sess.DisplayName, stage)
+	}
+
+	writeMeta("Updated via SyncAll")
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	checkPreserved("SyncAll", "Updated via SyncAll")
+
+	writeMeta("Updated via SyncSingleSession")
+	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), fullID))
+	checkPreserved("SyncSingleSessionContext", "Updated via SyncSingleSession")
+
+	writeMeta("Updated via ForceParse")
+	require.Zero(t, engine.SyncAllForceParse(t.Context(), nil).Failed)
+	checkPreserved("SyncAllForceParse", "Updated via ForceParse")
+
+	writeMeta("Updated via ResyncAll")
+	require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
+	checkPreserved("ResyncAll", "Updated via ResyncAll")
+
+	// When a complete session.sqlite returns, it replaces archived rows cleanly.
+	restored := grokfixture.Open(t, sqlitePath, false)
+	restored.WriteSnapshot("grok-example", 1764590400000, []string{
+		`{"role":"user","content":"<user_query>Restored turn 1</user_query>"}`,
+		`{"role":"assistant","content":[{"type":"text","text":"Restored reply 1"}]}`,
+		`{"role":"user","content":"<user_query>Restored turn 2</user_query>"}`,
+		`{"role":"assistant","content":[{"type":"text","text":"Restored reply 2"}]}`,
+	})
+	restored.Close()
+	writeMeta("Restored full transcript")
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	restoredMsgs, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, restoredMsgs, 4)
+	assert.Equal(t, "Restored turn 1", restoredMsgs[0].Content)
+	assert.Equal(t, "Restored reply 1", restoredMsgs[1].Content)
+	assert.Equal(t, "Restored turn 2", restoredMsgs[2].Content)
+	assert.Equal(t, "Restored reply 2", restoredMsgs[3].Content)
+}
+
+func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	root := t.TempDir()
+	const sessionID = "00000000-0000-4000-8000-000000004002"
+	const fullID = "grok:" + sessionID
+	sessionDir := filepath.Join(root, sessionID)
+	metaPath := filepath.Join(sessionDir, "meta.json")
+	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{
+		"schemaVersion": 1,
+		"sessionId": "`+sessionID+`",
+		"createdAtMs": 1764590400000,
+		"updatedAtMs": 1764590500000,
+		"title": "Compacted live session",
+		"workspacePaths": ["/workspace/compact-live"]
+	}`), 0o644))
+
+	// Initial full import: 6 messages (ordinals 0..5).
+	store := grokfixture.Open(t, sqlitePath, false)
+	u0 := `{"role":"user","content":"<user_query>Turn 1 prompt</user_query>","providerOptions":{"cursor":{"requestId":"r1"}}}`
+	a0 := `{"role":"assistant","content":[{"type":"text","text":"Turn 1 reply"}]}`
+	u1 := `{"role":"user","content":"<user_query>Turn 2 prompt</user_query>","providerOptions":{"cursor":{"requestId":"r2"}}}`
+	a1 := `{"role":"assistant","content":[{"type":"text","text":"Turn 2 reply"}]}`
+	u2 := `{"role":"user","content":"<user_query>Turn 3 prompt</user_query>","providerOptions":{"cursor":{"requestId":"r3"}}}`
+	a2 := `{"role":"assistant","content":[{"type":"text","text":"Turn 3 reply"}]}`
+	store.WriteSnapshot("grok-example", 1764590400000, []string{u0, a0, u1, a1, u2, a2})
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	initial, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, initial, 6)
+
+	// Grok compacts the 6-message transcript into a shorter 4-message snapshot
+	// (summary + replayed prompt + new turn). Ordinary SyncAll must retain all
+	// 6 pre-compaction messages and append the boundary + new turn with
+	// contiguous ordinals 0..8.
+	s1 := `{"role":"user","content":"[Previous conversation summary]: Covered turns 1-3."}`
+	u3 := `{"role":"user","content":"<user_query>Turn 4 after compaction</user_query>","providerOptions":{"cursor":{"requestId":"r4"}}}`
+	a3 := `{"role":"assistant","content":[{"type":"text","text":"Turn 4 reply"}]}`
+	store.WriteSnapshot("grok-example", 1764590400000, []string{s1, u0, u3, a3})
+	require.NoError(t, os.Chtimes(sqlitePath, time.Date(2026, 12, 1, 12, 5, 0, 0, time.UTC), time.Date(2026, 12, 1, 12, 5, 0, 0, time.UTC)))
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	afterCompact, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, afterCompact, 9)
+	for i := range afterCompact {
+		assert.Equal(t, i, afterCompact[i].Ordinal)
+	}
+	assert.Equal(t, "Turn 1 prompt", afterCompact[0].Content)
+	assert.Equal(t, "Turn 3 reply", afterCompact[5].Content)
+	assert.True(t, afterCompact[6].IsCompactBoundary)
+	assert.Contains(t, afterCompact[6].Content, "Covered turns 1-3.")
+	assert.Equal(t, "Turn 4 after compaction", afterCompact[7].Content)
+	assert.Equal(t, "Turn 4 reply", afterCompact[8].Content)
+
+	// Another turn after the same compaction boundary updates cleanly without
+	// duplicating pre-compaction messages or the boundary.
+	u4 := `{"role":"user","content":"<user_query>Turn 5 follow-up</user_query>","providerOptions":{"cursor":{"requestId":"r5"}}}`
+	a4 := `{"role":"assistant","content":[{"type":"text","text":"Turn 5 reply"}]}`
+	store.WriteSnapshot("grok-example", 1764590400000, []string{s1, u0, u3, a3, u4, a4})
+	require.NoError(t, os.Chtimes(sqlitePath, time.Date(2026, 12, 1, 12, 10, 0, 0, time.UTC), time.Date(2026, 12, 1, 12, 10, 0, 0, time.UTC)))
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	afterFollowUp, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, afterFollowUp, 11)
+	assert.Equal(t, "Turn 5 follow-up", afterFollowUp[9].Content)
+	assert.Equal(t, "Turn 5 reply", afterFollowUp[10].Content)
+	assert.Equal(t, 10, afterFollowUp[10].Ordinal)
+
+	// A second compaction appends after the first post-compaction turns.
+	s2 := `{"role":"user","content":"[Previous conversation summary]: Covered turns 1-5."}`
+	u5 := `{"role":"user","content":"<user_query>Turn 6 after second compaction</user_query>","providerOptions":{"cursor":{"requestId":"r6"}}}`
+	a5 := `{"role":"assistant","content":[{"type":"text","text":"Turn 6 reply"}]}`
+	store.WriteSnapshot("grok-example", 1764590400000, []string{s2, u4, u5, a5})
+	require.NoError(t, os.Chtimes(sqlitePath, time.Date(2026, 12, 1, 12, 15, 0, 0, time.UTC), time.Date(2026, 12, 1, 12, 15, 0, 0, time.UTC)))
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	afterSecond, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, afterSecond, 14)
+	assert.True(t, afterSecond[11].IsCompactBoundary)
+	assert.Contains(t, afterSecond[11].Content, "Covered turns 1-5.")
+	assert.Equal(t, "Turn 6 after second compaction", afterSecond[12].Content)
+	assert.Equal(t, "Turn 6 reply", afterSecond[13].Content)
+}

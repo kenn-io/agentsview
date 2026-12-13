@@ -91,6 +91,105 @@ func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) 
 	assert.Equal(t, ingest.HistoryReplace, resUnified.Action)
 }
 
+func TestReconcileProviderHistoryGrokAgentHostMerge(t *testing.T) {
+	t.Parallel()
+	metaPath := "/synthetic/grok/agent-host/sessions/00000000-0000-4000-8000-000000000009/meta.json"
+	const sid = "grok:00000000-0000-4000-8000-000000000009"
+	archivedFirst := "Run tests"
+	archivedStart := "2026-12-01T10:00:00Z"
+	archivedEnd := "2026-12-01T10:05:00Z"
+	updatedTitle := "Renamed title"
+	updatedEnd := "2026-12-01T10:10:00Z"
+
+	priorFull := &ingest.PriorSession{
+		Session: db.Session{
+			ID: sid, Agent: string(parser.AgentGrok), FilePath: &metaPath,
+			TranscriptFidelity: parser.TranscriptFidelityFull,
+			SourceVersion:      "grok-agent-host-v1",
+			FirstMessage:       &archivedFirst,
+			StartedAt:          &archivedStart, EndedAt: &archivedEnd,
+		},
+		Messages: []db.Message{
+			{SessionID: sid, Ordinal: 0, Role: "user", Content: archivedFirst, ContentLength: len(archivedFirst), SourceUUID: "blob-u0"},
+			{SessionID: sid, Ordinal: 1, Role: "assistant", Content: "Failed.", ContentLength: len("Failed."), SourceUUID: "blob-a0"},
+		},
+	}
+
+	t.Run("summary candidate merges archived full transcript", func(t *testing.T) {
+		t.Parallel()
+		cand := ingest.Candidate{
+			Session: db.Session{
+				ID: sid, Agent: string(parser.AgentGrok), FilePath: &metaPath,
+				TranscriptFidelity: parser.TranscriptFidelitySummary,
+				SourceVersion:      "grok-agent-host-summary-v1",
+				FirstMessage:       &updatedTitle, SessionName: &updatedTitle,
+				StartedAt: &archivedStart, EndedAt: &updatedEnd,
+				TotalOutputTokens: 90, HasTotalOutputTokens: true,
+			},
+			Messages: []db.Message{{SessionID: sid, Ordinal: 0, Role: "user", Content: updatedTitle, ContentLength: len(updatedTitle)}},
+			Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				ID: sid, Agent: parser.AgentGrok,
+				TranscriptFidelity: parser.TranscriptFidelitySummary, CountsAuthoritative: true,
+				File: parser.FileInfo{Path: metaPath},
+			}},
+		}
+		res, err := ingest.ReconcileProviderHistory(t.Context(), cand, priorFull, ingest.ContentOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryMerge, res.Action)
+		assert.True(t, res.PriorContributed)
+		require.Len(t, res.Candidate.Messages, 2)
+		assert.Equal(t, parser.TranscriptFidelityFull, res.Candidate.Session.TranscriptFidelity)
+		assert.Equal(t, &archivedFirst, res.Candidate.Session.FirstMessage)
+		assert.Equal(t, &updatedTitle, res.Candidate.Session.SessionName)
+		assert.Equal(t, 90, res.Candidate.Session.TotalOutputTokens)
+		assert.Equal(t, 2, res.Candidate.Session.MessageCount)
+		assert.Equal(t, 1, res.Candidate.Session.UserMessageCount)
+		assert.False(t, res.Candidate.Parsed.Session.CountsAuthoritative)
+	})
+
+	t.Run("compacted candidate stitches onto archived prefix and stays idempotent", func(t *testing.T) {
+		t.Parallel()
+		compacted := ingest.Candidate{
+			Session: db.Session{
+				ID: sid, Agent: string(parser.AgentGrok), FilePath: &metaPath,
+				TranscriptFidelity: parser.TranscriptFidelityFull,
+				SourceVersion:      "grok-agent-host-v1",
+				StartedAt:          &archivedStart, EndedAt: &updatedEnd,
+			},
+			Messages: []db.Message{
+				{SessionID: sid, Ordinal: 0, Role: "user", Content: "Summary 1", IsSystem: true, IsCompactBoundary: true, SourceUUID: "blob-s1"},
+				{SessionID: sid, Ordinal: 1, Role: "user", Content: archivedFirst, SourceUUID: "blob-u0"},
+				{SessionID: sid, Ordinal: 2, Role: "user", Content: "Next turn", SourceUUID: "blob-u1"},
+				{SessionID: sid, Ordinal: 3, Role: "assistant", Content: "Next reply", SourceUUID: "blob-a1"},
+			},
+			Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				ID: sid, Agent: parser.AgentGrok, TranscriptFidelity: parser.TranscriptFidelityFull,
+				File: parser.FileInfo{Path: metaPath},
+			}},
+		}
+		res1, err := ingest.ReconcileProviderHistory(t.Context(), compacted, priorFull, ingest.ContentOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryMerge, res1.Action)
+		require.Len(t, res1.Candidate.Messages, 5)
+		for i, want := range []string{"blob-u0", "blob-a0", "blob-s1", "blob-u1", "blob-a1"} {
+			assert.Equal(t, i, res1.Candidate.Messages[i].Ordinal)
+			assert.Equal(t, want, res1.Candidate.Messages[i].SourceUUID)
+		}
+
+		// Follow-up sync with same boundary + a new turn stays idempotent.
+		priorAfter1 := &ingest.PriorSession{Session: res1.Candidate.Session, Messages: res1.Candidate.Messages}
+		compacted.Messages = append(compacted.Messages,
+			db.Message{SessionID: sid, Ordinal: 4, Role: "user", Content: "Turn 2", SourceUUID: "blob-u2"},
+		)
+		res2, err := ingest.ReconcileProviderHistory(t.Context(), compacted, priorAfter1, ingest.ContentOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, ingest.HistoryMerge, res2.Action)
+		require.Len(t, res2.Candidate.Messages, 6)
+		assert.Equal(t, "blob-u2", res2.Candidate.Messages[5].SourceUUID)
+		assert.Equal(t, 5, res2.Candidate.Messages[5].Ordinal)
+	})
+}
+
 func TestReconcileProviderHistoryHermesGroupKey(t *testing.T) {
 	tests := []struct {
 		name          string

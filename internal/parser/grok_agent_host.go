@@ -778,6 +778,14 @@ func buildGrokAgentHostMessages(
 	callIndex := make(map[string]struct{ msgIdx, callIdx int })
 	consumedTextCounts := make(map[string]int)
 	preCompactionUserBlobs := make(map[string]int)
+	blobCounts := make(map[string]int)
+	blobSourceUUID := func(id string) string {
+		blobCounts[id]++
+		if blobCounts[id] == 1 {
+			return id
+		}
+		return fmt.Sprintf("%s#%d", id, blobCounts[id])
+	}
 
 	clampTime := func(ts time.Time) time.Time {
 		if ts.IsZero() {
@@ -812,6 +820,7 @@ func buildGrokAgentHostMessages(
 				hasCompaction = true
 				boundary := grokCompactBoundary(summary, clampTime(ts))
 				boundary.Ordinal = ordinal
+				boundary.SourceUUID = blobSourceUUID(id)
 				messages = append(messages, boundary)
 				ordinal++
 				continue
@@ -834,6 +843,7 @@ func buildGrokAgentHostMessages(
 				Content:       content,
 				ContentLength: len(content),
 				Timestamp:     clampTime(ts),
+				SourceUUID:    blobSourceUUID(id),
 			})
 			ordinal++
 
@@ -845,6 +855,7 @@ func buildGrokAgentHostMessages(
 				continue
 			}
 			msg.Ordinal = ordinal
+			msg.SourceUUID = blobSourceUUID(id)
 			msgIdx := len(messages)
 			for ci := range msg.ToolCalls {
 				if cid := strings.TrimSpace(msg.ToolCalls[ci].ToolUseID); cid != "" {

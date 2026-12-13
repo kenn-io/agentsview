@@ -13114,6 +13114,23 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		case parser.AgentGrok:
 			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
+				if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary &&
+					!grokDBMessagesHaveCompactBoundary(candidate.Messages) {
+					break
+				}
+				store := e.historyStore()
+				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if stored != nil {
+					prior = &ingest.PriorSession{
+						Session: *stored,
+						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+							return store.GetAllMessages(ctx, candidate.Session.ID)
+						},
+					}
+				}
 				break
 			}
 			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
@@ -13620,6 +13637,12 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		if agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
+				grokParsedMessagesHaveCompactBoundary(pw.msgs)) {
+			return true
+		}
 		return false
 	}
 
@@ -13852,7 +13875,31 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentReasonix ||
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
-		pw.sess.Agent == parser.AgentCommandCode
+		pw.sess.Agent == parser.AgentCommandCode ||
+		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
+		// projection from ReconcileProviderHistory: summary-only refreshes and
+		// compacted snapshots merge retained archive rows, while complete
+		// transcripts and renamed summary stubs replace stored rows cleanly.
+		(pw.sess.Agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
+}
+
+func grokDBMessagesHaveCompactBoundary(messages []db.Message) bool {
+	for i := range messages {
+		if messages[i].IsCompactBoundary {
+			return true
+		}
+	}
+	return false
+}
+
+func grokParsedMessagesHaveCompactBoundary(messages []parser.ParsedMessage) bool {
+	for i := range messages {
+		if messages[i].IsCompactBoundary {
+			return true
+		}
+	}
+	return false
 }
 
 // writeSessionFull upserts a session and does a full

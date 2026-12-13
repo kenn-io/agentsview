@@ -126,13 +126,21 @@ func ReconcileProviderHistory(
 		}
 		return result, ctx.Err()
 	case parser.AgentGrok:
-		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) &&
-			prior.Session.FilePath != nil &&
-			parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
+		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
+			if prior.Session.FilePath != nil &&
+				parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
+				result.Candidate.Session = prior.Session
+				result.Candidate.Messages = prior.Messages
+				result.Action = HistoryPreserve
+				result.PriorContributed = true
+			}
+			return result, ctx.Err()
+		}
+		if candidate.Parsed.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
+		}
+		if grokMessagesHaveCompactBoundary(candidate.Messages) {
+			return reconcileGrokAgentHostCompactionArchive(ctx, candidate, *prior, options, result)
 		}
 		return result, ctx.Err()
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
@@ -186,6 +194,184 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+func grokMessagesHaveCompactBoundary(messages []db.Message) bool {
+	for i := range messages {
+		if messages[i].IsCompactBoundary {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x
+// transcript when a later parse falls back to summary-only metadata (for
+// example during refreshes or forced reparses after session.sqlite is absent
+// or holds an empty root). Fresh metadata and usage from meta.json/usage.json
+// still apply, while retained rows keep transcript fidelity, counts, signals,
+// and secret findings intact.
+func reconcileGrokAgentHostSummaryArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 {
+		return result, ctx.Err()
+	}
+	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
+		len(prior.Messages) <= len(candidate.Messages) {
+		return result, ctx.Err()
+	}
+
+	merged, _ := ApplyBlockedResultCategories(prior.Messages, options.BlockedResultCategories)
+	merged = dropToolResultImagesIfPolicy(merged, options)
+	candidate.Messages = merged
+	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, true)
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+// reconcileGrokAgentHostCompactionArchive stitches a compacted Grok CLI 2.x
+// snapshot onto retained pre-compaction messages and renumbers ordinals from 0
+// so ordinary sync imports the compaction boundary and post-compaction turns
+// without losing archived pre-compaction history.
+func reconcileGrokAgentHostCompactionArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 {
+		return result, ctx.Err()
+	}
+
+	firstBoundaryIdx := -1
+	for i := range candidate.Messages {
+		if candidate.Messages[i].IsCompactBoundary {
+			firstBoundaryIdx = i
+			break
+		}
+	}
+	if firstBoundaryIdx < 0 {
+		return result, ctx.Err()
+	}
+	boundary := candidate.Messages[firstBoundaryIdx]
+
+	// Locate the same compaction boundary in prior when refreshing an already-
+	// compacted session so the post-boundary suffix is replaced idempotently.
+	priorBoundaryIdx := -1
+	for i := range prior.Messages {
+		pm := prior.Messages[i]
+		if !pm.IsCompactBoundary {
+			continue
+		}
+		if boundary.SourceUUID != "" && pm.SourceUUID != "" {
+			if pm.SourceUUID == boundary.SourceUUID {
+				priorBoundaryIdx = i
+				break
+			}
+			continue
+		}
+		if pm.Content == boundary.Content {
+			priorBoundaryIdx = i
+			break
+		}
+	}
+
+	prefix := prior.Messages
+	suffix := candidate.Messages
+	if priorBoundaryIdx >= 0 {
+		prefix = prior.Messages[:priorBoundaryIdx]
+		suffix = candidate.Messages[firstBoundaryIdx:]
+	}
+	if len(prefix) == 0 {
+		return result, ctx.Err()
+	}
+
+	prefixUUIDCounts := make(map[string]int, len(prefix))
+	for i := range prefix {
+		if prefix[i].SourceUUID != "" {
+			prefixUUIDCounts[prefix[i].SourceUUID]++
+		}
+	}
+
+	merged := make([]db.Message, 0, len(prefix)+len(suffix))
+	merged = append(merged, prefix...)
+	for i := range suffix {
+		m := suffix[i]
+		if m.SourceUUID != "" && prefixUUIDCounts[m.SourceUUID] > 0 {
+			prefixUUIDCounts[m.SourceUUID]--
+			continue
+		}
+		merged = append(merged, m)
+	}
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	merged = dropToolResultImagesIfPolicy(merged, options)
+	for i := range merged {
+		merged[i].Ordinal = i
+		merged[i].SessionID = candidate.Session.ID
+	}
+
+	candidate.Messages = merged
+	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, false)
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+func applyGrokAgentHostMergedSessionFields(
+	candidate *Candidate, prior *db.Session, merged []db.Message, preserveVersion bool,
+) {
+	if preserveVersion {
+		candidate.Session.TranscriptFidelity = prior.TranscriptFidelity
+		if prior.SourceVersion != "" {
+			candidate.Session.SourceVersion = prior.SourceVersion
+		}
+	}
+	if prior.FirstMessage != nil {
+		candidate.Session.FirstMessage = cloneStringPtr(prior.FirstMessage)
+	}
+	if stringPtrEmpty(candidate.Session.SessionName) && prior.SessionName != nil {
+		candidate.Session.SessionName = cloneStringPtr(prior.SessionName)
+	}
+	if candidate.Session.Cwd == "" && prior.Cwd != "" {
+		candidate.Session.Cwd = prior.Cwd
+		if candidate.Session.Project == "" || candidate.Session.Project == "unknown" {
+			candidate.Session.Project = prior.Project
+		}
+	}
+	candidate.Session.NextOrdinal = max(prior.NextOrdinal, len(merged))
+	for _, m := range slices.Backward(merged) {
+		if m.SourceUUID != "" {
+			candidate.Session.LastEntryUUID = new(m.SourceUUID)
+			break
+		}
+	}
+	candidate.Session.StartedAt = earlierSessionTime(prior.StartedAt, candidate.Session.StartedAt)
+	candidate.Session.EndedAt = laterSessionTime(prior.EndedAt, candidate.Session.EndedAt)
+	candidate.Parsed.Session.CountsAuthoritative = false
 }
 
 // toolResultEventIdentity ties a current tool_result event to its archived
