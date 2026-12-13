@@ -69,8 +69,10 @@ type LoadOptions = {
 type SidebarHydration = {
   /** Settles once the row's turn among the background reads is over. */
   queued: Promise<void>;
+  /** A visible row wants this title, whether or not it is also selected. */
+  visible: boolean;
   /** Requests the row now, or returns the request already sent. */
-  send: () => Promise<void>;
+  send: (bySelection?: boolean) => Promise<void>;
 };
 
 type MachineResolution = {
@@ -155,6 +157,7 @@ class SessionsStore {
   private sidebarAbort: AbortController | null = null;
   private routeAbort: AbortController | null = null;
   private navigateRead = new LatestRead();
+  private selectedRead = new LatestRead();
   private refreshRead = new LatestRead();
   private childSessionsRead = new LatestRead();
 
@@ -495,8 +498,9 @@ class SessionsStore {
   }
 
   /**
-   * Visible rows share the background read limit. `selected` marks the row the
-   * user opened, which is requested at once.
+   * Visible rows share the background read limit, ahead of dashboard panels.
+   * `selected` marks the row the user opened, which is requested at once and
+   * aborted when the selection moves on.
    */
   async hydrateVisibleSessions(
     ids: string[],
@@ -516,13 +520,17 @@ class SessionsStore {
     await Promise.all(
       uncached.map((id) => {
         const existing = inflight.get(id);
-        if (existing) return selected ? existing.send() : existing.queued;
+        if (existing) {
+          if (selected) return existing.send(true);
+          existing.visible = true;
+          return existing.queued;
+        }
 
         let sent: Promise<void> | undefined;
         const forget = () => {
           if (inflight.get(id) === entry) inflight.delete(id);
         };
-        const request = async () => {
+        const request = async (signal: AbortSignal) => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -552,14 +560,37 @@ class SessionsStore {
         };
         const entry: SidebarHydration = {
           queued: Promise.resolve(),
-          send: () => (sent ??= request().finally(forget)),
+          visible: !selected,
+          send: (bySelection = false) => {
+            if (sent) return sent;
+            let requestSignal = signal;
+            if (bySelection) {
+              const selection = this.selectedRead.begin();
+              selection.addEventListener("abort", () => {
+                forget();
+                // A row still on screen keeps its title read.
+                if (
+                  entry.visible &&
+                  !signal.aborted &&
+                  version === this.sidebarIndexVersion &&
+                  epoch === (this.sidebarHydrationEpochByVersion.get(version) ?? 0)
+                ) {
+                  void this.hydrateVisibleSessions([id], version);
+                }
+              });
+              requestSignal = AbortSignal.any([signal, selection]);
+            }
+            return (sent = request(requestSignal).finally(forget));
+          },
         };
         inflight.set(id, entry);
-        if (selected) return (entry.queued = entry.send());
-        entry.queued = panelReads.run(entry.send, signal).catch((err: unknown) => {
-          if (!signal.aborted) throw err;
-          forget();
-        });
+        if (selected) return (entry.queued = entry.send(true));
+        entry.queued = panelReads
+          .run(() => entry.send(), signal, { front: true })
+          .catch((err: unknown) => {
+            if (!signal.aborted) throw err;
+            forget();
+          });
         return entry.queued;
       }),
     );
@@ -818,6 +849,7 @@ class SessionsStore {
   private setActiveSession(id: string | null) {
     if (id === this.activeSessionId) return;
     this.navigateRead.cancel();
+    this.selectedRead.cancel();
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.activeSessionId = id;
@@ -1648,6 +1680,7 @@ class SessionsStore {
     this.routeAbort?.abort();
     this.routeAbort = null;
     this.navigateRead.cancel();
+    this.selectedRead.cancel();
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.loadVersion++;

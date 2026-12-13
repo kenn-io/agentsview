@@ -1,28 +1,30 @@
 /**
  * Runs at most `max` tasks at once; the rest wait their turn, first come first served.
- * Aborting `signal` drops a task that is still waiting.
+ * `front` tasks go ahead of the others, in order among themselves. Aborting `signal` drops a task that is still waiting.
  */
 export function createLimiter(max: number) {
   const queue: Array<() => void> = [];
+  const frontQueue: Array<() => void> = [];
   let active = 0;
   const abortReason = (signal: AbortSignal): unknown =>
     signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 
   return {
-    async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    async run<T>(task: () => Promise<T>, signal?: AbortSignal, { front = false } = {}): Promise<T> {
       if (signal?.aborted) throw abortReason(signal);
       if (active >= max) {
         // The task that wakes us hands over its place, so the count stays put.
         await new Promise<void>((resolve, reject) => {
+          const waiting = front ? frontQueue : queue;
           const wake = () => {
             signal?.removeEventListener("abort", abort);
             resolve();
           };
           const abort = () => {
-            queue.splice(queue.indexOf(wake), 1);
+            waiting.splice(waiting.indexOf(wake), 1);
             reject(abortReason(signal!));
           };
-          queue.push(wake);
+          waiting.push(wake);
           signal?.addEventListener("abort", abort, { once: true });
         });
       } else {
@@ -31,7 +33,8 @@ export function createLimiter(max: number) {
       try {
         return await task();
       } finally {
-        if (queue.length > 0) queue.shift()!();
+        const next = frontQueue.shift() ?? queue.shift();
+        if (next) next();
         else active--;
       }
     },

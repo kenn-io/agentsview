@@ -34,6 +34,7 @@ const window = { since: "2024-01-01", until: "2024-01-31" };
 
 // Every read stays in flight until the test resolves it or its signal aborts, as fetch does.
 function holdReads() {
+  vi.mocked(SessionsService.getApiV1SessionsById).mockClear();
   const sent: (PromiseWithResolvers<unknown> & { signal: AbortSignal })[] = [];
   const hold = (_params: unknown, options?: { signal?: AbortSignal }) => {
     const read = { ...Promise.withResolvers<unknown>(), signal: options!.signal! };
@@ -151,6 +152,24 @@ describe("dashboard slow reads", () => {
     } finally {
       analytics.cancelInFlightReads();
       await all;
+    }
+  });
+
+  it("sends waiting titles before waiting dashboard panels", async () => {
+    const { sent } = holdReads();
+    const sidebar = createSessionsStore();
+    const all = analytics.fetchAll();
+    const titles = sidebar.hydrateVisibleSessions(["a", "b"]);
+    try {
+      for (const panel of sent.slice(0, 2)) panel.resolve(makeVelocity());
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(5));
+      const ids = vi.mocked(SessionsService.getApiV1SessionsById).mock.calls.map(([p]) => p.id);
+      expect(ids).toEqual(["a", "b"]);
+    } finally {
+      sidebar.cancelRouteReads();
+      analytics.cancelInFlightReads();
+      await Promise.all([all, titles]);
+      sidebar.dispose();
     }
   });
 });
