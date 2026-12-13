@@ -1290,10 +1290,11 @@ func firstPath(values ...string) string {
 
 // grokSourceRoot returns the recorded git root only when it is an absolute
 // path with exact bytes. The producer converts paths with to_string_lossy, so
-// a replacement character marks bytes that cannot be recovered.
+// a replacement character marks bytes that cannot be recovered. A worktree
+// fork records no git root, so its cwd, the worktree Grok created, stands in.
 func grokSourceRoot(summary grokSummaryFields) string {
-	root := summary.GitRootDir
-	if !grokExactPath(root) {
+	root := firstPath(summary.GitRootDir, summary.Cwd)
+	if !grokExactPath(root) || root != summary.GitRootDir && summary.ProducerSessionKind != "worktree" {
 		return ""
 	}
 	return root
