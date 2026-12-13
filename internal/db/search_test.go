@@ -815,7 +815,7 @@ func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
 func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
-	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	f := SearchFilter{Query: "alpha", Project: "project-a", Sort: "recency", Limit: 2}
 	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{"match", "image"}, searchResultIDs(want.Results))
@@ -953,7 +953,6 @@ func TestSearchRecencyWalkSkipped(t *testing.T) {
 		filter SearchFilter
 	}{
 		{"rare word", 1024, SearchFilter{}},
-		{"project", 0, SearchFilter{Project: "project-a"}},
 		{"date from", 0, SearchFilter{DateFrom: "2026-06-01"}},
 		{"date to", 0, SearchFilter{DateTo: "2026-06-30"}},
 		{"page 3", 0, SearchFilter{Cursor: 4, Limit: 1}},
