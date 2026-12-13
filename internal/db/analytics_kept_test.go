@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -571,5 +572,72 @@ func TestAnalyticsKeptHeldLoad(t *testing.T) {
 		d := openedDB(t)
 		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{ActiveSince: "2026-01-01T00:00:00Z"}, nil)
 		require.ErrorIs(t, fill.Err(), context.Canceled)
+	})
+}
+
+// timeOutDashboardLoad stalls the first dashboard scan, expires its only
+// request, and returns the scan count and a func that lets the scan go on.
+func timeOutDashboardLoad(t *testing.T, d *DB) (*atomic.Int32, func()) {
+	t.Helper()
+	insertSession(t, d, "session", "project", func(s *Session) {
+		s.StartedAt = new("2024-06-01T09:00:00Z")
+		s.MessageCount = 1
+	})
+	insertMessages(t, d, asstMsgAt("session", 0, "hello", "2024-06-01T09:00:00Z"))
+	reads := &atomic.Int32{}
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(gate) })
+	dashboardPartsReadObserver = func([]string) {
+		if reads.Add(1) == 1 {
+			close(started)
+			<-gate
+		}
+	}
+	t.Cleanup(func() {
+		resume()
+		dashboardPartsReadObserver = nil
+	})
+
+	req := expiringContext{Context: t.Context(), done: make(chan struct{})}
+	result := make(chan error, 1)
+	go func() {
+		_, err := d.GetAnalyticsActivity(req, AnalyticsFilter{Timezone: "UTC"}, "day")
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		require.FailNow(t, "scan did not start", err)
+	}
+	close(req.done)
+	require.ErrorIs(t, <-result, context.DeadlineExceeded)
+	return reads, resume
+}
+
+func TestDashboardKeptHeldLoad(t *testing.T) {
+	read := func(t *testing.T, d *DB) {
+		t.Helper()
+		// Bounded so that joining a stalled scan fails instead of hanging.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		_, err := d.GetAnalyticsActivity(ctx, AnalyticsFilter{Timezone: "UTC"}, "day")
+		require.NoError(t, err)
+	}
+	t.Run("finished for the next request", func(t *testing.T) {
+		d := openedDB(t)
+		reads, resume := timeOutDashboardLoad(t, d)
+		resume()
+		read(t, d)
+		require.Equal(t, int32(1), reads.Load())
+	})
+	t.Run("closing connections cancels it", func(t *testing.T) {
+		d := openedDB(t)
+		reads, _ := timeOutDashboardLoad(t, d)
+		require.NoError(t, d.CloseConnections(t.Context()))
+		require.NoError(t, d.Reopen())
+		// A canceled scan is not joined, so this request starts its own.
+		read(t, d)
+		require.Equal(t, int32(2), reads.Load())
 	})
 }

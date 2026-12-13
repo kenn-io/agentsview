@@ -26,7 +26,7 @@ func NoHold(ctx context.Context) context.Context {
 // Flights shares a load until it finishes or its last waiter leaves.
 // Its zero value is ready to use.
 type Flights[T any] struct {
-	// Hold, when set, grants a place for a load whose last waiter's deadline
+	// Hold, when set, grants a place for a load once a waiter's deadline
 	// passed. A load with a place keeps running and stays joinable until it
 	// finishes or CancelHeld stops it. It is called with the group locked.
 	// Set it before the first Do call.
@@ -92,17 +92,21 @@ func (group *Flights[T]) release(
 	group.mu.Lock()
 	defer group.mu.Unlock()
 	flight.waiters--
-	if canceled == nil || flight.waiters > 0 || flight.unhold != nil {
+	if canceled == nil || flight.unhold != nil {
 		return
 	}
-	if group.flights[key] == flight {
-		if group.Hold != nil && canceled.Value(noHoldKey{}) == nil &&
-			errors.Is(canceled.Err(), context.DeadlineExceeded) {
-			if unhold, ok := group.Hold(); ok {
-				flight.unhold = unhold
-				return
-			}
+	current := group.flights[key] == flight
+	if current && group.Hold != nil && canceled.Value(noHoldKey{}) == nil &&
+		errors.Is(canceled.Err(), context.DeadlineExceeded) {
+		if unhold, ok := group.Hold(); ok {
+			flight.unhold = unhold
+			return
 		}
+	}
+	if flight.waiters > 0 {
+		return
+	}
+	if current {
 		delete(group.flights, key)
 	}
 	flight.cancel()

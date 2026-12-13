@@ -282,6 +282,29 @@ func TestFlightsHeldBuild(t *testing.T) {
 			require.Equal(t, int32(2), p.builds.Load())
 		})
 	})
+	t.Run("another waiter times out first", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := newHoldProbe()
+			ctx, cancel := context.WithCancel(t.Context())
+			left := make(chan error, 1)
+			go func() {
+				_, err := p.group.Do(ctx, "slow", p.build)
+				left <- err
+			}()
+			synctest.Wait()
+			p.timeOut(t, t.Context(), "slow")
+			cancel()
+			require.ErrorIs(t, <-left, context.Canceled)
+			synctest.Wait()
+			require.Zero(t, p.stopped.Load())
+
+			close(p.finish)
+			synctest.Wait()
+			require.Zero(t, p.stopped.Load())
+			require.Zero(t, p.placed.Load())
+			require.Equal(t, int32(1), p.builds.Load())
+		})
+	})
 	t.Run("CancelHeld", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			p := newHoldProbe()
