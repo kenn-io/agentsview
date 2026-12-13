@@ -467,7 +467,7 @@ func reportingHoursFromMachineSource(
 		}
 		startedHere = func(id string) bool {
 			session, ok := sessionByID[id]
-			return ok && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
+			return ok && strings.EqualFold(source.sessionOrigin(session, schemaVersion), localMachineID) && source.startedInFolder[id]
 		}
 	}
 	copies := usage
