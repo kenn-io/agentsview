@@ -72,13 +72,6 @@ func newSessionCommand() *cobra.Command {
 func resolveService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
-	return resolveServiceWithPGCheck(cmd, nil)
-}
-
-// resolveServiceWithPGCheck lets a command reject an unsupported PG target before opening it.
-func resolveServiceWithPGCheck(
-	cmd *cobra.Command, checkPG func(config.PGConfig) error,
-) (service.SessionService, func(), error) {
 	remote, token, err := selectedServer(cmd)
 	if err != nil {
 		return nil, nil, err
@@ -109,11 +102,6 @@ func resolveServiceWithPGCheck(
 		return nil, nil, err
 	}
 	if usePG {
-		if checkPG != nil {
-			if err := checkPG(pgCfg); err != nil {
-				return nil, nil, err
-			}
-		}
 		if scope&config.ScopeVector != 0 {
 			if err := cfg.ApplyDeploymentEmbeddings(); err != nil {
 				return nil, nil, fmt.Errorf("loading deployment embeddings: %w", err)
@@ -237,6 +225,9 @@ func resolvePGReadConfig(
 		return config.PGConfig{}, false, errors.New(
 			"pg url not configured; set AGENTSVIEW_PG_URL, use a legacy [pg].url, or configure default_pg with named [pg.NAME] targets",
 		)
+	}
+	if pgCfg.RawTenant != "" && commandPath(cmd.Root(), cmd) == "friction groups" {
+		return config.PGConfig{}, false, errors.New("friction groups does not support hosted PostgreSQL tenants")
 	}
 	return pgCfg, true, nil
 }

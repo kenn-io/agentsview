@@ -585,7 +585,7 @@ func (s *Server) humaListFrictionErrorGroups(
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "friction error groups are not available from this backend")
 	}
-	groups, err := reader.FrictionErrorGroups(ctx, in.SessionID, db.NormalizeFrictionLimit(in.Limit))
+	groups, err := reader.FrictionErrorGroups(ctx, in.SessionID, in.Limit)
 	if errors.Is(err, db.ErrFrictionGroupsUnavailable) {
 		return nil, apiError(http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error())
 	}

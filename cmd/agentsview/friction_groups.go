@@ -9,7 +9,6 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
@@ -31,12 +30,7 @@ func newFrictionGroupsCommand() *cobra.Command {
 			if limit < 1 || limit > db.MaxFrictionListLimit {
 				return fmt.Errorf("--limit must be between 1 and %d", db.MaxFrictionListLimit)
 			}
-			fs, cleanup, err := resolveFrictionService(cmd, func(pg config.PGConfig) error {
-				if pg.RawTenant != "" {
-					return errors.New("friction groups does not support hosted PostgreSQL tenants")
-				}
-				return nil
-			})
+			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {
 				return err
 			}

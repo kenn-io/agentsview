@@ -25,10 +25,10 @@ type FrictionCapability interface {
 // FrictionService reads stored friction digests, findings, recurrence
 // patterns, and error groups.
 type FrictionService interface {
+	db.FrictionErrorGroupReader
 	FrictionDigest(ctx context.Context, date string) (*FrictionDigestView, error)
 	FrictionDigests(ctx context.Context, from, to string) ([]FrictionDigestListItem, error)
 	FrictionFindings(ctx context.Context, f FrictionFindingFilter) (*FrictionFindingPage, error)
-	FrictionErrorGroups(ctx context.Context, sessionID string, limit int) ([]db.FrictionErrorGroup, error)
 	FrictionPatterns(ctx context.Context, f FrictionPatternFilter) (*FrictionPatternPage, error)
 }
 

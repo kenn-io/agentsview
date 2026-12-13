@@ -146,7 +146,7 @@ func (b *directBackend) FrictionErrorGroups(
 	if !ok {
 		return nil, errors.New("friction error groups are not available from this backend")
 	}
-	return reader.FrictionErrorGroups(ctx, sessionID, db.NormalizeFrictionLimit(limit))
+	return reader.FrictionErrorGroups(ctx, sessionID, limit)
 }
 
 func (b *directBackend) FrictionPatterns(

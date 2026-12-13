@@ -32137,21 +32137,7 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
-type DBFrictionErrorGroup struct {
-	CallIndex       int64      `json:"call_index"`
-	GroupKey        *string    `json:"group_key,omitempty"`
-	MessageOrdinal  int64      `json:"message_ordinal"`
-	OccurredAt      *time.Time `json:"occurred_at,omitempty"`
-	OccurrenceCount int64      `json:"occurrence_count"`
-	SessionCount    int64      `json:"session_count"`
-	SessionID       string     `json:"session_id" validate:"required"`
-	Title           string     `json:"title" validate:"required"`
-	ToolName        string     `json:"tool_name" validate:"required"`
-}
-
-func (d DBFrictionErrorGroup) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
-}
+type DBFrictionErrorGroup = db.FrictionErrorGroup
 
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`

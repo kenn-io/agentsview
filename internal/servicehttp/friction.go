@@ -197,24 +197,15 @@ func (b *httpBackend) FrictionErrorGroups(
 		return nil, err
 	}
 	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
+		if unavailable, ok := errors.AsType[*notImplementedBodyError](err); ok && unavailable.message != "" {
+			return nil, errors.New(unavailable.message)
+		}
 		return nil, err
 	}
 	if resp.JSON200 == nil {
 		return nil, errors.New("missing friction error groups response")
 	}
-	groups := make([]db.FrictionErrorGroup, 0, len(resp.JSON200.Groups))
-	for _, g := range resp.JSON200.Groups {
-		group := db.FrictionErrorGroup{
-			ToolName: g.ToolName, Title: g.Title, SessionID: g.SessionID, OccurredAt: g.OccurredAt,
-			OccurrenceCount: int(g.OccurrenceCount), SessionCount: int(g.SessionCount),
-			MessageOrdinal: int(g.MessageOrdinal), CallIndex: int(g.CallIndex),
-		}
-		if g.GroupKey != nil {
-			group.GroupKey = *g.GroupKey
-		}
-		groups = append(groups, group)
-	}
-	return groups, nil
+	return resp.JSON200.Groups, nil
 }
 
 func (b *httpBackend) FrictionPatterns(

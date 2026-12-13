@@ -37,7 +37,6 @@ type groupedCallLocation struct {
 }
 
 func TestFrictionGroupsCommandPartition(t *testing.T) {
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	var fixture struct {
 		Calls          []groupedCallFixture `json:"calls"`
 		ExpectedGroups []struct {
@@ -61,7 +60,7 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 	for _, order := range []string{"forward", "reverse"} {
 		t.Run(order, func(t *testing.T) {
 			dataDir := testDataDir(t)
-			archive := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			archive := dbtest.OpenTestDB(t)
 			calls := slices.Clone(fixture.Calls)
 			if order == "reverse" {
 				slices.Reverse(calls)
@@ -97,7 +96,8 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 			require.Len(t, bucketOf, len(fixture.Calls)-len(fixture.Excluded))
 
 			ts := localServerProxy(t, archive, dataDir)
-			out := runFrictionGroupsJSON(t, "--server", ts.URL)
+			registerSyncRouteTestRuntime(t, dataDir, ts.URL)
+			out := runFrictionGroupsJSON(t)
 			var got []db.FrictionErrorGroup
 			require.NoError(t, json.Unmarshal([]byte(out), &got))
 			require.Len(t, got, len(fixture.ExpectedGroups))
@@ -123,9 +123,8 @@ func TestFrictionGroupsCommandPartition(t *testing.T) {
 }
 
 func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	dataDir := testDataDir(t)
-	archive := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	archive := dbtest.OpenTestDB(t)
 	const body = "linker rejected the object file"
 	calls := []groupedCallFixture{
 		{Session: "second", Ordinal: 1, Tool: "Bash", Status: "errored", Text: body, Timestamp: "2026-01-01T00:00:00Z"},
@@ -148,35 +147,16 @@ func TestFrictionGroupsCommandLimitAndScope(t *testing.T) {
 	assert.Equal(t, "second", got[0].SessionID)
 	assert.Equal(t, 2, got[0].MessageOrdinal, "fractional time sorts after the whole second")
 
+	assert.Equal(t, "Bash", got[0].ToolName)
+	assert.NotEmpty(t, got[0].GroupKey)
+	require.NotNil(t, got[0].OccurredAt)
+	assert.Equal(t, "2026-01-01T00:00:00.5Z", got[0].OccurredAt.Format(time.RFC3339Nano))
+
 	got = nil
 	require.NoError(t, json.Unmarshal([]byte(runFrictionGroupsJSON(t, "--server", ts.URL, "--session", "first", "--limit", "1")), &got))
 	require.Len(t, got, 1)
 	assert.Equal(t, 3, got[0].OccurrenceCount)
 	assert.Equal(t, 1, got[0].SessionCount)
-}
-
-func TestFrictionGroupsCommandServer(t *testing.T) {
-	dataDir := testDataDir(t)
-	archive := dbtest.OpenTestDB(t)
-	seedGroupedCalls(t, archive, []groupedCallFixture{
-		{Session: "claude:one", Ordinal: 1, Tool: "Bash", Status: "errored", Text: "linker rejected an object"},
-		{Session: "claude:one", Ordinal: 2, Tool: "Bash", Status: "errored", Text: "linker rejected an object", Timestamp: "2026-01-01T00:00:00Z"},
-		{Session: "claude:one", Ordinal: 3, Tool: "Bash", Status: "errored", Text: "file not found"},
-		{Session: "claude:two", Ordinal: 1, Tool: "Bash", Status: "errored", Text: "linker rejected an object"},
-	})
-	ts := localServerProxy(t, archive, dataDir)
-	out := runFrictionGroupsJSON(t, "--server", ts.URL, "--session", "claude:one", "--limit", "1")
-	var got []db.FrictionErrorGroup
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.Len(t, got, 1)
-	assert.Equal(t, 2, got[0].OccurrenceCount)
-	assert.Equal(t, 1, got[0].SessionCount)
-	assert.Equal(t, "claude:one", got[0].SessionID)
-	assert.Equal(t, "Bash", got[0].ToolName)
-	assert.Equal(t, 2, got[0].MessageOrdinal)
-	assert.NotEmpty(t, got[0].GroupKey)
-	require.NotNil(t, got[0].OccurredAt)
-	assert.Equal(t, "2026-01-01T00:00:00Z", got[0].OccurredAt.Format(time.RFC3339))
 	assert.Equal(t, "[]", strings.TrimSpace(runFrictionGroupsJSON(t, "--server", ts.URL, "--session", "missing")))
 }
 

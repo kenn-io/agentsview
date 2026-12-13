@@ -76,6 +76,11 @@ func TestHTTPFrictionService(t *testing.T) {
 		paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/v1/version":
+			_, _ = w.Write([]byte(`{"api_version":68,"data_version":1,"friction_readable":true}`))
+		case "/api/v1/friction/groups":
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"error":"upgrade the writable archive"}`))
 		case "/api/v1/friction/digests":
 			_, _ = w.Write([]byte(`{"digests":[{"date":"2026-09-14","timezone":"UTC","rules_version":"friction-v1","built_at":"2026-09-15T01:00:00Z","revision":1,"sessions_scanned":3}]}`))
 		case "/api/v1/friction/digests/2026-09-14":
@@ -120,6 +125,9 @@ func TestHTTPFrictionService(t *testing.T) {
 	assert.Equal(t, "boom", findings.Findings[0].Text)
 	assert.Equal(t, "1", findings.NextCursor)
 	assert.Contains(t, paths, "/api/v1/friction/findings?date=2026-09-14&kind=error&limit=1")
+
+	_, err = fs.FrictionErrorGroups(t.Context(), "", 1)
+	require.ErrorContains(t, err, "upgrade the writable archive")
 
 	patterns, err := fs.FrictionPatterns(t.Context(), service.FrictionPatternFilter{Kind: "error", Since: "2026-09-01", Limit: 5, Cursor: "5"})
 	require.NoError(t, err)
