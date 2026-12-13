@@ -2195,6 +2195,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
 			oldRecordedRemote = "old.recorded_git_remote"
 		}
+		oldPathExact := "0"
+		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "path_exact") {
+			oldPathExact = "old.path_exact"
+		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT project, machine, root_path, git_remote
 			FROM main.project_identity_observations
@@ -2210,7 +2214,7 @@ func (d *DB) CopySessionMetadataFrom(
 				  AND main.project_identity_observations.project IN (old.project, previous.project)
 				  AND fresh.recorded_git_remote != '' AND fresh.remote_resolution = 'resolved'
 				  AND fresh.git_remote != ''
-				  AND (old.git_remote = '' OR (fresh.path_exact = 1 AND fresh.git_remote != old.git_remote
+				  AND (old.git_remote = '' OR ((fresh.path_exact = 1 OR NOT `+oldPathExact+`) AND fresh.git_remote != old.git_remote
 					AND (`+oldRecordedRemote+` = '' OR `+oldRecordedRemote+` = fresh.recorded_git_remote)))
 			  )`)
 		if err != nil {
