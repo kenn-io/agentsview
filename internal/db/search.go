@@ -24,6 +24,13 @@ const (
 // recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
 var recencySearchSessionLimit = MaxSearchLimit + 1
 
+// recencyWalkSessions is the most sessions whose messages a newest-first search
+// reads before it ranks every match in the archive. A word in 1 of 24 sessions
+// needs about 750 to fill a page. Message ids interleave across sessions, so
+// each attempt may also step through every match id once, without reading its
+// message. It is a variable so tests can shrink it.
+var recencyWalkSessions = 8 * (MaxSearchLimit + 1)
+
 // SystemMsgPrefixes lists non-goal content prefixes that identify
 // system-injected user messages. These are excluded from search results even
 // when the is_system column has not been backfilled (e.g. Claude sessions
@@ -456,7 +463,7 @@ func (db *DB) Search(
 }
 
 func searchRecencyCandidates(
-	ctx context.Context, tx *sql.Tx, f SearchFilter, required int,
+	ctx context.Context, tx *sql.Tx, f SearchFilter, required, size int,
 ) ([]string, error) {
 	if required <= 0 || required > recencySearchSessionLimit {
 		return nil, nil
@@ -470,7 +477,7 @@ func searchRecencyCandidates(
 	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col })...)
 	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
-	querySQL := fmt.Sprintf(`SELECT s.id FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), recencySearchSessionLimit)
+	querySQL := fmt.Sprintf(`SELECT s.id FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("finding recent search candidates: %w", err)
@@ -508,9 +515,12 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
-	page, retry, err := db.searchAttempt(ctx, f, cjk, true)
+	page, retry, walked, err := db.searchAttempt(ctx, f, cjk, recencySearchSessionLimit)
+	if retry && walked {
+		page, retry, _, err = db.searchAttempt(ctx, f, cjk, recencyWalkSessions)
+	}
 	if retry {
-		page, _, err = db.searchAttempt(ctx, f, cjk, false)
+		page, _, _, err = db.searchAttempt(ctx, f, cjk, 0)
 	}
 	return page, err
 }
@@ -557,21 +567,25 @@ func searchNameSelect(
 				)`, tier, from, where, filterClause, excludeSQL), args
 }
 
+// searchAttempt reads one page. A newest-first attempt with a shortlist
+// considers only that many of the newest sessions and asks for a retry when
+// they don't fill the page; 0 considers the whole archive. walked reports that
+// it read only the shortlisted sessions' messages.
 func (db *DB) searchAttempt(
-	ctx context.Context, f SearchFilter, cjk bool, tryRecency bool,
-) (page SearchPage, retry bool, err error) {
+	ctx context.Context, f SearchFilter, cjk bool, shortlist int,
+) (page SearchPage, retry, walked bool, err error) {
 	if StripFTSQuotes(PrepareFTSQuery(f.Query)) == "" {
-		return SearchPage{}, false, nil
+		return SearchPage{}, false, false, nil
 	}
 	// Hold an FTS lane slot for the rank walk so session search bursts leave readers for pages.
 	release, err := db.acquireFTSLane(ctx)
 	if err != nil {
-		return SearchPage{}, false, err
+		return SearchPage{}, false, false, err
 	}
 	defer release()
 	ftsQuery, err := db.prepareMessageFTSQueryWithCJK(ctx, f.Query, cjk)
 	if err != nil {
-		return SearchPage{}, false, err
+		return SearchPage{}, false, false, err
 	}
 	f.Query = ftsQuery.match
 
@@ -630,7 +644,7 @@ func (db *DB) searchAttempt(
 	// searches work correctly.
 	plainQuery := ftsQuery.plain
 	if plainQuery == "" {
-		return SearchPage{}, false, nil
+		return SearchPage{}, false, false, nil
 	}
 	likePattern := "%" + escapeLike(plainQuery) + "%"
 
@@ -641,20 +655,35 @@ func (db *DB) searchAttempt(
 	// walked message between them would leave its snippet NULL.
 	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return SearchPage{}, false, fmt.Errorf("starting search read: %w", err)
+		return SearchPage{}, false, false, fmt.Errorf("starting search read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var recentIDs []string
 	// SQLite reads a negative OFFSET as zero; count the required rows the same way.
 	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
-	if tryRecency && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
-		candidates, err := searchRecencyCandidates(ctx, tx, f, required)
+	if shortlist > 0 && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
+		candidates, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
 		if err != nil {
-			return SearchPage{}, false, err
+			return SearchPage{}, false, false, err
 		}
 		if len(candidates) > 0 {
 			recentIDs = candidates
+		}
+	}
+	// A first page over the whole history can read just the shortlist's
+	// messages. Rare words are cheaper to read straight from the index.
+	if len(recentIDs) > 0 && f.Cursor == 0 &&
+		f.Project == "" && f.DateFrom == "" && f.DateTo == "" {
+		_, rare, err := ftsProbeMatch(ctx, tx, "rendered", f.Query, wordRareProbeLimit)
+		if err != nil {
+			return SearchPage{}, false, false, err
+		}
+		walked = !rare
+	}
+	if walked {
+		if _, err := populateBatchTemp(ctx, tx, recentIDs, 0, false, wordIntervalGap); err != nil {
+			return SearchPage{}, false, false, err
 		}
 	}
 	var walk *searchRankWalk
@@ -662,11 +691,11 @@ func (db *DB) searchAttempt(
 	if f.Sort != "recency" {
 		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs)
 		if err != nil {
-			return SearchPage{}, false, err
+			return SearchPage{}, false, false, err
 		}
 		walk, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
 		if err != nil {
-			return SearchPage{}, false, err
+			return SearchPage{}, false, false, err
 		}
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
@@ -692,7 +721,17 @@ func (db *DB) searchAttempt(
 					JOIN messages m2 ON messages_fts.rowid = m2.id
 					JOIN sessions s2 ON m2.session_id = s2.id`
 	bestRowsWhere := innerWhereSQL
-	if len(recentIDs) > 0 {
+	switch {
+	case walked:
+		// CROSS JOIN keeps the intervals outermost and drops other sessions'
+		// matches before reading their messages.
+		bestRowsFrom = `FROM content_word_intervals iv
+					CROSS JOIN messages_fts
+					CROSS JOIN content_word_batch b ON b.id = messages_fts.rowid
+					CROSS JOIN messages m2 ON m2.id = b.id
+					CROSS JOIN sessions s2 ON s2.id = m2.session_id`
+		bestRowsWhere += ` AND messages_fts.rowid BETWEEN iv.lo AND iv.hi`
+	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
 	}
 	args := recentPageArgs
@@ -753,7 +792,7 @@ func (db *DB) searchAttempt(
 	if includeNames {
 		nameQuery, err = db.sessionNameCandidates(ctx, tx, plainQuery)
 		if err != nil {
-			return SearchPage{}, false, err
+			return SearchPage{}, false, false, err
 		}
 	}
 	// A newest-first page only needs names at least as new as its required-th
@@ -881,7 +920,7 @@ func (db *DB) searchAttempt(
 
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return SearchPage{}, false, fmt.Errorf("searching: %w", err)
+		return SearchPage{}, false, false, fmt.Errorf("searching: %w", err)
 	}
 	defer rows.Close()
 
@@ -894,24 +933,24 @@ func (db *DB) searchAttempt(
 			&r.SessionEndedAt, &r.Ordinal,
 			&r.Snippet, &r.Rank, &matchPos,
 		); err != nil {
-			return SearchPage{}, false,
+			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
-		return SearchPage{}, false, err
+		return SearchPage{}, false, false, err
 	}
 
 	if len(recentIDs) > 0 && len(results) <= f.Limit {
-		return SearchPage{}, true, nil
+		return SearchPage{}, true, walked, nil
 	}
 	page = SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
 	}
-	return page, false, nil
+	return page, false, walked, nil
 }
 
 // SearchSession performs a case-insensitive substring search within a single

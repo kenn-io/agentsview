@@ -276,14 +276,16 @@ func mergeIntervals(ivs []rowidInterval, maxGap int64) []rowidInterval {
 	return append(out, cur)
 }
 
-// ftsProbeMatch reads up to limit rowids matching match in messages_fts in one
-// row across CGO. complete is true when every matching rowid in the archive
+// ftsProbeMatch reads up to limit rowids matching match in a messages_fts column
+// in one row across CGO. complete is true when every matching rowid in the archive
 // fit within limit.
-func ftsProbeMatch(ctx context.Context, tx *sql.Tx, match string, limit int) ([]int64, bool, error) {
+func ftsProbeMatch(
+	ctx context.Context, tx *sql.Tx, column, match string, limit int,
+) ([]int64, bool, error) {
 	var payload sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT CASE WHEN count(*) > ? THEN NULL ELSE json_group_array(rowid) END
-		FROM (SELECT f.rowid AS rowid FROM messages_fts f WHERE f.content MATCH ? LIMIT ?)`,
+		FROM (SELECT f.rowid AS rowid FROM messages_fts f WHERE f.`+column+` MATCH ? LIMIT ?)`,
 		limit, match, limit+1,
 	).Scan(&payload); err != nil {
 		return nil, false, fmt.Errorf("probing word matches: %w", err)
@@ -693,7 +695,7 @@ func probeWordTerms(ctx context.Context, tx *sql.Tx, q contentWords) (probedWord
 		rareHits: make([][]int64, len(q.terms)),
 	}
 	for i, term := range q.terms {
-		hits, complete, err := ftsProbeMatch(ctx, tx, term, wordRareProbeLimit)
+		hits, complete, err := ftsProbeMatch(ctx, tx, "content", term, wordRareProbeLimit)
 		if err != nil {
 			return probedWordTerms{}, err
 		}
@@ -795,7 +797,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	// Fast path when a required quoted phrase is globally rare: its matching
 	// rowids are already a complete superset of every valid result.
 	if q.match != "" {
-		phraseIDs, complete, err := ftsProbeMatch(ctx, tx, q.match, wordRareProbeLimit)
+		phraseIDs, complete, err := ftsProbeMatch(ctx, tx, "content", q.match, wordRareProbeLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -942,7 +944,7 @@ func selectRecencyWordPage(
 	}
 	maxRemTier := c
 	if c >= 2 {
-		allCommonIDs, complete, err := ftsProbeMatch(ctx, tx, commonAllMatch, wordRareProbeLimit)
+		allCommonIDs, complete, err := ftsProbeMatch(ctx, tx, "content", commonAllMatch, wordRareProbeLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -1322,7 +1324,7 @@ func selectRankedWordPage(
 
 	// Probe all-words globally first: when rare (<= wordRareProbeLimit), we get
 	// the entire top tier in one fast FTS query.
-	allIDs, allComplete, err := ftsProbeMatch(ctx, tx, allMatch, wordRareProbeLimit)
+	allIDs, allComplete, err := ftsProbeMatch(ctx, tx, "content", allMatch, wordRareProbeLimit)
 	if err != nil {
 		return nil, err
 	}
