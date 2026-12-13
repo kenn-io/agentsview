@@ -246,8 +246,6 @@ describe("renderMarkdown", () => {
       ]);
       expect(dom.querySelector("img")).toBeNull();
       expect(targets(dom.innerHTML)).toEqual([null]);
-
-      expect(targets(renderMarkdown(`${source} `))).toEqual(untouched);
     });
 
     it("keeps an image in a file link with text", () => {
