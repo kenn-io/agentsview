@@ -2,7 +2,9 @@ package db
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -349,6 +351,126 @@ func TestSecretScanCandidates(t *testing.T) {
 	require.NoError(t, err, "SecretScanCandidates forced")
 	// Forced rescan ignores version but still requires messages.
 	require.Len(t, all, 2, "forced candidates (scanned+stale)")
+
+	old := "2020-01-01T00:00:00Z"
+	recent := "2022-01-01T00:00:00Z"
+	for _, tc := range []struct{ id, project, ended string }{
+		{"old", "included", old},
+		{"recent", "included", recent},
+		{"elsewhere", "other", old},
+		{"excluded", "excluded", old},
+	} {
+		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.MessageCount = 1; s.EndedAt = &tc.ended })
+	}
+	cutoff := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		filter SecretScanCandidateFilter
+		want   []string
+	}{
+		{"included projects", SecretScanCandidateFilter{EndedBefore: cutoff, Projects: []string{"included"}}, []string{"old"}},
+		{"excluded projects", SecretScanCandidateFilter{EndedBefore: cutoff, ExcludeProjects: []string{"excluded"}}, []string{"old", "elsewhere"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := d.SecretScanCandidates(ctx, tc.filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
+func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"never", "inline", "current", "other"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
+	}
+	ctx := t.Context()
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "current", nil, 0, "vCur"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []SecretFinding{{
+		SessionID: "other", RuleName: "r", Confidence: "definite",
+		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
+		RulesVersion: "vOther",
+	}}, 1, "vOther"))
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+		ReplaceableVersions: []string{"vInline", "vCur"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", ReplaceableVersions: []string{"vInline", "vCur"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"never", "inline", "current"}, got)
+
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, ReplaceableVersions: []string{"vCur"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"never"}, got)
+}
+
+func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	// A database created before this index must gain it on the next writable open.
+	_, err := d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_secret_scan_version`)
+	require.NoError(t, err)
+	require.NoError(t, applySchemaColumnMigrations(ctx, d.getWriter(), nil))
+	for _, item := range []struct{ id, ended, version string }{
+		{"old", "2020-01-01T00:00:00Z", ""},
+		{"new", "2022-01-01T00:00:00Z", "old"},
+		{"current", "2023-01-01T00:00:00Z", "current"},
+	} {
+		insertSession(t, d, item.id, "proj", func(s *Session) { s.MessageCount = 1; s.EndedAt = &item.ended })
+		if item.version != "" {
+			require.NoError(t, d.ReplaceSessionSecretFindings(ctx, item.id, nil, 0, item.version))
+		}
+	}
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "current", OnlyStale: true, ReplaceableVersions: []string{"old"},
+		NewestEndedFirst: true, Limit: 2, ExcludeAutomated: true, EndedBefore: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new", "old"}, got)
+
+	rows, err := d.getReader().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT id FROM sessions
+		WHERE message_count > 0 AND deleted_at IS NULL AND secrets_rules_version != ?
+		AND COALESCE(secrets_rules_version, '') IN ('', ?) AND strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?
+		AND is_automated = 0 ORDER BY ended_at DESC, id DESC LIMIT ?`, "current", "old", "2024-01-01T00:00:00.000Z", 2)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(plan, "\n"), "idx_sessions_secret_scan_version")
+}
+
+func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "human", "proj", func(s *Session) { s.MessageCount = 1 })
+	insertSession(t, d, "bot", "proj", func(s *Session) {
+		s.MessageCount = 1
+		s.IsAutomated = true
+	})
+	ctx := t.Context()
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, ExcludeAutomated: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"human"}, got)
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true,
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"human", "bot"}, got)
 }
 
 func TestSecretFindingSource(t *testing.T) {

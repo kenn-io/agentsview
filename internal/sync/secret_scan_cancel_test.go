@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,17 +19,41 @@ import (
 // cancellation. It pins timing windows — cancellation landing inside one
 // unit of work — that a real cancel cannot hit deterministically.
 type persistProbeContext struct {
-	probe func() bool
+	mu       sync.Mutex
+	probe    func() (bool, error)
+	stopped  bool
+	canceled bool
+	err      error
 }
 
-func (persistProbeContext) Deadline() (time.Time, bool) { return time.Time{}, false }
-func (persistProbeContext) Done() <-chan struct{}       { return nil }
-func (persistProbeContext) Value(any) any               { return nil }
-func (c persistProbeContext) Err() error {
-	if c.probe() {
+func (*persistProbeContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (*persistProbeContext) Done() <-chan struct{}       { return nil }
+func (*persistProbeContext) Value(any) any               { return nil }
+func (c *persistProbeContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		return context.Canceled
+	}
+	if c.stopped {
+		return nil
+	}
+	persisted, err := c.probe()
+	if err != nil {
+		c.err = err
+	}
+	if persisted {
+		c.canceled = true
 		return context.Canceled
 	}
 	return nil
+}
+
+func (c *persistProbeContext) stop() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped = true
+	return c.err
 }
 
 // TestScanSecretsCountsSessionPersistedBeforeCancellation pins the summary
@@ -51,19 +77,27 @@ func TestScanSecretsCountsSessionPersistedBeforeCancellation(t *testing.T) {
 	}))
 
 	ver := secrets.RulesVersion()
-	persisted := func() bool {
+	probe := &persistProbeContext{probe: func() (bool, error) {
 		s, err := fx.db.GetSession(t.Context(), "s1")
-		require.NoError(t, err)
-		require.NotNil(t, s)
-		return s.SecretsRulesVersion == ver
-	}
-	// The context reads as canceled from the moment s1's scan result
-	// commits, so the first check to observe it is the one right after
-	// the persist.
-	sum, err := fx.engine.ScanSecrets(
-		persistProbeContext{probe: persisted}, SecretScanInput{Backfill: true}, nil)
+		if err != nil {
+			return false, err
+		}
+		if s == nil {
+			return false, errors.New("session s1 is missing")
+		}
+		return s.SecretsRulesVersion == ver, nil
+	}}
+	// database/sql may call Err on a background goroutine. Stop the probe
+	// before fixture cleanup closes the database, even if an assertion fails.
+	defer probe.stop()
+	// The context reads as canceled once s1's scan result commits.
+	sum, err := fx.engine.ScanSecrets(probe, SecretScanInput{Backfill: true}, nil)
+	require.NoError(t, probe.stop())
 	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, persisted(), "scan must have persisted s1 before canceling")
+	session, err := fx.db.GetSession(t.Context(), "s1")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, ver, session.SecretsRulesVersion)
 	assert.Equal(t, 1, sum.Scanned,
 		"a session persisted before the cancellation was observed must be counted")
 }

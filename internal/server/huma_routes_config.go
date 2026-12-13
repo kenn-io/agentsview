@@ -20,6 +20,7 @@ func (s *Server) registerConfigRoutes() {
 	s.post(group, "/github", "Set GitHub config", s.humaSetGithubConfig)
 	s.get(group, "/terminal", "Get terminal config", s.humaGetTerminalConfig)
 	s.post(group, "/terminal", "Set terminal config", s.humaSetTerminalConfig)
+	s.postLong(group, "/recall/test", "Test the Recall model server and model", s.humaTestRecall)
 }
 
 type terminalMode string

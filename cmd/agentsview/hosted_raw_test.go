@@ -317,7 +317,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		_, _, err = resolveArchiveWriteBackend(t.Context(), cfg, transportIntentArchiveWrite)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
-		_, _, err = openWritableExtractDB(t.Context(), cfg)
+		_, _, err = openWritableExtractDB(t.Context(), cfg, true)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
 		var workerOut bytes.Buffer

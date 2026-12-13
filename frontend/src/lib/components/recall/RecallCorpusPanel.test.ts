@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { mount, tick, unmount } from "svelte";
 import { setLocale } from "../../i18n/index.js";
 import { router } from "../../stores/router.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
 import type { RecallEntry } from "../../api/types/recall.js";
 
 // @ts-ignore
@@ -31,9 +32,53 @@ function reviewFixture(overrides: Partial<RecallEntry> = {}): RecallEntry {
   };
 }
 
+function statusFixture(done: number, entries = done) {
+  return {
+    configured: true,
+    fingerprint: "generation-active",
+    source_runs: ["generation-active"],
+    generations: [],
+    stats: {
+      pending: 3 - done,
+      partial: 0,
+      done,
+      failed: 0,
+      units_done: 0,
+      units_total: 0,
+      entries,
+    },
+    eligible_backlog: 3,
+  };
+}
+
+function entryList(show: boolean) {
+  return {
+    entries: show ? [reviewFixture({ id: "recall-first", title: "First distilled entry" })] : [],
+    trusted_only: false,
+  };
+}
+
 describe("RecallCorpusPanel", () => {
   let component: ReturnType<typeof mount> | undefined;
   let fetchMock: ReturnType<typeof vi.fn>;
+
+  function json(body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function overrideFetch(
+    handler: (
+      input: RequestInfo | URL,
+      fallback: (input: RequestInfo | URL) => Promise<Response>,
+    ) => Promise<Response>,
+  ) {
+    const fallback = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn((input: RequestInfo | URL) => handler(input, fallback));
+    vi.stubGlobal("fetch", fetchMock);
+  }
 
   // Opens the refresh control's timeline and returns its row labels and
   // total duration.
@@ -235,6 +280,7 @@ describe("RecallCorpusPanel", () => {
     }
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    sync.serverVersion = null;
     document.body.innerHTML = "";
   });
 
@@ -695,6 +741,38 @@ describe("RecallCorpusPanel", () => {
       expect.stringContaining("/recall/extraction/progress"),
       expect.anything(),
     );
+  });
+
+  it.each([
+    { name: "links", serverVersion: null, shown: true },
+    { name: "hides", serverVersion: { read_only: true }, shown: false },
+  ])("$name Set up Recall on an unconfigured extraction card", async ({ serverVersion, shown }) => {
+    sync.serverVersion = serverVersion as typeof sync.serverVersion;
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(() => true);
+    const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.includes("/recall/extraction/status")) {
+        return new Response(JSON.stringify({ configured: false, source_runs: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return defaultFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    component = mount(RecallCorpusPanel, { target: document.body });
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Recall extraction is not configured.");
+    });
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (item) => item.textContent?.trim() === "Set up Recall",
+    );
+
+    expect(button !== undefined).toBe(shown);
+    button?.click();
+    expect(navigate.mock.calls).toEqual(shown ? [["settings", { panel: "recall" }]] : []);
   });
 
   it("activates a configured retired generation and retires an abandoned build", async () => {
