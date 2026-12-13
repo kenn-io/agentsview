@@ -1385,7 +1385,7 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 	seedExportSessionsArchive(t)
 	cursor := firstExportSessionsCursor(t)
 
-	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"schema-version", "8"}} {
+	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"start-folder", "/work/a"}, {"schema-version", "8"}} {
 		t.Run(tc.flag, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--"+tc.flag, tc.value)
 			require.Error(t, err)
@@ -1395,6 +1395,33 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 			assert.Contains(t, err.Error(), "--cursor cannot be combined with --"+tc.flag)
 		})
 	}
+}
+
+func TestExportSessionsStartFolderFilter(t *testing.T) {
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folder", "")
+	require.ErrorContains(t, err, "--start-folder cannot be empty")
+	database := seedExportSessionsArchive(t)
+	const host = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
+	for _, session := range []db.Session{
+		{ID: "comma", Machine: host, StartCwd: "/work/a,one"},
+		{ID: "second", Machine: host, StartCwd: "/work/b"},
+	} {
+		session.Project = "alpha"
+		session.Agent = "codex"
+		session.StartedAt = dbtest.Ptr("2026-06-01T09:30:00Z")
+		session.MessageCount = 2
+		session.UserMessageCount = 2
+		insertExportSessionsTestSession(t, database, session)
+	}
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--start-folder", "/work/a,one", "--start-folder", "/work/b")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	var ids []string
+	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
+		ids = append(ids, row.ID)
+	}
+	assert.ElementsMatch(t, []string{"comma", "second"}, ids)
 }
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
