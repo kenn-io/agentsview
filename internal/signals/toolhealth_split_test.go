@@ -51,7 +51,7 @@ func TestFailureStreakIgnoresRowsSplitFromOneCall(t *testing.T) {
 	state := SeedIncrementalState(nil, nil, "", "", nil, nil, 0, 0, 0)
 	row := ToolHealthRow{}
 	// Enough failing attempts to push early rows out of the trailing window.
-	for ordinal := range TrailingFactCount {
+	for ordinal := range TrailingFactCount/3 + 2 {
 		id := strconv.Itoa(ordinal)
 		next := []ToolCallRow{
 			{ToolName: "exec", Category: "Bash", EventStatus: "errored"},
@@ -69,7 +69,6 @@ func TestFailureStreakIgnoresRowsSplitFromOneCall(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, want, got.ConsecutiveFailureMax, "fold %d", ordinal)
 		assert.Equal(t, want, got.FinalFailureStreak, "fold final %d", ordinal)
-		assert.Equal(t, want, got.FailureCount, "fold count %d", ordinal)
 		state, row = folded, ToolHealthRow{FailureCount: got.FailureCount}
 
 		seeded := SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)

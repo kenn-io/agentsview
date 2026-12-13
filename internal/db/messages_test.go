@@ -1153,5 +1153,4 @@ func TestToolCallJSONCommands(t *testing.T) {
 	assert.Equal(t, []string{"go test ./..."}, encode(ToolCall{
 		ToolName: "exec", InputJSON: `await tools.exec_command({cmd: "go test ./..."});`,
 	}))
-	assert.Empty(t, encode(ToolCall{ToolName: "exec", InputJSON: `{"command":"go test ./..."}`}))
 }

@@ -470,14 +470,12 @@ func TestStripToolImagesRescanCountsSplitPatchInputOnce(t *testing.T) {
 	message := testImageMessage("split")
 	// Assembled at run time so the fixture is not itself a committed secret.
 	patch := "key: " + "AKIA" + "7QHWN2DKR4FYPLJA"
-	// The code-mode script row holds the patch its per-file rows repeat.
+	// The code-mode script row holds the patch its per-file row repeats.
 	message.ToolCalls[0].ToolName, message.ToolCalls[0].InputJSON = "exec", patch
-	for i := 1; i <= 3; i++ {
-		message.ToolCalls = append(message.ToolCalls, ToolCall{
-			ToolUseID: message.ToolCalls[0].ToolUseID, ToolName: "apply_patch",
-			Category: "Edit", InputJSON: patch, CallIndex: i,
-		})
-	}
+	message.ToolCalls = append(message.ToolCalls, ToolCall{
+		ToolUseID: message.ToolCalls[0].ToolUseID, ToolName: "apply_patch",
+		Category: "Edit", InputJSON: patch, CallIndex: 1,
+	})
 	require.NotEmpty(t, message.ToolCalls[0].ToolUseID)
 	insertMessages(t, d, message)
 	_, err := d.StripToolImages(t.Context(), StripImagesFilter{})

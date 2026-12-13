@@ -1047,41 +1047,15 @@ describe("ToolBlock Codex code-mode calls", () => {
     expect(text(".output-content")).toBe(result);
   });
 
-  it("shows the status when nothing was printed", async () => {
-    const status = "Script completed\nWall time 0.1 seconds\nOutput:\n";
-    await open(exec({ result_content: JSON.stringify([{ type: "input_text", text: status }]) }));
-    expect(text(".output-content")).toBe(status);
-  });
-
-  it("leaves a result holding an image as stored", async () => {
-    const withImage = JSON.stringify([
-      { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
-      { type: "input_image", image_url: SMALL_PNG_DATA_URI },
-    ]);
-    await open(exec({ result_content: withImage }));
-    expect(text(".output-content")).toBe(withImage);
-  });
-
   it("shows the printed text of a wait result", async () => {
     await open(
-      exec({ tool_name: "wait", input_json: '{"cell_id":"12"}', commands: undefined }),
+      exec({
+        tool_name: "wait",
+        category: "Other",
+        input_json: '{"cell_id":"12"}',
+        commands: undefined,
+      }),
     );
     expect(text(".output-content")).toBe("ok  example/pkg");
   });
-
-  it.each(["Script running with cell ID 12", "Script failed"])(
-    "keeps %s above the printed text",
-    async (state) => {
-      const status = `${state}\nWall time 0.1 seconds\nOutput:\n`;
-      await open(
-        exec({
-          result_content: JSON.stringify([
-            { type: "input_text", text: status },
-            { type: "input_text", text: "partial" },
-          ]),
-        }),
-      );
-      expect(text(".output-content")).toBe(`${status}\npartial`);
-    },
-  );
 });

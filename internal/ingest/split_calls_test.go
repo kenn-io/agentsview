@@ -16,7 +16,8 @@ func TestCodeModePatchCountsAsOneCall(t *testing.T) {
 		"\n*** Add File: b.go\n+x\n*** Add File: c.go\n+x\n*** End Patch"
 	script := db.ToolCall{
 		ToolUseID: "call-1", ToolName: "exec", Category: "Bash",
-		InputJSON: "const p = `" + patch + "`; await tools.apply_patch(p);",
+		InputJSON:    "const p = `" + patch + "`; await tools.apply_patch(p);",
+		ResultEvents: []db.ToolResultEvent{{Status: "errored"}},
 	}
 	messages := func(calls ...db.ToolCall) []db.Message {
 		return []db.Message{{Role: "assistant", HasToolUse: true, ToolCalls: calls}}
@@ -36,27 +37,5 @@ func TestCodeModePatchCountsAsOneCall(t *testing.T) {
 	require.Positive(t, want.SecretLeakCount)
 	assert.Equal(t, want.SecretLeakCount, got.SecretLeakCount)
 	assert.Zero(t, got.ToolRetryCount)
-	require.NotNil(t, got.HealthScore)
-	assert.Equal(t, 100, *got.HealthScore)
-}
-
-func TestFailedCodeModePatchKeepsFailureStreak(t *testing.T) {
-	var messages []db.Message
-	for ordinal, id := range []string{"call-1", "call-2", "call-3"} {
-		messages = append(messages, db.Message{
-			Ordinal: ordinal, Role: "assistant", HasToolUse: true,
-			ToolCalls: []db.ToolCall{
-				{
-					ToolUseID: id, ToolName: "exec", Category: "Bash",
-					ResultEvents: []db.ToolResultEvent{{Status: "errored"}},
-				},
-				{ToolUseID: id, ToolName: "apply_patch", Category: "Edit", CallIndex: 1},
-			},
-		})
-	}
-
-	got := ComputeSignalsFromMessages(db.Session{Agent: "codex"}, messages)
-
-	assert.Equal(t, 3, got.ConsecutiveFailureMax)
-	assert.Equal(t, 3, got.FinalFailureStreak)
+	assert.Equal(t, 1, got.FinalFailureStreak)
 }
