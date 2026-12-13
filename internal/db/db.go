@@ -4906,16 +4906,9 @@ func ensureIndexColumnsWithHookLocked(ctx context.Context,
 	// Read the columns and table together so a concurrent rebuild cannot
 	// drop the index between the two reads.
 	var columns, table sql.NullString
-	if err := w.QueryRow(ctx, fmt.Sprintf(`
-		SELECT
-			(SELECT group_concat(name, ',')
-			 FROM (
-				SELECT name
-				FROM pragma_index_info('%s')
-				ORDER BY seqno
-			 )),
-			(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
-		name), name).Scan(&columns, &table); err != nil {
+	if err := w.QueryRow(ctx, `SELECT `+indexColumnsSQL+`,
+		(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
+		name, name).Scan(&columns, &table); err != nil {
 		return fmt.Errorf("probing index %s: %w", name, err)
 	}
 	if columns.String != strings.Join(want, ",") {

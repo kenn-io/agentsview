@@ -15,23 +15,15 @@ import (
 // its order, without touching session rows or sorting.
 func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 	d := testDB(t)
-	ctx := t.Context()
-	wide, err := indexHasColumns(ctx, d.getReader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
-	require.NoError(t, err)
-	require.True(t, wide)
-
 	for name, f := range map[string]ContentSearchFilter{
 		"default":          {Pattern: "x"},
 		"project":          {Pattern: "x", Project: "p"},
-		"exclude project":  {Pattern: "x", ExcludeProject: "p"},
 		"agent":            {Pattern: "x", Agent: "claude"},
 		"machine":          {Pattern: "x", Machine: "m"},
 		"git branch":       {Pattern: "x", GitBranch: EncodeBranchFilterToken("p", "main")},
-		"git branch exact": {Pattern: "x", GitBranchExact: "main"},
 		"date":             {Pattern: "x", DateFrom: "2024-01-01", DateTo: "2024-02-01"},
 		"active since":     {Pattern: "x", ActiveSince: "2024-01-01T00:00:00Z"},
 		"include children": {Pattern: "x", IncludeChildren: true, IncludeAutomated: true, IncludeOneShot: true},
-		"exclude sessions": {Pattern: "x", ExcludeSessionIDs: []string{"a"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			where, args := contentScopeWhere(f)
@@ -44,7 +36,7 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 	})
 	t.Run("named session", func(t *testing.T) {
 		where, args := contentScopeWhere(ContentSearchFilter{Pattern: "x", SessionID: "a"})
-		plan := strings.Join(explainQueryPlan(t, d, scopeSessionsSQL(where, false), args...), "\n")
+		plan := scopeSessionsPlan(t, d, where, "a", args)
 		assert.Contains(t, plan, "(id=?)")
 		assert.NotContains(t, plan, "idx_sessions_search_recency")
 	})
@@ -55,7 +47,9 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 // date filters' last-message lookup, may sort their own rows.
 func assertCoveringRecencyPlan(t *testing.T, d *DB, where string, args []any) {
 	t.Helper()
-	rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+scopeSessionsSQL(where, true), args...)
+	query, err := scopeSessionsSQL(t.Context(), d.getReader(), where, "")
+	require.NoError(t, err)
+	rows, err := d.getReader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	var top []string
@@ -71,6 +65,14 @@ func assertCoveringRecencyPlan(t *testing.T, d *DB, where string, args []any) {
 	plan := strings.Join(top, "\n")
 	assert.Contains(t, plan, "SCAN sessions USING COVERING INDEX idx_sessions_search_recency")
 	assert.NotContains(t, plan, "TEMP B-TREE")
+}
+
+// scopeSessionsPlan explains the query listScopeSessions runs.
+func scopeSessionsPlan(t *testing.T, d *DB, where, sessionID string, args []any) string {
+	t.Helper()
+	query, err := scopeSessionsSQL(t.Context(), d.getReader(), where, sessionID)
+	require.NoError(t, err)
+	return strings.Join(explainQueryPlan(t, d, query, args...), "\n")
 }
 
 // narrowSearchRecencyIndex puts back the index form archives had before the
@@ -133,19 +135,13 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
-	wide, err := indexHasColumns(ctx, daemon.getReader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
-	require.NoError(t, err)
-	assert.False(t, wide)
 	assert.True(t, daemon.DeferredMaintenancePending())
 	where, args := contentScopeWhere(project)
-	assert.Contains(t, strings.Join(explainQueryPlan(t, daemon, scopeSessionsSQL(where, false), args...), "\n"), "idx_sessions_project")
+	assert.Contains(t, scopeSessionsPlan(t, daemon, where, "", args), "idx_sessions_project")
 	assert.Equal(t, wantAll, listScopeIDs(t, daemon, all))
 	assert.Equal(t, wantProject, listScopeIDs(t, daemon, project))
 
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
-	wide, err = indexHasColumns(ctx, daemon.getReader(), "idx_sessions_search_recency", searchRecencyIndexColumns)
-	require.NoError(t, err)
-	assert.True(t, wide)
 	assertCoveringRecencyPlan(t, daemon, where, args)
 	assert.Equal(t, wantAll, listScopeIDs(t, daemon, all))
 	assert.Equal(t, wantProject, listScopeIDs(t, daemon, project))

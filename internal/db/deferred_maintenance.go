@@ -200,12 +200,15 @@ var searchRecencyIndexColumns = []string{
 	"parent_session_id", "deleted_at", "started_at", "ended_at", "created_at",
 }
 
-// indexHasColumns reports whether index name exists and its named columns,
-// in order, equal want. Expression columns have no name and are skipped.
+// indexColumnsSQL selects the named columns of index ?, in order, joined by
+// commas. Expression columns have no name and are skipped.
+const indexColumnsSQL = `(SELECT group_concat(name, ',')
+	FROM (SELECT name FROM pragma_index_info(?) ORDER BY seqno))`
+
+// indexHasColumns reports whether index name exists and its named columns, in
+// order, equal want.
 func indexHasColumns(ctx context.Context, q messageRowsQuerier, name string, want []string) (bool, error) {
-	rows, err := q.QueryContext(ctx, `
-		SELECT group_concat(name, ',')
-		FROM (SELECT name FROM pragma_index_info(?) ORDER BY seqno)`, name)
+	rows, err := q.QueryContext(ctx, `SELECT `+indexColumnsSQL, name)
 	if err != nil {
 		return false, fmt.Errorf("probing index %s: %w", name, err)
 	}
