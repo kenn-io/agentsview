@@ -32,9 +32,17 @@ func (s *IncrementalState) FoldToolSequences(appended []ToolCallRow, modified ma
 		}
 	}
 	next := s.SequencePrefix
-	cut := max(0, len(tail)-TrailingFactCount)
+	// The prefix ends where FoldToolHealth's window starts, which counts
+	// provider calls.
+	attempts := 0
+	for _, fact := range tail {
+		if !fact.Sequence.Split {
+			attempts++
+		}
+	}
+	cut, seen := attempts-TrailingFactCount, 0
 	prefix := next
-	for i, fact := range tail {
+	for _, fact := range tail {
 		observed, recovered := next.Step(fact.Sequence)
 		change := changes[fact.CallPos]
 		change.Position = fact.CallPos
@@ -46,8 +54,10 @@ func (s *IncrementalState) FoldToolSequences(appended []ToolCallRow, modified ma
 			change.Ending = new(ToolSequenceEndingRecovered)
 			changes[recovered.Start] = change
 		}
-		if i+1 == cut {
-			prefix = next
+		if !fact.Sequence.Split {
+			if seen++; seen == cut {
+				prefix = next
+			}
 		}
 	}
 	if next.Active != nil {

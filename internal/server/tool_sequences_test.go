@@ -667,3 +667,18 @@ func TestHandleToolSequences_SourceBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestHandleToolSequences_SplitRowsAreOneCall(t *testing.T) {
+	te := setup(t)
+	const sessionID = "split-sequence-rows"
+	dbtest.SeedSession(t, te.db, sessionID, "tool-sequences-test")
+	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), sessionID, []db.Message{{
+		SessionID: sessionID, Role: "assistant", Content: "tool call", HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolUseID: "call-1", ToolName: "exec", Category: "Bash"},
+			{ToolUseID: "call-1", ToolName: "apply_patch", Category: "Edit", CallIndex: 1},
+		},
+	}}))
+	got := fetchSessionToolSequences(t, te, sessionID)
+	assert.Equal(t, 1, got.TotalToolCalls)
+}

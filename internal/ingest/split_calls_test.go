@@ -39,3 +39,24 @@ func TestCodeModePatchCountsAsOneCall(t *testing.T) {
 	assert.Zero(t, got.ToolRetryCount)
 	assert.Equal(t, 1, got.FinalFailureStreak)
 }
+
+func TestCodeModePatchIsNotASecondToolAcrossCompaction(t *testing.T) {
+	call := func(ordinal int, id string) db.Message {
+		return db.Message{
+			Ordinal: ordinal, Role: "assistant", HasToolUse: true,
+			ToolCalls: []db.ToolCall{
+				{ToolUseID: id, ToolName: "exec", Category: "Bash"},
+				{ToolUseID: id, ToolName: "apply_patch", Category: "Edit", CallIndex: 1},
+			},
+		}
+	}
+	messages := []db.Message{
+		call(0, "call-1"),
+		{Ordinal: 1, Role: "user", IsCompactBoundary: true},
+		call(2, "call-2"),
+	}
+
+	got, _ := ComputeSignalsAndSecrets(db.Session{Agent: "codex"}, messages)
+
+	assert.Zero(t, got.MidTaskCompactionCount)
+}

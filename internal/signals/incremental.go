@@ -32,10 +32,12 @@ const (
 	// v4 recognizes provider error and denied statuses in failure facts.
 	// v5 uses normalized file paths and all supported JSON path keys for churn.
 	// v6 retains bounded tool sequence continuation and per-call observations.
-	// v7 leaves rows split from one provider call out of failure streaks.
+	// v7 counts rows split from one provider call once in failure streaks,
+	// runaway loops, and mid-task compactions.
 	IncrementalStateCodecVersion = 7
 
-	// TrailingFactCount is the size of the trailing facts window. It must
+	// TrailingFactCount is the size of the trailing facts window, in
+	// provider calls like every count here except edit churn. It must
 	// cover every window any delta can affect: a modified call in the last
 	// ModifiedWindowSize calls can touch runaway windows that start up to
 	// 11 calls earlier, so the window must exceed ModifiedWindowSize + 11.
@@ -58,10 +60,7 @@ type CallPos struct {
 type ToolFact struct {
 	Sequence ToolSequenceFact `json:"sequence"`
 	CallPos
-	Failure bool `json:"failure"`
-	// Split marks a further row of the preceding row's provider call, which
-	// failure streaks skip.
-	Split          bool   `json:"split,omitempty"`
+	Failure        bool   `json:"failure"`
 	ExactSignature string `json:"exact_signature,omitempty"`
 	CommandClass   string `json:"command_class,omitempty"`
 }
@@ -207,11 +206,12 @@ func SeedIncrementalState(
 		MsgIndex:               msgIndex,
 		ModelCounts:            modelCounts,
 		ModelFirstSeen:         modelFirstSeen,
-		TotalCalls:             len(calls),
 		HasExplicitBoundaries:  len(boundaries) > 0,
 	}
-	cut := max(0, len(calls)-TrailingFactCount)
-	facts := factsFor(calls)
+	attempts := ProviderCalls(calls)
+	s.TotalCalls = len(attempts)
+	cut := max(0, len(attempts)-TrailingFactCount)
+	facts := factsFor(attempts)
 	// Only retain the mutable tail after seeding; a slice into facts would
 	// keep the full history and its input strings alive.
 	s.Trailing = slices.Clone(facts[cut:])
@@ -227,7 +227,6 @@ func SeedIncrementalState(
 	)
 
 	// Retry tail: the run containing the last call.
-	attempts := ProviderCalls(calls)
 	if n := len(attempts); n > 0 {
 		s.RetryRunName = attempts[n-1].ToolName
 		s.RetryRunInput = attempts[n-1].InputJSON
@@ -281,7 +280,7 @@ func SeedIncrementalState(
 	// can no longer be changed by a late result. Only the final
 	// ModifiedWindowSize calls remain mutable, which can be substantially
 	// smaller than the retained facts window.
-	immutableEnd := max(0, len(calls)-ModifiedWindowSize)
+	immutableEnd := max(0, len(attempts)-ModifiedWindowSize)
 	for i := 0; i+12 <= immutableEnd; i++ {
 		if windowFactsQualify(facts[i : i+12]) {
 			s.RunawayHistorical = true
@@ -291,7 +290,7 @@ func SeedIncrementalState(
 	// Pending compaction boundaries: after-window still open and the
 	// pre-boundary window non-empty (an empty before-window can never
 	// reach the overlap threshold — mirror CountMidTaskCompactions).
-	ords := callOrdinals(calls)
+	ords := CallOrdinals(calls)
 	for _, b := range boundaries {
 		before := toolWindowBefore(ords, b, midTaskWindowBefore)
 		if len(before) == 0 {
@@ -328,7 +327,6 @@ func factsFor(calls []ToolCallRow) []ToolFact {
 		sequence := SequenceFactFor(c)
 		sequence.Split = split
 		facts = append(facts, ToolFact{
-			Split:          split,
 			MessageOrdinal: c.MessageOrdinal,
 			CallIndex:      c.CallIndex,
 			Failure:        IsFailure(c),
@@ -347,7 +345,10 @@ func ExactToolSignature(c ToolCallRow) string { return toolSignature(c) }
 // CommandClass returns the command class the runaway window detector uses.
 func CommandClass(c ToolCallRow) string { return commandClass(c) }
 
-func callOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
+// CallOrdinals returns the mid-task compaction detector's input, one entry
+// per provider call.
+func CallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
+	calls = ProviderCalls(calls)
 	ords := make([]ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
 		ords = append(ords, ToolCallOrdinal{
@@ -392,9 +393,10 @@ func (s *IncrementalState) FoldToolHealth(
 	if s.CodecVersion != IncrementalStateCodecVersion {
 		return *s, ToolHealthResult{}, false
 	}
+	attempts := ProviderCalls(appended)
 	next := *s
 	next.Trailing = nil // rebuilt below
-	next.TotalCalls = s.TotalCalls + len(appended)
+	next.TotalCalls = s.TotalCalls + len(attempts)
 
 	// Every modified position must sit within the last ModifiedWindowSize
 	// calls of the pre-delta session, and its old fact must be known.
@@ -417,7 +419,7 @@ func (s *IncrementalState) FoldToolHealth(
 	}
 
 	// Full tail facts: old window + appended, then overlay modifications.
-	fullTail := mergeFacts(s.Trailing, factsFor(appended))
+	fullTail := mergeFacts(s.Trailing, factsFor(attempts))
 	if fullTail == nil {
 		fullTail = []ToolFact{}
 	}
@@ -428,8 +430,6 @@ func (s *IncrementalState) FoldToolHealth(
 		if idx < 0 {
 			return *s, ToolHealthResult{}, false
 		}
-		// A single modified row can't tell whether it was split.
-		newFact.Split = fullTail[idx].Split
 		fullTail[idx] = newFact
 	}
 	newCutAbs := max(0, next.TotalCalls-TrailingFactCount)
@@ -443,7 +443,7 @@ func (s *IncrementalState) FoldToolHealth(
 
 	// Failure count: flips plus appended failures.
 	failureDelta := 0
-	for _, f := range appended {
+	for _, f := range attempts {
 		if IsFailure(f) {
 			failureDelta++
 		}
@@ -491,7 +491,7 @@ func (s *IncrementalState) FoldToolHealth(
 
 	// Retry runs: only appends change name/input runs.
 	out.RetryCount = row.RetryCount
-	for _, c := range ProviderCalls(appended) {
+	for _, c := range attempts {
 		if next.RetryRunLen > 0 && sameRetryInput(ToolCallRow{
 			ToolName: next.RetryRunName, InputJSON: next.RetryRunInput,
 		}, c) {
@@ -540,7 +540,7 @@ func (s *IncrementalState) FoldToolHealth(
 	for _, b := range next.PendingBoundaries {
 		after := append([]string(nil), b.AfterNames...)
 		decided, counted := false, false
-		for _, c := range appended {
+		for _, c := range attempts {
 			if c.MessageOrdinal <= b.Ordinal {
 				continue
 			}
@@ -716,13 +716,10 @@ func foldExactRuns(
 	return latch, crossing, qualifies
 }
 
-// failureBits returns the failure bit of each provider call in facts.
 func failureBits(facts []ToolFact) []bool {
-	bits := make([]bool, 0, len(facts))
-	for _, f := range facts {
-		if !f.Split {
-			bits = append(bits, f.Failure)
-		}
+	bits := make([]bool, len(facts))
+	for i, f := range facts {
+		bits[i] = f.Failure
 	}
 	return bits
 }

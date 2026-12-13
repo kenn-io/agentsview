@@ -186,13 +186,11 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		emitCall(calls[j])
 	}
 
-	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
 		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
-		ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
-	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, ordinals)
+	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, signals.CallOrdinals(in.Patterns.Calls))
 	in.Patterns.PressureMax = opts.PressureMax
 	if opts.PressureMax != nil {
 		in.Patterns.PressureAt = peakContextTime(msgs)

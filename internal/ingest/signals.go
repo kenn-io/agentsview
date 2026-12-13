@@ -157,13 +157,7 @@ func ComputeSignalsFromToolRows(
 	} else if parser.AgentType(session.Agent).HasConversationContext() {
 		compactionCount = contextPressure.CompactionCount
 	}
-	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
-	for _, row := range rows {
-		ordinalRows = append(ordinalRows, signals.ToolCallOrdinal{
-			MessageOrdinal: row.MessageOrdinal, ToolName: row.ToolName,
-		})
-	}
-	midTaskCount := signals.CountMidTaskCompactions(boundaries, ordinalRows)
+	midTaskCount := signals.CountMidTaskCompactions(boundaries, signals.CallOrdinals(rows))
 	finalStreak := ComputeFinalStreak(rows)
 	hasContextData := session.HasPeakContextTokens
 	if !hasContextData {
@@ -319,8 +313,9 @@ func ScanSecretsFromMessages(
 		seenCalls := make(map[string]bool, len(message.ToolCalls))
 		for callIndex, call := range message.ToolCalls {
 			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
-			// The per-file rows of a patch repeat input the first row of
-			// their provider call already holds.
+			// Skip the input of a patch row sharing an earlier row's
+			// ToolUseID, so one provider call's patch is not counted once
+			// per file.
 			if call.ToolName != "apply_patch" || !seenCalls[call.ToolUseID] {
 				items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
 			}
