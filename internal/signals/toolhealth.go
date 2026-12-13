@@ -58,7 +58,7 @@ var (
 func ComputeToolHealth(calls []ToolCallRow) ToolHealthSignals {
 	var s ToolHealthSignals
 
-	s.FailureSignalCount, s.ConsecutiveFailureMax = countFailures(calls)
+	s.FailureSignalCount, s.ConsecutiveFailureMax = countFailures(ProviderCalls(calls))
 	s.RetryCount = countRetries(calls)
 	s.EditChurnCount = countEditChurn(calls)
 
@@ -194,7 +194,7 @@ type ToolRun struct {
 // RetryRuns returns every maximal retry run in call order. It is the
 // per-occurrence form of countRetries: countRetries == Σ(Count-1).
 func RetryRuns(calls []ToolCallRow) []ToolRun {
-	runs, calls := []ToolRun(nil), retryCalls(calls)
+	runs, calls := []ToolRun(nil), ProviderCalls(calls)
 	start := 0
 	for i := 1; i <= len(calls); i++ {
 		if i < len(calls) && sameRetryInput(calls[i-1], calls[i]) {
@@ -213,9 +213,10 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// retryCalls drops Codex patch presentation rows, which sit between calls
-// without being model tool calls and must not break a retry run.
-func retryCalls(calls []ToolCallRow) []ToolCallRow {
+// ProviderCalls drops Codex patch presentation rows, which sit between calls
+// without being model tool calls and must not break failure streaks, retry
+// runs, or tool sequences. Edit churn still reads every row.
+func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
 	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
 		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
 	})

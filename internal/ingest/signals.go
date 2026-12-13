@@ -141,7 +141,7 @@ func ComputeSignalsFromToolRows(
 ) db.SessionSignalUpdate {
 	CacheContentFailures(rows)
 	heuristics := signals.AnalyzeHeuristics(signals.HeuristicInput{
-		Messages: ExtractHeuristicMessages(messages), ToolRows: rows,
+		Messages: ExtractHeuristicMessages(messages), ToolRows: signals.ProviderCalls(rows),
 	})
 	contextTokens := ExtractContextTokens(messages)
 	boundaries := ExtractCompactBoundaryOrdinals(messages)
@@ -208,7 +208,7 @@ func CacheContentFailures(rows []signals.ToolCallRow) {
 // ComputeToolObservations derives only call outcomes and sequence endings.
 func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
-	extracted := signals.ExtractToolSequences(rows, complete)
+	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
 	observations := make([]db.ToolObservation, len(extracted.Calls))
 	for i, call := range extracted.Calls {
 		observations[i] = db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)}
@@ -287,7 +287,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.
 func ComputeFinalStreak(rows []signals.ToolCallRow) int {
 	streak := 0
-	for _, row := range slices.Backward(rows) {
+	for _, row := range slices.Backward(signals.ProviderCalls(rows)) {
 		if !signals.IsFailure(row) {
 			break
 		}
