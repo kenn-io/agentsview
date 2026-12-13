@@ -57,6 +57,12 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   ghcr.io/kenn-io/agentsview:latest
 ```
 
+Or install the CLI from [PyPI](https://pypi.org/project/agentsview/):
+
+```bash
+uv tool install agentsview   # or: pip install agentsview
+```
+
 ## Quick Start
 
 ```bash
