@@ -47,6 +47,9 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("CACHE_DIRECTORY", filepath.Join(serverAnalyticsFixtureRoot, "cache")); err != nil {
 		panic(err)
 	}
+	if err := os.Setenv("T3CODE_HOME", filepath.Join(serverAnalyticsFixtureRoot, "t3")); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	_ = os.RemoveAll(serverAnalyticsFixtureRoot)
 	os.Exit(code)
