@@ -221,6 +221,18 @@ func setupInstalledChrome(dataDir string) (string, error) {
 }
 
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {
+	executable, err := filepath.Abs(executable)
+	if err != nil {
+		return "", err
+	}
+	if appimage := os.Getenv("APPIMAGE"); appimage != "" {
+		if appdir, err := filepath.EvalSymlinks(os.Getenv("APPDIR")); err == nil && pathWithinRoot(executable, appdir) {
+			executable = appimage
+		}
+	}
+	if err := chromehost.CheckProgram(executable); err != nil {
+		return "", err
+	}
 	manifest, err := fs.ReadFile(assets, "chrome-extension/manifest.json")
 	if err != nil {
 		return "", fmt.Errorf("extension assets: %w; build the frontend first", err)
@@ -277,15 +289,7 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 	if err := publishChromeExtension(tmp, folder); err != nil {
 		return "", err
 	}
-	executable, err = filepath.Abs(executable)
-	if err != nil {
-		return "", err
-	}
-	if appimage := os.Getenv("APPIMAGE"); appimage != "" {
-		if appdir, err := filepath.EvalSymlinks(os.Getenv("APPDIR")); err == nil && pathWithinRoot(executable, appdir) {
-			executable = appimage
-		}
-	}
+
 	socket, err := chromehost.SocketPath(dataDir)
 	if err != nil {
 		return "", err
@@ -327,5 +331,8 @@ func warnStaleChromeLauncher(dataDir, socket string) {
 	}
 	if !chromehost.LauncherTargets(string(launcher), socket, runtime.GOOS) {
 		log.Printf("Chrome sync will not connect: %s points to a different socket than %s. Run `agentsview source chrome setup`, then reload the extension at chrome://extensions", path, socket)
+	}
+	if program := chromehost.MissingLauncherProgram(string(launcher)); program != "" {
+		log.Printf("Chrome launcher %s points to %s, which no longer exists. If Chrome sync won't connect, run `agentsview source chrome setup`, or click Set up Chrome in Import conversations, from the install you want to keep.", path, program)
 	}
 }
