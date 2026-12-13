@@ -806,6 +806,7 @@ func TestSearchRecencyNameBoundResults(t *testing.T) {
 	}{
 		{"page 1", SearchFilter{Limit: 2}, []string{"m1", "title-new"}},
 		{"page 2", SearchFilter{Limit: 2, Cursor: 2}, []string{"m2", "image"}},
+		{"negative cursor", SearchFilter{Limit: 2, Cursor: -5}, []string{"m1", "title-new"}},
 		{"too few matches", SearchFilter{Limit: 2, Cursor: 4}, []string{"m3", "title-tie"}},
 		{"old and undated titles", SearchFilter{Limit: 4, Cursor: 7}, []string{"m5", "title-old", "title-undated"}},
 		{"date filter page 1", SearchFilter{Limit: 1, DateTo: "2026-06-06"}, []string{"m3"}},
@@ -841,8 +842,9 @@ func TestSearchRecencyNameBoundUndatedCutoff(t *testing.T) {
 		fullRecencySearchIDs(t, d, SearchFilter{Limit: 2, Cursor: 2}))
 }
 
-func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
-	d := nameBoundFixture(t)
+// recordOpeningReads reports which values search matches with LIKE.
+func recordOpeningReads(t *testing.T, d *DB) map[string]bool {
+	t.Helper()
 	d.rawReader().SetMaxOpenConns(1)
 	conn, err := d.getReader().Conn(t.Context())
 	require.NoError(t, err)
@@ -860,6 +862,12 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 		}, false)
 	}))
 	require.NoError(t, conn.Close())
+	return read
+}
+
+func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
+	d := nameBoundFixture(t)
+	read := recordOpeningReads(t, d)
 
 	for _, tc := range []struct {
 		name    string
@@ -868,7 +876,7 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 	}{
 		{"enough matches", SearchFilter{Limit: 2}, false},
 		{"too few matches", SearchFilter{Limit: 2, Cursor: 4}, true},
-		{"project filter", SearchFilter{Limit: 2, Project: "project-a"}, true},
+		{"project filter", SearchFilter{Limit: 2, Project: "project-a"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clear(read)
@@ -877,6 +885,43 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 			assert.Equal(t, tc.readOld, read["alpha title title-old"])
 			assert.Equal(t, tc.readOld, read["alpha title title-undated"])
 		})
+	}
+}
+
+// The newest 501 sessions hold no match, so Search retries over all of them.
+func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range recencySearchSessionLimit {
+		insertNameBoundSession(t, d, fmt.Sprintf("filler%03d", i), 0, false)
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
+		UPDATE messages SET content = 'unrelated';`)
+	require.NoError(t, err)
+	for i, day := range []int{10, 8, 6, 4, 3} {
+		insertNameBoundSession(t, d, fmt.Sprintf("m%d", i+1), day, false)
+	}
+	insertNameBoundSession(t, d, "title-new", 9, true)
+	insertNameBoundSession(t, d, "title-old", 1, true)
+	read := recordOpeningReads(t, d)
+
+	for _, project := range []string{"", "project-a"} {
+		clear(read)
+		page, err := d.Search(t.Context(), SearchFilter{
+			Query: "alpha", Sort: "recency", Project: project, Limit: 2, Cursor: 2,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 2)
+		assert.Equal(t, "m2", page.Results[0].SessionID)
+		assert.Equal(t, "m3", page.Results[1].SessionID)
+		assert.Equal(t, 4, page.NextCursor)
+		assert.True(t, read["alpha title title-new"])
+		// With a project filter the candidate attempt walks the project index
+		// and matches every opening, so only the unfiltered search shows the skip.
+		if project == "" {
+			assert.False(t, read["alpha title title-old"])
+		}
 	}
 }
 
