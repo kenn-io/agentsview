@@ -1117,9 +1117,11 @@ files:
   filesystems.
 - Windows: the file's permissions must not be inherited from its folder, and may
   grant access only to you, SYSTEM, and Administrators. The two commands above
-  do this. For a policy or key file you wrote by hand, run:
+  do this. For a policy or key file you wrote by hand, run both commands; the
+  first removes access granted to other users:
 
   ```bat
+  icacls policy.json /reset
   icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
   ```
 
@@ -1131,7 +1133,7 @@ Also check:
   database by the service user. Folders and symlinks on the way to a key or
   policy file must be owned by one of the two.
 - On Linux, remove access control lists from these files with `setfacl -b FILE`.
-- On Windows, a key or policy file cannot be a symlink. Run the `icacls` command
+- On Windows, a key or policy file cannot be a symlink. Run the `icacls` commands
   above on copied key files, `policy.json`, and a copied replay database.
 
 Do not pass secret values as command arguments or place them in ordinary

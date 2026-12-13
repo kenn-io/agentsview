@@ -21,6 +21,9 @@ import (
 // also refuses any group or other access, which secretref allows for
 // root-owned files.
 func readPrivate(path string) (string, error) {
+	if err := checkPath(path); err != nil {
+		return "", fmt.Errorf("reading private signing file failed: %w", err)
+	}
 	if runtime.GOOS != "windows" {
 		if err := requireOwnerOnly(path); err != nil {
 			return "", fmt.Errorf("reading private signing file failed: %w", err)
@@ -33,9 +36,25 @@ func readPrivate(path string) (string, error) {
 	return secret.Value, nil
 }
 
-// requireOwnerOnly stats the file secretref will open. Its errors never name
-// the path.
+// checkPath refuses paths that secretref would trim, which would make it open a
+// different file from the one named. Its error never names the path.
+func checkPath(path string) error {
+	if strings.TrimSpace(path) != path {
+		return errors.New("file path must not start or end with whitespace")
+	}
+	return nil
+}
+
+// requireOwnerOnly stats the file secretref will open, so it expands ~/ the
+// same way, without cleaning "..". Its errors never name the path.
 func requireOwnerOnly(path string) error {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return errors.New("file home directory is unavailable")
+		}
+		path = home + strings.TrimPrefix(path, "~")
+	}
 	info, err := os.Stat(path)
 	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathErr.Err
@@ -113,6 +132,9 @@ func ReadPolicy(file string) (Policy, map[string]Key, error) {
 // GenerateSecretFile writes a new private random key exclusively, without
 // returning or printing the encoded secret. Existing keys are never overwritten.
 func GenerateSecretFile(path string) error {
+	if err := checkPath(path); err != nil {
+		return fmt.Errorf("creating signing key file failed: %w", err)
+	}
 	secret := make([]byte, 64)
 	if _, err := rand.Read(secret); err != nil {
 		return errors.New("generating signing key failed")

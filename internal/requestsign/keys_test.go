@@ -97,6 +97,30 @@ func TestGenerateSecretFileRefusesExistingKey(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
+func TestSigningFilePathsRefuseSurroundingWhitespace(t *testing.T) {
+	dir := testutil.PrivateTempDir(t)
+	file := filepath.Join(dir, "key")
+	encoded := base64.StdEncoding.EncodeToString(signingKey(t).Secret)
+	testutil.WritePrivateFile(t, file, encoded)
+	testutil.WritePrivateFile(t, file+" ", encoded)
+	_, err := ReadSecret(file + " ")
+	require.ErrorContains(t, err, "whitespace")
+	assert.NotContains(t, err.Error(), dir)
+	err = GenerateSecretFile(filepath.Join(dir, "new "))
+	require.ErrorContains(t, err, "whitespace")
+	assert.NoFileExists(t, filepath.Join(dir, "new"))
+}
+
+func TestSigningFilePathsExpandHome(t *testing.T) {
+	home := testutil.PrivateTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	require.NoError(t, GenerateSecretFile("~/key"))
+	_, err := ReadSecret("~/key")
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(home, "key"))
+}
+
 func TestReadSecretRejectsOversizedKey(t *testing.T) {
 	file := filepath.Join(testutil.PrivateTempDir(t), "key")
 	testutil.WritePrivateFile(t, file, base64.StdEncoding.EncodeToString(make([]byte, 3075)))
