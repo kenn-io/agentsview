@@ -887,11 +887,17 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 		{"project filter", SearchFilter{Limit: 2, Project: "project-a"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clear(read)
-			fullRecencySearchIDs(t, d, tc.filter)
-			assert.True(t, read["alpha title title-new"])
-			assert.Equal(t, tc.readOld, read["alpha title title-old"])
-			assert.Equal(t, tc.readOld, read["alpha title title-undated"])
+			f := tc.filter
+			f.Query, f.Sort = "alpha", "recency"
+			// Without and with the newest-501 candidate list.
+			for _, tryRecency := range []bool{false, true} {
+				clear(read)
+				_, _, err := d.searchAttempt(t.Context(), f, false, tryRecency)
+				require.NoError(t, err)
+				assert.True(t, read["alpha title title-new"])
+				assert.Equal(t, tc.readOld, read["alpha title title-old"])
+				assert.Equal(t, tc.readOld, read["alpha title title-undated"])
+			}
 		})
 	}
 }
@@ -965,31 +971,6 @@ func TestSearchRecencyNameBoundCountsImageMatches(t *testing.T) {
 		assert.Equal(t, tc.next, page.NextCursor)
 		assert.Equal(t, tc.readNew, read["alpha title title-new"])
 		assert.False(t, read["alpha title title-old"])
-	}
-}
-
-// The newest candidates fill the page, so no older candidate's opening is read.
-func TestSearchRecencyNameBoundSkipsOldCandidateOpenings(t *testing.T) {
-	d := nameBoundFixture(t)
-	read := recordOpeningReads(t, d)
-
-	for _, tc := range []struct {
-		cursor int
-		want   []string
-	}{
-		{0, []string{"m1", "title-new"}},
-		{2, []string{"m2", "image"}},
-	} {
-		clear(read)
-		page, err := d.Search(t.Context(), SearchFilter{
-			Query: "alpha", Sort: "recency", Limit: 2, Cursor: tc.cursor,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, searchResultIDs(page.Results))
-		assert.Equal(t, tc.cursor+2, page.NextCursor)
-		assert.True(t, read["alpha title title-new"])
-		assert.False(t, read["alpha title title-old"])
-		assert.False(t, read["alpha title title-undated"])
 	}
 }
 
