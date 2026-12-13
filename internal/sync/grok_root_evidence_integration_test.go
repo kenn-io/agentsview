@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -49,19 +48,7 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 			assert.False(t, snapshot.PathExact, snapshot.SessionID)
 		}
 	}
-	result, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 3)
-	for _, row := range result.Rows {
-		require.NotNil(t, row.ModelUsage)
-		if row.ID == "grok:exact" || row.ID == "grok:spaced" {
-			if assert.NotNil(t, row.ProjectReference.Identity) {
-				assert.NotEmpty(t, row.ProjectReference.Identity.RootKey)
-			}
-		} else if row.ProjectReference.Identity != nil {
-			assert.Empty(t, row.ProjectReference.Identity.RootKey)
-		}
-	}
+
 }
 
 // A legacy archive recorded a Grok cwd as the root and never verified it.

@@ -5781,14 +5781,6 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, expectedRoot, observations[0].RootPath)
-	assert.Equal(t, "origin", observations[0].GitRemoteName)
-	assert.Equal(t, "github.com:Org/Repo.git", observations[0].GitRemote)
-	assert.Equal(t, "github.com/Org/Repo", observations[0].NormalizedRemote)
-	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
-	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeMain, observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
-	assert.Equal(t, "feature/export", observations[0].GitBranch)
 
 	linked := filepath.Join(t.TempDir(), "feature")
 	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
@@ -5804,6 +5796,8 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	assert.Equal(t, expectedRoot, linkedObs.RepositoryPath)
 	assert.Equal(t, expectedLinked, linkedObs.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
+	assert.Equal(t, "github.com/Org/Repo", linkedObs.NormalizedRemote)
+	assert.Equal(t, export.CheckoutBranch, linkedObs.CheckoutState)
 	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
 }
 

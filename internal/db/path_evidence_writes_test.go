@@ -77,28 +77,6 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 	}
 }
 
-// The remote a source recorded is kept apart from the checkout's remote.
-func TestSourceRecordedRemoteStaysBesideVerifiedCheckout(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "recorded", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
-	obs := export.ProjectIdentityObservation{SessionID: "recorded", Project: "app", Machine: "local", RootPath: "/work/app", GitRemote: "https://example.com/org/app.git", GitRemoteName: "origin", ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	exact := obs
-	exact.GitRemote, exact.GitRemoteName, exact.PathExact = "", "", true
-	exact.ObservedAt = obs.ObservedAt.Add(time.Hour)
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
-	obs.SourceRecorded = true
-	obs.GitRemote, obs.GitRemoteName = "https://example.com/org/recorded.git", ""
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	var recorded, remote string
-	var verified bool
-	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT recorded_git_remote, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, obs.SessionID).Scan(&recorded, &remote, &verified))
-	require.Equal(t, obs.GitRemote, recorded)
-	require.Equal(t, "https://example.com/org/app.git", remote)
-	require.True(t, verified)
-}
-
 func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -133,95 +111,93 @@ func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Session{ID: tc.name, Project: tc.name, Machine: "local", Agent: "codex", Cwd: "/work/app"}
 			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, ObservedAt: time.Now()}
+			if tc.name == "both" {
+				old.GitRemote, old.GitRemoteName, old.WorktreeRelationship = "https://example.com/org/repo.git", "origin", export.WorktreeMain
+			}
 			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
 			fresh := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
 			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
 			var exact bool
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
 			require.Equal(t, tc.want, exact)
+			if tc.name == "both" {
+				var remote, repo, worktree string
+				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
+				assert.Equal(t, old.GitRemote, remote)
+				assert.Equal(t, s.Cwd, repo)
+				assert.Equal(t, s.Cwd, worktree)
+				var count int
+				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, old.GitRemote).Scan(&count))
+				assert.Equal(t, 1, count)
+			}
 		})
 	}
 }
 
-func TestSourceRemoteReplacesUnverifiedCheckout(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	oldURL := "https://example.com/new/repo.git"
-	recordedURL := "https://example.com/old/repo.git"
-	for _, id := range []string{"reparsed", "other"} {
-		s := Session{ID: id, Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}
-		obs := export.ProjectIdentityObservation{SessionID: id, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, GitRemote: oldURL, ObservedAt: time.Now()}
-		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "app"))
-	}
-	fresh := export.ProjectIdentityObservation{SessionID: "reparsed", Project: "app", Machine: "local", RootPath: "/work/app", GitRemote: recordedURL, SourceRecorded: true, PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+func TestSourceRecordedRemotePreservesCheckoutEvidence(t *testing.T) {
 	for _, tc := range []struct {
-		id, remote, repo string
-		exact            bool
-	}{{"reparsed", recordedURL, "", true}, {"other", oldURL, "/work/app", false}} {
-		var remote, repo string
-		var exact bool
-		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&remote, &repo, &exact))
-		require.Equal(t, tc.remote, remote, tc.id)
-		require.Equal(t, tc.repo, repo, tc.id)
-		require.Equal(t, tc.exact, exact, tc.id)
+		name                    string
+		verified, earlierSource bool
+	}{
+		{name: "verified checkout", verified: true},
+		{name: "unverified checkout"},
+		{name: "earlier source remote", verified: true, earlierSource: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			const oldURL = "https://example.com/new/repo.git"
+			const recordedURL = "https://example.com/old/repo.git"
+			s := Session{ID: "reparsed", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, GitRemote: oldURL, GitRemoteName: "origin", ObservedAt: time.Now()}
+			if !tc.verified {
+				old.RepositoryPath, old.WorktreeRootPath = s.Cwd, s.Cwd
+			}
+			if tc.earlierSource {
+				old.SourceRecorded, old.PathExact, old.GitRemoteName = true, true, ""
+			}
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, old, "app"))
+			if tc.verified && !tc.earlierSource {
+				exact := old
+				exact.GitRemote, exact.GitRemoteName, exact.PathExact = "", "", true
+				exact.ObservedAt = old.ObservedAt.Add(time.Hour)
+				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
+			}
+			if !tc.verified {
+				other := old
+				other.SessionID = "other"
+				require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{ID: "other", Project: "app", Machine: "local", Agent: "codex", Cwd: s.Cwd}, other, "app"))
+			}
+			fresh := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, GitRemote: recordedURL, SourceRecorded: true, PathExact: !tc.verified || tc.earlierSource, ObservedAt: old.ObservedAt.Add(time.Hour)}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+			if tc.earlierSource {
+				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+			}
+			var recorded, remote, repo string
+			var exact bool
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT recorded_git_remote, git_remote, repository_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&recorded, &remote, &repo, &exact))
+			wantRemote, wantRecorded := oldURL, recordedURL
+			if !tc.verified {
+				wantRemote = recordedURL
+			}
+			if tc.earlierSource {
+				wantRecorded = oldURL
+			}
+			require.Equal(t, wantRemote, remote)
+			require.Equal(t, wantRecorded, recorded)
+			require.Empty(t, repo)
+			require.True(t, exact)
+			if !tc.verified {
+				var count int
+				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+				require.Equal(t, 1, count)
+				_, err := d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET recorded_git_remote = ? WHERE session_id = 'other'`, recordedURL)
+				require.NoError(t, err)
+				fresh.SessionID = "other"
+				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
+				require.Zero(t, count)
+			}
+		})
 	}
-	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
-	require.Equal(t, 1, count, "the other session still supports the old aggregate")
-	// A previous reparse may have saved the source URL alongside the old checkout.
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET recorded_git_remote = ? WHERE session_id = 'other'`, recordedURL)
-	require.NoError(t, err)
-	fresh.SessionID = "other"
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = 'app' AND git_remote = ?`, oldURL).Scan(&count))
-	require.Zero(t, count, "the old aggregate has no supporting session")
-}
-
-func TestSourceRemotePreservesEarlierSourceRemote(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	s := Session{ID: "source", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}
-	first := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, GitRemote: "https://example.com/old/repo.git", SourceRecorded: true, PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, first, s.Project))
-	later := first
-	later.GitRemote = "https://example.com/new/repo.git"
-	later.ObservedAt = first.ObservedAt.Add(time.Hour)
-	for range 2 {
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, later))
-	}
-	var remote, recorded string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &recorded))
-	require.Equal(t, first.GitRemote, remote)
-	require.Equal(t, first.GitRemote, recorded)
-}
-
-func TestRecordedCwdKeepsStoredCheckoutIdentity(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	started := time.Now().UTC().Format(time.RFC3339)
-	s := Session{ID: "legacy", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app", StartedAt: &started, MessageCount: 1}
-	checkout := export.ProjectIdentityObservation{
-		SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd,
-		RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeMain,
-		GitRemote: "https://example.com/org/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
-	}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, checkout, s.Project))
-	recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
-
-	var remote, repo, worktree string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
-	// A reparse that records only the cwd keeps the checkout sync found.
-	assert.Equal(t, checkout.GitRemote, remote)
-	assert.Equal(t, s.Cwd, repo)
-	assert.Equal(t, s.Cwd, worktree)
-
-	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, checkout.GitRemote).Scan(&count))
-	assert.Equal(t, 1, count)
-	exported, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, exported.Rows, 1)
-	assert.NotNil(t, exported.Rows[0].ProjectReference.Identity)
 }

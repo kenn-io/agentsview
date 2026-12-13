@@ -57,7 +57,7 @@ func TestReportingRecordedRootIdentityExportsRemainStable(t *testing.T) {
 	for i, cwd := range []string{"/synthetic/main", "/synthetic/main/subdir"} {
 		id := []string{"session-a", "session-b"}[i]
 		insertSession(t, d, id, "api", func(s *Session) {
-			s.Agent, s.Machine, s.Cwd = "grok", "synthetic", cwd
+			s.Agent, s.Machine, s.Cwd = "agent-a", "synthetic", cwd
 			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 		})
 		insertMessages(t, d,
