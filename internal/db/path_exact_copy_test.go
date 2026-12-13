@@ -87,13 +87,9 @@ func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
 			cwd += "/sub"
 		}
 		session := Session{ID: tc.id, Project: tc.id, Machine: "local", Agent: "codex", Cwd: cwd}
-		if tc.archivedExact {
-			session.Cwd = "/work/app"
-		}
 		require.NoError(t, source.UpsertSession(ctx, session))
 		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = ? WHERE session_id = ?`, oldURL, tc.recorded, tc.archivedExact, tc.id)
 		require.NoError(t, err)
-		session.Cwd = cwd
 		require.NoError(t, destination.UpsertSession(ctx, session))
 		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = ? WHERE session_id = ?`, newURL, newURL, tc.freshExact, tc.id)
 		require.NoError(t, err)
