@@ -221,7 +221,10 @@ func reconcileGrokAgentHostSummaryArchive(
 	if err := prior.loadMessages(ctx); err != nil {
 		return HistoryResult{}, err
 	}
-	if len(prior.Messages) == 0 {
+	if len(prior.Messages) == 0 &&
+		(!options.ArchiveContent.UsageOnly() ||
+			prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary ||
+			prior.Session.MessageCount == 0) {
 		return result, ctx.Err()
 	}
 	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
@@ -232,8 +235,16 @@ func reconcileGrokAgentHostSummaryArchive(
 	merged, _ := ApplyBlockedResultCategories(prior.Messages, options.BlockedResultCategories)
 	merged = dropToolResultImagesIfPolicy(merged, options)
 	candidate.Messages = merged
+	preserveCounts := options.ArchiveContent.UsageOnly() || prior.Session.MessageCount > len(merged)
 	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, true)
-	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
+	if preserveCounts {
+		candidate.Session.MessageCount = prior.Session.MessageCount
+		candidate.Session.UserMessageCount = prior.Session.UserMessageCount
+		candidate.Parsed.Session.CountsAuthoritative = true
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(
+		ctx, &candidate.Session, merged, preserveCounts,
+	); err != nil {
 		return HistoryResult{}, err
 	}
 	result.Candidate = candidate
@@ -306,20 +317,41 @@ func reconcileGrokAgentHostCompactionArchive(
 		return result, ctx.Err()
 	}
 
-	prefixUUIDCounts := make(map[string]int, len(prefix))
+	prefixAllUUIDCounts := make(map[string]int, len(prefix))
+	prefixUserUUIDCounts := make(map[string]int, len(prefix))
 	for i := range prefix {
-		if prefix[i].SourceUUID != "" {
-			prefixUUIDCounts[prefix[i].SourceUUID]++
+		uuid := prefix[i].SourceUUID
+		if uuid == "" {
+			continue
+		}
+		prefixAllUUIDCounts[uuid]++
+		if prefix[i].Role == "user" && !prefix[i].IsSystem {
+			prefixUserUUIDCounts[uuid]++
 		}
 	}
 
+	// Only pre-boundary overlap (when priorBoundaryIdx < 0) deduplicates across
+	// all roles. From the compaction boundary onward, Grok only replays prior
+	// user prompts; assistant replies carry no requestId in their blob, so an
+	// identical post-compaction reply must never be suppressed.
+	boundaryOffset := 0
+	if priorBoundaryIdx < 0 {
+		boundaryOffset = firstBoundaryIdx
+	}
 	merged := make([]db.Message, 0, len(prefix)+len(suffix))
 	merged = append(merged, prefix...)
 	for i := range suffix {
 		m := suffix[i]
-		if m.SourceUUID != "" && prefixUUIDCounts[m.SourceUUID] > 0 {
-			prefixUUIDCounts[m.SourceUUID]--
-			continue
+		if m.SourceUUID != "" {
+			if i < boundaryOffset {
+				if prefixAllUUIDCounts[m.SourceUUID] > 0 {
+					prefixAllUUIDCounts[m.SourceUUID]--
+					continue
+				}
+			} else if m.Role == "user" && !m.IsSystem && prefixUserUUIDCounts[m.SourceUUID] > 0 {
+				prefixUserUUIDCounts[m.SourceUUID]--
+				continue
+			}
 		}
 		merged = append(merged, m)
 	}
