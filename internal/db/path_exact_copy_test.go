@@ -75,7 +75,7 @@ func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
 		id, recorded, want, wantRecorded string
 		archivedExact, freshExact        bool
 	}{
-		{id: "checkout", want: newURL, wantRecorded: newURL, freshExact: true},
+		{id: "checkout", want: newURL, wantRecorded: newURL, archivedExact: true, freshExact: true},
 		{id: "already-recorded", recorded: newURL, want: newURL, wantRecorded: newURL, freshExact: true},
 		{id: "different-source", recorded: oldURL, want: oldURL, wantRecorded: oldURL, freshExact: true},
 		{id: "nested-unverified", want: newURL, wantRecorded: newURL},
