@@ -34,11 +34,13 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			d := testDBAtPath(t, path, "legacy")
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
 			var checkpoint string
+			var toolCheckpoint string
 			if active {
 				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
 				checkpoint = before.Checkpoint
+				_, _, toolCheckpoint = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 			}
 			require.NoError(t, d.Close())
 			conn, err := sql.Open("sqlite3", path)
@@ -56,6 +58,8 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
 				require.NoError(t, err)
 				require.NotEmpty(t, after.Changes)
+				summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
+				require.Contains(t, summaries, "chat")
 			} else {
 				var count int
 				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_session_changes`).Scan(&count))
