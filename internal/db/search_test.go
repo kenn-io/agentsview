@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -735,6 +737,298 @@ func TestSearchRecencyFastPathPreservesAllResultKinds(t *testing.T) {
 		assert.False(t, retry)
 		assert.Equal(t, want, got)
 	}
+}
+
+// insertNameBoundSession adds a session ending on the given June 2026 day, or
+// undated when day is zero. A title makes "alpha" match its opening message;
+// otherwise "alpha" matches its transcript.
+func insertNameBoundSession(t *testing.T, d *DB, id string, day int, title bool) {
+	t.Helper()
+	content := "alpha message"
+	insertSession(t, d, id, "project-a", func(s *Session) {
+		if day != 0 {
+			at := fmt.Sprintf("2026-06-%02dT00:00:00Z", day)
+			s.StartedAt, s.EndedAt = &at, &at
+		}
+		if title {
+			s.FirstMessage = new("alpha title " + id)
+		}
+	})
+	if title {
+		content = "unrelated"
+	}
+	insertMessages(t, d, userMsg(id, 0, content))
+}
+
+func fullRecencySearchIDs(t *testing.T, d *DB, f SearchFilter) []string {
+	t.Helper()
+	f.Query, f.Sort = "alpha", "recency"
+	page, _, err := d.searchAttempt(t.Context(), f, false, false)
+	require.NoError(t, err)
+	return searchResultIDs(page.Results)
+}
+
+func nameBoundFixture(t *testing.T) *DB {
+	t.Helper()
+	d := testDB(t)
+	requireFTS(t, d)
+	for i, day := range []int{10, 8, 6, 4, 2} {
+		insertNameBoundSession(t, d, fmt.Sprintf("m%d", i+1), day, false)
+	}
+	insertNameBoundSession(t, d, "title-new", 9, true)
+	insertNameBoundSession(t, d, "title-tie", 6, true)
+	insertNameBoundSession(t, d, "title-old", 1, true)
+	insertNameBoundSession(t, d, "title-undated", 0, true)
+	insertNameBoundImage(t, d, "image", 7)
+	return d
+}
+
+// insertNameBoundImage adds a session ending on the given June 2026 day where
+// "alpha" matches only the text of an image.
+func insertNameBoundImage(t *testing.T, d *DB, id string, day int) {
+	t.Helper()
+	at := fmt.Sprintf("2026-06-%02dT00:00:00Z", day)
+	insertSession(t, d, id, "project-a", func(s *Session) {
+		s.StartedAt, s.EndedAt = &at, &at
+	})
+	insertMessages(t, d, userMsg(id, 0, "look at this"))
+	for _, stmt := range []string{
+		`INSERT INTO tool_calls(message_id,session_id,tool_name,category)
+		SELECT id,session_id,'tool','other' FROM messages WHERE session_id=?1`,
+		`INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded)
+		VALUES(-?2,?1,'processor','provider','model','revision','alpha image text',1)`,
+		`INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)
+		SELECT ?1,id,0,?1 FROM tool_calls WHERE session_id=?1`,
+	} {
+		_, err := d.getWriter().ExecContext(t.Context(), stmt, id, day)
+		require.NoError(t, err)
+	}
+}
+
+func TestSearchRecencyNameBoundResults(t *testing.T) {
+	d := nameBoundFixture(t)
+	ties := testDB(t)
+	for _, id := range []string{"m1", "m2", "m3"} {
+		insertNameBoundSession(t, ties, id, 6, false)
+	}
+	insertNameBoundSession(t, ties, "a-title", 6, true)
+	undated := testDB(t)
+	insertNameBoundSession(t, undated, "m-dated", 5, false)
+	insertNameBoundSession(t, undated, "m-undated-1", 0, false)
+	insertNameBoundSession(t, undated, "m-undated-2", 0, false)
+	insertNameBoundSession(t, undated, "title-old", 1, true)
+
+	for _, tc := range []struct {
+		name   string
+		db     *DB
+		filter SearchFilter
+		want   []string
+	}{
+		{"page 2", d, SearchFilter{Limit: 2, Cursor: 2}, []string{"m2", "image"}},
+		{"negative cursor", d, SearchFilter{Limit: 2, Cursor: -5}, []string{"m1", "title-new"}},
+		{"old and undated titles", d, SearchFilter{Limit: 4, Cursor: 7}, []string{"m5", "title-old", "title-undated"}},
+		{"date filter page 2", d, SearchFilter{Limit: 1, Cursor: 1, DateTo: "2026-06-06"}, []string{"title-tie"}},
+		{"ties at the cutoff", ties, SearchFilter{Limit: 2}, []string{"a-title", "m1"}},
+		{"undated cutoff", undated, SearchFilter{Limit: 2}, []string{"m-dated", "title-old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, fullRecencySearchIDs(t, tc.db, tc.filter))
+		})
+	}
+}
+
+// recordOpeningReads reports which values search matches with LIKE.
+func recordOpeningReads(t *testing.T, d *DB) map[string]bool {
+	t.Helper()
+	d.rawReader().SetMaxOpenConns(1)
+	conn, err := d.getReader().Conn(t.Context())
+	require.NoError(t, err)
+	read := map[string]bool{}
+	require.NoError(t, conn.Raw(func(driverConn any) error {
+		register := driverConn.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc
+		// Replaces LIKE ... ESCAPE to see which opening messages are matched.
+		return register("like", func(pattern string, value, _ any) bool {
+			text, ok := value.(string)
+			if !ok {
+				return false
+			}
+			read[text] = true
+			return strings.Contains(text, strings.Trim(pattern, "%"))
+		}, false)
+	}))
+	require.NoError(t, conn.Close())
+	return read
+}
+
+func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
+	d := nameBoundFixture(t)
+	// Image matches fill the page although transcript matches alone are too few.
+	images := testDB(t)
+	requireFTS(t, images)
+	insertNameBoundSession(t, images, "m1", 9, false)
+	for i, day := range []int{10, 8, 6, 4} {
+		insertNameBoundImage(t, images, fmt.Sprintf("image%d", i+1), day)
+	}
+	insertNameBoundSession(t, images, "title-new", 7, true)
+	insertNameBoundSession(t, images, "title-old", 1, true)
+	read, imagesRead := recordOpeningReads(t, d), recordOpeningReads(t, images)
+
+	for _, tc := range []struct {
+		name    string
+		db      *DB
+		read    map[string]bool
+		filter  SearchFilter
+		want    []string
+		readNew bool
+		readOld bool
+	}{
+		{
+			"enough matches", d, read,
+			SearchFilter{Limit: 2},
+			[]string{"m1", "title-new"},
+			true, false,
+		},
+		{
+			"too few matches", d, read,
+			SearchFilter{Limit: 2, Cursor: 4},
+			[]string{"m3", "title-tie"},
+			true, true,
+		},
+		{
+			"project filter", d, read,
+			SearchFilter{Limit: 2, Project: "project-a"},
+			[]string{"m1", "title-new"},
+			true, false,
+		},
+		{
+			"image matches", images, imagesRead,
+			SearchFilter{Limit: 2},
+			[]string{"image1", "m1"},
+			false, false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.filter
+			f.Query, f.Sort = "alpha", "recency"
+			// Without and with the newest-501 candidate list.
+			for _, tryRecency := range []bool{false, true} {
+				clear(tc.read)
+				page, _, err := tc.db.searchAttempt(t.Context(), f, false, tryRecency)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, searchResultIDs(page.Results))
+				assert.Equal(t, f.Cursor+f.Limit, page.NextCursor)
+				assert.Equal(t, tc.readNew, tc.read["alpha title title-new"])
+				// A project-filtered search of the whole archive has no cutoff.
+				readOld := tc.readOld || f.Project != "" && !tryRecency
+				assert.Equal(t, readOld, tc.read["alpha title title-old"])
+				assert.Equal(t, readOld, tc.read["alpha title title-undated"])
+			}
+		})
+	}
+}
+
+// newestSessionsWithoutMatch shrinks the recency candidates and fills them with
+// sessions that don't match, so Search retries over every session. Callers must
+// not run in parallel.
+func newestSessionsWithoutMatch(t *testing.T) *DB {
+	t.Helper()
+	d := testDB(t)
+	requireFTS(t, d)
+	limit := recencySearchSessionLimit
+	t.Cleanup(func() { recencySearchSessionLimit = limit })
+	// The smallest limit that still takes the candidate path for a page of
+	// Cursor 2 and Limit 2.
+	recencySearchSessionLimit = 5
+	for i := range recencySearchSessionLimit {
+		insertNameBoundSession(t, d, fmt.Sprintf("filler%03d", i), 0, false)
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
+		UPDATE messages SET content = 'unrelated';`)
+	require.NoError(t, err)
+	return d
+}
+
+// The newest sessions hold no match, so Search retries over all of them.
+func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
+	d := newestSessionsWithoutMatch(t)
+	for i, day := range []int{10, 8, 6, 4, 3} {
+		insertNameBoundSession(t, d, fmt.Sprintf("m%d", i+1), day, false)
+	}
+	insertNameBoundSession(t, d, "title-new", 9, true)
+	insertNameBoundSession(t, d, "title-old", 1, true)
+	read := recordOpeningReads(t, d)
+
+	for _, project := range []string{"", "project-a"} {
+		clear(read)
+		page, err := d.Search(t.Context(), SearchFilter{
+			Query: "alpha", Sort: "recency", Project: project, Limit: 2, Cursor: 2,
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 2)
+		assert.Equal(t, "m2", page.Results[0].SessionID)
+		assert.Equal(t, "m3", page.Results[1].SessionID)
+		assert.Equal(t, 4, page.NextCursor)
+		assert.True(t, read["alpha title title-new"])
+		// Only the unfiltered search has a cutoff here.
+		assert.Equal(t, project != "", read["alpha title title-old"])
+	}
+}
+
+// searchPlan runs a search and returns the query plan of its page query.
+func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
+	t.Helper()
+	var query string
+	var values []any
+	recorder := &readinessConnector{
+		dsn: makeDSN(d.Path(), true),
+		match: func(q string, args []driver.NamedValue) bool {
+			if !strings.Contains(q, "page AS MATERIALIZED") {
+				return false
+			}
+			query, values = q, nil
+			for _, a := range args {
+				values = append(values, a.Value)
+			}
+			return true
+		},
+	}
+	reader := sql.OpenDB(recorder)
+	original := d.reader.Swap(reader)
+	t.Cleanup(func() {
+		d.reader.Store(original)
+		assert.NoError(t, reader.Close())
+	})
+	_, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	return explainQueryPlan(t, d, query, values...)
+}
+
+// Neither path lists every session: a candidate page that fills, and a
+// project-filtered search that falls back to the project's sessions.
+func TestSearchRecencyNameBoundNeverListsArchive(t *testing.T) {
+	d := nameBoundFixture(t)
+	for _, f := range []SearchFilter{
+		{Limit: 2},
+		{Limit: 20, Project: "project-a"},
+	} {
+		f.Query, f.Sort = "alpha", "recency"
+		plan := searchPlan(t, d, f)
+		for _, step := range plan {
+			assert.NotRegexp(t, `^SCAN (s|x)($| )`, step, strings.Join(plan, "\n"))
+		}
+	}
+}
+
+// Too few matches means no cutoff: names come from one scan of sessions, not
+// from a rowid list of every session.
+func TestSearchRecencyNameBoundScansArchiveWithoutRowidList(t *testing.T) {
+	d := newestSessionsWithoutMatch(t)
+	plan := searchPlan(t, d, SearchFilter{
+		Query: "alpha", Sort: "recency", Limit: 2, Cursor: 2,
+	})
+	// The scan reads the rows themselves; a covering scan would list rowids.
+	assert.Regexp(t, `(?m)^SCAN s($| USING INDEX )`, strings.Join(plan, "\n"))
 }
 
 func TestSearchRecencyIndexUpgrade(t *testing.T) {

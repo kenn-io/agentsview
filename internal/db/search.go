@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,9 +19,10 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
-
-	recencySearchSessionLimit = MaxSearchLimit + 1
 )
+
+// recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
+var recencySearchSessionLimit = MaxSearchLimit + 1
 
 // SystemMsgPrefixes lists non-goal content prefixes that identify
 // system-injected user messages. These are excluded from search results even
@@ -513,6 +515,48 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	return page, err
 }
 
+// searchNameSelect is one UNION ALL select of display_name, session_name, and
+// first_message matches that the FTS branch didn't return.
+func searchNameSelect(
+	from, where, tier, filterClause, excludeSQL, likePattern string,
+	filterArgs []any,
+) (string, []any) {
+	// Two LIKEs for the snippet CASE, two for the WHERE.
+	args := append([]any{likePattern, likePattern, likePattern, likePattern}, filterArgs...)
+	return fmt.Sprintf(`
+			UNION ALL
+
+			-- Name branch: display_name / session_name / first_message matches not in FTS branch
+			SELECT s.id, s.project, s.agent, s.machine,
+				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
+				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
+				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
+				CASE
+					WHEN COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+						THEN COALESCE(s.display_name, s.session_name, '')
+					WHEN s.first_message LIKE ? ESCAPE '\'
+						THEN COALESCE(s.first_message, '')
+					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
+				END AS snippet,
+				0.0 AS rank,
+				0 AS match_pos,
+				%s AS tier
+			FROM %s
+			WHERE %s (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+				OR s.first_message LIKE ? ESCAPE '\')
+				AND s.deleted_at IS NULL
+				AND EXISTS (
+					SELECT 1 FROM messages mx
+					WHERE mx.session_id = s.id
+					  AND mx.is_system = 0
+					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
+				)
+				%s
+				AND s.id NOT IN (
+					%s
+				)`, tier, from, where, filterClause, excludeSQL), args
+}
+
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, tryRecency bool,
 ) (page SearchPage, retry bool, err error) {
@@ -601,6 +645,8 @@ func (db *DB) searchAttempt(
 	}
 	defer func() { _ = tx.Rollback() }()
 	var recentIDs []string
+	// SQLite reads a negative OFFSET as zero; count the required rows the same way.
+	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
 	if tryRecency && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
 		candidates, err := searchRecencyCandidates(ctx, tx, f, required)
@@ -676,8 +722,6 @@ func (db *DB) searchAttempt(
 		// Name rows rank after every message and image match.
 		includeNames = walk.complete
 	}
-	args = append(args, bestArgs...)
-
 	imageOccurrenceSQL := ` JOIN image_text_occurrences o ON o.image_hash=c.image_hash
 		 LEFT JOIN tool_result_events e ON e.id=o.event_id
 		 LEFT JOIN tool_calls tc ON tc.id=o.call_id
@@ -685,15 +729,13 @@ func (db *DB) searchAttempt(
 		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal)`
 	imageVisibilitySQL := `im.is_system = 0 AND ` + SystemPrefixSQL("im.content", "im.role")
 	imageCandidateClause := ""
-	nameCandidateClause := ""
+	nameSource := "sessions s"
 	if len(recentIDs) > 0 {
 		imageCandidateClause = "AND o.session_id IN (SELECT id FROM recent_page)"
-		nameCandidateClause = "AND s.id IN (SELECT id FROM recent_page)"
+		// CROSS JOIN looks up only the candidates, whatever index exists.
+		nameSource = "recent_page CROSS JOIN sessions s ON s.id = recent_page.id"
 	}
-	args = append(args, f.Query)
-	args = append(args, nameProjectArgs...)
-	imageBranchSQL := fmt.Sprintf(`
-			UNION ALL
+	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
 			 COALESCE(s.display_name,s.session_name,s.first_message,'') AS name,
 			 COALESCE(s.ended_at,s.started_at,'') AS session_ended_at,
@@ -702,47 +744,57 @@ func (db *DB) searchAttempt(
 			 %s
 			 JOIN sessions s ON s.id=o.session_id
 			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
+	imageArgs := append([]any{f.Query}, nameProjectArgs...)
+	imageBranchSQL := `
+			UNION ALL` + imageSelectSQL
+	// A newest-first page only needs names at least as new as its required-th
+	// message or image match; older name matches rank below all of those. A
+	// NULL day (too few matches, or an undated one) reads every name. Only
+	// relevance order walks ranks, so walk is nil whenever this applies.
+	// A project-filtered search of the whole archive skips the cutoff: with no
+	// (project, recency) index, idx_sessions_search_recency reads other projects.
+	boundNames := f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
+	if boundNames {
+		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
+		name_floor(day) AS MATERIALIZED (SELECT (
+				SELECT julianday(COALESCE(x.ended_at, x.started_at)) AS d
+				FROM (SELECT session_id FROM best_rows
+					UNION SELECT id FROM image_matches) b
+				CROSS JOIN sessions x ON x.id = b.session_id
+				ORDER BY d DESC LIMIT 1 OFFSET ?)), `
+		args = append(args, imageArgs...)
+		args = append(args, required-1)
+		imageBranchSQL = `
+			UNION ALL SELECT * FROM image_matches`
+	}
+	args = append(args, bestArgs...)
+	if !boundNames {
+		args = append(args, imageArgs...)
+	}
 	nameBranchSQL := ""
 	if includeNames {
-		args = append(args, likePattern)        // CASE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // CASE first_message LIKE
-		args = append(args, likePattern)        // name WHERE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // name WHERE first_message LIKE
-		args = append(args, nameProjectArgs...) // optional name branch project and dates
-		args = append(args, ftsSessionsArgs...) // NOT IN WHERE
-		nameBranchSQL = fmt.Sprintf(`
-			UNION ALL
-
-			-- Name branch: display_name / session_name / first_message matches not in FTS branch
-			SELECT s.id, s.project, s.agent, s.machine,
-				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
-				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
-				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
-				CASE
-					WHEN COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
-						THEN COALESCE(s.display_name, s.session_name, '')
-					WHEN s.first_message LIKE ? ESCAPE '\'
-						THEN COALESCE(s.first_message, '')
-					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
-				END AS snippet,
-				0.0 AS rank,
-				0 AS match_pos,
-				%s AS tier
-			FROM sessions s
-			WHERE (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
-				OR s.first_message LIKE ? ESCAPE '\')
-				AND s.deleted_at IS NULL
-				AND EXISTS (
-					SELECT 1 FROM messages mx
-					WHERE mx.session_id = s.id
-					  AND mx.is_system = 0
-					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
-				)
-				%s
-				%s
-				AND s.id NOT IN (
-					%s
-				)`, nameTier, nameProjectClause, nameCandidateClause, ftsSessionsSQL)
+		from, where := "sessions s", ""
+		if boundNames {
+			// A rowid list lets SQLite read sessions in storage order. CROSS
+			// JOIN keeps the one-row floor as the outer loop, so the select
+			// that doesn't apply reads no sessions.
+			where = `s.rowid IN (
+				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
+				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day) AND `
+		}
+		// optional name branch project and dates, then NOT IN
+		filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
+		add := func(from, where string) {
+			part, selectArgs := searchNameSelect(from, where, nameTier,
+				nameProjectClause, ftsSessionsSQL, likePattern, filterArgs)
+			nameBranchSQL += part
+			args = append(args, selectArgs...)
+		}
+		add(from, where)
+		if boundNames {
+			// Without a cutoff, one scan of the source and no rowid list.
+			add("name_floor CROSS JOIN "+nameSource, "name_floor.day IS NULL AND ")
+		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
 	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH
