@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from "vite-plus/test";
 import { analytics } from "./analytics.svelte.js";
 import { OutcomeTotalsStore } from "./outcomeTotals.svelte.js";
 import { createSessionsStore } from "./sessions.svelte.js";
-import { AnalyticsService, SessionsService } from "../api/generated/index";
+import { usage } from "./usage.svelte.js";
+import { AnalyticsService, SessionsService, UsageService } from "../api/generated/index";
 import { makeVelocity } from "../test-support/analytics.js";
 
 vi.mock("../api/generated/index", () => ({
@@ -21,6 +22,12 @@ vi.mock("../api/generated/index", () => ({
     getApiV1AnalyticsTopSessions: vi.fn(),
     getApiV1AnalyticsSignals: vi.fn(),
   },
+  UsageService: {
+    getApiV1UsageSummary: vi.fn(),
+    getApiV1UsageComparison: vi.fn(),
+    getApiV1UsagePairwiseComparison: vi.fn(),
+    getApiV1UsageTopSessions: vi.fn(),
+  },
 }));
 
 const window = { since: "2024-01-01", until: "2024-01-31" };
@@ -36,7 +43,7 @@ function holdReads() {
     sent.push(read);
     return read.promise;
   };
-  for (const mock of Object.values(AnalyticsService))
+  for (const mock of [...Object.values(AnalyticsService), ...Object.values(UsageService)])
     vi.mocked(mock as ReturnType<typeof vi.fn>).mockImplementation(hold);
   vi.mocked(SessionsService.getApiV1SessionsById).mockImplementation(hold as never);
   return { sent, totals: () => new OutcomeTotalsStore(hold as never) };
@@ -61,6 +68,38 @@ describe("dashboard slow reads", () => {
       late.reset();
       await Promise.all(reads);
     }
+  });
+
+  it("shows only the sent panels as running", async () => {
+    holdReads();
+    const all = analytics.fetchAll();
+    try {
+      expect(analytics.liveQuery.steps.filter((step) => step.running)).toHaveLength(3);
+    } finally {
+      analytics.cancelInFlightReads();
+      await all;
+    }
+  });
+
+  it("holds an opened Usage project to the same three", async () => {
+    const { sent } = holdReads();
+    try {
+      usage.setOpenProject("pl1:sha256:alpha");
+      expect(sent).toHaveLength(3);
+      expect(usage.liveQuery.steps.map((step) => step.name)).toEqual([
+        "summary",
+        "attributionSummary",
+        "comparison",
+      ]);
+      sent[2]!.resolve({});
+      await vi.waitFor(() => expect(sent).toHaveLength(4));
+    } finally {
+      usage.cancelInFlightReads();
+      usage.backToProjects();
+    }
+    // Leaving Usage drops its queued reads and frees every place.
+    await vi.waitFor(() => expect(sent.every((read) => read.signal.aborted)).toBe(true));
+    expect(sent).toHaveLength(4);
   });
 
   it("drops queued reads when the dashboard is left", async () => {
