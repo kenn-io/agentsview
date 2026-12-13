@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -745,8 +746,10 @@ func TestSearchRecencyFastPathPreservesAllResultKinds(t *testing.T) {
 func shrinkRecencyWalk(t *testing.T) {
 	t.Helper()
 	limit, walk, probe := recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit
+	messages := recencyWalkMaxMessages
 	t.Cleanup(func() {
 		recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit = limit, walk, probe
+		recencyWalkMaxMessages = messages
 	})
 	recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit = 3, 8, 0
 }
@@ -787,11 +790,18 @@ func recencyWalkFixture(t *testing.T) *DB {
 // recordBatchReads reports how often search reads the message batch tables.
 func recordBatchReads(t *testing.T, d *DB) *readinessConnector {
 	t.Helper()
+	return recordReads(t, d, "page AS MATERIALIZED", "content_word_batch")
+}
+
+// recordReads reports how often a query holding every part is read.
+func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
+	t.Helper()
 	recorder := &readinessConnector{
 		dsn: makeDSN(d.Path(), true),
 		match: func(q string, _ []driver.NamedValue) bool {
-			return strings.Contains(q, "page AS MATERIALIZED") &&
-				strings.Contains(q, "content_word_batch")
+			return !slices.ContainsFunc(parts, func(part string) bool {
+				return !strings.Contains(q, part)
+			})
 		},
 	}
 	reader := sql.OpenDB(recorder)
@@ -859,6 +869,41 @@ func TestSearchRecencyWalkFallsBackToArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	assert.EqualValues(t, 2, recorder.reads.Load())
+}
+
+func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencySearchSessionLimit = 20
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 10}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	recorder := recordReads(t, d, "page AS MATERIALIZED")
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.EqualValues(t, 1, recorder.reads.Load())
+}
+
+func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	// Each session counts one message, so the walk stops after two sessions.
+	recencyWalkMaxMessages = 2
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	_, retry, walkMore, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.False(t, walkMore)
+	walks := recordBatchReads(t, d)
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.EqualValues(t, 1, walks.reads.Load())
 }
 
 func TestSearchRecencyWalkSkipped(t *testing.T) {

@@ -24,12 +24,16 @@ const (
 // recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
 var recencySearchSessionLimit = MaxSearchLimit + 1
 
-// recencyWalkSessions is the most sessions whose messages a newest-first search
-// reads before it ranks every match in the archive. A word in 1 of 24 sessions
-// needs about 750 to fill a page. Message ids interleave across sessions, so
-// each attempt may also step through every match id once, without reading its
-// message. It is a variable so tests can shrink it.
-var recencyWalkSessions = 8 * (MaxSearchLimit + 1)
+// recencyWalkSessions and recencyWalkMaxMessages cap the sessions and messages
+// a newest-first search reads before it ranks every match in the archive. A
+// word in 1 of 24 sessions needs about 750 sessions to fill a page. Message ids
+// interleave across sessions, so each attempt may also step through every match
+// id between its oldest and newest message, without reading the other sessions'
+// messages. They are variables so tests can shrink them.
+var (
+	recencyWalkSessions    = 8 * (MaxSearchLimit + 1)
+	recencyWalkMaxMessages = 200_000
+)
 
 // SystemMsgPrefixes lists non-goal content prefixes that identify
 // system-injected user messages. These are excluded from search results even
@@ -464,9 +468,9 @@ func (db *DB) Search(
 
 func searchRecencyCandidates(
 	ctx context.Context, tx *sql.Tx, f SearchFilter, required, size int,
-) ([]string, error) {
+) (ids []string, messageCounts []int, err error) {
 	if required <= 0 || required > recencySearchSessionLimit {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sessionWhere := []string{"s.deleted_at IS NULL"}
 	var sessionArgs []any
@@ -477,24 +481,27 @@ func searchRecencyCandidates(
 	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, "", func(col string) string { return "s." + col })...)
 	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
-	querySQL := fmt.Sprintf(`SELECT s.id FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
+	querySQL := fmt.Sprintf(`SELECT s.id, s.message_count FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
 	if err != nil {
-		return nil, fmt.Errorf("finding recent search candidates: %w", err)
+		return nil, nil, fmt.Errorf("finding recent search candidates: %w", err)
 	}
 	defer rows.Close()
-	ids := make([]string, 0, required)
+	ids = make([]string, 0, required)
+	messageCounts = make([]int, 0, required)
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scanning recent search candidate: %w", err)
+		var messages int
+		if err := rows.Scan(&id, &messages); err != nil {
+			return nil, nil, fmt.Errorf("scanning recent search candidate: %w", err)
 		}
 		ids = append(ids, id)
+		messageCounts = append(messageCounts, messages)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading recent search candidates: %w", err)
+		return nil, nil, fmt.Errorf("reading recent search candidates: %w", err)
 	}
-	return ids, nil
+	return ids, messageCounts, nil
 }
 
 func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
@@ -515,8 +522,8 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
-	page, retry, walked, err := db.searchAttempt(ctx, f, cjk, recencySearchSessionLimit)
-	if retry && walked {
+	page, retry, walkMore, err := db.searchAttempt(ctx, f, cjk, recencySearchSessionLimit)
+	if retry && walkMore {
 		page, retry, _, err = db.searchAttempt(ctx, f, cjk, recencyWalkSessions)
 	}
 	if retry {
@@ -569,11 +576,12 @@ func searchNameSelect(
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
 // considers only that many of the newest sessions and asks for a retry when
-// they don't fill the page; 0 considers the whole archive. walked reports that
-// it read only the shortlisted sessions' messages.
+// they don't fill the page; 0 considers the whole archive. walkMore reports
+// that it read only the shortlisted sessions' messages and stopped short of the
+// message cap, so a longer shortlist can read more.
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, shortlist int,
-) (page SearchPage, retry, walked bool, err error) {
+) (page SearchPage, retry, walkMore bool, err error) {
 	if StripFTSQuotes(PrepareFTSQuery(f.Query)) == "" {
 		return SearchPage{}, false, false, nil
 	}
@@ -659,18 +667,22 @@ func (db *DB) searchAttempt(
 	}
 	defer func() { _ = tx.Rollback() }()
 	var recentIDs []string
+	var recentMessages []int
 	// SQLite reads a negative OFFSET as zero; count the required rows the same way.
 	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
 	if shortlist > 0 && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
-		candidates, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
+		candidates, messageCounts, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
 		if len(candidates) > 0 {
-			recentIDs = candidates
+			recentIDs, recentMessages = candidates, messageCounts
 		}
 	}
+	// A shortlist shorter than asked for holds every eligible session.
+	exhausted := len(recentIDs) < shortlist
+	walked, capped := false, false
 	// A first page over the whole history can read just the shortlist's
 	// messages. Rare words are cheaper to read straight from the index.
 	if len(recentIDs) > 0 && f.Cursor == 0 &&
@@ -682,6 +694,15 @@ func (db *DB) searchAttempt(
 		walked = !rare
 	}
 	if walked {
+		messages := 0
+		for i, n := range recentMessages {
+			if messages += n; messages >= recencyWalkMaxMessages {
+				capped = true
+				exhausted = exhausted && i == len(recentIDs)-1
+				recentIDs = recentIDs[:i+1]
+				break
+			}
+		}
 		if _, err := populateBatchTemp(ctx, tx, recentIDs, 0, false, wordIntervalGap); err != nil {
 			return SearchPage{}, false, false, err
 		}
@@ -723,14 +744,14 @@ func (db *DB) searchAttempt(
 	bestRowsWhere := innerWhereSQL
 	switch {
 	case walked:
-		// CROSS JOIN keeps the intervals outermost and drops other sessions'
+		// CROSS JOIN keeps one text search outermost and drops other sessions'
 		// matches before reading their messages.
-		bestRowsFrom = `FROM content_word_intervals iv
-					CROSS JOIN messages_fts
+		bestRowsFrom = `FROM messages_fts
 					CROSS JOIN content_word_batch b ON b.id = messages_fts.rowid
 					CROSS JOIN messages m2 ON m2.id = b.id
 					CROSS JOIN sessions s2 ON s2.id = m2.session_id`
-		bestRowsWhere += ` AND messages_fts.rowid BETWEEN iv.lo AND iv.hi`
+		bestRowsWhere += ` AND messages_fts.rowid BETWEEN
+			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
 	}
@@ -942,15 +963,16 @@ func (db *DB) searchAttempt(
 		return SearchPage{}, false, false, err
 	}
 
-	if len(recentIDs) > 0 && len(results) <= f.Limit {
-		return SearchPage{}, true, walked, nil
+	walkMore = walked && !capped
+	if len(recentIDs) > 0 && !exhausted && len(results) <= f.Limit {
+		return SearchPage{}, true, walkMore, nil
 	}
 	page = SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
 	}
-	return page, false, walked, nil
+	return page, false, walkMore, nil
 }
 
 // SearchSession performs a case-insensitive substring search within a single
