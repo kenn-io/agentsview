@@ -220,7 +220,8 @@ func TestReadOnlyBackendRefusesWritesWithoutRequest(t *testing.T) {
 }
 
 // A writable client talking to a daemon whose store cannot serve the route
-// (a 501) reports db.ErrReadOnly so callers can explain the remote mode.
+// (a 501), or an archive-only daemon refusing sync (a 403), reports
+// db.ErrReadOnly so callers can explain the remote mode.
 func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
 	tests := []struct {
 		name string
@@ -272,6 +273,12 @@ func TestNotImplementedDaemonMapsToReadOnly(t *testing.T) {
 			assert.Equal(t, int32(1), requests.Load())
 		})
 	}
+	t.Run("archive-only sync", func(t *testing.T) {
+		srv, _ := fixedServer(t, http.StatusForbidden, `{"error":"archive only"}`)
+		_, err := NewHTTPBackend(srv.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: "claude:s1"})
+		require.ErrorIs(t, err, db.ErrReadOnly)
+		assert.ErrorContains(t, err, "archive only")
+	})
 }
 
 func TestMessagesStatusMapping(t *testing.T) {

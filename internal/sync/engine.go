@@ -15253,7 +15253,7 @@ func (e *Engine) processAndWriteSessionFile(
 			"link changed subagent sessions: %w", err,
 		)
 	}
-	sessionsChanged = sessionsChanged || linked > 0
+	sessionsChanged = sessionsChanged || linked > 0 || len(writtenIDs) > 0
 	if sourceComplete && atomicDAG {
 		if err := e.db.SetSessionDataVersionsContext(ctx,
 			writtenIDs, db.CurrentDataVersion(),

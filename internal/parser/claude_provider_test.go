@@ -1102,6 +1102,75 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 	}
 }
 
+// A live sync reads only the new lines, so it can't tell whether every tool
+// call has been answered. A tool result turns a "tool call pending" status
+// unknown, and so does a prompt cut off mid-write after a bookkeeping record.
+// An append with no new conversation message (bookkeeping, or a system row such
+// as a compact summary) says nothing and returns no verdict.
+func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
+	const (
+		prompt      = `{"type":"user","uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"Read both files"}}`
+		toolCalls   = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"msg_a1","role":"assistant","model":"claude-x","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"tool_use","id":"toolu_2","name":"Read","input":{}}]}}`
+		firstResult = `{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"alpha"}]}}`
+		newPrompt   = `{"type":"user","uuid":"u2","parentUuid":"a1","timestamp":"2024-01-01T10:00:04Z","message":{"role":"user","content":"Never mind, do something else"}}`
+		note        = `{"type":"system","uuid":"s1","parentUuid":"a1","timestamp":"2024-01-01T10:00:02Z","subtype":"info","content":"note"}`
+		compact     = `{"type":"user","isCompactSummary":true,"uuid":"c1","parentUuid":"a1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","content":"Summary of the conversation so far"}}`
+		partial     = `{"type":"user","uuid":"u2","parentUuid":"s1","timestamp":"2024-01-01T10:00:03Z","message":{"role":"user","con`
+	)
+	// Claude Code ends a run it can't continue with a message it writes itself
+	// ("<synthetic>"); a real model's stop_sequence doesn't end the turn.
+	const syntheticReply = `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:02Z","message":{"id":"msg_a1","role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"Not logged in."}]}}`
+	unknown := new(TerminationStatus(""))
+	for _, tc := range []struct {
+		name     string
+		initial  string
+		lastUUID string
+		appended string
+		want     *TerminationStatus
+	}{
+		{"one of two parallel calls answered", prompt + "\n" + toolCalls + "\n", "a1", firstResult + "\n", unknown},
+		{"plain prompt after a pending call", prompt + "\n" + toolCalls + "\n", "a1", newPrompt + "\n", unknown},
+		{"compact summary keeps the stored status", prompt + "\n" + toolCalls + "\n", "a1", compact + "\n", nil},
+		{"bookkeeping record keeps the stored status", prompt + "\n" + toolCalls + "\n", "a1", note + "\n", nil},
+		{"half-written prompt after a bookkeeping record", prompt + "\n" + toolCalls + "\n", "a1", note + "\n" + partial, unknown},
+		{"synthetic stop_sequence awaits the user", prompt + "\n", "u1", syntheticReply + "\n", new(TerminationAwaitingUser)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "project", "pending.jsonl")
+			content := tc.initial
+			writeSourceFile(t, path, content)
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			require.True(t, ok)
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "pending"})
+			require.NoError(t, err)
+			require.True(t, found)
+
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(tc.appended)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: SourceFingerprint{Key: path, Size: info.Size()},
+				SessionID: "pending", Offset: int64(len(content)), StartOrdinal: 1,
+				LastEntryUUID: tc.lastUUID, StoredUserMessageCount: 1,
+			})
+			require.NoError(t, err)
+			require.Equal(t, IncrementalApplied, status)
+			if tc.want == nil {
+				assert.Nil(t, outcome.TerminationStatus)
+			} else {
+				require.NotNil(t, outcome.TerminationStatus)
+				assert.Equal(t, *tc.want, *outcome.TerminationStatus)
+			}
+		})
+	}
+}
+
 func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(

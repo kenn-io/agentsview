@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/t3code/t3test"
 )
 
 func TestResolveSessionIDsEndpoint(t *testing.T) {
@@ -58,4 +60,23 @@ func TestResolveSessionIDsEndpointTrashedExact(t *testing.T) {
 	w = te.get(t, "/api/v1/session-ids/resolve?partial=missing&raw_suffix=true")
 	assertStatus(t, w, http.StatusOK)
 	assert.JSONEq(t, `{"ids":[],"raw_suffix":true,"trashed":false}`, w.Body.String())
+}
+
+func TestResolveSessionIDsEndpointT3Thread(t *testing.T) {
+	const (
+		thread = "3b8f2a61-1111-4222-8333-444455556666"
+		native = "5e7a1c90-aaaa-4bbb-8ccc-ddddeeeeffff"
+	)
+	home := t.TempDir()
+	statePath := t3test.Write(t, home,
+		t3test.Row{ThreadID: thread, Ordinal: 1, UpdatedAt: "2026-01-01", NativeID: native})
+	te := setup(t, withT3StateDB(statePath))
+	te.seedSession(t, "antigravity-cli:"+native, "alpha", 1)
+
+	rec := te.get(t, "/api/v1/session-ids/resolve?raw_suffix=true&limit=2&partial="+thread)
+	assertStatus(t, rec, http.StatusOK)
+	resp := decode[struct {
+		IDs []string `json:"ids"`
+	}](t, rec)
+	assert.Equal(t, []string{"antigravity-cli:" + native}, resp.IDs)
 }

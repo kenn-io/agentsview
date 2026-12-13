@@ -31,6 +31,9 @@ func writeRawLinks(ctx context.Context, tx *sql.Tx, branch string, p ingest.Prep
 			return err
 		}
 	}
+	if err := add("forked_from", -1, -1, -1, p.Session.ForkedFromSessionID); err != nil {
+		return err
+	}
 	// A usage root can be a grandparent or further up, which no parent
 	// edge reaches, so the root gets its own edge.
 	if p.PlanUsage != nil {

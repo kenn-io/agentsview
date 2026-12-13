@@ -974,7 +974,7 @@ func loadRawParityLinks(ctx context.Context, tx *sql.Tx, id string) ([]rawParity
 		) candidates
 	) target ON authority.exact OR target.cohort_count = 1
 	WHERE owner.session_id = $1
-		AND e.kind IN ('parent', 'call', 'event', 'usage_root')
+		AND e.kind IN ('parent', 'call', 'event', 'usage_root', 'forked_from')
 		AND NOT COALESCE(`+rawBranchExclusionSQL("owner", "")+`, false)
 	GROUP BY e.kind, e.ordinal, e.call_index, e.event_index, e.target_alias
 	ORDER BY e.kind, e.ordinal, e.call_index, e.event_index, e.target_alias`, id)

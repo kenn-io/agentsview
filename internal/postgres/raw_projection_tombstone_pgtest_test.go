@@ -100,6 +100,44 @@ func TestRawProjectionTombstoneRetainsArchivedSession(t *testing.T) {
 	}
 }
 
+func TestFrictionObservedRetryIgnoresLegacyTombstoneReplay(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	ctx := t.Context()
+	outcome := projectionOutcome("read the saved file")
+	parsed := &outcome.Outcome.Results[0].Result
+	parsed.Session.ID, parsed.Session.Agent = "fx:portable", parser.AgentFx
+	call := parser.ParsedToolCall{ToolUseID: "failure", ToolName: "read_file", InputJSON: `{"path":"widget.go"}`}
+	retry := call
+	retry.ToolUseID = "retry"
+	parsed.Messages[1].ToolCalls = []parser.ParsedToolCall{call}
+	// Both fx results have legacy sources without proof of complete inline text.
+	parsed.Messages = append(parsed.Messages,
+		parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
+			ToolUseID: call.ToolUseID, Source: "tool_result", Status: "errored", ContentText: "File does not exist",
+		}}},
+		parser.ParsedMessage{Ordinal: 3, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{retry}},
+		parser.ParsedMessage{Ordinal: 4, Role: parser.RoleUser, ToolResults: []parser.ParsedToolResult{{
+			ToolUseID: retry.ToolUseID, Source: "tool_result", Status: "completed", ContentText: "package widget",
+		}}},
+	)
+	m, accepted := f.accept(t, "device-a", "capture", "", parser.AgentFx)
+	require.NoError(t, f.sink.Project(ctx, f.lease(t, m), m, outcome))
+	resolved, err := f.sink.Resolve(ctx, parsed.Session.ID)
+	require.NoError(t, err)
+	require.Equal(t, RawIdentityUnique, resolved.State)
+	_, err = f.runtime.ExecContext(ctx, `UPDATE sessions SET data_version = 197, friction_rules_version = 'stale' WHERE id = $1`, resolved.SessionID)
+	require.NoError(t, err)
+	f.tombstone(t, m, "tombstone", accepted.Receipt)
+
+	store := &Store{pg: f.runtime}
+	findings, _, err := store.ListFrictionFindings(ctx, db.FrictionFindingFilter{SessionID: resolved.SessionID, Kind: "error"})
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, new(1), findings[0].MessageOrdinal)
+	assert.Nil(t, findings[0].Retry)
+}
+
 // Another device's shorter copy must not replace the longer transcript just
 // because the device that captured it no longer holds the file.
 func TestRawProjectionTombstoneKeepsLongerCopyFromDepartedDevice(t *testing.T) {

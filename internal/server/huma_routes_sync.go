@@ -32,7 +32,7 @@ func (s *Server) registerSyncRoutes() {
 		"Sync remote hosts", s.humaSyncRemotes, streamJSONResponseSchema("RemoteSyncResponse"),
 	)
 	registerRoute(group, http.MethodPost, "/sessions/sync", "Sync a session", s.humaSyncSession, func(op *huma.Operation) {
-		op.Description = "A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. Other conflicts do not carry this code."
+		op.Description = "A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. A session with no transcript, or one that is excluded or trashed, returns HTTP 409 with code session_not_found. Other conflicts carry neither code."
 	})
 }
 
@@ -1315,8 +1315,14 @@ func (s *Server) emitRemoteSyncChanged(stats remotesync.SyncStats) {
 func (s *Server) sessionSyncService(ctx context.Context) service.SessionService {
 	if s.engine == nil {
 		if local, ok := s.db.(*db.DB); ok {
+			var opts []service.DirectBackendOption
+			if s.collectionOff() {
+				// A server that doesn't collect indexes only sessions it
+				// already holds, as before lookups could index new ones.
+				opts = append(opts, service.WithoutUnindexedSync())
+			}
 			return service.NewDirectBackend(
-				local, s.syncEngineForLocal(ctx, local),
+				local, s.syncEngineForLocal(ctx, local), opts...,
 			)
 		}
 	}
@@ -1371,9 +1377,13 @@ func (s *Server) humaSyncSession(
 		if in.Body.UsageRefresh && errors.Is(err, syncpkg.ErrSessionRefreshNotStarted) {
 			return nil, apiErrorWithCode(http.StatusConflict, service.SessionRefreshNotStartedCode, err.Error())
 		}
-		if errors.Is(err, syncpkg.ErrSyncInProgress) ||
-			errors.Is(err, db.ErrSessionExcluded) ||
-			errors.Is(err, db.ErrSessionTrashed) {
+		if errors.Is(err, db.ErrSessionExcluded) ||
+			errors.Is(err, db.ErrSessionTrashed) ||
+			errors.Is(err, service.ErrSessionNotFound) ||
+			errors.Is(err, syncpkg.ErrSourceFileNotFound) {
+			return nil, apiErrorWithCode(http.StatusConflict, service.SessionNotFoundCode, err.Error())
+		}
+		if errors.Is(err, syncpkg.ErrSyncInProgress) {
 			return nil, apiError(http.StatusConflict, err.Error())
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())

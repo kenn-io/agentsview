@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -27,6 +29,7 @@ import (
 const (
 	memorySessionStartTimeout = 1900 * time.Millisecond
 	memoryRefreshDebounce     = 250 * time.Millisecond
+	memoryHookInputTimeout    = 6 * time.Second
 )
 
 type memorySessionStartMode string
@@ -88,9 +91,10 @@ func newMemorySessionStartCommand() *cobra.Command {
 		Long: "Queue a local refresh, ask a hosted contributor to sync, " +
 			"or check a hosted reader. The command returns " +
 			"within two seconds without waiting for the refresh to finish. " +
-			"With --hook, it also reads the agent's SessionStart input and, " +
-			"for a new Claude Code or Codex session started by another one, " +
-			"records the launcher as its parent.",
+			"With --hook, it also reads the agent's SessionStart input. " +
+			"For a new Claude Code or Codex session started by another one, " +
+			"it records the launcher as its parent. After a compaction, " +
+			"it prints how to search the session's earlier history.",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -123,14 +127,10 @@ func runMemorySessionStartCommand(
 	cmd *cobra.Command, pluginRoot string, hook bool,
 ) error {
 	started := time.Now()
-	if err := applyMemorySessionEnv(cmd); err != nil {
-		return err
-	}
+	err := applyMemorySessionEnv(cmd)
 	mode, _ := cmd.Flags().GetString("mode")
-	if memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
-		if err := applySavedRemote(cmd); err != nil {
-			return err
-		}
+	if err == nil && memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+		err = applySavedRemote(cmd)
 	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
@@ -147,18 +147,17 @@ func runMemorySessionStartCommand(
 		PG:     pg,
 		Hook:   hook,
 	}
-	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
-		return err
+	if err == nil {
+		err = req.validate(strings.TrimSpace(serverTokenFile) != "")
 	}
-	// A hosted reader has no archive of its own to record the launcher in.
-	if hook && req.Mode != memoryModeHostedReader {
-		defer func() {
-			captureCtx, captureCancel := context.WithTimeout(cmd.Context(), 6*time.Second)
-			defer captureCancel()
-			if err := captureLaunchParent(captureCtx, cmd, started); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", err)
-			}
-		}()
+	// Hook input is read after the refresh so a late payload doesn't delay it.
+	// The hint runs even when the refresh settings are rejected, since the
+	// search tool doesn't read them.
+	if hook {
+		defer runSessionStartHook(cmd, started, err == nil && req.Mode != memoryModeHostedReader)
+	}
+	if err != nil {
+		return err
 	}
 	if os.Getenv("AGENTSVIEW_DISABLE_AUTO_SYNC") == "1" {
 		fmt.Fprintln(cmd.ErrOrStderr(),
@@ -178,6 +177,76 @@ func runMemorySessionStartCommand(
 	)
 	defer cancel()
 	return runMemorySessionStart(ctx, req)
+}
+
+// runSessionStartHook reads the SessionStart input once for the compaction
+// hint and the launcher link. The launcher is found before the input is read,
+// so the process lookup doesn't eat into the time left after a late payload. A
+// hosted reader has no archive of its own to record the launcher in.
+func runSessionStartHook(cmd *cobra.Command, started time.Time, recordLauncher bool) {
+	ctx, cancel := context.WithTimeout(cmd.Context(), memoryHookInputTimeout)
+	defer cancel()
+	var parent launchParent
+	var parentErr error
+	if recordLauncher {
+		parent, parentErr = findLaunchParent(ctx)
+	}
+	agent := agenthook.AgentClaude
+	if parent.childAgent != "" {
+		agent = agenthook.Agent(parent.childAgent)
+	}
+	in, err := readSessionStartInput(ctx, cmd.InOrStdin(), agent)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: %v\n", err)
+	}
+	if err := printCompactionHistoryHint(cmd.OutOrStdout(), in); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: history hint: %v\n", err)
+	}
+	if parentErr == nil && err == nil {
+		parentErr = parent.record(ctx, cmd, in, started)
+	}
+	if parentErr != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "agentsview memory hook: launcher link: %v\n", parentErr)
+	}
+}
+
+// printCompactionHistoryHint tells a session that just compacted how to search
+// its earlier history, including a Codex session resumed after a manual
+// compaction it never reported. Claude Code and Codex add a SessionStart hook's
+// stdout to the agent's context.
+func printCompactionHistoryHint(w io.Writer, in *agenthook.SessionStartInput) error {
+	if in == nil {
+		return nil
+	}
+	if in.Source == agenthook.SessionSourceResume && in.TranscriptPath != "" {
+		compacted, err := parser.CodexEndsWithCompaction(in.TranscriptPath)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if !compacted {
+			return nil
+		}
+	} else if in.Source != agenthook.SessionSourceCompact {
+		return nil
+	}
+	ids := fmt.Sprintf("session_id %q", in.SessionID)
+	// After a revert, Codex writes the thread's later turns to a file that
+	// AgentsView stores as its own session.
+	if page := parser.CodexSessionUUIDFromFilename(filepath.Base(in.TranscriptPath)); page != "" && page != in.SessionID {
+		ids = fmt.Sprintf("session_id %q (turns since a revert), then with %s", page, ids)
+	}
+	// Forks and revert pages store only their own turns; a launcher's link is
+	// a subagent relationship, which the walk skips.
+	_, err := fmt.Fprintf(w,
+		"This session's history from before compaction is in AgentsView: "+
+			"before reading the transcript file, call search_content with "+
+			"%s, a pattern, include_active: true, "+
+			"include_one_shot: true, and include_automated: true. "+
+			"For turns from before a fork or revert, repeat up the chain with each "+
+			"parent_session_id whose relationship is fork or continuation (a call with "+
+			"only session_id and exclude_system: false shows both); a parent may hold turns this session dropped, "+
+			"so confirm anything found only there before relying on it.\n", ids)
+	return err
 }
 
 func applyMemorySessionEnv(cmd *cobra.Command) error {

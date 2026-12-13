@@ -171,20 +171,21 @@ type frictionFindingsResponse struct {
 }
 
 type frictionFindingItem struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty" doc:"First later call in this session with the same tool and retained input and an explicitly successful outcome, when available."`
 }
 
 type frictionPatternsResponse struct {
@@ -212,10 +213,24 @@ type frictionRunResponse struct {
 	Reports []frictionRunReport `json:"reports"`
 }
 
+// frictionRunConflictError is a failed run's error that still lists the days
+// the run saved before it failed.
+type frictionRunConflictError struct {
+	Status  int                 `json:"-"`
+	Message string              `json:"error"`
+	Reports []frictionRunReport `json:"reports"`
+}
+
+func (e *frictionRunConflictError) Error() string { return e.Message }
+
+func (e *frictionRunConflictError) GetStatus() int { return e.Status }
+
 type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
+	// SessionsPending counts sessions a dry run left out because they still need review.
+	SessionsPending int `json:"sessions_pending"`
 }
 
 // --- validation and helpers ---
@@ -533,7 +548,7 @@ func (s *Server) humaListFrictionFindings(
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex,
 			ToolName: r.ToolName, Label: r.Label, Text: r.Text, Evidence: r.Evidence,
 			Title: r.Title, Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt,
-			Seq: r.Seq, RulesVersion: r.RulesVersion,
+			Seq: r.Seq, RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return &jsonOutput[frictionFindingsResponse]{
@@ -578,9 +593,21 @@ func (s *Server) humaRunFrictionReview(
 	}
 	runner := s.frictionRunner
 	if runner == nil {
-		return nil, apiError(http.StatusServiceUnavailable, "friction review is not enabled")
+		var how string
+		switch {
+		case s.frictionCanEnable():
+			how = "turn it on from the Friction Log page"
+		case s.db != nil && review.Supported(s.db, s.db.ReadOnly()):
+			how = "set [friction] enabled = true in config.toml and restart AgentsView"
+		default:
+			how = "this archive doesn't support it"
+		}
+		return nil, apiError(http.StatusServiceUnavailable, "Friction Log is off; "+how)
 	}
 	req := review.RunRequest{Date: in.Body.Date, Rebuild: in.Body.Rebuild, DryRun: in.Body.DryRun}
+	if local, ok := s.db.(*db.DB); ok && !local.ReadOnly() && !req.DryRun {
+		req.ReviewSession = s.syncEngineForLocal(ctx, local).ReviewFrictionSession
+	}
 	out := []frictionRunReport{}
 	var decodeErr error
 	err := runner.Run(ctx, req, s.frictionExclusive, func(rep review.Report) {
@@ -589,10 +616,18 @@ func (s *Server) humaRunFrictionReview(
 			decodeErr = errors.Join(decodeErr, err)
 			return
 		}
-		out = append(out, frictionRunReport{Date: rep.Date, Written: rep.Written, Summary: summary})
+		out = append(out, frictionRunReport{
+			Date: rep.Date, Written: rep.Written, Summary: summary, SessionsPending: rep.Pending,
+		})
 	})
 	if err != nil && errors.Is(err, review.ErrInvalidRunDate) {
 		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	if err != nil && errors.Is(err, review.ErrStaleSubjects) {
+		// Days the run built stay saved, so report them too.
+		return nil, &frictionRunConflictError{
+			Status: http.StatusConflict, Message: err.Error(), Reports: out,
+		}
 	}
 	if handled := handleHumaContextError(err); handled != nil {
 		return nil, handled
@@ -601,7 +636,14 @@ func (s *Server) humaRunFrictionReview(
 		return nil, handled
 	}
 	if err = errors.Join(err, decodeErr); err != nil {
-		return nil, internalError("friction review", err)
+		herr := internalError("friction review", err)
+		// Days built before the failure stay saved, so report them too.
+		if apiErr, ok := errors.AsType[*apiResponseError](herr); ok && len(out) > 0 {
+			return nil, &frictionRunConflictError{
+				Status: apiErr.Status, Message: apiErr.Message, Reports: out,
+			}
+		}
+		return nil, herr
 	}
 	return &jsonOutput[frictionRunResponse]{Body: frictionRunResponse{Reports: out}}, nil
 }

@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2024-01-03T09:00:00Z","sessionId":"stop-sequence","message":{"role":"user","content":"Summarize the open issues"},"cwd":"/workspace/code/my-app"}
+{"type":"assistant","timestamp":"2024-01-03T09:00:02Z","sessionId":"stop-sequence","message":{"role":"assistant","model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"Usage limit reached. Try again later."}],"usage":{"input_tokens":0,"output_tokens":0}}}

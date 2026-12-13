@@ -1,4 +1,4 @@
-// ABOUTME: `agentsview mcp` subcommand — serves the read-only MCP tools
+// ABOUTME: `agentsview mcp` subcommand — serves the MCP tools
 // ABOUTME: over the SessionService seam (stdio by default, or HTTP).
 package main
 
@@ -37,9 +37,9 @@ func newMCPCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "mcp",
-		Short: "Run an MCP server exposing read-only session retrieval tools",
+		Short: "Run an MCP server exposing session retrieval tools",
 		Long: `Start an MCP (Model Context Protocol) server over stdio (default) or
-StreamableHTTP, exposing read-only tools for searching and reading
+StreamableHTTP, exposing tools for searching and reading
 recorded agent sessions: search_sessions, list_sessions,
 get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,

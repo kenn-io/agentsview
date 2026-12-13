@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -914,7 +915,10 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 
 	// Append new messages.
 	appended := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("follow up", tsEarlyS5),
+		strings.Replace(
+			testjsonl.ClaudeUserJSON("Implement the following plan:\n\n# Add dark mode", tsEarlyS5),
+			"{", `{"planContent":"# Add dark mode",`, 1,
+		),
 		testjsonl.ClaudeAssistantJSON("got it", tsLate),
 	)
 	f, err := os.OpenFile(
@@ -935,7 +939,8 @@ func TestParseClaudeSessionFrom_Incremental(t *testing.T) {
 	// Ordinals continue from startOrdinal=2.
 	assert.Equal(t, 2, newMsgs[0].Ordinal)
 	assert.Equal(t, RoleUser, newMsgs[0].Role)
-	assert.Contains(t, newMsgs[0].Content, "follow up")
+	assert.Contains(t, newMsgs[0].Content, "Implement the following plan:")
+	assert.Equal(t, SourceSubtypeAcceptedPlan, newMsgs[0].SourceSubtype)
 
 	assert.Equal(t, 3, newMsgs[1].Ordinal)
 	assert.Equal(t, RoleAssistant, newMsgs[1].Role)
@@ -3356,4 +3361,37 @@ func TestParseClaudeSession_CountsOversizedAndInvalidLines(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "hello", msgs[0].Content)
 	assert.Equal(t, "reply", msgs[1].Content)
+}
+
+func TestClaudeAcceptedPlanTag(t *testing.T) {
+	t.Parallel()
+	fixture, err := os.ReadFile(filepath.Join(
+		"testdata", "data-version-corpus", "claude", "project", "accepted_plan.jsonl",
+	))
+	require.NoError(t, err)
+	line := func(text string) string {
+		return `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z",` +
+			`"planContent":"# Add dark mode","message":{"role":"user","content":` +
+			strconv.Quote(text) + `}}` + "\n"
+	}
+	for _, tc := range []struct {
+		name, content, subtype string
+		system                 bool
+	}{
+		{"fixture", string(fixture), SourceSubtypeAcceptedPlan, false},
+		{"system reminder", line("<system-reminder>x</system-reminder>"), "system_reminder", true},
+		{"continuation", line("This session is being continued from a previous conversation."), "continuation", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := createTestFile(t, "plan.jsonl", tc.content)
+			results, err := parseClaudeSession(path, "my_app", "local")
+			require.NoError(t, err)
+			require.NotEmpty(t, results)
+			msgs := results[0].Messages
+			require.NotEmpty(t, msgs)
+			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
+			assert.Equal(t, tc.system, msgs[0].IsSystem)
+		})
+	}
 }

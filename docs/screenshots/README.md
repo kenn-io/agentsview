@@ -96,11 +96,19 @@ sealed inputs and a new directory. Interrupting a worker removes its active
 container.
 
 While a job runs, it writes progress to standard error: a `==>` line when each
-step starts, then that step's container output, such as build output and one
-line per finished capture case. The same container output is kept in the job's
-`.log` files.
+step starts, a `<==` line with its duration when it ends, and that step's
+container output, such as build output and one line per finished capture case.
+Each container line starts with its run, such as `[run 1]`. The same container
+output is kept in the job's `.log` files.
 
-Each of the two runs:
+The job also writes `trace.json`, an OpenTelemetry trace of every step, each
+step inside the capture container, and each capture case. The capture container
+adds the worker's CPU count, memory, and measured disk flush latency, and a CPU
+profile of sync in `sync-cpu.pprof`. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set,
+the job also sends the trace to that collector over OTLP/HTTP.
+
+The two runs execute at the same time. They share no files or containers, and a
+failure in one stops the other. Each run:
 
 1. Builds the frontend and Go binary from retained dependencies with networking
    disabled and fixed build metadata.
@@ -112,7 +120,9 @@ Each of the two runs:
    empty.
 1. Checks the required sessions and content, then applies the corpus's reviewed
    stars and insight examples. PostgreSQL shows two example machines, with a
-   stable timestamp-and-session-ID split.
+   stable timestamp-and-session-ID split. It is filled from a copy of the
+   archive while the other cases are captured, and the one case that reads it
+   waits until its server answers.
 1. Captures all cases with the recorded clock and timezone. Chromium, locale,
    fonts, scale, and architecture come from pinned inputs. Progress fixtures
    do not depend on poll counts or host time.
@@ -163,14 +173,17 @@ explicit reviewed response fixtures when a feature needs new coverage. Missing
 content must fail; it must not silently leave an old PNG in the result.
 
 Most captures use a 1440×900 viewport at scale 1, dark mode, and English. The
-corpus supplies the timezone and reference time. One worker runs cases in order.
-Activity captures use the completed previous week so the server's live cutoff
-cannot move between runs. The browser disables partial rasterization to avoid
-different edge pixels after identical page loads. Captures hide session
-identifiers and refresh timing labels; measured request latency varies between
-machines even with a fixed browser clock. Response fixtures illustrate
-unavailable integrations and selected analysis states. Capture does not invoke
-models, contact GitHub, or start cloud sync.
+corpus supplies the timezone and reference time. Cases run on parallel
+Playwright workers (`SCREENSHOT_WORKERS`, default 16), each in its own tab of
+one shared browser, against one server. A case that changes server state is
+tagged `@serial` and runs alone after the others. Activity captures use the
+completed previous week so the server's live cutoff cannot move between runs.
+The browser disables partial rasterization to avoid different edge pixels after
+identical page loads. Captures hide session identifiers and refresh timing
+labels; measured request latency varies between machines even with a fixed
+browser clock. Response fixtures illustrate unavailable integrations and
+selected analysis states. Capture does not invoke models, contact GitHub, or
+start cloud sync.
 
 Run focused pipeline tests before preparing a new capture revision:
 

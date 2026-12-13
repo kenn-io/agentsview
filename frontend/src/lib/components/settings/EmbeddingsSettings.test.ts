@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
+import { dismissFlash, getFlashMessage } from "@kenn-io/kit-ui";
 // @ts-ignore
 import EmbeddingsSettings from "./EmbeddingsSettings.svelte";
 import { EmbeddingsService } from "../../api/generated/index";
@@ -26,6 +27,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
       getApiV1EmbeddingsStatus: vi.fn(),
       getApiV1EmbeddingsGenerations: vi.fn(),
       postApiV1EmbeddingsSetup: vi.fn(),
+      postApiV1EmbeddingsBuild: vi.fn(),
     },
   };
 });
@@ -34,6 +36,7 @@ const embeddingsService = EmbeddingsService as unknown as {
   getApiV1EmbeddingsStatus: ReturnType<typeof vi.fn>;
   getApiV1EmbeddingsGenerations: ReturnType<typeof vi.fn>;
   postApiV1EmbeddingsSetup: ReturnType<typeof vi.fn>;
+  postApiV1EmbeddingsBuild: ReturnType<typeof vi.fn>;
 };
 
 function runningStatus(
@@ -81,6 +84,7 @@ describe("EmbeddingsSettings", () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.getApiV1EmbeddingsGenerations.mockReset();
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
+    embeddingsService.postApiV1EmbeddingsBuild.mockReset();
     embeddingsService.getApiV1EmbeddingsGenerations.mockResolvedValue({
       generations: [BUILDING_GENERATION],
     });
@@ -565,6 +569,92 @@ describe("EmbeddingsSettings", () => {
       expect(embeddingsService.getApiV1EmbeddingsGenerations).toHaveBeenCalledTimes(1);
       expect(document.body.textContent).toContain("100 embedded");
     } finally {
+      unmount(component);
+    }
+  });
+
+  function click(label: string): void {
+    [...document.body.querySelectorAll("button")]
+      .find((b) => b.textContent?.trim() === label)!
+      .click();
+  }
+
+  it("recovers a failed status read on Retry", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockRejectedValueOnce(new Error("status down"));
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(document.body.textContent).toContain("status down");
+      click("Retry");
+      await settle();
+      expect(document.body.textContent).not.toContain("status down");
+      expect(document.body.textContent).toContain("test-embed-model");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("shows the build's progress after Retry build", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(
+      runningStatus(0, { running: false, last_error: "model crashed" }),
+    );
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
+    embeddingsService.postApiV1EmbeddingsBuild.mockResolvedValue({});
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      click("Retry build");
+      await settle();
+      expect(embeddingsService.postApiV1EmbeddingsBuild).toHaveBeenCalledWith({});
+      expect(document.body.textContent).not.toContain("model crashed");
+      expect(document.body.textContent).not.toContain("Retry build");
+      expect(document.body.textContent).toContain("Indexing 10 of");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("shows an already running build after Retry build without a flash", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(
+      runningStatus(0, { running: false, last_error: "model crashed" }),
+    );
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
+    embeddingsService.postApiV1EmbeddingsBuild.mockRejectedValue(
+      new ApiError(409, "an embeddings build is already running"),
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      click("Retry build");
+      await settle();
+      expect(getFlashMessage()).toBeFalsy();
+      expect(document.body.textContent).not.toContain("model crashed");
+      expect(document.body.textContent).not.toContain("Retry build");
+      expect(document.body.textContent).toContain("Indexing 10 of");
+    } finally {
+      dismissFlash();
+      unmount(component);
+    }
+  });
+
+  it("flashes why Retry build could not start a build and keeps the button", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+      runningStatus(0, { running: false, last_error: "model crashed" }),
+    );
+    embeddingsService.postApiV1EmbeddingsBuild.mockRejectedValue(
+      new ApiError(500, "model not found"),
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      click("Retry build");
+      await settle();
+      expect(getFlashMessage()).toBe("model not found");
+      expect(document.body.textContent).toContain("model crashed");
+      expect(document.body.textContent).toContain("Retry build");
+    } finally {
+      dismissFlash();
       unmount(component);
     }
   });

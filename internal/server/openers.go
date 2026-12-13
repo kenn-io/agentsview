@@ -68,11 +68,22 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"finder", "Finder", "files", []string{"open"}, ""},
 
 	// Editors (GUI only — CLI editors like vim need a TTY)
-	{"cursor", "Cursor", "editor", []string{"cursor"}, ""},
-	{"vscode", "VS Code", "editor", []string{"code"}, ""},
-	{"zed", "Zed", "editor", []string{"zed"}, ""},
+	// Without the editor's PATH command, fall back to its .app bundle.
+	{"cursor", "Cursor", "editor", []string{
+		"cursor",
+		"/Applications/Cursor.app",
+		"/Applications/Grok Build.app",
+	}, ""},
+	{"vscode", "VS Code", "editor", []string{
+		"code",
+		"/Applications/Visual Studio Code.app",
+	}, ""},
+	{"zed", "Zed", "editor", []string{"zed", "/Applications/Zed.app"}, ""},
 	{"xcode", "Xcode", "editor", []string{"xed"}, ""},
-	{"sublime", "Sublime Text", "editor", []string{"subl"}, ""},
+	{"sublime", "Sublime Text", "editor", []string{
+		"subl",
+		"/Applications/Sublime Text.app",
+	}, ""},
 
 	// Claude Desktop — detected via app bundle. Uses claude:// URL
 	// scheme for session handoff rather than terminal launch.
@@ -121,6 +132,8 @@ func openerCandidatesFor(goos string) []openerCandidate {
 				candidates = append(candidates, c)
 			}
 		}
+		// Treat this folder opener as an editor so it appears under Open in, not Resume.
+		candidates = append(candidates, openerCandidate{"windows-terminal", "Windows Terminal", "editor", []string{"wt.exe"}, ""})
 		return candidates
 	default:
 		return openerCandidates
@@ -143,8 +156,16 @@ func detectOpeners() []Opener {
 		return openerCache
 	}
 
+	result := findOpeners(openerCandidatesFor(runtime.GOOS))
+
+	openerCache = result
+	openerCacheAt = time.Now()
+	return result
+}
+
+func findOpeners(candidates []openerCandidate) []Opener {
 	var result []Opener
-	for _, c := range openerCandidatesFor(runtime.GOOS) {
+	for _, c := range candidates {
 		// Try app bundle path first (macOS GUI apps).
 		if c.appPath != "" {
 			if _, err := os.Stat(c.appPath); err == nil {
@@ -157,9 +178,16 @@ func detectOpeners() []Opener {
 				continue
 			}
 		}
-		// Fall back to PATH-based binary detection.
+		// Fall back to PATH-based binary detection, or an .app bundle
+		// listed among the binaries.
 		for _, bin := range c.bins {
-			path, err := exec.LookPath(bin)
+			path := bin
+			var err error
+			if isAppBundle(bin) {
+				_, err = os.Stat(bin)
+			} else {
+				path, err = exec.LookPath(bin)
+			}
 			if err != nil {
 				continue
 			}
@@ -173,8 +201,6 @@ func detectOpeners() []Opener {
 		}
 	}
 
-	openerCache = result
-	openerCacheAt = time.Now()
 	return result
 }
 
@@ -198,6 +224,16 @@ func launchOpener(ctx context.Context, o Opener, dir string) error {
 			cmd = filesOpenerCommand(ctx, o.Bin, dir)
 		}
 	case "editor":
+		if o.ID == "windows-terminal" {
+			// Windows Terminal parses semicolons as command separators even within an argument.
+			cmd = consolewindow.CommandContext(ctx, o.Bin, "-d", strings.ReplaceAll(dir, ";", `\;`))
+			break
+		}
+		if isAppBundle(o.Bin) {
+			// `open -a` returns once the app has the folder, so wait to
+			// report an app that has gone missing since detection.
+			return consolewindow.CommandContext(ctx, "open", "-a", o.Bin, dir).Run()
+		}
 		cmd = consolewindow.CommandContext(ctx, o.Bin, dir)
 	case "terminal":
 		cmd = launchTerminalInDir(ctx, o, dir)

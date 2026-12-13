@@ -60,7 +60,12 @@ func TestFxFixture(t *testing.T) {
 			status = "errored"
 		}
 		assert.Equal(t, status, results[i].Status)
-		assert.Equal(t, "tool_result", results[i].Source)
+		switch call.ToolName {
+		case "read_file", "edit_file":
+			assert.Equal(t, FXCompleteFileResultSourcePrefix+call.ToolName, results[i].Source)
+		default:
+			assert.Equal(t, "tool_result", results[i].Source)
+		}
 		assert.NotEmpty(t, results[i].ContentRaw)
 	}
 	assert.Equal(t, `{"path":"widget.go"}`, calls[0].InputJSON)

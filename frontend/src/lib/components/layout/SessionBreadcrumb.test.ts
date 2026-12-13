@@ -11,7 +11,7 @@ import {
   type DbSessionTiming,
   type SessionToolSequencesResponse,
 } from "../../api/generated/index";
-import { ApiError } from "../../api/runtime.js";
+import { ApiError, setServerUrl } from "../../api/runtime.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -1458,6 +1458,58 @@ describe("SessionBreadcrumb", () => {
     unmount(component);
   });
 
+  describe("Copy link to session", () => {
+    const flag = "__KIT_UI_HOST_APP_LINK_BASE__";
+
+    const id = "run:123456789abcdef";
+
+    async function copyLink(): Promise<string | undefined> {
+      const component = mount(SessionBreadcrumb, {
+        target: document.body,
+        props: {
+          session: makeSession("claude", { id }),
+          onBack: () => {},
+        },
+      });
+      await tick();
+      document
+        .querySelector(".link-btn")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await tick();
+      unmount(component);
+      return vi.mocked(copyToClipboard).mock.calls.at(-1)?.[0];
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, flag);
+      setServerUrl("");
+      router.replace("sessions", {});
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each([
+      { name: "flag set on this computer", flagged: true, remote: false },
+      { name: "flag missing", flagged: false, remote: false },
+      { name: "flag set with a remote server", flagged: true, remote: true },
+    ])("copies the router href with the host base only for $name", async ({ flagged, remote }) => {
+      if (flagged) {
+        Object.defineProperty(window, flag, {
+          configurable: true,
+          value: "host://app/",
+        });
+      }
+      if (remote) setServerUrl("https://other.example");
+      router.replace("sessions", { project: "app" });
+      const href = router.buildSessionHref(id);
+      expect(href).toBe("/sessions/run/123456789abcdef?project=app");
+      expect(await copyLink()).toBe(
+        flagged && !remote
+          ? "host://app/sessions/run/123456789abcdef?project=app"
+          : window.location.origin + href,
+      );
+    });
+  });
+
   describe("copy-link timer", () => {
     beforeEach(() => {
       vi.useFakeTimers();
@@ -1989,6 +2041,50 @@ describe("SessionBreadcrumb", () => {
             id: "claude:abc-123",
           },
           { opener_id: "kitty" },
+        ),
+      );
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it("offers Windows Terminal under Open in and opens the session folder", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [
+        { id: "windows-terminal", name: "Windows Terminal", kind: "editor", bin: "wt.exe" },
+      ],
+    });
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "C:\\project" });
+    vi.mocked(SessionsService.postApiV1SessionsByIdOpen).mockResolvedValueOnce({
+      launched: true,
+      opener: "Windows Terminal",
+      path: "C:\\project",
+    });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude", { id: "claude:abc-123" }), onBack: () => {} },
+    });
+    try {
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+      await tick();
+      const section = Array.from(document.querySelectorAll(".open-menu-section")).find(
+        (el) => el.textContent === "Open in",
+      );
+      expect(section).toBeTruthy();
+      expect(
+        Array.from(document.querySelectorAll(".open-menu-item")).filter((el) =>
+          el.textContent?.includes("Windows Terminal"),
+        ),
+      ).toHaveLength(1);
+      const opener = section!.nextElementSibling as HTMLButtonElement;
+      expect(opener.textContent).toContain("Windows Terminal");
+      expect(opener.querySelector("svg")?.classList.contains("lucide-square-terminal")).toBe(true);
+      opener.click();
+      await vi.waitFor(() =>
+        expect(SessionsService.postApiV1SessionsByIdOpen).toHaveBeenCalledWith(
+          { id: "claude:abc-123" },
+          { opener_id: "windows-terminal" },
         ),
       );
     } finally {

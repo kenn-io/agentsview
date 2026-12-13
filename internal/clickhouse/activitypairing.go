@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -257,7 +258,7 @@ func (s *Store) readActivityMessages(ctx context.Context, ids []string) ([]activ
 	}
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
 	rows, err := s.bulk.Query(ctx, `SELECT session_id,ordinal,timestamp,role,model,
-		toBool(is_system = false AND source_subtype <> 'tool_result') FROM messages
+		toBool(is_system = false AND `+db.CountsAsPromptSQL("source_subtype")+`) FROM messages
 		WHERE session_id IN (SELECT id FROM activity_pairing_ids) ORDER BY session_id,ordinal`+activityPairingSettings)
 	if err != nil {
 		return nil, fmt.Errorf("querying pairing messages: %w", err)

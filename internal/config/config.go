@@ -786,8 +786,7 @@ func (c VectorEmbedConfig) RunAfterSyncEnabled() bool {
 
 // AutomatedConfig holds user-supplied additions to the
 // automated-session classifier. Parse-only; all semantic
-// normalization (trim, dedupe, length cap, built-in overlap
-// drop) happens inside the db setters.
+// normalization (trim, dedupe, length cap) happens inside the db setters.
 type AutomatedConfig struct {
 	Prefixes     []string `toml:"prefixes" json:"prefixes,omitempty"`
 	Substrings   []string `toml:"substrings" json:"substrings,omitempty"`
@@ -1231,7 +1230,10 @@ type Config struct {
 	ClaudeAI ClaudeAIConfig `json:"-" toml:"-"`
 	// ChatGPT is the [agents.chatgpt] table of saved Projects, read from
 	// config.toml and written by UpdateChatGPT.
-	ChatGPT              ChatGPTConfig               `json:"-" toml:"-"`
+	ChatGPT ChatGPTConfig `json:"-" toml:"-"`
+	// T3StateDB is the path of T3 Code's state database. Empty turns off
+	// T3 thread lookups.
+	T3StateDB            string                      `json:"-" toml:"-"`
 	Host                 string                      `json:"host" toml:"host"`
 	Port                 int                         `json:"port" toml:"port"`
 	ChartPalette         ChartPalette                `json:"chart_palette" toml:"chart_palette"`
@@ -1702,6 +1704,7 @@ func Default() (Config, error) {
 	}
 
 	return Config{
+		T3StateDB:                      T3CodeStateDB(home),
 		Host:                           "127.0.0.1",
 		Port:                           8080,
 		ChartPalette:                   DefaultChartPalette,

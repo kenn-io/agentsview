@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,6 +105,72 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
 	assert.Contains(t, stderr.String(), "remote unavailable")
+}
+
+func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
+	original := runMemorySessionStart
+	t.Cleanup(func() { runMemorySessionStart = original })
+	runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
+		return errors.New("refresh failed")
+	}
+	// Codex sends a null transcript_path when it keeps no rollout file.
+	codex := `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"compact","cwd":"/tmp","transcript_path":null,"model":"m","permission_mode":"default"}`
+	// After a manual compaction, Codex runs the hook with source "compact" only
+	// when the next turn starts. A session closed before then resumes with
+	// source "resume", and the rollout's last conversation record is the
+	// compaction. The resume's own turn has started when the hook runs.
+	codexResume := func(records ...string) string {
+		path := filepath.Join(t.TempDir(), "rollout-2026-09-01T10-00-00-"+childSessionID+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(strings.Join(records, "\n")+"\n"), 0o600))
+		return `{"session_id":"` + childSessionID + `","hook_event_name":"SessionStart","source":"resume","cwd":"/tmp","transcript_path":"` + filepath.ToSlash(path) + `","model":"m","permission_mode":"default"}`
+	}
+	userTurn := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}`
+	compacted := `{"type":"compacted","payload":{"message":"","replacement_history":[]}}`
+	afterCompaction := []string{
+		`{"type":"world_state","payload":{}}`,
+		`{"type":"turn_context","payload":{}}`,
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"turn_context","payload":{}}`,
+	}
+	for _, tc := range []struct {
+		name, payload string
+		wantHint      bool
+		mode, pg      string
+	}{
+		{name: "claude compact", payload: sessionStartPayload("compact"), wantHint: true},
+		{name: "codex compact", payload: codex, wantHint: true},
+		{name: "rejected memory mode", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted_reader"},
+		{name: "rejected memory setting", payload: sessionStartPayload("compact"), wantHint: true, mode: "hosted-reader", pg: "yes"},
+		{name: "startup", payload: sessionStartPayload("startup")},
+		{name: "codex resume after manual compaction", payload: codexResume(append([]string{userTurn, compacted}, afterCompaction...)...), wantHint: true},
+		{name: "codex resume after a turn since compaction", payload: codexResume(append([]string{compacted}, append(afterCompaction, userTurn)...)...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_MEMORY_MODE", tc.mode)
+			t.Setenv("AGENTSVIEW_MEMORY_PG", tc.pg)
+			stubLaunchProcesses(t, fakeProcess{name: "sh"})
+			var stdout bytes.Buffer
+			cmd := newMemorySessionStartCommand()
+			cmd.SetArgs([]string{"--hook"})
+			cmd.SetIn(strings.NewReader(tc.payload))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(io.Discard)
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			if !tc.wantHint {
+				assert.Empty(t, stdout.String())
+				return
+			}
+			assert.Equal(t, 1, strings.Count(stdout.String(), "\n"))
+			for _, want := range []string{
+				"search_content", `session_id "` + childSessionID + `"`,
+				"include_active: true", "include_one_shot: true", "include_automated: true",
+			} {
+				assert.Contains(t, stdout.String(), want)
+			}
+			assert.NotContains(t, stdout.String(), "turns since a revert")
+		})
+	}
 }
 
 func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {

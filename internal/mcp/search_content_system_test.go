@@ -67,7 +67,7 @@ func TestSearchContent_ExcludeSystem(t *testing.T) {
 			excluded := tc.exclude == nil || *tc.exclude
 
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "retry marker", Mode: "substring", ExcludeSystem: tc.exclude,
+				Pattern: new("retry marker"), Mode: "substring", ExcludeSystem: tc.exclude,
 			})
 			require.NoError(t, err)
 			require.Len(t, out.Matches, len(tc.want))
@@ -112,7 +112,7 @@ func TestSearchContent_SystemFieldsOnTheWire(t *testing.T) {
 		{nil, `{"recent_active":true,"one_shot":true,"automated":true,"children":false,"system":true}`},
 		{new(false), `{"recent_active":true,"one_shot":true,"automated":true,"children":false,"system":false}`},
 	} {
-		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "plain marker", ExcludeSystem: tc.exclude})
+		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: new("plain marker"), ExcludeSystem: tc.exclude})
 		require.NoError(t, err)
 		require.Len(t, out.Matches, 1)
 		encoded, err := json.Marshal(out.Matches[0])
@@ -133,9 +133,9 @@ func TestSearchContent_ExcludeSystemReachesService(t *testing.T) {
 		set    bool
 		listed bool
 	}{
-		{name: "omitted", in: searchContentIn{Pattern: "needle"}, set: true},
-		{name: "false", in: searchContentIn{Pattern: "needle", ExcludeSystem: new(false)}},
-		{name: "true", in: searchContentIn{Pattern: "needle", ExcludeSystem: new(true)}, set: true},
+		{name: "omitted", in: searchContentIn{Pattern: new("needle")}, set: true},
+		{name: "false", in: searchContentIn{Pattern: new("needle"), ExcludeSystem: new(false)}},
+		{name: "true", in: searchContentIn{Pattern: new("needle"), ExcludeSystem: new(true)}, set: true},
 		{name: "listing", in: searchContentIn{SessionID: "child"}, set: true, listed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -160,7 +160,7 @@ func TestSearchContent_PatternSearchReadsNoMessages(t *testing.T) {
 	ts.svc = spy
 
 	_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-		Pattern: "retry marker", ExcludeSystem: new(false),
+		Pattern: new("retry marker"), ExcludeSystem: new(false),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []int{0, 2}, matchOrdinals(out))
@@ -305,7 +305,7 @@ func TestSearchContent_ExcludedSystemHint(t *testing.T) {
 				seedSystemSession(t, d)
 
 				_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-					Pattern: tc.pattern, Mode: "substring", ExcludeSystem: tc.exclude,
+					Pattern: new(tc.pattern), Mode: "substring", ExcludeSystem: tc.exclude,
 					IncludeOneShot: includeClasses, IncludeAutomated: includeClasses,
 				})
 				require.NoError(t, err)
@@ -341,7 +341,7 @@ func TestSearchContent_ContextHonoursExcludeSystem(t *testing.T) {
 			seedSystemSession(t, d)
 
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "looking into it", Mode: "substring", Context: 1, ExcludeSystem: tc.exclude,
+				Pattern: new("looking into it"), Mode: "substring", Context: 1, ExcludeSystem: tc.exclude,
 			})
 			require.NoError(t, err)
 			require.Len(t, out.Matches, 1)
@@ -382,7 +382,7 @@ func TestSearchContent_ContextFromOlderServerHonoursExcludeSystem(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			ts := &toolset{svc: &fakeContentSearchService{result: result}, now: func() time.Time { return fixedNow }}
 			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
-				Pattern: "needle", Context: 1, IncludeActive: true, ExcludeSystem: tc.exclude,
+				Pattern: new("needle"), Context: 1, IncludeActive: true, ExcludeSystem: tc.exclude,
 			})
 			require.NoError(t, err)
 			require.Len(t, out.Matches, 1)

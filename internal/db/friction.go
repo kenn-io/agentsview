@@ -33,6 +33,15 @@ type FrictionFinding struct {
 	OccurredAt     *time.Time
 	Seq            int
 	RulesVersion   string
+	// Retry is resolved on the findings read path from archived tool results.
+	Retry *FrictionRetry
+}
+
+// FrictionRetry is the first later, explicitly successful same-input call
+// in the finding's session.
+type FrictionRetry struct {
+	MessageOrdinal int `json:"message_ordinal"`
+	CallIndex      int `json:"call_index"`
 }
 
 // SessionFrictionUpdate is a session's complete friction output. It rides
@@ -328,7 +337,9 @@ func (db *DB) SessionFrictionFindings(
 }
 
 // StaleFrictionSessions returns up to limit sessions whose findings predate
-// the current rules. A session skipped under those rules counts as current.
+// the current rules. A session reviewed or skipped under these or newer rules
+// counts as current, so an older build never overwrites a newer one's
+// findings.
 func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, error) {
 	rows, err := db.getReader().QueryContext(ctx, staleFrictionSessionsSQL,
 		friction.RulesVersion, friction.SkippedRulesVersion, limit)
@@ -339,10 +350,13 @@ func (db *DB) StaleFrictionSessions(ctx context.Context, limit int) ([]string, e
 }
 
 // Separate version ranges let SQLite seek the version index past current
-// sessions instead of scanning the archive.
-const staleFrictionSessionsWhere = `friction_rules_version < ?1
+// sessions instead of scanning the archive. Versions compare as text, so
+// friction-v10 sorts below friction-v3; the last clause compares their numbers,
+// as friction.RulesVersionCurrent does. CAST stops at a :skipped tag.
+const staleFrictionSessionsWhere = `(friction_rules_version < ?1
 	   OR (friction_rules_version > ?1 AND friction_rules_version < ?2)
-	   OR friction_rules_version > ?2`
+	   OR friction_rules_version > ?2)
+	   AND CAST(substr(friction_rules_version, 11) AS INTEGER) < CAST(substr(?1, 11) AS INTEGER)`
 
 const staleFrictionSessionsSQL = `SELECT id FROM sessions
 	WHERE ` + staleFrictionSessionsWhere + `
