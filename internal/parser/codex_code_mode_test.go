@@ -47,6 +47,7 @@ await tools.exec_command({cmd: c}); await tools.apply_patch(patch);`, []string{"
 		{"arrow before command", `const out = list.map(r => r.output); await tools.exec_command({cmd: "a"});`, []string{"a"}},
 		{"surrogate pair", `await tools.exec_command({cmd: "cat \uD83D\uDE00.go"});`, []string{"cat \U0001F600.go"}},
 		{"lone surrogate", `await tools.exec_command({cmd: "a\uD83D"});`, []string{"a\uFFFD"}},
+		{"aliased tools", `const t = tools; await t.exec_command({cmd: "npm test"}); await tools.exec_command({cmd: "git status"});`, nil},
 		{"other tool", `await tools.exec_command({cmd: "a"}); await tools.write_stdin({session_id: 1});`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

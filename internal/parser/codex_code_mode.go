@@ -42,7 +42,8 @@ func CodeModeCalls(script string) []CodeModeCall {
 // CodeModeCommands returns the shell commands a script runs, in order, when
 // every one of them is certain: each call is exec_command with a literal
 // command or apply_patch with a literal patch, and none sits under a branch,
-// loop, try, or function or follows an early exit. Otherwise it returns nil.
+// loop, try, or function or follows an early exit, and tools is used only in
+// direct calls. Otherwise it returns nil.
 // A literal workdir follows its command on a "# workdir:" line.
 func CodeModeCommands(script string) []string {
 	w := walkCodeMode(script)
@@ -262,15 +263,21 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 			js.Walk(w, n.Args)
 		}
 	case *js.CallExpr:
-		js.Walk(w, n.X)
+		call, direct := readCodeModeCall(n, w.consts)
+		if !direct {
+			js.Walk(w, n.X)
+		}
 		js.Walk(w, &n.Args)
-		if call, ok := readCodeModeCall(n, w.consts); ok {
+		if direct {
 			w.calls = append(w.calls, call)
 			w.uncertain = w.uncertain || w.guards > 0 || w.exited
 		}
 		if isGlobal(n.X, "exit") {
 			w.exited = true
 		}
+	case *js.Var:
+		// Any other use of tools, such as an alias, can hide a command.
+		w.uncertain = w.uncertain || isGlobal(n, "tools")
 	default:
 		return false
 	}
