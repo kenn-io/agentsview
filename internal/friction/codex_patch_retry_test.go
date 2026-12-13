@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 func TestCodexPatchRowsDoNotInterruptRetryFinding(t *testing.T) {
@@ -27,4 +28,31 @@ func TestCodexPatchRowsDoNotInterruptRetryFinding(t *testing.T) {
 	got := DetectPatterns("s1", false, in.Patterns)
 	require.Len(t, got, 1)
 	assert.Equal(t, "pattern.retry_loop", got[0].Detector)
+}
+
+func TestCodexPatchRowsPreserveRunawayAndEditChurn(t *testing.T) {
+	var calls []signals.ToolCallRow
+	for i := range 12 {
+		if i%2 == 0 {
+			calls = append(calls, signals.ToolCallRow{MessageOrdinal: i, ToolName: "exec", Category: "Bash", InputJSON: `{"cmd":"go test ./..."}`, EventStatus: "errored"})
+			continue
+		}
+		calls = append(calls, signals.ToolCallRow{MessageOrdinal: i, ToolName: "exec", Category: "Bash", InputJSON: "patch script", EventStatus: "completed"})
+		for j, file := range []string{"a.go", "b.go"} {
+			calls = append(calls, signals.ToolCallRow{MessageOrdinal: i, CallIndex: j + 1, ToolName: "apply_patch", Category: "Edit", FilePath: file, SourceSubtype: parser.SourceSubtypeCodexPatchEvent})
+		}
+	}
+	got := DetectPatterns("s1", false, PatternInput{Calls: calls})
+	var runaway, churn int
+	for _, finding := range got {
+		switch finding.Detector {
+		case PatternDetector(PatternRunawayLoop):
+			runaway++
+			assert.Contains(t, finding.Text, "12 tool calls")
+		case PatternDetector(PatternEditChurn):
+			churn++
+		}
+	}
+	assert.Equal(t, 1, runaway)
+	assert.Equal(t, 2, churn)
 }
