@@ -121,12 +121,7 @@ func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 }
 
 func hasSessionNameIndex(ctx context.Context, q recallQueryRower) bool {
-	var ready bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", sessionNameIndexStateKey, sessionNameIndexReady).Scan(&ready); err != nil || !ready {
-		return false
-	}
-	var row sql.NullInt64
-	return q.QueryRowContext(ctx, "SELECT (SELECT 1 FROM "+sessionNameIndexTable+" LIMIT 1)").Scan(&row) == nil
+	return hasBuiltIndex(ctx, q, sessionNameIndexStateKey, sessionNameIndexReady, sessionNameIndexTable)
 }
 
 // sessionNameCandidates returns the title index query for literal, or "" when
@@ -138,7 +133,7 @@ func (db *DB) sessionNameCandidates(ctx context.Context, tx *sql.Tx, literal str
 		return "", nil
 	}
 	var sessions int64
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sessions").Scan(&sessions); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key='session_count'").Scan(&sessions); err != nil {
 		return "", fmt.Errorf("sizing session title search: %w", err)
 	}
 	selective, err := db.substringIndexSelective(ctx, tx, sessionNameIndexTable, query, sessions)

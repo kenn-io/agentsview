@@ -134,17 +134,24 @@ func dropToolSubstringSQL() []string {
 	return stmts
 }
 
-func hasToolSubstringIndex(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-},
-) bool {
-	var ready bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", toolSubstringStateKey, toolSubstringReady).Scan(&ready); err != nil || !ready {
+func hasToolSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+	return hasBuiltIndex(ctx, q, toolSubstringStateKey, toolSubstringReady,
+		"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts")
+}
+
+// hasBuiltIndex reports whether stateKey holds ready and every table can be read.
+func hasBuiltIndex(ctx context.Context, q recallQueryRower, stateKey, ready string, tables ...string) bool {
+	var built bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", stateKey, ready).Scan(&built); err != nil || !built {
 		return false
 	}
-	var input, result, event sql.NullInt64
-	err := q.QueryRowContext(ctx, "SELECT (SELECT 1 FROM tool_input_trigram_fts LIMIT 1), (SELECT 1 FROM tool_result_trigram_fts LIMIT 1), (SELECT 1 FROM tool_event_trigram_fts LIMIT 1)").Scan(&input, &result, &event)
-	return err == nil
+	reads := make([]string, len(tables))
+	rows := make([]any, len(tables))
+	for i, table := range tables {
+		reads[i] = "(SELECT 1 FROM " + table + " LIMIT 1)"
+		rows[i] = new(sql.NullInt64)
+	}
+	return q.QueryRowContext(ctx, "SELECT "+strings.Join(reads, ", ")).Scan(rows...) == nil
 }
 
 // prepareToolSubstringIndex creates missing tables and resumes incomplete builds.

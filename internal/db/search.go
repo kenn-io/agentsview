@@ -758,13 +758,11 @@ func (db *DB) searchAttempt(
 	}
 	// A newest-first page only needs names at least as new as its required-th
 	// message or image match; older name matches rank below all of those. A
-	// NULL day (too few matches, or an undated one) reads every name. Only
+	// NULL day (too few matches, or an undated one) sets no cutoff. Only
 	// relevance order walks ranks, so walk is nil whenever this applies.
 	// A project-filtered search of the whole archive skips the cutoff: with no
 	// (project, recency) index, idx_sessions_search_recency reads other projects.
-	// The title index already limits the rows read, and the cutoff's rowid
-	// list would read every session.
-	boundNames := nameQuery == "" && f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
+	boundNames := f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
 	if boundNames {
 		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
 		name_floor(day) AS MATERIALIZED (SELECT (
@@ -784,38 +782,48 @@ func (db *DB) searchAttempt(
 	}
 	nameBranchSQL := ""
 	if includeNames {
-		from, where := "sessions s", ""
+		from, where, cutoff := "sessions s", "", ""
 		if !boundNames {
 			from = nameSource
 		} else {
 			// A rowid list lets SQLite read sessions in storage order. CROSS
 			// JOIN keeps the one-row floor as the outer loop, so the select
 			// that doesn't apply reads no sessions.
-			where = `s.rowid IN (
-				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
-				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day) AND `
+			cutoff = `SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
+				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day`
+			if nameQuery == "" {
+				where = `s.rowid IN (` + cutoff + `) AND `
+			}
 		}
 		// optional name branch project and dates, then NOT IN
-		nameClause := nameProjectClause
-		filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
-		if nameQuery != "" {
-			// The unary + keeps the project index from driving the select
-			// instead of the rowid list.
-			nameClause = strings.Replace(nameClause, "s.project = ?", "+s.project = ?", 1)
-			nameClause += " AND s.rowid IN (SELECT rowid FROM " + sessionNameIndexTable +
-				" WHERE " + sessionNameIndexTable + " MATCH ?)"
-			filterArgs = slices.Concat(nameProjectArgs, []any{nameQuery}, ftsSessionsArgs)
-		}
-		add := func(from, where string) {
+		add := func(from, where, cutoff string) {
+			nameClause := nameProjectClause
+			filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
+			if nameQuery != "" {
+				list := "SELECT rowid FROM " + sessionNameIndexTable +
+					" WHERE " + sessionNameIndexTable + " MATCH ?"
+				if cutoff != "" {
+					// SQLite tests a subquery term after LIKE, so the cutoff
+					// narrows the list to leave old openings unread.
+					list += " AND +rowid IN (" + cutoff + ")"
+				}
+				nameClause += " AND s.rowid IN (" + list + ")"
+				filterArgs = slices.Concat(nameProjectArgs, []any{nameQuery}, ftsSessionsArgs)
+				// The project index rejects listed sessions of other
+				// projects without reading them.
+				if f.Project != "" && strings.HasSuffix(from, "sessions s") {
+					from += " INDEXED BY idx_sessions_project"
+				}
+			}
 			part, selectArgs := searchNameSelect(from, where, nameTier,
 				nameClause, ftsSessionsSQL, likePattern, filterArgs)
 			nameBranchSQL += part
 			args = append(args, selectArgs...)
 		}
-		add(from, where)
+		add(from, where, cutoff)
 		if boundNames {
 			// Without a cutoff, one scan of the source and no rowid list.
-			add("name_floor CROSS JOIN "+nameSource, "name_floor.day IS NULL AND ")
+			add("name_floor CROSS JOIN "+nameSource, "name_floor.day IS NULL AND ", "")
 		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET

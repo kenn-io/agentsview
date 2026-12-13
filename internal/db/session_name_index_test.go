@@ -114,15 +114,38 @@ func TestSearchSessionNameIndexMatchesScan(t *testing.T) {
 	assert.Equal(t, scanTitlePages(t, d), titleIndexPages(t, d))
 }
 
-// A project filter must not drive the name select in place of the rowid list.
+// The title index's rowid list drives the name select. A project filter uses
+// the project index instead, which holds the rowid too.
 func TestSearchSessionNameIndexPlanUsesRowidList(t *testing.T) {
 	d := testDB(t)
 	titleIndexFixture(t, d)
-	for _, project := range []string{"", "project-a"} {
-		plan := strings.Join(searchPlan(t, d, SearchFilter{
-			Query: "malwarescan", Project: project, Limit: 2,
-		}), "\n")
-		assert.Regexp(t, `(?m)^SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`, plan, project)
+	for _, sort := range []string{"relevance", "recency"} {
+		for project, step := range map[string]string{
+			"":          `(?m)^SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			"project-a": `(?m)^SEARCH s USING (COVERING )?INDEX idx_sessions_project `,
+		} {
+			plan := strings.Join(searchPlan(t, d, SearchFilter{
+				Query: "malwarescan", Sort: sort, Project: project, Limit: 2,
+			}), "\n")
+			assert.Regexp(t, step, plan, "%s %q", sort, project)
+			assert.NotRegexp(t, `(?m)^SCAN s($| )`, plan, "%s %q", sort, project)
+		}
+	}
+}
+
+// Searching a small project must not read the matching titles of another.
+func TestSearchSessionNameIndexSkipsOtherProjects(t *testing.T) {
+	d := testDB(t)
+	titleIndexFixture(t, d)
+	insertTitledSession(t, d, "small", "project-small", "", "", "malwarescan small", 3)
+	read := recordOpeningReads(t, d)
+	for _, sort := range []string{"relevance", "recency"} {
+		f := SearchFilter{Query: "malwarescan", Sort: sort, Project: "project-small", Limit: 2}
+		clear(read)
+		page, err := d.Search(t.Context(), f)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"small"}, searchResultIDs(page.Results), sort)
+		assert.Equal(t, map[string]bool{"malwarescan small": true}, read, sort)
 	}
 }
 
