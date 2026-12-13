@@ -181,7 +181,7 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 			if tc.ready && !tc.pending {
 				require.NoError(t, err)
 				assert.Equal(t, []sync.WatchBatch{tc.batch}, batches)
-				assert.Equal(t, []string{"sync"}, modes)
+				assert.Equal(t, []string{"sync", "audit"}, modes)
 			} else {
 				require.Error(t, err)
 				assert.Empty(t, batches)
@@ -189,6 +189,41 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestArchiveAuditRecoveryMarksMissedSourcesMissing(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	seedEngine := sync.NewEngine(t.Context(), seed, workerEngineConfig(cfg))
+	require.Equal(t, 3, seedEngine.SyncAll(t.Context(), nil).Synced)
+	seedEngine.Close()
+	require.NoError(t, seed.Close())
+	for i := range 2 {
+		require.NoError(t, os.Remove(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], fmt.Sprintf("-home-proj%d", i), fmt.Sprintf("session%d.jsonl", i))))
+	}
+
+	database, lock := openTestWriteDB(t, cfg)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, errors.New("startup gap failed"))
+	require.False(t, engine.StartupReconciled())
+	var modes []string
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		modes = append(modes, request.Mode)
+		var wire bytes.Buffer
+		err := runSyncWorkerContext(ctx, cfg, request, &wire)
+		result, readErr := readWorkerResult(&wire, nil)
+		require.NoError(t, readErr)
+		return result, err
+	})
+	defer restore()
+
+	require.NoError(t, runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil))
+	assert.True(t, engine.StartupReconciled())
+	var missing int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM sessions WHERE source_missing_at IS NOT NULL").Scan(&missing))
+	assert.Equal(t, 2, missing)
+	assert.Equal(t, []string{"sync", "audit"}, modes)
 }
 
 func TestArchiveAuditPublishesAndClearsWorkerProgress(t *testing.T) {

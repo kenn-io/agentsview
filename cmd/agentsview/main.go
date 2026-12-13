@@ -3975,8 +3975,6 @@ func runArchiveAudit(
 			if pendingErr == nil {
 				pendingErr = errors.New("startup or upgrade reconciliation remains pending")
 			}
-		} else {
-			return nil
 		}
 	}
 	result, err := runWorkerWritePass(
