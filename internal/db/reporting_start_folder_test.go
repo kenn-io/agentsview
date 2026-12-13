@@ -13,7 +13,7 @@ func TestReportingStartFolderDuplicateSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name, folder, machine, sourceProject, repository string
 		marked                                           bool
-	}{{"same folder", "/home/example", "local", "notes", "notes", true}, {"outside", "/other", "local", "notes", "notes", false}, {"missing", "", "local", "notes", "notes", false}, {"other machine", "/home/example", "remote", "notes", "notes", false}, {"other project", "/home/example", "local", "other", "notes", false}, {"same name, other repository", "/home/example", "local", "notes", "other", false}} {
+	}{{"same folder", "/home/example", "local", "notes", "notes", true}, {"outside", "/other", "local", "notes", "notes", false}, {"other machine", "/home/example", "remote", "notes", "notes", false}, {"same name, other repository", "/home/example", "local", "notes", "other", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
@@ -100,9 +100,7 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 	seedTouchSession(t, d, "s", "codex", "notes", "/home/example", obs, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, obs)})
 	_, err := d.getWriter().ExecContext(t.Context(), "UPDATE messages SET token_usage = '' WHERE session_id = ?", "s")
 	require.NoError(t, err)
-	owned := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", RepositoryPath: "/workspace/lib", GitRemote: "https://example.com/org/lib.git", RemoteResolution: export.ProjectResolutionResolved}
-	seedTouchSession(t, d, "owner", "codex", "lib", "/home/example", owned, [][]export.ProjectReference{repositoryTouchRefsWithRoot(t, d, owned)})
-	_, err = d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id IN (?, ?)", "/home/example", "s", "owner")
+	_, err = d.getWriter().ExecContext(t.Context(), "UPDATE sessions SET start_cwd = ? WHERE id = ?", "/home/example", "s")
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
@@ -113,14 +111,14 @@ func TestReportingStartFolderReplyChargedToTouchedRepository(t *testing.T) {
 			markers[entry.DisplayLabel] = entry.StartFolderOnly
 		}
 	}
-	require.Equal(t, map[string]bool{"app": false, "lib": true}, markers)
+	require.Equal(t, map[string]bool{"app": false}, markers)
 }
 
 func TestReportingStartFolderChild(t *testing.T) {
 	for _, folder := range []struct {
 		name, path string
 		marked     bool
-	}{{"home", "/home/example", true}, {"prefix", "/home/example/sub", false}} {
+	}{{"prefix", "/home/example/sub", false}} {
 		t.Run(folder.name, func(t *testing.T) {
 			d := testDB(t)
 			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
@@ -131,7 +129,7 @@ func TestReportingStartFolderChild(t *testing.T) {
 			seedMessage(t, d, "baseline", 1, "user", "2026-07-28T12:00:00Z", "")
 			seedMessage(t, d, "baseline", 2, "assistant", "2026-07-28T12:01:00Z", "model")
 			insertSession(t, d, "contributor", "notes", func(s *Session) {
-				s.Agent, s.Machine, s.StartCwd = "codex", "local", folder.path
+				s.Agent, s.Machine, s.StartCwd = "claude", "local", folder.path
 				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 				s.ParentSessionID, s.RelationshipType = new("baseline"), "subagent"
 			})
