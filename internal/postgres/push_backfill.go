@@ -211,9 +211,18 @@ func (s *Sync) runTargetedBackfills(
 		}
 	}
 	if dialogueCopyNeeded {
+		version, err := sessionVersionColumnPG(ctx, s.pg)
+		if err != nil {
+			return err
+		}
+		// PostgreSQL returns bytes. CockroachDB returns their hex encoding.
+		digest := "sha256(convert_to(m.content, 'UTF8'))"
+		if version == "crdb_internal_mvcc_timestamp" {
+			digest = "decode(" + digest + ", 'hex')"
+		}
 		done := 0
 		for chunk := range slices.Chunk(eligibleRows, targetedBackfillChunkSize) {
-			if err := s.backfillDialogueCopies(ctx, markerID, legacyMarkerMachines, chunk); err != nil {
+			if err := s.backfillDialogueCopies(ctx, markerID, legacyMarkerMachines, chunk, digest); err != nil {
 				return fmt.Errorf("backfilling dialogue copies: %w", err)
 			}
 			done += len(chunk)
@@ -228,7 +237,10 @@ func (s *Sync) runTargetedBackfills(
 
 // Older mirrors stored both unclassified messages and known copies as NULL.
 // Only restore a copy when the archive identifies it and the text still matches.
-func (s *Sync) backfillDialogueCopies(ctx context.Context, markerID string, legacyMachines []string, chunk []db.ScopedRelationshipProvenance) error {
+func (s *Sync) backfillDialogueCopies(
+	ctx context.Context, markerID string, legacyMachines []string,
+	chunk []db.ScopedRelationshipProvenance, digest string,
+) error {
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -253,7 +265,7 @@ func (s *Sync) backfillDialogueCopies(ctx context.Context, markerID string, lega
 			FROM unnest($1::text[], $2::int[], $3::bytea[]) AS v(session_id, ordinal, hash)
 			WHERE m.session_id = v.session_id AND m.ordinal = v.ordinal
 			  AND m.dialogue_text IS NULL AND NOT m.dialogue_is_content AND m.thinking_text = ''
-			  AND sha256(convert_to(m.content, 'UTF8')) = v.hash`, sessions, ordinals, hashes)
+			  AND `+digest+` = v.hash`, sessions, ordinals, hashes)
 		if err != nil {
 			return err
 		}

@@ -135,6 +135,17 @@ func TestPGDialogueBackfillPerScope(t *testing.T) {
 	done, err := filtered.syncState.GetSyncState(ctx, dialogueCopyBackfillStateKey)
 	require.NoError(t, err)
 	assert.Equal(t, "1", done)
+
+	// A matching ordinal alone cannot classify a different mirrored body.
+	_, err = pg.ExecContext(ctx, `UPDATE messages SET dialogue_is_content=FALSE, content='different'
+		WHERE session_id='dialogue-search' AND ordinal=10`)
+	require.NoError(t, err)
+	require.NoError(t, filtered.syncState.SetSyncState(ctx, dialogueCopyBackfillStateKey, ""))
+	_, err = filtered.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT dialogue_is_content FROM messages
+		WHERE session_id='dialogue-search' AND ordinal=10`).Scan(&copied))
+	assert.False(t, copied)
 }
 
 func TestPGPushStoresDialogueCopyOnceAndMigratesOldCopies(t *testing.T) {
