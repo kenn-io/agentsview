@@ -185,6 +185,7 @@ func FrictionRawInput(
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal,
 				CallIndex:      db.ResolvedToolCallIndex(ci, tc),
+				ToolUseID:      tc.ToolUseID,
 				ToolName:       tc.ToolName,
 				Category:       tc.Category,
 				InputJSON:      tc.InputJSON,

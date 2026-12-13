@@ -20,7 +20,12 @@ func scanStoredSecretFindingsTx(
 		SELECT 'tool_input', m.ordinal, COALESCE(tc.call_index, 0), NULL,
 		       COALESCE(tc.input_json, '')
 		FROM tool_calls tc JOIN messages m ON m.id = tc.message_id
-		WHERE tc.session_id = ?
+		WHERE tc.session_id = ? AND NOT (tc.tool_name = 'apply_patch'
+		 AND COALESCE(tc.tool_use_id, '') <> '' AND EXISTS (
+		 SELECT 1 FROM tool_calls first
+		 WHERE first.message_id = tc.message_id
+		   AND first.tool_use_id = tc.tool_use_id
+		   AND COALESCE(first.call_index, 0) < COALESCE(tc.call_index, 0)))
 		UNION ALL
 		SELECT 'tool_result', m.ordinal, COALESCE(tc.call_index, 0), NULL,
 		       COALESCE(tc.result_content, '')

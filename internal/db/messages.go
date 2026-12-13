@@ -117,8 +117,6 @@ type ToolCall struct {
 }
 
 // MarshalJSON adds Commands, leaving the stored script as the call's input.
-//
-
 func (c ToolCall) MarshalJSON() ([]byte, error) {
 	type toolCallAlias ToolCall
 	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {

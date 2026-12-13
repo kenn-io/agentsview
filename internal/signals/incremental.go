@@ -237,12 +237,13 @@ func SeedIncrementalState(
 	}
 
 	// Retry tail: the run containing the last call.
-	if n := len(calls); n > 0 {
-		s.RetryRunName = calls[n-1].ToolName
-		s.RetryRunInput = calls[n-1].InputJSON
+	attempts := providerCalls(calls)
+	if n := len(attempts); n > 0 {
+		s.RetryRunName = attempts[n-1].ToolName
+		s.RetryRunInput = attempts[n-1].InputJSON
 		s.RetryRunLen = 1
 		for i := n - 2; i >= 0; i-- {
-			if sameRetryInput(calls[i], calls[i+1]) {
+			if sameRetryInput(attempts[i], attempts[i+1]) {
 				s.RetryRunLen++
 			} else {
 				break
@@ -499,7 +500,7 @@ func (s *IncrementalState) FoldToolHealth(
 
 	// Retry runs: only appends change name/input runs.
 	out.RetryCount = row.RetryCount
-	for _, c := range appended {
+	for _, c := range providerCalls(appended) {
 		if next.RetryRunLen > 0 && sameRetryInput(ToolCallRow{
 			ToolName: next.RetryRunName, InputJSON: next.RetryRunInput,
 		}, c) {

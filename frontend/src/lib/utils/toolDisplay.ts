@@ -156,9 +156,10 @@ function displayToolResultArray(content: string, mode: ToolResultDisplayMode): s
 
 const CODE_MODE_STATUS = /^Script [^\n]*\nWall time [^\n]*\nOutput:\n$/;
 
-/** The text a Codex code-mode script printed, without the status block Codex
- * puts first, or that status when the script printed nothing. Null for any
- * other result, including one holding an image. */
+/** The text a Codex code-mode script printed, or the status block Codex puts
+ * first when the script printed nothing. A completed script's status is
+ * dropped; a running or failed one stays above the text. Null for any other
+ * result, including one holding an image. */
 export function codeModePrinted(content: string): string | null {
   const texts: string[] = [];
   for (const block of parseBlockArray(content) ?? []) {
@@ -168,7 +169,8 @@ export function codeModePrinted(content: string): string | null {
   }
   const [status, ...printed] = texts;
   if (status === undefined || !CODE_MODE_STATUS.test(status)) return null;
-  return printed.length > 0 ? printed.join("\n") : status;
+  if (printed.length === 0) return status;
+  return (status.startsWith("Script completed") ? printed : texts).join("\n");
 }
 
 /** Image sources a tool result holds, in block order: inline data URIs for

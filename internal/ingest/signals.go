@@ -316,9 +316,15 @@ func ScanSecretsFromMessages(
 	var items []scanItem
 	for _, message := range messages {
 		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
+		seenCalls := make(map[string]bool, len(message.ToolCalls))
 		for callIndex, call := range message.ToolCalls {
 			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
-			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			// The per-file rows of a patch repeat input the first row of
+			// their provider call already holds.
+			if call.ToolName != "apply_patch" || !seenCalls[call.ToolUseID] {
+				items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
+			}
+			seenCalls[call.ToolUseID] = call.ToolUseID != ""
 			if len(call.ResultEvents) > 0 {
 				for eventIndex, event := range call.ResultEvents {
 					items = append(items, scanItem{

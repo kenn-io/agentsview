@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/tdewolff/parse/v2"
@@ -41,7 +42,7 @@ func CodeModeCalls(script string) []CodeModeCall {
 // CodeModeCommands returns the shell commands a script runs, in order, when
 // every one of them is certain: each call is exec_command with a literal
 // command or apply_patch with a literal patch, and none sits under a branch,
-// loop, try, or function. Otherwise it returns nil.
+// loop, try, or function or follows an early exit. Otherwise it returns nil.
 func CodeModeCommands(script string) []string {
 	w := walkCodeMode(script)
 	// A reference to tools outside a direct call, such as an alias, can run
@@ -115,6 +116,11 @@ type codeModeWalker struct {
 	// guards counts the enclosing nodes that may skip or repeat their
 	// contents.
 	guards int
+	// funcs counts the enclosing functions, whose returns leave the script
+	// running.
+	funcs int
+	// exited records a statement or call that can end the script early.
+	exited bool
 	// uncertain records a call that may not run exactly once.
 	uncertain bool
 	toolsRefs int
@@ -123,6 +129,9 @@ type codeModeWalker struct {
 func (w *codeModeWalker) Enter(n js.INode) js.IVisitor {
 	if guardsCalls(n) {
 		w.guards++
+	}
+	if isFunction(n) {
+		w.funcs++
 	}
 	if w.walkChildren(n) {
 		// Walk skips Exit for a node whose visitor is nil.
@@ -136,6 +145,27 @@ func (w *codeModeWalker) Exit(n js.INode) {
 	if guardsCalls(n) {
 		w.guards--
 	}
+	if isFunction(n) {
+		w.funcs--
+	}
+	// Marked on exit so a call inside the statement, such as
+	// `return await tools.x()`, still counts as run.
+	switch n := n.(type) {
+	case *js.ThrowStmt:
+		w.exited = true
+	case *js.ReturnStmt:
+		w.exited = w.exited || w.funcs == 0
+	case *js.BranchStmt:
+		w.exited = w.exited || n.Type == js.BreakToken
+	}
+}
+
+func isFunction(n js.INode) bool {
+	switch n.(type) {
+	case *js.FuncDecl, *js.MethodDecl, *js.ArrowFunc:
+		return true
+	}
+	return false
 }
 
 // shortCircuitOps may skip their right operand.
@@ -240,7 +270,10 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 		js.Walk(w, &n.Args)
 		if call, ok := readCodeModeCall(n, w.consts); ok {
 			w.calls = append(w.calls, call)
-			w.uncertain = w.uncertain || w.guards > 0
+			w.uncertain = w.uncertain || w.guards > 0 || w.exited
+		}
+		if isGlobal(n.X, "exit") {
+			w.exited = true
 		}
 	default:
 		return false
@@ -249,8 +282,17 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 }
 
 func isGlobalTools(v *js.Var) bool {
+	return isGlobal(v, "tools")
+}
+
+// isGlobal reports whether expr names the undeclared global name.
+func isGlobal(expr js.IExpr, name string) bool {
+	v, ok := unwrapJSGroup(expr).(*js.Var)
+	if !ok {
+		return false
+	}
 	v = resolveJSVar(v)
-	return v.Decl == js.NoDecl && string(v.Data) == "tools"
+	return v.Decl == js.NoDecl && string(v.Data) == name
 }
 
 func readCodeModeCall(call *js.CallExpr, consts map[*js.Var]string) (CodeModeCall, bool) {
@@ -429,8 +471,19 @@ func decodeJSStringLiteral(raw string) (string, bool) {
 				}
 			} else if i+5 <= len(body) {
 				if v, err := strconv.ParseUint(body[i+1:i+5], 16, 16); err == nil {
-					out.WriteRune(rune(v))
+					r := rune(v)
 					i += 5
+					// A character outside the BMP is written as a surrogate
+					// pair of escapes.
+					if utf16.IsSurrogate(r) && i+6 <= len(body) && body[i:i+2] == `\u` {
+						if low, err := strconv.ParseUint(body[i+2:i+6], 16, 16); err == nil {
+							if pair := utf16.DecodeRune(r, rune(low)); pair != utf8.RuneError {
+								r = pair
+								i += 6
+							}
+						}
+					}
+					out.WriteRune(r)
 					continue
 				}
 			}

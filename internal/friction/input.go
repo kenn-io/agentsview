@@ -34,6 +34,7 @@ type RawMessage struct {
 type RawToolCall struct {
 	MessageOrdinal      int
 	CallIndex           int
+	ToolUseID           string
 	ToolName            string
 	Category            string
 	InputJSON           string
@@ -82,6 +83,7 @@ func (c RawToolCall) row() signals.ToolCallRow {
 		ResultContent:       c.ResultContent,
 		MessageOrdinal:      c.MessageOrdinal,
 		CallIndex:           c.CallIndex,
+		ToolUseID:           c.ToolUseID,
 		EventStatus:         c.EventStatus,
 		ContentFailure:      c.ContentFailure,
 		ContentFailureKnown: c.ContentFailureKnown,

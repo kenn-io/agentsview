@@ -99,7 +99,8 @@
   // A code-mode script's result reads as the text it printed; find shows the
   // stored blocks it indexed.
   function printedText(content: string): string | null {
-    return toolCall?.tool_name === "exec" && !sourceTextForSearch ? codeModePrinted(content) : null;
+    const codeMode = toolCall?.tool_name === "exec" || toolCall?.tool_name === "wait";
+    return codeMode && !sourceTextForSearch ? codeModePrinted(content) : null;
   }
   function shownResult(content: string): string {
     return printedText(content) ?? displayToolResult(content);
