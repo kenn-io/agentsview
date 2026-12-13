@@ -17,6 +17,15 @@ type Reads[T any] struct {
 	once    sync.Once
 	memo    Memo[T]
 	flights Flights[T]
+	fillMu  sync.Mutex
+	filling map[string]*slotFills
+}
+
+// slotFills tracks the loads running for one slot, so that an older one which
+// finishes late does not replace a newer result.
+type slotFills struct {
+	latest  string
+	running int
 }
 
 func (r *Reads[T]) init() {
@@ -68,10 +77,44 @@ func (r *Reads[T]) Do(ctx context.Context, slot, version string, load func(conte
 
 // DoChecked retains a successful load only when it permits retention.
 func (r *Reads[T]) DoChecked(ctx context.Context, slot, version string, load func(context.Context) (T, bool, error)) (T, error) {
-	return r.do(ctx, slot, version, nil, load)
+	return r.do(ctx, slot, version, nil, nil, load)
 }
 
-func (r *Reads[T]) do(ctx context.Context, slot, version string, keep func(T), load func(context.Context) (T, bool, error)) (T, error) {
+// startFill records version as the newest load of slot. publish runs store
+// unless a later load has started since; done ends the load.
+func (r *Reads[T]) startFill(slot, version string) (publish func(store func()), done func()) {
+	r.fillMu.Lock()
+	defer r.fillMu.Unlock()
+	if r.filling == nil {
+		r.filling = make(map[string]*slotFills)
+	}
+	fills := r.filling[slot]
+	if fills == nil {
+		fills = &slotFills{}
+		r.filling[slot] = fills
+	}
+	fills.latest = version
+	fills.running++
+	publish = func(store func()) {
+		r.fillMu.Lock()
+		defer r.fillMu.Unlock()
+		if fills.latest == version {
+			store()
+		}
+	}
+	done = func() {
+		r.fillMu.Lock()
+		defer r.fillMu.Unlock()
+		fills.running--
+		if fills.running == 0 {
+			delete(r.filling, slot)
+		}
+	}
+	return publish, done
+}
+
+// do calls keep for a value already in memory and save for a newly retained one.
+func (r *Reads[T]) do(ctx context.Context, slot, version string, keep, save func(T), load func(context.Context) (T, bool, error)) (T, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T
 		return zero, err
@@ -94,9 +137,16 @@ func (r *Reads[T]) do(ctx context.Context, slot, version string, keep func(T), l
 			}
 			return values[0], nil
 		}
+		publish, done := r.startFill(slot, version)
+		defer done()
 		value, retain, err := load(ctx)
 		if err == nil && retain {
-			r.memo.Put(slot, version, []T{value})
+			publish(func() {
+				r.memo.Put(slot, version, []T{value})
+				if save != nil {
+					save(value)
+				}
+			})
 		}
 		return value, err
 	})
@@ -107,8 +157,13 @@ func (r *Reads[T]) DoSaved(ctx context.Context, disk *Disk, slot, memoryVersion,
 	if disk == nil || !disk.Enabled() || slot == "" || memoryVersion == "" || savedVersion == "" {
 		return r.Do(ctx, slot, memoryVersion, load)
 	}
+	var fresh []byte // encoded by this call's load, not yet on disk
 	return r.do(ctx, slot, memoryVersion, func(value T) {
 		disk.Keep(slot, savedVersion, func() ([]byte, error) { return encode(value) })
+	}, func(T) {
+		if fresh != nil {
+			disk.Put(slot, savedVersion, fresh)
+		}
 	}, func(ctx context.Context) (T, bool, error) {
 		if data, ok := disk.Get(slot, savedVersion); ok {
 			if value, err := decode(data); err == nil {
@@ -120,7 +175,7 @@ func (r *Reads[T]) DoSaved(ctx context.Context, disk *Disk, slot, memoryVersion,
 			return value, false, err
 		}
 		if data, err := encode(value); err == nil {
-			disk.Put(slot, savedVersion, data)
+			fresh = data
 		}
 		return value, true, nil
 	})

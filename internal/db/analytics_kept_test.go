@@ -641,3 +641,42 @@ func TestDashboardKeptHeldLoad(t *testing.T) {
 		require.Equal(t, int32(2), reads.Load())
 	})
 }
+
+func TestDashboardKeptHeldWhileWaitingForSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := openedDB(t)
+		insertSession(t, d, "session", "project", func(s *Session) {
+			s.StartedAt = new("2024-06-01T09:00:00Z")
+			s.MessageCount = 1
+		})
+		insertMessages(t, d, asstMsgAt("session", 0, "hello", "2024-06-01T09:00:00Z"))
+		reads := 0
+		dashboardPartsReadObserver = func([]string) { reads++ }
+		t.Cleanup(func() { dashboardPartsReadObserver = nil })
+		var releases []func()
+		for range bulkReadSlots {
+			release, ok := d.tryAcquireBulkRead()
+			require.True(t, ok)
+			releases = append(releases, release)
+		}
+
+		req := expiringContext{Context: t.Context(), done: make(chan struct{})}
+		result := make(chan error, 1)
+		go func() {
+			_, err := d.GetAnalyticsActivity(req, AnalyticsFilter{Timezone: "UTC"}, "day")
+			result <- err
+		}()
+		synctest.Wait()
+		close(req.done)
+		require.ErrorIs(t, <-result, context.DeadlineExceeded)
+		for _, release := range releases {
+			release()
+		}
+		synctest.Wait()
+		require.Equal(t, 1, reads)
+
+		_, err := d.GetAnalyticsHourOfWeek(t.Context(), AnalyticsFilter{Timezone: "UTC"})
+		require.NoError(t, err)
+		require.Equal(t, 1, reads)
+	})
+}
