@@ -301,7 +301,6 @@
   "message_content_copy_link": "Mesajın keçidini kopyala",
   "message_content_copied_message": "Mesaj kopyalandı",
   "message_content_copied": "Kopyalandı!",
-  "message_content_copy_path": "Yolu kopyala",
   "message_content_code_collapsed_with_language": "Kod bloku yığılıb · {language} · genişləndir",
   "message_content_code_collapsed": "Kod bloku yığılıb · genişləndir",
   "message_content_code_expanded_with_language": "Kod bloku genişləndirilib · {language} · yığ",

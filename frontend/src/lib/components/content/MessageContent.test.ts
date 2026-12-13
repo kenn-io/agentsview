@@ -4,6 +4,8 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
+import { collectSearchBlocks } from "../../search/block-text.js";
+import { domText } from "../../search/dom-text.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -174,112 +176,46 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
-  async function clickLink(target: string, type = "click", button = 0) {
-    await render(message({ content: `See [file](${target}).` }), {
-      session: session({ agent: "codex" }),
-    });
-    const link = document.querySelector<HTMLAnchorElement>(".text-content a")!;
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
-    link.dispatchEvent(event);
-    await tick();
-    return { link, event };
-  }
-
-  it("shows the path of a clicked file link instead of leaving the session", async () => {
-    const { link, event } = await clickLink("tip.py");
-    expect(event.defaultPrevented).toBe(true);
-    const input = link.nextElementSibling!.querySelector("input")!;
-    expect(input.value).toBe("tip.py");
-    link.click();
-    expect(document.querySelectorAll(".file-link-path")).toHaveLength(1);
-    // kit-ui's CopyButton imports its clipboard helper directly, past copyMock.
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    try {
-      await click('[aria-label="Copy path"]');
-      expect(writeText).toHaveBeenCalledWith("tip.py");
-    } finally {
-      Reflect.deleteProperty(navigator, "clipboard");
-    }
-  });
+  const shownCode = () =>
+    [...document.querySelectorAll(".text-content code")].map((code) => code.textContent);
 
   it.each([
-    "/home/me/app/tip.py:12",
-    "/sessions/codex/x",
-    "tip.py:12",
-    "tip.py:12-20",
-    "Makefile:12",
-    "Makefile:12#L12",
-    "C:/a/tip.py",
-    "/c:/src/file.ts",
-  ])("treats %s as a file path", async (target) => {
-    const { event } = await clickLink(target);
-    expect(event.defaultPrevented).toBe(true);
-    expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(target);
+    ["[tip.py](tip.py)", ["tip.py"]],
+    ["[`tip.py`](tip.py)", ["tip.py"]],
+    ["[`tip.py`](/home/me/app/tip.py:12)", ["tip.py", "/home/me/app/tip.py:12"]],
+    ["[x](/sessions/codex/x)", ["x", "/sessions/codex/x"]],
+    ["[x](tip.py:12:5)", ["x", "tip.py:12:5"]],
+    ["[x](tip.py:12-20)", ["x", "tip.py:12-20"]],
+    ["[x](Makefile:12#L12)", ["x", "Makefile:12#L12"]],
+    ["[C:/a/tip.py](C:/a/tip.py)", ["C:/a/tip.py"]],
+    [String.raw`[C:\a\tip.py](C:\a\tip.py)`, [String.raw`C:\a\tip.py`]],
+    ["[x](/c:/src/file.ts)", ["x", "/c:/src/file.ts"]],
+    ["[x](file:///home/me/app/tip.py)", ["x", "/home/me/app/tip.py"]],
+    ["[x](file:///C:/a/my%20tip.py)", ["x", "C:/a/my tip.py"]],
+    ["[x](file:C:/src/file.py)", ["x", "C:/src/file.py"]],
+    ["<file:///home/me/tip.py>", ["file:///home/me/tip.py"]],
+    ['<a href="tip.py">tip.py</a>', ["tip.py"]],
+  ])("shows the file link %s as code", async (source, shown) => {
+    await render(message({ content: `See ${source}.` }));
+    expect(document.querySelector(".text-content a")).toBeNull();
+    expect(document.querySelector(".text-content code code")).toBeNull();
+    expect(shownCode()).toEqual(shown);
   });
 
-  it.each([
-    ["file:///home/me/app/tip.py", "/home/me/app/tip.py"],
-    ["file:///C:/a/my%20tip.py", "C:/a/my tip.py"],
-    ["file:C:/src/file.py", "C:/src/file.py"],
-  ])("shows the path inside %s", async (target, path) => {
-    const { event } = await clickLink(target);
-    expect(event.defaultPrevented).toBe(true);
-    expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(path);
-  });
+  it.each(["http://host/sessions/claude/abc?msg=3", "?msg=3", "#notes", "mailto:me@example.com"])(
+    "keeps %s as a link",
+    async (target) => {
+      await render(message({ content: `See [file](${target}).` }));
+      expect(document.querySelector(".text-content a")!.getAttribute("href")).toBe(target);
+    },
+  );
 
-  it("shows a file link's path on browsers without URL.canParse", async () => {
-    const canParse = URL.canParse;
-    Reflect.set(URL, "canParse", undefined);
-    try {
-      const { event } = await clickLink("tip.py");
-      expect(event.defaultPrevented).toBe(true);
-    } finally {
-      Reflect.set(URL, "canParse", canParse);
-    }
-  });
-
-  it("keeps the session on a middle click and leaves a right click alone", async () => {
-    const { link, event } = await clickLink("tip.py", "auxclick", 2);
-    expect(event.defaultPrevented).toBe(false);
-    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
-    link.dispatchEvent(middle);
-    await tick();
-    expect(middle.defaultPrevented).toBe(true);
-    expect(link.nextElementSibling!.querySelector("input")!.value).toBe("tip.py");
-  });
-
-  it.each([
-    "https://example.com",
-    "http://host/sessions/claude/abc?msg=3",
-    "?msg=3",
-    "tel:123",
-    "sms:123",
-  ])("leaves %s to the browser", async (target) => {
-    // jsdom logs "not implemented" for real navigation, so cancel after the handler.
-    let prevented: boolean | undefined;
-    const stop = (event: Event) => {
-      prevented = event.defaultPrevented;
-      event.preventDefault();
-    };
-    document.addEventListener("click", stop);
-    try {
-      await clickLink(target);
-    } finally {
-      document.removeEventListener("click", stop);
-    }
-    expect(prevented).toBe(false);
-    expect(document.querySelector(".file-link-path")).toBeNull();
-  });
-
-  it("adds no searchable text when showing a path", async () => {
-    await render(message({ content: "See [file](tip.py)." }));
-    const block = document.querySelector<HTMLElement>(".text-content")!;
-    const before = block.textContent;
-    block.querySelector("a")!.click();
-    await tick();
-    expect(document.querySelector(".file-link-path")).not.toBeNull();
-    expect(block.textContent).toBe(before);
+  it("searches the text a file link is shown as", async () => {
+    const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
+    await render(source);
+    const shown = domText(document.querySelector(".text-content")!);
+    expect(shown).toContain("tip.py /home/me/app/tip.py:12");
+    expect(collectSearchBlocks(source)[0]!.text).toBe(shown);
   });
 
   it("copies a message link without the current session filters", async () => {

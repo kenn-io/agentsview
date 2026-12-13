@@ -228,18 +228,26 @@ describe("renderMarkdown", () => {
     });
   });
 
-  describe("file path link targets", () => {
-    const source = "[a](tip.py:12) [a](javascript:1)";
+  describe("file links as text", () => {
+    const source = "[a](tip.py:12) [b](javascript:1) [c](%3Cimg%3E.py)";
     const targets = (html: string) =>
       [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
-    it("keeps file path targets only when asked", () => {
-      expect(targets(renderMarkdown(source))).toEqual([null, null]);
-      expect(targets(renderMarkdown(source, { keepFilePathLinks: true }))).toEqual([
+    it("replaces file links with escaped text only when asked", () => {
+      const untouched = [null, null, "%3Cimg%3E.py"];
+      expect(targets(renderMarkdown(source))).toEqual(untouched);
+
+      const dom = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect([...dom.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+        "a",
         "tip.py:12",
-        null,
+        "c",
+        "<img>.py",
       ]);
-      expect(targets(renderMarkdown(`${source} `))).toEqual([null, null]);
+      expect(dom.querySelector("img")).toBeNull();
+      expect(targets(dom.innerHTML)).toEqual([null]);
+
+      expect(targets(renderMarkdown(`${source} `))).toEqual(untouched);
     });
   });
 

@@ -299,7 +299,6 @@
   "message_content_copy_link": "Copy link to message",
   "message_content_copied_message": "Copied message",
   "message_content_copied": "Copied!",
-  "message_content_copy_path": "Copy path",
   "message_content_code_collapsed_with_language": "Code block collapsed · {language} · Expand",
   "message_content_code_collapsed": "Code block collapsed · Expand",
   "message_content_code_expanded_with_language": "Code block expanded · {language} · Collapse",

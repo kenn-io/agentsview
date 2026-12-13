@@ -293,7 +293,6 @@
   "message_content_copy_link": "複製訊息連結",
   "message_content_copied_message": "訊息已複製",
   "message_content_copied": "已複製！",
-  "message_content_copy_path": "複製路徑",
   "message_content_code_collapsed_with_language": "程式碼區塊已摺疊 · {language} · 展開",
   "message_content_code_collapsed": "程式碼區塊已摺疊 · 展開",
   "message_content_code_expanded_with_language": "程式碼區塊已展開 · {language} · 摺疊",

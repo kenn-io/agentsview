@@ -299,7 +299,6 @@
   "message_content_copy_link": "Copier le lien du message",
   "message_content_copied_message": "Message copié",
   "message_content_copied": "Copié !",
-  "message_content_copy_path": "Copier le chemin",
   "message_content_code_collapsed_with_language": "Bloc de code replié · {language} · Développer",
   "message_content_code_collapsed": "Bloc de code replié · Développer",
   "message_content_code_expanded_with_language": "Bloc de code déplié · {language} · Replier",

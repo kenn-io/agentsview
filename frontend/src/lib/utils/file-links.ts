@@ -1,6 +1,3 @@
-import { mount, unmount } from "svelte";
-import { CopyButton } from "@kenn-io/kit-ui";
-import { m } from "../i18n/index.js";
 import { decodePathSegment } from "../stores/router.svelte.js";
 
 /**
@@ -21,52 +18,25 @@ function linkPath(href: string): string {
 }
 
 /**
- * Action: a click on a markdown link that names a file shows the path beside
- * the link instead of loading it as an AgentsView page.
+ * Replace each link that names a file with its text as code, followed by the
+ * path when the two differ. Loading such a link would open an AgentsView page.
  */
-export function revealFileLinks(node: HTMLElement) {
-  const buttons: ReturnType<typeof mount>[] = [];
+export function replaceFileLinks(root: HTMLElement): void {
+  for (const link of root.querySelectorAll("a[href]")) {
+    const href = link.getAttribute("href")!.trim();
+    if (!href || !isFilePathHref(href)) continue;
 
-  function handleClick(event: MouseEvent) {
-    // auxclick also fires for the right button, which keeps its context menu.
-    if (event.type === "auxclick" && event.button !== 1) return;
-    const link = (event.target as Element).closest(".markdown a[href]");
-    const href = link?.getAttribute("href");
-    if (!link || !href || !isFilePathHref(href)) return;
-    event.preventDefault();
-    if (link.nextElementSibling?.classList.contains("file-link-path")) return;
-
+    const code = (value: string, className = "") => {
+      const element = link.ownerDocument.createElement("code");
+      element.textContent = value;
+      if (className) element.className = className;
+      return element;
+    };
+    const text = link.textContent!.trim();
     const path = linkPath(href);
-    const reveal = document.createElement("span");
-    reveal.className = "file-link-path";
-    const input = document.createElement("input");
-    input.readOnly = true;
-    input.value = path;
-    input.style.width = `${path.length}ch`; // exact in the monospace font
-    input.setAttribute("aria-label", path);
-    reveal.append(input);
-    link.after(reveal);
-    buttons.push(
-      mount(CopyButton, {
-        target: reveal,
-        props: {
-          text: path,
-          ariaLabel: m.message_content_copy_path(),
-          title: m.message_content_copy_path(),
-          copiedAriaLabel: m.message_content_copied(),
-          copiedTitle: m.message_content_copied(),
-        },
-      }),
-    );
+    // A link around an image has no text, so the image stays as it is.
+    const label = text ? [code(link.textContent!)] : [...link.childNodes];
+    const matches = text === path || text === decodePathSegment(href);
+    link.replaceWith(...label, ...(matches ? [] : [" ", code(path, "file-link-target")]));
   }
-
-  node.addEventListener("click", handleClick);
-  node.addEventListener("auxclick", handleClick);
-  return {
-    destroy() {
-      node.removeEventListener("click", handleClick);
-      node.removeEventListener("auxclick", handleClick);
-      for (const button of buttons) void unmount(button);
-    },
-  };
 }

@@ -10,7 +10,7 @@ import {
 // kit-ui-check-ignore: app renderer sanitizes the custom marked output above; migrating to kit-ui createMarkdownRenderer needs a dedicated behavior-preserving pass.
 import DOMPurify, { type UponSanitizeAttributeHookEvent } from "dompurify";
 import { LRUCache } from "./cache.js";
-import { LINE_OR_DRIVE_PATH } from "./file-links.js";
+import { LINE_OR_DRIVE_PATH, replaceFileLinks } from "./file-links.js";
 import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
 import { AssetsService } from "../api/generated/index.js";
 
@@ -973,8 +973,8 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
-  /** Keep `file:`, drive-path, and `name:line` link targets, for callers that handle the click. */
-  keepFilePathLinks?: boolean;
+  /** Show links that name files as plain code instead of links. */
+  fileLinksAsText?: boolean;
 }
 
 function keepFilePathHref(node: Element, data: UponSanitizeAttributeHookEvent): void {
@@ -987,13 +987,23 @@ function keepFilePathHref(node: Element, data: UponSanitizeAttributeHookEvent): 
   }
 }
 
+function sanitizeWithFileLinksAsText(html: string): string {
+  // The hook lets `file:`, drive-path, and `name:line` targets survive long
+  // enough to be shown. replaceFileLinks removes every link that has one.
+  DOMPurify.addHook("uponSanitizeAttribute", keepFilePathHref);
+  const body = DOMPurify.sanitize(html, { RETURN_DOM: true }) as HTMLElement;
+  DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
+  replaceFileLinks(body);
+  return body.innerHTML;
+}
+
 export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
   if (!text) return "";
 
   const renderUnknownXmlBlocksAsPreformatted =
     options.renderUnknownXmlBlocksAsPreformatted === true;
-  const keepFilePathLinks = options.keepFilePathLinks === true;
-  const modeIndex = (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (keepFilePathLinks ? 2 : 0);
+  const fileLinksAsText = options.fileLinksAsText === true;
+  const modeIndex = (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (fileLinksAsText ? 2 : 0);
   const cached = cache.get(text)?.[modeIndex];
   if (cached !== undefined) return cached;
 
@@ -1001,9 +1011,7 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
   const html = markdownParser.parser(resolved) as string;
-  if (keepFilePathLinks) DOMPurify.addHook("uponSanitizeAttribute", keepFilePathHref);
-  const safe = DOMPurify.sanitize(html);
-  if (keepFilePathLinks) DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
+  const safe = fileLinksAsText ? sanitizeWithFileLinksAsText(html) : DOMPurify.sanitize(html);
 
   const entry: RenderCacheEntry = cache.get(text) ?? [];
   entry[modeIndex] = safe;
