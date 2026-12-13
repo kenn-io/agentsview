@@ -226,7 +226,7 @@ describe("AppHeader export actions", () => {
   it.each([
     [false, true],
     [true, false],
-  ])("shows the logo and name outside Kenn only (hosted: %s)", async (hosted, shown) => {
+  ])("shows the logo and name only without a host app (hosted: %s)", async (hosted, shown) => {
     document.documentElement.toggleAttribute("data-kit-host", hosted);
     onTestFinished(() => document.documentElement.removeAttribute("data-kit-host"));
     component = mount(AppHeader, { target: document.body });

@@ -246,8 +246,8 @@
     });
   }
 
-  // With both of these gone there is nothing to read on the page, so one
-  // message replaces the charts. Any other failure stays in its own panel.
+  // These two lead the page. When neither has anything to show, one message
+  // replaces the charts; any other failure stays in its own panel.
   const loadFailed = $derived(
     analytics.errors.summary !== null && analytics.summary === null &&
     analytics.errors.heatmap !== null && analytics.heatmap === null,

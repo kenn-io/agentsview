@@ -128,8 +128,8 @@
     sessions.activeSession?.file_path ?? "",
   );
 
-  // main.ts marks <html> when the Kenn desktop app hosts the page.
-  const hostedByKenn = document.documentElement.hasAttribute("data-kit-host");
+  // main.ts marks <html> when a host app embeds the page.
+  const hosted = document.documentElement.hasAttribute("data-kit-host");
 </script>
 
 {#snippet searchField()}
@@ -188,8 +188,8 @@
         <MenuIcon size="16" strokeWidth="2" aria-hidden="true" />
       </button>
     {/if}
-    <!-- Kenn's tab already names the app there. -->
-    {#if !hostedByKenn}
+    <!-- A host's tab already names the app. -->
+    {#if !hosted}
       <button
         class="header-home"
         onclick={() => router.navigate("sessions")}

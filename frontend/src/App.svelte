@@ -1078,7 +1078,8 @@
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: 8px;
-    padding: 10px 18px;
+    /* The close button has padding of its own. */
+    padding: 10px 11px 10px 18px;
     box-shadow: 0 6px 24px var(--overlay-bg);
     z-index: var(--z-overlay);
     font-size: 13px;
