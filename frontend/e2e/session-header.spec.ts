@@ -396,6 +396,57 @@ for (const width of [320, 360, 400]) {
 const PHONE_SESSION = "test-session-duration-showcase";
 const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
 
+for (const width of [320, 390]) {
+  test(`phone-width header keeps transcript warnings reachable at ${width}px`, async ({ page }) => {
+    await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          agent: "antigravity-cli",
+          transcript_fidelity: "summary",
+          parser_malformed_lines: 12,
+          decode_confidence: "low",
+          health_grade: "A",
+          total_output_tokens: 1234567,
+          has_total_output_tokens: true,
+          peak_context_tokens: 765432,
+          has_peak_context_tokens: true,
+        },
+      });
+    });
+    // The session list's agent wins over the session details.
+    await trackRoute(page, "**/api/v1/sessions/sidebar-index**", async (route) => {
+      const response = await route.fetch();
+      const index = await response.json();
+      for (const row of index.sessions ?? []) {
+        if (row.id === PHONE_SESSION) row.agent = "antigravity-cli";
+      }
+      await route.fulfill({ response, json: index });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/sessions/${PHONE_SESSION}`);
+
+    for (const selector of [".summary-badge", ".malformed-badge", ".decode-badge"]) {
+      const badge = page.locator(selector);
+      await expect(badge).toBeVisible();
+      await expect(async () => {
+        const reachable = await badge.evaluate((el) => {
+          el.scrollIntoView({ inline: "nearest", block: "nearest" });
+          const box = el.getBoundingClientRect();
+          const y = box.top + box.height / 2;
+          return [box.left + 2, box.right - 2].every((x) =>
+            el.contains(document.elementFromPoint(x, y)),
+          );
+        });
+        expect(reachable, selector).toBe(true);
+      }).toPass({ timeout: 5_000 });
+    }
+  });
+}
+
 test("usage figures stay clear of the health grade on a phone", async ({ page }) => {
   await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
     const response = await route.fetch();

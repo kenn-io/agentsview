@@ -1169,14 +1169,19 @@
     }
 
     /* Short of room, the model name ellipsizes so the figures and grade
-       stay in view. */
+       stay in view. The warning badges keep their widths, and the strip
+       scrolls to them. */
     .meta-identity {
       flex-shrink: 1;
-      overflow: hidden;
+      min-width: min-content;
     }
 
+    /* The model leads the group here, so only its column can narrow. */
     .meta-identity:has(.model-badge) {
-      min-width: min(6em, 30cqi);
+      display: grid;
+      grid-auto-flow: column;
+      grid-template-columns: minmax(min(6em, 30cqi), max-content);
+      grid-auto-columns: max-content;
     }
 
     .meta-stats :global(.cost-badge) {
