@@ -5,7 +5,11 @@ or frontend dependencies. Use the `Makefile` as the command reference.
 
 ## CI path filters
 
-Update the CI path filters when adding a reader of files in another lane.
+Update the CI path filters when adding a reader of files in another lane. Pushes
+to `main` compare against the last passing `main` push run (falling back to all
+lanes when unavailable or on forced pushes), so frontend-only and docs-only
+merges skip unchanged Go and Windows shards without hiding an earlier failing or
+cancelled push.
 
 ## Merge queue checks
 
