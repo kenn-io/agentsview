@@ -387,6 +387,18 @@ func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
 		require.Len(t, merged, 1)
 		assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
 	})
+	t.Run("unknown parent replaced by nested checkout", func(t *testing.T) {
+		parent := old
+		parent.Resolution = export.ProjectResolutionUnknown
+		nested := replacement
+		identity := *replacement.Identity
+		identity.RootKey = "nested-checkout-path"
+		nested.Identity = &identity
+		nested.LocalAncestorRootKeys = []string{parent.Identity.RootKey}
+		merged := MergeRepositoryTouchEvidence([]export.ProjectReference{parent}, []export.ProjectReference{nested})
+		require.Len(t, merged, 1)
+		assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
+	})
 	t.Run("changed legacy root key", func(t *testing.T) {
 		fresh := replacement
 		identity := *replacement.Identity

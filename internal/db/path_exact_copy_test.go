@@ -93,6 +93,10 @@ func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
 		require.NoError(t, destination.UpsertSession(ctx, session))
 		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = ? WHERE session_id = ?`, newURL, newURL, tc.freshExact, tc.id)
 		require.NoError(t, err)
+		if tc.id == "nested-unverified" {
+			require.NoError(t, reconcileProjectIdentityAggregateKeyExec(ctx, source.getWriter(), "local", "/work/app", oldURL, []string{tc.id}))
+			require.NoError(t, reconcileProjectIdentityAggregateKeyExec(ctx, destination.getWriter(), "local", "/work/app", newURL, []string{tc.id}))
+		}
 	}
 	require.NoError(t, source.Close())
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
@@ -102,4 +106,8 @@ func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
 		require.Equal(t, tc.want, remote, tc.id)
 		require.Equal(t, tc.wantRecorded, recorded, tc.id)
 	}
+	observations, err := destination.ListProjectIdentityObservations(ctx, []string{"nested-unverified"})
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	require.Equal(t, newURL, observations[0].GitRemote)
 }
