@@ -400,6 +400,10 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	failedByteBound := SyncStats{fileFailures: 1}
 	failedByteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
 	assert.True(t, failedByteBound.FileRetryBatch().FullSync)
+	failedS3 := SyncStats{fileFailures: 1}
+	failedS3.retainFailedPath("local-path")
+	failedS3.retainFailedPath("s3://bucket/host/raw/claude/session.jsonl")
+	assert.Equal(t, WatchBatch{FullSync: true}, failedS3.FileRetryBatch())
 }
 
 func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {

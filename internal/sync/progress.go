@@ -753,7 +753,7 @@ func (s *SyncStats) retainFailedPath(path string) {
 	if s.fileRetryOverflow || slices.Contains(s.fileRetryPaths, path) {
 		return
 	}
-	if path == "" || len(s.fileRetryPaths) >= reconciliationRetryPathLimit || reconciliationRetryPathBytes(s.fileRetryPaths)+len(path) > reconciliationRetryPathByteLimit {
+	if path == "" || isS3SourcePath(path) || len(s.fileRetryPaths) >= reconciliationRetryPathLimit || reconciliationRetryPathBytes(s.fileRetryPaths)+len(path) > reconciliationRetryPathByteLimit {
 		s.fileRetryOverflow = true
 		s.fileRetryPaths = nil
 		return
