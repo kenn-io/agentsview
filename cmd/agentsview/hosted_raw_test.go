@@ -490,6 +490,7 @@ func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
 		setTestHome(t, t.TempDir())
+		t.Setenv("T3CODE_HOME", t.TempDir())
 
 		// Configure an S3 root on claude (which normally supports raw capture).
 		configBody := "claude_project_dirs = [\"s3://bucket/claude\"]\n"
