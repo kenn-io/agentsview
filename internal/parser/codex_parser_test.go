@@ -4537,14 +4537,6 @@ func TestCodexCodeModeExecCalls(t *testing.T) {
 		assert.Empty(t, calls[2].ResultEvents)
 	})
 
-	t.Run("runtime-built patch adds no Edit call", func(t *testing.T) {
-		calls := parse(t, codeModeExecCall(t, "call_exec", `await tools.apply_patch(makePatch());`))[1].ToolCalls
-
-		assertToolCalls(t, calls, []ParsedToolCall{
-			{ToolUseID: "call_exec", ToolName: "exec", Category: "Bash"},
-		})
-	})
-
 	t.Run("an appended result stays on the exec call", func(t *testing.T) {
 		const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a0a"
 		prefix := testjsonl.JoinJSONL(

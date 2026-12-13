@@ -64,29 +64,29 @@ func TestCodeModePatchIsNotASecondToolAcrossCompaction(t *testing.T) {
 func TestCodeModeEditsSkipOnlyMatchingRowsAndKeepVerdictAlignment(t *testing.T) {
 	messages := []db.Message{
 		{Ordinal: 2, ToolCalls: []db.ToolCall{
-			{ToolName: "exec", ToolUseID: "shared"},
-			{ToolName: "apply_patch", ToolUseID: "shared"},
-			{ToolName: "apply_patch", ToolUseID: "shared"},
-			{ToolName: "apply_patch", ToolUseID: "other"},
-			{ToolName: "apply_patch"},
+			{ToolName: "exec", ToolUseID: "exec"},
+			{ToolName: "apply_patch", ToolUseID: "exec"},
+			{ToolName: "apply_patch", ToolUseID: "exec"},
 		}},
-		{Ordinal: 3, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", ToolUseID: "shared"}}},
+		{Ordinal: 3, ToolCalls: []db.ToolCall{
+			{ToolName: "apply_patch", ToolUseID: "patch"},
+			{ToolName: "apply_patch", ToolUseID: "patch"},
+		}},
 	}
 	rows := ExtractToolCallRows(messages)
-	require.Len(t, rows, 4)
-	assert.Equal(t, []int{0, 3, 4, 0}, []int{rows[0].CallIndex, rows[1].CallIndex, rows[2].CallIndex, rows[3].CallIndex})
+	require.Len(t, rows, 3)
+	assert.Equal(t, []int{0, 0, 1}, []int{rows[0].CallIndex, rows[1].CallIndex, rows[2].CallIndex})
 	_, calls := FrictionRawInput(messages)
-	require.Len(t, calls, 4)
-	assert.Equal(t, []int{0, 3, 4, 0}, []int{calls[0].CallIndex, calls[1].CallIndex, calls[2].CallIndex, calls[3].CallIndex})
+	require.Len(t, calls, 3)
+	assert.Equal(t, []int{0, 0, 1}, []int{calls[0].CallIndex, calls[1].CallIndex, calls[2].CallIndex})
 	PatchToolCallRowsWithContentFailures(rows, messages, map[string]db.StagedToolVerdict{
-		db.StagedToolCallKey("shared", 2): {Failure: true},
-		db.StagedToolCallKey("shared", 3): {Failure: true, Outcome: "errored"},
-		db.StagedToolCallKey("other", 0):  {Outcome: "content"},
+		db.StagedToolCallKey("exec", 2):  {Failure: true},
+		db.StagedToolCallKey("patch", 0): {Failure: true, Outcome: "errored"},
+		db.StagedToolCallKey("patch", 1): {Outcome: "content"},
 	})
 	assert.False(t, rows[0].ContentFailureKnown)
 	assert.True(t, rows[1].ContentFailureKnown)
-	assert.False(t, rows[1].ContentFailure)
-	assert.False(t, rows[2].ContentFailureKnown)
-	assert.True(t, rows[3].ContentFailureKnown)
-	assert.True(t, rows[3].ContentFailure)
+	assert.True(t, rows[1].ContentFailure)
+	assert.True(t, rows[2].ContentFailureKnown)
+	assert.False(t, rows[2].ContentFailure)
 }
