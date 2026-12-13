@@ -6207,6 +6207,9 @@ func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) 
 	spaced := filepath.Join(t.TempDir(), "repo ")
 	if runtime.GOOS != "windows" {
 		require.NoError(t, os.Mkdir(spaced, 0o755))
+		var err error
+		spaced, err = filepath.EvalSymlinks(spaced)
+		require.NoError(t, err)
 	}
 	// Windows normalizes trailing spaces on disk, so exercise source spelling
 	// without probing the filesystem there.
