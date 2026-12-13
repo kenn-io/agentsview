@@ -255,7 +255,8 @@ describe("renderMarkdown", () => {
         renderMarkdown("[![logo](a.png) guide](docs/a.md)", { fileLinksAsText: true }),
       );
       expect(dom.querySelector("a")).toBeNull();
-      expect(dom.querySelector("img")?.getAttribute("alt")).toBe("logo");
+      expect(dom.querySelector("code img")?.getAttribute("alt")).toBe("logo");
+      expect(dom.querySelector("code")?.textContent).toBe(" guide");
       expect(dom.textContent?.trim()).toBe("guide docs/a.md");
     });
   });

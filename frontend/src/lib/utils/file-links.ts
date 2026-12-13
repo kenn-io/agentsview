@@ -29,9 +29,9 @@ export function replaceFileLinks(root: ParentNode): void {
     };
     const text = link.textContent!.trim();
     const path = decodePathSegment(href);
-    // An image stays as it is, along with any text beside it.
-    const label =
-      text && !link.querySelector("img") ? [code(link.textContent!)] : [...link.childNodes];
+    // An image stays as it is, inside the code when text sits beside it.
+    const label = text ? [code(link.textContent!)] : [...link.childNodes];
+    if (text && link.querySelector("img")) label[0]!.firstChild!.replaceWith(...link.childNodes);
     link.replaceWith(...label, ...(text === path ? [] : [" ", code(path, "file-link-target")]));
   }
 }
