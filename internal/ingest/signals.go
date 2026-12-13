@@ -120,11 +120,14 @@ func PatchToolCallRowsWithContentFailures(
 	occurrences := make(map[string]int)
 	for _, message := range messages {
 		for _, call := range message.ToolCalls {
+			occurrence := occurrences[call.ToolUseID]
+			occurrences[call.ToolUseID] = occurrence + 1
+			if IsCodeModeEdit(message, call) {
+				continue
+			}
 			if index >= len(rows) {
 				return
 			}
-			occurrence := occurrences[call.ToolUseID]
-			occurrences[call.ToolUseID] = occurrence + 1
 			if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
 				rows[index].ContentFailure = verdict.Failure
 				rows[index].ContentFailureKnown = true
@@ -157,7 +160,11 @@ func ComputeSignalsFromToolRows(
 	} else if parser.AgentType(session.Agent).HasConversationContext() {
 		compactionCount = contextPressure.CompactionCount
 	}
-	midTaskCount := signals.CountMidTaskCompactions(boundaries, signals.CallOrdinals(rows))
+	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
+	for _, row := range rows {
+		ordinalRows = append(ordinalRows, signals.ToolCallOrdinal{MessageOrdinal: row.MessageOrdinal, ToolName: row.ToolName})
+	}
+	midTaskCount := signals.CountMidTaskCompactions(boundaries, ordinalRows)
 	finalStreak := ComputeFinalStreak(rows)
 	hasContextData := session.HasPeakContextTokens
 	if !hasContextData {
@@ -260,11 +267,20 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 	return update
 }
 
+// IsCodeModeEdit identifies a per-file display row added to an exec call.
+func IsCodeModeEdit(message db.Message, call db.ToolCall) bool {
+	return call.ToolName == "apply_patch" && call.ToolUseID != "" && len(message.ToolCalls) > 0 &&
+		message.ToolCalls[0].ToolName == "exec" && message.ToolCalls[0].ToolUseID == call.ToolUseID
+}
+
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	rows := make([]signals.ToolCallRow, 0)
 	for _, message := range messages {
 		for callIndex, call := range message.ToolCalls {
+			if IsCodeModeEdit(message, call) {
+				continue
+			}
 			db.RestoreToolCallResultContent(&call)
 			status := ""
 			if count := len(call.ResultEvents); count > 0 {
@@ -287,7 +303,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.
 func ComputeFinalStreak(rows []signals.ToolCallRow) int {
 	streak := 0
-	for _, row := range slices.Backward(signals.ProviderCalls(rows)) {
+	for _, row := range slices.Backward(rows) {
 		if !signals.IsFailure(row) {
 			break
 		}

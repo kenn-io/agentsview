@@ -726,7 +726,6 @@ func isContextCommand(command string) bool {
 func RunawayToolLoopSpan(
 	calls []ToolCallRow,
 ) (first, last CallPos, n int, ok bool) {
-	calls = ProviderCalls(calls)
 	if len(calls) < 12 {
 		return CallPos{}, CallPos{}, 0, false
 	}

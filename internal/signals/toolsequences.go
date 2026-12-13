@@ -79,9 +79,7 @@ func ExtractToolSequences(calls []ToolCallRow, complete bool) ToolSequences {
 	activeStart := -1
 	for i, call := range calls {
 		wasActive := state.Active != nil
-		fact := SequenceFactFor(call)
-		fact.Split = i > 0 && SameProviderCall(calls[i-1], call)
-		observed, recovered := state.Step(fact)
+		observed, recovered := state.Step(SequenceFactFor(call))
 		observed.ToolUseID = call.ToolUseID
 		result.Calls = append(result.Calls, observed)
 		if !wasActive && state.Active != nil {
@@ -106,8 +104,6 @@ type ToolSequenceFact struct {
 	Outcome        ToolOutcome `json:"outcome"`
 	InputHash      string      `json:"input_hash,omitempty"`
 	NormalizedHash string      `json:"normalized_hash,omitempty"`
-	// Split marks a further row of the previous row's provider call.
-	Split bool `json:"split,omitempty"`
 }
 
 type ToolSequenceProgress struct {
@@ -137,11 +133,6 @@ func SequenceFactFor(call ToolCallRow) ToolSequenceFact {
 // Step applies the same adjacent-call and same-message rules for full and tail replay.
 func (s *ToolSequenceContinuation) Step(call ToolSequenceFact) (ToolCallOutcome, *ToolSequenceProgress) {
 	observed := ToolCallOutcome{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, ToolName: call.ToolName, Outcome: call.Outcome, Repeat: ToolRepeatNone}
-	// The next call compares with the provider call, so a split row leaves the
-	// sequence state on the call's first row.
-	if call.Split {
-		return observed, nil
-	}
 	if call.MessageOrdinal > s.Previous.MessageOrdinal {
 		observed.Repeat = compareSequenceInputs(s.Previous, call)
 	}

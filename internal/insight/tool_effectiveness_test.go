@@ -88,6 +88,22 @@ func TestBuildToolEffectivenessPrompt_IssueExample(t *testing.T) {
 	assert.Equal(t, map[int]bool{0: true, 1: true, 2: true, 3: true, 4: true}, ev.sentOrdinals)
 }
 
+func TestBuildToolEffectivenessPrompt_CodeModeEdits(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	seedToolEffectivenessSession(t, d, "code-mode", "clean",
+		db.Message{SessionID: "code-mode", Ordinal: 0, Role: "user", Content: "edit files"},
+		toolEffectivenessMessage("code-mode", 1,
+			toolEffectivenessCall("exec", "call", "script", "done", "completed"),
+			toolEffectivenessCall("apply_patch", "call", "patch", "", ""),
+			toolEffectivenessCall("apply_patch", "call", "patch", "", ""),
+		),
+	)
+	prompt, ev := buildToolEffectiveness(t, d, "code-mode")
+	assert.Equal(t, 1, ev.CallCount)
+	assert.Empty(t, ev.Omissions)
+	assert.NotContains(t, prompt, "no result recorded")
+}
+
 // churningStore reports a new transcript revision on every session read.
 type churningStore struct {
 	db.Store

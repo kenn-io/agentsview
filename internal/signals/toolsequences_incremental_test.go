@@ -1,7 +1,6 @@
 package signals
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,27 +122,4 @@ func TestToolSequenceRepeatsIncludeSuccessfulCalls(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, count)
-}
-
-func TestToolSequenceSplitRowsKeepTheProviderCallPrevious(t *testing.T) {
-	var calls []ToolCallRow
-	for ordinal, id := range []string{"call-1", "call-2"} {
-		calls = append(calls,
-			ToolCallRow{MessageOrdinal: ordinal, ToolUseID: id, ToolName: "exec", InputJSON: "script", EventStatus: "errored"},
-			ToolCallRow{MessageOrdinal: ordinal, CallIndex: 1, ToolUseID: id, ToolName: "apply_patch", InputJSON: "patch"},
-		)
-	}
-	second := CallPos{MessageOrdinal: 1}
-
-	full := ExtractToolSequences(calls, false)
-	assert.Equal(t, ToolRepeatIdentical, full.Calls[2].Repeat)
-	assert.False(t, full.Calls[2].ToolChanged)
-
-	state := SeedIncrementalState(calls[:2], nil, "", "", nil, nil, 0, 0, 0)
-	_, changes := state.FoldToolSequences(calls[2:], nil, false)
-	index := slices.IndexFunc(changes, func(c ToolObservationChange) bool { return c.Position == second })
-	require.GreaterOrEqual(t, index, 0)
-	require.NotNil(t, changes[index].Call)
-	assert.Equal(t, ToolRepeatIdentical, changes[index].Call.Repeat)
-	assert.False(t, changes[index].Call.ToolChanged)
 }

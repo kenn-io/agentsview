@@ -60,3 +60,33 @@ func TestCodeModePatchIsNotASecondToolAcrossCompaction(t *testing.T) {
 
 	assert.Zero(t, got.MidTaskCompactionCount)
 }
+
+func TestCodeModeEditsSkipOnlyMatchingRowsAndKeepVerdictAlignment(t *testing.T) {
+	messages := []db.Message{
+		{Ordinal: 2, ToolCalls: []db.ToolCall{
+			{ToolName: "exec", ToolUseID: "shared"},
+			{ToolName: "apply_patch", ToolUseID: "shared"},
+			{ToolName: "apply_patch", ToolUseID: "shared"},
+			{ToolName: "apply_patch", ToolUseID: "other"},
+			{ToolName: "apply_patch"},
+		}},
+		{Ordinal: 3, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", ToolUseID: "shared"}}},
+	}
+	rows := ExtractToolCallRows(messages)
+	require.Len(t, rows, 4)
+	assert.Equal(t, []int{0, 3, 4, 0}, []int{rows[0].CallIndex, rows[1].CallIndex, rows[2].CallIndex, rows[3].CallIndex})
+	_, calls := FrictionRawInput(messages)
+	require.Len(t, calls, 4)
+	assert.Equal(t, []int{0, 3, 4, 0}, []int{calls[0].CallIndex, calls[1].CallIndex, calls[2].CallIndex, calls[3].CallIndex})
+	PatchToolCallRowsWithContentFailures(rows, messages, map[string]db.StagedToolVerdict{
+		db.StagedToolCallKey("shared", 2): {Failure: true},
+		db.StagedToolCallKey("shared", 3): {Failure: true, Outcome: "errored"},
+		db.StagedToolCallKey("other", 0):  {Outcome: "content"},
+	})
+	assert.False(t, rows[0].ContentFailureKnown)
+	assert.True(t, rows[1].ContentFailureKnown)
+	assert.False(t, rows[1].ContentFailure)
+	assert.False(t, rows[2].ContentFailureKnown)
+	assert.True(t, rows[3].ContentFailureKnown)
+	assert.True(t, rows[3].ContentFailure)
+}

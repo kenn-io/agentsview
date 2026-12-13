@@ -184,6 +184,9 @@ func (out *sessionDiagnosis) readMessages(ctx context.Context, svc service.Sessi
 				out.Context = append(out.Context, diagnosisContext{m.Ordinal, m.Timestamp, m.Model, m.ContextTokens})
 			}
 			for i, c := range m.ToolCalls {
+				if ingest.IsCodeModeEdit(m, c) {
+					continue
+				}
 				if c.SubagentSessionID != "" && !linked[c.SubagentSessionID] {
 					out.ChildLinks = append(out.ChildLinks, diagnosisChildLink{new(m.Ordinal), c.ToolName, c.SubagentSessionID})
 					linked[c.SubagentSessionID] = true
@@ -195,7 +198,7 @@ func (out *sessionDiagnosis) readMessages(ctx context.Context, svc service.Sessi
 						out.LargeResults = out.LargeResults[:10]
 					}
 				}
-				calls = append(calls, signals.ToolCallRow{ToolName: c.ToolName, InputJSON: c.InputJSON, MessageOrdinal: m.Ordinal, CallIndex: i})
+				calls = append(calls, signals.ToolCallRow{ToolName: c.ToolName, InputJSON: c.InputJSON, MessageOrdinal: m.Ordinal, CallIndex: db.ResolvedToolCallIndex(i, c)})
 			}
 		}
 		if len(page.Messages) < db.MaxMessageLimit {
