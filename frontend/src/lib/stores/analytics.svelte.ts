@@ -29,6 +29,7 @@ import {
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
+import { panelReads } from "../utils/limit.js";
 
 export const ANALYTICS_DEFAULT_WINDOW_DAYS = 365;
 
@@ -529,10 +530,13 @@ class AnalyticsStore {
     this.loading[panel] = !hasExistingData();
     const started = performance.now();
     const liveQuery = this.currentLiveQuery;
-    const liveStep = liveQuery.start(panel, started);
+    let liveStep = 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const data = await fetchRequest({ signal });
+      const data = await panelReads.run(() => {
+        liveStep = liveQuery.start(panel, performance.now());
+        return fetchRequest({ signal });
+      }, signal);
       if (this.versions[panel] === v) {
         onSuccess(data);
         this.errors[panel] = null;

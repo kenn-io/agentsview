@@ -2,6 +2,7 @@ import { excludedModelGroups, groupedModelCsv, toggleGroupedModel } from "../uti
 import { m } from "../i18n/index.js";
 import { queryStepFrom, refreshScopeKey, type QueryStep } from "../utils/refresh.js";
 import { LiveQuery } from "../utils/liveQuery.svelte.js";
+import { panelReads } from "../utils/limit.js";
 import type { UsagePairwiseDimension } from "../api/types/usage.js";
 import {
   UsageService,
@@ -87,6 +88,8 @@ function emptyPairwiseSelection(): UsagePairwiseSelection {
 }
 
 export type UsageMode = "cost" | "token";
+
+type PanelStep = ReturnType<UsageStore["panelStep"]>;
 
 class UsageStore {
   from: string = $state(rollingRange(DEFAULT_WINDOW_DAYS).from);
@@ -273,9 +276,13 @@ class UsageStore {
     // Only the total matters, so skip the rest.
     const signal = this.nextAbortSignal("hidden");
     try {
-      const data = await UsageService.getApiV1UsageSummary(
-        { ...other, breakdowns: false, session_counts: false },
-        { signal },
+      const data = await panelReads.run(
+        () =>
+          UsageService.getApiV1UsageSummary(
+            { ...other, breakdowns: false, session_counts: false },
+            { signal },
+          ),
+        signal,
       );
       if (fetchVersion !== this.fetchAllVersion) return;
       const total = data.totals.totalCost.microdollars;
@@ -1016,8 +1023,12 @@ class UsageStore {
     const v = ++this.versions.summary;
     this.abortPanel("comparison");
     const signal = this.nextAbortSignal("summary");
-    const getSummary = (params: UsageParams, partial = false) =>
-      UsageService.getApiV1UsageSummary({ ...params, group_models: true, partial }, { signal });
+    const getSummary = (step: PanelStep, params: UsageParams, partial = false) =>
+      step.send(
+        () =>
+          UsageService.getApiV1UsageSummary({ ...params, group_models: true, partial }, { signal }),
+        signal,
+      );
     // Only show the skeleton when we don't already have data to
     // display. Refetches triggered by live events or filter changes
     // replace data in place instead of flashing to loading state.
@@ -1027,21 +1038,15 @@ class UsageStore {
     // error state in place until we have a definitive result.
     if (isFirstLoad) this.errors.summary = null;
     const started = performance.now();
-    const liveStep = this.liveQuery.start("summary", started);
-    const liveContextStep = options.contextParams
-      ? this.liveQuery.start("contextSummary", started)
-      : 0;
-    const liveAttributionStep = attributionParams
-      ? this.liveQuery.start("attributionSummary", started)
-      : 0;
+    const summaryStep = this.panelStep("summary");
+    const contextStep = this.panelStep("contextSummary");
+    const attributionStep = this.panelStep("attributionSummary");
+    const referenceStep = this.panelStep("referenceSummary");
     // Unbrushed, the attribution request already covers the full window.
     const referenceParams =
       attributionParams && options.contextParams
         ? { ...attributionParams, from: options.contextParams.from, to: options.contextParams.to }
         : undefined;
-    const liveReferenceStep = referenceParams
-      ? this.liveQuery.start("referenceSummary", started)
-      : 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
     const scope = refreshScopeKey(params);
@@ -1054,11 +1059,11 @@ class UsageStore {
       let contextData: UsageSummaryResponse | null = null;
       let attributionData: UsageSummaryResponse | null = null;
       let referenceData: UsageSummaryResponse | null = null;
-      const firstPromise = getSummary(params, true);
+      const firstPromise = getSummary(summaryStep, params, true);
       const rest = Promise.all([
-        contextParams ? getSummary(contextParams, true) : null,
-        attributionParams ? getSummary(attributionParams, true) : null,
-        referenceParams ? getSummary(referenceParams, true) : null,
+        contextParams ? getSummary(contextStep, contextParams, true) : null,
+        attributionParams ? getSummary(attributionStep, attributionParams, true) : null,
+        referenceParams ? getSummary(referenceStep, referenceParams, true) : null,
       ]);
       void rest.catch(() => {});
       data = await firstPromise;
@@ -1081,10 +1086,10 @@ class UsageStore {
         this.loading.summary = false;
         this.errors.summary = null;
         [data, contextData, attributionData, referenceData] = await Promise.all([
-          getSummary(params),
-          contextParams ? getSummary(contextParams) : null,
-          attributionParams ? getSummary(attributionParams) : null,
-          referenceParams ? getSummary(referenceParams) : null,
+          getSummary(summaryStep, params),
+          contextParams ? getSummary(contextStep, contextParams) : null,
+          attributionParams ? getSummary(attributionStep, attributionParams) : null,
+          referenceParams ? getSummary(referenceStep, referenceParams) : null,
         ]);
       }
       if (this.versions.summary === v) {
@@ -1103,14 +1108,14 @@ class UsageStore {
           .map((body) => responseTimingOf(body)?.bodyAt)
           .filter((at): at is number => at !== undefined);
         const applyStartedAt = bodies.length > 0 ? Math.max(...bodies) : undefined;
-        this.noteStep("summary", liveStep, started, data, applyStartedAt);
+        this.noteStep("summary", summaryStep.id, started, data, applyStartedAt);
         if (contextData !== null) {
-          this.noteStep("contextSummary", liveContextStep, started, contextData, applyStartedAt);
+          this.noteStep("contextSummary", contextStep.id, started, contextData, applyStartedAt);
         }
         if (attributionData)
           this.noteStep(
             "attributionSummary",
-            liveAttributionStep,
+            attributionStep.id,
             started,
             attributionData,
             applyStartedAt,
@@ -1118,7 +1123,7 @@ class UsageStore {
         if (referenceData)
           this.noteStep(
             "referenceSummary",
-            liveReferenceStep,
+            referenceStep.id,
             started,
             referenceData,
             applyStartedAt,
@@ -1205,7 +1210,10 @@ class UsageStore {
             : this.attributionParams();
           if (restoredAttributionParams) {
             try {
-              const restoredAttribution = await getSummary(restoredAttributionParams);
+              const restoredAttribution = await getSummary(
+                attributionStep,
+                restoredAttributionParams,
+              );
               if (this.versions.summary === v) {
                 this.attributionSummary = restoredAttribution;
                 this.referenceSummary = restoredAttribution;
@@ -1225,11 +1233,12 @@ class UsageStore {
       }
     } finally {
       this.recordStep("summary", started, status);
-      this.liveQuery.abandon(liveStep);
-      this.liveQuery.abandon(liveContextStep);
-      this.liveQuery.abandon(liveAttributionStep);
-      this.liveQuery.abandon(liveReferenceStep);
-      this.clearAbortSignal("summary", signal);
+      summaryStep.end();
+      contextStep.end();
+      attributionStep.end();
+      referenceStep.end();
+      // A failed or provisional load can leave reads under this signal queued or in flight.
+      if (this.abortControllers.summary?.signal === signal) this.abortPanel("summary");
       if (this.versions.summary === v) {
         this.loading.summary = false;
       }
@@ -1245,18 +1254,25 @@ class UsageStore {
     if (this.versions.summary !== summaryVersion) return "aborted";
     const signal = this.nextAbortSignal("comparison");
     const started = performance.now();
-    const liveStep = this.liveQuery.start("comparison", started);
+    const step = this.panelStep("comparison");
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
       const [comparison, loaded] = await Promise.all([
         // The card uses the summary total and priorTotalCost for its percentage, so this request needn't wait for Summary.
-        UsageService.getApiV1UsageComparison({ ...params, current_microdollars: 0 }, { signal }),
+        step.send(
+          () =>
+            UsageService.getApiV1UsageComparison(
+              { ...params, current_microdollars: 0 },
+              { signal },
+            ),
+          signal,
+        ),
         summary,
       ]);
       if (loaded && this.versions.summary === summaryVersion) {
         const applyStartedAt = performance.now();
         this.summary = { ...loaded.summary, comparison };
-        this.noteStep("comparison", liveStep, started, comparison, applyStartedAt);
+        this.noteStep("comparison", step.id, started, comparison, applyStartedAt);
         return "ok";
       }
       return "aborted";
@@ -1272,7 +1288,7 @@ class UsageStore {
       return "error";
     } finally {
       this.recordStep("comparison", started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal("comparison", signal);
     }
   }
@@ -1326,12 +1342,16 @@ class UsageStore {
     if (isFirstLoad) this.loading.pairwise = true;
     if (isFirstLoad) this.errors.pairwise = null;
     const started = performance.now();
-    const liveStep = this.liveQuery.start("pairwise", started);
+    const step = this.panelStep("pairwise");
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const comparison = await UsageService.getApiV1UsagePairwiseComparison(
-        { ...(request ?? params), group_models: true },
-        { signal },
+      const comparison = await step.send(
+        () =>
+          UsageService.getApiV1UsagePairwiseComparison(
+            { ...(request ?? params), group_models: true },
+            { signal },
+          ),
+        signal,
       );
       if (this.versions.pairwise === pairwiseVersion) {
         if (
@@ -1347,7 +1367,7 @@ class UsageStore {
         }
         this.pairwiseComparison = comparison;
         this.errors.pairwise = null;
-        this.noteStep("pairwise", liveStep, started, comparison);
+        this.noteStep("pairwise", step.id, started, comparison);
         return "ok";
       }
       return "aborted";
@@ -1366,7 +1386,7 @@ class UsageStore {
       return "error";
     } finally {
       this.recordStep("pairwise", started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal("pairwise", signal);
       if (this.versions.pairwise === pairwiseVersion) {
         this.loading.pairwise = false;
@@ -1435,18 +1455,18 @@ class UsageStore {
       this.errors[panel] = null;
     }
     const started = performance.now();
-    const liveStep = this.liveQuery.start(panel, started);
+    const step = this.panelStep(panel);
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const data = await UsageService.getApiV1UsageTopSessions(
-        { ...query, ...ranking },
-        { signal },
+      const data = await step.send(
+        () => UsageService.getApiV1UsageTopSessions({ ...query, ...ranking }, { signal }),
+        signal,
       );
       if (this.versions[panel] !== version) return "aborted";
       if (panel === "zoom") this.zoomRows = data;
       else this.topSessions = data;
       this.errors[panel] = null;
-      this.noteStep(panel, liveStep, started, data);
+      this.noteStep(panel, step.id, started, data);
       return "ok";
     } catch (error) {
       status = isAbortError(error) ? "aborted" : "error";
@@ -1464,7 +1484,7 @@ class UsageStore {
       return status;
     } finally {
       this.recordStep(panel, started, status);
-      this.liveQuery.abandon(liveStep);
+      step.end();
       this.clearAbortSignal(panel, signal);
       if (this.versions[panel] === version) this.loading[panel] = false;
     }
@@ -1536,6 +1556,27 @@ class UsageStore {
       durationMs: performance.now() - startedAt,
       status,
     });
+  }
+
+  // A panel's reads under the shared read limit. Its live step starts when the
+  // first one is sent, and a read sent after `end` starts no step.
+  private panelStep(name: UsageStep) {
+    let id = 0;
+    let ended = false;
+    return {
+      get id() {
+        return id;
+      },
+      send: <T>(read: () => Promise<T>, signal: AbortSignal): Promise<T> =>
+        panelReads.run(() => {
+          if (!ended) id ||= this.liveQuery.start(name, performance.now());
+          return read();
+        }, signal),
+      end: () => {
+        ended = true;
+        this.liveQuery.abandon(id);
+      },
+    };
   }
 
   // Called once a request's data is applied: the step spans request sent to
