@@ -1331,6 +1331,28 @@ func selectRankedWordPage(
 	_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
 	useScopedIndex := scopeMessages <= wordScopedIndexMaxMessages && (totalArchiveMessages == 0 || scopeMessages*2 <= totalArchiveMessages)
 
+	if !useScopedIndex {
+		ids := make([]string, len(sessions))
+		for i, session := range sessions {
+			ids[i] = session.id
+		}
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, stmt := range []string{
+			`CREATE TEMP TABLE IF NOT EXISTS content_word_scope_sessions (id TEXT PRIMARY KEY) WITHOUT ROWID`,
+			`DELETE FROM content_word_scope_sessions`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return nil, fmt.Errorf("preparing word session scope: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions SELECT value FROM json_each(?)`, string(encoded)); err != nil {
+			return nil, fmt.Errorf("populating word session scope: %w", err)
+		}
+	}
+
 	scopedLoaded := false
 	scopedHasRows := false
 	loadAllScoped := func() error {
@@ -1405,7 +1427,6 @@ func selectRankedWordPage(
 		}
 		args := make([]any, 0, 2+len(filter.sessionsArgs)+len(whereArgs))
 		args = append(args, all, allMatch)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1413,7 +1434,7 @@ func selectRankedWordPage(
 			FROM messages_fts f
 			CROSS JOIN messages m ON m.id = f.rowid
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {
@@ -1559,7 +1580,6 @@ func selectRankedWordPage(
 		}
 		args := make([]any, 0, 2+len(filter.sessionsArgs)+len(whereArgs))
 		args = append(args, c, commonAllMatch)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1567,7 +1587,7 @@ func selectRankedWordPage(
 			FROM messages_fts f
 			CROSS JOIN messages m ON m.id = f.rowid
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {
@@ -1611,7 +1631,6 @@ func selectRankedWordPage(
 	for floor := topFloor; floor >= 1 && total < want; floor-- {
 		args := make([]any, 0, 1+len(filter.sessionsArgs)+len(whereArgs))
 		args = append(args, floor)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1619,7 +1638,7 @@ func selectRankedWordPage(
 			FROM content_word_hits h
 			CROSS JOIN messages m ON m.id = h.id
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE h.n = ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE h.n = ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {

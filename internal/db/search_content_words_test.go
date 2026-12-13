@@ -45,6 +45,43 @@ func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
 	assert.Contains(t, page.Matches[0].Snippet, f.Pattern)
 }
 
+func TestRankedWordSessionScope(t *testing.T) {
+	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
+	wordRareProbeLimit = 2
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "chosen",
+		[3]string{"a", "alpha beta gamma delta", ""},
+		[3]string{"b", "alpha beta gamma", ""},
+		[3]string{"c", "alpha beta gamma", ""},
+		[3]string{"d", "alpha beta", ""},
+		[3]string{"e", "alpha beta", ""},
+		[3]string{"f", "alpha", ""},
+	)
+	seedWordSearch(t, d, "other", [3]string{"outside", "alpha beta gamma delta", ""})
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = ended_at`)
+	require.NoError(t, err)
+	for _, mode := range []string{"fts", "hybrid"} {
+		for _, filter := range []ContentSearchFilter{
+			{Project: "chosen", ExcludeSessionIDs: []string{"b"}},
+			{Project: "chosen", DateFrom: "2026-05-20", DateTo: "2026-05-20"},
+			{},
+		} {
+			filter.Mode, filter.Pattern, filter.Limit = mode, "alpha beta gamma delta epsilon", 20
+			filter.KeywordOnly = mode == "hybrid"
+			wordScopedIndexMaxMessages = 1000
+			want, err := d.SearchContent(t.Context(), filter)
+			require.NoError(t, err)
+			require.NotEmpty(t, want.Matches, "mode=%s filter=%+v", mode, filter)
+			wordScopedIndexMaxMessages = 0
+			got, err := d.SearchContent(t.Context(), filter)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "mode=%s filter=%+v", mode, filter)
+		}
+	}
+}
+
 type wordHit struct {
 	session, location string
 	words             int
