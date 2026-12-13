@@ -487,10 +487,11 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T) {
 	t.Run("status lists S3 and active unsupported providers only", func(t *testing.T) {
 		clearConfiguredAgentEnvVars(t)
+		t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
-		setTestHome(t, t.TempDir())
+		isolateDefaultAgentDirs(t, t.TempDir())
 		t.Setenv("T3CODE_HOME", t.TempDir())
 
 		// Configure an S3 root on claude (which normally supports raw capture).
