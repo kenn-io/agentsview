@@ -15,12 +15,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestVerifierBoundsEventStreamsAndRejectUndeclaredTrailers(t *testing.T) {
 	key := signingKey(t)
-	state := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	state := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), state))
 	replay, err := OpenReplay(t.Context(), state)
 	require.NoError(t, err)

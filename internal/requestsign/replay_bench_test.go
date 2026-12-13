@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // Each admission retains another nonce. Compare fixed iteration counts.
 func BenchmarkReplayAdmission(b *testing.B) {
-	path := filepath.Join(testutil.PrivateTempDir(b), "replay.db")
+	path := filepath.Join(b.TempDir(), "replay.db")
 	require.NoError(b, InitReplay(b.Context(), path))
 	store, err := OpenReplay(b.Context(), path)
 	require.NoError(b, err)
@@ -39,7 +38,7 @@ func BenchmarkReplayAdmission(b *testing.B) {
 // Request creation and signing are outside the timer. Loopback HTTPS exchange,
 // verification, durable admission, and dispatch are timed. Nonces accumulate.
 func BenchmarkSignedRequestDispatch(b *testing.B) {
-	path := filepath.Join(testutil.PrivateTempDir(b), "replay.db")
+	path := filepath.Join(b.TempDir(), "replay.db")
 	require.NoError(b, InitReplay(b.Context(), path))
 	store, err := OpenReplay(b.Context(), path)
 	require.NoError(b, err)

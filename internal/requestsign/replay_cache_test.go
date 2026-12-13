@@ -12,11 +12,10 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestReplayReusesAdmissionSQL(t *testing.T) {
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	store, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)

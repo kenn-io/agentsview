@@ -16,12 +16,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestVerifierBodyLimitDeadlineAndHeaderBudget(t *testing.T) {
 	key := signingKey(t)
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	replay, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)
@@ -102,7 +101,7 @@ func TestParserRejectsDuplicateParametersAndMalformedMAC(t *testing.T) {
 
 func TestVerifierAdmitsBodyThatOutlivesSignature(t *testing.T) {
 	key := signingKey(t)
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	replay, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)

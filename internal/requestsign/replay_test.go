@@ -19,7 +19,7 @@ import (
 )
 
 func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
-	path := filepath.Join(testutil.PrivateTempDir(t), "archive.db")
+	path := filepath.Join(t.TempDir(), "archive.db")
 	database, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE archive (content TEXT); INSERT INTO archive VALUES ('retained')")
@@ -59,7 +59,7 @@ func replayNonce(t *testing.T) string {
 }
 
 func TestReplayConcurrentAcrossStoresAndRestart(t *testing.T) {
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	a, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestReplayConcurrentAcrossStoresAndRestart(t *testing.T) {
 }
 
 func TestReplayMissingCorruptCapacityAndRollbackFailClosed(t *testing.T) {
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	_, err := OpenReplay(t.Context(), path)
 	require.Error(t, err)
 	_, err = os.Stat(path)
@@ -116,14 +116,14 @@ func TestReplayMissingCorruptCapacityAndRollbackFailClosed(t *testing.T) {
 	require.NoError(t, err)
 	store.limit = 1
 	require.ErrorIs(t, store.Admit(t.Context(), "key", replayNonce(t), now, now+30, time.Now()), ErrReplay)
-	corrupt := filepath.Join(testutil.PrivateTempDir(t), "corrupt.db")
+	corrupt := filepath.Join(t.TempDir(), "corrupt.db")
 	testutil.WritePrivateFile(t, corrupt, "corrupt")
 	_, err = OpenReplay(t.Context(), corrupt)
 	require.Error(t, err)
 }
 
 func TestReplayChecksFreshnessAtReceiptAndRetainsNonceThroughGrace(t *testing.T) {
-	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
+	path := filepath.Join(t.TempDir(), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	store, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)

@@ -100,7 +100,7 @@ func ReadPolicy(file string) (Policy, map[string]Key, error) {
 	var policy Policy
 	data, err := readPrivate(file)
 	if err != nil {
-		return policy, nil, fmt.Errorf("policy file: %w", err)
+		return policy, nil, err
 	}
 	d := jsontext.NewDecoder(strings.NewReader(data))
 	if err = json.UnmarshalDecode(d, &policy, json.RejectUnknownMembers(true)); err != nil {
@@ -122,7 +122,7 @@ func ReadPolicy(file string) (Policy, map[string]Key, error) {
 		}
 		secret, err := ReadSecret(entry.File)
 		if err != nil {
-			return policy, nil, fmt.Errorf("signing key %q: %w", entry.ID, err)
+			return policy, nil, err
 		}
 		keys[entry.ID] = Key{entry.ID, secret, entry.Grant, entry.DeviceID}
 	}
