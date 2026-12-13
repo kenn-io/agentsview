@@ -606,7 +606,7 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	filter := func(pattern string) ContentSearchFilter {
 		return ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: "all", Limit: 50}
 	}
-	indexed, err := d.termsIndexQueries(ctx, filter("deploy-window beta"), []string{"deploy-window", "beta", "ab"})
+	indexed, err := d.termsIndexQueries(ctx, d.getReader(), filter("deploy-window beta"), []string{"deploy-window", "beta", "ab"})
 	require.NoError(t, err)
 	assert.Contains(t, indexed, "deploy-window")
 	assert.NotContains(t, indexed, "ab")
@@ -632,9 +632,8 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	}
 }
 
-// Terms search gets the same rerun as substring search when an import drops
-// the index between choosing the index prefilter and running the query.
-func TestTermsSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
+// A snapshot keeps the index visible when an import drops it after the probes.
+func TestTermsSearchSnapshotSurvivesIndexDrop(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
@@ -647,15 +646,15 @@ func TestTermsSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
 
 	var usedIndex []bool
 	page, err := searchWithTermsIndex(ctx, d, f, terms,
-		func(indexed map[string]string) (ContentSearchPage, error) {
+		func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
 			usedIndex = append(usedIndex, len(indexed) > 0)
 			if len(usedIndex) == 1 {
 				require.NoError(t, d.DropFTS(ctx))
 			}
-			return d.termsSearchPage(ctx, f, terms, indexed)
+			return d.termsSearchPage(ctx, tx, f, terms, indexed)
 		})
 	require.NoError(t, err)
-	assert.Equal(t, []bool{true, false}, usedIndex)
+	assert.Equal(t, []bool{true}, usedIndex)
 	require.Len(t, page.Matches, 1)
 	assert.Equal(t, "message", page.Matches[0].Location)
 	assert.Equal(t, 0, page.Matches[0].Ordinal)

@@ -244,6 +244,14 @@ func ScanTermsMatches(
 	rows *sql.Rows, f ContentSearchFilter, terms []string,
 	timestampDest any, timestamp func() string,
 ) (ContentSearchPage, error) {
+	matches, err := scanTermsMatches(rows, f, terms, timestampDest, timestamp)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	return f.Page(matches), nil
+}
+
+func scanTermsMatches(rows *sql.Rows, f ContentSearchFilter, terms []string, timestampDest any, timestamp func() string) ([]ContentMatch, error) {
 	matches := make([]ContentMatch, 0, f.Limit+1)
 	for rows.Next() {
 		var match ContentMatch
@@ -256,7 +264,7 @@ func ScanTermsMatches(
 			&match.Relationship, &match.ParentSessionID, &match.Sidechain,
 			&match.Subordinate, &match.Machine, &match.DisplayName,
 		); err != nil {
-			return ContentSearchPage{}, fmt.Errorf("scan terms match: %w", err)
+			return nil, fmt.Errorf("scan terms match: %w", err)
 		}
 		match.Timestamp = timestamp()
 		match.OrdinalRange = [2]int{match.Ordinal, endOrdinal}
@@ -264,9 +272,9 @@ func ScanTermsMatches(
 		matches = append(matches, match)
 	}
 	if err := rows.Err(); err != nil {
-		return ContentSearchPage{}, fmt.Errorf("iterate terms matches: %w", err)
+		return nil, fmt.Errorf("iterate terms matches: %w", err)
 	}
-	return f.Page(matches), nil
+	return matches, nil
 }
 
 // TermsSnippet returns redacted context around the first occurrence of every

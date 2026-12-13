@@ -850,18 +850,6 @@ func candidateFilter(table, temp, alias, query string, n, limit int64) substring
 	return substringFilter{sql: " AND " + alias + ".id IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?)", args: []any{query}}
 }
 
-// substringScopeMessages sums message_count over the sessions that from,
-// a FROM clause with its WHERE, selects.
-func (db *DB) substringScopeMessages(ctx context.Context, q recallQueryRower, from string, args []any) (int64, error) {
-	var scopeMessages int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(message_count), 0) FROM `+from, args...,
-	).Scan(&scopeMessages); err != nil {
-		return 0, fmt.Errorf("sizing substring search scope: %w", err)
-	}
-	return scopeMessages, nil
-}
-
 // substringIndexSelective reports whether table lists at most a
 // substringIndexMaxShare share of scopeRows for query. The capped count stops
 // as soon as it passes that share.
@@ -879,34 +867,40 @@ func (db *DB) substringIndexSelective(
 	return listed <= limit, nil
 }
 
-// termsIndexQueries returns the substring index query for each term the
-// index lists selectively within a terms search's scope. Terms it cannot
-// look up, or lists for more than a quarter of the scope's messages, keep
-// the session prefilter's scan.
-func (db *DB) termsIndexQueries(
-	ctx context.Context, f ContentSearchFilter, terms []string,
-) (map[string]string, error) {
-	if f.SessionID != "" || !db.hasSubstringIndex(ctx, db.getReader()) {
+// termsRareHits bounds the index count used to select the search path.
+var termsRareHits = 2048
+
+type termsIndexEntry struct {
+	query string
+	hits  int
+}
+
+// substringIndexHits counts index entries up to cap.
+func substringIndexHits(ctx context.Context, q recallQueryRower, table, query string, limit int) (int, error) {
+	var hits int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`, query, limit).Scan(&hits)
+	if err != nil {
+		return 0, fmt.Errorf("counting substring candidates: %w", err)
+	}
+	return hits, nil
+}
+
+// termsIndexQueries counts each indexable term within a capped index probe.
+func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f ContentSearchFilter, terms []string) (map[string]termsIndexEntry, error) {
+	if f.SessionID != "" || !db.hasSubstringIndex(ctx, q) {
 		return nil, nil
 	}
-	where, args := termsScopeSQL(f, SQLiteQueryDialect())
-	scopeMessages, err := db.substringScopeMessages(ctx, db.getReader(), "sessions WHERE "+where, args)
-	if err != nil {
-		return nil, err
-	}
-	indexed := make(map[string]string, len(terms))
+	indexed := make(map[string]termsIndexEntry, len(terms))
 	for _, term := range terms {
 		query, ok := substringIndexQuery(term)
 		if !ok {
 			continue
 		}
-		selective, err := db.substringIndexSelective(ctx, db.getReader(), "message_trigram_fts", query, scopeMessages)
+		hits, err := substringIndexHits(ctx, q, "message_trigram_fts", query, termsRareHits+1)
 		if err != nil {
 			return nil, err
 		}
-		if selective {
-			indexed[term] = query
-		}
+		indexed[term] = termsIndexEntry{query: query, hits: hits}
 	}
 	return indexed, nil
 }

@@ -803,53 +803,98 @@ func (db *DB) searchContentTerms(
 		}
 		defer release()
 	}
-	return searchWithTermsIndex(ctx, db, f, terms,
-		func(indexed map[string]string) (ContentSearchPage, error) {
-			return db.termsSearchPage(ctx, f, terms, indexed)
-		})
-}
-
-// searchWithTermsIndex chooses the terms the substring index prefilters and
-// runs search with them, rerunning it once when an archive import dropped
-// the index in between (see searchWithSubstringCandidates).
-func searchWithTermsIndex(
-	ctx context.Context, db *DB, f ContentSearchFilter, terms []string,
-	search func(indexed map[string]string) (ContentSearchPage, error),
-) (ContentSearchPage, error) {
-	return retryWhenSubstringIndexDropped(func() (ContentSearchPage, error) {
-		indexed, err := db.termsIndexQueries(ctx, f, terms)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		return search(indexed)
+	return searchWithTermsIndex(ctx, db, f, terms, func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+		return db.termsSearchPage(ctx, tx, f, terms, indexed)
 	})
 }
 
-// termsSearchPage runs the terms query. When the substring index lists one
-// of the terms, the query starts from the messages it lists; otherwise it
-// groups every message of the sessions that hold each term.
-func (db *DB) termsSearchPage(
-	ctx context.Context, f ContentSearchFilter, terms []string, indexed map[string]string,
-) (ContentSearchPage, error) {
-	var query string
-	var args []any
-	if anchor, ok := termsAnchorTerm(terms, indexed); ok {
-		query, args = buildTermsAnchorSQL(f, terms, anchor, indexed[anchor])
-	} else {
-		var err error
-		query, args, err = buildTermsSearchSQL(f, terms, SQLiteQueryDialect(), indexed)
+// searchWithTermsIndex retries with a fresh snapshot if an import drops the index.
+func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, terms []string, search func(*sql.Tx, map[string]termsIndexEntry) (ContentSearchPage, error)) (ContentSearchPage, error) {
+	return retryWhenSubstringIndexDropped(func() (ContentSearchPage, error) {
+		snapshot, err := db.BeginMessageSnapshot(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
+		defer snapshot.Close()
+		indexed, err := db.termsIndexQueries(ctx, snapshot.tx, f, terms)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		return search(snapshot.tx, indexed)
+	})
+}
+
+func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+	anchor, ok := termsAnchorTerm(terms, indexed)
+	if !ok {
+		query, args, err := buildTermsSearchSQL(f, terms, SQLiteQueryDialect(), nil)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		}
+		defer rows.Close()
+		var timestamp string
+		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
 	}
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	where, scopeArgs := termsScopeSQL(f, SQLiteQueryDialect())
+	full := func() (ContentSearchPage, error) {
+		condition := "EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND " + where + ")"
+		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false)
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		}
+		defer rows.Close()
+		var timestamp string
+		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+	}
+	if indexed[anchor].hits <= termsRareHits || f.Scope == "subordinate" {
+		return full()
+	}
+	topWhere := where + " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
+	var misplaced int
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+topWhere+" AND julianday(COALESCE(ended_at, started_at)) IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
 	if err != nil {
-		return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		return ContentSearchPage{}, fmt.Errorf("checking terms session order: %w", err)
 	}
-	defer rows.Close()
-	var timestamp string
-	return ScanTermsMatches(rows, f, terms, &timestamp,
-		func() string { return timestamp })
+	if misplaced != 0 {
+		return full()
+	}
+	sessions, err := listScopeSessions(ctx, tx, topWhere, scopeArgs, f.SessionID)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	need := f.Cursor + f.Limit + 1
+	var matches []ContentMatch
+	// Top-level exchanges sort first, and the session recency and ID order
+	// matches the exchange order once the created_at precondition holds.
+	err = walkContentSessions(sessions, func(scope string, args []any) (bool, error) {
+		batch := f
+		batch.Cursor, batch.Limit = 0, need-len(matches)-1
+		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+		rows, err := tx.QueryContext(ctx, query, queryArgs...)
+		if err != nil {
+			return false, fmt.Errorf("terms search: %w", err)
+		}
+		defer rows.Close()
+		var timestamp string
+		found, err := scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+		if err != nil {
+			return false, err
+		}
+		matches = append(matches, found...)
+		return len(matches) >= need, nil
+	})
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	if len(matches) < need {
+		return full()
+	}
+	return f.Page(matches[f.Cursor:]), nil
 }
 
 // LegacyThinkingDedupe suppresses legacy thinking already matched as a message.

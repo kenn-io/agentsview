@@ -8,9 +8,8 @@ import (
 
 // BenchmarkSearchContentTermsCommonAndListedWord searches terms mode for two
 // words in 2,000 sessions of 30 exchanges with 1-3 KB messages. "handler"
-// appears in every assistant message, so the substring index skips it;
-// "deploy-window" appears in one user message of 800 sessions, which the
-// index lists. Every matching session must still be grouped into exchanges.
+// appears in every assistant message; "deploy-window" appears in one user
+// message of 800 sessions, so it is the rarer index anchor.
 func BenchmarkSearchContentTermsCommonAndListedWord(b *testing.B) {
 	d := testDB(b)
 	for _, stmt := range []string{
