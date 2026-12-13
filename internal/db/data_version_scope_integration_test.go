@@ -3396,30 +3396,33 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	root := t.TempDir()
 	const patched = "eeeeeeee-1111-4111-8111-111111111111"
 	const plain = "eeeeeeee-2222-4222-8222-222222222222"
+	const splitItem = "eeeeeeee-3333-4333-8333-333333333333"
+	const splitLegacy = "eeeeeeee-4444-4444-8444-444444444444"
 	script := `const patch = "*** Begin Patch\n*** Update File: a.go\n@@\n-old\n+new\n*** Add File: b.go\n+package b\n*** End Patch"; await tools.exec_command({cmd: "go test ./..."}); await tools.apply_patch(patch);`
-	for id, input := range map[string]string{patched: script, plain: `await tools.exec_command({cmd: "ls"});`} {
-		encoded, err := json.Marshal(input)
+	splitScript := `await tools["apply" + "_patch"](patch);`
+	for id, fixture := range map[string]struct{ input, event string }{
+		patched:     {script, `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch1","status":"completed","stdout":"applied","changes":{"a.go":{"type":"update","unified_diff":"@@"},"b.go":{"type":"add","content":"package b"}}}}}`},
+		plain:       {`await tools.exec_command({cmd: "ls"});`, ""},
+		splitItem:   {splitScript, `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch2","status":"completed","changes":{"c.go":{"type":"add","content":"package c"}}}}}`},
+		splitLegacy: {splitScript, `{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"patch3","success":true,"changes":{"d.go":{"type":"add","content":"package d"}}}}`},
+	} {
+		encoded, err := json.Marshal(fixture.input)
 		require.NoError(t, err)
 		dbtest.WriteTestFile(t, filepath.Join(root, "rollout-2026-12-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-12-01T10:00:00Z"),
 			testjsonl.CodexMsgJSON("user", "test and patch", "2026-12-01T10:00:01Z"),
 			`{"timestamp":"2026-12-01T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":`+string(encoded)+`}}`,
-			func() string {
-				if id == patched {
-					return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch1","status":"completed","stdout":"applied","changes":{"a.go":{"type":"update","unified_diff":"@@"},"b.go":{"type":"add","content":"package b"}}}}}`
-				}
-				return ""
-			}(),
+			fixture.event,
 		)))
 	}
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Put the archive back in the state the version 224 parser left.
-	previous := 224
+	// Put the archive back in the state the version 226 parser left.
+	previous := 226
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE category = 'Edit'`); err != nil {
 			return err
@@ -3439,16 +3442,15 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	t.Cleanup(engine.Close)
 	stats := engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 3, stats.Synced)
 	assert.Equal(t, 1, stats.Skipped)
 
 	edits, err := database.RecentEdits(ctx, db.RecentEditsParams{})
 	require.NoError(t, err)
-	var files []string
+	files := make(map[string]string)
 	for _, file := range edits.Files {
-		files = append(files, file.FilePath)
 		require.NotEmpty(t, file.Edits)
-		assert.Equal(t, "codex:"+patched, file.Edits[0].SessionID)
+		files[file.FilePath] = file.Edits[0].SessionID
 	}
-	assert.ElementsMatch(t, []string{"a.go", "b.go"}, files)
+	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
