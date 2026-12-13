@@ -532,14 +532,19 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	require.Len(t, m1.ToolCalls[0].ResultEvents, 2)
 	assert.Equal(t, "started", m1.ToolCalls[0].ResultEvents[0].Status)
 	assert.Equal(t, "completed", m1.ToolCalls[0].ResultEvents[1].Status)
+	assert.Equal(t, "package parser", m1.ToolCalls[0].ResultEvents[1].Content)
 	assert.Equal(t, time.UnixMilli(readDone).UTC(), m1.ToolCalls[0].ResultEvents[1].Timestamp)
 	assert.Equal(t, "grok:00000000-0000-4000-8000-000000000099", m1.ToolCalls[1].SubagentSessionID)
+	require.Len(t, m1.ToolCalls[1].ResultEvents, 1)
+	assert.JSONEq(t, `{"subagent_id":"00000000-0000-4000-8000-000000000099"}`, m1.ToolCalls[1].ResultEvents[0].Content)
 
 	// 2 & 3: Tool result carrier rows.
 	require.Len(t, result.Messages[2].ToolResults, 1)
 	assert.Equal(t, "call-read-1", result.Messages[2].ToolResults[0].ToolUseID)
+	assert.Equal(t, "package parser", result.Messages[2].ToolResults[0].DecodedContent())
 	require.Len(t, result.Messages[3].ToolResults, 1)
 	assert.Equal(t, "call-spawn-1", result.Messages[3].ToolResults[0].ToolUseID)
+	assert.JSONEq(t, `{"subagent_id":"00000000-0000-4000-8000-000000000099"}`, result.Messages[3].ToolResults[0].DecodedContent())
 
 	// 4: Assistant message whose thinking came from turn step protobuf + fallback turnModel.
 	m4 := result.Messages[4]

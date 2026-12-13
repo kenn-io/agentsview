@@ -125,7 +125,11 @@ func grokAttachSpawnedSubagents(messages []ParsedMessage) {
 	results := make(map[string]string)
 	for _, msg := range messages {
 		for _, result := range msg.ToolResults {
-			id := grokSubagentIDFromResult(result.ContentRaw)
+			raw := result.ContentRaw
+			if raw == "" {
+				raw = result.ContentText
+			}
+			id := grokSubagentIDFromResult(raw)
 			if id == "" || result.ToolUseID == "" {
 				continue
 			}

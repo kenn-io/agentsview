@@ -925,7 +925,7 @@ func buildGrokAgentHostMessages(
 						ToolUseID: tr.result.ToolUseID,
 						Source:    "tool_execution",
 						Status:    tr.status,
-						Content:   DecodeContent(tr.result.ContentRaw),
+						Content:   tr.result.DecodedContent(),
 						Timestamp: tr.timestamp,
 					})
 				}
@@ -1091,13 +1091,7 @@ func buildGrokAgentHostToolResults(
 		if !resVal.Exists() || resVal.Type == gjson.Null {
 			resVal = part.Get("experimental_content")
 		}
-		contentRaw := resVal.Raw
-		contentLen := toolResultContentLength(resVal)
-		if resVal.Type == gjson.String {
-			quoted, _ := json.Marshal(resVal.Str)
-			contentRaw = string(quoted)
-			contentLen = len(resVal.Str)
-		}
+		contentText := grokAgentHostToolResultText(resVal)
 
 		status := "completed"
 		if grokAgentHostToolResultFailed(root, part) {
@@ -1116,8 +1110,8 @@ func buildGrokAgentHostToolResults(
 		out = append(out, grokAgentHostParsedToolResult{
 			result: ParsedToolResult{
 				ToolUseID:     callID,
-				ContentRaw:    contentRaw,
-				ContentLength: contentLen,
+				ContentText:   contentText,
+				ContentLength: len(contentText),
 			},
 			status:    status,
 			timestamp: clampTime(ts),
@@ -1125,6 +1119,19 @@ func buildGrokAgentHostToolResults(
 		return true
 	})
 	return out
+}
+
+func grokAgentHostToolResultText(resVal gjson.Result) string {
+	if !resVal.Exists() || resVal.Type == gjson.Null {
+		return ""
+	}
+	if decoded := decodeContent(resVal); decoded != "" {
+		return decoded
+	}
+	if resVal.Type == gjson.String {
+		return resVal.Str
+	}
+	return resVal.Raw
 }
 
 func grokAgentHostToolResultFailed(root, part gjson.Result) bool {

@@ -197,8 +197,8 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 		1764590400000,
 		[]string{
 			`{"role":"user","content":[{"type":"text","text":"<timestamp>2026-12-01T12:00:00Z</timestamp>\n<user_query>Search for needle in main.go</user_query>"}]}`,
-			`{"role":"assistant","content":[{"type":"text","text":"Reading main.go"},{"type":"tool-call","toolCallId":"c1","toolName":"read_file","args":{"target_file":"main.go"}}]}`,
-			`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"read_file","result":"func main() {}"}]}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Reading main.go"},{"type":"tool-call","toolCallId":"c1","toolName":"read_file","args":{"target_file":"main.go"}},{"type":"tool-call","toolCallId":"c2","toolName":"spawn_subagent","args":{"prompt":"audit"}}]}`,
+			`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","toolName":"read_file","result":"func main() {}"},{"type":"tool-result","toolCallId":"c2","toolName":"spawn_subagent","result":{"subagent_id":"00000000-0000-4000-8000-000000001099","status":"done","summary":"audit ok"}}]}`,
 		},
 	)
 
@@ -255,9 +255,12 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, msgs2, 2)
 	assert.Equal(t, "Search for needle in main.go", msgs2[0].Content)
-	require.Len(t, msgs2[1].ToolCalls, 1)
+	require.Len(t, msgs2[1].ToolCalls, 2)
 	assert.Equal(t, "read_file", msgs2[1].ToolCalls[0].ToolName)
 	assert.Contains(t, msgs2[1].ToolCalls[0].ResultContent, "func main() {}")
+	assert.Equal(t, "spawn_subagent", msgs2[1].ToolCalls[1].ToolName)
+	assert.Equal(t, "grok:00000000-0000-4000-8000-000000001099", msgs2[1].ToolCalls[1].SubagentSessionID)
+	assert.JSONEq(t, `{"subagent_id":"00000000-0000-4000-8000-000000001099","status":"done","summary":"audit ok"}`, msgs2[1].ToolCalls[1].ResultContent)
 
 	searchRes, err := database.Search(t.Context(), db.SearchFilter{
 		Query: "needle",
