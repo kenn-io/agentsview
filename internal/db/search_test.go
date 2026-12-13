@@ -918,8 +918,10 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 				assert.Equal(t, tc.want, searchResultIDs(page.Results))
 				assert.Equal(t, f.Cursor+f.Limit, page.NextCursor)
 				assert.Equal(t, tc.readNew, tc.read["alpha title title-new"])
-				assert.Equal(t, tc.readOld, tc.read["alpha title title-old"])
-				assert.Equal(t, tc.readOld, tc.read["alpha title title-undated"])
+				// A project-filtered search of the whole archive has no cutoff.
+				readOld := tc.readOld || f.Project != "" && !tryRecency
+				assert.Equal(t, readOld, tc.read["alpha title title-old"])
+				assert.Equal(t, readOld, tc.read["alpha title title-undated"])
 			}
 		})
 	}
@@ -962,7 +964,8 @@ func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 		assert.Equal(t, "m3", page.Results[1].SessionID)
 		assert.Equal(t, 4, page.NextCursor)
 		assert.True(t, read["alpha title title-new"])
-		assert.False(t, read["alpha title title-old"])
+		// Only the unfiltered search has a cutoff here.
+		assert.Equal(t, project != "", read["alpha title title-old"])
 	}
 }
 
@@ -1007,7 +1010,7 @@ func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
 }
 
 // Neither path lists every session: a candidate page that fills, and a
-// project-filtered search with too few matches to set a cutoff.
+// project-filtered search that falls back to the project's sessions.
 func TestSearchRecencyNameBoundNeverListsArchive(t *testing.T) {
 	d := nameBoundFixture(t)
 	for _, f := range []SearchFilter{

@@ -707,7 +707,9 @@ func (db *DB) searchAttempt(
 	// message or image match; older name matches rank below all of those. A
 	// NULL day (too few matches, or an undated one) reads every name. Only
 	// relevance order walks ranks, so walk is nil whenever this applies.
-	boundNames := f.Sort == "recency"
+	// A project-filtered search of the whole archive skips the cutoff: with no
+	// (project, recency) index, idx_sessions_search_recency reads other projects.
+	boundNames := f.Sort == "recency" && (f.Project == "" || len(recentIDs) > 0)
 	if boundNames {
 		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
 		name_floor(day) AS MATERIALIZED (SELECT (
