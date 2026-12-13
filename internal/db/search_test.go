@@ -927,12 +927,18 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 	}
 }
 
-// newestSessionsWithoutMatch fills the recency candidates with sessions that
-// don't match, so Search retries over every session.
+// newestSessionsWithoutMatch shrinks the recency candidates and fills them with
+// sessions that don't match, so Search retries over every session. Callers must
+// not run in parallel.
 func newestSessionsWithoutMatch(t *testing.T) *DB {
 	t.Helper()
 	d := testDB(t)
 	requireFTS(t, d)
+	limit := recencySearchSessionLimit
+	t.Cleanup(func() { recencySearchSessionLimit = limit })
+	// The smallest limit that still takes the candidate path for a page of
+	// Cursor 2 and Limit 2.
+	recencySearchSessionLimit = 5
 	for i := range recencySearchSessionLimit {
 		insertNameBoundSession(t, d, fmt.Sprintf("filler%03d", i), 0, false)
 	}
@@ -943,7 +949,7 @@ func newestSessionsWithoutMatch(t *testing.T) *DB {
 	return d
 }
 
-// The newest 501 sessions hold no match, so Search retries over all of them.
+// The newest sessions hold no match, so Search retries over all of them.
 func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 	d := newestSessionsWithoutMatch(t)
 	for i, day := range []int{10, 8, 6, 4, 3} {

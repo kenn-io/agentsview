@@ -18,9 +18,10 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
-
-	recencySearchSessionLimit = MaxSearchLimit + 1
 )
+
+// recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
+var recencySearchSessionLimit = MaxSearchLimit + 1
 
 // SystemMsgPrefixes lists non-goal content prefixes that identify
 // system-injected user messages. These are excluded from search results even
