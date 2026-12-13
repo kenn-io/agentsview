@@ -52,6 +52,20 @@ func codexPlainRolloutPath(path string) string {
 	return codexRolloutStem(path) + codexRolloutSuffix
 }
 
+func codexRolloverSibling(path string) string {
+	if !hasCodexRolloutSuffix(path) {
+		return path
+	}
+	plain := codexPlainRolloutPath(path)
+	if IsRegularFile(plain) {
+		return plain
+	}
+	if path == plain && IsRegularFile(plain+".zst") {
+		return plain + ".zst"
+	}
+	return path
+}
+
 // codexRolloutStem strips the plain or compressed rollout suffix from a
 // filename, so both forms of one rollout share a stem.
 func codexRolloutStem(name string) string {
