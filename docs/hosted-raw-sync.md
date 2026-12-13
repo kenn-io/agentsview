@@ -1103,13 +1103,29 @@ agentsview signing init-replay /srv/agentsview-signing/request-replay.db
 
 These commands create new files exclusively. They never overwrite a key or
 replay database and never print the key. A key contains 64 random bytes encoded
-as base64. Key and policy files must be private regular files. Unix-like systems
-reject group and other access, and macOS also rejects extended ACL grants to
-anyone other than the current user or root. If a new file inherits an untrusted
-grant, creation fails before writing any key or replay data. Windows applies a
-private ACL when creating the file and accepts grants only for the current user,
-SYSTEM, and built-in Administrators. Do not pass secret values as command
-arguments or place them in ordinary AgentsView configuration.
+as base64.
+
+Key files, the policy file, and the replay database must be private regular
+files in an existing folder. Key and policy files follow the same rules as every
+other `*_file` setting:
+
+- Linux and macOS: your own files have mode `0600` or `0400`. A root-owned file
+  that others can read but not write, such as a mounted container secret, is
+  also accepted. The replay database must be your own, with mode `0600`. No
+  folder on the path may be writable by others.
+- macOS: the files must have no access control list.
+- Linux: access control lists that grant others access are refused, as are
+  network and FUSE filesystems.
+- Windows: the file's permissions must not be inherited from its folder, and may
+  grant access only to you, SYSTEM, and Administrators. The two commands above
+  do this. For a policy or key file you wrote by hand, run:
+
+  ```bat
+  icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
+  ```
+
+Do not pass secret values as command arguments or place them in ordinary
+AgentsView configuration.
 
 Supply a private JSON policy file. The neutral example below shows a contributor
 grant; use an enrolled immutable device ID. Always use absolute paths, because

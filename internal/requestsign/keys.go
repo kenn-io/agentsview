@@ -1,40 +1,34 @@
 package requestsign
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
-	"os"
 	"strings"
+
+	"go.kenn.io/kit/secretref"
 )
 
-func readPrivate(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+// readPrivate reads a signing file under secretref's ownership, permission,
+// and parent directory rules; trailing CR/LF is dropped.
+func readPrivate(path string) (string, error) {
+	secret, err := secretref.Ref{File: path}.Resolve()
 	if err != nil {
-		return nil, errors.New("opening private signing file failed")
+		return "", fmt.Errorf("reading private signing file failed: %w", err)
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !isPrivateRegularFile(f) {
-		return nil, errors.New("signing files must be private regular files")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(b)) > limit {
-		return nil, errors.New("reading private signing file failed")
-	}
-	return b, nil
+	return secret.Value, nil
 }
 
 func ReadSecret(path string) ([]byte, error) {
-	b, err := readPrivate(path, 4096)
+	encoded, err := readPrivate(path)
 	if err != nil {
 		return nil, err
 	}
-	secret, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(b)))
+	secret, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(encoded))
 	if err != nil || len(secret) < 64 {
 		return nil, errors.New("signing secret must contain at least 64 base64-decoded bytes")
 	}
@@ -59,11 +53,11 @@ type PolicyKey struct {
 // A malformed or unreadable entry denies the entire policy, never a cached key.
 func ReadPolicy(file string) (Policy, map[string]Key, error) {
 	var policy Policy
-	b, err := readPrivate(file, 64<<10)
+	data, err := readPrivate(file)
 	if err != nil {
 		return policy, nil, err
 	}
-	d := jsontext.NewDecoder(bytes.NewReader(b))
+	d := jsontext.NewDecoder(strings.NewReader(data))
 	if err = json.UnmarshalDecode(d, &policy, json.RejectUnknownMembers(true)); err != nil {
 		return policy, nil, errors.New("invalid signing policy")
 	}
@@ -97,19 +91,14 @@ func GenerateSecretFile(path string) error {
 	if _, err := rand.Read(secret); err != nil {
 		return errors.New("generating signing key failed")
 	}
-	f, err := createPrivateFile(path)
+	encoded := base64.StdEncoding.EncodeToString(secret)
+	stored, err := secretref.EnsureFile(path, func() (string, error) { return encoded, nil })
 	if err != nil {
-		return errors.New("creating signing key file failed")
+		return fmt.Errorf("creating signing key file failed: %w", err)
 	}
-	defer f.Close()
-	if err = ensurePrivateFile(f); err != nil {
-		return errors.New("signing files must be private regular files")
-	}
-	if _, err = io.WriteString(f, base64.StdEncoding.EncodeToString(secret)+"\n"); err != nil {
-		return errors.New("writing signing key failed")
-	}
-	if err = f.Sync(); err != nil {
-		return errors.New("persisting signing key failed")
+	// EnsureFile returns an existing key as success; only a new one matches.
+	if stored.Value != encoded {
+		return errors.New("signing key file already exists")
 	}
 	return nil
 }

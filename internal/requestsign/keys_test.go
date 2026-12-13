@@ -18,20 +18,20 @@ func TestPrivateKeyPolicyRotationAndRevocation(t *testing.T) {
 	dir := testutil.PrivateTempDir(t)
 	file := filepath.Join(dir, "secret")
 	key := signingKey(t)
-	require.NoError(t, os.WriteFile(file, []byte(base64.StdEncoding.EncodeToString(key.Secret)), 0o600))
+	testutil.WritePrivateFile(t, file, base64.StdEncoding.EncodeToString(key.Secret))
 	policyPath := filepath.Join(dir, "policy.json")
 	policy := Policy{ExternalURL: "https://example.com/native", ReplayDB: filepath.Join(dir, "replay.db"), Keys: []PolicyKey{{ID: key.ID, File: file, Grant: "reader"}}}
 	write := func() {
 		data, err := json.Marshal(policy)
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(policyPath, data, 0o600))
+		testutil.WritePrivateFile(t, policyPath, string(data))
 	}
 	write()
 	_, keys, err := ReadPolicy(policyPath)
 	require.NoError(t, err)
 	assert.Equal(t, key.Secret, keys[key.ID].Secret)
 	replacement := signingKey(t)
-	require.NoError(t, os.WriteFile(file, []byte(base64.StdEncoding.EncodeToString(replacement.Secret)), 0o600))
+	testutil.WritePrivateFile(t, file, base64.StdEncoding.EncodeToString(replacement.Secret))
 	_, keys, err = ReadPolicy(policyPath)
 	require.NoError(t, err)
 	assert.Equal(t, replacement.Secret, keys[key.ID].Secret)
@@ -55,7 +55,7 @@ func TestReadPolicyRejectsDuplicateJSONMembers(t *testing.T) {
 	dir := testutil.PrivateTempDir(t)
 	secretFile := filepath.Join(dir, "secret")
 	key := signingKey(t)
-	require.NoError(t, os.WriteFile(secretFile, []byte(base64.StdEncoding.EncodeToString(key.Secret)), 0o600))
+	testutil.WritePrivateFile(t, secretFile, base64.StdEncoding.EncodeToString(key.Secret))
 	policy := Policy{
 		ExternalURL: "https://example.com/native",
 		ReplayDB:    filepath.Join(dir, "replay.db"),
@@ -69,17 +69,30 @@ func TestReadPolicyRejectsDuplicateJSONMembers(t *testing.T) {
 		1,
 	)
 	policyPath := filepath.Join(dir, "policy.json")
-	require.NoError(t, os.WriteFile(policyPath, data, 0o600))
+	testutil.WritePrivateFile(t, policyPath, string(data))
 	_, _, err = ReadPolicy(policyPath)
 	require.Error(t, err)
 }
 
 func TestConfiguredSignerRejectsLocalHTTPSDowngrade(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "key")
+	file := filepath.Join(testutil.PrivateTempDir(t), "key")
 	require.NoError(t, GenerateSecretFile(file))
 	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://127.0.0.1:8443/native")
 	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader")
 	t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", file)
 	_, err := ClientFromEnvironment("http://127.0.0.1:8443/native", nil)
 	require.Error(t, err)
+}
+
+func TestGenerateSecretFileRefusesExistingKey(t *testing.T) {
+	file := filepath.Join(testutil.PrivateTempDir(t), "key")
+	require.NoError(t, GenerateSecretFile(file))
+	before, err := os.ReadFile(file)
+	require.NoError(t, err)
+	err = GenerateSecretFile(file)
+	require.ErrorContains(t, err, "already exists")
+	assert.NotContains(t, err.Error(), file)
+	after, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

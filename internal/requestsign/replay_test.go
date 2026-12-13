@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
+	"go.kenn.io/kit/safefileio"
 )
 
 func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "archive.db")
+	path := filepath.Join(testutil.PrivateTempDir(t), "archive.db")
 	database, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE archive (content TEXT); INSERT INTO archive VALUES ('retained')")
@@ -54,7 +57,7 @@ func replayNonce(t *testing.T) string {
 }
 
 func TestReplayConcurrentAcrossStoresAndRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "replay.db")
+	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	a, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)
@@ -91,7 +94,7 @@ func TestReplayConcurrentAcrossStoresAndRestart(t *testing.T) {
 }
 
 func TestReplayMissingCorruptCapacityAndRollbackFailClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "replay.db")
+	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
 	_, err := OpenReplay(t.Context(), path)
 	require.Error(t, err)
 	_, err = os.Stat(path)
@@ -111,14 +114,14 @@ func TestReplayMissingCorruptCapacityAndRollbackFailClosed(t *testing.T) {
 	require.NoError(t, err)
 	store.limit = 1
 	require.ErrorIs(t, store.Admit(t.Context(), "key", replayNonce(t), now, now+30, time.Now()), ErrReplay)
-	corrupt := filepath.Join(t.TempDir(), "corrupt.db")
-	require.NoError(t, os.WriteFile(corrupt, []byte("corrupt"), 0o600))
+	corrupt := filepath.Join(testutil.PrivateTempDir(t), "corrupt.db")
+	testutil.WritePrivateFile(t, corrupt, "corrupt")
 	_, err = OpenReplay(t.Context(), corrupt)
 	require.Error(t, err)
 }
 
 func TestReplayChecksFreshnessAtReceiptAndRetainsNonceThroughGrace(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "replay.db")
+	path := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
 	store, err := OpenReplay(t.Context(), path)
 	require.NoError(t, err)
@@ -143,4 +146,20 @@ func TestReplayChecksFreshnessAtReceiptAndRetainsNonceThroughGrace(t *testing.T)
 	require.ErrorIs(t,
 		store.Admit(t.Context(), "key", replayNonce(t), stale.Unix()-10, stale.Unix()+20, stale),
 		ErrInvalid)
+}
+
+func TestReplayRejectsFolderOthersCanWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("folder permissions are Unix mode bits")
+	}
+	dir := testutil.PrivateTempDir(t)
+	path := filepath.Join(dir, "replay.db")
+	require.NoError(t, InitReplay(t.Context(), path))
+	require.NoError(t, os.Chmod(dir, 0o777))
+	_, err := OpenReplay(t.Context(), path)
+	require.ErrorIs(t, err, safefileio.ErrWritableParent)
+	assert.NotContains(t, err.Error(), dir)
+	err = InitReplay(t.Context(), filepath.Join(dir, "other.db"))
+	require.ErrorIs(t, err, safefileio.ErrWritableParent)
+	assert.NotContains(t, err.Error(), dir)
 }

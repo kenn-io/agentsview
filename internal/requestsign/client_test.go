@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func signingKey(t *testing.T) Key {
@@ -113,7 +114,7 @@ func TestSignerPinsDestinationAndRejectsAmbiguity(t *testing.T) {
 }
 
 func TestClientFromEnvironmentSelectsSigningByOrigin(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "key")
+	file := filepath.Join(testutil.PrivateTempDir(t), "key")
 	require.NoError(t, GenerateSecretFile(file))
 	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://history.example.com/native")
 	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader-key")
@@ -156,7 +157,7 @@ func TestClientFromEnvironmentSelectsSigningByOrigin(t *testing.T) {
 
 func TestSignerCanonicalizesOriginSpelling(t *testing.T) {
 	key := signingKey(t)
-	state := filepath.Join(t.TempDir(), "replay.db")
+	state := filepath.Join(testutil.PrivateTempDir(t), "replay.db")
 	require.NoError(t, InitReplay(t.Context(), state))
 	replay, err := OpenReplay(t.Context(), state)
 	require.NoError(t, err)

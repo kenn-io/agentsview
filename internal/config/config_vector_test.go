@@ -447,7 +447,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	keyDir := testutil.PrivateTempDir(t)
 	require.NoError(t, os.Chmod(keyDir, 0o700))
 	keyPath := filepath.Join(keyDir, "embedding-api-key")
-	writePrivateFile(t, keyPath, "private test key")
+	testutil.WritePrivateFile(t, keyPath, "private test key")
 	cfg := f.LoadFile(t)
 	require.NoError(t, cfg.SaveVectorEmbeddingsServer(
 		"https://embed.example/v1", "embeddinggemma", 768, keyPath,

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/kit/safefileio"
 )
 
 const replayApplicationID = 0x41565347
@@ -30,13 +31,14 @@ type Replay struct {
 // InitReplay creates new state exclusively. Recovery must rotate all accepted
 // keys before initializing a new file; it cannot overwrite existing state.
 func InitReplay(ctx context.Context, path string) error {
-	f, err := createPrivateFile(path)
+	path, release, err := resolveReplayPath(path)
+	if err != nil {
+		return err
+	}
+	defer release()
+	f, err := safefileio.CreatePrivateFile(path)
 	if err != nil {
 		return errors.New("creating signing replay state failed; existing state must be retained")
-	}
-	if err = ensurePrivateFile(f); err != nil {
-		_ = f.Close()
-		return errors.New("signing files must be private regular files")
 	}
 	if err = f.Close(); err != nil {
 		return err
@@ -56,6 +58,23 @@ func InitReplay(ctx context.Context, path string) error {
 	return nil
 }
 
+// resolveReplayPath refuses replay state in a folder others can write to, which
+// the checks on the file itself do not cover. Its errors never name the path.
+func resolveReplayPath(path string) (string, func(), error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, ErrReplay
+	}
+	resolved, release, err := safefileio.ResolveSecretPath(abs)
+	if errors.Is(err, safefileio.ErrWritableParent) {
+		return "", nil, fmt.Errorf("signing replay state refused: %w", safefileio.ErrWritableParent)
+	}
+	if err != nil {
+		return "", nil, errors.New("signing replay state needs an existing folder with trusted ownership and permissions")
+	}
+	return resolved, release, nil
+}
+
 func openReplayDB(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -71,6 +90,11 @@ func openReplayDB(path string) (*sql.DB, error) {
 }
 
 func OpenReplay(ctx context.Context, path string) (*Replay, error) {
+	path, release, err := resolveReplayPath(path)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
@@ -79,18 +103,14 @@ func OpenReplay(ctx context.Context, path string) (*Replay, error) {
 	if err != nil {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
 	}
-	private := isPrivateRegularFile(file)
+	err = safefileio.ValidatePrivateCurrentUserFile(file)
 	_ = file.Close()
-	if !private {
+	if err != nil {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
 	}
 	// Check identity without write pragmas first. A mistaken archive path must
 	// never change that database's journal mode or other persistent settings.
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, ErrReplay
-	}
-	probe, err := sql.Open("sqlite3", replayDSN(abs, "ro"))
+	probe, err := sql.Open("sqlite3", replayDSN(path, "ro"))
 	if err != nil {
 		return nil, ErrReplay
 	}
