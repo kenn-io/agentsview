@@ -800,8 +800,6 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	// The orphan-copy sanitizer leaves legacy thinking text unchanged.
 	_, err := d.getWriter().Exec(ctx, `UPDATE messages SET thinking_text = ? WHERE session_id = 's1' AND ordinal = 2`, "before\x00rare-needle in thought foo\xffbar")
 	require.NoError(t, err)
-	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET input_json = ? WHERE session_id = 's1' AND tool_use_id = 'a'`, "before\x00rare-needle foo\xffbar")
-	require.NoError(t, err)
 	// The two image occurrence paths join cached text to a call or an event.
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
@@ -933,11 +931,28 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	countMessagesForSubstringIndex(t, d, "tools")
 	seedToolSubstringRows(t, d, "RareNeedle ToolOnly input", "RareNeedle ToolOnly result", "RareNeedle ToolOnly event")
 	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
-	candidates, err := testSubstringCandidates(t, d, ctx, f, []string{"RareNeedle"})
+	reader := d.rawReader()
+	reader.SetMaxOpenConns(1)
+	conn, err := reader.Conn(ctx)
 	require.NoError(t, err)
-	require.NotEmpty(t, candidates.toolInput.sql)
-	require.NotEmpty(t, candidates.toolResult.sql)
-	require.NotEmpty(t, candidates.toolEvent.sql)
+	var reads [3]atomic.Int64
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
+			if op == sqlite3.SQLITE_READ {
+				for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+					if table == name {
+						reads[i].Add(1)
+					}
+				}
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	defer sqlite.RegisterAuthorizer(nil)
 
 	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`}
 	indexed := make(map[string][]ContentSearchPage)
@@ -952,6 +967,9 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 			}
 			f.Cursor = page.NextCursor
 		}
+	}
+	for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+		assert.Positive(t, reads[i].Load(), name)
 	}
 	assert.Len(t, indexed[patterns[0]], 3)
 	assert.Len(t, indexed[patterns[2]], 2)
