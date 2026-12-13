@@ -371,7 +371,7 @@ local Amp thread JSON files.
 | Goose                 | `~/.local/share/goose/sessions/` (macOS and Linux), `%APPDATA%\\Block\\goose\\data\\sessions\\` (Windows)                                                                                                                                            |
 | Crush                 | `~/.local/share/crush/projects.json` registry pointing at per-project `~/<project>/.crush/crush.db` stores (macOS and Linux), `%LOCALAPPDATA%\\crush\\projects.json` (Windows)                                                                       |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                                                                                                         |
-| Grok                  | `~/.grok/sessions/`                                                                                                                                                                                                                                  |
+| Grok                  | `~/.grok/agent-host/sessions/`, `~/.grok/sessions/`                                                                                                                                                                                                  |
 | Hermes Agent          | `~/.hermes/sessions/` (macOS and Linux), `~/AppData/Local/hermes/sessions/` (Windows)                                                                                                                                                                |
 | iFlow                 | `~/.iflow/projects/`                                                                                                                                                                                                                                 |
 | Junie                 | `~/.junie/sessions/` (CLI `SessionStore`; IDE-only conversations are not exposed by current JetBrains artifacts)                                                                                                                                     |
@@ -421,14 +421,15 @@ local Amp thread JSON files.
 | Zed                   | `~/Library/Application Support/Zed/` (macOS)                                                                                                                                                                                                         |
 | Zencoder              | `~/.zencoder/sessions/`                                                                                                                                                                                                                              |
 
-Grok sessions are read from `summary.json` (title, timestamps, project),
-optional `signals.json` (token counters), and `chat_history.jsonl` when present
-for the full transcript (user turns, assistant replies, thinking, and tool
-calls). Grok trims `chat_history.jsonl` each time it compacts a session, so
-AgentsView rebuilds the turns before each compaction from `updates.jsonl` and
-marks each compaction in the transcript. If `chat_history.jsonl` is missing,
-AgentsView falls back to summary-only mode. Set `GROK_DIR` or `agents.grok.dirs`
-to override the default directory.
+Grok CLI 2.x sessions under `~/.grok/agent-host/sessions/` are read from
+`meta.json` (title, timestamps, workspace), `usage.json` (per-turn token usage
+and models), and `session.sqlite` when present for the full transcript (falling
+back to summary-only mode when `session.sqlite` is absent). Legacy Grok 1.x
+sessions under `~/.grok/sessions/` remain supported from `summary.json`,
+optional `signals.json`, `chat_history.jsonl`, and `updates.jsonl` (rebuilding
+pre-compaction turns and marking compactions). When the same session UUID exists
+in both stores, the 2.x copy takes precedence. Set `GROK_HOME` to re-root both
+defaults, or `GROK_DIR` / `agents.grok.dirs` to override the sessions directory.
 
 Goose sessions are read from its shared SQLite `sessions.db`, including
 transcript content, thinking, tool calls and results, session relationships,

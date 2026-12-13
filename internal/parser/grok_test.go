@@ -1303,6 +1303,10 @@ func TestGrokProviderWatchPlanIncludesParsedCompanions(t *testing.T) {
 			"updates.jsonl",
 			"prompt_context.json",
 			"meta.json",
+			"usage.json",
+			"session.sqlite",
+			"session.sqlite-wal",
+			"grok-session-model",
 		},
 		plan.Roots[0].IncludeGlobs,
 	)
