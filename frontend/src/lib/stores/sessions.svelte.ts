@@ -66,15 +66,6 @@ type LoadOptions = {
   force?: boolean;
 };
 
-type SidebarHydration = {
-  /** Settles once the row's turn among the background reads is over. */
-  queued: Promise<void>;
-  /** A visible row wants this title, whether or not it is also selected. */
-  visible: boolean;
-  /** Requests the row now, or returns the request already sent. */
-  send: (bySelection?: boolean) => Promise<void>;
-};
-
 type MachineResolution = {
   selector: string;
   status: "pending" | "resolved" | "invalid" | "unavailable";
@@ -148,7 +139,7 @@ class SessionsStore {
   private machinesPromise: Promise<void> | null = null;
   private machineRead = new LatestRead();
   private machineResolution = $state<MachineResolution | null>(null);
-  private sidebarHydrationInflightByVersion = new Map<number, Map<string, SidebarHydration>>();
+  private sidebarHydrationInflightByVersion = new Map<number, Map<string, Promise<void>>>();
   private sidebarHydrationEpochByVersion = new Map<number, number>();
   private sidebarConsumers = 0;
   private sidebarLoadPromise: Promise<void> | null = null;
@@ -157,7 +148,6 @@ class SessionsStore {
   private sidebarAbort: AbortController | null = null;
   private routeAbort: AbortController | null = null;
   private navigateRead = new LatestRead();
-  private selectedRead = new LatestRead();
   private refreshRead = new LatestRead();
   private childSessionsRead = new LatestRead();
 
@@ -497,21 +487,13 @@ class SessionsStore {
     }
   }
 
-  /**
-   * Visible rows share the background read limit, ahead of dashboard panels.
-   * `selected` marks the row the user opened, which is requested at once and
-   * aborted when the selection moves on.
-   */
-  async hydrateVisibleSessions(
-    ids: string[],
-    version: number = this.sidebarIndexVersion,
-    { selected = false } = {},
-  ) {
+  /** Visible rows share the background read limit, ahead of dashboard panels. */
+  async hydrateVisibleSessions(ids: string[], version: number = this.sidebarIndexVersion) {
     const uniqueIds = [...new Set(ids)];
     const cache = this.hydratedSessionsByVersion.get(version) ?? new Map<string, Session>();
     this.hydratedSessionsByVersion.set(version, cache);
     const inflight =
-      this.sidebarHydrationInflightByVersion.get(version) ?? new Map<string, SidebarHydration>();
+      this.sidebarHydrationInflightByVersion.get(version) ?? new Map<string, Promise<void>>();
     this.sidebarHydrationInflightByVersion.set(version, inflight);
     const epoch = this.sidebarHydrationEpochByVersion.get(version) ?? 0;
     const signal = this.routeSignal();
@@ -520,17 +502,9 @@ class SessionsStore {
     await Promise.all(
       uncached.map((id) => {
         const existing = inflight.get(id);
-        if (existing) {
-          if (selected) return existing.send(true);
-          existing.visible = true;
-          return existing.queued;
-        }
+        if (existing) return existing;
 
-        let sent: Promise<void> | undefined;
-        const forget = () => {
-          if (inflight.get(id) === entry) inflight.delete(id);
-        };
-        const request = async (signal: AbortSignal) => {
+        const request = async () => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -558,40 +532,14 @@ class SessionsStore {
             }
           }
         };
-        const entry: SidebarHydration = {
-          queued: Promise.resolve(),
-          visible: !selected,
-          send: (bySelection = false) => {
-            if (sent) return sent;
-            let requestSignal = signal;
-            if (bySelection) {
-              const selection = this.selectedRead.begin();
-              selection.addEventListener("abort", () => {
-                forget();
-                // A row still on screen keeps its title read.
-                if (
-                  entry.visible &&
-                  !signal.aborted &&
-                  version === this.sidebarIndexVersion &&
-                  epoch === (this.sidebarHydrationEpochByVersion.get(version) ?? 0)
-                ) {
-                  void this.hydrateVisibleSessions([id], version);
-                }
-              });
-              requestSignal = AbortSignal.any([signal, selection]);
-            }
-            return (sent = request(requestSignal).finally(forget));
-          },
-        };
-        inflight.set(id, entry);
-        if (selected) return (entry.queued = entry.send(true));
-        entry.queued = panelReads
-          .run(() => entry.send(), signal, { front: true })
+        const promise = panelReads
+          .run(request, signal, { front: true })
           .catch((err: unknown) => {
             if (!signal.aborted) throw err;
-            forget();
-          });
-        return entry.queued;
+          })
+          .finally(() => inflight.delete(id));
+        inflight.set(id, promise);
+        return promise;
       }),
     );
   }
@@ -849,7 +797,6 @@ class SessionsStore {
   private setActiveSession(id: string | null) {
     if (id === this.activeSessionId) return;
     this.navigateRead.cancel();
-    this.selectedRead.cancel();
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.activeSessionId = id;
@@ -972,7 +919,7 @@ class SessionsStore {
   private async hydrateSelectedIndexOnlySession(id: string) {
     const existing = this.byId.get(id);
     if (!existing?.is_index_only || this.details.has(id)) return;
-    await this.hydrateVisibleSessions([id], this.sidebarIndexVersion, { selected: true });
+    await this.hydrateVisibleSessions([id]);
     const detail = this.details.get(id);
     const current = this.byId.get(id);
     if (!detail || !current || this.activeSessionId !== id) return;
@@ -1680,7 +1627,6 @@ class SessionsStore {
     this.routeAbort?.abort();
     this.routeAbort = null;
     this.navigateRead.cancel();
-    this.selectedRead.cancel();
     this.refreshRead.cancel();
     this.childSessionsRead.cancel();
     this.loadVersion++;

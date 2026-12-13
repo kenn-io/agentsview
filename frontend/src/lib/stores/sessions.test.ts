@@ -996,68 +996,19 @@ describe("SessionsStore", () => {
       expect(api.getSession).toHaveBeenCalledTimes(3);
     });
 
-    it("requests a selected row without waiting for the queued titles", async () => {
+    it("keeps the reads of quickly opened rows within the limit", async () => {
       const ids = Array.from({ length: 5 }, (_, i) => `s${i}`);
       mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
       await sessions.load();
       const response = Promise.withResolvers<Session>();
-      vi.mocked(api.getSession).mockImplementation((id) =>
-        id === "s4"
-          ? Promise.resolve(makeSession({ id, first_message: "Selected title" }))
-          : response.promise,
-      );
-      const hydrate = sessions.hydrateVisibleSessions(ids);
+      vi.mocked(api.getSession).mockReturnValue(response.promise);
 
-      sessions.selectSession("s4");
+      for (const id of ids) sessions.selectSession(id);
 
-      await vi.waitFor(() => expect(sessions.activeSession?.first_message).toBe("Selected title"));
-      expect(api.getSession).toHaveBeenCalledTimes(4);
-      response.resolve(makeSession({ id: "s0" }));
-      await hydrate;
-      expect(api.getSession).toHaveBeenCalledTimes(5);
-    });
-
-    const signalFor = (id: string) =>
-      vi
-        .mocked(SessionsService.getApiV1SessionsById)
-        .mock.calls.findLast(([params]) => params.id === id)![1]!.signal!;
-
-    it("aborts the previous selection's detail request", async () => {
-      mockSidebarIndex(["s0", "s1"].map((id) => makeSkinnyRow({ id })));
-      await sessions.load();
-      vi.mocked(api.getSession).mockReturnValue(Promise.withResolvers<Session>().promise);
-
-      sessions.selectSession("s0");
-      sessions.selectSession("s1");
-
-      expect(signalFor("s0").aborted).toBe(true);
-      expect(signalFor("s1").aborted).toBe(false);
+      expect(api.getSession).toHaveBeenCalledTimes(3);
       sessions.cancelRouteReads();
-      expect(signalFor("s1").aborted).toBe(true);
-      expect(api.getSession).toHaveBeenCalledTimes(2);
-    });
-
-    it("requests a visible row's title again after its selection is abandoned", async () => {
-      const ids = Array.from({ length: 5 }, (_, i) => `s${i}`);
-      mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
-      await sessions.load();
-      const held = Promise.withResolvers<Session>();
-      vi.mocked(api.getSession).mockReturnValue(held.promise);
-      const hydrate = sessions.hydrateVisibleSessions(ids);
-      sessions.selectSession("s4");
-      const abandoned = signalFor("s4");
-      vi.mocked(api.getSession).mockImplementation((id) =>
-        Promise.resolve(makeSession({ id, first_message: `Title ${id}` })),
-      );
-
-      sessions.selectSession("s0");
-      held.resolve(makeSession({ id: "s0" }));
-      await hydrate;
-
-      expect(abandoned.aborted).toBe(true);
-      await vi.waitFor(() =>
-        expect(sessions.view(sessions.byId.get("s4")!).first_message).toBe("Title s4"),
-      );
+      response.resolve(makeSession({ id: "s0" }));
+      await sessions.hydrateVisibleSessions(ids);
     });
 
     it("does not load sessions when no sidebar consumer is mounted", async () => {
