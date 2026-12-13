@@ -41,7 +41,8 @@ func TestServerTestsIgnoreInheritedT3Data(t *testing.T) {
 	}
 
 	home := t.TempDir()
-	statePath := filepath.Join(home, "userdata", "statev2.sqlite")
+	t3home := filepath.Join(home, ".t3")
+	statePath := filepath.Join(t3home, "userdata", "statev2.sqlite")
 	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
 	dbtest.WriteT3Delegations(t, statePath, t3TestOrchestrator, map[string]dbtest.T3Delegate{
 		"claude": {Driver: "claudeAgent", NativeID: t3TestChild},
@@ -49,7 +50,8 @@ func TestServerTestsIgnoreInheritedT3Data(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestServerTestsIgnoreInheritedT3Data$")
-	cmd.Env = append(os.Environ(), "T3CODE_HOME="+home, "AGENTSVIEW_TEST_T3_CHILD=1")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "HOME="+home, "USERPROFILE="+home, "T3CODE_HOME="+t3home, "AGENTSVIEW_TEST_T3_CHILD=1", "TMPDIR=.")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 }
