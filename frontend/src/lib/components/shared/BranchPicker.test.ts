@@ -232,6 +232,42 @@ describe("BranchPicker", () => {
     view.unmount();
   });
 
+  it("gives the full name of a branch too long for its row or the trigger", async () => {
+    const long = "feat/usage-attribution-panel-treemap-fold-small-branches";
+    const sibling = "feat/usage-attribution-panel-treemap-fold-small-projects";
+    const search = vi.fn().mockResolvedValue({
+      branches: [{ branch: long }, { branch: sibling }],
+      has_more: false,
+    });
+    component = mount(BranchPicker, {
+      target: document.body,
+      props: {
+        mode: "multi",
+        selected: [long],
+        projects: [],
+        search,
+        label: "Branch",
+        allLabel: "All branches",
+        placeholder: "Search branches",
+        clearSearchLabel: "Clear branch search",
+        loadingLabel: "Loading branches…",
+        emptyLabel: "No matching branches",
+        refineLabel: "More branches exist. Refine your search.",
+        onChange: () => {},
+      },
+    });
+    const trigger = document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!;
+    expect(trigger.title).toBe(`Branch: ${long}`);
+
+    trigger.click();
+    await flush();
+
+    const titles = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("[role=option]:not(.all)"),
+    ).map((row) => row.title);
+    expect(titles).toEqual([long, sibling]);
+  });
+
   it("reloads with a changed project scope while open", async () => {
     const search = vi.fn().mockResolvedValue({ branches: [], has_more: false });
     const view = render(BranchPicker, {

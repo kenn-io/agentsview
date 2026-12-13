@@ -103,6 +103,11 @@
     return `${label} (${normalizedSelected.length})`;
   });
 
+  // The trigger and rows clip long names, so each carries its full text.
+  const triggerTitle = $derived(
+    normalizedSelected.length > 0 || selectedLabel ? `${label}: ${buttonLabel}` : label,
+  );
+
   function displayBranch(branch: string): string {
     return branch === NO_BRANCH_FILTER_TOKEN ? noBranchLabel : branch;
   }
@@ -281,7 +286,7 @@
     aria-haspopup="listbox"
     aria-expanded={open}
     onclick={toggleOpen}
-    title={label}
+    title={triggerTitle}
   >
     <span>{buttonLabel}</span>
     <ChevronDownIcon size="12" aria-hidden="true" />
@@ -331,6 +336,7 @@
             type="button"
             role="option"
             data-branch={branch}
+            title={displayBranch(branch)}
             aria-selected={selectedSet.has(branch)}
             onclick={() => choose(branch)}
           >
