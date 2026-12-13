@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type recallSettingsBody struct {
@@ -47,7 +48,7 @@ func recallModelServer(t *testing.T, reason string) (*httptest.Server, *atomic.P
 
 func TestRecallSettingsSaveNeverReturnsKeyOrPath(t *testing.T) {
 	t.Parallel()
-	te := setup(t)
+	te := setup(t, func(c *config.Config) { c.DataDir = testutil.PrivateTempDir(t) })
 	server, _ := recallModelServer(t, "stop")
 
 	w := te.get(t, "/api/v1/settings")
@@ -156,7 +157,7 @@ func TestRecallTestReportsModelListFailures(t *testing.T) {
 
 func TestRecallTestSendsSavedKeyOnlyToSavedAddress(t *testing.T) {
 	t.Parallel()
-	te := setup(t)
+	te := setup(t, func(c *config.Config) { c.DataDir = testutil.PrivateTempDir(t) })
 	saved, savedAuth := recallModelServer(t, "stop")
 	other, otherAuth := recallModelServer(t, "stop")
 	assertStatus(t, te.put(t, "/api/v1/settings",

@@ -274,45 +274,6 @@
     }
   }
 
-  // Extraction passes run in the background, so the counts and the first
-  // page of entries follow them while the page is open and visible. A
-  // failed check keeps what is shown; Refresh reports errors.
-  const STATUS_POLL_MS = 15_000;
-
-  async function pollStatus() {
-    if (document.hidden || statusRead.pending) return;
-    const signal = statusRead.begin();
-    try {
-      const next = await RecallService.getApiV1RecallExtractionStatus({ signal });
-      if (!statusRead.isCurrent(signal)) return;
-      // A list load in flight predates this count; keep the old count so the
-      // next poll still sees the change and refetches.
-      if (entriesLoading) return;
-      // Activation swaps the shown corpus without changing the entry count.
-      const activeOf = (s: typeof next | null) =>
-        s?.generations?.find((item) => item.state === "active")?.fingerprint;
-      const entriesChanged =
-        next.stats?.entries !== status?.stats?.entries ||
-        activeOf(next) !== activeOf(status);
-      status = next;
-      statusUpdatedAt = Date.now();
-      // Leave a list the user paged past its first page alone. A failed first
-      // page reloads too, so it recovers once the connection does.
-      const firstPageFailed = entriesError !== null && entries.length === 0;
-      if ((entriesChanged || firstPageFailed) && entries.length <= ENTRIES_PAGE) {
-        void loadEntries();
-      }
-      // Same rule for progress rows, so a page the user loaded stays.
-      if (progressExpanded && !progressLoading && progress.length <= PROGRESS_PAGE) {
-        void loadProgress();
-      }
-    } catch {
-      // Refresh shows the reason.
-    } finally {
-      statusRead.finish(signal);
-    }
-  }
-
   const PROGRESS_PAGE = 50;
 
   async function loadProgress(cursor = "") {
@@ -556,14 +517,7 @@
   });
 
   const configured = $derived(status?.configured ?? false);
-  // A poll that returns the same generation leaves paged progress alone.
   const fingerprint = $derived(status?.fingerprint);
-  $effect(() => {
-    if (!configured) return;
-    const timer = setInterval(() => void pollStatus(), STATUS_POLL_MS);
-    return () => clearInterval(timer);
-  });
-
   $effect(() => {
     if (!progressExpanded) return;
     void progressState;

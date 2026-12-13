@@ -22,10 +22,6 @@ const (
 	recallKeyEnv   recallKeySource = "env"
 )
 
-// recallTestTimeout bounds one Test: a model's first reply can be slow while
-// it loads.
-const recallTestTimeout = time.Minute
-
 // recallExtractResponse is Recall's saved model setup as Settings reads it.
 // The key and the address's path and credentials never leave the server.
 type recallExtractResponse struct {
@@ -138,7 +134,14 @@ func (s *Server) humaTestRecall(
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, recallTestTimeout)
+	s.mu.RLock()
+	_, saved, _ := s.cfg.Recall.Extract.ResolvedServer()
+	s.mu.RUnlock()
+	timeout, err := time.ParseDuration(saved.Timeout)
+	if err != nil || timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	model := strings.TrimSpace(in.Body.Model)
 	if model == "" {

@@ -562,27 +562,6 @@ func TestFullSecretScanClearsSessionsAPageAtATime(t *testing.T) {
 	assert.Len(t, scanEligibleIDs(t, database), page+1, "the next page scans the rest")
 }
 
-// A full page of scans invalidated by transcript changes asks for no further page.
-func TestFullSecretScanStopsWhenNothingInAPageScans(t *testing.T) {
-	const page = 1
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{
-		Ephemeral: true,
-		AfterSecretScanRead: func(ctx context.Context, id string) {
-			require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{
-				SessionID: id, Ordinal: 0, Role: "user", Content: "edited mid-scan",
-			}}))
-		},
-	})
-	t.Cleanup(engine.Close)
-	seedScanVersionSession(t, database, "z-bad", "", false, time.Now().Add(-2*time.Hour))
-
-	more, err := fullSecretScan(engine, config.RecallExtractConfig{}, time.Hour, page)(ctx)
-	require.NoError(t, err)
-	assert.False(t, more, "a page where nothing scanned ends the run")
-}
-
 // seedScanVersionSession adds a settled session and stamps it with a scan
 // version, with one finding when withFinding is set.
 func seedScanVersionSession(

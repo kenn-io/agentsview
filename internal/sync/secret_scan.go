@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -228,7 +227,7 @@ func (e *Engine) ScanSecrets(
 		if ctx.Err() != nil {
 			return sum, ctx.Err()
 		}
-		nf, leak, ok := e.scanOneSession(ctx, id, ver, in.ReplaceableVersions)
+		nf, leak, ok := e.scanOneSession(ctx, id, ver)
 		if ok {
 			sum.Scanned++
 			sum.TotalFindings += nf
@@ -269,16 +268,12 @@ func (e *Engine) ScanSecrets(
 // taken per session, not for the whole scan, so a long backfill does not stall
 // the file watcher and periodic sync.
 func (e *Engine) scanOneSession(
-	ctx context.Context, id, ver string, replaceable []string,
+	ctx context.Context, id, ver string,
 ) (int, int, bool) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	sess, err := e.db.GetSessionFull(ctx, id)
 	if err != nil || sess == nil {
-		return 0, 0, false
-	}
-	if replaceable != nil && sess.SecretsRulesVersion != "" &&
-		!slices.Contains(replaceable, sess.SecretsRulesVersion) {
 		return 0, 0, false
 	}
 	// Read before the messages: a change after this point shows as a
@@ -290,9 +285,6 @@ func (e *Engine) scanOneSession(
 	}
 	projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
 	findings, leak := scanSecretsFromMessages(projectedSession, msgs, secrets.Scan)
-	if e.afterSecretScanRead != nil {
-		e.afterSecretScanRead(ctx, id)
-	}
 	saved, err := e.db.ReplaceSessionSecretFindingsAtRevision(
 		ctx, id, findings, leak, ver, revision)
 	if err != nil {

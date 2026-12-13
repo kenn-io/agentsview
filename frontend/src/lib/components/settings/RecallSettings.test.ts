@@ -299,19 +299,7 @@ describe("RecallSettings", () => {
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
   });
 
-  it("hides file paths in a Test error", async () => {
-    render(RecallSettings);
-    testRoute.mockRejectedValueOnce(
-      apiError(
-        "cannot use secret file /home/user/.agentsview/recall-api-key-ABC: parent directory is writable.",
-      ),
-    );
-    await fireEvent.click(testButton());
 
-    expect((await screen.findByText(/cannot use secret file/)).textContent).not.toContain(
-      "/home/user",
-    );
-  });
 
   it("takes a typed model name when the server can't list its models", async () => {
     save.mockResolvedValue(true);

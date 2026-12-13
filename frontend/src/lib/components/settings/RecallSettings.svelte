@@ -8,7 +8,6 @@
   import { m } from "../../i18n/index.js";
   import { settings, type RecallExtractSave } from "../../stores/settings.svelte.js";
   import { formatCount } from "../../utils/format.js";
-  import { hidePaths } from "../../utils/hidePaths.js";
   import RestartAction from "./RestartAction.svelte";
 
   const DEFAULT_SERVER = "http://localhost:11434/v1";
@@ -108,7 +107,7 @@
       if (!models.includes(model)) model = models.length === 1 ? models[0]! : "";
       testState = "listed";
     } catch (e) {
-      testError = hidePaths(generatedErrorMessage(e)) || m.settings_recall_test_failed();
+      testError = generatedErrorMessage(e) || m.settings_recall_test_failed();
       testState = "failed";
       if (!checkModel) typeModel = true;
     }

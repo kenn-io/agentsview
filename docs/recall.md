@@ -318,8 +318,8 @@ automated, secret-bearing, and project-excluded sessions.
    that can't extract, such as an embedding model, fails here. Recall turns on
    only after this check passes.
 1. Turn on **Turn on Recall**. AgentsView saves `[recall.extract]`, restarts
-   itself, and the Recall page then shows extraction progress, updating every
-   15 seconds while it stays open. Where AgentsView can't restart itself,
+   itself, and the Recall page then shows extraction progress. Select **Refresh**
+   to update it. Where AgentsView can't restart itself,
    Settings says to restart it the way you started it.
 
 While Recall is on, change a field, check the model with **Test**, and select
