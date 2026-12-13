@@ -1304,18 +1304,18 @@ func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []wordS
 			return fmt.Errorf("preparing word session scope: %w", err)
 		}
 	}
-	for start := 0; start < len(sessions); start += 500 {
-		batch := sessions[start:min(start+500, len(sessions))]
-		args := make([]any, len(batch))
-		for i, session := range batch {
-			args[i] = session.id
-		}
-		values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+	ids := make([]string, len(sessions))
+	for i, session := range sessions {
+		ids[i] = session.id
+	}
+	return queryChunked(ids, func(chunk []string) error {
+		_, args := InPlaceholders(chunk)
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(chunk)), ",")
 		if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions VALUES `+values, args...); err != nil {
 			return fmt.Errorf("populating word session scope: %w", err)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // selectRankedWordPage handles fts and hybrid modes (ordered by matched words
@@ -1352,11 +1352,6 @@ func selectRankedWordPage(
 	var totalArchiveMessages int64
 	_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
 	useScopedIndex := scopeMessages <= wordScopedIndexMaxMessages && (totalArchiveMessages == 0 || scopeMessages*2 <= totalArchiveMessages)
-	if !useScopedIndex && !allComplete {
-		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
-			return nil, err
-		}
-	}
 
 	scopedLoaded := false
 	scopedHasRows := false
@@ -1425,6 +1420,9 @@ func selectRankedWordPage(
 			}
 		}
 	} else {
+		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
+			return nil, err
+		}
 		rankExpr := "NULL"
 		if q.match == "" {
 			rankExpr = "f.rank"

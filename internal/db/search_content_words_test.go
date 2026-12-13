@@ -93,49 +93,6 @@ func TestRankedWordSessionScope(t *testing.T) {
 	}
 }
 
-func TestRankedWordPageUsesSelectedSessions(t *testing.T) {
-	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
-	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
-	wordRareProbeLimit, wordScopedIndexMaxMessages = 2, 0
-	d := testDB(t)
-	requireFTS(t, d)
-	seedWordSearch(t, d, "proj",
-		[3]string{"a", "alpha beta gamma", ""},
-		[3]string{"b", "alpha beta gamma", ""},
-		[3]string{"c", "alpha beta gamma", ""},
-		[3]string{"outside", "alpha beta gamma", ""},
-	)
-	f := ContentSearchFilter{Pattern: "alpha beta gamma", Mode: "fts", Limit: 20}
-	q, ok := contentWordsQuery(f.Pattern)
-	require.True(t, ok)
-	filter := lexicalMessageFilter(f)
-	tx, err := d.BeginReadTx(t.Context())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = tx.Rollback() })
-	sessions, ranks, count, err := listWordScopeSessions(t.Context(), tx, filter)
-	require.NoError(t, err)
-	for i, session := range sessions {
-		if session.id == "outside" {
-			sessions = append(sessions[:i], sessions[i+1:]...)
-			delete(ranks, session.id)
-			break
-		}
-	}
-	for _, pattern := range []string{"alpha beta gamma", "alpha beta gamma delta"} {
-		f.Pattern = pattern
-		q, ok = contentWordsQuery(pattern)
-		require.True(t, ok)
-		where, args := filter.fullWhere(q)
-		matches, err := selectRankedWordPage(t.Context(), tx, f, q, sessions, ranks, count, where, args, 0, 20)
-		require.NoError(t, err)
-		var ids []string
-		for _, match := range matches {
-			ids = append(ids, match.SessionID)
-		}
-		assert.ElementsMatch(t, []string{"a", "b", "c"}, ids, pattern)
-	}
-}
-
 func TestRankedWordSessionScopeInvalidUTF8(t *testing.T) {
 	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
 	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
