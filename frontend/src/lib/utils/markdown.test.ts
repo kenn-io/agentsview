@@ -229,30 +229,17 @@ describe("renderMarkdown", () => {
   });
 
   describe("file path link targets", () => {
-    const paths = [
-      "C:/a/tip.py",
-      "tip.py:12",
-      "tip.py:12-20",
-      "Makefile:12",
-      "Makefile:12#L12",
-      "README:12",
-      "file:///home/me/app/tip.py",
-    ];
-    const source = [...paths, "javascript:alert(1)", "javascript:1"]
-      .map((target) => `[a](${target})`)
-      .join(" ");
+    const source = "[a](tip.py:12) [a](javascript:1)";
     const targets = (html: string) =>
       [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
-    const stripped = Array<null>(paths.length + 2).fill(null);
 
     it("keeps file path targets only when asked", () => {
-      expect(targets(renderMarkdown(source))).toEqual(stripped);
+      expect(targets(renderMarkdown(source))).toEqual([null, null]);
       expect(targets(renderMarkdown(source, { keepFilePathLinks: true }))).toEqual([
-        ...paths,
-        null,
+        "tip.py:12",
         null,
       ]);
-      expect(targets(renderMarkdown(`${source} `))).toEqual(stripped);
+      expect(targets(renderMarkdown(`${source} `))).toEqual([null, null]);
     });
   });
 

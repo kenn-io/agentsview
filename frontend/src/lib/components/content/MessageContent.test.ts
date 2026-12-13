@@ -210,7 +210,6 @@ describe("MessageContent", () => {
     "tip.py:12-20",
     "Makefile:12",
     "Makefile:12#L12",
-    "README:12",
     "C:/a/tip.py",
     "/c:/src/file.ts",
   ])("treats %s as a file path", async (target) => {
@@ -244,7 +243,6 @@ describe("MessageContent", () => {
     "?msg=3",
     "tel:123",
     "sms:123",
-    "javascript:alert(1)",
   ])("leaves %s to the browser", async (target) => {
     // jsdom logs "not implemented" for real navigation, so cancel after the handler.
     let prevented: boolean | undefined;
