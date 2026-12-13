@@ -36,12 +36,6 @@ curl -fsSL https://agentsview.io/install.sh | bash
 powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | iex"
 ```
 
-**Python ([PyPI](https://pypi.org/project/agentsview/)):**
-
-```bash
-uv tool install agentsview   # or: pip install agentsview
-```
-
 Or download the **desktop app** (macOS / Windows) from
 [GitHub Releases](https://github.com/kenn-io/agentsview/releases) or via
 homebrew: `brew install --cask agentsview`
@@ -61,6 +55,12 @@ docker run --rm -p 127.0.0.1:8080:8080 \
   -e CLAUDE_PROJECTS_DIR=/agents/claude \
   -e FORGE_DIR=/agents/forge \
   ghcr.io/kenn-io/agentsview:latest
+```
+
+Or install the CLI from [PyPI](https://pypi.org/project/agentsview/):
+
+```bash
+uv tool install agentsview   # or: pip install agentsview
 ```
 
 ## Quick Start

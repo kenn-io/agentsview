@@ -19,13 +19,7 @@ On Windows:
 powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | iex"
 ```
 
-Or install from [PyPI](https://pypi.org/project/agentsview/) on any of them:
-
-```bash
-uv tool install agentsview   # or: pip install agentsview
-```
-
-Desktop app and Docker installs are covered in the
+Desktop app, PyPI, and Docker installs are covered in the
 [quick start](/docs/quickstart/). Then [follow the guide](/guide/) or read the
 [documentation](/docs/).
 
