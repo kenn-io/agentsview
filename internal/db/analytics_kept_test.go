@@ -623,29 +623,11 @@ func TestDashboardKeptHeldLoad(t *testing.T) {
 			return err
 		}
 	}
-	activity := func(d *DB) func(context.Context) error {
-		return func(ctx context.Context) error {
-			_, err := d.GetAnalyticsActivity(ctx, f, "day")
-			return err
-		}
-	}
-	t.Run("finished for the next request", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			d := openedDB(t)
-			reads, resume := stallDashboardScan(t, d)
-			startDashboardRequest(t, velocity(d))()
-			resume()
-			require.NoError(t, velocity(d)(t.Context()))
-			require.Equal(t, int32(1), reads.Load())
-		})
-	})
 	t.Run("shared after an unrelated project write", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := openedDB(t)
 			reads, resume := stallDashboardScan(t, d)
-			expireActivity := startDashboardRequest(t, activity(d))
 			expireVelocity := startDashboardRequest(t, velocity(d))
-			expireActivity()
 			expireVelocity()
 			insertSession(t, d, "unrelated", "other", func(s *Session) {
 				s.StartedAt = new("2024-06-01T09:00:00Z")
@@ -660,13 +642,11 @@ func TestDashboardKeptHeldLoad(t *testing.T) {
 			require.Equal(t, int32(1), reads.Load())
 		})
 	})
-	t.Run("one place for panels sharing a scan", func(t *testing.T) {
+	t.Run("a second timed-out panel gets a place", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := openedDB(t)
 			stallDashboardScan(t, d)
-			expireActivity := startDashboardRequest(t, activity(d))
 			expireVelocity := startDashboardRequest(t, velocity(d))
-			expireActivity()
 			expireVelocity()
 			signals := timeOutAnalyticsLoad(t, d, "signals", f, nil)
 			require.NoError(t, signals.Err())

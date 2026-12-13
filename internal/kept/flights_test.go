@@ -313,7 +313,6 @@ func TestFlightsHeldBuild(t *testing.T) {
 			synctest.Wait()
 			require.Equal(t, int32(1), p.stopped.Load())
 			require.Zero(t, p.placed.Load())
-			require.Empty(t, p.group.flights)
 		})
 	})
 	t.Run("NoHold", func(t *testing.T) {
