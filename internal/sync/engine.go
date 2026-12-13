@@ -9532,8 +9532,10 @@ func (e *Engine) collectAndBatchWithOptions(
 				continue
 			}
 			stats.RecordFailed()
-			stats.fileFailures++
-			stats.retainFailedPath(r.path)
+			if !isS3SourcePath(r.path) {
+				stats.fileFailures++
+				stats.retainFailedPath(r.path)
+			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 				if tracker.failedPaths == nil {
 					tracker.failedPaths = make(map[string]struct{})
