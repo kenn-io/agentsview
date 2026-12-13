@@ -928,6 +928,7 @@ func TestRunWorkerSyncPassLockHeldRecheckSkipsDuplicate(t *testing.T) {
 		_, ran, err := runWorkerSyncPassExclusive(
 			t.Context(), t.Context(), cfg, engine, database, lock, true, nil,
 			func(work func() error) error { close(exclusiveEntered); return engine.RunExclusive(work) },
+			nil,
 		)
 		deferred <- passOutcome{ran: ran, err: err}
 	}()

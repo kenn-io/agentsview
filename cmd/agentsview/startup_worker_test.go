@@ -772,7 +772,7 @@ func TestUnavailableWatcherQueueRetainsUpgrade(t *testing.T) {
 	t.Cleanup(engine.Close)
 	result := workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: syncpkg.WatchBatch{Paths: []string{"/unreadable"}}}
 	stats := statsFromWorkerResult(result)
-	assert.False(t, queueWorkerRetries(t.Context(), engine, database, result, &stats, &workerReportedError{detail: "unreadable"}))
+	assert.False(t, queueWorkerRetries(t.Context(), engine, database, result, &stats, &workerReportedError{detail: "unreadable"}, true))
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	assert.True(t, pending)

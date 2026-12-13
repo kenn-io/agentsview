@@ -1190,7 +1190,7 @@ func TestStartupWorkerQueuesUnreadableFile(t *testing.T) {
 	assert.True(t, pending, "the worker must leave the marker set until its failed file is queued")
 	wr, _ := startupWorkerOutcome(result, err)
 	stats := statsFromWorkerResult(wr)
-	if !queueWorkerRetries(t.Context(), engine, database, wr, &stats, err) {
+	if !queueWorkerRetries(t.Context(), engine, database, wr, &stats, err, true) {
 		stats.Aborted = true
 	}
 	pending, pendingErr = database.ScopedUpgradePending(t.Context())

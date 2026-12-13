@@ -70,11 +70,11 @@ func workerRetryableResult(result workerResult, err error) bool {
 		(err == nil || result.Failed > 0 || result.Deferred > 0)
 }
 
-func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error) bool {
+func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
 	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
 		return false
 	}
-	if result.Deferred > 0 || result.OnlyFileFailures {
+	if completeUpgrade && (result.Deferred > 0 || result.OnlyFileFailures) {
 		if upgradeErr := database.CompleteScopedUpgrade(ctx); upgradeErr != nil {
 			log.Printf("persist scoped upgrade completion: %v", upgradeErr)
 			return false
@@ -198,7 +198,7 @@ func runWorkerSyncPass(
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, skipIfReconciled,
-		onLine, engine.RunExclusive,
+		onLine, engine.RunExclusive, nil,
 	)
 }
 
@@ -216,7 +216,7 @@ func runForegroundWorkerSyncPass(
 ) (stats sync.SyncStats, ran bool, err error) {
 	return runWorkerSyncPassExclusive(
 		ctx, recoveryCtx, cfg, engine, database, lock, false, onLine,
-		engine.TryRunExclusive,
+		engine.TryRunExclusive, nil,
 	)
 }
 
@@ -230,6 +230,7 @@ func runWorkerSyncPassExclusive(
 	skipIfReconciled bool,
 	onLine func(workerLine),
 	runExclusive func(func() error) error,
+	afterSync func() error,
 ) (stats sync.SyncStats, ran bool, err error) {
 	recorded := false
 	err = runExclusive(func() error {
@@ -260,8 +261,13 @@ func runWorkerSyncPassExclusive(
 		ran = true
 		stats = statsFromWorkerResult(result)
 		recordErr := workerErr
-		if queueWorkerRetries(ctx, engine, database, result, &stats, workerErr) {
+		if queueWorkerRetries(ctx, engine, database, result, &stats, workerErr, true) {
 			recordErr = nil
+		}
+		if afterSync != nil {
+			auditErr := afterSync()
+			recordErr = errors.Join(recordErr, auditErr)
+			workerErr = errors.Join(workerErr, auditErr)
 		}
 		if workerResultHasSessionChanges(result) && !streamedSessions {
 			engine.NotifySessionsChanged()

@@ -12891,3 +12891,39 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		watcher bool
+		accept  bool
+		pending bool
+	}{
+		{name: "rejected", watcher: true, pending: true},
+		{name: "accepted", watcher: true, accept: true},
+		{name: "no watcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			fixture.provider.faults = map[string]*streamingFault{fixture.sources[7].Key: {action: "fail"}}
+			if tc.watcher {
+				fixture.engine.onRebuildDeferred = func(WatchBatch) bool { return tc.accept }
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			assert.Equal(t, !tc.pending, fixture.engine.StartupReconciled())
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.pending, pending)
+		})
+	}
+}

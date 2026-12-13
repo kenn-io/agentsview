@@ -3895,7 +3895,8 @@ func (e *Engine) recordStartupReconciled(
 	if markerErr != nil {
 		log.Printf("clearing first import marker: %v", markerErr)
 	}
-	if startupReconciliationSucceeded(ctx, stats, err) {
+	if startupReconciliationSucceeded(ctx, stats, err) &&
+		(e.onRebuildDeferred == nil || !fileFailures || stats.fileRetryScheduled) {
 		e.startupReconciledOnce.Do(func() {
 			if e.startupReconciledReady != nil {
 				close(e.startupReconciledReady)
@@ -7491,7 +7492,12 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Only a full, authoritative pass has visited every affected source.
+	if recordSyncState && since.IsZero() && !e.ephemeral && !e.workerRetryHandoff &&
+		e.onRebuildDeferred != nil && stats.OnlyFileFailures() && stats.AuthoritativeDiscoveryComplete() {
+		e.QueueWorkerRetries(&stats, true)
+	}
 	if recordSyncState && since.IsZero() && !e.ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
+		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)

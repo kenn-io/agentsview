@@ -503,7 +503,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				}
 				workerStartupResult, _ := startupWorkerOutcome(result, err)
 				workerStats := statsFromWorkerResult(workerStartupResult)
-				if !queueWorkerRetries(ctx, engine, database, workerStartupResult, &workerStats, err) {
+				if !queueWorkerRetries(ctx, engine, database, workerStartupResult, &workerStats, err, true) {
 					workerStats.Aborted = true
 				}
 				if err != nil {
@@ -3964,8 +3964,33 @@ func runArchiveAudit(
 		return err
 	}
 	var pendingErr error
+	var auditResult workerResult
+	var auditErr error
+	audit := func(locked bool) error {
+		if locked {
+			auditResult, auditErr = workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, "audit", func(line workerLine) {
+				if line.Progress != nil {
+					engine.UpdateProgress(*line.Progress)
+				}
+			})
+		} else {
+			auditResult, auditErr = runWorkerWritePass(ctx, ctx, cfg, engine, database, lock, "audit", nil)
+		}
+		stats := statsFromWorkerResult(auditResult)
+		if queueWorkerRetries(ctx, engine, database, auditResult, &stats, auditErr, false) {
+			return nil
+		}
+		if auditErr == nil {
+			auditErr = errors.New("archive audit did not complete")
+		}
+		return auditErr
+	}
+	audited := false
 	if !engine.StartupReconciled() || pending {
-		_, _, syncErr := runWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil)
+		_, _, syncErr := runWorkerSyncPassExclusive(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil, engine.RunExclusive, func() error {
+			audited = true
+			return audit(true)
+		})
 		pending, err = database.ScopedUpgradePending(ctx)
 		if err != nil {
 			return err
@@ -3977,13 +4002,13 @@ func runArchiveAudit(
 			}
 		}
 	}
-	result, err := runWorkerWritePass(
-		ctx, ctx, cfg, engine, database, lock, "audit", nil,
-	)
-	if workerResultHasSessionChanges(result) && emitter != nil {
+	if !audited {
+		_ = audit(false)
+	}
+	if workerResultHasSessionChanges(auditResult) && emitter != nil {
 		emitter.Emit("sessions")
 	}
-	return errors.Join(pendingErr, err)
+	return errors.Join(pendingErr, auditErr)
 }
 
 // workerResultHasSessionChanges reports whether a worker pass changed rows

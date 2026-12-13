@@ -743,3 +743,42 @@ func TestWorkerResultHasSessionChangesSeesMetadataOnlyStats(t *testing.T) {
 	assert.True(t, workerResultHasSessionChanges(linksOnly),
 		"a link-only audit pass must still notify SSE clients")
 }
+
+func TestArchiveAuditRecoveryWaitsForMissingSourceCheck(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, errors.New("startup gap failed"))
+	failAudit := true
+	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		if req.Mode == "audit" && failAudit {
+			return workerResult{Status: "failed"}, &workerReportedError{detail: "missing source check failed"}
+		}
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	require.Error(t, runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil))
+	assert.False(t, engine.StartupReconciled())
+	failAudit = false
+	require.NoError(t, runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil))
+	assert.True(t, engine.StartupReconciled())
+}
+
+func TestArchiveAuditQueuesFailedSourceRetry(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	var batches []sync.WatchBatch
+	engineCfg := workerEngineConfig(cfg)
+	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
+	engine := sync.NewEngine(t.Context(), database, engineCfg)
+	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		require.Equal(t, "audit", req.Mode)
+		return workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: sync.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "failed source"}
+	})
+	defer restore()
+	_ = runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil)
+	assert.Equal(t, []sync.WatchBatch{{Paths: []string{"failed"}}}, batches)
+}
