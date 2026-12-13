@@ -988,12 +988,33 @@ describe("SessionsStore", () => {
       vi.mocked(api.getSession).mockReturnValue(response.promise);
 
       const hydrate = sessions.hydrateVisibleSessions(ids);
-      expect(api.getSession).toHaveBeenCalledTimes(6);
+      expect(api.getSession).toHaveBeenCalledTimes(3);
       sessions.cancelRouteReads();
       response.resolve(makeSession({ id: "s0" }));
       await hydrate;
 
-      expect(api.getSession).toHaveBeenCalledTimes(6);
+      expect(api.getSession).toHaveBeenCalledTimes(3);
+    });
+
+    it("requests a selected row without waiting for the queued titles", async () => {
+      const ids = Array.from({ length: 5 }, (_, i) => `s${i}`);
+      mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
+      await sessions.load();
+      const response = Promise.withResolvers<Session>();
+      vi.mocked(api.getSession).mockImplementation((id) =>
+        id === "s4"
+          ? Promise.resolve(makeSession({ id, first_message: "Selected title" }))
+          : response.promise,
+      );
+      const hydrate = sessions.hydrateVisibleSessions(ids);
+
+      sessions.selectSession("s4");
+
+      await vi.waitFor(() => expect(sessions.activeSession?.first_message).toBe("Selected title"));
+      expect(api.getSession).toHaveBeenCalledTimes(4);
+      response.resolve(makeSession({ id: "s0" }));
+      await hydrate;
+      expect(api.getSession).toHaveBeenCalledTimes(5);
     });
 
     it("does not load sessions when no sidebar consumer is mounted", async () => {
@@ -1496,13 +1517,14 @@ describe("SessionsStore", () => {
       await vi.waitFor(() => {
         expect(resolvers.length).toBeGreaterThan(0);
       });
-      expect(maxInFlight).toBeLessThanOrEqual(6);
+      expect(maxInFlight).toBe(3);
 
-      while (resolvers.length > 0) {
+      for (let sent = 0; sent < rows.length; sent++) {
+        await vi.waitFor(() => expect(resolvers.length).toBeGreaterThan(0));
         resolvers.shift()!();
-        await Promise.resolve();
       }
       await hydrate;
+      expect(maxInFlight).toBe(3);
       expect(api.getSession).toHaveBeenCalledTimes(10);
     });
 

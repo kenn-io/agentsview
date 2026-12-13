@@ -533,7 +533,7 @@ class AnalyticsStore {
     const liveStep = liveQuery.start(panel, started);
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const data = await panelReads.run(() => fetchRequest({ signal }));
+      const data = await panelReads.run(() => fetchRequest({ signal }), signal);
       if (this.versions[panel] === v) {
         onSuccess(data);
         this.errors[panel] = null;

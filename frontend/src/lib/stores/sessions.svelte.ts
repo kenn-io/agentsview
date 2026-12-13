@@ -52,7 +52,7 @@ import {
   sessionLookupPartial,
 } from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
-import { createLimiter } from "../utils/limit.js";
+import { panelReads } from "../utils/limit.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -66,6 +66,13 @@ type LoadOptions = {
   force?: boolean;
 };
 
+type SidebarHydration = {
+  /** Settles once the row's turn among the background reads is over. */
+  queued: Promise<void>;
+  /** Requests the row now, or returns the request already sent. */
+  send: () => Promise<void>;
+};
+
 type MachineResolution = {
   selector: string;
   status: "pending" | "resolved" | "invalid" | "unavailable";
@@ -73,7 +80,6 @@ type MachineResolution = {
 };
 
 const SESSION_PAGE_SIZE = 500;
-const SIDEBAR_HYDRATION_CONCURRENCY = 6;
 const LIVE_REFRESH_DEBOUNCE_MS = 300;
 const SAFETY_NET_REFRESH_MS = 5 * 60 * 1000;
 const RECENTLY_DELETED_TTL_MS = 10_000;
@@ -140,9 +146,8 @@ class SessionsStore {
   private machinesPromise: Promise<void> | null = null;
   private machineRead = new LatestRead();
   private machineResolution = $state<MachineResolution | null>(null);
-  private sidebarHydrationInflightByVersion = new Map<number, Map<string, Promise<void>>>();
+  private sidebarHydrationInflightByVersion = new Map<number, Map<string, SidebarHydration>>();
   private sidebarHydrationEpochByVersion = new Map<number, number>();
-  private sidebarHydrations = createLimiter(SIDEBAR_HYDRATION_CONCURRENCY);
   private sidebarConsumers = 0;
   private sidebarLoadPromise: Promise<void> | null = null;
   private sidebarLoadSignature: string | null = null;
@@ -489,12 +494,20 @@ class SessionsStore {
     }
   }
 
-  async hydrateVisibleSessions(ids: string[], version: number = this.sidebarIndexVersion) {
+  /**
+   * Visible rows share the background read limit. `selected` marks the row the
+   * user opened, which is requested at once.
+   */
+  async hydrateVisibleSessions(
+    ids: string[],
+    version: number = this.sidebarIndexVersion,
+    { selected = false } = {},
+  ) {
     const uniqueIds = [...new Set(ids)];
     const cache = this.hydratedSessionsByVersion.get(version) ?? new Map<string, Session>();
     this.hydratedSessionsByVersion.set(version, cache);
     const inflight =
-      this.sidebarHydrationInflightByVersion.get(version) ?? new Map<string, Promise<void>>();
+      this.sidebarHydrationInflightByVersion.get(version) ?? new Map<string, SidebarHydration>();
     this.sidebarHydrationInflightByVersion.set(version, inflight);
     const epoch = this.sidebarHydrationEpochByVersion.get(version) ?? 0;
     const signal = this.routeSignal();
@@ -503,9 +516,13 @@ class SessionsStore {
     await Promise.all(
       uncached.map((id) => {
         const existing = inflight.get(id);
-        if (existing) return existing;
+        if (existing) return selected ? existing.send() : existing.queued;
 
-        const promise = this.sidebarHydrations.run(async () => {
+        let sent: Promise<void> | undefined;
+        const forget = () => {
+          if (inflight.get(id) === entry) inflight.delete(id);
+        };
+        const request = async () => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -531,12 +548,19 @@ class SessionsStore {
             ) {
               this.markActiveSessionMissing(id, err);
             }
-          } finally {
-            inflight.delete(id);
           }
+        };
+        const entry: SidebarHydration = {
+          queued: Promise.resolve(),
+          send: () => (sent ??= request().finally(forget)),
+        };
+        inflight.set(id, entry);
+        if (selected) return (entry.queued = entry.send());
+        entry.queued = panelReads.run(entry.send, signal).catch((err: unknown) => {
+          if (!signal.aborted) throw err;
+          forget();
         });
-        inflight.set(id, promise);
-        return promise;
+        return entry.queued;
       }),
     );
   }
@@ -916,7 +940,7 @@ class SessionsStore {
   private async hydrateSelectedIndexOnlySession(id: string) {
     const existing = this.byId.get(id);
     if (!existing?.is_index_only || this.details.has(id)) return;
-    await this.hydrateVisibleSessions([id]);
+    await this.hydrateVisibleSessions([id], this.sidebarIndexVersion, { selected: true });
     const detail = this.details.get(id);
     const current = this.byId.get(id);
     if (!detail || !current || this.activeSessionId !== id) return;
@@ -1638,7 +1662,6 @@ class SessionsStore {
         (this.sidebarHydrationEpochByVersion.get(version) ?? 0) + 1,
       );
     }
-    this.sidebarHydrations.releaseAll();
   }
 
   dispose() {

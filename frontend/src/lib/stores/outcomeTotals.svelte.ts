@@ -85,23 +85,25 @@ export class OutcomeTotalsStore {
     this.loading = true;
     this.includePullRequests = withPullRequests;
     try {
-      const response = await panelReads.run(() =>
-        this.fetchStats(
-          {
-            since: window.since,
-            until: window.until,
-            timezone: window.timezone,
-            agent: window.agent,
-            include_project: window.includeProject,
-            exclude_project: window.excludeProject,
-            include_one_shot: window.includeOneShot,
-            include_automated: window.includeAutomated,
-            outcomes_only: true,
-            include_git_outcomes: true,
-            include_github_outcomes: withPullRequests,
-          },
-          { signal },
-        ),
+      const response = await panelReads.run(
+        () =>
+          this.fetchStats(
+            {
+              since: window.since,
+              until: window.until,
+              timezone: window.timezone,
+              agent: window.agent,
+              include_project: window.includeProject,
+              exclude_project: window.excludeProject,
+              include_one_shot: window.includeOneShot,
+              include_automated: window.includeAutomated,
+              outcomes_only: true,
+              include_git_outcomes: true,
+              include_github_outcomes: withPullRequests,
+            },
+            { signal },
+          ),
+        signal,
       );
       if (!this.latest.isCurrent(signal)) return;
       // An absent block means the window had no repository to read, which is

@@ -1,11 +1,13 @@
 import { describe, it, expect, vi } from "vite-plus/test";
 import { analytics } from "./analytics.svelte.js";
 import { OutcomeTotalsStore } from "./outcomeTotals.svelte.js";
-import { AnalyticsService } from "../api/generated/index";
+import { createSessionsStore } from "./sessions.svelte.js";
+import { AnalyticsService, SessionsService } from "../api/generated/index";
 import { makeVelocity } from "../test-support/analytics.js";
 
 vi.mock("../api/generated/index", () => ({
   MetadataService: {},
+  SessionsService: { getApiV1SessionsById: vi.fn() },
   AnalyticsService: {
     getApiV1AnalyticsSummary: vi.fn(),
     getApiV1AnalyticsActivity: vi.fn(),
@@ -36,6 +38,7 @@ function holdReads() {
   };
   for (const mock of Object.values(AnalyticsService))
     vi.mocked(mock as ReturnType<typeof vi.fn>).mockImplementation(hold);
+  vi.mocked(SessionsService.getApiV1SessionsById).mockImplementation(hold as never);
   return { sent, totals: () => new OutcomeTotalsStore(hold as never) };
 }
 
@@ -67,7 +70,48 @@ describe("dashboard slow reads", () => {
     analytics.cancelInFlightReads();
     await all;
 
-    expect(sent).toHaveLength(11);
-    expect(sent.slice(3).every((read) => read.signal.aborted)).toBe(true);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("holds sidebar titles to the same three", async () => {
+    const { sent, totals } = holdReads();
+    const sidebar = createSessionsStore();
+    const first = totals();
+    const all = analytics.fetchAll();
+    const load = first.load(window);
+    const titles = sidebar.hydrateVisibleSessions(["a", "b", "c", "d"]);
+    try {
+      expect(sent).toHaveLength(3);
+      expect(SessionsService.getApiV1SessionsById).not.toHaveBeenCalled();
+
+      // Leaving the dashboard drops its queued reads and hands its places to the titles.
+      analytics.cancelInFlightReads();
+      first.reset();
+      await Promise.all([all, load]);
+      await vi.waitFor(() => expect(SessionsService.getApiV1SessionsById).toHaveBeenCalledTimes(3));
+      expect(sent.filter((read) => !read.signal.aborted)).toHaveLength(3);
+
+      sidebar.cancelRouteReads();
+      await titles;
+      expect(SessionsService.getApiV1SessionsById).toHaveBeenCalledTimes(3);
+    } finally {
+      analytics.cancelInFlightReads();
+      sidebar.dispose();
+    }
+  });
+
+  it("drops queued titles without waking queued dashboard reads", async () => {
+    const { sent } = holdReads();
+    const sidebar = createSessionsStore();
+    const all = analytics.fetchAll();
+    const titles = sidebar.hydrateVisibleSessions(["a", "b"]);
+    try {
+      sidebar.cancelRouteReads();
+      await titles;
+      expect(sent).toHaveLength(3);
+    } finally {
+      analytics.cancelInFlightReads();
+      await all;
+    }
   });
 });
