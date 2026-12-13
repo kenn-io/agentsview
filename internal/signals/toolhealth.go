@@ -163,13 +163,18 @@ func countFailures(
 	calls []ToolCallRow,
 ) (failures, maxStreak int) {
 	streak := 0
-	for _, c := range calls {
-		if IsFailure(c) {
+	for i, c := range calls {
+		failed := IsFailure(c)
+		if failed {
 			failures++
+		}
+		// A row split from a call neither extends nor breaks its streak.
+		if i > 0 && sameProviderCall(calls[i-1], c) {
+			continue
+		}
+		if failed {
 			streak++
-			if streak > maxStreak {
-				maxStreak = streak
-			}
+			maxStreak = max(maxStreak, streak)
 		} else {
 			streak = 0
 		}
@@ -194,7 +199,7 @@ type ToolRun struct {
 // per-occurrence form of countRetries: countRetries == Σ(Count-1).
 func RetryRuns(calls []ToolCallRow) []ToolRun {
 	var runs []ToolRun
-	calls = providerCalls(calls)
+	calls = ProviderCalls(calls)
 	start := 0
 	for i := 1; i <= len(calls); i++ {
 		if i < len(calls) && sameRetryInput(calls[i-1], calls[i]) {
@@ -213,14 +218,17 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 	return runs
 }
 
-// providerCalls keeps one row per provider call. A parser can split a call
-// into several rows of one message, such as a row per file a patch names, and
-// those are not repeated attempts.
-func providerCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.CompactFunc(slices.Clone(calls), func(a, b ToolCallRow) bool {
-		return a.ToolUseID != "" && a.ToolUseID == b.ToolUseID &&
-			a.MessageOrdinal == b.MessageOrdinal
-	})
+// ProviderCalls keeps one row per provider call, the first, which holds the
+// result. A parser can split a call into several rows of one message, such as
+// a row per file a patch names, and those are not further attempts.
+func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
+	return slices.CompactFunc(slices.Clone(calls), sameProviderCall)
+}
+
+// sameProviderCall reports whether two adjacent rows come from one call.
+func sameProviderCall(a, b ToolCallRow) bool {
+	return a.ToolUseID != "" && a.ToolUseID == b.ToolUseID &&
+		a.MessageOrdinal == b.MessageOrdinal
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained

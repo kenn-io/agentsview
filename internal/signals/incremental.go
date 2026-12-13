@@ -32,7 +32,8 @@ const (
 	// v4 recognizes provider error and denied statuses in failure facts.
 	// v5 uses normalized file paths and all supported JSON path keys for churn.
 	// v6 retains bounded tool sequence continuation and per-call observations.
-	IncrementalStateCodecVersion = 6
+	// v7 leaves rows split from one provider call out of failure streaks.
+	IncrementalStateCodecVersion = 7
 
 	// TrailingFactCount is the size of the trailing facts window. It must
 	// cover every window any delta can affect: a modified call in the last
@@ -57,7 +58,10 @@ type CallPos struct {
 type ToolFact struct {
 	Sequence ToolSequenceFact `json:"sequence"`
 	CallPos
-	Failure        bool   `json:"failure"`
+	Failure bool `json:"failure"`
+	// Split marks a further row of the preceding row's provider call, which
+	// failure streaks skip.
+	Split          bool   `json:"split,omitempty"`
 	ExactSignature string `json:"exact_signature,omitempty"`
 	CommandClass   string `json:"command_class,omitempty"`
 }
@@ -217,27 +221,13 @@ func SeedIncrementalState(
 
 	// Failure runs: latch runs ending before the cut, crossing run at it.
 	// TailFailureRun holds the portion of the boundary run before the
-	// window (positions < cut), so a fold can replay it as leading trues.
-	for i := 0; i < len(calls); {
-		if !facts[i].Failure {
-			i++
-			continue
-		}
-		j := i
-		for j+1 < len(calls) && facts[j+1].Failure {
-			j++
-		}
-		if j < cut {
-			s.PrefixFailureMax = max(s.PrefixFailureMax, j-i+1)
-		}
-		if cut > 0 && i < cut && j >= cut-1 {
-			s.TailFailureRun = cut - i
-		}
-		i = j + 1
-	}
+	// window, so a fold can replay it as leading trues.
+	s.PrefixFailureMax, s.TailFailureRun, _ = foldFailureRuns(
+		0, failureBits(facts[:cut]), nil,
+	)
 
 	// Retry tail: the run containing the last call.
-	attempts := providerCalls(calls)
+	attempts := ProviderCalls(calls)
 	if n := len(attempts); n > 0 {
 		s.RetryRunName = attempts[n-1].ToolName
 		s.RetryRunInput = attempts[n-1].InputJSON
@@ -333,8 +323,9 @@ func writableIntMap(in map[string]int) map[string]int {
 
 func factsFor(calls []ToolCallRow) []ToolFact {
 	facts := make([]ToolFact, 0, len(calls))
-	for _, c := range calls {
+	for i, c := range calls {
 		facts = append(facts, ToolFact{
+			Split:          i > 0 && sameProviderCall(calls[i-1], c),
 			MessageOrdinal: c.MessageOrdinal,
 			CallIndex:      c.CallIndex,
 			Failure:        IsFailure(c),
@@ -434,6 +425,8 @@ func (s *IncrementalState) FoldToolHealth(
 		if idx < 0 {
 			return *s, ToolHealthResult{}, false
 		}
+		// A single modified row can't tell whether it was split.
+		newFact.Split = fullTail[idx].Split
 		fullTail[idx] = newFact
 	}
 	newCutAbs := max(0, next.TotalCalls-TrailingFactCount)
@@ -470,13 +463,8 @@ func (s *IncrementalState) FoldToolHealth(
 	for range s.TailFailureRun {
 		seqBefore = append(seqBefore, true)
 	}
-	for _, f := range fullTail[:newCut] {
-		seqBefore = append(seqBefore, f.Failure)
-	}
-	newBits := make([]bool, len(next.Trailing))
-	for i, f := range next.Trailing {
-		newBits[i] = f.Failure
-	}
+	seqBefore = append(seqBefore, failureBits(fullTail[:newCut])...)
+	newBits := failureBits(next.Trailing)
 	prefixMax, tailRun, crossingRun := foldFailureRuns(
 		s.PrefixFailureMax, seqBefore, newBits,
 	)
@@ -500,7 +488,7 @@ func (s *IncrementalState) FoldToolHealth(
 
 	// Retry runs: only appends change name/input runs.
 	out.RetryCount = row.RetryCount
-	for _, c := range providerCalls(appended) {
+	for _, c := range ProviderCalls(appended) {
 		if next.RetryRunLen > 0 && sameRetryInput(ToolCallRow{
 			ToolName: next.RetryRunName, InputJSON: next.RetryRunInput,
 		}, c) {
@@ -723,6 +711,17 @@ func foldExactRuns(
 		}
 	}
 	return latch, crossing, qualifies
+}
+
+// failureBits returns the failure bit of each provider call in facts.
+func failureBits(facts []ToolFact) []bool {
+	bits := make([]bool, 0, len(facts))
+	for _, f := range facts {
+		if !f.Split {
+			bits = append(bits, f.Failure)
+		}
+	}
+	return bits
 }
 
 // foldFailureRuns computes the new prefix latch, boundary run, and

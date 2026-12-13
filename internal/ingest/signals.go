@@ -293,7 +293,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.
 func ComputeFinalStreak(rows []signals.ToolCallRow) int {
 	streak := 0
-	for _, row := range slices.Backward(rows) {
+	for _, row := range slices.Backward(signals.ProviderCalls(rows)) {
 		if !signals.IsFailure(row) {
 			break
 		}
