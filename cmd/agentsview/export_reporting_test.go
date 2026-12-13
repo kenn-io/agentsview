@@ -95,6 +95,43 @@ func TestExportDayMarkStartFolder(t *testing.T) {
 	assert.Contains(t, stdout, `"start_folder_only":true`)
 }
 
+func TestExportMarkedDayRefresh(t *testing.T) {
+	dir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	for _, session := range []db.Session{
+		{ID: "folder-session", Project: "notes", Machine: "local", Agent: "codex", StartCwd: "/home/example", StartedAt: dbtest.Ptr("2026-07-28T12:00:00Z"), EndedAt: dbtest.Ptr("2026-07-28T12:01:00Z")},
+		{ID: "other-session", Project: "repo", Machine: "local", Agent: "codex", StartCwd: "/work/repo", StartedAt: dbtest.Ptr("2026-07-28T12:00:00Z"), EndedAt: dbtest.Ptr("2026-07-28T12:01:00Z")},
+	} {
+		require.NoError(t, database.UpsertSession(t.Context(), session))
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), session.ID, []db.UsageEvent{{SessionID: session.ID, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
+	}
+	require.NoError(t, database.Close())
+	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
+	args := []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example"}
+	run := func(t *testing.T, command ...string) string {
+		t.Helper()
+		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), append(command, args...)...)
+		require.NoError(t, err)
+		return stdout
+	}
+	var day export.ReportingDay
+	dayJSON := run(t, "export", "day", "2026-07-28")
+	require.NoError(t, json.Unmarshal([]byte(dayJSON), &day))
+	require.Contains(t, dayJSON, `"start_folder_only":true`)
+	t.Run("hour", func(t *testing.T) {
+		var hour export.ReportingHour
+		require.NoError(t, json.Unmarshal([]byte(run(t, "export", "hour", "2026-07-28-12")), &hour))
+		require.Equal(t, day.Hours[12], hour)
+	})
+	t.Run("digest", func(t *testing.T) {
+		var digest export.ReportingDigest
+		require.NoError(t, json.Unmarshal([]byte(run(t, "export", "digest", "--from", "2026-07-28", "--to", "2026-07-28")), &digest))
+		require.Len(t, digest.Days, 1)
+		assertDigestDayMatchesReportingDay(t, digest.Days[0], day)
+	})
+}
+
 func TestExportHourRejectsOpenAndMalformedPeriods(t *testing.T) {
 	seedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
