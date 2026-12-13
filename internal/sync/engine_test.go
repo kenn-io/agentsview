@@ -12927,3 +12927,34 @@ func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
 		})
 	}
 }
+
+func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return accept
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.Positive(t, stats.Deferred)
+			require.Zero(t, stats.Failed)
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, !accept, pending)
+			if accept {
+				require.Len(t, batches, 1)
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			} else {
+				require.NotEmpty(t, batches)
+			}
+		})
+	}
+}

@@ -3859,7 +3859,7 @@ func (e *Engine) recordStartupReconciled(
 		return
 	}
 	fileFailures := stats.OnlyFileFailures()
-	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled &&
+	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
 		(stats.Deferred > 0 || fileFailures) && err == nil && (stats.Failed == 0 || fileFailures) &&
 		stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
 		if e.QueueWorkerRetries(&stats, fileFailures) {
@@ -7491,11 +7491,14 @@ func (e *Engine) syncAllLocked(
 		stats.ProcessingComplete() {
 		e.recordSyncFinished(ctx)
 	}
-	// Only a full, authoritative pass has visited every affected source.
+	// Hand off unfinished work before deciding whether the upgrade is complete.
 	if recordSyncState && since.IsZero() && !e.ephemeral && !e.workerRetryHandoff &&
-		e.onRebuildDeferred != nil && stats.OnlyFileFailures() && stats.AuthoritativeDiscoveryComplete() {
-		e.QueueWorkerRetries(&stats, true)
+		e.onRebuildDeferred != nil && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
+		!stats.ArchiveRebuilt && (stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+		(stats.Failed == 0 || stats.OnlyFileFailures()) && stats.AuthoritativeDiscoveryComplete() {
+		e.QueueWorkerRetries(&stats, stats.OnlyFileFailures())
 	}
+	// Only a full, authoritative pass has visited every affected source.
 	if recordSyncState && since.IsZero() && !e.ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
 		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
