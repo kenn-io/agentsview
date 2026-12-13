@@ -9,21 +9,6 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func TestPathEvidenceClearedByChangedWrites(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	s := Session{ID: "incremental", Project: "project", Machine: "local", Agent: "codex", Cwd: "/old"}
-	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "local", RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "project"))
-	obs = export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "local", RootPath: "/new", GitRemote: "https://example.com/org/repo.git", SourceRecorded: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	var root string
-	var exact bool
-	require.NoError(t, d.getReader().QueryRow(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
-	require.Equal(t, "/new", root)
-	require.False(t, exact)
-}
-
 // A stored path that matches what the source records is verified by that
 // source; one the source contradicts stays unknown.
 func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
@@ -31,19 +16,24 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
-		id, stored, observed string
-		withRemote, renamed  bool
-		want                 bool
+		id, stored, observed                   string
+		withRemote, renamed, checkout, changed bool
+		want                                   bool
 	}{
 		{id: "same", stored: "/work/app", observed: "/work/app", want: true},
 		{id: "same-remote", stored: "/work/app", observed: "/work/app", withRemote: true, want: true},
 		{id: "relocated", stored: "/work/old", observed: "/work/app", want: false},
 		{id: "relocated-remote", stored: "/work/old", observed: "/work/app", renamed: true, want: true},
-		{id: "trailing-space", stored: "/work/app", observed: "/work/app ", renamed: true, want: true},
 		{id: "same-renamed", stored: "/work/app", observed: "/work/app", renamed: true, want: true},
+		{id: "stored-checkout", stored: "/work/app", observed: "/work/app", withRemote: true, checkout: true, want: true},
+		{id: "changed", stored: "/old", observed: "/new", changed: true},
 	} {
 		require.NoError(t, d.UpsertSession(ctx, Session{ID: tc.id, Project: "app", Machine: "local", Agent: "codex", Cwd: tc.observed}))
 		legacy := export.ProjectIdentityObservation{SessionID: tc.id, Project: "app", Machine: "local", RootPath: tc.stored, ObservedAt: time.Now()}
+		legacy.PathExact = tc.changed
+		if tc.checkout {
+			legacy.RepositoryPath = tc.stored
+		}
 		if tc.renamed {
 			legacy.GitRemote = stored
 		}
@@ -54,6 +44,12 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, legacy))
 		exact := legacy
 		exact.RootPath, exact.PathExact = tc.observed, true
+		if tc.checkout {
+			exact.WorktreeRootPath = tc.observed
+		}
+		if tc.changed {
+			exact.PathExact, exact.GitRemote, exact.SourceRecorded = false, "https://example.com/org/repo.git", true
+		}
 		if exact.GitRemote != "" {
 			exact.GitRemoteName, exact.SourceRecorded = "", true
 		}
@@ -67,7 +63,7 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 		require.NoError(t, d.getReader().QueryRow(ctx, `SELECT root_path, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&root, &remote, &got))
 		require.Equal(t, tc.want, got, tc.id)
 		wantRoot := tc.stored
-		if tc.renamed {
+		if tc.renamed || tc.changed {
 			wantRoot = tc.observed
 		}
 		require.Equal(t, wantRoot, root, tc.id)

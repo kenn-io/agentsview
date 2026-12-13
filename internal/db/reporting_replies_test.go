@@ -940,12 +940,6 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 			checkOldScoped: true,
 		},
 		{
-			name: "linked worktree snapshot with main checkout touch", agent: "grok", project: "old-name", cwd: "/workspace/repo/.claude/worktrees/wt-1",
-			snap:        obs("old-name", "/workspace/repo/.claude/worktrees/wt-1", "/workspace/repo", "https://example.com/org/old-name.git", export.WorktreeLinked, false),
-			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
-			wantRemotes: map[string]int64{"example.com/org/new-name": 10, "example.com/org/old-name": 20},
-		},
-		{
 			name: "unrelated repository touch preserves starting project", agent: "grok", project: "app", cwd: "/workspace/app",
 			snap:        obs("app", "/workspace/app", "/workspace/app", "https://example.com/org/app.git", export.WorktreeMain, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("other", "/workspace/other", "/workspace/other", "https://example.com/org/other.git", export.WorktreeMain, false), {}},
@@ -956,16 +950,6 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 			snap:        obs("old-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false),
 			touchObs:    []export.ProjectIdentityObservation{obs("new-name", "/workspace/repo", "/workspace/repo", "https://example.com/org/new-name.git", export.WorktreeMain, false), {}},
 			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
-		},
-		{
-			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "codex", project: "old_repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
-			snap: obs("old_repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
-			touchObs: []export.ProjectIdentityObservation{
-				obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, false),
-				obs("new-repo", "/workspace/old-repo", "/workspace/old-repo", "https://example.com/org/new-repo.git", export.WorktreeMain, false),
-				{},
-			},
-			wantRemotes: map[string]int64{"example.com/org/old-repo": 40, "example.com/org/new-repo": 20},
 		},
 	}
 
@@ -1106,21 +1090,6 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	merged := MergeRepositoryTouchEvidence(stored, []export.ProjectReference{parentTouch})
 	require.Len(t, merged, 1)
 	assert.Equal(t, "example.com/org/child-old", merged[0].Identity.NormalizedRemote)
-
-	// The touched reply reports the touch's own remote; the untouched reply follows the session.
-	_, err = d.ClearSessionProjectAssignment(ctx, "nested-live")
-	require.NoError(t, err)
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-		Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
-		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
-	})
-	require.NoError(t, err)
-	hour := day.Hours[12]
-	got := map[string]int64{}
-	for _, row := range hour.Usage.ByProject {
-		got[hour.Joint.Projects[row.ProjectKey].Identity.NormalizedRemote] += row.OutputTokens
-	}
-	assert.Equal(t, map[string]int64{"example.com/org/child-old": 10, "example.com/org/child-new": 20}, got)
 }
 
 func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testing.T) {

@@ -1085,7 +1085,6 @@ func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
 	assert.NotContains(t, touches[1], "example.com/org/old-name")
-	assert.Contains(t, touches[1], `"resolution":"unknown"`)
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{

@@ -5753,14 +5753,9 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.True(t, ok)
 	expectedRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
-	assert.Equal(t, expectedRoot, observed.RootPath)
 	assert.Equal(t, "origin", observed.GitRemoteName)
 	assert.Equal(t, "git@github.com:Org/Repo.git", observed.GitRemote)
-	assert.Equal(t, expectedRoot, observed.RepositoryPath)
-	assert.Equal(t, expectedRoot, observed.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeMain, observed.WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observed.CheckoutState)
-	assert.Equal(t, "feature/export", observed.GitBranch)
 	written, _, failed, _ := e.writeBatch([]pendingWrite{{
 		sess: parser.ParsedSession{
 			ID:        "identity-local",
@@ -5781,6 +5776,10 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, expectedRoot, observations[0].RootPath)
+	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
+	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
+	assert.Equal(t, "feature/export", observations[0].GitBranch)
 
 	linked := filepath.Join(t.TempDir(), "feature")
 	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
@@ -5793,12 +5792,21 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.True(t, ok)
 	expectedLinked, err := filepath.EvalSymlinks(linked)
 	require.NoError(t, err)
-	assert.Equal(t, expectedRoot, linkedObs.RepositoryPath)
-	assert.Equal(t, expectedLinked, linkedObs.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
-	assert.Equal(t, "github.com/Org/Repo", linkedObs.NormalizedRemote)
-	assert.Equal(t, export.CheckoutBranch, linkedObs.CheckoutState)
-	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
+	assert.Equal(t, "git@github.com:Org/Repo.git", linkedObs.GitRemote)
+	written, _, failed, _ = e.writeBatch([]pendingWrite{{sess: parser.ParsedSession{
+		ID: "linked", Project: "linked-repo", Machine: "laptop", Agent: parser.AgentGemini,
+		Cwd: linked, StartCwd: linked, StartedAt: time.Now(),
+	}}}, syncWriteDefault, true)
+	require.Equal(t, 1, written)
+	require.Zero(t, failed)
+	linkedObservations, err := database.ListProjectIdentityObservations(t.Context(), []string{"linked-repo"})
+	require.NoError(t, err)
+	require.Len(t, linkedObservations, 1)
+	assert.Equal(t, expectedRoot, linkedObservations[0].RepositoryPath)
+	assert.Equal(t, expectedLinked, linkedObservations[0].WorktreeRootPath)
+	assert.Equal(t, export.CheckoutBranch, linkedObservations[0].CheckoutState)
+	assert.Equal(t, "feature/linked", linkedObservations[0].GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(

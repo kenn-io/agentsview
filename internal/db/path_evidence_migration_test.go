@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 func TestPathExactRepublishesConversation(t *testing.T) {
@@ -38,6 +39,11 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			var toolCheckpoint string
 			if active {
 				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
+				require.NoError(t, d.UpsertSession(ctx, Session{ID: "no-project", Machine: "local", Agent: "codex"}))
+				touch := export.ProjectReference{DisplayLabel: "local", Identity: &export.ProjectIdentity{Kind: export.ProjectKindMachineRoot, Key: "local", RootKey: "private-root"}}
+				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "no-project", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{touch}}}}}))
+				_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'no-project'`)
+				require.NoError(t, err)
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
 				checkpoint = before.Checkpoint
@@ -61,6 +67,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				require.NotEmpty(t, after.Changes)
 				summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
 				require.Contains(t, summaries, "chat")
+				require.Contains(t, summaries, "no-project")
 			} else {
 				var count int
 				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_session_changes`).Scan(&count))
@@ -86,6 +93,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			require.NoError(t, err)
 			rows, err := conn.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'trigger' AND (sql LIKE '%conversation_tool_changes%' OR sql LIKE '%conversation_session_changes%' OR sql LIKE '%path_exact%')`)
 			require.NoError(t, err)
+			defer rows.Close()
 			var triggers []string
 			for rows.Next() {
 				var name string
