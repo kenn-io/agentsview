@@ -85,6 +85,7 @@
   "header_actions_publish_public": "Publish public Gist",
   "header_actions_publish_secret": "Publish secret Gist",
   "header_actions_more_actions": "More actions",
+  "header_actions_more_actions_status": "More actions: {status}",
   "header_actions_refresh_data": "Refresh data",
   "header_actions_refresh_data_shortcut": "Refresh data (r)",
   "header_actions_sync_sessions": "Sync sessions",

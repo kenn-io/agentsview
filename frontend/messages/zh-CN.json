@@ -85,6 +85,7 @@
   "header_actions_publish_public": "发布公开 Gist",
   "header_actions_publish_secret": "发布私密 Gist",
   "header_actions_more_actions": "更多操作",
+  "header_actions_more_actions_status": "更多操作：{status}",
   "header_actions_refresh_data": "刷新数据",
   "header_actions_refresh_data_shortcut": "刷新数据 (r)",
   "header_actions_sync_sessions": "同步会话",
