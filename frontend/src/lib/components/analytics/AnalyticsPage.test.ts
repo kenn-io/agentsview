@@ -17,7 +17,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
-import { ApiError, TransportError } from "../../api/runtime.js";
+import { ApiError, failureCode, TransportError } from "../../api/runtime.js";
 import { m, setLocale } from "../../i18n/index.js";
 
 async function flushEffects() {
@@ -1102,6 +1102,7 @@ describe("AnalyticsPage failed load", () => {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(error);
     }
     outcomeTotals.error = error.message;
+    outcomeTotals.errorCode = failureCode(error);
   }
 
   async function fail(error: Error = new ApiError(500, "boom")) {
@@ -1180,7 +1181,42 @@ describe("AnalyticsPage failed load", () => {
     await flushEffects();
 
     expect(message()).toBeNull();
-    expect(document.body.textContent).toContain("Loading analytics...");
+    const spinner = document.querySelector(".analytics-retrying");
+    expect(spinner?.querySelector('[aria-label="Loading analytics..."]')).not.toBeNull();
+    expect(spinner?.textContent?.trim()).toBe("");
+  });
+
+  it.each([
+    ["HTTP status", new ApiError(503, "boom")],
+    ["failure type", new TransportError(new TypeError("boom"))],
+  ])("keeps each panel when the same text hides a different %s", async (_what, other) => {
+    await start();
+    reject(new ApiError(500, "boom"));
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockRejectedValue(other);
+    await readAll();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
+  });
+
+  it("keeps the charts when the GitHub totals fail with another status", async () => {
+    await start();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response('{"error":"boom"}', { status: 503 })),
+    );
+    await outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
+    for (const panel of panels) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
+        new ApiError(500, outcomeTotals.error!),
+      );
+    }
+    await readAll();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
   it("says when the details couldn't be copied, in the app's language", async () => {
@@ -1226,7 +1262,7 @@ describe("AnalyticsPage failed load", () => {
     await flushEffects();
 
     expect(message()).toBeNull();
-    expect(document.body.textContent).toContain("Loading analytics...");
+    expect(document.querySelector(".analytics-retrying")).not.toBeNull();
 
     outcomeTotals.loading = false;
     outcomeTotals.error = "gh timed out";

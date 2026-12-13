@@ -100,6 +100,15 @@ export class TransportError extends Error {
   }
 }
 
+/** What tells two failures with the same message apart: the HTTP status,
+ * "network" when no response arrived, else null. */
+export type FailureCode = number | "network" | null;
+
+export function failureCode(error: unknown): FailureCode {
+  if (error instanceof ApiError) return error.status;
+  return error instanceof TransportError ? "network" : null;
+}
+
 function transportFailure(error: unknown): never {
   if (!isAbortError(error) && error instanceof TypeError) throw new TransportError(error);
   throw error;

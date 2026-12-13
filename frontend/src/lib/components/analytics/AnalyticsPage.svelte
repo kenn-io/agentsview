@@ -1,9 +1,8 @@
 <script lang="ts">
   import { modelPickerItems } from "../../utils/model-groups.js";
-  import { Card, LoadError, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Card, LoadError, overlayScrollbars, Spinner } from "@kenn-io/kit-ui";
   import { onMount, onDestroy, untrack } from "svelte";
   import RangePicker from "../shared/RangePicker.svelte";
-  import LoadingState from "../shared/LoadingState.svelte";
   import {
     resolveRange,
     selectionFromWindow,
@@ -53,7 +52,6 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
-  import { ApiError, TransportError } from "../../api/runtime.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
@@ -253,7 +251,8 @@
   const loadFailed = $derived(
     analytics.allPanelsFailed && outcomeTotals.stats === null &&
     (outcomeTotals.error === null ||
-      outcomeTotals.error === analytics.errors.summary),
+      (outcomeTotals.error === analytics.errors.summary &&
+        outcomeTotals.errorCode === analytics.errorCodes.summary)),
   );
 
   async function refreshAnalytics(): Promise<void> {
@@ -712,17 +711,19 @@
     {/if}
 
     {#if loadFailed && (analytics.isQuerying || outcomeTotals.loading)}
-      <LoadingState align="center" label={m.analytics_loading()} />
+      <div class="analytics-retrying" role="status">
+        <Spinner size={24} label={m.analytics_loading()} />
+      </div>
     {:else if loadFailed}
-      {@const failure = analytics.summaryFailure}
+      {@const code = analytics.errorCodes.summary}
       <div
         class="analytics-unavailable"
         {@attach errorTelemetry("analytics", analytics.errors.summary)}
       >
         <LoadError
           title={m.analytics_load_failed()}
-          code={failure instanceof ApiError ? failure.status : undefined}
-          unreachable={failure instanceof TransportError}
+          code={typeof code === "number" ? code : undefined}
+          unreachable={code === "network"}
           message={analytics.errors.summary ?? undefined}
           onretry={refreshAnalytics}
           retryLabel={m.shared_try_again()}
@@ -877,6 +878,12 @@
     flex: 1;
     display: flex;
     flex-direction: column;
+  }
+
+  .analytics-retrying {
+    flex: 1;
+    display: grid;
+    place-items: center;
   }
 
   .query-progress {
