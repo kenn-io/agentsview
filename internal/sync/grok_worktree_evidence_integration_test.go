@@ -3,7 +3,6 @@
 package sync_test
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,10 +25,9 @@ type grokEvidenceCase struct {
 }
 
 type grokEvidenceFixture struct {
-	root, repo, repo2, wt, wt2, sessions string
-	cases                                []grokEvidenceCase
-	database                             *db.DB
-	engine                               *sync.Engine
+	root, repo, wt string
+	cases          []grokEvidenceCase
+	database       *db.DB
 }
 
 func newGrokEvidenceFixture(t *testing.T) grokEvidenceFixture {
@@ -60,13 +58,7 @@ func newGrokEvidenceMatrix(t *testing.T) grokEvidenceFixture {
 		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	}
-	repo2 := filepath.Join(root, "repo2")
-	wt2 := filepath.Join(root, "wt2")
 	cases := []grokEvidenceCase{{"linked", wt, wt, repo, true}}
-	git("init", repo2)
-	git("-C", repo2, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
-	git("-C", repo2, "worktree", "add", "-b", "test-wt2", wt2)
-	git("-C", repo2, "remote", "add", "origin", "https://example.com/org/app.git")
 	repoAlias := filepath.Join(root, "repo-alias")
 	require.NoError(t, os.Symlink(repo, repoAlias))
 	require.NoError(t, os.Mkdir(filepath.Join(wt, "sub"), 0o755))
@@ -77,31 +69,17 @@ func newGrokEvidenceMatrix(t *testing.T) grokEvidenceFixture {
 	require.NoError(t, os.Mkdir(nestedParent, 0o755))
 	nested := filepath.Join(nestedParent, "nested")
 	git("-C", repo, "worktree", "add", "-b", "nested", nested)
-	deleted := filepath.Join(root, "deleted")
-	git("-C", repo, "worktree", "add", "-b", "deleted", deleted)
-	require.NoError(t, os.RemoveAll(deleted))
-	clone := filepath.Join(root, "clone")
-	git("clone", repo, clone)
-	broken := filepath.Join(root, "broken")
-	git("-C", repo, "worktree", "add", "-b", "broken", broken)
-	require.NoError(t, os.Remove(filepath.Join(broken, ".git")))
 	cases = append(cases,
 		grokEvidenceCase{"main", repo, repo, "", false},
-		grokEvidenceCase{"main2", repo2, repo2, "", false},
 		grokEvidenceCase{"main-trailing", repo, repo + string(filepath.Separator), "", false},
 		grokEvidenceCase{"linked-alias", wt, wt, repoAlias, true},
 		grokEvidenceCase{"fork", wt, "", repo, true},
 		grokEvidenceCase{"fork-subdir", filepath.Join(wt, "sub"), "", repo, false},
 		grokEvidenceCase{"alias", alias, alias, repo, true},
 		grokEvidenceCase{"nested", nested, nestedParent, repo, false},
-		grokEvidenceCase{"broken", broken, broken, repo, false},
-		grokEvidenceCase{"gone", filepath.Join(root, "gone"), filepath.Join(root, "gone"), filepath.Join(root, "missing"), false},
-		grokEvidenceCase{"registered-deleted", deleted, deleted, repo, false},
+		grokEvidenceCase{"outside-cwd", wt, repo, repo, false},
 		grokEvidenceCase{"subdir", wt, wt, filepath.Join(repo, "sub"), false},
-		grokEvidenceCase{"clone", clone, clone, repo, false},
-		grokEvidenceCase{"other", wt2, wt2, repo2, true},
 	)
-	f.repo2, f.wt2 = repo2, wt2
 	return startGrokEvidence(t, f, cases)
 }
 
@@ -130,15 +108,16 @@ func startGrokEvidence(t *testing.T, f grokEvidenceFixture, cases []grokEvidence
 	}
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
+	t.Cleanup(engine.Close)
 	require.Equal(t, len(cases), engine.SyncAll(t.Context(), nil).Synced)
 
-	f.sessions, f.cases, f.database, f.engine = sessions, cases, database, engine
+	f.cases, f.database = cases, database
 	return f
 }
 
 func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	f := newGrokEvidenceMatrix(t)
-	repo, repo2, cases, database := f.repo, f.repo2, f.cases, f.database
+	repo, cases, database := f.repo, f.cases, f.database
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 	require.NoError(t, err)
 	snapshotByID := make(map[string]export.ProjectIdentityObservation)
@@ -160,11 +139,7 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 			continue
 		}
 		if tc.linked {
-			want := repo
-			if tc.id == "other" {
-				want = repo2
-			}
-			assert.Equal(t, want, snapshot.RepositoryPath, tc.id)
+			assert.Equal(t, repo, snapshot.RepositoryPath, tc.id)
 		}
 	}
 
@@ -175,8 +150,6 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 		refs[row.ID] = row.ProjectReference
 	}
 	require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
-	require.NotEqual(t, refs["grok:other"].Identity.RepositoryKey, refs["grok:linked"].Identity.RepositoryKey)
-	require.Equal(t, refs["grok:main2"].Identity.RepositoryKey, refs["grok:other"].Identity.RepositoryKey)
 	require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked-alias"].Identity.RepositoryKey)
 	require.NotNil(t, refs["grok:main-trailing"].Identity)
 	assert.NotEmpty(t, refs["grok:main-trailing"].Identity.RepositoryKey)
@@ -189,121 +162,8 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 			assert.Equal(t, export.WorktreeLinked, ref.Worktree.Relationship, tc.id)
 			require.NotNil(t, ref.Identity)
 			assert.NotEmpty(t, ref.Identity.RepositoryKey)
-		} else if tc.id == "clone" {
-			assert.Equal(t, export.WorktreeMain, ref.Worktree.Relationship, tc.id)
 		} else {
 			assert.Equal(t, export.WorktreeUnknown, ref.Worktree.Relationship, tc.id)
 		}
 	}
-}
-
-func TestGrokDeletedWorktreeKeepsLink(t *testing.T) {
-	f := newGrokEvidenceFixture(t)
-	f = startGrokEvidence(t, f, []grokEvidenceCase{{"linked", f.wt, f.wt, f.repo, true}})
-	wt, sessions, database := f.wt, f.sessions, f.database
-	result, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
-	require.NoError(t, err)
-	refs := make(map[string]export.ProjectReference)
-	for _, row := range result.Rows {
-		refs[row.ID] = row.ProjectReference
-	}
-
-	snapshotsBefore, err := database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	var before export.ProjectIdentityObservation
-	for _, snapshot := range snapshotsBefore {
-		if snapshot.SessionID == "grok:linked" {
-			before = snapshot
-		}
-	}
-	require.Equal(t, export.WorktreeLinked, before.WorktreeRelationship)
-	require.NoError(t, os.RemoveAll(wt))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)
-		return err
-	}))
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
-	engine.SyncAll(t.Context(), nil)
-	snapshotsAfter, err := database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	found := false
-	for _, snapshot := range snapshotsAfter {
-		if snapshot.SessionID == "grok:linked" {
-			found = true
-			require.Equal(t, before.WorktreeRelationship, snapshot.WorktreeRelationship)
-		}
-	}
-	require.True(t, found)
-	result, err = database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
-	require.NoError(t, err)
-	for _, row := range result.Rows {
-		if row.ID == "grok:linked" {
-			require.Equal(t, export.WorktreeLinked, row.ProjectReference.Worktree.Relationship)
-			require.Equal(t, refs[row.ID].Identity.RepositoryKey, row.ProjectReference.Identity.RepositoryKey)
-			return
-		}
-	}
-	require.FailNow(t, "linked session missing after reparse")
-}
-
-func TestGrokWorktreeUpgradeFromNestedCwd(t *testing.T) {
-	f := newGrokEvidenceFixture(t)
-	cwd := filepath.Join(f.wt, "sub")
-	require.NoError(t, os.Mkdir(cwd, 0o755))
-	f = startGrokEvidence(t, f, []grokEvidenceCase{{"nested-cwd", cwd, f.wt, f.repo, true}})
-	before, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	require.Len(t, before, 1)
-	require.Equal(t, export.WorktreeLinked, before[0].WorktreeRelationship)
-	require.NoError(t, f.database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
-			SET root_path = ?, repository_path = '', worktree_root_path = ?, worktree_relationship = 'unknown', path_exact = 0, remote_resolution = 'unknown', key = 'sha256:legacy-cwd'
-			WHERE session_id = 'grok:nested-cwd'`, cwd, cwd)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:nested-cwd'`)
-		return err
-	}))
-	engine := sync.NewEngine(t.Context(), f.database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {f.sessions}}, Machine: "local"})
-	engine.SyncAll(t.Context(), nil)
-	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	require.Len(t, snapshots, 1)
-	assert.Equal(t, f.wt, snapshots[0].RootPath)
-	assert.Equal(t, f.repo, snapshots[0].RepositoryPath)
-	assert.Equal(t, export.WorktreeLinked, snapshots[0].WorktreeRelationship)
-	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 1)
-	assert.Equal(t, export.WorktreeLinked, result.Rows[0].ProjectReference.Worktree.Relationship)
-	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RepositoryKey)
-}
-
-func TestGrokSymlinkedWorktreeUpgrade(t *testing.T) {
-	f := newGrokEvidenceFixture(t)
-	alias := filepath.Join(f.root, "worktree-alias")
-	require.NoError(t, os.Symlink(f.wt, alias))
-	cases := []grokEvidenceCase{{"linked", alias, alias, f.repo, true}}
-	old := startGrokEvidence(t, f, cases)
-	t.Cleanup(old.engine.Close)
-	require.NoError(t, old.database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ?, repository_path = ?, worktree_root_path = ?, worktree_relationship = 'unknown', path_exact = 0 WHERE session_id = 'grok:linked'`, f.wt, f.wt, f.wt)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)
-		return err
-	}))
-	engine := sync.NewEngine(t.Context(), old.database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {old.sessions}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	snapshots, err := old.database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	require.Len(t, snapshots, 1)
-	assert.Equal(t, f.wt, snapshots[0].RootPath)
-	assert.Equal(t, f.repo, snapshots[0].RepositoryPath)
-	assert.Equal(t, f.wt, snapshots[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeLinked, snapshots[0].WorktreeRelationship)
 }

@@ -141,7 +141,6 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
 			worktree, rootErr := evalSymlinks(root)
 			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
-				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = worktree, source, worktree
 				obs.PathExact = true
 				return obs
 			}

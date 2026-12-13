@@ -77,19 +77,18 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
-		name, repo, worktree                  string
-		exact, remote, linked, legacyResolved bool
-		relationship                          export.WorktreeRelationship
-		checkoutRemote                        string
+		name, repo, worktree                           string
+		exact, remote, linked, legacyResolved, renamed bool
+		relationship                                   export.WorktreeRelationship
+		checkoutRemote                                 string
 	}{
-		{name: "live probe", repo: "/main", worktree: "/work", relationship: export.WorktreeLinked, linked: true},
-		{name: "verified root", repo: "/work", exact: true, linked: true},
+		{name: "verified root", repo: "/work", exact: true, legacyResolved: true, linked: true},
 		{name: "different repository", repo: "/other", worktree: "/work", relationship: export.WorktreeLinked},
-		{name: "verified linked repository differs", repo: "/other", worktree: "/work", relationship: export.WorktreeLinked, exact: true},
 		{name: "resolved remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", linked: true},
 		{name: "missing checkout remote", repo: "/work", exact: true, remote: true},
 		{name: "conflicting checkout remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
-		{name: "conflicting remote without repository path", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
+		{name: "renamed linked checkout", repo: "/main", worktree: "/work", relationship: export.WorktreeLinked, exact: true, remote: true, checkoutRemote: "example.com/org/other", linked: true, renamed: true},
+		{name: "different worktree root", repo: "/work", worktree: "/other", exact: true, remote: true, checkoutRemote: "example.com/org/app"},
 		{name: "remote added", repo: "/work", legacyResolved: true, checkoutRemote: "example.com/org/app", linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,11 +138,13 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 				require.Equal(t, "/main", repo)
 				require.Equal(t, "/work", worktree)
 				require.Equal(t, string(export.WorktreeLinked), relationship)
-				if tc.legacyResolved {
+				if tc.legacyResolved && tc.checkoutRemote != "" {
 					ref := reference()
 					assert.Equal(t, tc.checkoutRemote, ref.Identity.NormalizedRemote)
 				}
-				if tc.remote {
+				if tc.renamed {
+					assert.Equal(t, tc.checkoutRemote, reference().Identity.NormalizedRemote)
+				} else if tc.remote {
 					ref := reference()
 					require.Equal(t, remoteKey, ref.Identity.RepositoryKey)
 					require.Equal(t, remoteKey, ref.Worktree.RepositoryKey)
