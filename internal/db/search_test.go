@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -730,12 +731,242 @@ func TestSearchRecencyFastPathPreservesAllResultKinds(t *testing.T) {
 		{Query: "alpha", Sort: "recency", Limit: 2},
 		{Query: "alpha", Sort: "recency", Limit: 2, Cursor: 2},
 	} {
-		want, _, err := d.searchAttempt(t.Context(), filter, false, false)
+		want, _, _, err := d.searchAttempt(t.Context(), filter, false, 0)
 		require.NoError(t, err)
-		got, retry, err := d.searchAttempt(t.Context(), filter, false, true)
+		got, retry, _, err := d.searchAttempt(t.Context(), filter, false, recencySearchSessionLimit)
 		require.NoError(t, err)
 		assert.False(t, retry)
 		assert.Equal(t, want, got)
+	}
+}
+
+// shrinkRecencyWalk makes a first page of 2 try the newest 3 sessions, then
+// the newest 8, and treats any matched word as common. Callers must not run in
+// parallel.
+func shrinkRecencyWalk(t *testing.T) {
+	t.Helper()
+	limit, walk, probe := recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit
+	messages := recencyWalkMaxMessages
+	t.Cleanup(func() {
+		recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit = limit, walk, probe
+		recencyWalkMaxMessages = messages
+	})
+	recencySearchSessionLimit, recencyWalkSessions, wordRareProbeLimit = 3, 8, 0
+}
+
+// recencyWalkFixture's newest three sessions don't match. The next five hold a
+// transcript, image-only, title-only, and two tied transcript matches. Each
+// session holds one message.
+func recencyWalkFixture(t *testing.T) *DB {
+	t.Helper()
+	d := testDB(t)
+	requireFTS(t, d)
+	for _, id := range []string{"new1", "new2", "new3"} {
+		insertNameBoundSession(t, d, id, 20, false)
+	}
+	insertNameBoundSession(t, d, "old", 1, false)
+	insertNameBoundSession(t, d, "tie-b", 14, false)
+	insertNameBoundSession(t, d, "tie-a", 14, false)
+	insertNameBoundSession(t, d, "match", 17, false)
+	insertNameBoundSession(t, d, "deleted", 18, false)
+	insertNameBoundSession(t, d, "undated", 0, false)
+	insertNameBoundSession(t, d, "title", 15, true)
+	insertNameBoundImage(t, d, "image", 16)
+	// new1 holds only a system message and new2 only a hook message.
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		UPDATE messages SET is_system = session_id = 'new1',
+			content = CASE session_id
+				WHEN 'new1' THEN 'alpha injected'
+				WHEN 'new2' THEN 'Stop hook feedback: alpha'
+				ELSE 'unrelated'
+			END
+		WHERE session_id LIKE 'new%'`)
+	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "deleted"))
+	return d
+}
+
+// recordBatchReads reports how often search reads the message batch tables.
+func recordBatchReads(t *testing.T, d *DB) *readinessConnector {
+	t.Helper()
+	return recordReads(t, d, "page AS MATERIALIZED", "content_word_batch")
+}
+
+// recordReads reports how often a query holding every part is read.
+func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
+	t.Helper()
+	recorder := &readinessConnector{
+		dsn: makeDSN(d.Path(), true),
+		match: func(q string, _ []driver.NamedValue) bool {
+			return !slices.ContainsFunc(parts, func(part string) bool {
+				return !strings.Contains(q, part)
+			})
+		},
+	}
+	reader := sql.OpenDB(recorder)
+	original := d.reader.Swap(reader)
+	t.Cleanup(func() {
+		d.reader.Store(original)
+		assert.NoError(t, reader.Close())
+	})
+	return recorder
+}
+
+func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"match", "image"}, searchResultIDs(want.Results))
+	recorder := recordBatchReads(t, d)
+
+	_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walked)
+	got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
+	require.NoError(t, err)
+	assert.False(t, retry)
+	assert.True(t, walked)
+	assert.Equal(t, want, got)
+
+	// Title, tied-date, and undated matches sit behind the first two results.
+	recencyWalkSessions, recencySearchSessionLimit, f.Limit = 20, 9, 8
+	want, _, _, err = d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"match", "image", "title", "tie-a", "tie-b", "old", "undated",
+	}, searchResultIDs(want.Results))
+	f.Limit = 6
+	want, _, _, err = d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	reads := recorder.reads.Load()
+	got, err = d.search(t.Context(), f, false)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Equal(t, reads+2, recorder.reads.Load())
+}
+
+func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencySearchSessionLimit = 20
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 10}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	recorder := recordReads(t, d, "page AS MATERIALIZED")
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.EqualValues(t, 1, recorder.reads.Load())
+}
+
+func TestSearchRecencyOverBudgetShortlistSkipsWalk(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 8 {
+		id := fmt.Sprintf("s%d", i)
+		insertNameBoundSession(t, d, id, 20-i, false)
+		insertMessages(t, d, userMsg(id, 1, "unrelated"))
+	}
+	_, err := d.getWriter().ExecContext(t.Context(),
+		`UPDATE sessions SET message_count = 2`)
+	require.NoError(t, err)
+	// The budget would cut the 3-session shortlist after its newest session.
+	recencyWalkMaxMessages = 3
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"s0", "s1"}, searchResultIDs(want.Results))
+	_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.False(t, retry)
+	assert.False(t, walked)
+	pages := recordReads(t, d, "page AS MATERIALIZED")
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	// One read means the shortlist filled the page without the whole archive.
+	assert.EqualValues(t, 1, pages.reads.Load())
+}
+
+func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	// Each session counts one message, so the 3-session shortlist fits and the
+	// longer walk stops after five sessions.
+	recencyWalkMaxMessages = 5
+	// The longer shortlist holds every session before the budget cuts it.
+	recencyWalkSessions = 20
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	_, retry, walkMore, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walkMore)
+	_, retry, _, err = d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	walks := recordBatchReads(t, d)
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.EqualValues(t, 2, walks.reads.Load())
+}
+
+func TestSearchRecencyWalkSkipsOversizedNewestSession(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencyWalkMaxMessages = 2
+	_, err := d.getWriter().ExecContext(t.Context(),
+		`UPDATE sessions SET message_count = 3 WHERE id = 'new1'`)
+	require.NoError(t, err)
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	// Loading a batch and walking it both read content_word_batch.
+	batches := recordReads(t, d, "content_word_batch")
+
+	_, retry, walkMore, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.False(t, walkMore)
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Zero(t, batches.reads.Load())
+}
+
+func TestSearchRecencyWalkSkipped(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recorder := recordBatchReads(t, d)
+	for _, tc := range []struct {
+		name   string
+		probe  int
+		filter SearchFilter
+	}{
+		{"rare word", 1024, SearchFilter{}},
+		{"project", 0, SearchFilter{Project: "project-a"}},
+		{"date from", 0, SearchFilter{DateFrom: "2026-06-01"}},
+		{"date to", 0, SearchFilter{DateTo: "2026-06-30"}},
+		{"page 3", 0, SearchFilter{Cursor: 4, Limit: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wordRareProbeLimit, recencySearchSessionLimit = tc.probe, 6
+			f := tc.filter
+			f.Query, f.Sort = "alpha", "recency"
+			f.Limit = max(f.Limit, 1)
+			_, err := d.Search(t.Context(), f)
+			require.NoError(t, err)
+			assert.Zero(t, recorder.reads.Load())
+		})
 	}
 }
 
@@ -763,7 +994,7 @@ func insertNameBoundSession(t *testing.T, d *DB, id string, day int, title bool)
 func fullRecencySearchIDs(t *testing.T, d *DB, f SearchFilter) []string {
 	t.Helper()
 	f.Query, f.Sort = "alpha", "recency"
-	page, _, err := d.searchAttempt(t.Context(), f, false, false)
+	page, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
 	return searchResultIDs(page.Results)
 }
@@ -925,15 +1156,15 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 			f := tc.filter
 			f.Query, f.Sort = "alpha", "recency"
 			// Without and with the newest-501 candidate list.
-			for _, tryRecency := range []bool{false, true} {
+			for _, shortlist := range []int{0, recencySearchSessionLimit} {
 				clear(tc.read)
-				page, _, err := tc.db.searchAttempt(t.Context(), f, false, tryRecency)
+				page, _, _, err := tc.db.searchAttempt(t.Context(), f, false, shortlist)
 				require.NoError(t, err)
 				assert.Equal(t, tc.want, searchResultIDs(page.Results))
 				assert.Equal(t, f.Cursor+f.Limit, page.NextCursor)
 				assert.Equal(t, tc.readNew, tc.read["alpha title title-new"])
 				// A project-filtered search of the whole archive has no cutoff.
-				readOld := tc.readOld || f.Project != "" && !tryRecency
+				readOld := tc.readOld || f.Project != "" && shortlist == 0
 				assert.Equal(t, readOld, tc.read["alpha title title-old"])
 				assert.Equal(t, readOld, tc.read["alpha title title-undated"])
 			}
