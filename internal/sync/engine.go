@@ -13112,6 +13112,21 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
+		case parser.AgentGrok:
+			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
+				break
+			}
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil &&
+				parser.IsGrokAgentHostSourcePath(*stored.FilePath) {
+				// A legacy 1.x summary.json must never overwrite an archived
+				// Grok 2.x agent-host session with the same UUID, even after
+				// the 2.x directory is removed from disk.
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")
@@ -13578,7 +13593,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				SkipSignalUpdates:            e.disableSignalRecompute,
 				DataVersion:                  dataVersionForWrite(pw),
 				ReplaceMessages:              replaceMessages,
-				ReplaceIfStale:               true,
+				ReplaceIfStale:               pw.sess.Agent != parser.AgentGrok || pw.forceReplace,
 				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
@@ -13873,8 +13888,9 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
-		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
+	grokSummaryOnly := pw.sess.Agent == parser.AgentGrok && !pw.forceReplace
+	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || grokSummaryOnly {
+		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, !grokSummaryOnly)
 		if outcome.err != nil {
 			return outcome.err
 		}

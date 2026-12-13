@@ -125,6 +125,16 @@ func ReconcileProviderHistory(
 			result.PriorContributed = true
 		}
 		return result, ctx.Err()
+	case parser.AgentGrok:
+		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) &&
+			prior.Session.FilePath != nil &&
+			parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
+		}
+		return result, ctx.Err()
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 		if len(candidate.Messages) != 0 {
 			return result, ctx.Err()

@@ -371,23 +371,21 @@ func grokUsageEvent(
 ) (ParsedUsageEvent, error) {
 	input := int(usage.Get("inputTokens").Int())
 	cachedRead := int(usage.Get("cachedReadTokens").Int())
-	cacheCreation := int(usage.Get("cacheCreationTokens").Int())
 	cost, err := grokUsageCost(usage)
 	if err != nil {
 		return ParsedUsageEvent{}, err
 	}
 	return ParsedUsageEvent{
-		SessionID:                sessionID,
-		Source:                   "session",
-		Model:                    model,
-		InputTokens:              max(input-cachedRead-cacheCreation, 0),
-		OutputTokens:             int(usage.Get("outputTokens").Int()),
-		CacheCreationInputTokens: cacheCreation,
-		CacheReadInputTokens:     cachedRead,
-		ReasoningTokens:          int(usage.Get("reasoningTokens").Int()),
-		Cost:                     cost,
-		OccurredAt:               occurredAt,
-		DedupKey:                 "session:" + sessionID + ":" + turnKey + ":" + model,
+		SessionID:            sessionID,
+		Source:               "session",
+		Model:                model,
+		InputTokens:          max(input-cachedRead, 0),
+		OutputTokens:         int(usage.Get("outputTokens").Int()),
+		CacheReadInputTokens: cachedRead,
+		ReasoningTokens:      int(usage.Get("reasoningTokens").Int()),
+		Cost:                 cost,
+		OccurredAt:           occurredAt,
+		DedupKey:             "session:" + sessionID + ":" + turnKey + ":" + model,
 	}, nil
 }
 

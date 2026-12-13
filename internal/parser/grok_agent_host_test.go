@@ -777,3 +777,47 @@ func TestGrokAgentHostChangedPathAndFingerprint(t *testing.T) {
 	require.Len(t, missingRemove, 1)
 	assert.Equal(t, filepath.Clean(metaPath), filepath.Clean(missingRemove[0].DisplayPath))
 }
+
+func TestGrokAgentHostFileURIPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		uri    string
+		want   string
+		wantOK bool
+	}{
+		{
+			name:   "percent-encoded space",
+			uri:    "file:///workspace/hello%20world",
+			want:   filepath.FromSlash("/workspace/hello world"),
+			wantOK: true,
+		},
+		{
+			name:   "literal percent before text",
+			uri:    "file:///workspace/100%25done",
+			want:   filepath.FromSlash("/workspace/100%done"),
+			wantOK: true,
+		},
+		{
+			name:   "literal percent before hex digits",
+			uri:    "file:///workspace/a%2520b",
+			want:   filepath.FromSlash("/workspace/a%20b"),
+			wantOK: true,
+		},
+		{
+			name:   "non-file scheme rejected",
+			uri:    "https://example.com/workspace",
+			wantOK: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := grokAgentHostFileURIPath(tt.uri)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

@@ -42,22 +42,24 @@ func grokTestPBVarint(fieldNum int, val uint64) []byte {
 	return out
 }
 
-func writeGrokAgentHostSQLite(
-	t *testing.T,
-	sqlitePath string,
-	walMode bool,
-	title, modelID string,
-	createdMs int64,
-	msgJSONs []string,
-) {
+type liveGrokAgentHostSQLiteWriter struct {
+	t    *testing.T
+	conn *sql.DB
+}
+
+func openLiveGrokAgentHostSQLiteWriter(
+	t *testing.T, sqlitePath string, walNoCheckpoint bool,
+) *liveGrokAgentHostSQLiteWriter {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(sqlitePath), 0o755))
 	conn, err := sql.Open("sqlite3", sqlitePath)
 	require.NoError(t, err)
-	defer func() { require.NoError(t, conn.Close()) }()
+	t.Cleanup(func() { _ = conn.Close() })
 
-	if walMode {
+	if walNoCheckpoint {
 		_, err = conn.ExecContext(t.Context(), `PRAGMA journal_mode=WAL`)
+		require.NoError(t, err)
+		_, err = conn.ExecContext(t.Context(), `PRAGMA wal_autocheckpoint=0`)
 		require.NoError(t, err)
 	}
 	_, err = conn.ExecContext(t.Context(), `
@@ -71,15 +73,21 @@ func writeGrokAgentHostSQLite(
 		);
 	`)
 	require.NoError(t, err)
+	return &liveGrokAgentHostSQLiteWriter{t: t, conn: conn}
+}
 
+func (w *liveGrokAgentHostSQLiteWriter) writeSnapshot(
+	title, modelID string, createdMs int64, msgJSONs []string,
+) {
+	w.t.Helper()
 	putBlob := func(data []byte) [32]byte {
 		sum := sha256.Sum256(data)
-		_, execErr := conn.ExecContext(
-			t.Context(),
+		_, execErr := w.conn.ExecContext(
+			w.t.Context(),
 			`INSERT OR REPLACE INTO cursorDiskKV (key, value) VALUES (?, ?)`,
 			"agentKv:blob:"+hex.EncodeToString(sum[:]), data,
 		)
-		require.NoError(t, execErr)
+		require.NoError(w.t, execErr)
 		return sum
 	}
 
@@ -93,13 +101,13 @@ func writeGrokAgentHostSQLite(
 
 	putItem := func(name string, payload any) {
 		raw, mErr := json.Marshal(payload)
-		require.NoError(t, mErr)
-		_, execErr := conn.ExecContext(
-			t.Context(),
+		require.NoError(w.t, mErr)
+		_, execErr := w.conn.ExecContext(
+			w.t.Context(),
 			`INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)`,
 			"agentHost:"+name, raw,
 		)
-		require.NoError(t, execErr)
+		require.NoError(w.t, execErr)
 	}
 	putItem("sessionManifest", map[string]any{
 		"latestRootBlobIdHex": hex.EncodeToString(rootID[:]),
@@ -108,6 +116,20 @@ func writeGrokAgentHostSQLite(
 	})
 	putItem("listingProjection", map[string]any{"title": title})
 	putItem("turnModel", map[string]any{"modelId": modelID})
+}
+
+func writeGrokAgentHostSQLite(
+	t *testing.T,
+	sqlitePath string,
+	walMode bool,
+	title, modelID string,
+	createdMs int64,
+	msgJSONs []string,
+) {
+	t.Helper()
+	w := openLiveGrokAgentHostSQLiteWriter(t, sqlitePath, walMode)
+	w.writeSnapshot(title, modelID, createdMs, msgJSONs)
+	require.NoError(t, w.conn.Close())
 }
 
 func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
@@ -260,6 +282,7 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 	metaPath := filepath.Join(dir, "meta.json")
 	usagePath := filepath.Join(dir, "usage.json")
 	sqlitePath := filepath.Join(dir, "session.sqlite")
+	walPath := sqlitePath + "-wal"
 
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{
 		"schemaVersion": 1,
@@ -277,8 +300,9 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 			"modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 20, "cachedReadTokens": 100}}
 		}]
 	}`), 0o644))
-	writeGrokAgentHostSQLite(
-		t, sqlitePath, true, "Incremental Grok 2.x", "grok-example", 1764590400000,
+	writer := openLiveGrokAgentHostSQLiteWriter(t, sqlitePath, true)
+	writer.writeSnapshot(
+		"Incremental Grok 2.x", "grok-example", 1764590400000,
 		[]string{
 			`{"role":"user","content":"<user_query>First prompt</user_query>"}`,
 			`{"role":"assistant","content":[{"type":"text","text":"First reply"}]}`,
@@ -301,7 +325,50 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{usagePath}))
 	assert.Zero(t, engine.LastSyncStats().Synced)
 
-	// Append turn 2 to usage.json and session.sqlite.
+	// Keep the writer open with autocheckpoint disabled and leave usage.json
+	// untouched so turn 2 lives exclusively in session.sqlite-wal.
+	mainBefore, err := os.ReadFile(sqlitePath)
+	require.NoError(t, err)
+	writer.writeSnapshot(
+		"Incremental Grok 2.x", "grok-example", 1764590400000,
+		[]string{
+			`{"role":"user","content":"<user_query>First prompt</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"First reply"}]}`,
+			`{"role":"user","content":"<user_query>Second prompt</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Second reply"}]}`,
+		},
+	)
+	mainAfter, err := os.ReadFile(sqlitePath)
+	require.NoError(t, err)
+	require.Equal(t, mainBefore, mainAfter, "turn 2 must remain uncheckpointed in the WAL")
+	walInfo, err := os.Stat(walPath)
+	require.NoError(t, err)
+	require.Positive(t, walInfo.Size())
+
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{walPath}))
+	assert.Equal(t, 1, engine.LastSyncStats().Synced)
+
+	msgs, err := database.GetAllMessages(t.Context(), "grok:"+sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "Second prompt", msgs[2].Content)
+	assert.Equal(t, "Second reply", msgs[3].Content)
+
+	// Now remove session.sqlite, update meta.json + usage.json, and exercise
+	// both batch/changed-path sync and explicit SyncSingleSessionContext.
+	require.NoError(t, writer.conn.Close())
+	require.NoError(t, os.Remove(sqlitePath))
+	_ = os.Remove(walPath)
+	_ = os.Remove(sqlitePath + "-shm")
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{
+		"schemaVersion": 1,
+		"sessionId": "00000000-0000-4000-8000-000000002001",
+		"origin": "cli",
+		"createdAtMs": 1764590400000,
+		"updatedAtMs": 1764591000000,
+		"title": "Updated after sqlite gone",
+		"workspacePaths": ["/workspace/inc-app"]
+	}`), 0o644))
 	require.NoError(t, os.WriteFile(usagePath, []byte(`{
 		"sessionId": "00000000-0000-4000-8000-000000002001",
 		"turns": [
@@ -315,24 +382,12 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 			}
 		]
 	}`), 0o644))
-	writeGrokAgentHostSQLite(
-		t, sqlitePath, true, "Incremental Grok 2.x", "grok-example", 1764590400000,
-		[]string{
-			`{"role":"user","content":"<user_query>First prompt</user_query>"}`,
-			`{"role":"assistant","content":[{"type":"text","text":"First reply"}]}`,
-			`{"role":"user","content":"<user_query>Second prompt</user_query>"}`,
-			`{"role":"assistant","content":[{"type":"text","text":"Second reply"}]}`,
-		},
-	)
 
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{sqlitePath}))
-	assert.Equal(t, 1, engine.LastSyncStats().Synced)
+	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), "grok:"+sessionID))
 
-	msgs, err := database.GetAllMessages(t.Context(), "grok:"+sessionID)
+	msgs, err = database.GetAllMessages(t.Context(), "grok:"+sessionID)
 	require.NoError(t, err)
-	require.Len(t, msgs, 4)
-	assert.Equal(t, "Second prompt", msgs[2].Content)
-	assert.Equal(t, "Second reply", msgs[3].Content)
+	require.Len(t, msgs, 4, "explicit single-session refresh after losing session.sqlite must preserve archived messages")
 
 	events, err := database.GetUsageEvents(t.Context(), "grok:"+sessionID)
 	require.NoError(t, err)
@@ -341,20 +396,12 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 	assert.Equal(t, 400, events[1].InputTokens)
 	assert.Equal(t, 35, events[1].OutputTokens)
 
-	// Losing session.sqlite must preserve archived messages and not tombstone meta.json.
-	require.NoError(t, os.Remove(sqlitePath))
-	_ = os.Remove(sqlitePath + "-wal")
-	_ = os.Remove(sqlitePath + "-shm")
-	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{sqlitePath}))
-
-	msgs, err = database.GetAllMessages(t.Context(), "grok:"+sessionID)
-	require.NoError(t, err)
-	require.Len(t, msgs, 4, "losing session.sqlite must preserve archived messages")
-
 	stored, err := database.GetSessionFull(t.Context(), "grok:"+sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	assert.Nil(t, stored.SourceMissingAt)
+	require.NotNil(t, stored.DisplayName)
+	assert.Equal(t, "Updated after sqlite gone", *stored.DisplayName)
 }
 
 func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
@@ -413,6 +460,18 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 			"modelUsage": {"grok-example": {"inputTokens": 900, "outputTokens": 45, "cachedReadTokens": 300}}
 		}]
 	}`), 0o644))
+	writeGrokAgentHostSQLite(
+		t,
+		filepath.Join(filepath.Dir(sharedMeta), "session.sqlite"),
+		false,
+		"Unified authoritative title",
+		"grok-example",
+		1764590400000,
+		[]string{
+			`{"role":"user","content":"<user_query>legacy prompt</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"unified follow-up reply"}]}`,
+		},
+	)
 
 	unifiedOnlyMeta := filepath.Join(agentHostRoot, unifiedOnlyID, "meta.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(unifiedOnlyMeta), 0o755))
@@ -483,4 +542,27 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, unifiedOnly)
 	assert.Equal(t, "unified_app", unifiedOnly.Project)
+
+	// Removing the 2.x directory while the older 1.x directory remains must not
+	// let the 1.x copy overwrite the archived 2.x transcript or usage.
+	require.NoError(t, os.RemoveAll(filepath.Dir(sharedMeta)))
+	engine.SyncAll(t.Context(), nil)
+
+	preserved, err := database.GetSessionFull(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.NotNil(t, preserved)
+	require.NotNil(t, preserved.DisplayName)
+	assert.Equal(t, "Unified authoritative title", *preserved.DisplayName)
+	require.NotNil(t, preserved.FilePath)
+	assert.Equal(t, filepath.Clean(sharedMeta), filepath.Clean(*preserved.FilePath))
+
+	preservedMsgs, err := database.GetAllMessages(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.Len(t, preservedMsgs, 2)
+	assert.Equal(t, "unified follow-up reply", preservedMsgs[1].Content)
+
+	preservedUsage, err := database.GetUsageEvents(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.Len(t, preservedUsage, 1)
+	assert.Equal(t, 45, preservedUsage[0].OutputTokens)
 }

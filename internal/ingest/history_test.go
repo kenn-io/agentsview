@@ -38,6 +38,59 @@ func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
 	assert.Equal(t, "keep this", result.Candidate.Messages[0].Content)
 }
 
+func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) {
+	t.Parallel()
+	metaPath := "/synthetic/grok/agent-host/sessions/00000000-0000-4000-8000-000000000001/meta.json"
+	summaryPath := "/synthetic/grok/sessions/proj/00000000-0000-4000-8000-000000000001/summary.json"
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:       "grok:00000000-0000-4000-8000-000000000001",
+			Agent:    string(parser.AgentGrok),
+			FilePath: &metaPath,
+		},
+		Messages: []db.Message{{
+			SessionID: "grok:00000000-0000-4000-8000-000000000001",
+			Ordinal:   0, Role: "assistant",
+			Content: "newer 2.x reply", ContentLength: len("newer 2.x reply"),
+		}},
+	}
+
+	legacyCandidate := ingest.Candidate{
+		Session: db.Session{
+			ID:       "grok:00000000-0000-4000-8000-000000000001",
+			Agent:    string(parser.AgentGrok),
+			FilePath: &summaryPath,
+		},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{
+			ID:    "grok:00000000-0000-4000-8000-000000000001",
+			Agent: parser.AgentGrok,
+			File:  parser.FileInfo{Path: summaryPath},
+		}},
+	}
+	res, err := ingest.ReconcileProviderHistory(t.Context(), legacyCandidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryPreserve, res.Action)
+	assert.True(t, res.PriorContributed)
+	require.Len(t, res.Candidate.Messages, 1)
+	assert.Equal(t, "newer 2.x reply", res.Candidate.Messages[0].Content)
+
+	unifiedCandidate := ingest.Candidate{
+		Session: db.Session{
+			ID:       "grok:00000000-0000-4000-8000-000000000001",
+			Agent:    string(parser.AgentGrok),
+			FilePath: &metaPath,
+		},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{
+			ID:    "grok:00000000-0000-4000-8000-000000000001",
+			Agent: parser.AgentGrok,
+			File:  parser.FileInfo{Path: metaPath},
+		}},
+	}
+	resUnified, err := ingest.ReconcileProviderHistory(t.Context(), unifiedCandidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, resUnified.Action)
+}
+
 func TestReconcileProviderHistoryHermesGroupKey(t *testing.T) {
 	tests := []struct {
 		name          string

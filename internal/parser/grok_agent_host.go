@@ -374,7 +374,7 @@ func parseGrokAgentHostUsageFile(
 
 		for _, model := range models {
 			modelData := modelUsage.Get(gjson.Escape(model))
-			ev, err := grokUsageEvent(sessionID, model, turnKey, modelData, occurredAt)
+			ev, err := grokAgentHostUsageEvent(sessionID, model, turnKey, modelData, occurredAt)
 			if err != nil {
 				parseErr = err
 				return false
@@ -390,6 +390,31 @@ func parseGrokAgentHostUsageFile(
 		meta.TurnCount = turnIdx
 	}
 	return events, meta, nil
+}
+
+func grokAgentHostUsageEvent(
+	sessionID, model, turnKey string, usage gjson.Result, occurredAt string,
+) (ParsedUsageEvent, error) {
+	input := int(usage.Get("inputTokens").Int())
+	cachedRead := int(usage.Get("cachedReadTokens").Int())
+	cacheCreation := int(usage.Get("cacheCreationTokens").Int())
+	cost, err := grokUsageCost(usage)
+	if err != nil {
+		return ParsedUsageEvent{}, err
+	}
+	return ParsedUsageEvent{
+		SessionID:                sessionID,
+		Source:                   "session",
+		Model:                    model,
+		InputTokens:              max(input-cachedRead-cacheCreation, 0),
+		OutputTokens:             int(usage.Get("outputTokens").Int()),
+		CacheCreationInputTokens: cacheCreation,
+		CacheReadInputTokens:     cachedRead,
+		ReasoningTokens:          int(usage.Get("reasoningTokens").Int()),
+		Cost:                     cost,
+		OccurredAt:               occurredAt,
+		DedupKey:                 "session:" + sessionID + ":" + turnKey + ":" + model,
+	}, nil
 }
 
 func parseGrokAgentHostSQLite(
@@ -1221,8 +1246,10 @@ func grokAgentHostFileURIPath(raw string) (string, bool) {
 	if err != nil || u.Scheme != "file" {
 		return "", false
 	}
-	p, err := url.PathUnescape(u.Path)
-	if err != nil || strings.TrimSpace(p) == "" {
+	// url.Parse already percent-decodes u.Path; unescaping again would corrupt
+	// literal '%' characters such as %2520 or 100%25done.
+	p := u.Path
+	if strings.TrimSpace(p) == "" {
 		return "", false
 	}
 	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
