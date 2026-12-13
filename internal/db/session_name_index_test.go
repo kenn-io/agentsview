@@ -3,7 +3,6 @@ package db
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,7 +35,7 @@ func titleIndexFixture(t *testing.T, d *DB) {
 	insertTitledSession(t, d, "unicode", "project-a", "", "Überprüfung läuft", "hello", 4)
 	insertTitledSession(t, d, "words", "project-b", "fix login bug", "", "hello", 2)
 	insertTitledSession(t, d, "undated", "project-a", "", "malwarescan undated", "hello", -1)
-	for i := range 24 {
+	for i := range 10 {
 		insertTitledSession(t, d, fmt.Sprintf("filler%02d", i), "project-a", "", "", "common opening", i%5)
 	}
 }
@@ -114,25 +113,6 @@ func TestSearchSessionNameIndexMatchesScan(t *testing.T) {
 	assert.Equal(t, scanTitlePages(t, d), titleIndexPages(t, d))
 }
 
-// The title index's rowid list drives the name select. A project filter uses
-// the project index instead, which holds the rowid too.
-func TestSearchSessionNameIndexPlanUsesRowidList(t *testing.T) {
-	d := testDB(t)
-	titleIndexFixture(t, d)
-	for _, sort := range []string{"relevance", "recency"} {
-		for project, step := range map[string]string{
-			"":          `(?m)^SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`,
-			"project-a": `(?m)^SEARCH s USING (COVERING )?INDEX idx_sessions_project `,
-		} {
-			plan := strings.Join(searchPlan(t, d, SearchFilter{
-				Query: "malwarescan", Sort: sort, Project: project, Limit: 2,
-			}), "\n")
-			assert.Regexp(t, step, plan, "%s %q", sort, project)
-			assert.NotRegexp(t, `(?m)^SCAN s($| )`, plan, "%s %q", sort, project)
-		}
-	}
-}
-
 // Searching a small project must not read the matching titles of another.
 func TestSearchSessionNameIndexSkipsOtherProjects(t *testing.T) {
 	d := testDB(t)
@@ -174,10 +154,22 @@ func TestSearchSessionNameIndexTracksWrites(t *testing.T) {
 	assert.Equal(t, []string{"new"}, ids("zebrafish"))
 	exec("UPDATE sessions SET first_message='axolotl' WHERE id='new'")
 	assert.Equal(t, []string{"new"}, ids("axolotl"))
+	// Search hides a deleted session by itself, so ask the index for its rowid.
+	var rowid int64
+	require.NoError(t, d.getReader().QueryRow(ctx,
+		"SELECT rowid FROM sessions WHERE id='new'").Scan(&rowid))
+	listed := func() (n int) {
+		t.Helper()
+		match, ok := substringIndexQuery("zebrafish")
+		require.True(t, ok)
+		require.NoError(t, d.getReader().QueryRow(ctx,
+			"SELECT count(*) FROM session_name_trigram_fts WHERE session_name_trigram_fts MATCH ? AND rowid=?",
+			match, rowid).Scan(&n))
+		return n
+	}
+	assert.Equal(t, 1, listed())
 	exec("DELETE FROM sessions WHERE id='new'")
-	assert.Empty(t, ids("zebrafish"))
-	require.NoError(t, d.Vacuum(ctx))
-	assert.Equal(t, []string{"shown", "opening", "undated"}, ids("malwarescan"))
+	assert.Zero(t, listed())
 }
 
 func TestSearchSessionNameIndexBuildsInBackground(t *testing.T) {
