@@ -7,6 +7,7 @@ import type {
   ChatGPTProjectSaveInputBody,
   ChatGPTProjectSelectionInputBody,
   ChatGPTProjectState,
+  ChromeSetupOutputBody,
   ChromeStatusOutputBody,
   DeleteApiV1ImportChatgptProjectsByIdPathParameters,
   PostApiV1ImportByPlatformSyncParams,
@@ -227,6 +228,22 @@ export const getApiV1ImportClaudeAiChrome = async (
   return orvalFetch<ChromeStatusOutputBody>(getGetApiV1ImportClaudeAiChromeUrl(), {
     ...options,
     method: "GET",
+  });
+};
+
+export const getPostApiV1ImportClaudeAiChromeUrl = () => {
+  return `/api/v1/import/claude-ai/chrome`;
+};
+
+/**
+ * @summary Set up Chrome Sync
+ */
+export const postApiV1ImportClaudeAiChrome = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<ChromeSetupOutputBody> => {
+  return orvalFetch<ChromeSetupOutputBody>(getPostApiV1ImportClaudeAiChromeUrl(), {
+    ...options,
+    method: "POST",
   });
 };
 

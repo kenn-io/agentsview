@@ -579,6 +579,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer engine.Close()
 	}
 
+	if closeScan := enableExtractScan(ctx, extractSched, cfg, database, engine); closeScan != nil {
+		defer closeScan()
+	}
+
 	var identityBackfillFailure atomic.Pointer[string]
 	if !archiveOnly && !hosted {
 		identityBackfillEngine := engine
@@ -766,6 +770,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			return nil
 		}))
 	}
+	srvOpts = append(srvOpts, server.WithChromeSetup(chromeSetupServing(ctx, cfg.DataDir, func() *server.Server { return srv }, setupInstalledChrome)))
 	if rtOpts.BasePath != "" {
 		srvOpts = append(srvOpts, server.WithBasePath(rtOpts.BasePath))
 	}
@@ -900,6 +905,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 	if !hosted && !database.ReadOnly() {
 		startDaemonUsageCacheBackfill(ctx, database, idleTracker)
+		defer startAnalyticsPrewarm(ctx, database, broadcaster)()
 		repairDone := make(chan struct{})
 		go func() {
 			defer close(repairDone)
