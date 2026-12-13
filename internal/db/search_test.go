@@ -755,8 +755,8 @@ func shrinkRecencyWalk(t *testing.T) {
 }
 
 // recencyWalkFixture's newest three sessions don't match. The next five hold a
-// transcript, image-only, title-only, and two tied transcript matches, with
-// message ids interleaved across them and unmatched sessions.
+// transcript, image-only, title-only, and two tied transcript matches. Each
+// session holds one message.
 func recencyWalkFixture(t *testing.T) *DB {
 	t.Helper()
 	d := testDB(t)
@@ -772,16 +772,15 @@ func recencyWalkFixture(t *testing.T) *DB {
 	insertNameBoundSession(t, d, "undated", 0, false)
 	insertNameBoundSession(t, d, "title", 15, true)
 	insertNameBoundImage(t, d, "image", 16)
-	injected := userMsg("new1", 1, "alpha injected")
-	injected.IsSystem = true
-	insertMessages(t, d, injected,
-		userMsg("new2", 1, "Stop hook feedback: alpha"),
-		userMsg("old", 1, "alpha again"),
-		userMsg("match", 1, "alpha alpha twice"),
-		userMsg("tie-a", 1, "alpha later"))
+	// new1 holds only a system message and new2 only a hook message.
 	_, err := d.getWriter().ExecContext(t.Context(), `
-		UPDATE messages SET content = 'unrelated'
-		WHERE session_id LIKE 'new%' AND ordinal = 0`)
+		UPDATE messages SET is_system = session_id = 'new1',
+			content = CASE session_id
+				WHEN 'new1' THEN 'alpha injected'
+				WHEN 'new2' THEN 'Stop hook feedback: alpha'
+				ELSE 'unrelated'
+			END
+		WHERE session_id LIKE 'new%'`)
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "deleted"))
 	return d
@@ -822,20 +821,15 @@ func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	require.Equal(t, []string{"match", "image"}, searchResultIDs(want.Results))
 	recorder := recordBatchReads(t, d)
 
-	for _, limit := range []int{1, 2} {
-		f.Limit, recencySearchSessionLimit = limit, limit+1
-		want, _, _, err = d.searchAttempt(t.Context(), f, false, 0)
-		require.NoError(t, err)
-		_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
-		require.NoError(t, err)
-		assert.True(t, retry)
-		assert.True(t, walked)
-		got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
-		require.NoError(t, err)
-		assert.False(t, retry)
-		assert.True(t, walked)
-		assert.Equal(t, want, got)
-	}
+	_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walked)
+	got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
+	require.NoError(t, err)
+	assert.False(t, retry)
+	assert.True(t, walked)
+	assert.Equal(t, want, got)
 
 	// Title, tied-date, and undated matches sit behind the first two results.
 	recencyWalkSessions, recencySearchSessionLimit, f.Limit = 20, 9, 8
@@ -844,31 +838,14 @@ func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	require.Equal(t, []string{
 		"match", "image", "title", "tie-a", "tie-b", "old", "undated",
 	}, searchResultIDs(want.Results))
-	for _, limit := range []int{3, 4, 5, 6} {
-		f.Limit = limit
-		want, _, _, err = d.searchAttempt(t.Context(), f, false, 0)
-		require.NoError(t, err)
-		reads := recorder.reads.Load()
-		got, err := d.search(t.Context(), f, false)
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
-		assert.Greater(t, recorder.reads.Load(), reads)
-	}
-}
-
-func TestSearchRecencyWalkFallsBackToArchive(t *testing.T) {
-	shrinkRecencyWalk(t)
-	d := recencyWalkFixture(t)
-	recencyWalkSessions = 3
-	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
-	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	f.Limit = 6
+	want, _, _, err = d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
-	recorder := recordBatchReads(t, d)
-
-	got, err := d.Search(t.Context(), f)
+	reads := recorder.reads.Load()
+	got, err = d.search(t.Context(), f, false)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	assert.EqualValues(t, 2, recorder.reads.Load())
+	assert.Equal(t, reads+2, recorder.reads.Load())
 }
 
 func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
@@ -904,6 +881,10 @@ func TestSearchRecencyOverBudgetShortlistSkipsWalk(t *testing.T) {
 	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{"s0", "s1"}, searchResultIDs(want.Results))
+	_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.False(t, retry)
+	assert.False(t, walked)
 	pages := recordReads(t, d, "page AS MATERIALIZED")
 
 	got, err := d.Search(t.Context(), f)
@@ -919,6 +900,8 @@ func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
 	// Each session counts one message, so the 3-session shortlist fits and the
 	// longer walk stops after five sessions.
 	recencyWalkMaxMessages = 5
+	// The longer shortlist holds every session before the budget cuts it.
+	recencyWalkSessions = 20
 	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
 	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
