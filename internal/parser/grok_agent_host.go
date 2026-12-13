@@ -777,8 +777,7 @@ func buildGrokAgentHostMessages(
 	messages := make([]ParsedMessage, 0, len(msgIDs))
 	callIndex := make(map[string]struct{ msgIdx, callIdx int })
 	consumedTextCounts := make(map[string]int)
-	seenUserBlobs := make(map[string]bool)
-	seenUserPrompts := make(map[string]bool)
+	preCompactionUserBlobs := make(map[string]int)
 
 	clampTime := func(ts time.Time) time.Time {
 		if ts.IsZero() {
@@ -821,11 +820,14 @@ func buildGrokAgentHostMessages(
 			if content == "" {
 				continue
 			}
-			if hasCompaction && (seenUserBlobs[id] || seenUserPrompts[content]) {
-				continue
+			if hasCompaction {
+				if preCompactionUserBlobs[id] > 0 {
+					preCompactionUserBlobs[id]--
+					continue
+				}
+			} else {
+				preCompactionUserBlobs[id]++
 			}
-			seenUserBlobs[id] = true
-			seenUserPrompts[content] = true
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,

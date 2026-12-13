@@ -373,24 +373,40 @@ func TestGrokAgentHostParseSQLiteCompaction(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC).UnixMilli()
 
 	// Realistic compaction shape: earlier prompt retained before boundary,
-	// compaction summary replaces prior replies/tool calls, repeated prompt
-	// replayed after the boundary is deduplicated, followed by a new turn.
+	// compaction summary replaces prior replies/tool calls, replayed prompt
+	// blob after the boundary is consumed once, while distinct post-compaction
+	// turns with identical text (different requestId / blob ID) are preserved.
 	sysBlob := store.PutJSON(map[string]any{"role": "system", "content": "System instructions."})
 	earlyPrompt := store.PutJSON(map[string]any{
-		"role": "user", "content": "<user_query>Original prompt</user_query>",
+		"role":            "user",
+		"content":         "<user_query>Continue</user_query>",
+		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-1"}},
 	})
 	summaryBlob := store.PutJSON(map[string]any{
 		"role": "user", "content": "[Previous conversation summary]: Investigated parser layout.",
 	})
-	newPrompt := store.PutJSON(map[string]any{
-		"role": "user", "content": "<user_query>Continue with tests</user_query>",
+	newPrompt1 := store.PutJSON(map[string]any{
+		"role":            "user",
+		"content":         "<user_query>Continue</user_query>",
+		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-2"}},
 	})
-	newReply := store.PutJSON(map[string]any{
+	newReply1 := store.PutJSON(map[string]any{
 		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Running tests now."}},
+	})
+	newPrompt2 := store.PutJSON(map[string]any{
+		"role":            "user",
+		"content":         "<user_query>Continue</user_query>",
+		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-3"}},
+	})
+	newReply2 := store.PutJSON(map[string]any{
+		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Tests finished."}},
 	})
 
 	store.WriteRoot(
-		[][32]byte{sysBlob, earlyPrompt, summaryBlob, earlyPrompt, newPrompt, newReply},
+		[][32]byte{
+			sysBlob, earlyPrompt, summaryBlob, earlyPrompt,
+			newPrompt1, newReply1, newPrompt2, newReply2,
+		},
 		nil, "grok-4.7-build", t0,
 	)
 	writeGrokFixtureFile(t, metaPath, fmt.Sprintf(`{
@@ -406,13 +422,16 @@ func TestGrokAgentHostParseSQLiteCompaction(t *testing.T) {
 	result, err := ParseGrokAgentHostSession(t.Context(), metaPath, "test-machine")
 	require.NoError(t, err)
 	assert.False(t, result.replacesStored, "compacted root must not overwrite archived pre-compaction turns")
-	require.Len(t, result.Messages, 4)
-	assert.Equal(t, "Original prompt", result.Messages[0].Content)
+	assert.Equal(t, 3, result.Session.UserMessageCount)
+	require.Len(t, result.Messages, 6)
+	assert.Equal(t, "Continue", result.Messages[0].Content)
 	assert.True(t, result.Messages[1].IsCompactBoundary)
 	assert.True(t, result.Messages[1].IsSystem)
 	assert.Contains(t, result.Messages[1].Content, "Investigated parser layout.")
-	assert.Equal(t, "Continue with tests", result.Messages[2].Content)
+	assert.Equal(t, "Continue", result.Messages[2].Content)
 	assert.Equal(t, "Running tests now.", result.Messages[3].Content)
+	assert.Equal(t, "Continue", result.Messages[4].Content)
+	assert.Equal(t, "Tests finished.", result.Messages[5].Content)
 }
 
 func TestGrokAgentHostParseSQLiteRepeatedReplies(t *testing.T) {
