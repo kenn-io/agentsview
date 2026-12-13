@@ -566,3 +566,314 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.Len(t, preservedUsage, 1)
 	assert.Equal(t, 45, preservedUsage[0].OutputTokens)
 }
+
+func TestGrokAgentHostPreservesArchiveAndSignalsWithoutSQLite(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	root := t.TempDir()
+	const sessionID = "00000000-0000-4000-8000-000000004001"
+	const fullID = "grok:" + sessionID
+	const syntheticAccessKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+
+	sessionDir := filepath.Join(root, sessionID)
+	metaPath := filepath.Join(sessionDir, "meta.json")
+	usagePath := filepath.Join(sessionDir, "usage.json")
+	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
+
+	writeMeta := func(title string, updatedMs int64) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+		payload, err := json.Marshal(map[string]any{
+			"schemaVersion":  1,
+			"sessionId":      sessionID,
+			"origin":         "cli",
+			"createdAtMs":    1764590400000,
+			"updatedAtMs":    updatedMs,
+			"title":          title,
+			"workspacePaths": []string{"/workspace/signal-app"},
+		})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(metaPath, payload, 0o644))
+	}
+	writeUsage := func(turns []map[string]any) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]any{
+			"sessionId": sessionID,
+			"turns":     turns,
+		})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(usagePath, payload, 0o644))
+	}
+
+	turn1 := map[string]any{
+		"turnNumber": 1, "turnId": "t1", "endedAt": "2026-12-01T12:01:00Z",
+		"modelUsage": map[string]any{
+			"grok-example": map[string]any{
+				"inputTokens": 500, "outputTokens": 25, "cachedReadTokens": 100,
+			},
+		},
+	}
+	turn2 := map[string]any{
+		"turnNumber": 2, "turnId": "t2", "endedAt": "2026-12-01T12:05:00Z",
+		"modelUsage": map[string]any{
+			"grok-example": map[string]any{
+				"inputTokens": 700, "outputTokens": 40, "cachedReadTokens": 200,
+			},
+		},
+	}
+	turn3 := map[string]any{
+		"turnNumber": 3, "turnId": "t3", "endedAt": "2026-12-01T12:10:00Z",
+		"modelUsage": map[string]any{
+			"grok-example": map[string]any{
+				"inputTokens": 900, "outputTokens": 55, "cachedReadTokens": 300,
+			},
+		},
+	}
+
+	writeMeta("Initial full session", 1764590500000)
+	writeUsage([]map[string]any{turn1})
+	writer := openLiveGrokAgentHostSQLiteWriter(t, sqlitePath, false)
+	writer.writeSnapshot(
+		"Initial full session", "grok-example", 1764590400000,
+		[]string{
+			`{"role":"user","content":"<user_query>Inspect deploy key ` + syntheticAccessKey + `</user_query>"}`,
+			`{"role":"assistant","content":[` +
+				`{"type":"text","text":"Running verification command."},` +
+				`{"type":"tool-call","toolCallId":"tc-1","toolName":"Bash","args":{"command":"go test ./..."}}` +
+				`]}`,
+			`{"role":"tool","content":[` +
+				`{"type":"tool-result","toolCallId":"tc-1","toolName":"Bash","isError":true,"result":"exit status 1: FAIL"}` +
+				`]}`,
+			`{"role":"user","content":"<user_query>Summarize what broke</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Unit test exited with status 1."}]}`,
+		},
+	)
+	require.NoError(t, writer.conn.Close())
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentGrok: {root},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Synced)
+	require.Zero(t, stats.Failed)
+
+	baselineSess, err := database.GetSessionFull(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, baselineSess)
+	assert.Equal(t, parser.TranscriptFidelityFull, baselineSess.TranscriptFidelity)
+	assert.Equal(t, 4, baselineSess.MessageCount)
+	assert.Equal(t, 2, baselineSess.UserMessageCount)
+	require.Positive(t, baselineSess.ToolFailureSignalCount, "baseline must record failed tool call signal")
+	require.Positive(t, baselineSess.SecretLeakCount, "baseline must record exposed secret finding")
+
+	baselineFindings, err := database.SessionSecretFindings(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotEmpty(t, baselineFindings)
+
+	assertArchivedPreserved := func(
+		stage, wantTitle string, wantTurns, wantTotalOutput int,
+	) {
+		t.Helper()
+		msgs, msgErr := database.GetAllMessages(t.Context(), fullID)
+		require.NoError(t, msgErr, stage)
+		require.Len(t, msgs, 4, "%s: archived messages must stay intact", stage)
+		assert.Contains(t, msgs[0].Content, "Inspect deploy key", stage)
+		assert.Equal(t, "Unit test exited with status 1.", msgs[3].Content, stage)
+		require.Len(t, msgs[1].ToolCalls, 1, stage)
+		assert.Contains(t, msgs[1].ToolCalls[0].ResultContent, "exit status 1", stage)
+
+		sess, sessErr := database.GetSessionFull(t.Context(), fullID)
+		require.NoError(t, sessErr, stage)
+		require.NotNil(t, sess, stage)
+		assert.Nil(t, sess.SourceMissingAt, stage)
+		assert.Equal(t, parser.TranscriptFidelityFull, sess.TranscriptFidelity, stage)
+		assert.Equal(t, 4, sess.MessageCount, stage)
+		assert.Equal(t, 2, sess.UserMessageCount, stage)
+		assert.Equal(t, baselineSess.ToolFailureSignalCount, sess.ToolFailureSignalCount,
+			"%s: tool failure signal must survive summary-only refresh", stage)
+		assert.Equal(t, baselineSess.Outcome, sess.Outcome,
+			"%s: outcome indicator must survive summary-only refresh", stage)
+		assert.Equal(t, baselineSess.SecretLeakCount, sess.SecretLeakCount,
+			"%s: secret leak count must survive summary-only refresh", stage)
+		require.NotNil(t, sess.FirstMessage, stage)
+		assert.Contains(t, *sess.FirstMessage, "Inspect deploy key", stage)
+		require.NotNil(t, sess.DisplayName, stage)
+		assert.Equal(t, wantTitle, *sess.DisplayName, stage)
+		assert.Equal(t, wantTotalOutput, sess.TotalOutputTokens, stage)
+
+		findings, findErr := database.SessionSecretFindings(t.Context(), fullID)
+		require.NoError(t, findErr, stage)
+		assert.Len(t, findings, len(baselineFindings),
+			"%s: secret findings must survive summary-only refresh", stage)
+
+		events, usageErr := database.GetUsageEvents(t.Context(), fullID)
+		require.NoError(t, usageErr, stage)
+		assert.Len(t, events, wantTurns, stage)
+	}
+
+	// Remove session.sqlite and update meta.json + usage.json.
+	require.NoError(t, os.Remove(sqlitePath))
+	writeMeta("Title updated during ordinary refresh", 1764590700000)
+	writeUsage([]map[string]any{turn1, turn2})
+
+	// 1. Ordinary refresh (SyncAll) preserves messages, signals, and secret findings.
+	ordinaryStats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, ordinaryStats.Synced)
+	require.Zero(t, ordinaryStats.Failed)
+	assertArchivedPreserved("ordinary SyncAll", "Title updated during ordinary refresh", 2, 65)
+
+	// 2. Explicit single-session refresh preserves messages, signals, and findings.
+	writeMeta("Title updated during single-session sync", 1764590800000)
+	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), fullID))
+	assertArchivedPreserved("SyncSingleSessionContext", "Title updated during single-session sync", 2, 65)
+
+	// 3. Forced reparse (same forceReplace path as forced remote imports).
+	writeMeta("Title updated during forced reparse", 1764590900000)
+	forceStats := engine.SyncAllForceParse(t.Context(), nil)
+	require.Zero(t, forceStats.Failed)
+	assertArchivedPreserved("SyncAllForceParse", "Title updated during forced reparse", 2, 65)
+
+	// 4. Full rebuild (ResyncAll reading prior from archiveStore).
+	writeMeta("Title updated during full resync", 1764591000000)
+	resyncStats := engine.ResyncAll(t.Context(), nil)
+	require.Zero(t, resyncStats.Failed)
+	assertArchivedPreserved("ResyncAll", "Title updated during full resync", 2, 65)
+
+	// 5. Source revival: remove the session directory and mark source_missing_at,
+	// then restore only meta.json + usage.json (no session.sqlite) so revival
+	// forces replacement (upsertResult.sourceMissing == true) in session_batch.go.
+	require.NoError(t, os.RemoveAll(sessionDir))
+	marked, err := database.MarkSessionSourceMissing(
+		t.Context(), "local", string(parser.AgentGrok), fullID, metaPath,
+	)
+	require.NoError(t, err)
+	require.True(t, marked)
+	missingSess, err := database.GetSessionFull(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, missingSess)
+	require.NotNil(t, missingSess.SourceMissingAt, "session must be marked source_missing_at before revival")
+
+	writeMeta("Revived metadata without sqlite", 1764591200000)
+	writeUsage([]map[string]any{turn1, turn2, turn3})
+	revivalStats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, revivalStats.Synced)
+	require.Zero(t, revivalStats.Failed)
+	assertArchivedPreserved("source revival", "Revived metadata without sqlite", 3, 120)
+
+	// 6. When a complete session.sqlite returns with new turns, it replaces normally.
+	writer2 := openLiveGrokAgentHostSQLiteWriter(t, sqlitePath, false)
+	writer2.writeSnapshot(
+		"Restored full transcript", "grok-example", 1764590400000,
+		[]string{
+			`{"role":"user","content":"<user_query>Turn 1 restored</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Reply 1 restored"}]}`,
+			`{"role":"user","content":"<user_query>Turn 2 restored</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Reply 2 restored"}]}`,
+			`{"role":"user","content":"<user_query>Turn 3 restored</user_query>"}`,
+			`{"role":"assistant","content":[{"type":"text","text":"Reply 3 restored"}]}`,
+		},
+	)
+	require.NoError(t, writer2.conn.Close())
+	writeMeta("Restored full transcript", 1764591400000)
+	restoreStats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, restoreStats.Synced)
+	require.Zero(t, restoreStats.Failed)
+
+	restoredMsgs, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, restoredMsgs, 6, "complete session.sqlite must replace archived messages")
+	assert.Equal(t, "Turn 3 restored", restoredMsgs[4].Content)
+	assert.Equal(t, "Reply 3 restored", restoredMsgs[5].Content)
+}
+
+func TestGrokAgentHostFirstTimeSummaryOnlyImport(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping integration test")
+	}
+
+	root := t.TempDir()
+	const sessionID = "00000000-0000-4000-8000-000000004002"
+	const fullID = "grok:" + sessionID
+	sessionDir := filepath.Join(root, sessionID)
+	metaPath := filepath.Join(sessionDir, "meta.json")
+	usagePath := filepath.Join(sessionDir, "usage.json")
+	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
+
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{
+		"schemaVersion": 1,
+		"sessionId": "00000000-0000-4000-8000-000000004002",
+		"origin": "cli",
+		"createdAtMs": 1764590400000,
+		"updatedAtMs": 1764590500000,
+		"title": "Summary-only first import",
+		"workspacePaths": ["/workspace/summary-app"]
+	}`), 0o644))
+	require.NoError(t, os.WriteFile(usagePath, []byte(`{
+		"sessionId": "00000000-0000-4000-8000-000000004002",
+		"turns": [{
+			"turnNumber": 1, "turnId": "t1", "endedAt": "2026-12-01T12:01:00Z",
+			"modelUsage": {"grok-example": {"inputTokens": 400, "outputTokens": 30, "cachedReadTokens": 50}}
+		}]
+	}`), 0o644))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentGrok: {root},
+		},
+		Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Synced)
+	require.Zero(t, stats.Failed)
+
+	sess, err := database.GetSessionFull(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, parser.TranscriptFidelitySummary, sess.TranscriptFidelity)
+	assert.Equal(t, 2, sess.MessageCount)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	require.NotNil(t, sess.DisplayName)
+	assert.Equal(t, "Summary-only first import", *sess.DisplayName)
+
+	msgs, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "Summary-only first import", msgs[0].Content)
+
+	// A subsequent summary-only refresh updates title and counts cleanly.
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{
+		"schemaVersion": 1,
+		"sessionId": "00000000-0000-4000-8000-000000004002",
+		"origin": "cli",
+		"createdAtMs": 1764590400000,
+		"updatedAtMs": 1764590900000,
+		"title": "Summary-only renamed",
+		"workspacePaths": ["/workspace/summary-app"]
+	}`), 0o644))
+	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), fullID))
+
+	sessAfter, err := database.GetSessionFull(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, sessAfter)
+	assert.Equal(t, parser.TranscriptFidelitySummary, sessAfter.TranscriptFidelity)
+	require.NotNil(t, sessAfter.DisplayName)
+	assert.Equal(t, "Summary-only renamed", *sessAfter.DisplayName)
+
+	msgsAfter, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, msgsAfter, 1)
+	assert.Equal(t, "Summary-only renamed", msgsAfter[0].Content)
+}
