@@ -896,6 +896,7 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 			engineConfig.Emitter = em
 			engine := sync.NewEngine(t.Context(), database, engineConfig)
 			defer engine.Close()
+			engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var terminal workerResult
@@ -995,7 +996,8 @@ func TestWorkerParentLinkHandoff(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, 1, statsFromWorkerResult(terminal).LinksUpdated)
-				require.Len(t, em.scopes, 1, "a link-only worker repair must refresh clients")
+				require.Len(t, em.scopes, 2, "a link-only worker repair must refresh clients")
+				assert.Equal(t, "sessions", <-em.scopes)
 				assert.Equal(t, "sync", <-em.scopes)
 			}
 			child, err := database.GetSession(t.Context(), "worker-child")

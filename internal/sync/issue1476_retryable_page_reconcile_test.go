@@ -402,6 +402,70 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	assert.True(t, failedByteBound.FileRetryBatch().FullSync)
 }
 
+func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		deferredLength int
+		failedLength   int
+	}{
+		{name: "combined", deferredLength: reconciliationRetryPathByteLimit / 2, failedLength: reconciliationRetryPathByteLimit / 2},
+		{name: "deferred", deferredLength: reconciliationRetryPathByteLimit + 1, failedLength: 10},
+		{name: "failed file", deferredLength: 10, failedLength: reconciliationRetryPathByteLimit + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := openTestDB(t)
+			root, failedRoot := t.TempDir(), t.TempDir()
+			const agent parser.AgentType = parser.AgentCodex
+			const failedAgent parser.AgentType = "discovery-failure"
+			deferredPath := filepath.Join(root, "deferred-"+strings.Repeat("d", tc.deferredLength))
+			failedPath := filepath.Join(root, "failed-"+strings.Repeat("f", tc.failedLength))
+			source := func(path string) parser.SourceRef {
+				return parser.SourceRef{Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path}
+			}
+			started := time.Unix(1704067200, 0)
+			provider := &manyStreamingProvider{
+				Def:     parser.AgentDef{Type: agent, FileBased: true},
+				Caps:    parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
+				sources: []parser.SourceRef{source(deferredPath), source(failedPath)},
+				parseOutcomes: map[string]parser.ParseOutcome{deferredPath: {
+					Results: []parser.ParseResultOutcome{{
+						Result: parser.ParseResult{Session: parser.ParsedSession{
+							ID: "deferred", Agent: agent, Project: "project", Machine: "local",
+							StartedAt: started, EndedAt: started, File: parser.FileInfo{Path: deferredPath},
+						}}, DataVersion: parser.DataVersionNeedsRetry,
+					}}, ResultSetComplete: true,
+				}},
+				faults: map[string]*streamingFault{failedPath: {pass: 1, action: "fail"}},
+			}
+			discoveryErr := errors.New("discovery failed")
+			failed := &partialFailureStreamingProvider{
+				directStreamingProvider: &directStreamingProvider{
+					Def:  parser.AgentDef{Type: failedAgent, FileBased: true},
+					Caps: parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
+				},
+				discoveryErr: discoveryErr,
+			}
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{agent: {root}, failedAgent: {failedRoot}}, Machine: "local",
+				ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, partialFailureStreamingFactory{provider: failed}},
+				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+					agent: parser.ProviderMigrationProviderAuthoritative, failedAgent: parser.ProviderMigrationProviderAuthoritative,
+				},
+			})
+			t.Cleanup(engine.Close)
+			stats, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{root, failedRoot}}, nil, nil)
+			require.ErrorIs(t, err, discoveryErr)
+			var retry interface{ WatchRetryBatch() WatchBatch }
+			require.ErrorAs(t, err, &retry)
+			batch := retry.WatchRetryBatch()
+			assert.Empty(t, batch.Paths)
+			assert.ElementsMatch(t, []string{root, failedRoot}, batch.ReconcileRoots)
+			assert.Equal(t, 1, stats.Deferred)
+			assert.Positive(t, stats.Failed)
+		})
+	}
+}
+
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

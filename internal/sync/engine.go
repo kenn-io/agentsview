@@ -5235,8 +5235,14 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
+		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
+		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
+			len(retryPaths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(retryPaths) > reconciliationRetryPathByteLimit
+		if overflow {
+			retryPaths = nil
+		}
 		retryRoots := append([]string(nil), failedRoots...)
-		if yielded || retErr != nil || stats.deferredRetryOverflow {
+		if yielded || retErr != nil || overflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5247,18 +5253,14 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			failures:    failures,
 			deferred:    stats.Deferred,
 			roots:       retryRoots,
-			paths:       append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...),
-			overflow:    stats.deferredRetryOverflow || stats.fileRetryOverflow,
+			paths:       retryPaths,
+			overflow:    overflow,
 			fileOnly:    !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
 			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
-		}
-		if len(incomplete.paths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(incomplete.paths) > reconciliationRetryPathByteLimit {
-			incomplete.paths = nil
-			incomplete.overflow = true
 		}
 		if yielded && incomplete.retryCauses == "" {
 			incomplete.retryCauses = "live work interrupted missing-source checks"
