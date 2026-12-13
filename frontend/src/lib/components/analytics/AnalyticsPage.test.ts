@@ -1057,12 +1057,27 @@ describe("AnalyticsPage refresh behavior", () => {
 });
 
 describe("AnalyticsPage failed load", () => {
+  const panels = [
+    "Summary",
+    "Activity",
+    "Heatmap",
+    "Projects",
+    "HourOfWeek",
+    "Sessions",
+    "Velocity",
+    "Tools",
+    "Skills",
+    "TopSessions",
+    "Signals",
+  ] as const;
+  // Bound before start() replaces fetchAll with a spy.
+  const readAll = analytics.fetchAll.bind(analytics);
+
   afterEach(() => {
-    analytics.summary = null;
-    analytics.heatmap = null;
-    analytics.topSessions = null;
-    analytics.errors.summary = null;
-    analytics.errors.heatmap = null;
+    for (const key of Object.keys(analytics.errors) as (keyof typeof analytics.errors)[]) {
+      analytics[key] = null;
+      analytics.errors[key] = null;
+    }
   });
 
   async function start() {
@@ -1081,12 +1096,58 @@ describe("AnalyticsPage failed load", () => {
     return refetch;
   }
 
+  /** Fails every dashboard read, and the GitHub totals, the same way. */
   function reject(error: Error) {
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(error);
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(error);
+    for (const panel of panels) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(error);
+    }
+    outcomeTotals.error = error.message;
+  }
+
+  async function fail(error: Error = new ApiError(500, "boom")) {
+    reject(error);
+    await readAll();
+    await flushEffects();
   }
 
   const message = () => document.querySelector(".analytics-unavailable");
+  const tryAgain = () =>
+    [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Try again",
+    )!;
+
+  it("keeps what loaded when only the summary and calendar fail", async () => {
+    await start();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
+      new ApiError(500, "boom"),
+    );
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(
+      new ApiError(500, "boom"),
+    );
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTopSessions").mockResolvedValue({
+      metric: "messages",
+      sessions: [
+        {
+          id: "s1",
+          project: "demo",
+          first_message: "Kept session",
+          message_count: 3,
+          output_tokens: 0,
+          duration_min: 1,
+          active_duration_min: 1,
+        },
+      ],
+    });
+    await Promise.all([
+      analytics.fetchSummary(),
+      analytics.fetchHeatmap(),
+      analytics.fetchTopSessions(),
+    ]);
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.body.textContent).toContain("Kept session");
+  });
 
   it.each([
     [new ApiError(500, "boom"), "Error code: 500"],
@@ -1096,37 +1157,26 @@ describe("AnalyticsPage failed load", () => {
     ],
   ])("replaces the charts with one message and retries", async (error, code) => {
     const refetch = await start();
-    analytics.topSessions = { metric: "messages", sessions: [] };
-    reject(error);
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
-    await flushEffects();
+    await fail(error);
 
     expect(message()?.textContent).toContain("Can't load analytics");
     expect(message()?.textContent).toContain(code);
     expect(document.querySelector(".chart-grid")).toBeNull();
 
     refetch.mockClear();
-    [...document.querySelectorAll("button")]
-      .find((button) => button.textContent?.trim() === "Try again")!
-      .click();
+    tryAgain().click();
     expect(refetch).toHaveBeenCalledOnce();
   });
 
   it("shows loading while the message's retry is pending", async () => {
     const refetch = await start();
-    reject(new ApiError(500, "boom"));
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
-    await flushEffects();
+    await fail();
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(
       new Promise(() => {}) as ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>,
     );
-    refetch.mockImplementation(async () => {
-      await analytics.fetchSummary();
-    });
+    refetch.mockImplementation(readAll);
 
-    [...document.querySelectorAll("button")]
-      .find((button) => button.textContent?.trim() === "Try again")!
-      .click();
+    tryAgain().click();
     await flushEffects();
 
     expect(message()).toBeNull();
@@ -1136,9 +1186,7 @@ describe("AnalyticsPage failed load", () => {
   it("says when the details couldn't be copied, in the app's language", async () => {
     setLocale("fr");
     await start();
-    reject(new ApiError(500, "boom"));
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
-    await flushEffects();
+    await fail();
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
@@ -1157,27 +1205,31 @@ describe("AnalyticsPage failed load", () => {
     setLocale("en");
   });
 
-  it("keeps each panel when the two failures differ", async () => {
+  it("keeps each panel when the failures differ", async () => {
     await start();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
-      new ApiError(500, "internal error"),
-    );
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(
+    reject(new ApiError(500, "boom"));
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockRejectedValue(
       new ApiError(504, "gateway timeout"),
     );
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await readAll();
     await flushEffects();
 
     expect(message()).toBeNull();
     expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
-  it("keeps the charts when only one of the two fails", async () => {
+  it("waits for the GitHub totals, then keeps them apart if they differ", async () => {
     await start();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
-      new ApiError(500, "boom"),
-    );
-    await analytics.fetchSummary();
+    await fail();
+    outcomeTotals.error = null;
+    outcomeTotals.loading = true;
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.body.textContent).toContain("Loading analytics...");
+
+    outcomeTotals.loading = false;
+    outcomeTotals.error = "gh timed out";
     await flushEffects();
 
     expect(message()).toBeNull();
@@ -1195,9 +1247,7 @@ describe("AnalyticsPage failed load", () => {
       metric: "messages",
     } as unknown as Awaited<ReturnType<typeof AnalyticsService.getApiV1AnalyticsHeatmap>>);
     await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
-    reject(new ApiError(500, "boom"));
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
-    await flushEffects();
+    await fail();
 
     expect(analytics.errors.summary).toBe("boom");
     expect(message()).toBeNull();

@@ -171,6 +171,15 @@ class AnalyticsStore {
   /** The thrown value behind errors.summary, for the page's error code. */
   summaryFailure = $state.raw<unknown>(null);
 
+  /** Every panel failed with the summary's error and none has data to show. */
+  get allPanelsFailed(): boolean {
+    const error = this.errors.summary;
+    return (
+      error !== null &&
+      PANEL_ORDER.every((panel) => this.errors[panel] === error && this[panel] === null)
+    );
+  }
+
   private versions: Record<Panel, number> = {
     summary: 0,
     activity: 0,

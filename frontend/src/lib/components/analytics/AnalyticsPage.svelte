@@ -247,30 +247,14 @@
     });
   }
 
-  // These two lead the page. When neither has anything to show and both give
-  // the same error, one message replaces the charts; any other failure stays
-  // in its own panel.
+  // One message replaces the dashboard only when no part of it has anything
+  // to show: every chart failed alike, and the GitHub totals are empty or
+  // failed the same way. Otherwise each part keeps its own error box.
   const loadFailed = $derived(
-    analytics.errors.summary !== null && analytics.summary === null &&
-    analytics.errors.heatmap === analytics.errors.summary &&
-    analytics.heatmap === null,
+    analytics.allPanelsFailed && outcomeTotals.stats === null &&
+    (outcomeTotals.error === null ||
+      outcomeTotals.error === analytics.errors.summary),
   );
-
-  // Errors stay set until a read succeeds, so the message's retry tracks
-  // itself to show loading while those two reads are pending.
-  let retrying = $state(false);
-  const retryPending = $derived(
-    retrying && (analytics.loading.summary || analytics.loading.heatmap),
-  );
-
-  async function retryLoad(): Promise<void> {
-    retrying = true;
-    try {
-      await refreshAnalytics();
-    } finally {
-      retrying = false;
-    }
-  }
 
   async function refreshAnalytics(): Promise<void> {
     cancelInitialLoad();
@@ -727,7 +711,7 @@
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
 
-    {#if retryPending}
+    {#if loadFailed && (analytics.isQuerying || outcomeTotals.loading)}
       <LoadingState align="center" label={m.analytics_loading()} />
     {:else if loadFailed}
       {@const failure = analytics.summaryFailure}
@@ -740,7 +724,7 @@
           code={failure instanceof ApiError ? failure.status : undefined}
           unreachable={failure instanceof TransportError}
           message={analytics.errors.summary ?? undefined}
-          onretry={retryLoad}
+          onretry={refreshAnalytics}
           retryLabel={m.shared_try_again()}
           copyLabel={m.shared_copy_details()}
           copiedLabel={m.common_copied()}
