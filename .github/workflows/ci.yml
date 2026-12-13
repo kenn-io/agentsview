@@ -423,12 +423,13 @@ jobs:
         shell: bash
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
-      # Linux test steps build SQLite with SQLITE_NO_SYNC, which turns its
-      # fsync calls into no-ops. The suites create thousands of SQLite files,
-      # and on a Linux disk waiting for fsync doubled the internal/db time.
-      # The flag only gives up durability after an OS crash, which no test
-      # checks. Set it on test steps only: the x86-64-v2 startup build reads
-      # the job's CGO_CFLAGS for a release-style binary.
+      # Linux and Windows test steps build SQLite with SQLITE_NO_SYNC, which
+      # turns its fsync/FlushFileBuffers calls into no-ops. The suites create
+      # thousands of SQLite files, and waiting on sync slows down tests and
+      # amplifies I/O throttling on shared runners. The flag only gives up
+      # durability after an OS crash, which no test checks. Set it on test
+      # steps only: release-style builds such as the x86-64-v2 startup check
+      # and desktop sidecar keep real sync.
       - name: Run Go tests (Linux, single package)
         if: runner.os == 'Linux' && matrix.package != ''
         run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
@@ -499,16 +500,6 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
-      # This shard owns the shared Linux cache, and its tests compile every cgo
-      # package with SQLITE_NO_SYNC. e2e restores the cache and builds with the
-      # default flags, so build those objects too, or the save prunes them and
-      # e2e recompiles SQLite and the packages above it.
-      - name: Warm default-flag builds for jobs that share the cache
-        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
-        run: go build -tags "fts5" ./...
-        env:
-          CGO_ENABLED: "1"
-
       - name: Run Go tests (Windows)
         if: runner.os == 'Windows' && matrix.testSet != 'lint'
         timeout-minutes: 23
@@ -530,6 +521,19 @@ jobs:
           )
           $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+          # Restate Go's default -O2 -g because setting CGO_CFLAGS replaces it.
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      # These shards own the shared Linux and Windows caches, and their tests
+      # compile every cgo package with SQLITE_NO_SYNC. Downstream jobs (Linux
+      # e2e, Windows lint, and Windows desktop builds) restore the cache and
+      # build with the default flags, so build those objects too, or the save
+      # prunes them and those jobs recompile SQLite and the packages above it.
+      - name: Warm default-flag builds for jobs that share the cache
+        if: ((runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'Windows' && matrix.testSet != 'lint')) && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go build -tags "fts5" ./...
         env:
           CGO_ENABLED: "1"
 
@@ -833,6 +837,9 @@ jobs:
           "TEMP=$testTemp" >> $env:GITHUB_ENV
           "AGENTSVIEW_CI_TEMP=$testTemp" >> $env:GITHUB_ENV
 
+      # Windows test steps build SQLite with SQLITE_NO_SYNC, turning its
+      # FlushFileBuffers calls into no-ops. Restate Go's default -O2 -g
+      # because setting CGO_CFLAGS replaces it.
       - name: Run ${{ matrix.name }} tests
         timeout-minutes: 23
         shell: pwsh
@@ -840,6 +847,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
 
       - name: Remove capture test temporary directory
         if: always() && contains(matrix.package, './internal/capture') && env.AGENTSVIEW_CI_TEMP != ''
