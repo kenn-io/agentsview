@@ -336,33 +336,3 @@ func TestRecordedCwdKeepsStoredCheckoutIdentity(t *testing.T) {
 	require.Len(t, exported.Rows, 1)
 	assert.NotNil(t, exported.Rows[0].ProjectReference.Identity)
 }
-
-func TestGrokRecordedRootVerifiesStoredRoot(t *testing.T) {
-	for _, tc := range []struct {
-		name, repository string
-		want             bool
-	}{
-		{"matching", "/work/app", true},
-		{"empty", "", true},
-		{"different", "/other", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			s := Session{ID: "legacy", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work/app"}
-			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: tc.repository, RemoteResolution: export.ProjectResolutionResolved, ObservedAt: time.Now()}
-			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
-			recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
-			var exact bool
-			var repository string
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT path_exact, repository_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &repository))
-			assert.Equal(t, tc.want, exact)
-			if tc.want {
-				assert.Equal(t, s.Cwd, repository)
-			} else {
-				assert.Equal(t, tc.repository, repository)
-			}
-		})
-	}
-}

@@ -1328,9 +1328,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil
 	}
-	var sessionProject, sessionCwd, sessionAgent string
-	if err := queryRow(ctx, `SELECT project, cwd, agent FROM sessions WHERE id = ?`,
-		obs.SessionID).Scan(&sessionProject, &sessionCwd, &sessionAgent); err != nil {
+	var sessionProject, sessionCwd string
+	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
+		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1406,17 +1406,12 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
-		adoptsSourceRoot := !existingPathExact && existingMachine == obs.Machine &&
-			(existing == export.ProjectResolutionUnknown && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote) ||
-				(sessionAgent == "grok" && existing != export.ProjectResolutionAmbiguous && obs.PathExact && existingRepoPath == "" && strings.TrimSpace(existingRemote+existingRecordedRemote) == "" && existingNormalizedRemote == "" &&
-					(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) && storedRootCanRecover(existingRoot, obs.RootPath)))
-		adoptsGrokRoot := sessionAgent == "grok" && obs.PathExact && !existingPathExact &&
-			obs.GitRemote == "" && obs.RepositoryPath == obs.RootPath && obs.WorktreeRelationship == export.WorktreeUnknown &&
-			existingMachine == obs.Machine && existingRoot == obs.RootPath && existingRecordedRemote == "" &&
-			existingRemote == "" && existingNormalizedRemote == "" &&
-			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
-		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !adoptsSourceRoot && !adoptsGrokRoot &&
+		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
+		adoptsLinkedRoot := obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked && !existingPathExact &&
+			existing != export.ProjectResolutionAmbiguous && existingMachine == obs.Machine &&
+			strings.TrimSpace(existingRemote+existingRecordedRemote) == "" && existingNormalizedRemote == "" && existingRepoPath == "" &&
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) && storedRootWithin(existingRoot, obs.RootPath)
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !adoptsSourceRoot && !adoptsLinkedRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -2464,9 +2459,4 @@ func storedRootWithin(stored, root string) bool {
 	normStored, ok1 := export.NormalizeStoredRootPath(stored)
 	normRoot, ok2 := export.NormalizeStoredRootPath(root)
 	return ok1 && ok2 && (normStored == normRoot || strings.HasPrefix(normStored, strings.TrimSuffix(normRoot, "/")+"/"))
-}
-
-// storedRootCanRecover recognizes a former cwd or a path trimmed by an older parser.
-func storedRootCanRecover(stored, root string) bool {
-	return stored != root && (storedRootWithin(stored, root) || stored == strings.TrimSpace(root))
 }

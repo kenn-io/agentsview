@@ -133,8 +133,8 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 // withSourceRecordedRoot retains the checkout found on disk and verifies the source root.
 func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	root, repo, exact := e.sourceRecordedRoot(pw, s)
-	if parser.AgentType(s.Agent) == parser.AgentGrok && (obs.WorktreeRelationship == export.WorktreeLinked || pw.sess.SourceRepositoryPath != "") {
-		if obs.WorktreeRelationship == export.WorktreeLinked && exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
+	if parser.AgentType(s.Agent) == parser.AgentGrok && obs.WorktreeRelationship == export.WorktreeLinked {
+		if exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
 			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
 			worktree, rootErr := evalSymlinks(root)
 			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
@@ -143,7 +143,7 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 				return obs
 			}
 		}
-		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, "", ""
 		obs.WorktreeRelationship = export.WorktreeUnknown
 	} else if obs.RepositoryPath == "" {
 		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""

@@ -12843,7 +12843,7 @@ func TestGrokRecordedRepositoryProtectedFromProbe(t *testing.T) {
 	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, SourceRootPath: root, SourceRepositoryPath: repo}}
 	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 	require.True(t, ok)
-	assert.Equal(t, root, obs.RepositoryPath)
+	assert.Empty(t, obs.RepositoryPath)
 	assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
 }
 
