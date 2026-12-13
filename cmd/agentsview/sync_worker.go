@@ -264,6 +264,7 @@ func runSyncWorkerStartup(
 	cleanResyncTemp(cfg.DBPath)
 
 	engineConfig := workerEngineConfig(cfg)
+	engineConfig.WorkerRetryHandoff = true
 	engineConfig.Emitter = workerSessionEmitter(func() { emit(workerLine{SessionsChanged: true}) })
 	engine := sync.NewEngine(ctx, database, engineConfig)
 	defer engine.Close()

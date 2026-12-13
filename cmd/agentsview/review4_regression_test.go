@@ -71,6 +71,10 @@ func TestReviewStartupWalkOneBadFile(t *testing.T) {
 	require.NoError(t, os.Chmod(bad, 0))
 	defer func() { _ = os.Chmod(bad, 0o600) }()
 	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
 	var batches []sync.WatchBatch
 	ecfg := workerEngineConfig(cfg)
 	ecfg.OnRebuildDeferred = func(b sync.WatchBatch) bool { batches = append(batches, b); return true }
@@ -93,11 +97,17 @@ func TestReviewStartupWalkOneBadFile(t *testing.T) {
 	// Same sequence as runServe's completeWorkerStartup.
 	result, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
 	t.Logf("worker: status=%s failed=%d onlyFile=%v err=%v", result.Status, result.Failed, result.OnlyFileFailures, err)
+	pending, pendingErr := database.ScopedUpgradePending(t.Context())
+	require.NoError(t, pendingErr)
+	assert.True(t, pending, "the worker must leave the marker set until its failed file is queued")
 	wr, _ := startupWorkerOutcome(result, err)
 	stats := statsFromWorkerResult(wr)
 	if !queueWorkerRetries(t.Context(), engine, database, wr, &stats, err) {
 		stats.Aborted = true
 	}
+	pending, pendingErr = database.ScopedUpgradePending(t.Context())
+	require.NoError(t, pendingErr)
+	assert.False(t, pending, "the daemon may clear the marker after retaining the retry")
 	later := filepath.Join(root, "-home-zz", "s00269.jsonl")
 	f, openErr := os.OpenFile(later, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, openErr)

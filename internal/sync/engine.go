@@ -297,6 +297,8 @@ type EngineConfig struct {
 	// local sync watermarks or pollute the skipped_files table
 	// with temp-dir paths.
 	Ephemeral bool
+	// WorkerRetryHandoff leaves the upgrade marker set until the daemon queues failed files.
+	WorkerRetryHandoff bool
 	// DiscardPendingWritesOnCancel makes scoped callers treat cancellation as
 	// a hard archive-write boundary. Isolated capture databases use it because
 	// retries rebuild scratch state; live archives leave it false so cancellation
@@ -455,6 +457,7 @@ type Engine struct {
 	// prefix all session IDs to avoid collisions, rewrite
 	// temp paths to "host:/remote/path" form.
 	ephemeral               bool
+	workerRetryHandoff      bool
 	discardWritesOnCancel   bool
 	disableSignalRecompute  bool
 	disableProjectDiscovery bool
@@ -864,6 +867,7 @@ func NewEngine(ctx context.Context,
 		skipHashKeys:            skipHashKeys,
 		s3CodexIndexCache:       make(map[string]s3CodexIndexSnapshot),
 		ephemeral:               cfg.Ephemeral,
+		workerRetryHandoff:      cfg.WorkerRetryHandoff,
 		discardWritesOnCancel:   cfg.DiscardPendingWritesOnCancel,
 		disableSignalRecompute: cfg.DisableSignalRecomputation ||
 			database.ArchiveContent().UsageOnly(),
@@ -4669,6 +4673,15 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
+	if len(stats.vanishedSources) > 0 && stats.Failed > 0 {
+		stats.Aborted = true
+		if incomplete {
+			// Discard the narrow retry scope because pages remain unprocessed.
+			err = errors.New("watch root reconciliation stopped after a source vanished with failed files: " + err.Error())
+		} else if err == nil {
+			err = errors.New("watch root reconciliation stopped after a source vanished with failed files")
+		}
+	}
 	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
@@ -5218,8 +5231,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
 	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
-			stats.Failed == 0 && !stats.Aborted
+		!yielded && retErr == nil && len(stats.vanishedSources) == 0 &&
+			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
 		retryRoots := append([]string(nil), failedRoots...)
 		if yielded || retErr != nil || stats.deferredRetryOverflow {
@@ -5277,8 +5291,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
-	} else if canTombstoneCompletedScopes && ctx.Err() == nil &&
-		!stats.Aborted && stats.Failed == 0 {
+	} else if canTombstoneCompletedScopes && ctx.Err() == nil {
 		incomplete, hasIncomplete := errors.AsType[*incompleteReconciliationError](retErr)
 		if hasIncomplete && len(incomplete.completed) > 0 {
 			var tombstoneErr error
@@ -7460,7 +7473,7 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.ephemeral && (stats.Failed == 0 || stats.OnlyFileFailures()) &&
+	if recordSyncState && since.IsZero() && !e.ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)

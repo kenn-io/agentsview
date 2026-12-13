@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -567,4 +568,81 @@ func TestIssue1476FullOriginKeepsTypedRetryScope(t *testing.T) {
 	assert.Equal(t, WatchBatch{
 		Paths: []string{deferredPath}, LostEvents: true,
 	}, retry.WatchRetryBatch())
+}
+
+type removeOnSecondPageSpool struct {
+	reconciliationSpoolStore
+	path     string
+	pages    int
+	provider *manyStreamingProvider
+}
+
+func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
+	page, err := s.reconciliationSpoolStore.Page(ctx, cursor, limit)
+	s.pages++
+	if err == nil && s.pages == 2 {
+		err = os.Remove(s.path)
+		s.provider.sources = slices.DeleteFunc(s.provider.sources, func(source parser.SourceRef) bool { return source.DisplayPath == s.path })
+	}
+	return page, err
+}
+
+func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize*2+1)
+	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+	failed := fixture.sources[0].DisplayPath
+	vanished := fixture.sources[reconciliationPageSize].DisplayPath
+	lastID := strings.TrimSuffix(filepath.Base(fixture.sources[len(fixture.sources)-1].DisplayPath), ".jsonl")
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	factory := fixture.engine.reconciliationSpoolFactory
+	fixture.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		spool, err := factory(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &removeOnSecondPageSpool{reconciliationSpoolStore: spool, path: vanished, provider: fixture.provider}, nil
+	}
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
+	require.Error(t, err)
+	var retry interface{ WatchRetryBatch() WatchBatch }
+	require.ErrorAs(t, err, &retry)
+	assert.Equal(t, []string{fixture.root}, retry.WatchRetryBatch().ReconcileRoots)
+	assert.False(t, fixture.engine.LastReconciliationResult().Complete)
+	fixture.engine.reconciliationSpoolFactory = factory
+	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
+	require.Error(t, err, "the original file still fails")
+	later, err := fixture.database.GetSession(t.Context(), lastID)
+	require.NoError(t, err)
+	assert.NotNil(t, later, "the root retry must process the remaining pages")
+}
+
+func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, deferredFixtureIndex+1)
+	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+	failed := fixture.sources[0].DisplayPath
+	missing := fixture.sources[1].DisplayPath
+	require.NoError(t, os.Remove(missing))
+	fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
+	require.Error(t, err)
+	var retry interface{ WatchRetryBatch() WatchBatch }
+	require.ErrorAs(t, err, &retry)
+	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
+	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
+	missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
+	require.NoError(t, err)
+	require.NotNil(t, missingSession)
+	assertSourceMissingState(t, missingSession)
+	failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, failedSession)
+	assert.Nil(t, failedSession.SourceMissingAt)
 }
