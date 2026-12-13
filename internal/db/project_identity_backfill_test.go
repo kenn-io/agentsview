@@ -518,12 +518,12 @@ func TestStoredRootWithin(t *testing.T) {
 		want               bool
 	}{
 		{"nested", "/work/sub", "/work", true},
-		{"same", "/work", "/work", false},
+		{"same", "/work", "/work", true},
 		{"different folder", "/work-other/sub", "/work", false},
 		{"backslash in posix folder", `/work\sub`, "/work", false},
 		{"windows nested", `C:\work\sub`, `C:\work`, true},
 		{"filesystem root", "/work", "/", true},
-		{"same filesystem root", "/", "/", false},
+		{"same filesystem root", "/", "/", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, storedRootWithin(tc.stored, tc.root))
@@ -541,7 +541,7 @@ func TestResyncGrokRecordedRoot(t *testing.T) {
 		{"nested cwd", "/repo/sub", "/repo", "local", "", true},
 		{"trimmed root", "/repo", "/repo ", "local", "", true},
 		{"trimmed unicode root", "/repo", "/repo\u00a0", "local", "", true},
-		{"other agent", "/repo/sub", "/repo", "local", "", false},
+		{"other agent", "/repo/sub", "/repo", "local", "", true},
 		{"conflicting remote", "/repo/sub", "/repo", "local", "https://example.com/other.git", false},
 		{"different machine", "/repo/sub", "/repo", "other", "", false},
 		{"different root", "/other", "/repo", "local", "", false},

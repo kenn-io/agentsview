@@ -74,7 +74,11 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 		}
 		parts := []string{fmt.Sprintf("projects=%d", len(hour.Joint.Projects))}
 		localRepositories := make(map[string]bool)
+		remotes := make(map[string]bool)
 		for _, entry := range hour.Joint.Projects {
+			if entry.Identity != nil && entry.Identity.NormalizedRemote != "" {
+				remotes[entry.Identity.NormalizedRemote] = true
+			}
 			if entry.Identity != nil && entry.Identity.Kind == export.ProjectKindMachineRoot {
 				require.NotEmpty(t, entry.Identity.RepositoryKey)
 				localRepositories[entry.Identity.RepositoryKey] = true
@@ -93,6 +97,7 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 			parts = append(parts, fmt.Sprintf("activity:%s:%s:%.3f", row.Project, identity, row.AgentMinutes))
 		}
 		assert.Empty(t, localRepositories, "stored local touches stay unknown")
+		assert.Equal(t, map[string]bool{"example.com/app": true}, remotes, "the remote-resolved touch survives sync")
 		slices.Sort(parts)
 		summary := strings.Join(parts, " ")
 		summaries = append(summaries, summary)

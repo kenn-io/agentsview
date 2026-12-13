@@ -141,11 +141,10 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
-	if err := conn.RegisterFunc(
-		"agentsview_timestamp_unix_micro",
-		sqliteTimestampUnixMicro,
-		true,
-	); err != nil {
+	if err := conn.RegisterFunc("agentsview_timestamp_unix_micro", sqliteTimestampUnixMicro, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(

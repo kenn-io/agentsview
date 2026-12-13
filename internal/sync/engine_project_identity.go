@@ -125,79 +125,50 @@ func (e *Engine) projectIdentityObservationForWrite(
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
-		repository := ""
-		if pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRootPath) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) && obs.WorktreeRelationship == export.WorktreeLinked {
-			source, sourceErr := filepath.EvalSymlinks(pw.sess.SourceRepositoryPath)
-			root, rootErr := filepath.EvalSymlinks(pw.sess.SourceRootPath)
-			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == root && obs.RepositoryPath == source {
-				repository = source
-			}
-		}
-		obs = e.historicalProjectIdentity(obs, pw, s, repository)
-		obs.OriginMachine = e.hasOriginIdentities(s.Machine)
+		obs = e.withSourceRecordedRoot(obs, pw, s)
 	}
 	return obs, ok
 }
 
-// historicalProjectIdentity keeps what the session source recorded: the cwd
-// and the repository URL. For Claude and Codex, a git checkout found on this
-// filesystem today may not be the one the session ran in, and the cwd may sit
-// inside it, so paths, branch, and a remote the source didn't record stay unknown.
-func (e *Engine) historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session, repository string) export.ProjectIdentityObservation {
-	agent := parser.AgentType(s.Agent)
-	if agent != parser.AgentClaude && agent != parser.AgentCodex {
-		if root := e.grokSourceCheckoutRoot(pw, s); root != "" {
-			obs = unknownCheckoutIdentity(obs, s)
-			if repository != "" {
-				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repository, root
-				obs.WorktreeRelationship, obs.PathExact = export.WorktreeLinked, true
-			} else {
-				obs.RootPath, obs.RepositoryPath, obs.PathExact = root, root, true
+// withSourceRecordedRoot retains the checkout found on disk and verifies the source root.
+func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+	root, repo, exact := e.sourceRecordedRoot(pw, s)
+	if parser.AgentType(s.Agent) == parser.AgentGrok && (obs.WorktreeRelationship == export.WorktreeLinked || pw.sess.SourceRepositoryPath != "") {
+		if obs.WorktreeRelationship == export.WorktreeLinked && exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
+			source, sourceErr := filepath.EvalSymlinks(pw.sess.SourceRepositoryPath)
+			worktree, rootErr := filepath.EvalSymlinks(root)
+			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
+				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, source, root
+				obs.PathExact = true
+				return obs
 			}
 		}
-		if obs.PathExact {
-			return obs
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
+		obs.WorktreeRelationship = export.WorktreeUnknown
+	} else if obs.RepositoryPath == "" {
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
+		obs.WorktreeName = filepath.Base(root)
+	}
+	obs.PathExact = exact && filepath.Clean(obs.RootPath) == filepath.Clean(root)
+	return obs
+}
+
+// sourceRecordedRoot returns the root the source recorded for the stored cwd.
+func (e *Engine) sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
+	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+		return s.Cwd, "", false
+	}
+	switch parser.AgentType(s.Agent) {
+	case parser.AgentGrok:
+		root = pw.sess.SourceRootPath
+		if root != "" && filepath.IsAbs(s.Cwd) && (lexicalPathContains(root, s.Cwd) ||
+			(e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, s.Cwd) && e.snapshotRootContainsCwd(root, s.Cwd))) {
+			return root, root, true
 		}
+	case parser.AgentClaude, parser.AgentCodex:
+		_, exact = export.NormalizeStoredRootPath(s.Cwd)
 	}
-
-	obs = unknownCheckoutIdentity(obs, s)
-	if (agent == parser.AgentClaude || agent == parser.AgentCodex) &&
-		pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
-		_, obs.PathExact = export.NormalizeStoredRootPath(s.Cwd)
-	}
-	return obs
-}
-
-// grokSourceCheckoutRoot requires the original cwd to lie within the recorded root.
-func (e *Engine) grokSourceCheckoutRoot(pw pendingWrite, s db.Session) string {
-	root := pw.sess.SourceRootPath
-	if s.Agent != string(parser.AgentGrok) || root == "" || pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
-		return ""
-	}
-	if !filepath.IsAbs(s.Cwd) {
-		return ""
-	}
-	if !lexicalPathContains(root, s.Cwd) &&
-		(!e.mayDiscoverLocalProject(s.Machine, root) || !e.mayDiscoverLocalProject(s.Machine, s.Cwd) || !e.snapshotRootContainsCwd(root, s.Cwd)) {
-		return ""
-	}
-	return root
-}
-
-// unknownCheckoutIdentity retains the recorded cwd and discards checkout
-// details discovered on the current filesystem.
-func unknownCheckoutIdentity(obs export.ProjectIdentityObservation, s db.Session) export.ProjectIdentityObservation {
-	root := s.Cwd
-	obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, "", ""
-	obs.WorktreeName, obs.WorktreeRelationship = filepath.Base(root), export.WorktreeUnknown
-	if strings.TrimSpace(s.GitBranch) == "" {
-		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
-	}
-	if !obs.SourceRecorded {
-		obs.GitRemote, obs.GitRemoteName = "", ""
-		obs.RemoteResolution, obs.RemoteCandidateCount = export.ProjectResolutionUnknown, 0
-	}
-	return obs
+	return s.Cwd, "", exact
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {

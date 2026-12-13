@@ -121,6 +121,14 @@ func TestParseJunieSession(t *testing.T) {
 		assert.Equal(t, i, message.Ordinal)
 	}
 	assert.Equal(t, time.UnixMilli(1704067205000), messages[2].Timestamp)
+
+	sep := string(filepath.Separator)
+	work := filepath.VolumeName(t.TempDir()) + sep + "work" + sep
+	state := junieParserState{sessionNameFound: true}
+	normalized, _, err := state.session(t.Context(), "", "machine", "session", 0, 0, junieSessionSummary{projectDir: work + "a" + sep + ".." + sep + "b" + sep}, true)
+	require.NoError(t, err)
+	require.NotNil(t, normalized)
+	assert.Equal(t, work+"b", normalized.Cwd)
 }
 
 func TestParseJunieSessionRejectsInvalidReportedCost(t *testing.T) {

@@ -1825,6 +1825,15 @@ func sanitizeToolLabel(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+func firstPath(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		v = strings.TrimSpace(v)

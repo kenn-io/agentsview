@@ -2043,7 +2043,7 @@ func (d *DB) CopySessionMetadataFrom(
 				AND excluded.worktree_root_path IN ('', excluded.root_path)
 				AND NOT excluded.path_exact
 				AND agentsview_stored_root_can_recover(excluded.root_path, session_project_identity_snapshots.root_path)
-			) AND NOT (
+			) AND NOT (`+sourceRootKeepsArchivedCwdSQL+`) AND NOT (
 				-- An old placeholder with no identity key and no recorded root
 				-- carries no historical evidence, so it never replaces a
 				-- publishable identity the rebuild just recorded.
@@ -3743,3 +3743,19 @@ func copyLegacyVSCodePinsTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// sourceRootKeepsArchivedCwdSQL keeps a rebuilt git root the source proved
+// over an archived unverified row that only recorded a cwd at or inside that
+// root and had no remote evidence.
+const sourceRootKeepsArchivedCwdSQL = `
+	session_project_identity_snapshots.path_exact = 1
+	AND session_project_identity_snapshots.repository_path = session_project_identity_snapshots.root_path
+	AND session_project_identity_snapshots.machine = excluded.machine
+	AND excluded.remote_resolution = 'unknown'
+	AND trim(excluded.git_remote) = ''
+	AND trim(excluded.recorded_git_remote) = ''
+	AND excluded.repository_path = ''
+	AND excluded.worktree_root_path IN ('', excluded.root_path)
+	AND NOT excluded.path_exact
+	AND trim(session_project_identity_snapshots.root_path) != ''
+	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`

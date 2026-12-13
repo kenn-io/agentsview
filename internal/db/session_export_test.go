@@ -290,7 +290,6 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 		WorktreeRelationship: export.WorktreeMain,
 		CheckoutState:        export.CheckoutBranch,
 		GitBranch:            "main",
-		PathExact:            true,
 		ObservedAt:           time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))
@@ -323,8 +322,8 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
 	assert.Equal(t, "gitlab.com/acme/other",
 		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
-	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RootKey,
-		"session row retains its machine-local root")
+	assert.Empty(t, result.Rows[0].ProjectReference.Identity.RootKey,
+		"a checkout-derived path remains unverified")
 	assert.Equal(t, export.WorktreeMain,
 		result.Rows[0].ProjectReference.Worktree.Relationship)
 	assert.Equal(t, export.CheckoutBranch,
@@ -396,7 +395,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 		SessionID: "machine-root-session", Project: "local-app",
 		Machine: "laptop", RootPath: "/workspace/local-app",
 		RepositoryPath:   "/workspace/local-app",
-		RemoteResolution: export.ProjectResolutionResolved,
+		RemoteResolution: export.ProjectResolutionUnknown,
 		PathExact:        true,
 		ObservedAt:       time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
@@ -405,6 +404,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	// A subsequent unknown refresh does not discard a resolved machine_root snapshot.
 	missing := first
 	missing.RepositoryPath = ""
+	missing.PathExact = false
 	missing.RemoteResolution = export.ProjectResolutionUnknown
 	missing.ObservedAt = first.ObservedAt.Add(30 * time.Minute)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missing))
@@ -412,13 +412,16 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, beforeRemote.Rows, 1)
 	require.NotNil(t, beforeRemote.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, export.ProjectKindMachineRoot,
-		beforeRemote.Rows[0].ProjectReference.Identity.Kind)
+	assert.Equal(t, export.ProjectKindMachineRoot, beforeRemote.Rows[0].ProjectReference.Identity.Kind)
 	assert.Empty(t, beforeRemote.Rows[0].ProjectReference.Identity.NormalizedRemote)
 
 	// Adding a live remote to the same checkout promotes machine_root to git_remote.
 	changed := first
 	changed.GitRemote = "https://github.com/acme/local-app.git"
+	changed.GitRemoteName = "origin"
+	changed.WorktreeRootPath = first.RootPath
+	changed.PathExact = false
+	changed.RemoteResolution = export.ProjectResolutionResolved
 	changed.ObservedAt = first.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, changed))
 
@@ -2770,9 +2773,9 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		kind                                         export.WorktreeRelationship
 		resolution                                   export.ProjectResolution
 	}{
-		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
-		{id: "literal-backslash", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
-		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
+		{id: "local", agent: "grok", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
+		{id: "literal-backslash", agent: "grok", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
+		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
 		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
@@ -2787,7 +2790,11 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		}
 		insertExportSession(t, d, Session{ID: tc.id, Project: tc.id, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
 		if tc.root != "" {
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution, PathExact: tc.id != "unverified"}))
+			obs := export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution, PathExact: agent == "grok"}
+			if tc.id == "remote" {
+				obs.RepositoryPath, obs.PathExact, obs.SourceRecorded = "", true, true
+			}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 		}
 	}
 	for _, mode := range []string{"bulk", "paginated"} {
@@ -2823,10 +2830,17 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
 				}
+				if slices.Contains(fields, "project") {
+					if identity := got["unverified"].ProjectReference.Identity; identity != nil {
+						assert.Empty(t, identity.RootKey)
+					}
+					if assert.NotNil(t, got["local"].ProjectReference.Identity) {
+						assert.NotEmpty(t, got["local"].ProjectReference.Identity.RootKey)
+					}
+				}
 				if mode == "paginated" && slices.Contains(fields, "start_folder") {
 					assert.Equal(t, "/a/start", got["local"].StartFolder)
-					require.NotNil(t, got["cloud"].ProjectReference.Identity)
-					assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
+					assert.Nil(t, got["cloud"].ProjectReference.Identity)
 				}
 			})
 		}

@@ -1354,7 +1354,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	)
 	liveRemoteUpdate := false
 	sourceOverridesCheckout := false
-	exactCheckout, clearsCheckout := false, false
+	exactCheckout := false
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
@@ -1406,26 +1406,17 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
-		// Recover a source-recorded root from an unverified cwd or trimmed path.
-		adoptsSourceRoot := obs.PathExact && !obs.OriginMachine && (sessionAgent == "grok" || obs.WorktreeRelationship == export.WorktreeLinked) &&
-			!existingPathExact && existing != export.ProjectResolutionAmbiguous &&
-			existingMachine == obs.Machine && strings.TrimSpace(existingRemote) == "" && existingNormalizedRemote == "" &&
-			strings.TrimSpace(existingRecordedRemote) == "" && existingRepoPath == "" &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) &&
-			storedRootCanRecover(existingRoot, obs.RootPath)
-		adoptsGrokRoot := sessionAgent == "grok" && obs.PathExact && !obs.OriginMachine && !existingPathExact &&
+		adoptsSourceRoot := !existingPathExact && existingMachine == obs.Machine &&
+			(existing == export.ProjectResolutionUnknown && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote) ||
+				(sessionAgent == "grok" && existing != export.ProjectResolutionAmbiguous && obs.PathExact && existingRepoPath == "" && strings.TrimSpace(existingRemote+existingRecordedRemote) == "" && existingNormalizedRemote == "" &&
+					(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot) && storedRootCanRecover(existingRoot, obs.RootPath)))
+		adoptsGrokRoot := sessionAgent == "grok" && obs.PathExact && !existingPathExact &&
 			obs.GitRemote == "" && obs.RepositoryPath == obs.RootPath && obs.WorktreeRelationship == export.WorktreeUnknown &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath && existingRecordedRemote == "" &&
 			existingRemote == "" && existingNormalizedRemote == "" &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot) &&
 			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
-		clearsCheckout = obs.PathExact && !obs.OriginMachine && obs.GitRemote == "" &&
-			(obs.RepositoryPath == "" || (sessionAgent == "grok" && obs.RepositoryPath == obs.RootPath && obs.WorktreeRelationship == export.WorktreeUnknown)) &&
-			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
-			existing == export.ProjectResolutionResolved && existingRemote != "" &&
-			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
-			(existingRepoPath != "" || existingWorktreeRoot != "")
-		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout && !adoptsSourceRoot && !adoptsGrokRoot &&
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !adoptsSourceRoot && !adoptsGrokRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -1523,7 +1514,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if existingMachine != "" && (clearsCheckout || obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout)) {
+	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
 		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
@@ -2460,14 +2451,22 @@ func newUUIDv4() (string, error) {
 	), nil
 }
 
-// storedRootWithin reports whether stored is a strict descendant of root.
+// sourceRootAdoptsCwd reports whether a source-recorded git root replaces a
+// stored root that was only ever a cwd at or inside it: no remote, recorded
+// URL, or repository backs the stored root.
+func sourceRootAdoptsCwd(obs export.ProjectIdentityObservation, root, repoPath, worktreeRoot, remotes string) bool {
+	return obs.PathExact && obs.RepositoryPath == obs.RootPath && repoPath == "" && strings.TrimSpace(remotes) == "" &&
+		(worktreeRoot == "" || worktreeRoot == root) && storedRootWithin(root, obs.RootPath)
+}
+
+// storedRootWithin reports whether stored is root or lies under it.
 func storedRootWithin(stored, root string) bool {
-	storedPath, storedOK := export.NormalizeStoredRootPath(stored)
-	rootPath, rootOK := export.NormalizeStoredRootPath(root)
-	return storedOK && rootOK && storedPath != rootPath && strings.HasPrefix(storedPath, strings.TrimSuffix(rootPath, "/")+"/")
+	normStored, ok1 := export.NormalizeStoredRootPath(stored)
+	normRoot, ok2 := export.NormalizeStoredRootPath(root)
+	return ok1 && ok2 && (normStored == normRoot || strings.HasPrefix(normStored, strings.TrimSuffix(normRoot, "/")+"/"))
 }
 
 // storedRootCanRecover recognizes a former cwd or a path trimmed by an older parser.
 func storedRootCanRecover(stored, root string) bool {
-	return storedRootWithin(stored, root) || (stored != root && stored == strings.TrimSpace(root))
+	return stored != root && (storedRootWithin(stored, root) || stored == strings.TrimSpace(root))
 }

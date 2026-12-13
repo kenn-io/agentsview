@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestIncrementalAppendKeepsRecordedCodexCwd(t *testing.T) {
+func TestIncrementalAppendKeepsCodexSnapshot(t *testing.T) {
 	for _, nested := range []bool{true, false} {
 		name := "root cwd"
 		if nested {
@@ -64,8 +64,10 @@ func TestIncrementalAppendKeepsRecordedCodexCwd(t *testing.T) {
 			remoteAfter, exactAfter := snapshot()
 			assert.Equal(t, remoteBefore, remoteAfter)
 			assert.Equal(t, exactBefore, exactAfter)
-			assert.Empty(t, remoteAfter, "an append must not learn today's checkout")
-			assert.Equal(t, 1, exactAfter)
+			assert.Equal(t, "https://example.com/org/today.git", remoteAfter)
+			if !nested {
+				assert.Equal(t, 1, exactAfter)
+			}
 		})
 	}
 }

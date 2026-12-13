@@ -1,7 +1,6 @@
 package db
 
 import (
-	"strconv"
 	"testing"
 	"time"
 
@@ -13,10 +12,10 @@ import (
 func TestPathEvidenceClearedByChangedWrites(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	s := Session{ID: "devbox~incremental", Project: "project", Machine: "devbox", Agent: "grok", Cwd: "/old"}
-	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "devbox", RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
+	s := Session{ID: "incremental", Project: "project", Machine: "local", Agent: "codex", Cwd: "/old"}
+	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "local", RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "project"))
-	obs = export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "devbox", RootPath: "/new", GitRemote: "https://example.com/org/repo.git", SourceRecorded: true, ObservedAt: time.Now()}
+	obs = export.ProjectIdentityObservation{SessionID: s.ID, Project: "project", Machine: "local", RootPath: "/new", GitRemote: "https://example.com/org/repo.git", SourceRecorded: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	var root string
 	var exact bool
@@ -39,11 +38,11 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 		{id: "same", stored: "/work/app", observed: "/work/app", want: true},
 		{id: "same-remote", stored: "/work/app", observed: "/work/app", withRemote: true, want: true},
 		{id: "relocated", stored: "/work/old", observed: "/work/app", want: false},
-		{id: "relocated-remote", stored: "/work/old", observed: "/work/app", renamed: true, want: false},
-		{id: "trailing-space", stored: "/work/app", observed: "/work/app ", renamed: true, want: false},
+		{id: "relocated-remote", stored: "/work/old", observed: "/work/app", renamed: true, want: true},
+		{id: "trailing-space", stored: "/work/app", observed: "/work/app ", renamed: true, want: true},
 		{id: "same-renamed", stored: "/work/app", observed: "/work/app", renamed: true, want: true},
 	} {
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: tc.id, Project: "app", Machine: "local", Agent: "claude", Cwd: tc.observed}))
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: tc.id, Project: "app", Machine: "local", Agent: "codex", Cwd: tc.observed}))
 		legacy := export.ProjectIdentityObservation{SessionID: tc.id, Project: "app", Machine: "local", RootPath: tc.stored, ObservedAt: time.Now()}
 		if tc.renamed {
 			legacy.GitRemote = stored
@@ -55,16 +54,23 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, legacy))
 		exact := legacy
 		exact.RootPath, exact.PathExact = tc.observed, true
+		if exact.GitRemote != "" {
+			exact.GitRemoteName, exact.SourceRecorded = "", true
+		}
 		exact.ObservedAt = legacy.ObservedAt.Add(time.Hour)
 		if tc.renamed {
-			exact.GitRemote, exact.GitRemoteName = renamed, "origin"
+			exact.GitRemote, exact.SourceRecorded = renamed, true
 		}
 		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
 		var root, remote string
 		var got bool
 		require.NoError(t, d.getReader().QueryRow(ctx, `SELECT root_path, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&root, &remote, &got))
 		require.Equal(t, tc.want, got, tc.id)
-		require.Equal(t, tc.stored, root, tc.id+": a write never replaces the stored root")
+		wantRoot := tc.stored
+		if tc.renamed {
+			wantRoot = tc.observed
+		}
+		require.Equal(t, wantRoot, root, tc.id)
 		switch {
 		case !tc.renamed:
 		case tc.want:
@@ -79,21 +85,21 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 func TestSourceRecordedRemoteStaysBesideVerifiedCheckout(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "recorded", Project: "app", Machine: "local", Agent: "claude"}))
-	obs := export.ProjectIdentityObservation{SessionID: "recorded", Project: "app", Machine: "local", RootPath: "/work/app", GitRemote: "https://example.com/org/app.git", ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "recorded", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
+	obs := export.ProjectIdentityObservation{SessionID: "recorded", Project: "app", Machine: "local", RootPath: "/work/app", GitRemote: "https://example.com/org/app.git", GitRemoteName: "origin", ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	exact := obs
-	exact.GitRemote, exact.GitRemoteName, exact.PathExact = "https://example.com/org/new.git", "origin", true
+	exact.GitRemote, exact.GitRemoteName, exact.PathExact = "", "", true
 	exact.ObservedAt = obs.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, exact))
 	obs.SourceRecorded = true
-	obs.GitRemote = "https://example.com/org/recorded.git"
+	obs.GitRemote, obs.GitRemoteName = "https://example.com/org/recorded.git", ""
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	var recorded, remote string
 	var verified bool
 	require.NoError(t, d.getWriter().QueryRow(ctx, `SELECT recorded_git_remote, git_remote, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, obs.SessionID).Scan(&recorded, &remote, &verified))
 	require.Equal(t, obs.GitRemote, recorded)
-	require.Equal(t, "https://example.com/org/new.git", remote)
+	require.Equal(t, "https://example.com/org/app.git", remote)
 	require.True(t, verified)
 }
 
@@ -172,10 +178,29 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	}
 }
 
+func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	s := Session{ID: "devbox~source", Project: "project", Machine: "devbox", Agent: "codex", Cwd: "/old"}
+	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+	_, err := d.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
+		Available: true, DatabaseID: "source", Revision: 1, Full: true,
+		Sessions: []RemoteOriginSessionIdentity{{SessionID: "source", Project: "project", RootPath: "/new", RepositoryPath: "/new"}},
+	}, true)
+	require.NoError(t, err)
+	var root string
+	var exact bool
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
+	require.Equal(t, "/new", root)
+	require.False(t, exact)
+}
+
 func TestRemoteOriginChangeClearsPathEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	s := Session{ID: "devbox~s", Project: "app", Machine: "devbox", Agent: "claude", Cwd: "/old"}
+	// A remote full parse can record its cwd before origin metadata arrives.
 	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "app"))
 	tx, err := d.getWriter().BeginTx(ctx, nil)
@@ -282,7 +307,7 @@ func TestSourceRemotePreservesEarlierSourceRemote(t *testing.T) {
 	require.Equal(t, first.GitRemote, recorded)
 }
 
-func TestRecordedCwdClearsReplacementCheckoutIdentity(t *testing.T) {
+func TestRecordedCwdKeepsStoredCheckoutIdentity(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	started := time.Now().UTC().Format(time.RFC3339)
@@ -290,53 +315,26 @@ func TestRecordedCwdClearsReplacementCheckoutIdentity(t *testing.T) {
 	checkout := export.ProjectIdentityObservation{
 		SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd,
 		RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeMain,
-		GitRemote: "https://example.com/replacement/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
+		GitRemote: "https://example.com/org/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
 	}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, checkout, s.Project))
 	recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
 
 	var remote, repo, worktree string
-	var exact bool
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree, &exact))
-	assert.Empty(t, remote)
-	assert.Empty(t, repo)
-	assert.Empty(t, worktree)
-	assert.True(t, exact)
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
+	// A reparse that records only the cwd keeps the checkout sync found.
+	assert.Equal(t, checkout.GitRemote, remote)
+	assert.Equal(t, s.Cwd, repo)
+	assert.Equal(t, s.Cwd, worktree)
 
 	var count int
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, checkout.GitRemote).Scan(&count))
-	assert.Zero(t, count, "an unsupported checkout must not remain in project aggregates")
+	assert.Equal(t, 1, count)
 	exported, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, exported.Rows, 1)
-	assert.Nil(t, exported.Rows[0].ProjectReference.Identity)
-}
-
-func TestGrokRecordedRootClearsReplacementCheckout(t *testing.T) {
-	for _, origin := range []bool{false, true} {
-		t.Run(strconv.FormatBool(origin), func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			s := Session{ID: "legacy", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work/app"}
-			checkout := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/replacement/repo.git", GitRemoteName: "origin", ObservedAt: time.Now()}
-			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, checkout, s.Project))
-			recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: s.Cwd, PathExact: true, OriginMachine: origin, ObservedAt: time.Now()}
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
-			var remote, repository, worktree string
-			var exact bool
-			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repository, &worktree, &exact))
-			if origin {
-				assert.Equal(t, checkout.GitRemote, remote)
-				assert.Equal(t, checkout.WorktreeRootPath, worktree)
-			} else {
-				assert.Empty(t, remote)
-				assert.Empty(t, worktree)
-				assert.True(t, exact)
-			}
-			assert.Equal(t, s.Cwd, repository)
-		})
-	}
+	assert.NotNil(t, exported.Rows[0].ProjectReference.Identity)
 }
 
 func TestGrokRecordedRootVerifiesStoredRoot(t *testing.T) {

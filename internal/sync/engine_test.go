@@ -5732,7 +5732,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 	}
 }
 
-func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
+func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -5766,7 +5766,7 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 			ID:        "identity-local",
 			Project:   "repo",
 			Machine:   "laptop",
-			Agent:     parser.AgentGemini,
+			Agent:     parser.AgentClaude,
 			Cwd:       cwd,
 			StartCwd:  cwd,
 			StartedAt: time.Now(),
@@ -5780,15 +5780,31 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
-	assert.Equal(t, cwd, observations[0].RootPath)
-	assert.Empty(t, observations[0].GitRemoteName)
-	assert.Empty(t, observations[0].GitRemote)
-	assert.Empty(t, observations[0].NormalizedRemote)
-	assert.Empty(t, observations[0].RepositoryPath)
-	assert.Empty(t, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeUnknown, observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
-	assert.Empty(t, observations[0].GitBranch)
+	assert.Equal(t, expectedRoot, observations[0].RootPath)
+	assert.Equal(t, "origin", observations[0].GitRemoteName)
+	assert.Equal(t, "github.com:Org/Repo.git", observations[0].GitRemote)
+	assert.Equal(t, "github.com/Org/Repo", observations[0].NormalizedRemote)
+	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
+	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.WorktreeMain, observations[0].WorktreeRelationship)
+	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
+	assert.Equal(t, "feature/export", observations[0].GitBranch)
+
+	linked := filepath.Join(t.TempDir(), "feature")
+	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
+	require.NoError(t, os.MkdirAll(linkedGit, 0o755))
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: "+linkedGit+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/feature/linked\n"), 0o644))
+	linkedObs, ok := e.projectIdentityObservation(db.Session{ID: "linked", Project: "repo", Machine: "laptop", Agent: "gemini", Cwd: linked})
+	require.True(t, ok)
+	expectedLinked, err := filepath.EvalSymlinks(linked)
+	require.NoError(t, err)
+	assert.Equal(t, expectedRoot, linkedObs.RepositoryPath)
+	assert.Equal(t, expectedLinked, linkedObs.WorktreeRootPath)
+	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
+	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
@@ -6182,10 +6198,18 @@ func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, firstObservedAt, observations[0].ObservedAt)
+}
 
-	// A folder whose name ends in a space keeps it in the stored root.
-	spaced := filepath.Join(root, "repo ")
-	require.NoError(t, os.Mkdir(spaced, 0o755))
+func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) {
+	t.Parallel()
+	spaced := filepath.Join(t.TempDir(), "repo ")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Mkdir(spaced, 0o755))
+	}
+	// Windows normalizes trailing spaces on disk, so exercise source spelling
+	// without probing the filesystem there.
+	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "laptop", DisableFilesystemProjectDiscovery: runtime.GOOS == "windows"})
+	t.Cleanup(e.Close)
 	obs, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "spaced", Machine: "laptop", Agent: "codex", Cwd: spaced})
 	require.True(t, ok)
 	assert.Equal(t, spaced, obs.RootPath)
@@ -6417,10 +6441,12 @@ func TestProjectIdentityBackfillPreservesEvidenceAcrossSchemaUpgrade(
 		t.Context())
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
+	canonicalRepo, err := filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
 	assert.Equal(t, "legacy-evidence", snapshots[0].SessionID)
-	assert.Empty(t, snapshots[0].NormalizedRemote)
-	assert.Empty(t, snapshots[0].RepositoryPath)
-	assert.Empty(t, snapshots[0].WorktreeRootPath)
+	assert.Equal(t, "github.com/kenn-io/agentsview",
+		snapshots[0].NormalizedRemote)
+	assert.Equal(t, canonicalRepo, snapshots[0].WorktreeRootPath)
 	assert.Equal(t, "historical-branch", snapshots[0].GitBranch)
 	assert.Equal(t, export.CheckoutBranch, snapshots[0].CheckoutState)
 
@@ -12836,6 +12862,7 @@ func TestGrokSourceRootDoesNotProbeProtectedPaths(t *testing.T) {
 	} {
 		s := db.Session{Machine: "local", Agent: "grok", Cwd: tc.cwd}
 		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.cwd, SourceRootPath: tc.root}}
-		assert.Empty(t, e.grokSourceCheckoutRoot(pw, s))
+		_, _, exact := e.sourceRecordedRoot(pw, s)
+		assert.False(t, exact)
 	}
 }

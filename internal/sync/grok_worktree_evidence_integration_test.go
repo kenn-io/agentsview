@@ -396,7 +396,7 @@ func TestGrokSourceRootUpgradePreservesWhitespace(t *testing.T) {
 	assert.Equal(t, keys["grok:spaced-at-root"], keys["grok:spaced-root"])
 }
 
-func TestGrokWorktreeDoesNotInheritReplacementRemote(t *testing.T) {
+func TestGrokWorktreeKeepsDiscoveredReplacementRemote(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	// Replace both the checkout and worktree after the recorded session.
 	require.NoError(t, os.RemoveAll(f.wt))
@@ -415,7 +415,7 @@ func TestGrokWorktreeDoesNotInheritReplacementRemote(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Empty(t, result.Rows[0].ProjectReference.Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/replacement/repo", result.Rows[0].ProjectReference.Identity.NormalizedRemote)
 }
 
 func TestGrokMainAndWorktreeShareIdentityWithRemote(t *testing.T) {
@@ -454,4 +454,14 @@ func TestGrokWorktreeForkWithoutRecordedGitRoot(t *testing.T) {
 	}
 	assert.Equal(t, export.WorktreeLinked, refs["grok:fork"].Worktree.Relationship)
 	assert.Equal(t, export.WorktreeUnknown, refs["grok:fork-subdir"].Worktree.Relationship)
+}
+
+func TestGrokMainRecordedRootWithTrailingSeparator(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	f = startGrokEvidence(t, f, []grokEvidenceCase{{"main-trailing", f.repo, f.repo + string(filepath.Separator), "", false}})
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
+	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RepositoryKey)
 }

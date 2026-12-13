@@ -210,8 +210,7 @@ func ParseGrokSummary(
 			TranscriptFidelity:   transcriptFidelity,
 			MalformedLines:       malformed,
 			FirstMessage: truncate(
-				strings.ReplaceAll(firstPrompt, "\n", " "),
-				300,
+				strings.ReplaceAll(firstPrompt, "\n", " "), 300,
 			),
 			SessionName:         strings.TrimSpace(summary.Summary),
 			StartedAt:           startedAt,
@@ -1277,15 +1276,6 @@ func decodeGrokSummary(data []byte) grokSummaryFields {
 			root.Get("session_kind").String(),
 		),
 	}
-}
-
-func firstPath(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // grokSourceRoot returns the recorded git root only when it is an absolute

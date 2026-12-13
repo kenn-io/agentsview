@@ -17,7 +17,10 @@ func TestExportOmitsUnverifiedPathKeys(t *testing.T) {
 	}{{"legacy", false}, {"verified", true}} {
 		path := "/work/" + tc.id
 		ts := time.Now().UTC().Format(time.RFC3339)
-		obs := export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: "local", RootPath: path, RepositoryPath: path, WorktreeRootPath: path, WorktreeRelationship: export.WorktreeMain, PathExact: tc.exact, ObservedAt: time.Now()}
+		obs := export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: "local", RootPath: path, GitRemote: "https://example.com/" + tc.id + ".git", SourceRecorded: true, PathExact: tc.exact, ObservedAt: time.Now()}
+		if !tc.exact {
+			obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeRelationship = path, path, export.WorktreeMain
+		}
 		require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, Session{ID: tc.id, Project: tc.id, Machine: "local", Agent: "codex", Cwd: path, StartedAt: &ts, MessageCount: 1}, obs, tc.id))
 	}
 	check := func(rows []SessionSummaryRow) {
