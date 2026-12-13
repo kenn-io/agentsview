@@ -135,8 +135,8 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 	root, repo, exact := e.sourceRecordedRoot(pw, s)
 	if parser.AgentType(s.Agent) == parser.AgentGrok && (obs.WorktreeRelationship == export.WorktreeLinked || pw.sess.SourceRepositoryPath != "") {
 		if obs.WorktreeRelationship == export.WorktreeLinked && exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
-			source, sourceErr := filepath.EvalSymlinks(pw.sess.SourceRepositoryPath)
-			worktree, rootErr := filepath.EvalSymlinks(root)
+			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
+			worktree, rootErr := evalSymlinks(root)
 			if sourceErr == nil && rootErr == nil && obs.WorktreeRootPath == worktree && obs.RepositoryPath == source {
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, source, root
 				obs.PathExact = true

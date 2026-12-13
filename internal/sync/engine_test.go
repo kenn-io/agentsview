@@ -12866,3 +12866,54 @@ func TestGrokSourceRootDoesNotProbeProtectedPaths(t *testing.T) {
 		assert.False(t, exact)
 	}
 }
+
+func TestGrokWorktreeProbesUseSharedPathResolver(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "work")
+	repo := filepath.Join(home, "repo")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	root, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	repo, err = filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+	e := &Engine{goos: "linux", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
+		"local\x00" + root: {rootPath: root, repositoryPath: repo, worktreeRootPath: root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
+	}}
+	original := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = original })
+	var probed []string
+	evalSymlinks = func(path string) (string, error) {
+		probed = append(probed, path)
+		return original(path)
+	}
+	s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: root}
+	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, SourceRootPath: root, SourceRepositoryPath: repo}}
+	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+	require.True(t, ok)
+	assert.Equal(t, export.WorktreeLinked, obs.WorktreeRelationship)
+	assert.ElementsMatch(t, []string{root, repo}, probed)
+}
+
+func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
+	const home = "/Users/example"
+	original := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = original })
+	evalSymlinks = func(path string) (string, error) {
+		t.Errorf("unexpected path probe: %s", path)
+		return path, nil
+	}
+	for _, tc := range []struct{ root, repo string }{
+		{home + "/work", home + "/Documents/repo"},
+		{home + "/Documents/work", home + "/repo"},
+	} {
+		e := &Engine{goos: "darwin", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
+			"local\x00" + tc.root: {rootPath: tc.root, repositoryPath: tc.repo, worktreeRootPath: tc.root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
+		}}
+		s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: tc.root}
+		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.root, SourceRootPath: tc.root, SourceRepositoryPath: tc.repo}}
+		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+		require.True(t, ok)
+		assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
+	}
+}
