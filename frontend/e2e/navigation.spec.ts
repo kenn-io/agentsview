@@ -264,6 +264,230 @@ test.describe("Top bar current tab", () => {
   });
 });
 
+test.describe("phone top bar", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  type Page = import("@playwright/test").Page;
+  type Locator = import("@playwright/test").Locator;
+
+  const SESSION = "/sessions/test-session-small-5";
+
+  // A trial tap runs Playwright's hit test, so it fails on a covered control.
+  async function takesOwnTaps(controls: Locator[]) {
+    for (const control of controls) await control.tap({ trial: true });
+  }
+
+  async function expectNothingPastScreenEdges(page: Page) {
+    // FitStages keeps a hidden probe stage that is allowed to be wider.
+    const offscreen = await page.locator(".kit-top-bar, .session-breadcrumb").evaluateAll((bars) =>
+      bars
+        .flatMap((bar) => Array.from(bar.querySelectorAll("button")))
+        .filter((b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden")
+        // The details strip scrolls sideways, so its items may sit past the edge.
+        .filter((b) => !b.closest(".meta-groups"))
+        .filter((b) => {
+          const box = b.getBoundingClientRect();
+          return box.left < -0.5 || box.right > window.innerWidth + 0.5;
+        })
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
+    );
+    expect(offscreen).toEqual([]);
+  }
+
+  async function expectPageNameWhole(page: Page, name: string) {
+    const value = page.locator(".kit-top-bar__nav-select .kit-select-dropdown__value");
+    await expect(value).toHaveText(name);
+    expect(await value.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  }
+
+  function barButtons(page: Page) {
+    const bar = page.locator(".kit-top-bar");
+    return [
+      bar.getByRole("button", { name: "Search sessions...", exact: true }),
+      bar.getByRole("button", { name: "Sync sessions", exact: true }),
+      bar.getByRole("button", { name: /^More actions/ }),
+    ];
+  }
+
+  function sessionControls(page: Page) {
+    const header = page.locator(".session-breadcrumb");
+    return [
+      header.locator(".view-trigger"),
+      header.getByRole("button", { name: "Follow latest messages", exact: true }),
+      header.getByRole("button", { name: /^Toggle sort order/ }),
+    ];
+  }
+
+  async function boxOf(control: Locator) {
+    return (await control.boundingBox())!;
+  }
+
+  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+
+  // The two ends of the phone layout.
+  for (const width of [360, 640]) {
+    test(`a session keeps one top row and two header rows at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
+      await expectPageNameWhole(page, "Sessions");
+      await expectNothingPastScreenEdges(page);
+
+      // Menu button, page menu, then the actions flush right on the same row.
+      const menu = await boxOf(page.locator(".kit-top-bar .hamburger"));
+      const picker = await boxOf(page.locator(".kit-top-bar__nav-select"));
+      expect([menu.x, menu.width, menu.height]).toEqual([4, 44, 44]);
+      expect(picker.x).toBeCloseTo(menu.x + menu.width, 0);
+      let edge: number | undefined;
+      for (const control of barButtons(page)) {
+        const box = await boxOf(control);
+        expect([box.width, box.height]).toEqual([40, 40]);
+        expect(middle(box)).toBeCloseTo(middle(menu), 0);
+        if (edge !== undefined) expect(box.x).toBeCloseTo(edge, 0);
+        edge = box.x + box.width;
+      }
+      expect(edge).toBeCloseTo(width - 4, 0);
+      expect((await boxOf(page.locator(".kit-top-bar"))).height).toBe(44);
+
+      const header = page.locator(".session-breadcrumb");
+      const actions = header.getByRole("button", { name: "Session actions", exact: true });
+      await takesOwnTaps([actions]);
+      const back = await boxOf(header.locator(".breadcrumb-link"));
+      const title = await boxOf(header.locator(".breadcrumb-current"));
+      for (const control of sessionControls(page)) {
+        expect(middle(await boxOf(control))).toBeCloseTo(middle(title), 0);
+      }
+      // The second row starts under the back link.
+      const details = await boxOf(header.locator(".meta-groups"));
+      expect(details.x).toBeCloseTo(back.x, 0);
+      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(title.y + title.height);
+    });
+  }
+
+  test("the longest English page name shows whole at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/recent-edits");
+    await expectPageNameWhole(page, "Recent Edits");
+    await takesOwnTaps(barButtons(page));
+  });
+
+  // French has the widest page name among the interface languages.
+  test("a page name too long for the row ends in an ellipsis", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("agentsview-locale", "fr"));
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto("/recent-edits");
+    const value = page.locator(".kit-top-bar__nav-select .kit-select-dropdown__value");
+    await expect(value).toHaveText("Modifications récentes");
+    await expect(value).toHaveCSS("text-overflow", "ellipsis");
+    // Cut short, but with room for at least five characters.
+    const shown = await value.evaluate((el) => ({
+      cut: el.scrollWidth > el.clientWidth,
+      chars: el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize),
+    }));
+    expect(shown.cut).toBe(true);
+    expect(shown.chars).toBeGreaterThan(3);
+    await expectNothingPastScreenEdges(page);
+  });
+
+  for (const width of [641, 760]) {
+    test(`the session controls share the title's row at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      await takesOwnTaps(sessionControls(page));
+      await expectNothingPastScreenEdges(page);
+
+      const title = (await page.locator(".breadcrumb-current").boundingBox())!;
+      expect(title.width).toBeGreaterThan(0);
+      for (const control of sessionControls(page)) {
+        const box = (await control.boundingBox())!;
+        const middle = box.y + box.height / 2;
+        expect(middle).toBeGreaterThan(title.y);
+        expect(middle).toBeLessThan(title.y + title.height);
+      }
+    });
+  }
+
+  test("a session keeps every control inside a 360px screen at 200% zoom", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "200"));
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto(SESSION);
+    await expect(page.locator("html")).toHaveCSS("zoom", "2");
+    await takesOwnTaps(barButtons(page));
+    await expectNothingPastScreenEdges(page);
+  });
+
+  test("the session details fit beside the title at 320px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(SESSION);
+    const details = page.locator(".session-breadcrumb .meta-groups");
+    const grade = details.locator(".grade-badge");
+    await expect(grade).toBeVisible();
+    await expect(details.locator(".meta-stats")).toBeVisible();
+    // The grade chip's clear side border reaches 1px past its group.
+    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const box = (await grade.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
+  });
+
+  test("keyboard focus stays in the top bar across the phone breakpoint", async ({ page }) => {
+    const bar = page.locator(".kit-top-bar");
+    const search = bar.getByRole("button", { name: /^Search sessions/ }).filter({ visible: true });
+    const more = bar.getByRole("button", { name: "More actions" });
+    const resize = (width: number) => page.setViewportSize({ width, height: 844 });
+    await resize(390);
+    await page.goto("/sessions");
+
+    await search.focus();
+    // 700px shows the search icon and 1600px the full field.
+    for (const width of [700, 1600, 390, 1600]) {
+      await resize(width);
+      await expect(search).toBeFocused();
+    }
+
+    for (const name of ["Toggle theme", "Settings", "Keyboard shortcuts", "AgentsView"]) {
+      await resize(700);
+      await bar.getByRole("button", { name, exact: true }).focus();
+      await resize(390);
+      await expect(more).toBeFocused();
+    }
+
+    await more.press("Enter");
+    await page.getByRole("menuitem", { name: "Settings" }).focus();
+    await resize(700);
+    await expect(page.getByRole("menu")).toBeFocused();
+  });
+
+  test("a running browser import shows on More actions at 360px", async ({ page }) => {
+    await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
+      route.fulfill({ json: { connected: true } }),
+    );
+    // Never answered, so the browser import stays running.
+    await page.route("**/api/v1/import/claude-ai/sync*", () => {});
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/sessions");
+    const bar = page.locator(".kit-top-bar");
+
+    await bar.getByRole("button", { name: "More actions" }).tap();
+    await page.getByRole("menuitem", { name: "Import conversations" }).tap();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Claude.ai" }).tap();
+    await dialog.getByRole("button", { name: "Sync", exact: true }).tap();
+    await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+
+    const more = bar.getByRole("button", { name: /^More actions: Claude\.ai Sync is running/ });
+    await expect(more.locator(".sync-spinner")).toBeVisible();
+    await takesOwnTaps(barButtons(page));
+    await expectPageNameWhole(page, "Sessions");
+    await expectNothingPastScreenEdges(page);
+
+    await more.tap();
+    await page.getByRole("menuitem", { name: "Import conversations" }).tap();
+    await expect(dialog.getByRole("button", { name: "Stop" })).toBeVisible();
+  });
+});
+
 test.describe("Project picker", () => {
   const projects = Array.from({ length: 60 }, (_, i) => ({
     name: `project-${String(i).padStart(2, "0")}`,

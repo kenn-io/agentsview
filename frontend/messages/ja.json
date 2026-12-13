@@ -84,6 +84,7 @@
   "header_actions_publish_public": "公開 Gist を公開する",
   "header_actions_publish_secret": "シークレット Gist を公開する",
   "header_actions_more_actions": "さらなるアクション",
+  "header_actions_more_actions_status": "さらなるアクション：{status}",
   "header_actions_refresh_data": "データを更新する",
   "header_actions_refresh_data_shortcut": "リフレッシュデータ(r)",
   "header_actions_sync_sessions": "セッションを同期する",

@@ -326,14 +326,20 @@
     color: var(--text-muted);
   }
 
-  /* Phones put the trigger in the top bar beside its actions, where the
-     reserved label width pushed them off screen. There the trigger shows
-     only its icon, filter dot, and chevron; the tooltip and accessible
+  /* On a mobile viewport the reserved label width would crowd the session
+     title beside the trigger. There the trigger shows only its icon,
+     filter dot, and chevron; the tooltip and accessible
      name still carry the label. Matches the 760px mobile layout query. */
   @media (max-width: 760px) {
     .view-trigger-sizer,
-    .view-trigger-text {
+    .view-trigger-text,
+    .view-filter-dot:not(.shown) {
       display: none;
+    }
+
+    /* The chevron sits by its icon, as on the Resume trigger. */
+    .view-trigger-current {
+      gap: var(--space-2);
     }
   }
 

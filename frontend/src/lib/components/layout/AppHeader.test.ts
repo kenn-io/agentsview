@@ -30,6 +30,7 @@ import { router } from "../../stores/router.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 import type { Session } from "../../api/types.js";
+import { stubMatchMediaWidth } from "../../test/media.js";
 
 // @ts-ignore
 import AppHeader from "./AppHeader.svelte";
@@ -223,12 +224,17 @@ describe("AppHeader export actions", () => {
     },
   );
 
-  it("leaves the transcript controls to the session header on wide screens", async () => {
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-    expect(document.querySelector(".view-trigger")).toBeNull();
-    expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
-  });
+  it.each([false, true])(
+    "leaves the transcript controls to the session header when mobile=%s",
+    async (mobile) => {
+      ui.isMobileViewport = mobile;
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+      expect(document.querySelector(".view-trigger")).toBeNull();
+      expect(document.querySelector('button[aria-label="Follow latest messages"]')).toBeNull();
+      expect(document.querySelector('button[aria-label^="Toggle sort order"]')).toBeNull();
+    },
+  );
 
   it("copies markdown export link from the actions menu", async () => {
     component = mount(AppHeader, { target: document.body });
@@ -310,27 +316,6 @@ describe("AppHeader export actions", () => {
     expect(mocks.copyToClipboard).toHaveBeenCalledWith(
       "/tmp/agentsview/sessions/session-123.jsonl",
     );
-  });
-
-  it("shows the transcript controls in the top bar on narrow screens", async () => {
-    ui.isMobileViewport = true;
-    component = mount(AppHeader, { target: document.body });
-    await tick();
-
-    const followButton = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Follow latest messages"]',
-    )!;
-    expect(followButton.getAttribute("aria-pressed")).toBe("false");
-
-    followButton.click();
-    await tick();
-    expect(ui.followLatest).toBe(true);
-    expect(followButton.getAttribute("aria-pressed")).toBe("true");
-
-    followButton.click();
-    await tick();
-    expect(ui.followLatest).toBe(false);
-    expect(followButton.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("keeps the sidebar toggle out of the desktop title bar", async () => {
@@ -666,6 +651,73 @@ describe("AppHeader export actions", () => {
 
     expect(document.body.textContent).toContain("Sessions");
     expect(document.body.textContent).toContain("Recall");
+  });
+
+  describe("at phone width", () => {
+    const original = window.matchMedia;
+
+    beforeEach(() => {
+      sessions.activeSessionId = null;
+    });
+
+    afterEach(() => {
+      window.matchMedia = original;
+    });
+
+    const button = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+    const menuOnly = ["Toggle theme", "Settings", "Keyboard shortcuts"];
+
+    // Both widths are under 760px, where the app sets the mobile viewport.
+    it.each([390, 700])("offers every header action at %ipx", async (width) => {
+      const phone = width <= 640;
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = true;
+      component = mount(AppHeader, { target: document.body });
+      await tick();
+
+      // On a phone, these move from the bar into More actions.
+      for (const label of menuOnly) expect(button(label) === null).toBe(phone);
+      expect(button("Sync sessions")).not.toBeNull();
+
+      onTestFinished(() => {
+        ui.activeModal = null;
+      });
+      button("Search sessions...")!.click();
+      await tick();
+      expect(ui.activeModal).toBe("commandPalette");
+
+      await openMoreActions();
+      for (const label of [...menuOnly, "Home"]) {
+        expect(menuItem(label) !== undefined).toBe(phone);
+      }
+      if (!phone) return;
+
+      menuItem("Keyboard shortcuts")!.click();
+      await tick();
+      expect(ui.activeModal).toBe("shortcuts");
+
+      router.navigate("usage");
+      await openMoreActions();
+      menuItem("Home")!.click();
+      await tick();
+      expect(router.route).toBe("sessions");
+
+      const theme = ui.theme;
+      onTestFinished(() => {
+        ui.theme = theme;
+      });
+      await openMoreActions();
+      menuItem("Toggle theme")!.click();
+      await tick();
+      expect(ui.theme).not.toBe(theme);
+
+      await openMoreActions();
+      menuItem("Settings")!.click();
+      await tick();
+      expect(router.route).toBe("settings");
+    });
   });
 
   it("renders translated shell navigation when locale is Simplified Chinese", async () => {

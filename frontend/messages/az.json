@@ -86,6 +86,7 @@
   "header_actions_publish_public": "Açıq Gist dərc et",
   "header_actions_publish_secret": "Gizli Gist dərc et",
   "header_actions_more_actions": "Daha çox əməliyyat",
+  "header_actions_more_actions_status": "Daha çox əməliyyat: {status}",
   "header_actions_refresh_data": "Məlumatları yenilə",
   "header_actions_refresh_data_shortcut": "Məlumatları yenilə (r)",
   "header_actions_sync_sessions": "Sessiyaları sinxronlaşdır",
