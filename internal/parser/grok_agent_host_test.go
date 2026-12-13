@@ -57,6 +57,13 @@ func (f *grokAgentHostSQLiteFixture) putBlob(data []byte) [32]byte {
 	return sum
 }
 
+func (f *grokAgentHostSQLiteFixture) putJSON(payload any) [32]byte {
+	f.t.Helper()
+	raw, err := json.Marshal(payload)
+	require.NoError(f.t, err)
+	return f.putBlob(raw)
+}
+
 func (f *grokAgentHostSQLiteFixture) putItem(name string, payload any) {
 	f.t.Helper()
 	raw, err := json.Marshal(payload)
@@ -556,6 +563,174 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	assert.Equal(t, RoleAssistant, result.Messages[7].Role)
 	assert.Equal(t, "All issues fixed.", result.Messages[7].Content)
 	assert.Equal(t, time.UnixMilli(finalTextTime).UTC(), result.Messages[7].Timestamp)
+}
+
+func TestGrokAgentHostParseSQLiteRepeatedReplies(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	sessionID := "00000000-0000-4000-8000-000000000012"
+	sessionDir := filepath.Join(root, sessionID)
+	metaPath := filepath.Join(sessionDir, "meta.json")
+	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
+
+	f := newGrokAgentHostSQLiteFixture(t, sqlitePath)
+
+	promptTime := time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC).UnixMilli()
+	firstThoughtTime := time.Date(2026, 12, 1, 13, 0, 5, 0, time.UTC).UnixMilli()
+	firstReplyTime := time.Date(2026, 12, 1, 13, 0, 6, 0, time.UTC).UnixMilli()
+	toolStartTime := time.Date(2026, 12, 1, 13, 0, 10, 0, time.UTC).UnixMilli()
+	toolDoneTime := time.Date(2026, 12, 1, 13, 0, 12, 0, time.UTC).UnixMilli()
+	secondThoughtTime := time.Date(2026, 12, 1, 13, 0, 20, 0, time.UTC).UnixMilli()
+	secondReplyTime := time.Date(2026, 12, 1, 13, 0, 22, 0, time.UTC).UnixMilli()
+	thirdReplyTime := time.Date(2026, 12, 1, 13, 0, 30, 0, time.UTC).UnixMilli()
+
+	userBlob := f.putJSON(map[string]any{
+		"role":            "user",
+		"content":         "<user_query>Run two checks</user_query>",
+		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-repeat"}},
+	})
+	firstReplyBlob := f.putJSON(map[string]any{
+		"role":    "assistant",
+		"content": []any{map[string]any{"type": "text", "text": "Checking status."}},
+	})
+	toolCallBlob := f.putJSON(map[string]any{
+		"role": "assistant",
+		"content": []any{
+			map[string]any{
+				"type":       "tool-call",
+				"toolCallId": "call-check-1",
+				"toolName":   "run_command",
+				"args":       map[string]any{"command": "echo ok"},
+			},
+		},
+	})
+	toolResultBlob := f.putJSON(map[string]any{
+		"role": "tool",
+		"content": []any{
+			map[string]any{
+				"type":       "tool-result",
+				"toolCallId": "call-check-1",
+				"toolName":   "run_command",
+				"result":     "ok",
+			},
+		},
+	})
+	secondReplyBlob := f.putJSON(map[string]any{
+		"role":    "assistant",
+		"content": []any{map[string]any{"type": "text", "text": "Checking status."}},
+	})
+	thirdReplyBlob := f.putJSON(map[string]any{
+		"role":    "assistant",
+		"content": "Checking status.",
+	})
+
+	promptProto := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: []byte("Run two checks")},
+		{num: 25, wire: pbWireVarint, varint: uint64(promptTime)},
+	}))
+	stepThink1 := f.putBlob(encodePB([]pbField{
+		{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte("Initial reasoning before tool call.")},
+			{num: 3, wire: pbWireVarint, varint: uint64(firstThoughtTime)},
+		})},
+	}))
+	stepReply1 := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte("Checking status.")},
+			{num: 2, wire: pbWireVarint, varint: uint64(firstReplyTime)},
+		})},
+	}))
+	stepTool := f.putBlob(encodePB([]pbField{
+		{num: 2, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 57, wire: pbWireBytes, bytes: []byte("call-check-1")},
+			{num: 59, wire: pbWireVarint, varint: uint64(toolStartTime)},
+			{num: 60, wire: pbWireVarint, varint: uint64(toolDoneTime)},
+		})},
+	}))
+	stepThink2 := f.putBlob(encodePB([]pbField{
+		{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte("Follow-up reasoning after tool call.")},
+			{num: 3, wire: pbWireVarint, varint: uint64(secondThoughtTime)},
+		})},
+	}))
+	stepReply2 := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte("Checking status.")},
+			{num: 2, wire: pbWireVarint, varint: uint64(secondReplyTime)},
+		})},
+	}))
+	stepReply3 := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: []byte("Checking status.")},
+			{num: 2, wire: pbWireVarint, varint: uint64(thirdReplyTime)},
+		})},
+	}))
+
+	turnBlob := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: encodePB([]pbField{
+			{num: 1, wire: pbWireBytes, bytes: promptProto[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepThink1[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepReply1[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepTool[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepThink2[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepReply2[:]},
+			{num: 2, wire: pbWireBytes, bytes: stepReply3[:]},
+			{num: 3, wire: pbWireBytes, bytes: []byte("req-repeat")},
+		})},
+	}))
+
+	rootBlob := f.putBlob(encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: userBlob[:]},
+		{num: 1, wire: pbWireBytes, bytes: firstReplyBlob[:]},
+		{num: 1, wire: pbWireBytes, bytes: toolCallBlob[:]},
+		{num: 1, wire: pbWireBytes, bytes: toolResultBlob[:]},
+		{num: 1, wire: pbWireBytes, bytes: secondReplyBlob[:]},
+		{num: 1, wire: pbWireBytes, bytes: thirdReplyBlob[:]},
+		{num: 8, wire: pbWireBytes, bytes: turnBlob[:]},
+		{num: 26, wire: pbWireVarint, varint: uint64(promptTime)},
+	}))
+	f.putItem("sessionManifest", map[string]any{
+		"latestRootBlobIdHex": hex.EncodeToString(rootBlob[:]),
+		"createdAtMs":         promptTime,
+		"origin":              "cli",
+	})
+	writeGrokFixtureFile(t, metaPath, `{
+		"schemaVersion": 1,
+		"sessionId": "00000000-0000-4000-8000-000000000012",
+		"origin": "cli",
+		"createdAtMs": 1764594000000,
+		"updatedAtMs": 1764594022000,
+		"title": "Repeated replies",
+		"workspacePaths": ["/workspace/repeat-app"]
+	}`)
+
+	result, err := ParseGrokAgentHostSession(t.Context(), metaPath, "test-machine")
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 6)
+
+	// First identical reply gets only its own thinking and timestamp.
+	first := result.Messages[1]
+	assert.Equal(t, RoleAssistant, first.Role)
+	assert.Equal(t, "Initial reasoning before tool call.", first.ThinkingText)
+	require.NotNil(t, first.DialogueText)
+	assert.Equal(t, "Checking status.", *first.DialogueText)
+	assert.Equal(t, time.UnixMilli(firstThoughtTime).UTC(), first.Timestamp)
+
+	// Second identical reply after the tool call gets only the follow-up thinking and timestamp.
+	second := result.Messages[4]
+	assert.Equal(t, RoleAssistant, second.Role)
+	assert.Equal(t, "Follow-up reasoning after tool call.", second.ThinkingText)
+	require.NotNil(t, second.DialogueText)
+	assert.Equal(t, "Checking status.", *second.DialogueText)
+	assert.Equal(t, time.UnixMilli(secondThoughtTime).UTC(), second.Timestamp)
+
+	// Third identical reply without thinking gets its own STEP_ASSISTANT timestamp and no leaked thinking.
+	third := result.Messages[5]
+	assert.Equal(t, RoleAssistant, third.Role)
+	assert.Empty(t, third.ThinkingText)
+	assert.Equal(t, "Checking status.", third.Content)
+	assert.Equal(t, time.UnixMilli(thirdReplyTime).UTC(), third.Timestamp)
 }
 
 func TestGrokAgentHostEmptyRootFallsBackToSummary(t *testing.T) {

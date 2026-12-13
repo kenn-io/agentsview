@@ -663,6 +663,7 @@ func loadGrokAgentHostTiming(
 		return timing, err
 	}
 
+	textCounts := make(map[string]int)
 	for _, part := range parts {
 		if part.promptBlobID != "" && part.requestID != "" {
 			if promptData, ok := innerBlobs[part.promptBlobID]; ok {
@@ -719,15 +720,15 @@ func loadGrokAgentHostTiming(
 						said = s
 					}
 				}
+				baseKey := part.requestID + "\n" + said
+				occ := textCounts[baseKey]
+				textCounts[baseKey] = occ + 1
+				stepKey = fmt.Sprintf("text:%d:%s", occ, said)
 				if tsField, ok := agProtoFind(inner, 2); ok {
 					if ts, ok := cursorStoreTimeMS(tsField.Varint); ok {
-						key := part.requestID + "\n" + said
-						if _, exists := timing.Texts[key]; !exists {
-							timing.Texts[key] = ts.UnixMilli()
-						}
+						timing.Texts[part.requestID+"\n"+stepKey] = ts.UnixMilli()
 					}
 				}
-				stepKey = "text:" + said
 			} else if toolField, ok := agProtoFind(stepFields, 2); ok {
 				inner, ok := grokAgentHostNestedFields(toolField)
 				if !ok {
@@ -844,6 +845,7 @@ func buildGrokAgentHostMessages(
 	)
 	messages := make([]ParsedMessage, 0, len(msgIDs))
 	callIndex := make(map[string]struct{ msgIdx, callIdx int })
+	consumedTextCounts := make(map[string]int)
 
 	clampTime := func(ts time.Time) time.Time {
 		if ts.IsZero() {
@@ -897,7 +899,7 @@ func buildGrokAgentHostMessages(
 
 		case "assistant":
 			msg, ok := buildGrokAgentHostAssistantMessage(
-				ctx, root, timing, currentRequest, fallbackModel, clampTime,
+				ctx, root, timing, consumedTextCounts, currentRequest, fallbackModel, clampTime,
 			)
 			if !ok {
 				continue
@@ -948,6 +950,7 @@ func buildGrokAgentHostAssistantMessage(
 	ctx context.Context,
 	root gjson.Result,
 	timing grokAgentHostTiming,
+	consumedTextCounts map[string]int,
 	currentRequest, fallbackModel string,
 	clampTime func(time.Time) time.Time,
 ) (ParsedMessage, bool) {
@@ -967,6 +970,12 @@ func buildGrokAgentHostAssistantMessage(
 			earliestStepMs = ms
 		}
 	}
+	nextTextStepKey := func(raw string) string {
+		baseKey := currentRequest + "\n" + raw
+		occ := consumedTextCounts[baseKey]
+		consumedTextCounts[baseKey] = occ + 1
+		return fmt.Sprintf("text:%d:%s", occ, raw)
+	}
 
 	content := root.Get("content")
 	switch {
@@ -974,8 +983,9 @@ func buildGrokAgentHostAssistantMessage(
 		text := strings.TrimSpace(content.Str)
 		if text != "" {
 			textParts = append(textParts, text)
-			noteMs(timing.Texts[currentRequest+"\n"+content.Str])
-			stepKeys = append(stepKeys, "text:"+content.Str)
+			key := nextTextStepKey(content.Str)
+			noteMs(timing.Texts[currentRequest+"\n"+key])
+			stepKeys = append(stepKeys, key)
 		}
 	case content.IsArray():
 		content.ForEach(func(_, part gjson.Result) bool {
@@ -985,10 +995,11 @@ func buildGrokAgentHostAssistantMessage(
 			switch part.Get("type").Str {
 			case "text":
 				raw := part.Get("text").Str
-				if ts := timing.Texts[currentRequest+"\n"+raw]; ts > 0 {
+				key := nextTextStepKey(raw)
+				if ts := timing.Texts[currentRequest+"\n"+key]; ts > 0 {
 					noteMs(ts)
 				}
-				stepKeys = append(stepKeys, "text:"+raw)
+				stepKeys = append(stepKeys, key)
 				if trimmed := strings.TrimSpace(raw); trimmed != "" {
 					textParts = append(textParts, trimmed)
 				}
