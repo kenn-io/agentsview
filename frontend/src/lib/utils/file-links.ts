@@ -8,7 +8,7 @@ import { decodePathSegment } from "../stores/router.svelte.js";
  * line. All read as a URL scheme, so the schemes the sanitizer allows are named.
  */
 export const LINE_OR_DRIVE_PATH =
-  /^(?:file:|[a-z]:(?:\/|\\|%5c)|(?!(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|javascript):)[\w.-]+:\d+(?:[:-]\d+)?$)/i;
+  /^(?:file:|[a-z]:(?:\/|\\|%5c)|(?!(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|javascript):)[\w.-]+:\d+(?:[:-]\d+)?(?:#|$))/i;
 
 function isFilePathHref(href: string): boolean {
   if (LINE_OR_DRIVE_PATH.test(href)) return true;

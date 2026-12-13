@@ -234,6 +234,7 @@ describe("renderMarkdown", () => {
       "tip.py:12",
       "tip.py:12-20",
       "Makefile:12",
+      "Makefile:12#L12",
       "README:12",
       "file:///home/me/app/tip.py",
     ];

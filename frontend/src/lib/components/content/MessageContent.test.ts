@@ -209,6 +209,7 @@ describe("MessageContent", () => {
     "tip.py:12",
     "tip.py:12-20",
     "Makefile:12",
+    "Makefile:12#L12",
     "README:12",
     "C:/a/tip.py",
   ])("treats %s as a file path", async (target) => {
