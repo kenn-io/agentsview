@@ -17,6 +17,17 @@ var deferredPartialIndexSpecs = []struct {
 	ddl  string
 }{
 	{
+		"idx_messages_reporting_hour",
+		`CREATE INDEX IF NOT EXISTS idx_messages_reporting_hour
+		 ON messages(` + reportingUTCHour + `)`,
+	},
+	{
+		"idx_tool_result_events_reporting_hour",
+		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_reporting_hour
+		 ON tool_result_events(` + reportingUTCHour + `)
+		 WHERE source = 'tool_execution' AND status IN ('completed', 'errored')`,
+	},
+	{
 		"idx_messages_model_session",
 		`CREATE INDEX IF NOT EXISTS idx_messages_model_session
 		 ON messages(model, session_id) WHERE model != ''`,

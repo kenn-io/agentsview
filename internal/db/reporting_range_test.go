@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,15 @@ func TestReportingRangeCoversDatedReportingSources(t *testing.T) {
 				INSERT INTO usage_events(session_id, source, model, occurred_at, output_tokens)
 				VALUES('session-a', 'fixture', 'model-a', '2024-04-05T10:00:00Z', 1)`,
 			want: "2024-04-05",
+		},
+		{
+			name: "first eligible normalized usage event",
+			seed: `INSERT INTO sessions(id, project, machine, agent)
+				VALUES('session-a', 'project-a', 'local', 'agent-a');
+				INSERT INTO usage_events(session_id, source, model, occurred_at, occurred_at_us) VALUES
+				('session-a', 'fixture', '', '2024-01-01T00:00:00Z', 1704067200000000),
+				('session-a', 'fixture', 'model-a', '2024-01-03T01:00:00+01:00', 1704240000000000)`,
+			want: "2024-01-03",
 		},
 		{
 			name: "usage fallback to session start",
@@ -184,6 +194,55 @@ func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 	require.NotNil(t, got.EarliestDate)
 	assert.Equal(t, "2024-01-02", *got.EarliestDate)
 	assert.Equal(t, "2026-07-29T14:00:00Z", got.ClosedThrough)
+}
+
+func TestReportingRangeSeeksEventHours(t *testing.T) {
+	d := testDB(t)
+	plan := strings.Join(explainQueryPlan(t, d, reportingRangeSQL(true, true)), "\n")
+	assert.Contains(t, plan, "idx_usage_events_occurred_us (occurred_at_us>?)")
+	for _, index := range []string{"idx_messages_reporting_hour", "idx_tool_result_events_reporting_hour"} {
+		assert.Contains(t, plan, index+" (<expr>>?)")
+		assert.Contains(t, plan, index+" (<expr>=?)")
+	}
+}
+
+func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `
+		DROP INDEX idx_messages_reporting_hour;
+		DROP INDEX idx_tool_result_events_reporting_hour;
+		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, deleted_at) VALUES
+			('deleted', 'sample', 'local', 'agent', 1, '2024-01-01T00:00:00Z', '2025-01-01T00:00:00Z'),
+			('active', 'sample', 'local', 'agent', 3, '2025-01-01T00:00:00Z', NULL);
+		INSERT INTO messages(session_id, ordinal, role, content, timestamp) VALUES
+			('deleted', 0, 'user', '', '2024-01-01T00:00:00Z'),
+			('active', 0, 'user', '', '2024-02-31T01:00:00Z'),
+			('active', 1, 'user', '', '2024-04-02T23:59:59.999999999Z'),
+			('active', 2, 'user', '', '2024-04-03T01:30:00+03:00')`)
+	require.NoError(t, err)
+	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
+	check := func(want string) {
+		t.Helper()
+		got, err := d.ExportReportingRange(ctx, now)
+		require.NoError(t, err)
+		require.NotNil(t, got.EarliestDate)
+		assert.Equal(t, want, *got.EarliestDate)
+	}
+	check("2024-04-02")
+	path := d.Path()
+	require.NoError(t, d.Close())
+	d, err = OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	check("2024-04-02")
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp = '2024-04-02T00:30:00+02:00'
+		WHERE session_id = 'active' AND ordinal = 2`)
+	require.NoError(t, err)
+	check("2024-04-01")
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'active' AND ordinal = 2`)
+	require.NoError(t, err)
+	check("2024-04-02")
 }
 
 func BenchmarkReportingRange(b *testing.B) {
