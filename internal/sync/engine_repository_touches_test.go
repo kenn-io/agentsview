@@ -828,17 +828,19 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		database := openTestDB(t)
 		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 		t.Cleanup(e.Close)
-		patch := "*** Begin Patch\n*** Update File: app/main.go\n@@\n-a\n+b\n*** End Patch"
-		script := fmt.Sprintf(`await tools.apply_patch(%q); await tools.exec_command({ cmd: "make", workdir: %q }); const path = "docs/new.md"; await tools.apply_patch("*** Begin Patch\n*** Add File: " + path + "\n+new\n*** End Patch");`, patch, filepath.Join(root, "lib"))
-		msgs := []db.Message{
-			{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script}}},
-			{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}}},
-			{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "docs/new.md"}}},
+		for _, wait := range []bool{false, true} {
+			t.Run(fmt.Sprintf("wait=%t", wait), func(t *testing.T) {
+				script := fmt.Sprintf(`const path = "app/main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({ cmd: "make", workdir: %q });`, filepath.Join(root, "lib"))
+				msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script}}}}
+				if wait {
+					msgs = append(msgs, db.Message{ToolCalls: []db.ToolCall{{ToolName: "wait"}}})
+				}
+				msgs = append(msgs, db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}}})
+				require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+				assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[0]))
+				assert.Empty(t, msgs[len(msgs)-1].ToolCalls[0].RepositoryTouches)
+			})
 		}
-		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
-		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[0]))
-		assert.Empty(t, msgs[1].ToolCalls[0].RepositoryTouches)
-		assert.Equal(t, []string{"docs"}, touchLabels(msgs[2].ToolCalls[0]))
 	})
 
 	t.Run("reporting attribution", func(t *testing.T) {
@@ -853,8 +855,8 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		write := pendingWrite{
 			sess: parser.ParsedSession{
 				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
-				Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
-				MessageCount: 6, UserMessageCount: 3,
+				Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(9 * time.Minute),
+				MessageCount: 13, UserMessageCount: 5,
 			},
 			msgs: []parser.ParsedMessage{
 				// Reply 1: tools.view_image in docs is read-only -> stays on resolved app.
@@ -872,6 +874,17 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 				{Ordinal: 5, Role: parser.RoleAssistant, Content: "patched", HasToolUse: true, Timestamp: start.Add(5 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":30}`), ToolCalls: []parser.ParsedToolCall{
 					{ToolUseID: "cx3", ToolName: "exec", Category: "Bash", InputJSON: "await tools.apply_patch(`*** Begin Patch\n*** Update File: ../docs/guide.md\n@@\n-a\n+b\n*** End Patch`);"},
 				}},
+				{Ordinal: 6, Role: parser.RoleUser, Content: "patch and test", Timestamp: start.Add(6 * time.Minute)},
+				{Ordinal: 7, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(7 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":40}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx4", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const path = "main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({cmd: "make", workdir: %q});`, libDir)},
+				}},
+				{Ordinal: 8, Role: parser.RoleAssistant, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, Timestamp: start.Add(7 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "patch4", ToolName: "apply_patch", Category: "Edit", FilePath: "main.go"}}},
+				{Ordinal: 9, Role: parser.RoleUser, Content: "patch and wait", Timestamp: start.Add(8 * time.Minute)},
+				{Ordinal: 10, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":50}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx5", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const path = "main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({cmd: "make", workdir: %q});`, libDir)},
+				}},
+				{Ordinal: 11, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "wait5", ToolName: "wait"}}},
+				{Ordinal: 12, Role: parser.RoleAssistant, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "patch5", ToolName: "apply_patch", Category: "Edit", FilePath: "main.go"}}},
 			},
 		}
 		outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
@@ -887,7 +900,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		for _, row := range day.Hours[12].Usage.ByProject {
 			got[row.Project] += row.OutputTokens
 		}
-		assert.Equal(t, map[string]int64{"app": 10, "lib": 20, "docs": 30}, got)
+		assert.Equal(t, map[string]int64{"app": 10, "lib": 110, "docs": 30}, got)
 	})
 }
 

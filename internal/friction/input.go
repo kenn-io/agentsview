@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -109,7 +110,11 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	})
 
 	msgTime := make(map[int]time.Time, len(msgs))
+	patchEvents := make(map[int]bool)
 	for _, m := range msgs {
+		if m.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			patchEvents[m.Ordinal] = true
+		}
 		if _, ok := msgTime[m.Ordinal]; !ok {
 			msgTime[m.Ordinal] = m.Timestamp
 		}
@@ -188,6 +193,12 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	for _, c := range calls {
 		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
+		if patchEvents[c.MessageOrdinal] {
+			if in.Patterns.IterationExcluded == nil {
+				in.Patterns.IterationExcluded = make(map[int]bool)
+			}
+			in.Patterns.IterationExcluded[len(in.Patterns.Calls)-1] = true
+		}
 		ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
 	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, ordinals)

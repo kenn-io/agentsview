@@ -14,7 +14,7 @@ import (
 
 // RulesVersion identifies the finding rule set. Bump it whenever the
 // persisted output can change for the same input.
-const RulesVersion = "friction-v3"
+const RulesVersion = "friction-v4"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
@@ -141,8 +141,9 @@ type Message struct {
 // pattern detectors.
 type PatternInput struct {
 	Calls              []signals.ToolCallRow
-	CallTimes          []time.Time // parallel to Calls
-	UserOrdinals       []int       // real user turns reset iteration runaway
+	IterationExcluded  map[int]bool // indexes in Calls that are derived events
+	CallTimes          []time.Time  // parallel to Calls
+	UserOrdinals       []int        // real user turns reset iteration runaway
 	CompactBoundaries  []int
 	BoundaryTimes      []time.Time
 	MidTaskCompactions int

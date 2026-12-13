@@ -12,6 +12,7 @@ func TestRulesVersionCurrent(t *testing.T) {
 		SkippedRulesVersion:   true,
 		"friction-v10":        true,
 		"friction-v2":         false,
+		"friction-v3":         false,
 		"":                    false,
 		"friction-v2:skipped": false,
 	} {
