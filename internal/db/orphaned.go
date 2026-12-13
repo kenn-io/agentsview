@@ -2169,10 +2169,8 @@ func (d *DB) CopySessionMetadataFrom(
 		// A removed checkout can change the discovered root to a nested cwd.
 		// Match recovered evidence by session, then rebuild the old key from
 		// surviving snapshots under their current project assignments.
-		oldRecordedRemote := "''"
-		if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", "recorded_git_remote") {
-			oldRecordedRemote = "old.recorded_git_remote"
-		}
+		oldRecordedRemote := oldSnapshotColumnOr(ctx, tx, "recorded_git_remote", "''")
+		oldPathExact := oldSnapshotColumnOr(ctx, tx, "path_exact", "0")
 		rows, err := tx.QueryContext(ctx, `
 			SELECT project, machine, root_path, git_remote
 			FROM main.project_identity_observations
@@ -2188,7 +2186,7 @@ func (d *DB) CopySessionMetadataFrom(
 				  AND main.project_identity_observations.project IN (old.project, previous.project)
 				  AND fresh.recorded_git_remote != '' AND fresh.remote_resolution = 'resolved'
 				  AND fresh.git_remote != ''
-				  AND (old.git_remote = '' OR (fresh.path_exact = 1 AND fresh.git_remote != old.git_remote
+				  AND (old.git_remote = '' OR ((fresh.path_exact = 1 OR NOT `+oldPathExact+`) AND fresh.git_remote != old.git_remote
 					AND (`+oldRecordedRemote+` = '' OR `+oldRecordedRemote+` = fresh.recorded_git_remote)))
 			  )`)
 		if err != nil {
@@ -3424,6 +3422,15 @@ func oldDBHasColumn(ctx context.Context, tx *sql.Tx, table, column string) bool 
 		table, column,
 	).Scan(&exists)
 	return err == nil && exists
+}
+
+// oldSnapshotColumnOr names an old_db snapshot column aliased as old, or
+// fallback when that database predates it.
+func oldSnapshotColumnOr(ctx context.Context, tx *sql.Tx, column, fallback string) string {
+	if oldDBHasColumn(ctx, tx, "session_project_identity_snapshots", column) {
+		return "old." + column
+	}
+	return fallback
 }
 
 // retiredCodexTargetSQL yields the canonical page ID that replaced the Codex
