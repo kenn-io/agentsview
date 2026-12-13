@@ -89,6 +89,14 @@ func (c RawToolCall) row() signals.ToolCallRow {
 	}
 }
 
+func (c RawToolCall) rowFor(patchEvents map[int]bool) signals.ToolCallRow {
+	r := c.row()
+	if patchEvents[c.MessageOrdinal] {
+		r.SourceSubtype = parser.SourceSubtypeCodexPatchEvent
+	}
+	return r
+}
+
 // NoiseToolName is the name the expected-noise allowlist matches
 // (spec §6.3): "bash" for any Bash-category call, otherwise the
 // lowercased tool name.
@@ -190,7 +198,7 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	}
 
 	for _, c := range calls {
-		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
+		in.Patterns.Calls = append(in.Patterns.Calls, c.rowFor(patchEvents))
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
 		if patchEvents[c.MessageOrdinal] {
 			if in.Patterns.IterationExcluded == nil {

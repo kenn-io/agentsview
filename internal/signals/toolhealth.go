@@ -2,6 +2,7 @@ package signals
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
@@ -193,7 +194,7 @@ type ToolRun struct {
 // RetryRuns returns every maximal retry run in call order. It is the
 // per-occurrence form of countRetries: countRetries == Σ(Count-1).
 func RetryRuns(calls []ToolCallRow) []ToolRun {
-	var runs []ToolRun
+	runs, calls := []ToolRun(nil), retryCalls(calls)
 	start := 0
 	for i := 1; i <= len(calls); i++ {
 		if i < len(calls) && sameRetryInput(calls[i-1], calls[i]) {
@@ -210,6 +211,14 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 		start = i
 	}
 	return runs
+}
+
+// retryCalls drops Codex patch presentation rows, which sit between calls
+// without being model tool calls and must not break a retry run.
+func retryCalls(calls []ToolCallRow) []ToolCallRow {
+	return slices.DeleteFunc(slices.Clone(calls), func(c ToolCallRow) bool {
+		return c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent
+	})
 }
 
 // sameRetryInput reports whether b repeats a. A call without retained
