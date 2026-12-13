@@ -763,11 +763,7 @@ func fullRecencySearchIDs(t *testing.T, d *DB, f SearchFilter) []string {
 	f.Query, f.Sort = "alpha", "recency"
 	page, _, err := d.searchAttempt(t.Context(), f, false, false)
 	require.NoError(t, err)
-	var ids []string
-	for _, hit := range page.Results {
-		ids = append(ids, hit.SessionID)
-	}
-	return ids
+	return searchResultIDs(page.Results)
 }
 
 func nameBoundFixture(t *testing.T) *DB {
@@ -917,11 +913,7 @@ func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 		assert.Equal(t, "m3", page.Results[1].SessionID)
 		assert.Equal(t, 4, page.NextCursor)
 		assert.True(t, read["alpha title title-new"])
-		// With a project filter the candidate attempt walks the project index
-		// and matches every opening, so only the unfiltered search shows the skip.
-		if project == "" {
-			assert.False(t, read["alpha title title-old"])
-		}
+		assert.False(t, read["alpha title title-old"])
 	}
 }
 

@@ -701,7 +701,10 @@ func (db *DB) searchAttempt(
 	nameCandidateClause := ""
 	if len(recentIDs) > 0 {
 		imageCandidateClause = "AND o.session_id IN (SELECT id FROM recent_page)"
-		nameCandidateClause = "AND s.id IN (SELECT id FROM recent_page)"
+		// By rowid, so the project index can't make SQLite read the
+		// openings of sessions outside the candidates.
+		nameCandidateClause = `AND s.rowid IN (SELECT x.rowid
+			FROM recent_page CROSS JOIN sessions x ON x.id = recent_page.id)`
 	}
 	args = append(args, f.Query)
 	args = append(args, nameProjectArgs...)
