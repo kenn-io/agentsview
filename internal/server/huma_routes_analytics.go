@@ -116,6 +116,9 @@ func (s *Server) analyticsFilterFromInput(ctx context.Context, in AnalyticsFilte
 	if err != nil {
 		return db.AnalyticsFilter{}, serverError(err)
 	}
+	if n, ok := s.db.(interface{ NoteAnalyticsTimezone(string) }); ok {
+		n.NoteAnalyticsTimezone(tz)
+	}
 	return db.AnalyticsFilter{
 		From:             from,
 		To:               to,

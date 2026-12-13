@@ -13,6 +13,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
 
@@ -525,10 +526,8 @@ func (a recallSearcherAdapter) SearchRecall(
 		return nil, false, db.RecallVectorSnapshot{}, translateRecallSearchError(err)
 	}
 	if stale {
-		return nil, false, db.RecallVectorSnapshot{}, fmt.Errorf(
-			"%w: recall index is stale: run 'agentsview index embeddings build --store recall'",
-			db.ErrSemanticUnavailable,
-		)
+		return nil, false, db.RecallVectorSnapshot{}, staleIndexError(ctx, a.ix, space, translateRecallSearchError,
+			"recall index is stale: if it isn't rebuilding automatically, run 'agentsview index embeddings build --store recall'")
 	}
 	hits, exhausted, err := a.ix.SearchPage(ctx, a.enc, query, limit)
 	if err != nil {
@@ -664,9 +663,8 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 			fmt.Errorf("checking embedding index staleness: %w", err))
 	}
 	if stale {
-		return nil, 0, db.NewSemanticUnavailableError(
-			"index is stale (embedding config changed): run " +
-				"'agentsview index embeddings build --full-rebuild'")
+		return nil, 0, staleIndexError(ctx, a.ix, a.space, translateSearchError,
+			"index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
 	}
 
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
@@ -743,6 +741,24 @@ func translateSearchError(err error) error {
 	}
 }
 
+// staleIndexError reports build progress when a replacement index is being
+// built, and otherwise returns the rebuild guidance.
+func staleIndexError(
+	ctx context.Context, ix *vector.Index, space embedmodel.Descriptor,
+	translate func(error) error, guidance string,
+) error {
+	if err := ix.ReplacementProgress(ctx, space); err != nil {
+		translated := translate(err)
+		if _, building := errors.AsType[*vector.BuildingError](err); building {
+			if progress, ok := errors.AsType[*db.SemanticUnavailableError](translated); ok {
+				return db.NewSemanticUnavailableError(progress.Reason + "; " + guidance)
+			}
+		}
+		return translated
+	}
+	return db.NewSemanticUnavailableError(guidance)
+}
+
 // translateRecallSearchError preserves the shared semantic error taxonomy but
 // replaces message-store build guidance with Recall's explicit store selector.
 func translateRecallSearchError(err error) error {
@@ -776,6 +792,63 @@ type vectorServing struct {
 	RecallScheduler        *embedScheduler
 	RecallMutationNotify   func()
 	Close                  func() error
+}
+
+// installGranite30M downloads and verifies the Granite 30M model under an idle
+// lease, so waiting between retries never keeps the daemon awake.
+func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
+	release, ok := idle.BeginWork()
+	if !ok {
+		return errors.New("daemon is draining")
+	}
+	defer release()
+	dir, err := embedlocal.DefaultDir()
+	if err != nil {
+		return err
+	}
+	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
+	return err
+}
+
+// needsLocalMigration reports whether a Nomic setup still awaits Granite.
+// Retained Nomic files count only while no Granite generation is live.
+func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, error) {
+	granite := false
+	for _, ix := range indexes {
+		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		if err != nil || nomic {
+			return nomic, err
+		}
+		found, err := ix.HasLiveModel(ctx, embedlocal.Granite30MModel)
+		if err != nil {
+			return false, err
+		}
+		granite = granite || found
+	}
+	return !granite && localModelUsable(ctx, embedlocal.TextModel), nil
+}
+
+func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify func(), retryInterval time.Duration, indexes ...*vector.Index) {
+	need, err := needsLocalMigration(ctx, indexes...)
+	if err != nil {
+		log.Printf("search by meaning: check existing index: %v", err)
+		return
+	}
+	if !need {
+		return
+	}
+	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("search by meaning: migrate local model: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retryInterval):
+		}
+	}
+	notify()
 }
 
 // setupVectorServing acquires vectors.write.lock, opens vectors.db
@@ -892,9 +965,35 @@ func setupVectorServing(
 	recallScheduler := newEmbedScheduler(
 		recallMgr, embedDebounceInterval, recallBackstop(cfg, backstop), false, idle,
 	)
-	if cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0 {
+	var migrationDone chan struct{}
+	messageAuto := cfg.Vector.Embed.RunAfterSyncEnabled() || backstop > 0
+	if messageAuto {
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
+	}
+	if messageAuto || cfg.Vector.Embed.Recall {
+		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
+		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
+			var automatic []*vector.Index
+			if messageAuto {
+				automatic = append(automatic, ix)
+			}
+			if cfg.Vector.Embed.Recall {
+				automatic = append(automatic, recallIX)
+			}
+			migrationDone = make(chan struct{})
+			go func() {
+				defer close(migrationDone)
+				migrateLocalModel(warmCtx, idle, func() {
+					if messageAuto {
+						scheduler.Notify()
+					}
+					if cfg.Vector.Embed.Recall {
+						recallScheduler.Notify()
+					}
+				}, time.Minute, automatic...)
+			}()
+		}
 	}
 	var recallMutationNotify func()
 	if cfg.Vector.Embed.Recall {
@@ -913,6 +1012,9 @@ func setupVectorServing(
 		RecallMutationNotify: recallMutationNotify,
 		Close: func() error {
 			stopWarm()
+			if migrationDone != nil {
+				<-migrationDone
+			}
 			warmer.wait()
 			// Shutdown, not Wait: a detached API build may be waiting out
 			// provider rate limits indefinitely and must be canceled for

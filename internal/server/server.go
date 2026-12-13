@@ -79,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 64
+	APIVersion = 66
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -2002,6 +2002,12 @@ func WithRawSyncTenant(tenant string) Option { return func(s *Server) { s.rawSyn
 // WithDaemonPersistence installs the writable local daemon's lifetime publisher.
 func WithDaemonPersistence(publish func() error) Option {
 	return func(s *Server) { s.persistDaemon = publish }
+}
+
+// WithChromeSetup installs the Chrome setup that the Import window runs. It
+// writes Chrome's files and returns the extension folder.
+func WithChromeSetup(setup func() (folder string, err error)) Option {
+	return func(s *Server) { s.chrome.setup = setup }
 }
 
 // WithDaemonRestart installs the background daemon's restart launcher.
