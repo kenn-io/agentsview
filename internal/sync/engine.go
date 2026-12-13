@@ -11834,7 +11834,7 @@ func (e *Engine) projectIdentityObservationForBackfill(
 		}
 	}
 	if session.Agent == string(parser.AgentClaude) || session.Agent == string(parser.AgentCodex) {
-		obs = unknownCheckoutIdentity(obs, session)
+		obs = unknownCheckoutIdentity(obs, session, session.Cwd)
 	}
 	return obs
 }

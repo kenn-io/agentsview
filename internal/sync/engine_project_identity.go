@@ -133,19 +133,36 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 // historicalProjectIdentity keeps the cwd and repository URL recorded by the
 // source. A checkout found today may not be the one the session ran in.
 func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
-	agent := parser.AgentType(s.Agent)
-	obs = unknownCheckoutIdentity(obs, s)
-	if (agent == parser.AgentClaude || agent == parser.AgentCodex) &&
-		pw.sourceCwdResolution.State == parser.SourceCwdUnspecified && pw.sess.Cwd == s.Cwd {
-		_, obs.PathExact = export.NormalizeStoredRootPath(s.Cwd)
-	}
+	root, repo, exact := sourceRecordedRoot(pw, s)
+	obs = unknownCheckoutIdentity(obs, s, root)
+	obs.RepositoryPath, obs.PathExact = repo, exact
 	return obs
 }
 
-// unknownCheckoutIdentity retains the recorded cwd and discards checkout
+// sourceRecordedRoot returns the root the source recorded for the stored cwd,
+// the repository it names, and whether the source proves that root. Grok
+// records the git root holding the cwd. Claude and Codex record only the cwd,
+// which can sit inside a checkout, so it stands as the root.
+func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
+	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+		return s.Cwd, "", false
+	}
+	switch parser.AgentType(s.Agent) {
+	case parser.AgentGrok:
+		root = pw.sess.SourceRootPath
+		rel, err := filepath.Rel(root, s.Cwd)
+		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return root, root, true
+		}
+	case parser.AgentClaude, parser.AgentCodex:
+		_, exact = export.NormalizeStoredRootPath(s.Cwd)
+	}
+	return s.Cwd, "", exact
+}
+
+// unknownCheckoutIdentity pins the observation to root and discards checkout
 // details discovered on the current filesystem.
-func unknownCheckoutIdentity(obs export.ProjectIdentityObservation, s db.Session) export.ProjectIdentityObservation {
-	root := s.Cwd
+func unknownCheckoutIdentity(obs export.ProjectIdentityObservation, s db.Session, root string) export.ProjectIdentityObservation {
 	obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, "", ""
 	obs.WorktreeName, obs.WorktreeRelationship = filepath.Base(root), export.WorktreeUnknown
 	if strings.TrimSpace(s.GitBranch) == "" {

@@ -1399,13 +1399,13 @@ func upsertSessionProjectIdentitySnapshotExec(
 		confirmsStoredPaths := obs.PathExact && !existingPathExact &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			existingRepoPath == "" && existingWorktreeRoot == ""
-
+		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
 		clearsCheckout = obs.PathExact && !obs.OriginMachine && obs.GitRemote == "" && obs.RepositoryPath == "" &&
 			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
 			existing == export.ProjectResolutionResolved && existingRemote != "" &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath != "" || existingWorktreeRoot != "")
-		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout &&
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout && !adoptsSourceRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -2431,4 +2431,19 @@ func newUUIDv4() (string, error) {
 		encoded[0:8], encoded[8:12], encoded[12:16],
 		encoded[16:20], encoded[20:32],
 	), nil
+}
+
+// sourceRootAdoptsCwd reports whether a source-recorded git root replaces a
+// stored root that was only ever a cwd at or inside it: no remote, recorded
+// URL, or repository backs the stored root.
+func sourceRootAdoptsCwd(obs export.ProjectIdentityObservation, root, repoPath, worktreeRoot, remotes string) bool {
+	return obs.PathExact && obs.RepositoryPath == obs.RootPath && repoPath == "" && strings.TrimSpace(remotes) == "" &&
+		(worktreeRoot == "" || worktreeRoot == root) && storedRootWithin(root, obs.RootPath)
+}
+
+// storedRootWithin reports whether stored is root or lies under it.
+func storedRootWithin(stored, root string) bool {
+	normStored, ok1 := export.NormalizeStoredRootPath(stored)
+	normRoot, ok2 := export.NormalizeStoredRootPath(root)
+	return ok1 && ok2 && (normStored == normRoot || strings.HasPrefix(normStored, normRoot+"/"))
 }
