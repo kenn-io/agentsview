@@ -105,9 +105,12 @@ func TestReportingStartFolderLocalOriginCase(t *testing.T) {
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true, StartFolders: []string{"/home/example"}})
 	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Joint.Projects, 1)
-	for _, entry := range day.Hours[12].Joint.Projects {
-		require.True(t, entry.StartFolderOnly)
+	hour := day.Hours[12]
+	require.Contains(t, hour.Machines, "this-host")
+	require.NotEqual(t, hour.LocalMachineID, "this-host")
+	require.Len(t, hour.Machines["this-host"].Joint.Projects, 1)
+	for _, entry := range hour.Machines["this-host"].Joint.Projects {
+		require.False(t, entry.StartFolderOnly)
 	}
 }
 
