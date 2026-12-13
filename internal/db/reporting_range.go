@@ -21,6 +21,12 @@ type ReportingRange struct {
 // Use only built-in functions so ordinary SQLite clients can write the archive.
 const reportingUTCHour = `CASE WHEN timestamp GLOB '????-??-??T??:*Z' THEN substr(timestamp, 1, 13) END`
 
+// Daemon startup and read-only exports must agree on when both seeks are available.
+const reportingHourIndexesPresent = `(
+	SELECT COUNT(*) = 2 FROM sqlite_master WHERE type = 'index'
+		AND name IN ('idx_messages_reporting_hour', 'idx_tool_result_events_reporting_hour')
+)`
+
 // ExportReportingRange returns a conservative starting date and an exclusive
 // closed-hour cutoff. It reads timestamp metadata in one SQLite statement;
 // discovery does not aggregate bodies, deduplicate usage, or promise completeness.
@@ -39,10 +45,7 @@ func (db *DB) ExportReportingRange(ctx context.Context, now time.Time) (Reportin
 	var hasCursorUsage, hasHourIndexes bool
 	err = reader.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cursor_usage_events'
-	), (
-		SELECT COUNT(*) = 2 FROM sqlite_master WHERE type = 'index'
-			AND name IN ('idx_messages_reporting_hour', 'idx_tool_result_events_reporting_hour')
-	)`).Scan(&hasCursorUsage, &hasHourIndexes)
+	), `+reportingHourIndexesPresent).Scan(&hasCursorUsage, &hasHourIndexes)
 	if err != nil {
 		return ReportingRange{}, fmt.Errorf("checking reporting range schema: %w", err)
 	}

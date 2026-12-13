@@ -197,7 +197,11 @@ func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 }
 
 func TestReportingRangeSeeksEventHours(t *testing.T) {
-	d := testDB(t)
+	assertReportingRangeSeeks(t, testDB(t))
+}
+
+func assertReportingRangeSeeks(t *testing.T, d *DB) {
+	t.Helper()
 	plan := strings.Join(explainQueryPlan(t, d, reportingRangeSQL(true, true)), "\n")
 	assert.Contains(t, plan, "idx_usage_events_occurred_us (occurred_at_us>?)")
 	for _, index := range []string{"idx_messages_reporting_hour", "idx_tool_result_events_reporting_hour"} {
@@ -222,27 +226,34 @@ func TestReportingRangeBeforeAndAfterIndexBuild(t *testing.T) {
 			('active', 2, 'user', '', '2024-04-03T01:30:00+03:00')`)
 	require.NoError(t, err)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
-	check := func(want string) {
+	check := func(db *DB, want string) {
 		t.Helper()
-		got, err := d.ExportReportingRange(ctx, now)
+		got, err := db.ExportReportingRange(ctx, now)
 		require.NoError(t, err)
 		require.NotNil(t, got.EarliestDate)
 		assert.Equal(t, want, *got.EarliestDate)
 	}
-	check("2024-04-02")
-	path := d.Path()
+	check(d, "2024-04-02")
+	path, policy := d.Path(), d.ArchiveContent()
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(ctx, path)
+	d, err = OpenDaemonWithProgress(ctx, path, policy, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	check("2024-04-02")
+	require.True(t, d.DeferredMaintenancePending())
+	reader, err := OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	check(reader, "2024-04-02")
+	require.NoError(t, d.RunDeferredMaintenance(ctx))
+	check(reader, "2024-04-02")
+	assertReportingRangeSeeks(t, reader)
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp = '2024-04-02T00:30:00+02:00'
 		WHERE session_id = 'active' AND ordinal = 2`)
 	require.NoError(t, err)
-	check("2024-04-01")
+	check(d, "2024-04-01")
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'active' AND ordinal = 2`)
 	require.NoError(t, err)
-	check("2024-04-02")
+	check(d, "2024-04-02")
 }
 
 func BenchmarkReportingRange(b *testing.B) {
