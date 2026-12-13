@@ -375,4 +375,25 @@ func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
 	merged = MergeRepositoryTouchEvidence(merged, []export.ProjectReference{replacement})
 	require.Len(t, merged, 1)
 	assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
+	t.Run("remote removed then replaced", func(t *testing.T) {
+		local := old
+		identity := *old.Identity
+		identity.Kind, identity.Key, identity.NormalizedRemote = export.ProjectKindMachineRoot, "local-key", ""
+		local.Identity = &identity
+		merged := MergeRepositoryTouchEvidence([]export.ProjectReference{old}, []export.ProjectReference{local})
+		require.Len(t, merged, 1)
+		require.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
+		merged = MergeRepositoryTouchEvidence(merged, []export.ProjectReference{replacement})
+		require.Len(t, merged, 1)
+		assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
+	})
+	t.Run("changed legacy root key", func(t *testing.T) {
+		fresh := replacement
+		identity := *replacement.Identity
+		identity.RootKey = "corrected-checkout-path"
+		fresh.Identity = &identity
+		merged := MergeRepositoryTouchEvidence([]export.ProjectReference{old}, []export.ProjectReference{fresh})
+		require.Len(t, merged, 2)
+		assert.Equal(t, export.ProjectResolutionUnknown, merged[1].Resolution)
+	})
 }
