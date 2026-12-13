@@ -3847,14 +3847,37 @@ func applyColumnMigrations(
 	return nil
 }
 
+// pathEvidenceRepublishSQL gives each session with saved path evidence a new
+// conversation revision, then a new tool summary revision.
+var pathEvidenceRepublishSQL = []string{
+	`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_session_changes(session_id, revision, deleted)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id), s.deleted_at IS NOT NULL
+	 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+	 WHERE m.key = 'conversation_publication_revision'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+	 WHERE key = 'conversation_publication_revision'`,
+	`INSERT INTO archive_metadata(key, value) VALUES ('` + conversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_tool_changes(session_id, revision)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id)
+	 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+	 WHERE m.key = '` + conversationToolRevisionKey + `'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+	 WHERE key = '` + conversationToolRevisionKey + `'`,
+}
+
 // republishPathEvidenceMigration refreshes active conversation exports when
 // previously published paths become unverified. Each session gets a revision.
 func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, exec func(string, ...any) (sql.Result, error)) error {
 	var tables int
-	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes')`).Scan(&tables); err != nil {
+	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes', 'conversation_tool_changes')`).Scan(&tables); err != nil {
 		return fmt.Errorf("checking conversation export tables: %w", err)
 	}
-	if tables != 2 {
+	if tables < 2 {
 		return nil
 	}
 	var active bool
@@ -3864,17 +3887,8 @@ func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, ex
 	if !active {
 		return nil
 	}
-	for _, query := range []string{
-		`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
-		`INSERT INTO conversation_session_changes(session_id, revision, deleted)
-		 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id), s.deleted_at IS NOT NULL
-		 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
-		 WHERE m.key = 'conversation_publication_revision'
-		 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
-		`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
-		 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
-		 WHERE key = 'conversation_publication_revision'`,
-	} {
+	// Without the tool journal, its schema later journals every session.
+	for _, query := range pathEvidenceRepublishSQL[:(tables-1)*3] {
 		if _, err := exec(query); err != nil {
 			return fmt.Errorf("republishing path evidence: %w", err)
 		}
