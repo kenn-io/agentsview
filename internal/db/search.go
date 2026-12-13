@@ -697,17 +697,24 @@ func (db *DB) searchAttempt(
 		messages := 0
 		for i, n := range recentMessages {
 			if messages+n > recencyWalkMaxMessages {
-				capped, exhausted = true, false
-				recentIDs = recentIDs[:i]
+				capped = true
+				// The first shortlist stays whole: over budget, it is
+				// searched without the walk.
+				keep := i
+				if i < recencySearchSessionLimit {
+					walked = false
+					keep = min(len(recentIDs), recencySearchSessionLimit)
+				}
+				exhausted = exhausted && keep == len(recentIDs)
+				recentIDs = recentIDs[:keep]
 				break
 			}
 			messages += n
 		}
-		// The newest session alone is over budget.
-		if len(recentIDs) == 0 {
-			return SearchPage{}, true, false, nil
-		}
-		if _, err := populateBatchTemp(ctx, tx, recentIDs, 0, false, wordIntervalGap); err != nil {
+	}
+	if walked {
+		// The walk reads only the message ids, so it skips the intervals.
+		if _, err := populateBatchTemp(ctx, tx, recentIDs, 0, false, -1); err != nil {
 			return SearchPage{}, false, false, err
 		}
 	}

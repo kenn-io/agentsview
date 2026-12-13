@@ -886,15 +886,47 @@ func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
 	assert.EqualValues(t, 1, recorder.reads.Load())
 }
 
+func TestSearchRecencyOverBudgetShortlistSkipsWalk(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 8 {
+		id := fmt.Sprintf("s%d", i)
+		insertNameBoundSession(t, d, id, 20-i, false)
+		insertMessages(t, d, userMsg(id, 1, "unrelated"))
+	}
+	_, err := d.getWriter().ExecContext(t.Context(),
+		`UPDATE sessions SET message_count = 2`)
+	require.NoError(t, err)
+	// The budget would cut the 3-session shortlist after its newest session.
+	recencyWalkMaxMessages = 3
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"s0", "s1"}, searchResultIDs(want.Results))
+	pages := recordReads(t, d, "page AS MATERIALIZED")
+
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	// One read means the shortlist filled the page without the whole archive.
+	assert.EqualValues(t, 1, pages.reads.Load())
+}
+
 func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
-	// Each session counts one message, so the walk stops after two sessions.
-	recencyWalkMaxMessages = 2
+	// Each session counts one message, so the 3-session shortlist fits and the
+	// longer walk stops after five sessions.
+	recencyWalkMaxMessages = 5
 	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
 	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
 	_, retry, walkMore, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walkMore)
+	_, retry, walkMore, err = d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
 	require.NoError(t, err)
 	assert.True(t, retry)
 	assert.False(t, walkMore)
@@ -903,7 +935,7 @@ func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
 	got, err := d.Search(t.Context(), f)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	assert.EqualValues(t, 1, walks.reads.Load())
+	assert.EqualValues(t, 2, walks.reads.Load())
 }
 
 func TestSearchRecencyWalkSkipsOversizedNewestSession(t *testing.T) {

@@ -464,7 +464,8 @@ func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFi
 
 // populateBatchTemp fills temp table content_word_batch from the covering
 // index idx_messages_session_ordinal and computes merged rowid intervals in
-// content_word_intervals without crossing CGO per message row.
+// content_word_intervals without crossing CGO per message row. A negative
+// maxGap loads the ids and skips the intervals.
 func populateBatchTemp(
 	ctx context.Context, tx *sql.Tx, sessionIDs []string, baseRank int,
 	hasEmitted bool, maxGap int64,
@@ -502,6 +503,9 @@ func populateBatchTemp(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM content_word_batch WHERE id IN (SELECT id FROM content_word_emitted)`); err != nil {
 			return false, fmt.Errorf("excluding emitted word matches: %w", err)
 		}
+	}
+	if maxGap < 0 {
+		return true, nil
 	}
 	return writeBatchIntervals(ctx, tx, maxGap)
 }
