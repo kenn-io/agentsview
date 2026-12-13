@@ -229,18 +229,37 @@ describe("renderMarkdown", () => {
   });
 
   describe("file path link targets", () => {
-    const source = "[a](C:/a/tip.py) [b](tip.py:12) [c](javascript:alert(1))";
+    const paths = [
+      "C:/a/tip.py",
+      "tip.py:12",
+      "tip.py:12-20",
+      "Makefile:12",
+      "README:12",
+      "file:///home/me/app/tip.py",
+    ];
+    const source = [...paths, "javascript:alert(1)", "javascript:1"]
+      .map((target) => `[a](${target})`)
+      .join(" ");
     const targets = (html: string) =>
       [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    const stripped = Array<null>(paths.length + 2).fill(null);
 
-    it("keeps drive and line targets only when asked", () => {
-      expect(targets(renderMarkdown(source))).toEqual([null, null, null]);
+    it("keeps file path targets only when asked", () => {
+      expect(targets(renderMarkdown(source))).toEqual(stripped);
       expect(targets(renderMarkdown(source, { keepFilePathLinks: true }))).toEqual([
-        "C:/a/tip.py",
-        "tip.py:12",
+        ...paths,
+        null,
         null,
       ]);
-      expect(targets(renderMarkdown(`${source} `))).toEqual([null, null, null]);
+      expect(targets(renderMarkdown(`${source} `))).toEqual(stripped);
+    });
+
+    it("leaves query, phone, and message targets as they were", () => {
+      const others = ["?msg=3", "tel:123", "sms:123", "mailto:a@example.com"];
+      const html = renderMarkdown(others.map((target) => `[a](${target})`).join(" "), {
+        keepFilePathLinks: true,
+      });
+      expect(targets(html)).toEqual(others);
     });
   });
 

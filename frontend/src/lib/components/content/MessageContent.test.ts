@@ -174,12 +174,12 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
-  async function clickLink(target: string) {
+  async function clickLink(target: string, type = "click", button = 0) {
     await render(message({ content: `See [file](${target}).` }), {
       session: session({ agent: "codex" }),
     });
     const link = document.querySelector<HTMLAnchorElement>(".text-content a")!;
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button });
     link.dispatchEvent(event);
     await tick();
     return { link, event };
@@ -203,34 +203,62 @@ describe("MessageContent", () => {
     }
   });
 
-  it.each(["/home/me/app/tip.py:12", "/sessions/codex/x", "tip.py:12", "C:/a/tip.py"])(
-    "treats %s as a file path",
-    async (target) => {
-      const { event } = await clickLink(target);
-      expect(event.defaultPrevented).toBe(true);
-      expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(target);
-    },
-  );
+  it.each([
+    "/home/me/app/tip.py:12",
+    "/sessions/codex/x",
+    "tip.py:12",
+    "tip.py:12-20",
+    "Makefile:12",
+    "README:12",
+    "C:/a/tip.py",
+  ])("treats %s as a file path", async (target) => {
+    const { event } = await clickLink(target);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(target);
+  });
 
-  it.each(["https://example.com", "http://host/sessions/claude/abc?msg=3"])(
-    "leaves %s to the browser",
-    async (target) => {
-      // jsdom logs "not implemented" for real navigation, so cancel after the handler.
-      let prevented: boolean | undefined;
-      const stop = (event: Event) => {
-        prevented = event.defaultPrevented;
-        event.preventDefault();
-      };
-      document.addEventListener("click", stop);
-      try {
-        await clickLink(target);
-      } finally {
-        document.removeEventListener("click", stop);
-      }
-      expect(prevented).toBe(false);
-      expect(document.querySelector(".file-link-path")).toBeNull();
-    },
-  );
+  it.each([
+    ["file:///home/me/app/tip.py", "/home/me/app/tip.py"],
+    ["file:///C:/a/my%20tip.py", "C:/a/my tip.py"],
+  ])("shows the path inside %s", async (target, path) => {
+    const { event } = await clickLink(target);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(path);
+  });
+
+  it("keeps the session on a middle click and leaves a right click alone", async () => {
+    const { link, event } = await clickLink("tip.py", "auxclick", 2);
+    expect(event.defaultPrevented).toBe(false);
+    const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+    link.dispatchEvent(middle);
+    await tick();
+    expect(middle.defaultPrevented).toBe(true);
+    expect(link.nextElementSibling!.querySelector("input")!.value).toBe("tip.py");
+  });
+
+  it.each([
+    "https://example.com",
+    "http://host/sessions/claude/abc?msg=3",
+    "?msg=3",
+    "tel:123",
+    "sms:123",
+    "javascript:alert(1)",
+  ])("leaves %s to the browser", async (target) => {
+    // jsdom logs "not implemented" for real navigation, so cancel after the handler.
+    let prevented: boolean | undefined;
+    const stop = (event: Event) => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("click", stop);
+    try {
+      await clickLink(target);
+    } finally {
+      document.removeEventListener("click", stop);
+    }
+    expect(prevented).toBe(false);
+    expect(document.querySelector(".file-link-path")).toBeNull();
+  });
 
   it("adds no searchable text when showing a path", async () => {
     await render(message({ content: "See [file](tip.py)." }));

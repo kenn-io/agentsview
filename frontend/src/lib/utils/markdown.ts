@@ -973,7 +973,7 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
-  /** Keep drive-path and `name.ext:line` link targets, for callers that handle the click. */
+  /** Keep `file:`, drive-path, and `name:line` link targets, for callers that handle the click. */
   keepFilePathLinks?: boolean;
 }
 

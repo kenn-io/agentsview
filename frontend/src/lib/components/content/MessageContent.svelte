@@ -479,8 +479,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   /* The space before the path sits on the link, so a wrapped path starts at the text's left edge. */
   .markdown :global(a:has(+ .file-link-path)) { margin-right: 4px; }
   .markdown :global(.file-link-path) {
-    display: inline-flex; align-items: center; gap: 4px; max-width: 100%; vertical-align: baseline;
+    display: inline-flex; align-items: center; gap: 0; max-width: 100%; vertical-align: baseline;
   }
+  .markdown :global(.file-link-path .kit-copy-btn) { width: 22px; height: 22px; }
   .markdown :global(.file-link-path input) {
     box-sizing: content-box; min-width: 0; font-family: var(--font-mono); font-size: 0.85em; color: inherit;
     background: var(--bg-inset); border: 1px solid var(--border-muted); border-radius: 4px; padding: 0.15em 0.4em;

@@ -1,21 +1,25 @@
 import { mount, unmount } from "svelte";
 import { CopyButton } from "@kenn-io/kit-ui";
 import { m } from "../i18n/index.js";
+import { decodePathSegment } from "../stores/router.svelte.js";
 
-/** A drive path, or `name.ext:line[:column]`. Both read as a URL scheme. */
-export const LINE_OR_DRIVE_PATH = /^(?:[a-z]:(?:\/|\\|%5c)|[\w.-]+\.\w+:\d+(?::\d+)?$)/i;
+/**
+ * A `file:` URL, a drive path, or `name:line` with an optional column or end
+ * line. All read as a URL scheme, so the schemes the sanitizer allows are named.
+ */
+export const LINE_OR_DRIVE_PATH =
+  /^(?:file:|[a-z]:(?:\/|\\|%5c)|(?!(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|javascript):)[\w.-]+:\d+(?:[:-]\d+)?$)/i;
 
 function isFilePathHref(href: string): boolean {
   if (LINE_OR_DRIVE_PATH.test(href)) return true;
-  return !href.startsWith("#") && !href.startsWith("//") && !URL.canParse(href);
+  return !/^(?:#|\?|\/\/)/.test(href) && !URL.canParse(href);
 }
 
-function decodePath(href: string): string {
-  try {
-    return decodeURIComponent(href);
-  } catch {
-    return href;
-  }
+/** The path a link names: decoded, and without a `file:` URL's prefix. */
+function linkPath(href: string): string {
+  return decodePathSegment(href)
+    .replace(/^file:(?:\/\/(?:localhost)?)?(?=\/)/i, "")
+    .replace(/^\/(?=[a-z]:)/i, "");
 }
 
 /**
@@ -26,13 +30,15 @@ export function revealFileLinks(node: HTMLElement) {
   const buttons: ReturnType<typeof mount>[] = [];
 
   function handleClick(event: MouseEvent) {
+    // auxclick also fires for the right button, which keeps its context menu.
+    if (event.type === "auxclick" && event.button !== 1) return;
     const link = (event.target as Element).closest(".markdown a[href]");
     const href = link?.getAttribute("href");
     if (!link || !href || !isFilePathHref(href)) return;
     event.preventDefault();
     if (link.nextElementSibling?.classList.contains("file-link-path")) return;
 
-    const path = decodePath(href);
+    const path = linkPath(href);
     const reveal = document.createElement("span");
     reveal.className = "file-link-path";
     const input = document.createElement("input");
@@ -57,9 +63,11 @@ export function revealFileLinks(node: HTMLElement) {
   }
 
   node.addEventListener("click", handleClick);
+  node.addEventListener("auxclick", handleClick);
   return {
     destroy() {
       node.removeEventListener("click", handleClick);
+      node.removeEventListener("auxclick", handleClick);
       for (const button of buttons) void unmount(button);
     },
   };
