@@ -91,6 +91,34 @@ func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, eng
 	return ts
 }
 
+func TestQueueWatchRetryTransfersAfterWatcherReplacement(t *testing.T) {
+	batch := agentsync.WatchBatch{Paths: []string{"session.json"}}
+	var received []agentsync.WatchBatch
+	replacement := &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) {
+		received = append(received, batch)
+	}}
+	ingestion := &daemonIngestion{}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+		ingestion.mu.Lock()
+		ingestion.watchers = replacement
+		ingestion.mu.Unlock()
+	}}
+
+	assert.True(t, ingestion.QueueWatchRetry(batch))
+	assert.Equal(t, []agentsync.WatchBatch{batch}, received)
+}
+
+func TestQueueWatchRetryStopsDuringEnqueue(t *testing.T) {
+	ingestion := &daemonIngestion{}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+		ingestion.mu.Lock()
+		ingestion.stopped = true
+		ingestion.mu.Unlock()
+	}}
+
+	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
+}
+
 func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	base := t.TempDir()

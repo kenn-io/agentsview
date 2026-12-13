@@ -257,20 +257,29 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 // QueueWatchRetry hands a batch to the current watcher's retry queue.
 func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) bool {
 	d.mu.Lock()
-	watchers := d.watchers
-	if watchers == nil {
-		if !d.stopped {
+	defer d.mu.Unlock()
+	for {
+		if d.stopped {
+			return false
+		}
+		watchers := d.watchers
+		if watchers == nil {
 			d.pendingRetries = append(d.pendingRetries, batch)
+			return false
+		}
+		if watchers.queueRetry == nil {
+			return false
 		}
 		d.mu.Unlock()
-		return false
+		watchers.queueRetry(batch)
+		d.mu.Lock()
+		if d.stopped {
+			return false
+		}
+		if d.watchers == watchers {
+			return true
+		}
 	}
-	d.mu.Unlock()
-	if watchers.queueRetry == nil {
-		return false
-	}
-	watchers.queueRetry(batch)
-	return true
 }
 
 // FlushPending acknowledges fresh work from the current watcher generation.
