@@ -794,6 +794,10 @@ func TestGrokAgentHostPreservesArchiveAndSignalsWithoutSQLite(t *testing.T) {
 	restoredMsgs, err := database.GetAllMessages(t.Context(), fullID)
 	require.NoError(t, err)
 	require.Len(t, restoredMsgs, 6, "complete session.sqlite must replace archived messages")
+	assert.Equal(t, "Turn 1 restored", restoredMsgs[0].Content)
+	assert.Equal(t, "Reply 1 restored", restoredMsgs[1].Content)
+	assert.Equal(t, "Turn 2 restored", restoredMsgs[2].Content)
+	assert.Equal(t, "Reply 2 restored", restoredMsgs[3].Content)
 	assert.Equal(t, "Turn 3 restored", restoredMsgs[4].Content)
 	assert.Equal(t, "Reply 3 restored", restoredMsgs[5].Content)
 }
