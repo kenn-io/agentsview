@@ -1349,8 +1349,8 @@ const keepRebuiltLinkedWorktreeSQL = `NOT (
 	AND excluded.normalized_remote IN ('', session_project_identity_snapshots.normalized_remote)
 	AND (
 		(session_project_identity_snapshots.root_path = excluded.root_path
-			AND excluded.repository_path IN ('', excluded.root_path, session_project_identity_snapshots.repository_path)
-			AND excluded.worktree_root_path IN ('', excluded.root_path, session_project_identity_snapshots.worktree_root_path))
+			AND excluded.repository_path IN ('', excluded.root_path)
+			AND excluded.worktree_root_path IN ('', excluded.root_path))
 		OR (NOT excluded.path_exact
 			AND excluded.normalized_remote = '' AND trim(excluded.git_remote) = '' AND trim(excluded.recorded_git_remote) = ''
 			AND excluded.repository_path = '' AND excluded.worktree_root_path IN ('', excluded.root_path)

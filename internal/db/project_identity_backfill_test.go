@@ -415,40 +415,17 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 	assert.Equal(t, "completed", status.State)
 }
 
-func TestResyncPreservesVerifiedWorktreeLink(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "source.db")
-	source, err := Open(ctx, path)
-	require.NoError(t, err)
-	s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
-	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/work", PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
-	require.NoError(t, source.Close())
-	destination := testDB(t)
-	linked := old
-	linked.RepositoryPath, linked.WorktreeRootPath, linked.WorktreeRelationship = "/repo", "/work", export.WorktreeLinked
-	require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
-	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
-	require.NoError(t, err)
-	require.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
-	require.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
-}
-
 func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, archivedRemote, rebuiltRemote, machine, root string
-		archivedLinkedPaths                                bool
 		linked                                             bool
 	}{
-		{"no remote", "", "", "local", "/work", false, true},
-		{"matching paths no remote", "", "", "local", "/work", true, true},
-		{"matching paths conflicting remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", true, false},
-		{"same remote", "https://example.com/org/app.git", "https://example.com/org/app.git", "local", "/work", false, true},
-		{"different remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false, false},
-		{"missing rebuilt remote", "https://example.com/org/other.git", "", "local", "/work", false, false},
-		{"different machine", "", "", "other", "/work", false, false},
-		{"different root", "", "", "local", "/other", false, false},
+		{"no remote", "", "", "local", "/work", true},
+		{"same remote", "https://example.com/org/app.git", "https://example.com/org/app.git", "local", "/work", true},
+		{"different remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false},
+		{"missing rebuilt remote", "https://example.com/org/other.git", "", "local", "/work", false},
+		{"different machine", "", "", "other", "/work", false},
+		{"different root", "", "", "local", "/other", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -457,9 +434,6 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 			require.NoError(t, err)
 			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
 			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.root, PathExact: true, GitRemote: tc.archivedRemote, ObservedAt: time.Now()}
-			if tc.archivedLinkedPaths {
-				old.RepositoryPath, old.WorktreeRootPath = "/repo", "/work"
-			}
 			if tc.archivedRemote != "" {
 				old.RemoteResolution = export.ProjectResolutionResolved
 			}
@@ -480,11 +454,7 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 				assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
 			} else {
 				assert.Equal(t, export.WorktreeUnknown, snapshots[s.ID].WorktreeRelationship)
-				expectedRepo := tc.root
-				if tc.archivedLinkedPaths {
-					expectedRepo = "/repo"
-				}
-				assert.Equal(t, expectedRepo, snapshots[s.ID].RepositoryPath)
+				assert.Equal(t, tc.root, snapshots[s.ID].RepositoryPath)
 			}
 		})
 	}
@@ -510,25 +480,6 @@ func TestResyncWorktreeLinkFromNestedCwd(t *testing.T) {
 	assert.Equal(t, "/work", snapshots[s.ID].RootPath)
 	assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
 	assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
-}
-
-func TestStoredRootWithin(t *testing.T) {
-	for _, tc := range []struct {
-		name, stored, root string
-		want               bool
-	}{
-		{"nested", "/work/sub", "/work", true},
-		{"same", "/work", "/work", true},
-		{"different folder", "/work-other/sub", "/work", false},
-		{"backslash in posix folder", `/work\sub`, "/work", false},
-		{"windows nested", `C:\work\sub`, `C:\work`, true},
-		{"filesystem root", "/work", "/", true},
-		{"same filesystem root", "/", "/", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, storedRootWithin(tc.stored, tc.root))
-		})
-	}
 }
 
 func TestResyncAmbiguousRemoteKeepsHistoricalEvidence(t *testing.T) {

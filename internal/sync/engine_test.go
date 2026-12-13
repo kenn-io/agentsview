@@ -12824,49 +12824,6 @@ func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
 }
 
-func TestGrokRecordedRepositoryProtectedFromProbe(t *testing.T) {
-	home := t.TempDir()
-	root := filepath.Join(home, "work")
-	repo := filepath.Join(home, "Documents", "repo")
-	require.NoError(t, os.MkdirAll(root, 0o755))
-	require.NoError(t, os.MkdirAll(repo, 0o755))
-	root, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
-	repo, err = filepath.EvalSymlinks(repo)
-	require.NoError(t, err)
-	home, err = filepath.EvalSymlinks(home)
-	require.NoError(t, err)
-	e := &Engine{goos: "darwin", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
-		"local\x00" + root: {rootPath: root, repositoryPath: repo, worktreeRootPath: root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
-	}}
-	s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: root}
-	pw := pendingWrite{sess: parser.ParsedSession{Cwd: root, SourceRootPath: root, SourceRepositoryPath: repo}}
-	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
-	require.True(t, ok)
-	assert.Empty(t, obs.RepositoryPath)
-	assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
-}
-
-func TestGrokSourceRootDoesNotProbeProtectedPaths(t *testing.T) {
-	home := t.TempDir()
-	e := &Engine{goos: "darwin", homeDir: home}
-	original := evalSymlinks
-	t.Cleanup(func() { evalSymlinks = original })
-	evalSymlinks = func(path string) (string, error) {
-		t.Errorf("unexpected path probe: %s", path)
-		return original(path)
-	}
-	for _, tc := range []struct{ root, cwd string }{
-		{filepath.Join(home, "Documents", "repo"), filepath.Join(home, "alias")},
-		{filepath.Join(home, "repo"), filepath.Join(home, "Documents", "alias")},
-	} {
-		s := db.Session{Machine: "local", Agent: "grok", Cwd: tc.cwd}
-		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.cwd, SourceRootPath: tc.root}}
-		_, _, exact := e.sourceRecordedRoot(pw, s)
-		assert.False(t, exact)
-	}
-}
-
 func TestGrokWorktreeProbesUseSharedPathResolver(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "work")

@@ -1405,7 +1405,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			(existingNormalizedRemote == "" || existingNormalizedRemote == obs.NormalizedRemote) &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			(existingRepoPath == "" || existingRepoPath == existingRoot || existingRepoPath == obs.RepositoryPath) &&
-			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot || existingWorktreeRoot == obs.WorktreeRootPath)
+			(existingWorktreeRoot == "" || existingWorktreeRoot == existingRoot)
 		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
 		adoptsLinkedRoot := obs.PathExact && obs.WorktreeRelationship == export.WorktreeLinked && !existingPathExact &&
 			existing != export.ProjectResolutionAmbiguous && existingMachine == obs.Machine &&
@@ -1426,7 +1426,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 					return fmt.Errorf("verifying linked worktree paths: %w", err)
 				}
 			}
-			if err := recordPreservedEvidenceExec(ctx, tx, obs, confirmsStoredPaths, existingRecordedRemote); err != nil {
+			if err := recordPreservedEvidenceExec(
+				ctx, tx, obs, confirmsStoredPaths, existingRecordedRemote,
+			); err != nil {
 				return err
 			}
 			// Advance observed_at when a verified live checkout re-confirms the

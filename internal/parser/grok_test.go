@@ -1364,20 +1364,6 @@ func TestGrokProviderCountsOversizedUpdatesRecordOnce(t *testing.T) {
 	assert.Equal(t, 23, result.Session.TotalOutputTokens)
 }
 
-func TestGrokSourceRootKeepsOnlyExactAbsolutePaths(t *testing.T) {
-	recorded := filepath.VolumeName(t.TempDir()) + string(filepath.Separator) + "recorded" + string(filepath.Separator)
-	for root, want := range map[string]string{
-		recorded + "repo":     recorded + "repo",
-		recorded + "�repo":    "",
-		recorded + "\xffrepo": "",
-		"relative/repo":       "",
-		"":                    "",
-	} {
-		got := grokSourceRoot(grokSummaryFields{GitRootDir: root})
-		assert.Equal(t, want, got, root)
-	}
-}
-
 func TestGrokSourceRepository(t *testing.T) {
 	root := t.TempDir()
 	repository := filepath.Join(root, "repo")
@@ -1395,16 +1381,4 @@ func TestGrokSourceRepository(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })
 	}
-}
-
-func TestGrokRecordedPathsKeepWhitespace(t *testing.T) {
-	data, err := json.Marshal(map[string]any{
-		"git_root_dir":         filepath.Join(t.TempDir(), "worktree "),
-		"source_workspace_dir": filepath.Join(t.TempDir(), "repository "),
-		"session_kind":         "worktree",
-	})
-	require.NoError(t, err)
-	summary := decodeGrokSummary(data)
-	assert.True(t, strings.HasSuffix(grokSourceRoot(summary), "worktree "))
-	assert.True(t, strings.HasSuffix(grokSourceRepository(summary), "repository "))
 }

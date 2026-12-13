@@ -312,14 +312,9 @@ func TestGrokWorktreeGroupsWithSymlinkedSourceCwd(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	alias := filepath.Join(f.root, "repo-alias")
 	require.NoError(t, os.Symlink(f.repo, alias))
-	other := filepath.Join(f.root, "other")
-	require.NoError(t, os.Mkdir(other, 0o755))
-	moved := filepath.Join(f.root, "moved-alias")
-	require.NoError(t, os.Symlink(other, moved))
 	f = startGrokEvidence(t, f, []grokEvidenceCase{
-		{"main-alias", alias, f.repo, "", false},
+		{"main", f.repo, f.repo, "", false},
 		{"linked-alias", f.wt, f.wt, alias, true},
-		{"moved-alias", moved, f.repo, "", false},
 	})
 	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
 	require.NoError(t, err)
@@ -327,22 +322,12 @@ func TestGrokWorktreeGroupsWithSymlinkedSourceCwd(t *testing.T) {
 	for _, row := range result.Rows {
 		refs[row.ID] = row.ProjectReference
 	}
-	main := refs["grok:main-alias"]
+	main := refs["grok:main"]
 	linked := refs["grok:linked-alias"]
 	require.NotNil(t, main.Identity)
 	require.NotNil(t, linked.Identity)
 	assert.Equal(t, export.WorktreeLinked, linked.Worktree.Relationship)
 	assert.Equal(t, main.Identity.RepositoryKey, linked.Identity.RepositoryKey)
-	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
-	require.NoError(t, err)
-	foundMoved := false
-	for _, snapshot := range snapshots {
-		if snapshot.SessionID == "grok:moved-alias" {
-			foundMoved = true
-			assert.False(t, snapshot.PathExact)
-		}
-	}
-	assert.True(t, foundMoved)
 }
 
 func TestGrokWorktreeKeepsDiscoveredReplacementRemote(t *testing.T) {

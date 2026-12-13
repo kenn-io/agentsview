@@ -130,9 +130,12 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	return obs, ok
 }
 
-// withSourceRecordedRoot retains the checkout found on disk and verifies the source root.
+// withSourceRecordedRoot marks the observation's root verified when the
+// source recorded that same folder. With no checkout on disk, the root the
+// source recorded stands in for the repository. A Grok linked worktree keeps
+// its link only when its recorded root and checkout are the ones on disk.
 func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
-	root, repo, exact := e.sourceRecordedRoot(pw, s)
+	root, repo, exact := sourceRecordedRoot(pw, s)
 	if parser.AgentType(s.Agent) == parser.AgentGrok && obs.WorktreeRelationship == export.WorktreeLinked {
 		if exact && pw.sess.SourceRepositoryPath != "" && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, pw.sess.SourceRepositoryPath) {
 			source, sourceErr := evalSymlinks(pw.sess.SourceRepositoryPath)
@@ -153,16 +156,19 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 	return obs
 }
 
-// sourceRecordedRoot returns the root the source recorded for the stored cwd.
-func (e *Engine) sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
+// sourceRecordedRoot returns the root the source recorded for the stored cwd,
+// the repository it names, and whether the source proves that root. Grok
+// records the git root holding the cwd. Claude and Codex record only the cwd,
+// which can sit inside a checkout, so it stands as the root.
+func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
 	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
 		return s.Cwd, "", false
 	}
 	switch parser.AgentType(s.Agent) {
 	case parser.AgentGrok:
 		root = pw.sess.SourceRootPath
-		if root != "" && filepath.IsAbs(s.Cwd) && (lexicalPathContains(root, s.Cwd) ||
-			(e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, s.Cwd) && e.snapshotRootContainsCwd(root, s.Cwd))) {
+		rel, err := filepath.Rel(root, s.Cwd)
+		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return root, root, true
 		}
 	case parser.AgentClaude, parser.AgentCodex:
