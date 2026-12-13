@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -110,6 +111,20 @@ type ToolCall struct {
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
 	Rendering string `json:"-"`
+	// Commands lists the shell commands a Codex code-mode script runs. It is
+	// read from InputJSON when the call is encoded and never persisted.
+	Commands []string `json:"commands,omitempty"`
+}
+
+// MarshalJSON adds Commands, leaving the stored script as the call's input.
+//
+
+func (c ToolCall) MarshalJSON() ([]byte, error) {
+	type toolCallAlias ToolCall
+	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
+		c.Commands = parser.CodeModeCommands(c.InputJSON)
+	}
+	return json.Marshal(toolCallAlias(c))
 }
 
 // ToolResult holds a tool_result content block for pairing.

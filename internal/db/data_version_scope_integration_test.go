@@ -3381,3 +3381,57 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 	require.NotNil(t, stopped.TerminationStatus)
 	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
 }
+
+func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const patched = "eeeeeeee-1111-4111-8111-111111111111"
+	const plain = "eeeeeeee-2222-4222-8222-222222222222"
+	script := `await tools.exec_command({cmd: "go test ./..."});
+await tools . apply_patch("*** Begin Patch\n*** Update File: a.go\n*** Add File: b.go\n*** End Patch");`
+	for id, input := range map[string]string{patched: script, plain: `await tools.exec_command({cmd: "ls"});`} {
+		encoded, err := json.Marshal(input)
+		require.NoError(t, err)
+		dbtest.WriteTestFile(t, filepath.Join(root, "rollout-2026-12-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-12-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "test and patch", "2026-12-01T10:00:01Z"),
+			`{"timestamp":"2026-12-01T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":`+string(encoded)+`}}`,
+		)))
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Put the archive back in the state the version 224 parser left.
+	previous := db.CurrentDataVersion() - 1
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE category = 'Edit'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", previous, previous))
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	edits, err := database.RecentEdits(ctx, db.RecentEditsParams{})
+	require.NoError(t, err)
+	var files []string
+	for _, file := range edits.Files {
+		files = append(files, file.FilePath)
+		require.NotEmpty(t, file.Edits)
+		assert.Equal(t, "codex:"+patched, file.Edits[0].SessionID)
+	}
+	assert.ElementsMatch(t, []string{"a.go", "b.go"}, files)
+}

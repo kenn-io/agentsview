@@ -802,9 +802,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Icodemate in place.)
 // (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
 // the session awaiting_user; reparse Claude in place.)
+// (225: add an Edit call per file a Codex code-mode script patches; reparse
+// the Codex parser's providers in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 224
+	dataVersion                         = 225
 )
 
 const archiveOnlyVersionBase = 1 << 20

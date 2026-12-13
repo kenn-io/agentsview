@@ -1007,3 +1007,58 @@ it("mounts tracked Docbank rows for tool output and history events", async () =>
   await click(".history-header");
   expect(document.querySelectorAll(".docbank-matches")).toHaveLength(2);
 });
+
+describe("ToolBlock Codex code-mode calls", () => {
+  const script = 'const r = await tools.exec_command({cmd: "go test ./..."});\ntext(r.output);';
+  const result = JSON.stringify([
+    { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+    { type: "input_text", text: "ok  example/pkg" },
+  ]);
+  const exec = (rest: Partial<ToolCall> = {}): ToolCall => ({
+    call_index: 0,
+    category: "Bash",
+    tool_name: "exec",
+    input_json: script,
+    commands: ["go test ./..."],
+    result_content: result,
+    ...rest,
+  });
+  async function open(toolCall: ToolCall, searchScope?: { ordinal: number; callIdx: number }) {
+    await render({ toolCall, searchScope });
+    await click(".tool-header");
+    await click(".output-header");
+  }
+
+  it("shows the commands and printed text, and copies the stored script and result", async () => {
+    await open(exec());
+    expect(text(".tool-header .tool-preview")).toContain("$ go test ./...");
+    expect(text(".tool-command")).toBe("go test ./...");
+    expect(text(".output-content")).toBe("ok  example/pkg");
+    await click(".input-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(script);
+    await click(".output-copy");
+    expect(copyToClipboardMock).toHaveBeenLastCalledWith(result);
+  });
+
+  it("shows the stored script and result during find", async () => {
+    searchState.active = true;
+    await open(exec(), { ordinal: 1, callIdx: 0 });
+    expect(text(".tool-content")).toBe(script);
+    expect(text(".output-content")).toBe(result);
+  });
+
+  it("shows the status when nothing was printed", async () => {
+    const status = "Script completed\nWall time 0.1 seconds\nOutput:\n";
+    await open(exec({ result_content: JSON.stringify([{ type: "input_text", text: status }]) }));
+    expect(text(".output-content")).toBe(status);
+  });
+
+  it("leaves a result holding an image as stored", async () => {
+    const withImage = JSON.stringify([
+      { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+      { type: "input_image", image_url: SMALL_PNG_DATA_URI },
+    ]);
+    await open(exec({ result_content: withImage }));
+    expect(text(".output-content")).toBe(withImage);
+  });
+});

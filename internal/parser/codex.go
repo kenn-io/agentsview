@@ -356,7 +356,12 @@ func (b *codexSessionBuilder) refreshPendingCallPositions() {
 	positionsByID := make(map[string][]ParsedToolCallPosition)
 	for _, msg := range b.sink.Messages() {
 		for callIndex, call := range msg.ToolCalls {
-			if call.ToolUseID == "" {
+			// Calls split from one provider call share its ID; the first
+			// holds the result.
+			if call.ToolUseID == "" || slices.ContainsFunc(
+				msg.ToolCalls[:callIndex],
+				func(prior ParsedToolCall) bool { return prior.ToolUseID == call.ToolUseID },
+			) {
 				continue
 			}
 			positionsByID[call.ToolUseID] = append(
@@ -1066,6 +1071,9 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
+	if name == "exec" {
+		toolCalls = append(toolCalls, codexCodeModeEditCalls(call)...)
+	}
 	if name == "apply_patch" {
 		// The patch body is the only place the paths appear, and one
 		// patch can touch several files. Emit a call per file so
@@ -1623,6 +1631,29 @@ func formatCodexApplyPatchCall(
 		return header + "\n" + preview
 	}
 	return header
+}
+
+// codexCodeModeEditCalls returns an apply_patch call per file named by each
+// literal patch a code-mode exec script applies, so those edits read and group
+// like top-level apply_patch calls. The exec call keeps the script and result.
+func codexCodeModeEditCalls(exec ParsedToolCall) []ParsedToolCall {
+	var edits []ParsedToolCall
+	for _, call := range CodeModeCalls(exec.InputJSON) {
+		if call.Tool != "apply_patch" {
+			continue
+		}
+		patch := call.Patch()
+		for _, file := range extractPatchedFiles(patch) {
+			edits = append(edits, ParsedToolCall{
+				ToolUseID: exec.ToolUseID,
+				ToolName:  "apply_patch",
+				Category:  NormalizeToolCategory("apply_patch"),
+				InputJSON: patch,
+				FilePath:  file,
+			})
+		}
+	}
+	return edits
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in

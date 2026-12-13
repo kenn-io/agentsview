@@ -154,6 +154,23 @@ function displayToolResultArray(content: string, mode: ToolResultDisplayMode): s
   return hasImage ? text.join("\n\n") : content;
 }
 
+const CODE_MODE_STATUS = /^Script [^\n]*\nWall time [^\n]*\nOutput:\n$/;
+
+/** The text a Codex code-mode script printed, without the status block Codex
+ * puts first, or that status when the script printed nothing. Null for any
+ * other result, including one holding an image. */
+export function codeModePrinted(content: string): string | null {
+  const texts: string[] = [];
+  for (const block of parseBlockArray(content) ?? []) {
+    const { type, text } = (block ?? {}) as { type?: unknown; text?: unknown };
+    if ((type !== "input_text" && type !== "text") || typeof text !== "string") return null;
+    texts.push(text);
+  }
+  const [status, ...printed] = texts;
+  if (status === undefined || !CODE_MODE_STATUS.test(status)) return null;
+  return printed.length > 0 ? printed.join("\n") : status;
+}
+
 /** Image sources a tool result holds, in block order: inline data URIs for
  * retained images and asset:// references for offloaded ones. Dropped images
  * have no source. */

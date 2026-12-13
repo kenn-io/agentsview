@@ -87,4 +87,14 @@ describe("ParallelGroup", () => {
 
     unmount(component);
   });
+
+  it("renders calls that share a tool use ID", async () => {
+    const component = mount(ParallelGroup, {
+      target: document.body,
+      props: { toolCalls: [makeToolCall("a"), makeToolCall("a")] },
+    });
+    await tick();
+    expect(document.querySelectorAll(".tool-block")).toHaveLength(2);
+    await unmount(component);
+  });
 });

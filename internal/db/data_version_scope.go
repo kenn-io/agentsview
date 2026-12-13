@@ -120,6 +120,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	222:                    {parser.AgentFx}, // Preserve complete local file-result evidence.
 	223:                    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	224:                    {parser.AgentClaude},
+	225:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -131,6 +132,8 @@ var dataVersionSessionScopes = map[int]string{
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
 	224: transcriptContains("<synthetic>"),
+	// A script can write tools . apply_patch, so match the tool name alone.
+	225: transcriptContains("apply_patch"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

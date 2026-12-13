@@ -51,7 +51,8 @@
         })}
       </span>
     </div>
-    {#each calls as call, i (call.tool_use_id)}
+    <!-- Calls split from one provider call share its ID. -->
+    {#each calls as call, i (i)}
       {@const isLastLive = isLive && i === calls.length - 1}
       <CallRow
         {call}

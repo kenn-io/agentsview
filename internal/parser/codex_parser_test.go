@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image/color"
@@ -4476,4 +4477,96 @@ func TestCodexNativePreviewAfterImport(t *testing.T) {
 			assert.Equal(t, prompt, messages[1].Content)
 		})
 	}
+}
+
+// codeModeExecCall returns a Codex code-mode exec call line.
+func codeModeExecCall(t *testing.T, callID, script string) string {
+	t.Helper()
+	input, err := json.Marshal(script)
+	require.NoError(t, err)
+	return `{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"` +
+		callID + `","name":"exec","input":` + string(input) + `}}`
+}
+
+const codeModeTwoFileScript = `const r = await tools.exec_command({cmd: "go test ./..."});
+const patch = "*** Begin Patch\n*** Update File: a.go\n@@\n-old\n+new\n*** Add File: b.go\n+package b\n*** End Patch";
+await tools.apply_patch(patch);
+text(r.output);`
+
+func TestCodexCodeModeExecCalls(t *testing.T) {
+	const output = `[{"type":"input_text","text":"Script completed\nWall time 0.1 seconds\nOutput:\n"},{"type":"input_text","text":"ok"}]`
+	outputLine := `{"timestamp":"2026-07-08T03:20:44.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_exec","output":` + output + `}}`
+	parse := func(t *testing.T, lines ...string) []ParsedMessage {
+		t.Helper()
+		content := testjsonl.JoinJSONL(append([]string{
+			testjsonl.CodexSessionMetaJSON("code-mode", "/workspace/project", "codex-tui", tsEarly),
+			testjsonl.CodexMsgJSON("user", "test and patch", tsEarlyS1),
+		}, lines...)...)
+		_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+		require.Len(t, msgs, 2)
+		return msgs
+	}
+
+	t.Run("literal patch adds an Edit call per file", func(t *testing.T) {
+		calls := parse(t, codeModeExecCall(t, "call_exec", codeModeTwoFileScript), outputLine)[1].ToolCalls
+
+		assertToolCalls(t, calls, []ParsedToolCall{
+			{ToolUseID: "call_exec", ToolName: "exec", Category: "Bash"},
+			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
+			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
+		})
+		assert.Equal(t, codeModeTwoFileScript, calls[0].InputJSON)
+		assert.Equal(t, "a.go", calls[1].FilePath)
+		assert.Equal(t, "b.go", calls[2].FilePath)
+		assert.Contains(t, calls[2].InputJSON, "*** Begin Patch")
+		assert.Empty(t, calls[1].Rendering)
+		require.Len(t, calls[0].ResultEvents, 1)
+		assert.Equal(t, output, calls[0].ResultEvents[0].Content)
+		assert.Empty(t, calls[1].ResultEvents)
+		assert.Empty(t, calls[2].ResultEvents)
+	})
+
+	t.Run("runtime-built patch adds no Edit call", func(t *testing.T) {
+		calls := parse(t, codeModeExecCall(t, "call_exec", `await tools.apply_patch(makePatch());`))[1].ToolCalls
+
+		assertToolCalls(t, calls, []ParsedToolCall{
+			{ToolUseID: "call_exec", ToolName: "exec", Category: "Bash"},
+		})
+	})
+}
+
+func TestCodexCodeModeLateResultStaysOnExecCall(t *testing.T) {
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a0a"
+	prefix := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
+		testjsonl.CodexMsgJSON("user", "test and patch", tsEarlyS1),
+		codeModeExecCall(t, "call_exec", codeModeTwoFileScript),
+	)
+	root := t.TempDir()
+	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	source := requireCodexProviderSource(t, provider, uuid)
+	fingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: fingerprint})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(
+		testjsonl.CodexFunctionCallOutputJSON("call_exec", "late result", "2026-08-02T09:00:06Z"),
+	))
+	fingerprint, err = provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	incremental, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+		Source: source, Fingerprint: fingerprint, SessionID: "codex:" + uuid,
+		Offset: int64(len(prefix)), StartOrdinal: 2,
+		Seed: outcome.Results[0].Result.Checkpoint,
+	})
+	require.NoError(t, err)
+	require.Equal(t, IncrementalApplied, status)
+	require.Len(t, incremental.ToolCallUpdates, 1)
+	assert.True(t, incremental.ToolCallUpdates[0].TargetKnown)
+	assert.Equal(t, 1, incremental.ToolCallUpdates[0].MessageOrdinal)
+	assert.Equal(t, 0, incremental.ToolCallUpdates[0].CallIndex)
 }
