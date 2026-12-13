@@ -518,7 +518,7 @@ func TestChromeImportArguments(t *testing.T) {
 	}
 }
 
-func chromeTestAssets(files map[string]string) fstest.MapFS {
+func chromeTestAssetsFromFiles(files map[string]string) fstest.MapFS {
 	assets := fstest.MapFS{}
 	for name, data := range files {
 		assets["chrome-extension/"+name] = &fstest.MapFile{Data: []byte(data)}
@@ -534,7 +534,7 @@ func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
 	executable := chromeTestExecutable(t)
 	register := func(string) error { return nil }
 	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "lib/a.js": "l1"}
-	folder, err := setupChrome(dir, home, executable, chromeTestAssets(v1), register)
+	folder, err := setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v1), register)
 	require.NoError(t, err)
 
 	v2 := map[string]string{
@@ -542,7 +542,7 @@ func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
 		"a.js":                           "a2",
 		strings.Repeat("z", 256) + ".js": "too long",
 	}
-	_, err = setupChrome(dir, home, executable, chromeTestAssets(v2), register)
+	_, err = setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v2), register)
 	require.Error(t, err)
 	for name, want := range v1 {
 		got, err := os.ReadFile(filepath.Join(folder, name))
