@@ -381,11 +381,12 @@ func TestSecretScanCandidates(t *testing.T) {
 
 func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	d := testDB(t)
-	for _, id := range []string{"never", "inline", "other"} {
+	for _, id := range []string{"never", "inline", "current", "other"} {
 		insertSession(t, d, id, "proj", func(s *Session) { s.MessageCount = 1 })
 	}
 	ctx := t.Context()
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "inline", nil, 0, "vInline"))
+	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "current", nil, 0, "vCur"))
 	require.NoError(t, d.ReplaceSessionSecretFindings(ctx, "other", []SecretFinding{{
 		SessionID: "other", RuleName: "r", Confidence: "definite",
 		LocationKind: "message", MatchEnd: 4, RedactedMatch: "xxxx",
@@ -393,10 +394,22 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	}}, 1, "vOther"))
 	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
 		CurrentVersion: "vCur", OnlyStale: true,
-		ReplaceableVersions: []string{"vInline"},
+		ReplaceableVersions: []string{"vInline", "vCur"},
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", ReplaceableVersions: []string{"vInline", "vCur"},
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"never", "inline", "current"}, got)
+
+	got, err = d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "vCur", OnlyStale: true, ReplaceableVersions: []string{"vCur"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"never"}, got)
 }
 
 func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {

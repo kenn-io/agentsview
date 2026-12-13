@@ -51,9 +51,12 @@ func (db *DB) SecretScanCandidates(
 		args = append(args, f.CurrentVersion)
 	}
 	if f.ReplaceableVersions != nil {
-		marks := make([]string, len(f.ReplaceableVersions))
-		for i, v := range f.ReplaceableVersions {
-			marks[i] = "?"
+		var marks []string
+		for _, v := range f.ReplaceableVersions {
+			if f.OnlyStale && v == f.CurrentVersion {
+				continue
+			}
+			marks = append(marks, "?")
 			args = append(args, v)
 		}
 		pred := "COALESCE(secrets_rules_version, '') IN (''"
