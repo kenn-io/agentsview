@@ -1769,7 +1769,7 @@ func seedLiveCheckoutSession(t *testing.T, d *DB, id, project, cwd, root, remote
 	obs := export.ProjectIdentityObservation{
 		SessionID: id, Project: project, Machine: "local", RootPath: root, RepositoryPath: root,
 		WorktreeRelationship: export.WorktreeMain, GitRemote: remote, SourceRecorded: recorded,
-		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at, PathExact: true,
+		RemoteResolution: export.ProjectResolutionResolved, ObservedAt: at,
 	}
 	if !recorded {
 		obs.GitRemoteName = "origin"
@@ -1874,7 +1874,7 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 		SessionID: "s-live", Project: "repo", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	seedTouchSession(t, oldDB, "s-live", "grok", "repo", "/workspace/repo", oldLiveObs, [][]export.ProjectReference{
 		repositoryTouchRefsWithRoot(t, oldDB, oldLiveObs),
@@ -1981,7 +1981,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		SessionID: "batch-1", Project: "repo", Machine: "local",
 		RootPath: "/workspace/repo", RepositoryPath: "/workspace/repo",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/old-name.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	staleTouches := repositoryTouchRefsWithRoot(t, d, oldObs)
 	seedTouchSession(t, d, "batch-1", "grok", "repo", "/workspace/repo", oldObs, [][]export.ProjectReference{staleTouches})
@@ -2016,7 +2016,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	// A saved root key cannot say its touch belongs to the renamed checkout.
 	assert.Equal(t, "example.com/org/old-name", stored[0].Identity.NormalizedRemote)
 
-	// An unseen session arriving from a stale cache adopts new-name for both snapshot and touches.
+	// An unseen session arriving from a stale cache keeps old-name for its touches.
 	staleNewObs := oldObs
 	staleNewObs.SessionID = "batch-stale-new"
 	staleNewObs.ObservedAt = now.Add(30 * time.Minute)
@@ -2047,7 +2047,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		SessionID: "batch-fresh-touch", Project: "other", Machine: "local",
 		RootPath: "/workspace/other", RepositoryPath: "/workspace/other",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/other-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	seedTouchSession(t, d, "batch-fresh-touch", "grok", "other", "/workspace/other", freshRepoObs, nil)
 	freshTouchObs := freshRepoObs
@@ -2106,7 +2106,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		SessionID: "sib-1", Project: "sib", Machine: "local",
 		RootPath: "/workspace/sib", RepositoryPath: "/workspace/sib",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/sib-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	sibStaleTouches := repositoryTouchRefsWithRoot(t, d, sibOld)
 	seedTouchSession(t, d, "sib-1", "grok", "sib", "/workspace/sib", sibOld, [][]export.ProjectReference{sibStaleTouches})
@@ -2154,7 +2154,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 		SessionID: "wt-batch-1", Project: "wt-b", Machine: "local",
 		RootPath: "/workspace/wt-batch/wt1", RepositoryPath: "/workspace/wt-batch",
 		WorktreeRelationship: export.WorktreeLinked, GitRemote: "https://example.com/org/wt-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	wtOld2 := wtOld1
 	wtOld2.SessionID, wtOld2.RootPath = "wt-batch-2", "/workspace/wt-batch/wt2"

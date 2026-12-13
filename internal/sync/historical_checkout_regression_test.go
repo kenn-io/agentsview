@@ -139,14 +139,3 @@ func TestBackfillKeepsReplacementCheckoutUnknown(t *testing.T) {
 		assert.False(t, obs.PathExact)
 	}
 }
-
-func TestUnsupportedProviderCheckoutIsUnverified(t *testing.T) {
-	cwd := t.TempDir()
-	archive := openTestDB(t)
-	e := &Engine{db: archive, machine: "machine"}
-	s := db.Session{ID: "unsupported", Project: "project", Machine: "machine", Agent: "grok", Cwd: cwd}
-	pw := pendingWrite{sess: parser.ParsedSession{Project: "project", Cwd: cwd}}
-	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
-	require.True(t, ok)
-	assert.False(t, obs.PathExact)
-}

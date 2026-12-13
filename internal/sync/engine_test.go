@@ -5732,7 +5732,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 	}
 }
 
-func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
+func TestProjectIdentityWriteBatchWithholdsLocalGitCheckout(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -5789,6 +5789,22 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 	assert.Equal(t, export.WorktreeUnknown, observations[0].WorktreeRelationship)
 	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
 	assert.Empty(t, observations[0].GitBranch)
+
+	linked := filepath.Join(t.TempDir(), "feature")
+	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
+	require.NoError(t, os.MkdirAll(linkedGit, 0o755))
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: "+linkedGit+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/feature/linked\n"), 0o644))
+	linkedObs, ok := e.projectIdentityObservation(db.Session{ID: "linked", Project: "repo", Machine: "laptop", Agent: "gemini", Cwd: linked})
+	require.True(t, ok)
+	expectedLinked, err := filepath.EvalSymlinks(linked)
+	require.NoError(t, err)
+	assert.Equal(t, expectedRoot, linkedObs.RepositoryPath)
+	assert.Equal(t, expectedLinked, linkedObs.WorktreeRootPath)
+	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
+	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
@@ -6182,10 +6198,18 @@ func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, firstObservedAt, observations[0].ObservedAt)
+}
 
-	// A folder whose name ends in a space keeps it in the stored root.
-	spaced := filepath.Join(root, "repo ")
-	require.NoError(t, os.Mkdir(spaced, 0o755))
+func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) {
+	t.Parallel()
+	spaced := filepath.Join(t.TempDir(), "repo ")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Mkdir(spaced, 0o755))
+	}
+	// Windows normalizes trailing spaces on disk, so exercise source spelling
+	// without probing the filesystem there.
+	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "laptop", DisableFilesystemProjectDiscovery: runtime.GOOS == "windows"})
+	t.Cleanup(e.Close)
 	obs, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "spaced", Machine: "laptop", Agent: "codex", Cwd: spaced})
 	require.True(t, ok)
 	assert.Equal(t, spaced, obs.RootPath)

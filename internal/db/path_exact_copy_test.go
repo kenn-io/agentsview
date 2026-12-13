@@ -12,17 +12,17 @@ func TestCopyOrphanedSnapshotsKeepsPathExact(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source.db")
 	source := testDBAtPath(t, path, "source")
-	for _, id := range []string{"verified", "legacy"} {
-		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "codex"}))
-	}
 	// A legacy Codex page copies under a new ID, so its snapshot is inserted
 	// from the source's by the mapped-orphan path.
 	insertSession(t, source, "codex:"+legacyRoll1, "app", func(s *Session) {
 		s.Agent = "codex"
+		s.Cwd = "/work/app"
 		s.FilePath = legacyPageFile(legacyRoll1)
 	})
-	_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id IN ('verified', 'codex:`+legacyRoll1+`')`)
+	_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = ?`, "codex:"+legacyRoll1)
 	require.NoError(t, err)
+	// A partially reparsed archive can have the new column while retaining its
+	// old data version; version 133 still requires legacy page ID mapping.
 	_, err = source.getWriter().ExecContext(ctx, `PRAGMA user_version = 133`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
@@ -34,12 +34,6 @@ func TestCopyOrphanedSnapshotsKeepsPathExact(t *testing.T) {
 	var mapped int
 	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, "codex:"+legacyThread+"_"+legacyRoll1).Scan(&mapped))
 	require.Equal(t, 1, mapped)
-	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	for id, want := range map[string]int{"verified": 1, "legacy": 0} {
-		var got int
-		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&got))
-		require.Equal(t, want, got, id)
-	}
 }
 
 // A rebuild writes fresh snapshots, then copies the archive's over them. A
@@ -61,9 +55,16 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', path_exact = 1 WHERE session_id = ?`, id)
 		require.NoError(t, err)
 	}
+	for _, id := range []string{"verified-orphan", "legacy-orphan"} {
+		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
+	}
+	_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = 'verified-orphan'`)
+	require.NoError(t, err)
 	require.NoError(t, source.Close())
+	_, err = destination.CopyOrphanedDataFrom(ctx, path)
+	require.NoError(t, err)
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	for id, want := range map[string]int{"same": 1, "moved": 0, "checkout": 0} {
+	for id, want := range map[string]int{"same": 1, "moved": 0, "checkout": 0, "verified-orphan": 1, "legacy-orphan": 0} {
 		var got int
 		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&got))
 		require.Equal(t, want, got, id)

@@ -220,8 +220,8 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 			d := testDB(t)
 			ctx := t.Context()
 			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-			main := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain, PathExact: true}
-			linked := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked, PathExact: true}
+			main := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
+			linked := export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
 			refs := repositoryTouchRefs(t, d, main, linked)
 			require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
 			for i, id := range []string{"first", "second"} {
@@ -230,7 +230,7 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 					project = "private-folder"
 				}
 				insertSession(t, d, id, project, func(s *Session) {
-					s.Agent, s.Machine = "grok", "local"
+					s.Agent, s.Machine, s.Cwd = "grok", "local", "/workspace/main/subdir"
 					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 				})
 				messages := []Message{
@@ -239,8 +239,8 @@ func TestReportingHourlyCatalogKeepsSessionRootWhenTouchesAreWithheld(t *testing
 				}
 				if fallback && i == 1 {
 					messages[1].ToolCalls = nil
-					linked.SessionID = id
-					require.NoError(t, d.UpsertProjectIdentityObservation(ctx, linked))
+					recorded := export.ProjectIdentityObservation{SessionID: id, Project: project, Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", PathExact: true}
+					require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
 				}
 				require.NoError(t, d.ReplaceSessionMessages(ctx, id, messages))
 			}
@@ -609,7 +609,7 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 		Machine:          "local",
 		RootPath:         "/workspace/private-repo",
 		RepositoryPath:   "/workspace/private-repo",
-		RemoteResolution: export.ProjectResolutionResolved,
+		RemoteResolution: export.ProjectResolutionUnknown,
 		PathExact:        true,
 	}))
 	addSession("s-ambig-repo", "private-ambig", "/workspace/private-ambig", 23)
@@ -621,7 +621,6 @@ func TestReportingNonRepoLocalProjectsKeepDistinctDisplayLabels(t *testing.T) {
 		RepositoryPath:       "/workspace/private-ambig",
 		RemoteResolution:     export.ProjectResolutionAmbiguous,
 		RemoteCandidateCount: 2,
-		PathExact:            true,
 	}))
 
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
@@ -663,15 +662,22 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 				ctx := t.Context()
 				require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 				insertSession(t, d, "s", "app", func(s *Session) {
-					s.Agent, s.Machine, s.Cwd = "claude", "local", "/workspace/app"
+					s.Agent, s.Machine, s.Cwd = "codex", "local", "/workspace/app"
 					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:06:00Z")
 				})
 				appObs := export.ProjectIdentityObservation{
 					SessionID: "s", Project: "app", Machine: "local",
-					RootPath: "/workspace/app", RepositoryPath: "/workspace/app", PathExact: true,
+					RootPath: "/workspace/app", PathExact: true,
 				}
-				if !localRepo {
-					appObs.GitRemote = "https://example.com/app.git"
+				if localRepo {
+					// Origin metadata can identify a checkout without a repository path.
+					origin := appObs
+					origin.PathExact, origin.OriginImported = false, true
+					origin.WorktreeRelationship, origin.RemoteResolution = export.WorktreeMain, export.ProjectResolutionResolved
+					require.NoError(t, d.UpsertProjectIdentityObservation(ctx, origin))
+					appObs.OriginMachine = true
+				} else {
+					appObs.GitRemote, appObs.SourceRecorded = "https://example.com/app.git", true
 				}
 				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, appObs))
 				skillsObs := export.ProjectIdentityObservation{Project: "skills", Machine: "local", RootPath: "/workspace/skills", GitRemote: "https://example.com/skills.git"}
@@ -907,11 +913,15 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 		SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true,
 	}
 	obs := func(project, root, repo, remote string, rel export.WorktreeRelationship, recorded bool) export.ProjectIdentityObservation {
-		return export.ProjectIdentityObservation{
+		observation := export.ProjectIdentityObservation{
 			Project: project, Machine: "local", RootPath: root, RepositoryPath: repo,
 			WorktreeRelationship: rel, GitRemote: remote, SourceRecorded: recorded,
-			RemoteResolution: export.ProjectResolutionResolved, PathExact: true,
+			RemoteResolution: export.ProjectResolutionResolved,
 		}
+		if recorded {
+			observation.RepositoryPath, observation.WorktreeRelationship, observation.PathExact = "", export.WorktreeUnknown, true
+		}
+		return observation
 	}
 
 	cases := []struct {
@@ -949,8 +959,8 @@ func TestReportingRemoteTouchesKeepTheirOwnRemote(t *testing.T) {
 			wantRemotes: map[string]int64{"example.com/org/new-name": 30},
 		},
 		{
-			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "grok", project: "old-repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
-			snap: obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
+			name: "worktree touch, repo-root touch, and untouched reply keep their own remotes", agent: "codex", project: "old_repo", cwd: "/workspace/old-repo/.claude/worktrees/feat",
+			snap: obs("old_repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, true),
 			touchObs: []export.ProjectIdentityObservation{
 				obs("old-repo", "/workspace/old-repo/.claude/worktrees/feat", "/workspace/old-repo", "https://example.com/org/old-repo.git", export.WorktreeLinked, false),
 				obs("new-repo", "/workspace/old-repo", "/workspace/old-repo", "https://example.com/org/new-repo.git", export.WorktreeMain, false),
@@ -1063,7 +1073,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 		SessionID: "nested-live", Project: "child-repo", Machine: "local",
 		RootPath: "/workspace/parent/child", RepositoryPath: "/workspace/parent/child",
 		WorktreeRelationship: export.WorktreeMain, GitRemote: "https://example.com/org/child-old.git",
-		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now, PathExact: true,
+		GitRemoteName: "origin", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: now,
 	}
 	childTouch := repositoryTouchRefsWithRoot(t, d, childOld)[0]
 	childTouch.DisplayLabel = "captured-child-label"

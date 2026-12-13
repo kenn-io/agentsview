@@ -343,7 +343,7 @@ func TestProjectIdentityWindowsDriveRootPathsAreLocal(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestProjectIdentityStoredRootPathAcceptsPOSIXAbsolutePath(t *testing.T) {
+func TestStoredRootPathNormalizesParentAfterLiteralBackslash(t *testing.T) {
 	got, ok := NormalizeStoredRootPath(`/fixtures\repo/../repo/worktree/`)
 	require.True(t, ok)
 	assert.Equal(t, "/repo/worktree", got)

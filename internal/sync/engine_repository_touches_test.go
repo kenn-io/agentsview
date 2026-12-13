@@ -1037,7 +1037,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	assert.Equal(t, map[string]int64{"docs": 19}, got)
 }
 
-func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T) {
+func TestReplacedCheckoutLeavesStoredTouchUnknown(t *testing.T) {
 	ctx := t.Context()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
@@ -1094,6 +1094,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
+	assert.Equal(t, int64(30), hour.Usage.Totals.OutputTokens, "withheld identities retain usage")
 	var renamed int64
 	for _, row := range hour.Usage.ByProject {
 		if entry := hour.Joint.Projects[row.ProjectKey]; entry.Identity != nil {
