@@ -434,6 +434,9 @@ folders and were charged to their own project. Marked entries contain
 `start_folder_only: true` in the combined hour and local machine part. Remote
 machine parts remain unmarked. An absent field means the condition was not
 proven. Paths are not included in the export.
+Start-folder evidence currently comes from Claude Code and Codex sessions.
+Projects with contributions from other agents or sessions without stored start
+folders, including older sessions awaiting reparse, remain unmarked.
 
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved
