@@ -514,9 +514,15 @@ jobs:
           $isolatedPackages = @(
             'go.kenn.io/agentsview/cmd/agentsview'
             'go.kenn.io/agentsview/cmd/perfsim'
+            'go.kenn.io/agentsview/internal/archivesource'
+            'go.kenn.io/agentsview/internal/artifact'
             'go.kenn.io/agentsview/internal/capture'
             'go.kenn.io/agentsview/internal/db'
             'go.kenn.io/agentsview/internal/parser'
+            'go.kenn.io/agentsview/internal/rawarchive'
+            'go.kenn.io/agentsview/internal/rawwatch'
+            'go.kenn.io/agentsview/internal/remotesync'
+            'go.kenn.io/agentsview/internal/server'
             'go.kenn.io/agentsview/internal/sync'
           )
           $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
@@ -777,6 +783,11 @@ jobs:
             suite: windows-sync-rest
             package: ./internal/sync
             skip: *sync-test-prefix
+          # Heavy integration packages split off Go Test (windows-latest) so
+          # neither shard approaches the 23m step cap on I/O-throttled runners.
+          - name: Server and raw sync
+            suite: windows-server-raw
+            package: ./internal/server ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -900,7 +911,7 @@ jobs:
             }
           )
           foreach ($event in $completed) {
-            $terminal[$event.Test] = $event.Action
+            $terminal["$($event.Package) $($event.Test)"] = $event.Action
           }
 
           $seenActive = @{}
@@ -909,10 +920,11 @@ jobs:
               Where-Object { $_.Test -and $_.Action -eq "run" } |
               Sort-Object Time -Descending |
               Where-Object {
-                if ($terminal.ContainsKey($_.Test) -or $seenActive.ContainsKey($_.Test)) {
+                $key = "$($_.Package) $($_.Test)"
+                if ($terminal.ContainsKey($key) -or $seenActive.ContainsKey($key)) {
                   return $false
                 }
-                $seenActive[$_.Test] = $true
+                $seenActive[$key] = $true
                 return $true
               }
           )
