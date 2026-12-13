@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-09
+last_edited: 2026-12-12
 ---
 
 # Session Format Source Inventory
@@ -7213,12 +7213,13 @@ schemas keep their existing ordering behavior.
   step, matching the producer's block model; markdown with a different step ID
   remains a separate message. The index supplies session creation and update
   times; events supply message times. Tool calls, tool results, and file edits
-  are not imported. Malformed event lines are counted and skipped, including a
-  truncated final line, so complete earlier messages remain available.
-  Agentsview rejects event streams and index snapshots containing a record
-  over 64 MiB, preserving the archived session and cached index. This is an
-  Agentsview limit, not a producer limit. When the index is absent, both full
-  and direct session syncs remove cached index metadata and use event data.
+  are not imported. AgentsView counts and skips malformed event lines,
+  including truncated JSON and records over its 64 MiB limit. It keeps messages
+  on either side of a skipped record. If an oversized record leaves no
+  recoverable messages, sync preserves any archived transcript. A record over
+  the limit in `index.jsonl` still invalidates the entire snapshot and leaves
+  the cached index intact. When the index is absent, both full and direct
+  session syncs remove cached index metadata and use event data.
 
 - **IDE boundary:** The JetBrains ACP registry and local `junie-chronicles.csv`
   files were inspected on 2026-09-24. Chronicles contain project edit
