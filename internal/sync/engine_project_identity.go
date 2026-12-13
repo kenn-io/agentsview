@@ -147,11 +147,11 @@ func (e *Engine) historicalProjectIdentity(obs export.ProjectIdentityObservation
 	agent := parser.AgentType(s.Agent)
 	if agent != parser.AgentClaude && agent != parser.AgentCodex {
 		if root := e.grokSourceCheckoutRoot(pw, s); root != "" {
+			obs = unknownCheckoutIdentity(obs, s)
 			if repository != "" {
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repository, root
 				obs.WorktreeRelationship, obs.PathExact = export.WorktreeLinked, true
 			} else {
-				obs = unknownCheckoutIdentity(obs, s)
 				obs.RootPath, obs.RepositoryPath, obs.PathExact = root, root, true
 			}
 		}

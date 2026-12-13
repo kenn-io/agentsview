@@ -107,8 +107,15 @@ func startGrokEvidence(t *testing.T, f grokEvidenceFixture, cases []grokEvidence
 		extra := ""
 		if tc.source != "" {
 			extra = fmt.Sprintf(`,"session_kind":"worktree","source_workspace_dir":%q`, tc.source)
+			if tc.recorded == "" {
+				extra += `,"parent_session_id":"parent"`
+			}
 		}
-		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%q,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, tc.recorded, extra)
+		gitRoot := fmt.Sprintf("%q", tc.recorded)
+		if tc.recorded == "" {
+			gitRoot = "null"
+		}
+		summary := fmt.Sprintf(`{"info":{"id":%q,"cwd":%q},"git_root_dir":%s,"session_summary":"test","created_at":"2026-07-08T10:00:00Z","num_messages":1%s}`, tc.id, tc.cwd, gitRoot, extra)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(`{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}`+"\n"), 0o644))
 	}
@@ -387,4 +394,64 @@ func TestGrokSourceRootUpgradePreservesWhitespace(t *testing.T) {
 	}
 	assert.NotEqual(t, keys["grok:plain-root"], keys["grok:spaced-root"])
 	assert.Equal(t, keys["grok:spaced-at-root"], keys["grok:spaced-root"])
+}
+
+func TestGrokWorktreeDoesNotInheritReplacementRemote(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	// Replace both the checkout and worktree after the recorded session.
+	require.NoError(t, os.RemoveAll(f.wt))
+	require.NoError(t, os.RemoveAll(f.repo))
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	git("init", f.repo)
+	git("-C", f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "replacement")
+	git("-C", f.repo, "remote", "add", "origin", "https://example.com/replacement/repo.git")
+	git("-C", f.repo, "worktree", "add", "-b", "replacement-wt", f.wt)
+	f = startGrokEvidence(t, f, []grokEvidenceCase{{"historical", f.wt, f.wt, f.repo, true}})
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
+	assert.Empty(t, result.Rows[0].ProjectReference.Identity.NormalizedRemote)
+}
+
+func TestGrokMainAndWorktreeShareIdentityWithRemote(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	out, err := exec.CommandContext(t.Context(), "git", "-C", f.repo, "remote", "add", "origin", "https://example.com/org/app.git").CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	f = startGrokEvidence(t, f, []grokEvidenceCase{
+		{"main-remote", f.repo, f.repo, "", false},
+		{"linked-remote", f.wt, f.wt, f.repo, true},
+	})
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	refs := make(map[string]export.ProjectReference)
+	for _, row := range result.Rows {
+		refs[row.ID] = row.ProjectReference
+	}
+	require.NotNil(t, refs["grok:main-remote"].Identity)
+	require.NotNil(t, refs["grok:linked-remote"].Identity)
+	assert.Equal(t, refs["grok:main-remote"].Identity.RepositoryKey, refs["grok:linked-remote"].Identity.RepositoryKey)
+}
+
+func TestGrokWorktreeForkWithoutRecordedGitRoot(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	subdir := filepath.Join(f.wt, "sub")
+	require.NoError(t, os.Mkdir(subdir, 0o755))
+	f = startGrokEvidence(t, f, []grokEvidenceCase{
+		{"fork", f.wt, "", f.repo, true},
+		{"fork-subdir", subdir, "", f.repo, false},
+	})
+	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 2)
+	refs := make(map[string]export.ProjectReference)
+	for _, row := range result.Rows {
+		refs[row.ID] = row.ProjectReference
+	}
+	assert.Equal(t, export.WorktreeLinked, refs["grok:fork"].Worktree.Relationship)
+	assert.Equal(t, export.WorktreeUnknown, refs["grok:fork-subdir"].Worktree.Relationship)
 }
