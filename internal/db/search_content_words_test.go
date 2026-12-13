@@ -62,6 +62,8 @@ func TestRankedWordSessionScope(t *testing.T) {
 	seedWordSearch(t, d, "other", [3]string{"outside", "alpha beta gamma delta", ""})
 	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = ended_at`)
 	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE stats SET value = 1000000 WHERE key = 'message_count'`)
+	require.NoError(t, err)
 	for _, mode := range []string{"fts", "hybrid"} {
 		for _, filter := range []ContentSearchFilter{
 			{Project: "chosen", ExcludeSessionIDs: []string{"b"}},
@@ -80,6 +82,24 @@ func TestRankedWordSessionScope(t *testing.T) {
 			assert.Equal(t, want, got, "mode=%s filter=%+v", mode, filter)
 		}
 	}
+}
+
+func TestRankedWordSessionScopeInvalidUTF8(t *testing.T) {
+	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
+	wordRareProbeLimit, wordScopedIndexMaxMessages = 2, 0
+	d := testDB(t)
+	requireFTS(t, d)
+	invalidID := "session-\xff"
+	seedWordSearch(t, d, "chosen",
+		[3]string{invalidID, "alpha beta", ""},
+		[3]string{"b", "alpha beta", ""},
+		[3]string{"c", "alpha beta", ""},
+	)
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "alpha beta gamma", Mode: "fts", Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 3)
+	assert.Equal(t, invalidID, page.Matches[0].SessionID)
 }
 
 type wordHit struct {
