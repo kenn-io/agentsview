@@ -31,11 +31,6 @@ type Replay struct {
 // InitReplay creates new state exclusively. Recovery must rotate all accepted
 // keys before initializing a new file; it cannot overwrite existing state.
 func InitReplay(ctx context.Context, path string) error {
-	path, release, err := resolveReplayPath(path)
-	if err != nil {
-		return err
-	}
-	defer release()
 	f, err := safefileio.CreatePrivateFile(path)
 	if err != nil {
 		return errors.New("creating signing replay state failed; existing state must be retained")
@@ -58,25 +53,6 @@ func InitReplay(ctx context.Context, path string) error {
 	return nil
 }
 
-// resolveReplayPath resolves the replay state's folder. On Linux and macOS it
-// refuses a folder others can write to, which the checks on the file itself do
-// not cover; Windows does not check folder permissions. Its errors never name
-// the path.
-func resolveReplayPath(path string) (string, func(), error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", nil, ErrReplay
-	}
-	resolved, release, err := safefileio.ResolveSecretPath(abs)
-	if errors.Is(err, safefileio.ErrWritableParent) {
-		return "", nil, fmt.Errorf("signing replay state refused: %w", safefileio.ErrWritableParent)
-	}
-	if err != nil {
-		return "", nil, errors.New("signing replay state needs an existing folder with trusted ownership and permissions")
-	}
-	return resolved, release, nil
-}
-
 func openReplayDB(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -92,11 +68,6 @@ func openReplayDB(path string) (*sql.DB, error) {
 }
 
 func OpenReplay(ctx context.Context, path string) (*Replay, error) {
-	path, release, err := resolveReplayPath(path)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
@@ -112,7 +83,11 @@ func OpenReplay(ctx context.Context, path string) (*Replay, error) {
 	}
 	// Check identity without write pragmas first. A mistaken archive path must
 	// never change that database's journal mode or other persistent settings.
-	probe, err := sql.Open("sqlite3", replayDSN(path, "ro"))
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, ErrReplay
+	}
+	probe, err := sql.Open("sqlite3", replayDSN(abs, "ro"))
 	if err != nil {
 		return nil, ErrReplay
 	}

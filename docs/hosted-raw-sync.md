@@ -1107,11 +1107,11 @@ replay database and never print the key. A key contains 64 random bytes encoded
 as base64.
 
 Key files, the policy file, and the replay database must be private regular
-files in an existing folder:
+files:
 
 - Linux and macOS: key and policy files have mode `0600` or `0400`, with no
-  group or other access. The replay database must be your own, with mode `0600`.
-  No folder on the path may be writable by others.
+  group or other access, and no folder on their path may be writable by others.
+  The replay database must be your own, with mode `0600`.
 - macOS: the files must have no access control list.
 - Linux: files with any access control list are refused, as are network and FUSE
   filesystems.
@@ -1123,9 +1123,10 @@ files in an existing folder:
   icacls policy.json /inheritance:r /grant:r "%USERNAME%:F"
   ```
 
-When upgrading an existing deployment, run `chmod go-w` on the signing folder
-and on any parent folder that group or others can write to. On Windows, run the
-`icacls` command above for copied key files as well as `policy.json`.
+When upgrading an existing deployment, run `chmod go-w` on any folder that holds
+a key or policy file, and on any parent of it, that group or others can write to.
+On Windows, run the `icacls` command above for copied key files as well as
+`policy.json`.
 
 Do not pass secret values as command arguments or place them in ordinary
 AgentsView configuration.

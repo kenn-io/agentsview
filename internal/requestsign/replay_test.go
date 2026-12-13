@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/testutil"
-	"go.kenn.io/kit/safefileio"
 )
 
 func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
@@ -148,18 +147,17 @@ func TestReplayChecksFreshnessAtReceiptAndRetainsNonceThroughGrace(t *testing.T)
 		ErrInvalid)
 }
 
-func TestReplayRejectsFolderOthersCanWrite(t *testing.T) {
+func TestReplayOpensInGroupWritableFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("folder permissions are Unix mode bits")
 	}
 	dir := testutil.PrivateTempDir(t)
 	path := filepath.Join(dir, "replay.db")
 	require.NoError(t, InitReplay(t.Context(), path))
-	require.NoError(t, os.Chmod(dir, 0o777))
-	_, err := OpenReplay(t.Context(), path)
-	require.ErrorIs(t, err, safefileio.ErrWritableParent)
-	assert.NotContains(t, err.Error(), dir)
-	err = InitReplay(t.Context(), filepath.Join(dir, "other.db"))
-	require.ErrorIs(t, err, safefileio.ErrWritableParent)
-	assert.NotContains(t, err.Error(), dir)
+	require.NoError(t, os.Chmod(dir, 0o775))
+	store, err := OpenReplay(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	unix := time.Now().Unix()
+	require.NoError(t, store.Admit(t.Context(), "key", replayNonce(t), unix, unix+30, time.Now()))
 }
