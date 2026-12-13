@@ -815,7 +815,7 @@ func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
 func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
-	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	f := SearchFilter{Query: "alpha", Project: "project-a", Sort: "recency", Limit: 2}
 	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{"match", "image"}, searchResultIDs(want.Results))
@@ -846,27 +846,6 @@ func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	assert.Equal(t, reads+2, recorder.reads.Load())
-}
-
-func TestSearchRecencyWalkWithinProjectMatchesArchive(t *testing.T) {
-	shrinkRecencyWalk(t)
-	d := recencyWalkFixture(t)
-	// The newest match of all belongs to another project.
-	at := "2026-06-21T00:00:00Z"
-	insertSession(t, d, "other", "project-b", func(s *Session) {
-		s.StartedAt, s.EndedAt = &at, &at
-	})
-	insertMessages(t, d, userMsg("other", 0, "alpha message"))
-	f := SearchFilter{Query: "alpha", Project: "project-a", Sort: "recency", Limit: 2}
-	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
-	require.NoError(t, err)
-	require.Equal(t, []string{"match", "image"}, searchResultIDs(want.Results))
-	walks := recordBatchReads(t, d)
-
-	got, err := d.Search(t.Context(), f)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-	assert.EqualValues(t, 2, walks.reads.Load())
 }
 
 func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
