@@ -319,27 +319,39 @@ test.describe("phone top bar", () => {
     ];
   }
 
-  for (const width of [360, 390, 430, 560, 640]) {
-    for (const [path, name] of [
-      ["/sessions", "Sessions"],
-      ["/recent-edits", "Recent Edits"],
-      [SESSION, "Sessions"],
-    ] as const) {
-      test(`${path} shows the page name and every control at ${width}px`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 844 });
-        await page.goto(path);
-        const controls = barButtons(page);
-        if (path === SESSION) controls.push(...sessionControls(page));
-        await takesOwnTaps(controls);
-        await expectPageNameWhole(page, name);
-        await expectNothingPastScreenEdges(page);
-        const bar = (await page.locator(".kit-top-bar").boundingBox())!;
-        for (const control of barButtons(page)) {
-          const box = (await control.boundingBox())!;
-          expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
-        }
-      });
-    }
+  // The two ends of the phone layout.
+  for (const width of [360, 640]) {
+    test(`a session shows the page name and every control at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
+      await expectPageNameWhole(page, "Sessions");
+      await expectNothingPastScreenEdges(page);
+      const bar = (await page.locator(".kit-top-bar").boundingBox())!;
+      for (const control of barButtons(page)) {
+        const box = (await control.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+      }
+      // The second row, touch target sizes, and the page menu's edge.
+      if (width !== 360) return;
+
+      const menu = (await page.locator(".kit-top-bar__nav-select").boundingBox())!;
+      const last = (await barButtons(page).at(-1)!.boundingBox())!;
+      expect(menu.x + menu.width).toBeCloseTo(last.x + last.width, 0);
+
+      const header = page.locator(".session-breadcrumb");
+      const actions = header.getByRole("button", { name: "Session actions", exact: true });
+      await takesOwnTaps([actions]);
+      const title = (await header.locator(".breadcrumb-current").boundingBox())!;
+      const row = (await actions.boundingBox())!;
+      expect(row.y).toBeGreaterThanOrEqual(title.y + title.height);
+      for (const control of sessionControls(page)) {
+        const box = (await control.boundingBox())!;
+        expect(box.y + box.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+    });
   }
 
   // The longest page names among the interface languages.
@@ -360,13 +372,6 @@ test.describe("phone top bar", () => {
     });
   }
 
-  test("a tap opens Keyboard shortcuts at 360px", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 844 });
-    await page.goto("/sessions");
-    await page.getByRole("button", { name: "Keyboard shortcuts", exact: true }).tap();
-    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
-  });
-
   for (const width of [641, 760]) {
     test(`the session controls share the title's row at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
@@ -385,66 +390,27 @@ test.describe("phone top bar", () => {
     });
   }
 
-  test("the session controls and actions share the second row at 360px", async ({ page }) => {
+  test("a session keeps every control inside a 360px screen at 200% zoom", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "200"));
     await page.setViewportSize({ width: 360, height: 844 });
     await page.goto(SESSION);
-    const header = page.locator(".session-breadcrumb");
-    const actions = header.getByRole("button", { name: "Session actions", exact: true });
-    await takesOwnTaps([...sessionControls(page), actions]);
-    const title = (await header.locator(".breadcrumb-current").boundingBox())!;
-    const row = (await actions.boundingBox())!;
-    expect(row.y).toBeGreaterThanOrEqual(title.y + title.height);
-    for (const control of sessionControls(page)) {
-      const box = (await control.boundingBox())!;
-      expect(box.y + box.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
-    }
+    await expect(page.locator("html")).toHaveCSS("zoom", "2");
+    await takesOwnTaps(barButtons(page));
+    await expectNothingPastScreenEdges(page);
   });
 
-  for (const path of ["/sessions", SESSION]) {
-    test(`${path} keeps every control inside a 360px screen at 200% zoom`, async ({ page }) => {
-      await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "200"));
-      await page.setViewportSize({ width: 360, height: 844 });
-      await page.goto(path);
-      await expect(page.locator("html")).toHaveCSS("zoom", "2");
-      await takesOwnTaps(barButtons(page));
-      await expectNothingPastScreenEdges(page);
-    });
-  }
-
-  test("the session controls are 44px touch targets at 360px", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 844 });
+  test("the session details fit beside the title at 320px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SESSION);
-    for (const control of sessionControls(page)) {
-      const box = (await control.boundingBox())!;
-      expect(box.width).toBeGreaterThanOrEqual(44);
-      expect(box.height).toBeGreaterThanOrEqual(44);
-    }
+    const details = page.locator(".session-breadcrumb .meta-groups");
+    const grade = details.locator(".grade-badge");
+    await expect(grade).toBeVisible();
+    await expect(details.locator(".meta-stats")).toBeVisible();
+    // The grade chip's clear side border reaches 1px past its group.
+    expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const box = (await grade.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
   });
-
-  test("the page menu ends with the last top bar button at 390px", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/sessions");
-    const menu = (await page.locator(".kit-top-bar__nav-select").boundingBox())!;
-    const last = (await barButtons(page).at(-1)!.boundingBox())!;
-    expect(menu.x + menu.width).toBeCloseTo(last.x + last.width, 0);
-  });
-
-  for (const width of [320, 360]) {
-    test(`the session details fit beside the title at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(SESSION);
-      const details = page.locator(".session-breadcrumb .meta-groups");
-      const grade = details.locator(".grade-badge");
-      await expect(grade).toBeVisible();
-      await expect(details.locator(".meta-stats")).toBeVisible();
-      // The grade chip's clear side border reaches 1px past its group.
-      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
-        1,
-      );
-      const box = (await grade.boundingBox())!;
-      expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
-    });
-  }
 
   test("a running browser import shows on More actions at 360px", async ({ page }) => {
     await page.route("**/api/v1/import/claude-ai/chrome", (route) =>

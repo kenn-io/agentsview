@@ -1172,29 +1172,6 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it.each([false, true])(
-    "shows the transcript controls in the session header when mobile=%s",
-    async (mobile) => {
-      ui.isMobileViewport = mobile;
-      const component = mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude"), onBack: () => {} },
-      });
-      await tick();
-      expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
-      const follow = document.querySelector<HTMLButtonElement>(
-        '.session-breadcrumb button[aria-label="Follow latest messages"]',
-      )!;
-      const followLatest = ui.followLatest;
-      follow.click();
-      await tick();
-      expect(ui.followLatest).toBe(!followLatest);
-      ui.followLatest = followLatest;
-      ui.isMobileViewport = false;
-      unmount(component);
-    },
-  );
-
   it("keeps the transcript controls when the session details are missing", async () => {
     ui.isMobileViewport = false;
     const component = mount(SessionBreadcrumb, {
@@ -1237,46 +1214,52 @@ describe("SessionBreadcrumb", () => {
       });
     }
 
-    it("puts the title-row controls before the metadata from 1100px", async () => {
-      stubMatchMediaWidth(1280);
+    it.each([
+      {
+        row: "title-row controls before the metadata",
+        width: 1280,
+        mobile: false,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "actions first and the transcript controls ahead of the metadata",
+        width: 900,
+        mobile: false,
+        order: ["actions", "view", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the actions on a mobile two-row header",
+        width: 700,
+        mobile: true,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "metadata ahead of the controls and actions on a phone",
+        width: 400,
+        mobile: true,
+        order: ["grade", "id", "view", "actions"],
+      },
+    ])("at width $width puts the $row", async ({ width, mobile, order }) => {
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = mobile;
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
-    });
+      expect(tabOrder()).toEqual(order);
 
-    it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
-      stubMatchMediaWidth(900);
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      const followLatest = ui.followLatest;
+      onTestFinished(() => {
+        ui.followLatest = followLatest;
       });
+      document
+        .querySelector<HTMLButtonElement>(
+          '.session-breadcrumb button[aria-label="Follow latest messages"]',
+        )!
+        .click();
       await tick();
-      expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
-    });
-
-    it("puts the transcript controls ahead of the actions on a mobile two-row header", async () => {
-      stubMatchMediaWidth(700);
-      ui.isMobileViewport = true;
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
-      });
-      await tick();
-      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
-    });
-
-    it("puts the metadata ahead of the controls and actions on a phone", async () => {
-      stubMatchMediaWidth(400);
-      ui.isMobileViewport = true;
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
-      });
-      await tick();
-      expect(tabOrder()).toEqual(["grade", "id", "view", "actions"]);
+      expect(ui.followLatest).toBe(!followLatest);
     });
 
     it("keeps the open menu open when the header moves it to the other row", async () => {

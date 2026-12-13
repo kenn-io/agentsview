@@ -669,12 +669,16 @@ describe("AppHeader export actions", () => {
 
     const menuOnly = ["Toggle theme", "Settings"];
 
-    it("keeps search, Sync, and Keyboard shortcuts as buttons", async () => {
-      stubMatchMediaWidth(390);
+    // Both widths are under 760px, where the app sets the mobile viewport.
+    it.each([390, 700])("offers every header action at %ipx", async (width) => {
+      const phone = width <= 640;
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = true;
       component = mount(AppHeader, { target: document.body });
       await tick();
 
-      for (const label of menuOnly) expect(button(label)).toBeNull();
+      // On a phone, Theme and Settings move from the bar into More actions.
+      for (const label of menuOnly) expect(button(label) === null).toBe(phone);
       expect(button("Sync sessions")).not.toBeNull();
 
       onTestFinished(() => {
@@ -684,35 +688,27 @@ describe("AppHeader export actions", () => {
       await tick();
       expect(ui.activeModal).toBe("commandPalette");
 
-      const theme = ui.theme;
-      onTestFinished(() => {
-        ui.theme = theme;
-      });
-      await openMoreActions();
-      menuItem("Toggle theme")!.click();
-      await tick();
-      expect(ui.theme).not.toBe(theme);
-
       button("Keyboard shortcuts")!.click();
       await tick();
       expect(ui.activeModal).toBe("shortcuts");
 
       await openMoreActions();
       expect(menuItem("Keyboard shortcuts")).toBeUndefined();
+      for (const label of menuOnly) expect(menuItem(label) !== undefined).toBe(phone);
+      if (!phone) return;
+
+      const theme = ui.theme;
+      onTestFinished(() => {
+        ui.theme = theme;
+      });
+      menuItem("Toggle theme")!.click();
+      await tick();
+      expect(ui.theme).not.toBe(theme);
+
+      await openMoreActions();
       menuItem("Settings")!.click();
       await tick();
       expect(router.route).toBe("settings");
-    });
-
-    it("keeps every control as a button above 640px", async () => {
-      stubMatchMediaWidth(700);
-      component = mount(AppHeader, { target: document.body });
-      await tick();
-
-      for (const label of menuOnly) expect(button(label)).not.toBeNull();
-      expect(button("Keyboard shortcuts")).not.toBeNull();
-      await openMoreActions();
-      for (const label of menuOnly) expect(menuItem(label)).toBeUndefined();
     });
   });
 
