@@ -17,7 +17,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
-import { ApiError, failureCode, TransportError } from "../../api/runtime.js";
+import { ApiError, TransportError } from "../../api/runtime.js";
 import { m, setLocale } from "../../i18n/index.js";
 
 async function flushEffects() {
