@@ -980,6 +980,22 @@ describe("SessionsStore", () => {
       expect(sessions.activeSession?.first_message).toBe("Title");
     });
 
+    it("settles queued hydrations without requesting them", async () => {
+      const ids = Array.from({ length: 8 }, (_, i) => `s${i}`);
+      mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
+      await sessions.load();
+      const response = Promise.withResolvers<Session>();
+      vi.mocked(api.getSession).mockReturnValue(response.promise);
+
+      const hydrate = sessions.hydrateVisibleSessions(ids);
+      expect(api.getSession).toHaveBeenCalledTimes(6);
+      sessions.cancelRouteReads();
+      response.resolve(makeSession({ id: "s0" }));
+      await hydrate;
+
+      expect(api.getSession).toHaveBeenCalledTimes(6);
+    });
+
     it("does not load sessions when no sidebar consumer is mounted", async () => {
       sessions.refreshSidebarIfAttached();
 

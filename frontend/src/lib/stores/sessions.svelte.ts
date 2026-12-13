@@ -52,6 +52,7 @@ import {
   sessionLookupPartial,
 } from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
+import { createLimiter } from "../utils/limit.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -141,8 +142,7 @@ class SessionsStore {
   private machineResolution = $state<MachineResolution | null>(null);
   private sidebarHydrationInflightByVersion = new Map<number, Map<string, Promise<void>>>();
   private sidebarHydrationEpochByVersion = new Map<number, number>();
-  private sidebarHydrationQueue: Array<() => void> = [];
-  private sidebarHydrationActive = 0;
+  private sidebarHydrations = createLimiter(SIDEBAR_HYDRATION_CONCURRENCY);
   private sidebarConsumers = 0;
   private sidebarLoadPromise: Promise<void> | null = null;
   private sidebarLoadSignature: string | null = null;
@@ -505,7 +505,7 @@ class SessionsStore {
         const existing = inflight.get(id);
         if (existing) return existing;
 
-        const promise = this.runSidebarHydration(async () => {
+        const promise = this.sidebarHydrations.run(async () => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -539,22 +539,6 @@ class SessionsStore {
         return promise;
       }),
     );
-  }
-
-  private async runSidebarHydration(task: () => Promise<void>): Promise<void> {
-    if (this.sidebarHydrationActive >= SIDEBAR_HYDRATION_CONCURRENCY) {
-      await new Promise<void>((resolve) => {
-        this.sidebarHydrationQueue.push(resolve);
-      });
-    }
-
-    this.sidebarHydrationActive++;
-    try {
-      await task();
-    } finally {
-      this.sidebarHydrationActive--;
-      this.sidebarHydrationQueue.shift()?.();
-    }
   }
 
   private invalidateHydratedSessionDetails() {
@@ -1654,7 +1638,7 @@ class SessionsStore {
         (this.sidebarHydrationEpochByVersion.get(version) ?? 0) + 1,
       );
     }
-    for (const resume of this.sidebarHydrationQueue.splice(0)) resume();
+    this.sidebarHydrations.releaseAll();
   }
 
   dispose() {

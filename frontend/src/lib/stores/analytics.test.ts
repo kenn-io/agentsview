@@ -29,6 +29,12 @@ vi.mock("../api/runtime.js", async (importOriginal) => ({
   isAbortError: vi.fn(() => false),
 }));
 
+// These tests assert what each action requests; analytics.limit.test.ts covers the read limit.
+vi.mock("../utils/limit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/limit.js")>()),
+  panelReads: { run: <T>(task: () => Promise<T>) => task() },
+}));
+
 vi.mock("../api/generated/index", () => ({
   AnalyticsService: {
     getApiV1AnalyticsSummary: vi.fn(),
