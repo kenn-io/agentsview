@@ -28,28 +28,22 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	}
 
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "gemini", Cwd: repo}
+	sessA := db.Session{ID: "sess-a", Project: "repo", Machine: "local", Agent: "claude", Cwd: repo}
 	require.NoError(t, database.UpsertSession(ctx, sessA))
 
-	// The batch keeps A; a live observation writes B, rejects stale A, and
-	// then accepts a real revert to A.
+	// A -> B (batch) -> stale A rejection -> real revert to A must succeed.
 	setRemote("https://example.com/org/repo-a.git")
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
 	setRemote("https://example.com/org/repo-b.git")
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{{
 		sess: parser.ParsedSession{
-			ID: "sess-a", Agent: parser.AgentGemini, Machine: "local",
-			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(time.Minute),
+			ID: "sess-a", Agent: parser.AgentClaude, Machine: "local",
+			Project: "repo", Cwd: repo, StartedAt: start, EndedAt: start.Add(time.Minute),
 		},
 		msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hi", Timestamp: start}},
 	}}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
-	// A full parse no longer treats checkout discovery as historical evidence.
-	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
-	require.NoError(t, err)
-	assert.Equal(t, "example.com/org/repo-a", snaps["sess-a"].NormalizedRemote)
-	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
 	// Simulate a stale cached entry from before B so the DB rejects it.
 	engine.projectIdentityMu.Lock()
@@ -60,7 +54,7 @@ func TestWriteProjectIdentityObservationRevertsAfterBatchAndStaleRejection(t *te
 	engine.projectIdentityMu.Unlock()
 	require.NoError(t, engine.writeProjectIdentityObservation(ctx, sessA))
 
-	snaps, err = database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
+	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"sess-a"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/repo-b", snaps["sess-a"].NormalizedRemote)
 

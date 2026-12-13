@@ -107,7 +107,7 @@ func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	s := Session{ID: "devbox~source", Project: "project", Machine: "devbox", Agent: "codex", Cwd: "/old"}
-	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, OriginMachine: true, ObservedAt: time.Now()}
+	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
 	_, err := d.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
 		Available: true, DatabaseID: "source", Revision: 1, Full: true,
@@ -126,7 +126,7 @@ func TestRemoteOriginChangeClearsPathEvidence(t *testing.T) {
 	ctx := t.Context()
 	s := Session{ID: "devbox~s", Project: "app", Machine: "devbox", Agent: "claude", Cwd: "/old"}
 	// A remote full parse can record its cwd before origin metadata arrives.
-	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/old", PathExact: true, OriginMachine: true, ObservedAt: time.Now()}
+	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/old", PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, "app"))
 	tx, err := d.getWriter().BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -232,7 +232,7 @@ func TestSourceRemotePreservesEarlierSourceRemote(t *testing.T) {
 	require.Equal(t, first.GitRemote, recorded)
 }
 
-func TestRecordedCwdClearsReplacementCheckoutIdentity(t *testing.T) {
+func TestRecordedCwdKeepsStoredCheckoutIdentity(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	started := time.Now().UTC().Format(time.RFC3339)
@@ -240,25 +240,24 @@ func TestRecordedCwdClearsReplacementCheckoutIdentity(t *testing.T) {
 	checkout := export.ProjectIdentityObservation{
 		SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd,
 		RepositoryPath: s.Cwd, WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeMain,
-		GitRemote: "https://example.com/replacement/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
+		GitRemote: "https://example.com/org/repo.git", GitRemoteName: "origin", ObservedAt: time.Now(),
 	}
 	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, checkout, s.Project))
 	recorded := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, recorded))
 
 	var remote, repo, worktree string
-	var exact bool
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree, &exact))
-	assert.Empty(t, remote)
-	assert.Empty(t, repo)
-	assert.Empty(t, worktree)
-	assert.True(t, exact)
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT git_remote, repository_path, worktree_root_path FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&remote, &repo, &worktree))
+	// A reparse that records only the cwd keeps the checkout sync found.
+	assert.Equal(t, checkout.GitRemote, remote)
+	assert.Equal(t, s.Cwd, repo)
+	assert.Equal(t, s.Cwd, worktree)
 
 	var count int
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM project_identity_observations WHERE project = ? AND git_remote = ?`, s.Project, checkout.GitRemote).Scan(&count))
-	assert.Zero(t, count, "an unsupported checkout must not remain in project aggregates")
+	assert.Equal(t, 1, count)
 	exported, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, exported.Rows, 1)
-	assert.Nil(t, exported.Rows[0].ProjectReference.Identity)
+	assert.NotNil(t, exported.Rows[0].ProjectReference.Identity)
 }

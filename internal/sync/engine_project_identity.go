@@ -124,18 +124,21 @@ func (e *Engine) projectIdentityObservationForWrite(
 func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
-		obs = historicalProjectIdentity(obs, pw, s)
-		obs.OriginMachine = e.hasOriginIdentities(s.Machine)
+		obs = withSourceRecordedRoot(obs, pw, s)
 	}
 	return obs, ok
 }
 
-// historicalProjectIdentity keeps the cwd and repository URL recorded by the
-// source. A checkout found today may not be the one the session ran in.
-func historicalProjectIdentity(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+// withSourceRecordedRoot marks the observation's root verified when the
+// source recorded that same folder. With no checkout on disk, the root the
+// source recorded stands in for the repository.
+func withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	root, repo, exact := sourceRecordedRoot(pw, s)
-	obs = unknownCheckoutIdentity(obs, s, root)
-	obs.RepositoryPath, obs.PathExact = repo, exact
+	if obs.RepositoryPath == "" {
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
+		obs.WorktreeName = filepath.Base(root)
+	}
+	obs.PathExact = exact && obs.RootPath == root
 	return obs
 }
 
@@ -158,21 +161,6 @@ func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact
 		_, exact = export.NormalizeStoredRootPath(s.Cwd)
 	}
 	return s.Cwd, "", exact
-}
-
-// unknownCheckoutIdentity pins the observation to root and discards checkout
-// details discovered on the current filesystem.
-func unknownCheckoutIdentity(obs export.ProjectIdentityObservation, s db.Session, root string) export.ProjectIdentityObservation {
-	obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, "", ""
-	obs.WorktreeName, obs.WorktreeRelationship = filepath.Base(root), export.WorktreeUnknown
-	if strings.TrimSpace(s.GitBranch) == "" {
-		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
-	}
-	if !obs.SourceRecorded {
-		obs.GitRemote, obs.GitRemoteName = "", ""
-		obs.RemoteResolution, obs.RemoteCandidateCount = export.ProjectResolutionUnknown, 0
-	}
-	return obs
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {

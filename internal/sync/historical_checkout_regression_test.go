@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
+func TestRecordedRemoteIdentifiesReplacedCheckout(t *testing.T) {
 	parent := t.TempDir()
 	cwd := filepath.Join(parent, "checkout")
 	git := func(args ...string) {
@@ -30,7 +30,7 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 	git("init", cwd)
 	git("-C", cwd, "remote", "add", "origin", "https://example.com/new/repo.git")
 
-	for _, remote := range []string{"", "https://example.com/old/repo.git"} {
+	for _, remote := range []string{"https://example.com/old/repo.git"} {
 		t.Run(remote, func(t *testing.T) {
 			archive := openTestDB(t)
 			e := &Engine{db: archive, machine: "machine"}
@@ -44,16 +44,12 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 			assert.Equal(t, cwd, recordedCwd)
 			var gitRemote string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&gitRemote))
-			if remote != "" {
-				assert.Equal(t, remote, gitRemote)
-			}
+			assert.Equal(t, remote, gitRemote)
 			result, err := archive.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
 			require.NoError(t, err)
 			require.Len(t, result.Rows, 1)
 			identity := result.Rows[0].ProjectReference.Identity
-			if remote == "" {
-				assert.Nil(t, identity, "the replacement repository cannot identify the historical session")
-			} else if assert.NotNil(t, identity) {
+			if assert.NotNil(t, identity) {
 				assert.NotEmpty(t, identity.RootKey)
 				assert.NotEmpty(t, identity.RepositoryKey)
 			}
@@ -61,7 +57,7 @@ func TestHistoricalCwdDoesNotProveReplacementCheckout(t *testing.T) {
 	}
 }
 
-func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
+func TestFullParseKeepsFoundCheckout(t *testing.T) {
 	git := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
@@ -71,9 +67,10 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 		name      string
 		agent     string
 		pathExact bool
+		remote    string
 		setup     func(t *testing.T) string
 	}{
-		{"nested cwd replaced by a new checkout", "codex", true, func(t *testing.T) string {
+		{"nested checkout", "codex", true, "https://example.com/new/repo.git", func(t *testing.T) string {
 			t.Helper()
 			nested := filepath.Join(t.TempDir(), "old-repo", "subdir")
 			require.NoError(t, os.MkdirAll(nested, 0o755))
@@ -81,18 +78,18 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			git("-C", nested, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return nested
 		}},
-		{"claude cwd in a checkout today", "claude", true, func(t *testing.T) string {
+		{"claude cwd at a checkout root", "claude", true, "https://example.com/new/repo.git", func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return repo
 		}},
-		{"no checkout found", "codex", true, func(t *testing.T) string {
+		{"no checkout found", "codex", true, "", func(t *testing.T) string {
 			t.Helper()
 			return t.TempDir()
 		}},
-		{"grok cwd in a replacement checkout", "grok", false, func(t *testing.T) string {
+		{"grok cwd without a recorded root", "grok", false, "https://example.com/new/repo.git", func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
@@ -110,32 +107,14 @@ func TestSourceCwdDoesNotProveCheckout(t *testing.T) {
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
 			assert.Equal(t, tc.pathExact, obs.PathExact)
-			assert.Empty(t, obs.RepositoryPath)
-			assert.Empty(t, obs.GitRemote, "today's remote is not session-time evidence")
+			assert.Equal(t, tc.remote, obs.GitRemote, "sync keeps the remote of the checkout it finds")
 			_, err := e.upsertSessionPendingContentForWrite(t.Context(), pw, s)
 			require.NoError(t, err)
 			var exact bool
 			var remote string
 			require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact, COALESCE(git_remote, '') FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact, &remote))
 			assert.Equal(t, tc.pathExact, exact)
-			assert.Empty(t, remote)
+			assert.Equal(t, tc.remote, remote)
 		})
-	}
-}
-
-func TestBackfillKeepsReplacementCheckoutUnknown(t *testing.T) {
-	cwd := t.TempDir()
-	out, err := exec.CommandContext(t.Context(), "git", "init", cwd).CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	out, err = exec.CommandContext(t.Context(), "git", "-C", cwd, "remote", "add", "origin", "https://example.com/new/repo.git").CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	for _, agent := range []string{"claude", "codex"} {
-		e := &Engine{db: openTestDB(t), machine: "machine"}
-		obs := e.projectIdentityObservationForBackfill(db.Session{ID: agent, Project: "project", Machine: "machine", Agent: agent, Cwd: cwd, GitBranch: "archived"})
-		assert.Empty(t, obs.GitRemote)
-		assert.Empty(t, obs.RepositoryPath)
-		assert.Empty(t, obs.WorktreeRootPath)
-		assert.Equal(t, "archived", obs.GitBranch)
-		assert.False(t, obs.PathExact)
 	}
 }

@@ -675,7 +675,6 @@ func TestReportingReadOnlyTouchesDoNotOverrideResolvedSession(t *testing.T) {
 					origin.PathExact, origin.OriginImported = false, true
 					origin.WorktreeRelationship, origin.RemoteResolution = export.WorktreeMain, export.ProjectResolutionResolved
 					require.NoError(t, d.UpsertProjectIdentityObservation(ctx, origin))
-					appObs.OriginMachine = true
 				} else {
 					appObs.GitRemote, appObs.SourceRecorded = "https://example.com/app.git", true
 				}

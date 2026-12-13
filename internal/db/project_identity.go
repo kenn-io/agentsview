@@ -1354,7 +1354,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	)
 	liveRemoteUpdate := false
 	sourceOverridesCheckout := false
-	exactCheckout, clearsCheckout := false, false
+	exactCheckout := false
 	if err == nil {
 		existingObservedAt, parseErr := time.Parse(time.RFC3339Nano, existingObservedAtStr)
 		hasExistingObservedAt := parseErr == nil
@@ -1400,12 +1400,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			existingRepoPath == "" && existingWorktreeRoot == ""
 		adoptsSourceRoot := !existingPathExact && existing == export.ProjectResolutionUnknown && existingMachine == obs.Machine && sourceRootAdoptsCwd(obs, existingRoot, existingRepoPath, existingWorktreeRoot, existingRemote+existingRecordedRemote)
-		clearsCheckout = obs.PathExact && !obs.OriginMachine && obs.GitRemote == "" && obs.RepositoryPath == "" &&
-			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
-			existing == export.ProjectResolutionResolved && existingRemote != "" &&
-			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
-			(existingRepoPath != "" || existingWorktreeRoot != "")
-		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !clearsCheckout && !adoptsSourceRoot &&
+		preserveExisting := !recordedRepair && !sourceOverridesCheckout && !liveRemoteUpdate && !adoptsSourceRoot &&
 			(existing == export.ProjectResolutionResolved ||
 				existing == export.ProjectResolutionAmbiguous ||
 				(obs.RemoteResolution == export.ProjectResolutionUnknown &&
@@ -1496,7 +1491,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if existingMachine != "" && (clearsCheckout || obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout)) {
+	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
 		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,

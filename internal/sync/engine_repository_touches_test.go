@@ -534,7 +534,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 				require.NoError(t, err)
-				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"docs": 11}} {
+				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}, 15: {"app": 11}} {
 					usage := map[string]int64{}
 					for _, row := range day.Hours[hour].Usage.ByProject {
 						usage[row.Project] += row.OutputTokens
@@ -1034,10 +1034,10 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	for _, row := range day.Hours[12].Usage.ByProject {
 		got[row.Project] += row.OutputTokens
 	}
-	assert.Equal(t, map[string]int64{"docs": 19}, got)
+	assert.Equal(t, map[string]int64{"app": 19}, got)
 }
 
-func TestReplacedCheckoutLeavesStoredTouchUnknown(t *testing.T) {
+func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 	ctx := t.Context()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
@@ -1075,12 +1075,12 @@ func TestReplacedCheckoutLeavesStoredTouchUnknown(t *testing.T) {
 	engine.clearResyncDiscoveryCaches()
 	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
-	// The cwd alone leaves the session's own repository unknown. The file
-	// the session read now names a different remote at the same folder, which
-	// the transcript never recorded, so its touch keeps that remote as unknown.
+	// The live checkout's new remote updates the session. The file the
+	// session read keeps that remote as unknown, since the transcript never
+	// recorded it.
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
-	assert.Empty(t, snaps["rename-sess"].NormalizedRemote)
+	assert.Equal(t, "example.com/org/new-name", snaps["rename-sess"].NormalizedRemote)
 	touches := storedRepositoryTouches(t, database, "rename-sess")
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
@@ -1094,13 +1094,7 @@ func TestReplacedCheckoutLeavesStoredTouchUnknown(t *testing.T) {
 	})
 	require.NoError(t, err)
 	hour := day.Hours[12]
-	assert.Equal(t, int64(30), hour.Usage.Totals.OutputTokens, "withheld identities retain usage")
-	var renamed int64
-	for _, row := range hour.Usage.ByProject {
-		if entry := hour.Joint.Projects[row.ProjectKey]; entry.Identity != nil {
-			assert.Equal(t, "example.com/org/new-name", entry.Identity.NormalizedRemote)
-			renamed += row.OutputTokens
-		}
-	}
-	assert.Zero(t, renamed, "the read's reply follows no remote the transcript did not record")
+	require.Len(t, hour.Usage.ByProject, 1)
+	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/org/new-name", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
 }

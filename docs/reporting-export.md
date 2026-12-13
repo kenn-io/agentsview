@@ -46,8 +46,9 @@ project.
 - A tool call's working directory counts before its file target, and a relative
   file target resolves against that working directory. A directory change in
   command text alone does not count.
-- Sync saves repository evidence with each tool call while the checkout exists.
-  A saved remote can remain available after the checkout is deleted.
+- Sync saves the branch, remote, and worktree it finds in a session's checkout,
+  and repository evidence with each tool call while the checkout exists. A
+  saved remote can remain available after the checkout is deleted.
   A checkout deleted before sync first saw it supplies no touch evidence.
 - The upgrade reparses affected Claude, Codex, Grok, OpenCode-family, Crush,
   Devin, and Antigravity CLI sessions in place. A session whose source is gone
