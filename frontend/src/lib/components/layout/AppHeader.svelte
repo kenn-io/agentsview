@@ -722,6 +722,12 @@
       flex: 1 1 0;
     }
 
+    /* The page menu ends where the action row below it ends. */
+    :global(:root .kit-top-bar__nav-select) {
+      --kit-select-dropdown-max-width: none;
+      flex: 1;
+    }
+
     :global(.kit-top-bar__right) {
       flex-basis: 100%;
       justify-content: flex-end;
@@ -750,7 +756,7 @@
     .search-hint--icon,
     .hamburger,
     .import-btn {
-      min-width: 44px;
+      min-width: min(44px, calc(44px * var(--agentsview-zoom-compensation, 1)));
       min-height: 44px;
     }
 
@@ -758,7 +764,7 @@
     :global(.overflow-btn),
     :global(.view-trigger) {
       --kit-control-height: 44px;
-      min-width: 44px;
+      min-width: min(44px, calc(44px * var(--agentsview-zoom-compensation, 1)));
       height: 44px;
     }
 

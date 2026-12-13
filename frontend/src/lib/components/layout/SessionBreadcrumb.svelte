@@ -1075,22 +1075,13 @@
       padding: 0 6px 2px;
     }
 
-    /* The second row is one toolbar: the transcript controls share the
-       session actions' 28px size and spacing. */
+    /* The second row is one toolbar. The transcript controls keep their
+       own sizes, so touch screens get 44px targets. */
     .session-breadcrumb > :global(.transcript-controls) {
-      --kit-control-height: 28px;
       gap: 0;
     }
 
-    .session-breadcrumb > :global(.transcript-controls .control-btn) {
-      width: 28px;
-      height: 28px;
-    }
-
     .session-breadcrumb > :global(.transcript-controls .view-trigger) {
-      --kit-control-height: 28px;
-      min-width: 28px;
-      height: 28px;
       margin-right: 0;
       padding: 0 6px;
     }
@@ -1146,10 +1137,9 @@
       pointer-events: none;
     }
 
-    /* The strip scrolls, so the model name keeps its full width. */
+    /* The model name takes its full width when the strip has room. */
     .model-badge {
       max-width: none;
-      flex-shrink: 0;
     }
 
     .meta-group:first-child {
@@ -1173,6 +1163,7 @@
       min-height: calc(30px + var(--scrollbar-track-size));
       flex: 1 1 0;
       container-type: inline-size;
+      margin-right: 6px;
       padding-bottom: var(--scrollbar-track-size);
       margin-bottom: calc(-1 * var(--scrollbar-track-size));
       overflow-x: auto;
@@ -1189,6 +1180,17 @@
       flex-wrap: nowrap;
       flex-shrink: 0;
       max-width: none;
+    }
+
+    /* Short of room, the model name ellipsizes so the figures and grade
+       stay in view. */
+    .meta-identity {
+      flex-shrink: 1;
+      overflow: hidden;
+    }
+
+    .meta-identity:has(.model-badge) {
+      min-width: min(6em, 30cqi);
     }
 
     .meta-stats :global(.cost-badge) {

@@ -277,7 +277,7 @@ test.describe("phone top bar", () => {
     for (const control of controls) await control.tap({ trial: true });
   }
 
-  async function expectNothingPastRightEdge(page: Page) {
+  async function expectNothingPastScreenEdges(page: Page) {
     // FitStages keeps a hidden probe stage that is allowed to be wider.
     const offscreen = await page.locator(".kit-top-bar, .session-breadcrumb").evaluateAll((bars) =>
       bars
@@ -285,7 +285,10 @@ test.describe("phone top bar", () => {
         .filter((b) => b.getClientRects().length > 0 && getComputedStyle(b).visibility !== "hidden")
         // The details strip scrolls sideways, so its items may sit past the edge.
         .filter((b) => !b.closest(".meta-groups"))
-        .filter((b) => b.getBoundingClientRect().right > window.innerWidth + 0.5)
+        .filter((b) => {
+          const box = b.getBoundingClientRect();
+          return box.left < -0.5 || box.right > window.innerWidth + 0.5;
+        })
         .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()),
     );
     expect(offscreen).toEqual([]);
@@ -329,7 +332,7 @@ test.describe("phone top bar", () => {
         if (path === SESSION) controls.push(...sessionControls(page));
         await takesOwnTaps(controls);
         await expectPageNameWhole(page, name);
-        await expectNothingPastRightEdge(page);
+        await expectNothingPastScreenEdges(page);
         const bar = (await page.locator(".kit-top-bar").boundingBox())!;
         for (const control of barButtons(page)) {
           const box = (await control.boundingBox())!;
@@ -353,7 +356,7 @@ test.describe("phone top bar", () => {
       await page.setViewportSize({ width: 360, height: 844 });
       await page.goto("/recent-edits");
       await expectPageNameWhole(page, name);
-      await expectNothingPastRightEdge(page);
+      await expectNothingPastScreenEdges(page);
     });
   }
 
@@ -369,7 +372,7 @@ test.describe("phone top bar", () => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps(sessionControls(page));
-      await expectNothingPastRightEdge(page);
+      await expectNothingPastScreenEdges(page);
 
       const title = (await page.locator(".breadcrumb-current").boundingBox())!;
       expect(title.width).toBeGreaterThan(0);
@@ -397,6 +400,52 @@ test.describe("phone top bar", () => {
     }
   });
 
+  for (const path of ["/sessions", SESSION]) {
+    test(`${path} keeps every control inside a 360px screen at 200% zoom`, async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "200"));
+      await page.setViewportSize({ width: 360, height: 844 });
+      await page.goto(path);
+      await expect(page.locator("html")).toHaveCSS("zoom", "2");
+      await takesOwnTaps(barButtons(page));
+      await expectNothingPastScreenEdges(page);
+    });
+  }
+
+  test("the session controls are 44px touch targets at 360px", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto(SESSION);
+    for (const control of sessionControls(page)) {
+      const box = (await control.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  test("the page menu ends with the last top bar button at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/sessions");
+    const menu = (await page.locator(".kit-top-bar__nav-select").boundingBox())!;
+    const last = (await barButtons(page).at(-1)!.boundingBox())!;
+    expect(menu.x + menu.width).toBeCloseTo(last.x + last.width, 0);
+  });
+
+  for (const width of [320, 360]) {
+    test(`the session details fit beside the title at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(SESSION);
+      const details = page.locator(".session-breadcrumb .meta-groups");
+      const grade = details.locator(".grade-badge");
+      await expect(grade).toBeVisible();
+      await expect(details.locator(".meta-stats")).toBeVisible();
+      // The grade chip's clear side border reaches 1px past its group.
+      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+        1,
+      );
+      const box = (await grade.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 11);
+    });
+  }
+
   test("a running browser import shows on More actions at 360px", async ({ page }) => {
     await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
       route.fulfill({ json: { connected: true } }),
@@ -420,7 +469,7 @@ test.describe("phone top bar", () => {
     await expect(more.locator(".sync-spinner")).toBeVisible();
     await takesOwnTaps(barButtons(page));
     await expectPageNameWhole(page, "Sessions");
-    await expectNothingPastRightEdge(page);
+    await expectNothingPastScreenEdges(page);
 
     await more.tap();
     await page.getByRole("menuitem", { name: "Import conversations" }).tap();
