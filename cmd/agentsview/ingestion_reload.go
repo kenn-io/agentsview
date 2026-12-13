@@ -265,12 +265,11 @@ func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) bool {
 		d.mu.Unlock()
 		return false
 	}
+	d.mu.Unlock()
 	if watchers.queueRetry == nil {
-		d.mu.Unlock()
 		return false
 	}
 	watchers.queueRetry(batch)
-	d.mu.Unlock()
 	return true
 }
 
