@@ -4872,8 +4872,12 @@ schemas keep their existing ordering behavior.
   paths Go builds, and the extension tests accept each one. Lists use `data`
   and `has_more` and include active, archived, and starred chats. Details
   select `current_leaf_message_uuid` and follow string `parent_message_uuid`
-  links to the root sentinel `00000000-0000-4000-8000-000000000000`. Message
-  text comes from `content[].text` and thinking blocks. Malformed selected
+  links to the root sentinel `00000000-0000-4000-8000-000000000000`.
+  A browser sync failure on a selected branch also prompted handling a null
+  or omitted parent as the end of the walk. The failure did not distinguish
+  the two encodings. `TestParseClaudeAIDetail_NullableRoot` reconstructs both
+  with synthetic messages. A string naming a missing message still fails.
+  Message text comes from `content[].text` and thinking blocks. Malformed selected
   paths and mismatched conversation UUIDs fail before writes. Exports preserve
   their original message order.
 - **Chrome transport:** Reverified 2026-10-09 against the canonical request file
