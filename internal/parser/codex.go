@@ -851,7 +851,7 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 	} else if !event.Get("success").Bool() || (event.Get("status").Exists() && event.Get("status").Str != "completed") {
 		return
 	}
-	if id == "" || b.callNames[id] == "apply_patch" {
+	if id == "" || b.toolCallNameForOutput(id) == "apply_patch" {
 		return
 	}
 	changes := event.Get("changes").Map()
@@ -3510,10 +3510,6 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 	case codexTypeEventMsg:
 		payload := gjson.Get(line, "payload")
 		switch payload.Get("type").Str {
-		case "item_completed":
-			return payload.Get("item.type").Str == "FileChange"
-		case "patch_apply_end":
-			return true
 		case "collab_agent_spawn_end":
 			return true
 		case "sub_agent_activity":

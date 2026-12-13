@@ -4507,20 +4507,33 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 		{"failed item", []string{item("patch", "failed")}, 0},
 		{"declined item", []string{item("patch", "declined")}, 0},
 		{"failed legacy", []string{legacy("patch", false)}, 0},
+		{"legacy without changes", []string{`{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"patch","success":true}}`}, 0},
 		{"top level and item", []string{top, item("patch", "completed")}, 1},
 		{"top level and legacy", []string{top, legacy("patch", true)}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if len(tc.lines) == 2 {
-				initial := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON("patch-inc", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1), tc.lines[0])
+			{
+				prefix := []string{testjsonl.CodexSessionMetaJSON("patch-inc", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1)}
+				prefix = append(prefix, tc.lines[:len(tc.lines)-1]...)
+				initial := testjsonl.JoinJSONL(prefix...)
 				path := createTestFile(t, "patch.jsonl", initial)
+				_, prior, err := parseCodexTestSession(t, path, "local", false)
+				require.NoError(t, err)
 				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 				require.NoError(t, err)
-				_, err = f.WriteString(testjsonl.JoinJSONL(tc.lines[1]))
+				_, err = f.WriteString(testjsonl.JoinJSONL(tc.lines[len(tc.lines)-1]))
 				require.NoError(t, err)
 				require.NoError(t, f.Close())
-				_, _, _, err = parseCodexTestSessionFrom(t, path, int64(len(initial)), 2, false)
-				require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+				added, _, _, err := parseCodexTestSessionFrom(t, path, int64(len(initial)), len(prior), false)
+				require.NoError(t, err)
+				var calls []ParsedToolCall
+				for _, m := range append(prior, added...) {
+					calls = append(calls, m.ToolCalls...)
+				}
+				require.Len(t, calls, tc.want)
+				if tc.want == 2 {
+					assert.Equal(t, []string{"a.go", "b.go"}, []string{calls[0].FilePath, calls[1].FilePath})
+				}
 			}
 			lines := append([]string{testjsonl.CodexSessionMetaJSON("patch-event", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1)}, tc.lines...)
 			_, msgs := runCodexParserTest(t, "test.jsonl", testjsonl.JoinJSONL(lines...), false)
