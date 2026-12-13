@@ -144,7 +144,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if err != nil {
 			return err
 		}
-		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
+		if status.OllamaAvailable || status.DownloadBytes == 0 {
 			return nil
 		}
 		_, err = resolve(ctx)

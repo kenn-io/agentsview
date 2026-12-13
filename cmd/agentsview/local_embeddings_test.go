@@ -20,6 +20,23 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 )
 
+func TestLocalEncoderPrepareDuringFailedInstall(t *testing.T) {
+	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
+	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings = oldEndpoint, oldInstall, oldInspect })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{Installing: true, DownloadBytes: 63_000_000}, nil
+	}
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+	installErr := errors.New("download failed")
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, installErr
+	}
+	cfg, err := config.Default()
+	require.NoError(t, err)
+	encoder := lazyLocalEncoder(cfg.Vector.Embeddings, "", config.VectorEmbeddingsServerConfig{}, "", false)
+	require.ErrorIs(t, encoder.Prepare(t.Context()), installErr)
+}
+
 func TestLocalEmbeddingsBuildConsent(t *testing.T) {
 	oldEndpoint, oldInstall, oldInspect := localEmbeddingEndpoint, installLocalEmbeddings, inspectLocalEmbeddings
 	t.Cleanup(func() {

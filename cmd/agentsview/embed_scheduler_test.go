@@ -1032,6 +1032,20 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"the error must tell the user to rebuild the index")
 }
 
+func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
+	ctx := t.Context()
+	cfg := enabledVectorConfig(t)
+	ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	gen := kitvec.Generation{Model: "old-model", Dimensions: 4}
+	_, err = ix.Build(ctx, testPushUnitSource(), fakePushEncoder(), gen, vector.BuildOptions{})
+	require.NoError(t, err)
+	adapter := newSearcherAdapter(ix, fakePushEncoder(), generationSpace(kitvec.Generation{Model: "new-model", Dimensions: 4}))
+	_, _, err = adapter.PrepareSemanticSearch(ctx, "query")
+	require.ErrorContains(t, err, "if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
+}
+
 func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
 	ctx := t.Context()
 	cfg := enabledVectorConfig(t)
