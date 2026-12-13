@@ -128,6 +128,32 @@ func TestRecallTestListsModelsWithTypedKey(t *testing.T) {
 	assert.Equal(t, "Bearer typed", *auth.Load())
 }
 
+func TestRecallTestReportsModelListFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{"rate limited", http.StatusTooManyRequests, "The model server is busy or slow. Try Test again."},
+		{"unavailable", http.StatusServiceUnavailable, "The model server is busy or slow. Try Test again."},
+		{"unauthorized", http.StatusUnauthorized, "The model server needs an API key."},
+		{"unsupported", http.StatusNotFound, "This address doesn't list models."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(server.Close)
+			w := te.post(t, "/api/v1/config/recall/test", `{"endpoint":"`+server.URL+`/v1"}`)
+			assertStatus(t, w, http.StatusBadGateway)
+			assert.Contains(t, w.Body.String(), tc.want)
+		})
+	}
+}
+
 func TestRecallTestSendsSavedKeyOnlyToSavedAddress(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
@@ -158,11 +184,15 @@ func TestRecallTestReportsModelResults(t *testing.T) {
 		{"rate limited", http.StatusTooManyRequests, "", "The model server is busy or slow. Try Test again."},
 		{"unreachable", 0, "", "Can't reach the model server. Check the address and that the server is running."},
 		{"rejected", http.StatusBadRequest, `{"error":{"message":"not a chat model"}}`, "m can't write Recall entries. Pick another model."},
+		{"redirect", http.StatusTemporaryRedirect, "", "The model server redirected the request. Enter its final base address."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			te := setup(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status == http.StatusTemporaryRedirect {
+					w.Header().Set("Location", "https://example.test/secret-destination")
+				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
@@ -179,6 +209,7 @@ func TestRecallTestReportsModelResults(t *testing.T) {
 				assert.Contains(t, w.Body.String(), tc.want)
 				assert.NotContains(t, w.Body.String(), "HTTP ")
 				assert.NotContains(t, w.Body.String(), "not a chat model")
+				assert.NotContains(t, w.Body.String(), "secret-destination")
 			}
 		})
 	}

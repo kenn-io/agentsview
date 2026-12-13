@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/httputil"
 )
 
 // ErrModelServerRefusedKey marks a model list the server refused for a
@@ -30,6 +31,7 @@ const (
 	CallUnreachable
 	CallRefusedKey
 	CallBusy
+	CallRedirect
 )
 
 // ClassifyCallFailure sorts a ListModels or DistillWithRecovery error.
@@ -39,6 +41,8 @@ func ClassifyCallFailure(err error) CallFailure {
 		return CallRefusedKey
 	case errors.Is(err, ErrModelServerUnreachable):
 		return CallUnreachable
+	case errors.Is(err, errRedirectRefused):
+		return CallRedirect
 	}
 	if _, ok := errors.AsType[*transientError](err); ok {
 		return CallBusy
@@ -85,7 +89,11 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("%w (%s returned HTTP %d)", ErrModelServerRefusedKey, redacted, response.StatusCode)
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s returned HTTP %d", redacted, response.StatusCode)
+		err := fmt.Errorf("%s returned HTTP %d", redacted, response.StatusCode)
+		if httputil.IsTransientStatus(response.StatusCode) {
+			return nil, &transientError{err: err}
+		}
+		return nil, err
 	}
 	var body struct {
 		Data []struct {

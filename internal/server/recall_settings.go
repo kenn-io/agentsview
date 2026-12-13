@@ -238,6 +238,8 @@ func recallCallError(err error, key, rejected string) error {
 		message = recallRefusedKeyMessage(key)
 	case extract.CallBusy:
 		message = "The model server is busy or slow. Try Test again."
+	case extract.CallRedirect:
+		message = "The model server redirected the request. Enter its final base address."
 	}
 	return apiError(http.StatusBadGateway, message)
 }
