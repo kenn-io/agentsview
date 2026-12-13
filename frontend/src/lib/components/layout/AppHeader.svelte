@@ -13,6 +13,7 @@
     TopBar,
     type TopBarTab,
   } from "@kenn-io/kit-ui";
+  import { tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import {
     FileDownIcon,
@@ -62,6 +63,29 @@
    * Search, Sync, and More actions. The logo's Home, Theme, Settings,
    * Keyboard shortcuts, and a running import move into More actions. */
   const phone = new MediaQuery(MEDIA.compact);
+
+  /** The wide search field's FitStages stage. */
+  let searchStage = $state(0);
+
+  // Crossing 640px, or the wide field changing stage, replaces or hides
+  // header controls. Hand keyboard focus to the control that stands in for
+  // the one that had it.
+  $effect.pre(() => {
+    const narrow = phone.current;
+    void searchStage;
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement)) return;
+    let standIn: string;
+    if (focused.matches(".search-hint")) standIn = "header .search-hint";
+    else if (focused.matches(".header-home, .header-btn, .import-btn")) standIn = ".overflow-btn";
+    else if (focused.closest(".kit-menu__content")) standIn = ".kit-menu__content";
+    else return;
+    void tick().then(() => {
+      // CSS hides Home at phone width; the rest leave the DOM.
+      if (focused.isConnected && !(narrow && focused.matches(".header-home"))) return;
+      document.querySelector<HTMLElement>(standIn)?.focus();
+    });
+  });
 
   const moreActionsLabel = $derived(
     phone.current && browserSync.running
@@ -175,7 +199,11 @@
 {/snippet}
 
 {#snippet searchRegion()}
-  <FitStages class="search-fit" stages={[searchField, searchIconOnly]} />
+  <FitStages
+    class="search-fit"
+    stages={[searchField, searchIconOnly]}
+    bind:stage={searchStage}
+  />
 {/snippet}
 
 <!-- kit-ui charges the 16px gap before the search field to the collapse

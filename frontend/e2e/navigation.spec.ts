@@ -429,6 +429,34 @@ test.describe("phone top bar", () => {
     expect(box.x + box.width).toBeLessThanOrEqual(320 - 11);
   });
 
+  test("keyboard focus stays in the top bar across the phone breakpoint", async ({ page }) => {
+    const bar = page.locator(".kit-top-bar");
+    const search = bar.getByRole("button", { name: /^Search sessions/ }).filter({ visible: true });
+    const more = bar.getByRole("button", { name: "More actions" });
+    const resize = (width: number) => page.setViewportSize({ width, height: 844 });
+    await resize(390);
+    await page.goto("/sessions");
+
+    await search.focus();
+    // 700px shows the search icon and 1600px the full field.
+    for (const width of [700, 1600, 390, 1600]) {
+      await resize(width);
+      await expect(search).toBeFocused();
+    }
+
+    for (const name of ["Toggle theme", "Settings", "Keyboard shortcuts", "AgentsView"]) {
+      await resize(700);
+      await bar.getByRole("button", { name, exact: true }).focus();
+      await resize(390);
+      await expect(more).toBeFocused();
+    }
+
+    await more.press("Enter");
+    await page.getByRole("menuitem", { name: "Settings" }).focus();
+    await resize(700);
+    await expect(page.getByRole("menu")).toBeFocused();
+  });
+
   test("a running browser import shows on More actions at 360px", async ({ page }) => {
     await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
       route.fulfill({ json: { connected: true } }),
