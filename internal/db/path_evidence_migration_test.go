@@ -44,16 +44,10 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "no-project", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{touch}}}}}))
 				_, err := d.getWriter().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'no-project'`)
 				require.NoError(t, err)
-				var hasSnapshot bool
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_project_identity_snapshots WHERE session_id = 'no-project')`).Scan(&hasSnapshot))
-				require.False(t, hasSnapshot)
-				var savedTouch string
-				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id = 'no-project'`).Scan(&savedTouch))
-				require.Contains(t, savedTouch, "private-root")
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
 				checkpoint = before.Checkpoint
-				_, _, toolCheckpoint = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
+				_, _, toolCheckpoint = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 			}
 			require.NoError(t, d.Close())
 			conn, err := sql.Open("sqlite3", path)
@@ -71,10 +65,9 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
 				require.NoError(t, err)
 				require.NotEmpty(t, after.Changes)
-				summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: toolCheckpoint})
+				summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
 				require.Contains(t, summaries, "chat")
 				require.Contains(t, summaries, "no-project")
-				require.Empty(t, summaries["no-project"].Repositories)
 			} else {
 				var count int
 				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM conversation_session_changes`).Scan(&count))

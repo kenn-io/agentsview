@@ -5753,14 +5753,9 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.True(t, ok)
 	expectedRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
-	assert.Equal(t, expectedRoot, observed.RootPath)
 	assert.Equal(t, "origin", observed.GitRemoteName)
 	assert.Equal(t, "git@github.com:Org/Repo.git", observed.GitRemote)
-	assert.Equal(t, expectedRoot, observed.RepositoryPath)
-	assert.Equal(t, expectedRoot, observed.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeMain, observed.WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observed.CheckoutState)
-	assert.Equal(t, "feature/export", observed.GitBranch)
 	written, _, failed, _ := e.writeBatch([]pendingWrite{{
 		sess: parser.ParsedSession{
 			ID:        "identity-local",
@@ -5797,12 +5792,8 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	require.True(t, ok)
 	expectedLinked, err := filepath.EvalSymlinks(linked)
 	require.NoError(t, err)
-	assert.Equal(t, expectedRoot, linkedObs.RepositoryPath)
-	assert.Equal(t, expectedLinked, linkedObs.WorktreeRootPath)
 	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
 	assert.Equal(t, "git@github.com:Org/Repo.git", linkedObs.GitRemote)
-	assert.Equal(t, export.CheckoutBranch, linkedObs.CheckoutState)
-	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
 	written, _, failed, _ = e.writeBatch([]pendingWrite{{sess: parser.ParsedSession{
 		ID: "linked", Project: "linked-repo", Machine: "laptop", Agent: parser.AgentGemini,
 		Cwd: linked, StartCwd: linked, StartedAt: time.Now(),

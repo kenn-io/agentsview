@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,14 +17,26 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 	source := testDBAtPath(t, path, "source")
 	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination")
 	t.Cleanup(func() { _ = destination.Close() })
-	for id, tc := range map[string]struct{ archived, repo string }{
-		"same": {"/work/app", ""}, "moved": {"/work/old", ""}, "checkout": {"/work/app", "/work/app"},
-	} {
-		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "claude", Cwd: "/work/app"}))
+	type pathCase struct {
+		archived, repo, freshRoot, freshRepo, freshWorktree, wantRoot string
+		wantExact                                                     int
+	}
+	cases := map[string]pathCase{
+		"same":              {archived: "/work/app", freshRoot: "/work/app", wantRoot: "/work/app", wantExact: 1},
+		"moved":             {archived: "/work/old", freshRoot: "/work/app", wantRoot: "/work/old"},
+		"checkout":          {archived: "/work/app", repo: "/work/app", freshRoot: "/work/app", wantRoot: "/work/app"},
+		"verified-checkout": {archived: "/work/app", repo: "/work/app", freshRoot: "/work/app", freshRepo: "/work/app", freshWorktree: "/work/app", wantRoot: "/work/app", wantExact: 1},
+	}
+	if runtime.GOOS != "windows" {
+		cases["backslash"] = pathCase{archived: `/work/a\b`, freshRoot: "/work/a", freshRepo: "/work/a", wantRoot: `/work/a\b`}
+		cases["child"] = pathCase{archived: "/work/a/b", freshRoot: "/work/a", freshRepo: "/work/a", wantRoot: "/work/a", wantExact: 1}
+	}
+	for id, tc := range cases {
+		require.NoError(t, source.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "grok", Cwd: tc.archived}))
 		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, repository_path = ?, path_exact = 0 WHERE session_id = ?`, tc.archived, tc.repo, id)
 		require.NoError(t, err)
-		require.NoError(t, destination.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "claude", Cwd: "/work/app"}))
-		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', path_exact = 1 WHERE session_id = ?`, id)
+		require.NoError(t, destination.UpsertSession(ctx, Session{ID: id, Project: "app", Machine: "local", Agent: "grok", Cwd: tc.freshRoot}))
+		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, repository_path = ?, worktree_root_path = ?, path_exact = 1 WHERE session_id = ?`, tc.freshRoot, tc.freshRepo, tc.freshWorktree, id)
 		require.NoError(t, err)
 	}
 	for _, id := range []string{"verified-orphan", "legacy-orphan"} {
@@ -35,7 +48,14 @@ func TestCopySnapshotsKeepsFreshPathExactForSameRoot(t *testing.T) {
 	_, err = destination.CopyOrphanedDataFrom(ctx, path)
 	require.NoError(t, err)
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	for id, want := range map[string]int{"same": 1, "moved": 0, "checkout": 0, "verified-orphan": 1, "legacy-orphan": 0} {
+	for id, tc := range cases {
+		var root string
+		var got int
+		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&root, &got))
+		require.Equal(t, tc.wantRoot, root, id)
+		require.Equal(t, tc.wantExact, got, id)
+	}
+	for id, want := range map[string]int{"verified-orphan": 1, "legacy-orphan": 0} {
 		var got int
 		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&got))
 		require.Equal(t, want, got, id)
