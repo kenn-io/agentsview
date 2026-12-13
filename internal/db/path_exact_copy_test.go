@@ -71,25 +71,39 @@ func TestCopySnapshotsKeepsSourceRemoteOverCheckout(t *testing.T) {
 	t.Cleanup(func() { _ = destination.Close() })
 	oldURL := "https://example.com/old/repo.git"
 	newURL := "https://example.com/new/repo.git"
-	for _, tc := range []struct{ id, recorded, want string }{
-		{"checkout", "", newURL},
-		{"already-recorded", newURL, newURL},
-		{"different-source", oldURL, oldURL},
-	} {
-		session := Session{ID: tc.id, Project: tc.id, Machine: "local", Agent: "codex", Cwd: "/work/app"}
+	cases := []struct {
+		id, recorded, want, wantRecorded string
+		archivedExact, freshExact        bool
+	}{
+		{id: "checkout", want: newURL, wantRecorded: newURL, freshExact: true},
+		{id: "already-recorded", recorded: newURL, want: newURL, wantRecorded: newURL, freshExact: true},
+		{id: "different-source", recorded: oldURL, want: oldURL, wantRecorded: oldURL, freshExact: true},
+		{id: "nested-unverified", want: newURL, wantRecorded: newURL},
+		{id: "verified-archive", want: oldURL, wantRecorded: newURL, archivedExact: true},
+	}
+	for _, tc := range cases {
+		cwd := "/work/app"
+		if !tc.freshExact {
+			cwd += "/sub"
+		}
+		session := Session{ID: tc.id, Project: tc.id, Machine: "local", Agent: "codex", Cwd: cwd}
+		if tc.archivedExact {
+			session.Cwd = "/work/app"
+		}
 		require.NoError(t, source.UpsertSession(ctx, session))
-		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = 0 WHERE session_id = ?`, session.Cwd, oldURL, tc.recorded, tc.id)
+		_, err := source.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = ? WHERE session_id = ?`, oldURL, tc.recorded, tc.archivedExact, tc.id)
 		require.NoError(t, err)
+		session.Cwd = cwd
 		require.NoError(t, destination.UpsertSession(ctx, session))
-		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ?, git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = 1 WHERE session_id = ?`, session.Cwd, newURL, newURL, tc.id)
+		_, err = destination.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = '/work/app', git_remote = ?, recorded_git_remote = ?, remote_resolution = 'resolved', path_exact = ? WHERE session_id = ?`, newURL, newURL, tc.freshExact, tc.id)
 		require.NoError(t, err)
 	}
 	require.NoError(t, source.Close())
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	for id, want := range map[string]string{"checkout": newURL, "already-recorded": newURL, "different-source": oldURL} {
+	for _, tc := range cases {
 		var remote, recorded string
-		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT git_remote, recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, id).Scan(&remote, &recorded))
-		require.Equal(t, want, remote, id)
-		require.Equal(t, want, recorded, id)
+		require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT git_remote, recorded_git_remote FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&remote, &recorded))
+		require.Equal(t, tc.want, remote, tc.id)
+		require.Equal(t, tc.wantRecorded, recorded, tc.id)
 	}
 }
