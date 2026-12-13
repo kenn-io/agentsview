@@ -42,16 +42,20 @@ func chromeTestExecutable(t *testing.T) string {
 	return executable
 }
 
+func chromeTestAssets() fstest.MapFS {
+	return fstest.MapFS{
+		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
+		"chrome-extension/worker.js":     {Data: []byte("worker")},
+	}
+}
+
 func TestChromeSetup(t *testing.T) {
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	executable := chromeTestExecutable(t)
-	assets := fstest.MapFS{
-		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
-		"chrome-extension/worker.js":     {Data: []byte("worker")},
-	}
+	assets := chromeTestAssets()
 	var registered string
 	folder, err := setupChrome(dir, home, executable, assets, func(path string) error { registered = path; return nil })
 	require.NoError(t, err)
@@ -93,6 +97,48 @@ func TestChromeSetup(t *testing.T) {
 	worker, err = os.ReadFile(filepath.Join(folder, "worker.js"))
 	require.NoError(t, err)
 	assert.Equal(t, "worker", string(worker))
+}
+
+func TestChromeSetupAppImage(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("AppImage is a Linux format")
+	}
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	assets := chromeTestAssets()
+	t.Run("uses APPIMAGE when APPDIR is a symlink", func(t *testing.T) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		appdir := filepath.Join(root, "app")
+		require.NoError(t, os.Mkdir(appdir, 0o700))
+		link := filepath.Join(root, "app-link")
+		require.NoError(t, os.Symlink(appdir, link))
+		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
+		appimage := filepath.Join(root, "agentsview.AppImage")
+		t.Setenv("APPIMAGE", appimage)
+		t.Setenv("APPDIR", link)
+		dir := t.TempDir()
+		_, err = setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.Contains(t, string(content), appimage)
+		assert.NotContains(t, string(content), executable)
+	})
+	t.Run("keeps own path when executable is outside APPDIR", func(t *testing.T) {
+		root := t.TempDir()
+		appdir := filepath.Join(root, "app")
+		require.NoError(t, os.Mkdir(appdir, 0o700))
+		executable := filepath.Join(root, "app-other", "agentsview")
+		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.Contains(t, string(content), executable)
+	})
 }
 
 func TestChromeHostRelay(t *testing.T) {
@@ -472,7 +518,7 @@ func TestChromeImportArguments(t *testing.T) {
 	}
 }
 
-func chromeTestAssets(files map[string]string) fstest.MapFS {
+func chromeTestAssetsFromFiles(files map[string]string) fstest.MapFS {
 	assets := fstest.MapFS{}
 	for name, data := range files {
 		assets["chrome-extension/"+name] = &fstest.MapFile{Data: []byte(data)}
@@ -488,7 +534,7 @@ func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
 	executable := chromeTestExecutable(t)
 	register := func(string) error { return nil }
 	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "lib/a.js": "l1"}
-	folder, err := setupChrome(dir, home, executable, chromeTestAssets(v1), register)
+	folder, err := setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v1), register)
 	require.NoError(t, err)
 
 	v2 := map[string]string{
@@ -496,7 +542,7 @@ func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
 		"a.js":                           "a2",
 		strings.Repeat("z", 256) + ".js": "too long",
 	}
-	_, err = setupChrome(dir, home, executable, chromeTestAssets(v2), register)
+	_, err = setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v2), register)
 	require.Error(t, err)
 	for name, want := range v1 {
 		got, err := os.ReadFile(filepath.Join(folder, name))
