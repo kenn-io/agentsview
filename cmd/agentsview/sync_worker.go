@@ -314,14 +314,7 @@ func runSyncWorkerStartup(
 		}
 		result = workerResultFromStats(ctx, stats)
 		result.Tombstoned = tombstoned
-		if auditErr != nil {
-			if result.Status == "ok" {
-				result.Status = "failed"
-			}
-			// The reconciliation error names the cause more precisely than
-			// the stats summary.
-			result.Error = auditErr.Error()
-		}
+		applyAuditError(&result, auditErr)
 	default:
 		if mode == "startup" || request.Startup {
 			ctx = sync.WithStartupReconciliation(ctx)
@@ -341,6 +334,24 @@ func runSyncWorkerStartup(
 		return fmt.Errorf("sync worker %s: %s", mode, workerResultDetail(result))
 	}
 	return nil
+}
+
+func applyAuditError(result *workerResult, auditErr error) {
+	if auditErr == nil {
+		return
+	}
+	// Only a direct, file-only or deferred-only reconciliation error proves
+	// that the worker's retry batches cover the whole unfinished audit.
+	retry, ok := auditErr.(interface {
+		ReconciliationRetryFileOnly() bool
+		ReconciliationRetryDeferOnly() bool
+	})
+	if !ok || (!retry.ReconciliationRetryFileOnly() && !retry.ReconciliationRetryDeferOnly()) {
+		result.Status = "aborted"
+	} else if result.Status == "ok" {
+		result.Status = "failed"
+	}
+	result.Error = auditErr.Error()
 }
 
 // runSyncWorkerResyncBuild builds a replacement archive at the resync temp path

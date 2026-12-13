@@ -134,6 +134,29 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 }
 
 func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
+	t.Run("deferred file and failed missing source check", func(t *testing.T) {
+		cfg := testConfigWithClaudeFixture(t)
+		database, lock := openTestWriteDB(t, cfg)
+		var batches []sync.WatchBatch
+		engineCfg := workerEngineConfig(cfg)
+		engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
+		engine := sync.NewEngine(t.Context(), database, engineCfg)
+		t.Cleanup(engine.Close)
+		restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+			if req.Mode != "audit" {
+				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+			}
+			result := workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: sync.WatchBatch{Paths: []string{"source"}}}
+			applyAuditError(&result, errors.New("missing source check failed"))
+			return result, &workerReportedError{detail: result.Error}
+		})
+		defer restore()
+		err := runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil)
+		require.ErrorContains(t, err, "missing source check failed")
+		assert.False(t, engine.StartupReconciled())
+		assert.Empty(t, batches)
+	})
+
 	for _, tc := range []struct {
 		name         string
 		result       workerResult
