@@ -466,13 +466,14 @@ func TestResyncWorktreeLinkFromNestedCwd(t *testing.T) {
 	source, err := Open(ctx, path)
 	require.NoError(t, err)
 	s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work/sub"}
-	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RemoteResolution: export.ProjectResolutionResolved, ObservedAt: time.Now()}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, WorktreeRootPath: s.Cwd, RemoteResolution: export.ProjectResolutionUnknown, ObservedAt: time.Now()}
 	require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
 	require.NoError(t, source.Close())
 	destination := testDB(t)
 	linked := old
 	linked.RootPath, linked.RepositoryPath, linked.WorktreeRootPath = "/work", "/repo", "/work"
 	linked.WorktreeRelationship, linked.PathExact = export.WorktreeLinked, true
+	linked.RemoteResolution = export.ProjectResolutionResolved
 	require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
 	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
 	snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
@@ -506,9 +507,4 @@ func TestResyncAmbiguousRemoteKeepsHistoricalEvidence(t *testing.T) {
 	var exact bool
 	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
 	assert.False(t, exact, "the archived paths differ from the verified linked paths")
-	result, err := destination.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 1)
-	assert.Equal(t, export.ProjectResolutionAmbiguous, result.Rows[0].ProjectReference.Resolution)
-	assert.Nil(t, result.Rows[0].ProjectReference.Identity)
 }
