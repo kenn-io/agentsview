@@ -45,9 +45,7 @@ func CodeModeCalls(script string) []CodeModeCall {
 // loop, try, or function or follows an early exit. Otherwise it returns nil.
 func CodeModeCommands(script string) []string {
 	w := walkCodeMode(script)
-	// A reference to tools outside a direct call, such as an alias, can run
-	// a command this list would miss.
-	if w.uncertain || w.toolsRefs != len(w.calls) {
+	if w.uncertain {
 		return nil
 	}
 	var commands []string
@@ -123,7 +121,6 @@ type codeModeWalker struct {
 	exited bool
 	// uncertain records a call that may not run exactly once.
 	uncertain bool
-	toolsRefs int
 }
 
 func (w *codeModeWalker) Enter(n js.INode) js.IVisitor {
@@ -190,10 +187,6 @@ func guardsCalls(n js.INode) bool {
 // whether it did.
 func (w *codeModeWalker) walkChildren(n js.INode) bool {
 	switch n := n.(type) {
-	case *js.Var:
-		if isGlobalTools(n) {
-			w.toolsRefs++
-		}
 	case *js.IfStmt:
 		js.Walk(w, n.Cond)
 		js.Walk(w, n.Body)
@@ -231,9 +224,7 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 			js.Walk(w, n.List[i])
 		}
 	case *js.WithStmt:
-		// The object can shadow any name in the body, so the body is not read.
 		js.Walk(w, n.Cond)
-		w.uncertain = true
 	case *js.TryStmt:
 		if n.Body != nil {
 			js.Walk(w, n.Body)
@@ -281,10 +272,6 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 	return true
 }
 
-func isGlobalTools(v *js.Var) bool {
-	return isGlobal(v, "tools")
-}
-
 // isGlobal reports whether expr names the undeclared global name.
 func isGlobal(expr js.IExpr, name string) bool {
 	v, ok := unwrapJSGroup(expr).(*js.Var)
@@ -301,7 +288,7 @@ func readCodeModeCall(call *js.CallExpr, consts map[*js.Var]string) (CodeModeCal
 		return CodeModeCall{}, false
 	}
 	toolsVar, ok := unwrapJSGroup(dot.X).(*js.Var)
-	if !ok || !isGlobalTools(toolsVar) {
+	if !ok || !isGlobal(toolsVar, "tools") {
 		return CodeModeCall{}, false
 	}
 	prop, ok := dot.Y.(js.LiteralExpr)
