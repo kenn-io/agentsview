@@ -824,6 +824,21 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		}
 	})
 
+	t.Run("edit rows keep script order", func(t *testing.T) {
+		database := openTestDB(t)
+		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+		t.Cleanup(e.Close)
+		patch := "*** Begin Patch\n*** Update File: app/main.go\n@@\n-a\n+b\n*** End Patch"
+		script := fmt.Sprintf(`await tools.apply_patch(%q); await tools.exec_command({ cmd: "make", workdir: %q });`, patch, filepath.Join(root, "lib"))
+		msgs := []db.Message{{ToolCalls: []db.ToolCall{
+			{ToolUseID: "c1", ToolName: "exec", Category: "Bash", InputJSON: script},
+			{ToolUseID: "c1", ToolName: "apply_patch", Category: "Edit", InputJSON: patch, FilePath: "app/main.go"},
+		}}}
+		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+		assert.Equal(t, []string{"app", "lib"}, touchLabels(msgs[0].ToolCalls[0]))
+		assert.Empty(t, msgs[0].ToolCalls[1].RepositoryTouches)
+	})
+
 	t.Run("reporting attribution", func(t *testing.T) {
 		database := openTestDB(t)
 		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))

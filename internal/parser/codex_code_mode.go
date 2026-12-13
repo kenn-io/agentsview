@@ -43,6 +43,7 @@ func CodeModeCalls(script string) []CodeModeCall {
 // every one of them is certain: each call is exec_command with a literal
 // command or apply_patch with a literal patch, and none sits under a branch,
 // loop, try, or function or follows an early exit. Otherwise it returns nil.
+// A literal workdir follows its command on a "# workdir:" line.
 func CodeModeCommands(script string) []string {
 	w := walkCodeMode(script)
 	if w.uncertain {
@@ -52,7 +53,11 @@ func CodeModeCommands(script string) []string {
 	for _, call := range w.calls {
 		switch {
 		case call.Tool == "exec_command" && call.Fields["cmd"] != "":
-			commands = append(commands, call.Fields["cmd"])
+			command := call.Fields["cmd"]
+			if dir := call.Fields["workdir"]; dir != "" {
+				command += "\n# workdir: " + dir
+			}
+			commands = append(commands, command)
 		case call.Tool == "apply_patch" && call.Patch() != "":
 		default:
 			return nil

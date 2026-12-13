@@ -18,6 +18,11 @@ func TestCodeModeCommands(t *testing.T) {
 			`await Promise.all([tools.exec_command({cmd: "a"}), tools.exec_command({"cmd": 'b', workdir: dir})]);`,
 			[]string{"a", "b"},
 		},
+		{
+			"literal workdir",
+			`await tools.exec_command({cmd: "make", workdir: "/repo/lib"}); await tools.exec_command({cmd: "ls"});`,
+			[]string{"make\n# workdir: /repo/lib", "ls"},
+		},
 		{"const command and patch", patch + `const c = "make";
 await tools.exec_command({cmd: c}); await tools.apply_patch(patch);`, []string{"make"}},
 		{"patch object", `await tools.exec_command({cmd: "a"}); await tools.apply_patch({patch: "*** Begin Patch"});`, []string{"a"}},

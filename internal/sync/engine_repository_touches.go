@@ -83,8 +83,15 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 		session.Machine = "local"
 	}
 	for i := range msgs {
-		for j := range msgs[i].ToolCalls {
-			o.observeCall(session, &msgs[i].ToolCalls[j])
+		calls := msgs[i].ToolCalls
+		for j := range calls {
+			// A code-mode exec call already records its patched files in
+			// script order, so its edit rows would reorder the touches.
+			if j > 0 && calls[0].ToolName == "exec" && calls[j].ToolName == "apply_patch" &&
+				calls[j].ToolUseID == calls[0].ToolUseID {
+				continue
+			}
+			o.observeCall(session, &calls[j])
 		}
 	}
 }
