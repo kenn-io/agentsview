@@ -241,7 +241,9 @@ func runWorkerSyncPassExclusive(
 			Detail: "Starting sync worker",
 		})
 		defer engine.FinishProgress()
+		streamedSessions := false
 		relayLine := func(line workerLine) {
+			streamedSessions = streamedSessions || line.SessionsChanged
 			if line.Progress != nil {
 				engine.UpdateProgress(*line.Progress)
 			}
@@ -261,7 +263,7 @@ func runWorkerSyncPassExclusive(
 		if queueWorkerRetries(ctx, engine, database, result, &stats, workerErr) {
 			recordErr = nil
 		}
-		if workerResultHasSessionChanges(result) {
+		if workerResultHasSessionChanges(result) && !streamedSessions {
 			engine.NotifySessionsChanged()
 		}
 		engine.RecordStartupReconciledExclusive(stats, recordErr)

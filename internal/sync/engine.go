@@ -3157,6 +3157,7 @@ func (e *Engine) QueueWorkerRetries(stats *SyncStats, fileFailures bool) bool {
 	}
 	e.onRebuildDeferred(batch)
 	stats.deferredRetryScheduled = true
+	stats.fileRetryScheduled = fileFailures
 	return true
 }
 
@@ -3978,11 +3979,11 @@ func (stats *SyncStats) ProcessingComplete() bool {
 }
 
 // ProcessingCompleteOrRetrying reports whether a caller can continue after a
-// pass whose only unfinished work is deferred sources already queued for
-// retry: an installed rebuild or a startup pass that scheduled its retries.
-// Deferred sources must still not be acknowledged through ProcessingComplete.
+// pass whose unfinished sources have been queued for retry. They must still
+// not be acknowledged through ProcessingComplete.
 func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 	return stats.ProcessingComplete() ||
+		(stats.fileRetryScheduled && stats.AuthoritativeDiscoveryComplete()) ||
 		((stats.ArchiveRebuilt || stats.deferredRetryScheduled) &&
 			stats.Deferred > 0 && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete())
 }

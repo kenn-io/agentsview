@@ -148,6 +148,7 @@ type SyncStats struct {
 	// Antigravity CLI fallbacks, whose saved rows a rebuild restores.
 	preservedRetryFailures int
 	deferredRetryScheduled bool
+	fileRetryScheduled     bool
 	// retryCauses keeps the first retryCauseLimit provider results held for
 	// retry this pass; retryCauseCount counts all of them.
 	retryCauses     []retryCause

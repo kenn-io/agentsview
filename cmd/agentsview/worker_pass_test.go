@@ -1439,6 +1439,70 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 	assert.True(t, ran)
 }
 
+func TestWorkerFileRetryReleasesStartupConsumers(t *testing.T) {
+	for _, queued := range []bool{true, false} {
+		t.Run(fmt.Sprintf("retry queued=%v", queued), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			var admitted bool
+			var retries []sync.WatchBatch
+			engineCfg := sync.EngineConfig{OnStartupReconciled: func(stats sync.SyncStats, err error) {
+				admitted = err == nil && stats.ProcessingCompleteOrRetrying()
+			}}
+			if queued {
+				engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) { retries = append(retries, batch) }
+			}
+			engine := sync.NewEngine(t.Context(), database, engineCfg)
+			defer engine.Close()
+			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+				return workerResult{Status: "failed", Failed: 1, OnlyFileFailures: true, DiscoveryComplete: true}, &workerReportedError{detail: "file failed"}
+			})
+			defer restore()
+			stats, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+			require.Error(t, err)
+			assert.True(t, ran)
+			assert.False(t, stats.ProcessingComplete())
+			assert.Equal(t, queued, admitted)
+			assert.Equal(t, queued, stats.ProcessingCompleteOrRetrying())
+			if queued {
+				require.Len(t, retries, 1)
+				assert.True(t, retries[0].FullSync)
+			}
+		})
+	}
+}
+
+func TestWorkerSyncSessionRefreshOnce(t *testing.T) {
+	for _, streamed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("streamed=%v", streamed), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			broadcaster := server.NewBroadcaster(0)
+			events, unsubscribe := broadcaster.Subscribe()
+			defer unsubscribe()
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{Emitter: broadcaster})
+			defer engine.Close()
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, onLine func(workerLine)) (workerResult, error) {
+				if streamed {
+					onLine(workerLine{SessionsChanged: true})
+				}
+				return workerResult{Status: "ok", DiscoveryComplete: true, Stats: &sync.SyncStats{TitlesUpdated: 1}}, nil
+			})
+			defer restore()
+			_, ran, err := runWorkerSyncPass(t.Context(), t.Context(), cfg, engine, database, lock, false, nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			var sessions int
+			for len(events) > 0 {
+				if (<-events).Scope == "sessions" {
+					sessions++
+				}
+			}
+			assert.Equal(t, 1, sessions)
+		})
+	}
+}
+
 func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	t.Cleanup(db.SetToolSubstringBatchRowsForTest(4))
 	ctx := t.Context()
