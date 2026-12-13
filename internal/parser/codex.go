@@ -352,16 +352,20 @@ func (b *codexSessionBuilder) forgetToolCall(id string) {
 	b.pendingCallsOverflow = len(b.overflowPendingCalls) > 0
 }
 
+// RepeatsToolUseID reports whether an earlier call of the same message has the
+// call ID of calls[i]. Calls split from one provider call share its ID, and the
+// first of them holds its results.
+func RepeatsToolUseID(calls []ParsedToolCall, i int) bool {
+	return slices.ContainsFunc(calls[:i], func(prior ParsedToolCall) bool {
+		return prior.ToolUseID == calls[i].ToolUseID
+	})
+}
+
 func (b *codexSessionBuilder) refreshPendingCallPositions() {
 	positionsByID := make(map[string][]ParsedToolCallPosition)
 	for _, msg := range b.sink.Messages() {
 		for callIndex, call := range msg.ToolCalls {
-			// Calls split from one provider call share its ID; the first
-			// holds the result.
-			if call.ToolUseID == "" || slices.ContainsFunc(
-				msg.ToolCalls[:callIndex],
-				func(prior ParsedToolCall) bool { return prior.ToolUseID == call.ToolUseID },
-			) {
+			if call.ToolUseID == "" || RepeatsToolUseID(msg.ToolCalls, callIndex) {
 				continue
 			}
 			positionsByID[call.ToolUseID] = append(

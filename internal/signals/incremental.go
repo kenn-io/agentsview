@@ -324,12 +324,15 @@ func writableIntMap(in map[string]int) map[string]int {
 func factsFor(calls []ToolCallRow) []ToolFact {
 	facts := make([]ToolFact, 0, len(calls))
 	for i, c := range calls {
+		split := i > 0 && sameProviderCall(calls[i-1], c)
+		sequence := SequenceFactFor(c)
+		sequence.Split = split
 		facts = append(facts, ToolFact{
-			Split:          i > 0 && sameProviderCall(calls[i-1], c),
+			Split:          split,
 			MessageOrdinal: c.MessageOrdinal,
 			CallIndex:      c.CallIndex,
 			Failure:        IsFailure(c),
-			Sequence:       SequenceFactFor(c),
+			Sequence:       sequence,
 			ExactSignature: ExactToolSignature(c),
 			CommandClass:   CommandClass(c),
 		})

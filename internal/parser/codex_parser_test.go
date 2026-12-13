@@ -4526,6 +4526,17 @@ func TestCodexCodeModeExecCalls(t *testing.T) {
 		assert.Empty(t, calls[2].ResultEvents)
 	})
 
+	t.Run("a second output stays on the exec call", func(t *testing.T) {
+		second := testjsonl.CodexFunctionCallOutputJSON("call_exec", "second", "2026-07-08T03:20:45Z")
+		calls := parse(t, codeModeExecCall(t, "call_exec", codeModeTwoFileScript), outputLine, second)[1].ToolCalls
+
+		require.Len(t, calls, 3)
+		require.Len(t, calls[0].ResultEvents, 2)
+		assert.Equal(t, "second", calls[0].ResultEvents[1].Content)
+		assert.Empty(t, calls[1].ResultEvents)
+		assert.Empty(t, calls[2].ResultEvents)
+	})
+
 	t.Run("runtime-built patch adds no Edit call", func(t *testing.T) {
 		calls := parse(t, codeModeExecCall(t, "call_exec", `await tools.apply_patch(makePatch());`))[1].ToolCalls
 

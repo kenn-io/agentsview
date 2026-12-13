@@ -44,7 +44,9 @@ func (s *CodexCollectingSink) AppendMessage(m ParsedMessage) int {
 			messageIndex: len(s.messages) - 1,
 			callIndex:    callIdx,
 		}
-		s.callRefs[callID] = ref
+		if !RepeatsToolUseID(m.ToolCalls, callIdx) {
+			s.callRefs[callID] = ref
+		}
 		s.callRefsByPosition[ParsedToolCallPosition{
 			MessageOrdinal: m.Ordinal,
 			CallIndex:      callIdx,
