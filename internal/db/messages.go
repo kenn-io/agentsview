@@ -1975,9 +1975,6 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
-	if err := promoteIncrementalRepositoryTouches(contextTransaction{ctx, tx}, sessionID, rawMessages); err != nil {
-		return false, err
-	}
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents

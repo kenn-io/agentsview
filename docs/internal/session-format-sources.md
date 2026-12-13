@@ -896,7 +896,7 @@ fixtures retain this field; missing identities remain source-local.
   `patch_apply_end` events carry the call ID, success, and the same map.
   The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
   and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
-  describe their fields and statuses. Data version 225 reparses affected sessions.
+  describe their fields and statuses. Data version 227 reparses affected sessions.
 
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling

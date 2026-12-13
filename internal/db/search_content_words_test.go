@@ -476,6 +476,19 @@ func TestSearchContentWordsRareCommonAndBatchBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("multiple common terms plus a rare term stay session scoped", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask opus quartz", Mode: "fts", Project: "chosen",
+			ExcludeSessionIDs: []string{"s02"}, Limit: 20,
+		})
+		require.NoError(t, err)
+		got := make([]string, len(page.Matches))
+		for i, m := range page.Matches {
+			got[i] = m.SessionID
+		}
+		assert.ElementsMatch(t, []string{"s00", "s01", "s03", "s05", "s06", "s07", "s08", "s09", "s10", "s11"}, got)
+	})
+
 	t.Run("fts and hybrid unscoped and scoped parity", func(t *testing.T) {
 		for _, mode := range []string{"fts", "hybrid"} {
 			for _, project := range []string{"chosen", ""} {

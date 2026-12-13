@@ -588,9 +588,9 @@ func applyOriginSessionTx(
 		return false, nil
 	}
 
-	rootPath := strings.TrimSpace(item.RootPath)
+	rootPath := item.RootPath
 	if rootPath == "" {
-		rootPath = strings.TrimSpace(target.cwd)
+		rootPath = target.cwd
 	}
 	observedAt := parseOriginObservedAt(item.ObservedAt, existing.observedAt)
 
@@ -601,9 +601,9 @@ func applyOriginSessionTx(
 		RootPath:             rootPath,
 		GitRemote:            item.GitRemote,
 		GitRemoteName:        strings.TrimSpace(item.GitRemoteName),
-		RepositoryPath:       strings.TrimSpace(item.RepositoryPath),
+		RepositoryPath:       item.RepositoryPath,
 		WorktreeName:         strings.TrimSpace(item.WorktreeName),
-		WorktreeRootPath:     strings.TrimSpace(item.WorktreeRootPath),
+		WorktreeRootPath:     item.WorktreeRootPath,
 		WorktreeRelationship: item.WorktreeRelationship,
 		CheckoutState:        item.CheckoutState,
 		GitBranch:            strings.TrimSpace(item.GitBranch),
@@ -673,7 +673,8 @@ func applyOriginSessionTx(
 				observed_at = excluded.observed_at,
 				normalized_remote = excluded.normalized_remote,
 				key_source = excluded.key_source,
-				key = excluded.key`,
+				key = excluded.key,
+				path_exact = CASE WHEN root_path != excluded.root_path OR repository_path != excluded.repository_path OR worktree_root_path != excluded.worktree_root_path OR machine != excluded.machine THEN 0 ELSE path_exact END`,
 			obs.SessionID, obs.Project, obs.Machine, obs.RootPath,
 			obs.GitRemote, obs.GitRemoteName, recordedRemote, obs.RepositoryPath,
 			obs.WorktreeName, obs.WorktreeRootPath, obs.WorktreeRelationship,

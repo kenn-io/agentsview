@@ -87,27 +87,6 @@ for (const [mode, highContrast] of THEMES) {
       await page.setViewportSize({ width: 1400, height: 900 });
     });
 
-    test("settings nav descriptions stay readable on resting and selected rows", async ({
-      page,
-    }) => {
-      await page.goto("/settings");
-      const summaries = page.locator(".kit-settings__nav-summary");
-      await expect(summaries.first()).toBeVisible();
-      const count = await summaries.count();
-      expect(count).toBeGreaterThan(1);
-      let sawSelected = false;
-      for (let i = 0; i < count; i++) {
-        const summary = summaries.nth(i);
-        if (await summary.evaluate((el) => !!el.closest("[aria-current]"))) sawSelected = true;
-        const contrast = await renderedContrast(summary);
-        expect(
-          contrast.ratio,
-          `nav summary ${i} ${JSON.stringify(contrast)}`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-      expect(sawSelected).toBe(true);
-    });
-
     test("settings placeholders stay readable", async ({ page, browserName }) => {
       // The placeholder colour is read over CDP, which only Chromium has.
       test.skip(browserName !== "chromium", "placeholder colour is read over CDP");

@@ -224,11 +224,6 @@ type wordCandidate struct {
 	rank        float64
 }
 
-type wordScopeSession struct {
-	id       string
-	messages int
-}
-
 // contentWordFilter limits word ranking. sessionsWhere selects sessions on the
 // sessions table; where filters the message m and its session s, and may read
 // message content.
@@ -276,14 +271,16 @@ func mergeIntervals(ivs []rowidInterval, maxGap int64) []rowidInterval {
 	return append(out, cur)
 }
 
-// ftsProbeMatch reads up to limit rowids matching match in messages_fts in one
-// row across CGO. complete is true when every matching rowid in the archive
+// ftsProbeMatch reads up to limit rowids matching match in a messages_fts column
+// in one row across CGO. complete is true when every matching rowid in the archive
 // fit within limit.
-func ftsProbeMatch(ctx context.Context, tx *sql.Tx, match string, limit int) ([]int64, bool, error) {
+func ftsProbeMatch(
+	ctx context.Context, tx *sql.Tx, column, match string, limit int,
+) ([]int64, bool, error) {
 	var payload sql.NullString
 	if err := tx.QueryRowContext(ctx,
 		`SELECT CASE WHEN count(*) > ? THEN NULL ELSE json_group_array(rowid) END
-		FROM (SELECT f.rowid AS rowid FROM messages_fts f WHERE f.content MATCH ? LIMIT ?)`,
+		FROM (SELECT f.rowid AS rowid FROM messages_fts f WHERE f.`+column+` MATCH ? LIMIT ?)`,
 		limit, match, limit+1,
 	).Scan(&payload); err != nil {
 		return nil, false, fmt.Errorf("probing word matches: %w", err)
@@ -424,34 +421,16 @@ func queryIDSet(ctx context.Context, tx *sql.Tx, query string, args ...any) (map
 	return out, nil
 }
 
-// listWordScopeSessions lists sessions in filter's scope in exact recency
-// order (julianday(COALESCE(ended_at, started_at, ”)) DESC, id ASC), along
-// with a rank map and summed message count.
-func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter) ([]wordScopeSession, map[string]int, int64, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, message_count FROM sessions WHERE `+filter.sessionsWhere+`
-		ORDER BY julianday(COALESCE(ended_at, started_at, '')) DESC, id ASC`,
-		filter.sessionsArgs...,
-	)
+// listWordScopeSessions lists sessions in filter's scope in the order
+// listScopeSessions gives, along with a rank map and summed message count.
+func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter, sessionID string) ([]contentSession, map[string]int, int64, error) {
+	sessions, err := listScopeSessions(ctx, tx, filter.sessionsWhere, filter.sessionsArgs, sessionID)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("listing word search sessions: %w", err)
+		return nil, nil, 0, err
 	}
-	defer rows.Close()
-	var sessions []wordScopeSession
 	var totalMessages int64
-	for rows.Next() {
-		var s wordScopeSession
-		if err := rows.Scan(&s.id, &s.messages); err != nil {
-			return nil, nil, 0, fmt.Errorf("scanning word search session: %w", err)
-		}
-		sessions = append(sessions, s)
+	for _, s := range sessions {
 		totalMessages += int64(max(s.messages, 0))
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, 0, fmt.Errorf("reading word search sessions: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, 0, fmt.Errorf("closing word search sessions: %w", err)
 	}
 	ranks := make(map[string]int, len(sessions))
 	for i, s := range sessions {
@@ -462,7 +441,8 @@ func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFi
 
 // populateBatchTemp fills temp table content_word_batch from the covering
 // index idx_messages_session_ordinal and computes merged rowid intervals in
-// content_word_intervals without crossing CGO per message row.
+// content_word_intervals without crossing CGO per message row. A negative
+// maxGap loads the ids and skips the intervals.
 func populateBatchTemp(
 	ctx context.Context, tx *sql.Tx, sessionIDs []string, baseRank int,
 	hasEmitted bool, maxGap int64,
@@ -500,6 +480,9 @@ func populateBatchTemp(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM content_word_batch WHERE id IN (SELECT id FROM content_word_emitted)`); err != nil {
 			return false, fmt.Errorf("excluding emitted word matches: %w", err)
 		}
+	}
+	if maxGap < 0 {
+		return true, nil
 	}
 	return writeBatchIntervals(ctx, tx, maxGap)
 }
@@ -693,7 +676,7 @@ func probeWordTerms(ctx context.Context, tx *sql.Tx, q contentWords) (probedWord
 		rareHits: make([][]int64, len(q.terms)),
 	}
 	for i, term := range q.terms {
-		hits, complete, err := ftsProbeMatch(ctx, tx, term, wordRareProbeLimit)
+		hits, complete, err := ftsProbeMatch(ctx, tx, "content", term, wordRareProbeLimit)
 		if err != nil {
 			return probedWordTerms{}, err
 		}
@@ -782,7 +765,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if need <= 0 {
 		return nil, nil
 	}
-	sessions, sessionRank, scopeMessages, err := listWordScopeSessions(ctx, tx, filter)
+	sessions, sessionRank, scopeMessages, err := listWordScopeSessions(ctx, tx, filter, f.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -795,7 +778,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	// Fast path when a required quoted phrase is globally rare: its matching
 	// rowids are already a complete superset of every valid result.
 	if q.match != "" {
-		phraseIDs, complete, err := ftsProbeMatch(ctx, tx, q.match, wordRareProbeLimit)
+		phraseIDs, complete, err := ftsProbeMatch(ctx, tx, "content", q.match, wordRareProbeLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -807,7 +790,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if !ranked {
 		return selectRecencyWordPage(ctx, tx, f, q, sessions, sessionRank, where, whereArgs, offset, need)
 	}
-	return selectRankedWordPage(ctx, tx, f, q, filter, sessions, sessionRank, scopeMessages, where, whereArgs, offset, need)
+	return selectRankedWordPage(ctx, tx, f, q, sessions, sessionRank, scopeMessages, where, whereArgs, offset, need)
 }
 
 // selectWordPageFromExactSet ranks a complete, small superset of candidate
@@ -874,7 +857,7 @@ func selectWordPageFromExactSet(
 // the highest remaining tier fills offset+need.
 func selectRecencyWordPage(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords,
-	sessions []wordScopeSession, sessionRank map[string]int,
+	sessions []contentSession, sessionRank map[string]int,
 	where string, whereArgs []any, offset, need int,
 ) ([]ContentMatch, error) {
 	all := len(q.terms)
@@ -942,7 +925,7 @@ func selectRecencyWordPage(
 	}
 	maxRemTier := c
 	if c >= 2 {
-		allCommonIDs, complete, err := ftsProbeMatch(ctx, tx, commonAllMatch, wordRareProbeLimit)
+		allCommonIDs, complete, err := ftsProbeMatch(ctx, tx, "content", commonAllMatch, wordRareProbeLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -1295,12 +1278,34 @@ func populateRankedRowsTemp(ctx context.Context, tx *sql.Tx, rows []wordCandidat
 	return nil
 }
 
+func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []contentSession) error {
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE IF NOT EXISTS content_word_scope_sessions (id TEXT PRIMARY KEY) WITHOUT ROWID`,
+		`DELETE FROM content_word_scope_sessions`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("preparing word session scope: %w", err)
+		}
+	}
+	ids := make([]string, len(sessions))
+	for i, session := range sessions {
+		ids[i] = session.id
+	}
+	return queryChunked(ids, func(chunk []string) error {
+		_, args := InPlaceholders(chunk)
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(chunk)), ",")
+		if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions VALUES `+values, args...); err != nil {
+			return fmt.Errorf("populating word session scope: %w", err)
+		}
+		return nil
+	})
+}
+
 // selectRankedWordPage handles fts and hybrid modes (ordered by matched words
 // DESC, then BM25 rank ASC). All heavy joins stay inside SQLite C code.
 func selectRankedWordPage(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords,
-	filter contentWordFilter,
-	sessions []wordScopeSession, sessionRank map[string]int, scopeMessages int64,
+	sessions []contentSession, sessionRank map[string]int, scopeMessages int64,
 	where string, whereArgs []any, offset, need int,
 ) ([]ContentMatch, error) {
 	all := len(q.terms)
@@ -1322,7 +1327,7 @@ func selectRankedWordPage(
 
 	// Probe all-words globally first: when rare (<= wordRareProbeLimit), we get
 	// the entire top tier in one fast FTS query.
-	allIDs, allComplete, err := ftsProbeMatch(ctx, tx, allMatch, wordRareProbeLimit)
+	allIDs, allComplete, err := ftsProbeMatch(ctx, tx, "content", allMatch, wordRareProbeLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -1398,14 +1403,16 @@ func selectRankedWordPage(
 			}
 		}
 	} else {
+		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
+			return nil, err
+		}
 		rankExpr := "NULL"
 		if q.match == "" {
 			rankExpr = "f.rank"
 			allHasRank = true
 		}
-		args := make([]any, 0, 2+len(filter.sessionsArgs)+len(whereArgs))
+		args := make([]any, 0, 2+len(whereArgs))
 		args = append(args, all, allMatch)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1413,7 +1420,7 @@ func selectRankedWordPage(
 			FROM messages_fts f
 			CROSS JOIN messages m ON m.id = f.rowid
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {
@@ -1545,6 +1552,12 @@ func selectRankedWordPage(
 		return finishRankedTempRows(ctx, tx, f, q, total, offset, need)
 	}
 
+	if allComplete {
+		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
+			return nil, err
+		}
+	}
+
 	// Fast path 3: unscoped with c >= 2 common terms — check tier n == c via
 	// the intersection of the c common terms before scanning every individual
 	// common term across the entire archive.
@@ -1557,9 +1570,8 @@ func selectRankedWordPage(
 		if q.match != "" {
 			commonAllMatch = "(" + q.match + ") AND " + commonAllMatch
 		}
-		args := make([]any, 0, 2+len(filter.sessionsArgs)+len(whereArgs))
+		args := make([]any, 0, 2+len(whereArgs))
 		args = append(args, c, commonAllMatch)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1567,7 +1579,7 @@ func selectRankedWordPage(
 			FROM messages_fts f
 			CROSS JOIN messages m ON m.id = f.rowid
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {
@@ -1609,9 +1621,8 @@ func selectRankedWordPage(
 		topFloor = c
 	}
 	for floor := topFloor; floor >= 1 && total < want; floor-- {
-		args := make([]any, 0, 1+len(filter.sessionsArgs)+len(whereArgs))
+		args := make([]any, 0, 1+len(whereArgs))
 		args = append(args, floor)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1619,7 +1630,7 @@ func selectRankedWordPage(
 			FROM content_word_hits h
 			CROSS JOIN messages m ON m.id = h.id
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE h.n = ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE h.n = ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {

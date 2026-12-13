@@ -174,12 +174,55 @@ var widenedArchiveIndexSpecs = []struct {
 		             model, is_system, source_subtype)`,
 	},
 	{
+		"idx_sessions_search_recency",
+		searchRecencyIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_search_recency
+		 ON sessions(julianday(COALESCE(ended_at, started_at)) DESC, id ASC,
+		             project, agent, machine, git_branch, message_count,
+		             user_message_count, is_automated, relationship_type,
+		             parent_session_id, deleted_at, started_at, ended_at, created_at)`,
+	},
+	{
 		"idx_sessions_parent",
 		[]string{"parent_session_id", "is_automated"},
 		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
 		 ON sessions(parent_session_id, is_automated)
 		 WHERE parent_session_id IS NOT NULL`,
 	},
+}
+
+// searchRecencyIndexColumns lists the named columns of the wide
+// idx_sessions_search_recency, after its unnamed recency expression. They
+// cover every column content search's session scope reads.
+var searchRecencyIndexColumns = []string{
+	"id", "project", "agent", "machine", "git_branch", "message_count",
+	"user_message_count", "is_automated", "relationship_type",
+	"parent_session_id", "deleted_at", "started_at", "ended_at", "created_at",
+}
+
+// indexColumnsSQL selects the named columns of index ?, in order, joined by
+// commas. Expression columns have no name and are skipped.
+const indexColumnsSQL = `(SELECT group_concat(name, ',')
+	FROM (SELECT name FROM pragma_index_info(?) ORDER BY seqno))`
+
+// indexHasColumns reports whether index name exists and its named columns, in
+// order, equal want.
+func indexHasColumns(ctx context.Context, q messageRowsQuerier, name string, want []string) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+indexColumnsSQL, name)
+	if err != nil {
+		return false, fmt.Errorf("probing index %s: %w", name, err)
+	}
+	defer rows.Close()
+	var columns sql.NullString
+	if rows.Next() {
+		if err := rows.Scan(&columns); err != nil {
+			return false, fmt.Errorf("probing index %s: %w", name, err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("probing index %s: %w", name, err)
+	}
+	return columns.String == strings.Join(want, ","), nil
 }
 
 func hasArchiveRowsLocked(ctx context.Context, w *writerHandle) (bool, error) {

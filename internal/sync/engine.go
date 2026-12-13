@@ -11825,7 +11825,7 @@ func (e *Engine) projectIdentityObservationForBackfill(
 			SessionID:  session.ID,
 			Project:    strings.TrimSpace(session.Project),
 			Machine:    strings.TrimSpace(session.Machine),
-			RootPath:   strings.TrimSpace(session.Cwd),
+			RootPath:   session.Cwd,
 			GitBranch:  strings.TrimSpace(session.GitBranch),
 			ObservedAt: time.Now().UTC(),
 		}
@@ -13542,7 +13542,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				checkpoint, checkpointBlobs = nil, nil
 			}
 		}
-		identityObservation, hasIdentityObservation := e.projectIdentityObservationForWrite(pw, s)
+		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
 			return preparedBatchItem{
@@ -13781,7 +13781,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	pw pendingWrite,
 	s db.Session,
 ) (bool, error) {
-	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}

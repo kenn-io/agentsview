@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestHostedRawConfigLoadingAndEnvOverride(t *testing.T) {
@@ -169,7 +170,7 @@ func TestRawSyncUploadConfigAndCredentialResolution(t *testing.T) {
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
 
 		credPath := filepath.Join(dir, "raw-sync.credential")
-		writePrivateFile(t, credPath, "avdc_test_secret_123\n")
+		testutil.WritePrivateFile(t, credPath, "avdc_test_secret_123\n")
 
 		body := "[raw_sync]\n" +
 			"upload = true\n" +
@@ -216,7 +217,7 @@ func TestRawSyncUploadConfigAndCredentialResolution(t *testing.T) {
 		t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "")
 		dir := secretDir(t)
 		credPath := filepath.Join(dir, "shared.credential")
-		writePrivateFile(t, credPath, "avdc_leaked_check\n")
+		testutil.WritePrivateFile(t, credPath, "avdc_leaked_check\n")
 		require.NoError(t, os.Chmod(credPath, 0o644))
 
 		rc := RawSyncConfig{CredentialFile: credPath}
