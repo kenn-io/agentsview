@@ -1125,8 +1125,14 @@ files:
 
 When upgrading an existing deployment, run `chmod go-w` on any folder that holds
 a key or policy file, and on any parent of it, that group or others can write to.
-On Windows, run the `icacls` command above for copied key files as well as
-`policy.json`.
+Also check:
+
+- Key and policy files must be owned by the service user or root, and the replay
+  database by the service user. Folders and symlinks on the way to a key or
+  policy file must be owned by one of the two.
+- On Linux, remove access control lists from these files with `setfacl -b FILE`.
+- On Windows, a key or policy file cannot be a symlink. Run the `icacls` command
+  above on copied key files, `policy.json`, and a copied replay database.
 
 Do not pass secret values as command arguments or place them in ordinary
 AgentsView configuration.

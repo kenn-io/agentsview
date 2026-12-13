@@ -24,8 +24,11 @@ func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
 	require.NoError(t, err)
 	_, err = database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE archive (content TEXT); INSERT INTO archive VALUES ('retained')")
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(path, 0o600))
 	require.NoError(t, database.Close())
+	// Rewrite as a private file so only the replay-database check can reject it.
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	testutil.WritePrivateFile(t, path, string(data))
 	_, err = OpenReplay(t.Context(), path)
 	require.Error(t, err)
 	database, err = sql.Open("sqlite3", path)

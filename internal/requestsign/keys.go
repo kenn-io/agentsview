@@ -33,17 +33,9 @@ func readPrivate(path string) (string, error) {
 	return secret.Value, nil
 }
 
-// requireOwnerOnly stats the file secretref will open, so it expands ~/ the
-// same way, without cleaning "..". Its errors never name the path.
+// requireOwnerOnly stats the file secretref will open. Its errors never name
+// the path.
 func requireOwnerOnly(path string) error {
-	path = strings.TrimSpace(path)
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return errors.New("file home directory is unavailable")
-		}
-		path = home + strings.TrimPrefix(path, "~")
-	}
 	info, err := os.Stat(path)
 	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return pathErr.Err

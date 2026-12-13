@@ -108,16 +108,15 @@ func TestReadSecretRequiresOwnerOnlyMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows files have no Unix mode bits")
 	}
-	home := testutil.PrivateTempDir(t)
-	t.Setenv("HOME", home)
-	file := filepath.Join(home, "key")
+	dir := testutil.PrivateTempDir(t)
+	file := filepath.Join(dir, "key")
 	require.NoError(t, GenerateSecretFile(file))
-	_, err := ReadSecret("~/key")
+	_, err := ReadSecret(file)
 	require.NoError(t, err)
 	for _, mode := range []os.FileMode{0o640, 0o604, 0o610} {
 		require.NoError(t, os.Chmod(file, mode))
-		_, err = ReadSecret("~/key")
+		_, err = ReadSecret(file)
 		require.ErrorContains(t, err, "no access to group or others", "mode %o", mode)
-		assert.NotContains(t, err.Error(), home)
+		assert.NotContains(t, err.Error(), dir)
 	}
 }
