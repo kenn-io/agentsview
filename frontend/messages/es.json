@@ -301,6 +301,7 @@
   "message_content_copy_link": "Copiar enlace al mensaje",
   "message_content_copied_message": "Mensaje copiado",
   "message_content_copied": "¡Copiado!",
+  "message_content_copy_path": "Copiar ruta",
   "message_content_code_collapsed_with_language": "Bloque de código contraído · {language} · Expandir",
   "message_content_code_collapsed": "Bloque de código contraído · Expandir",
   "message_content_code_expanded_with_language": "Bloque de código expandido · {language} · Contraer",

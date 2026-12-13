@@ -174,6 +174,74 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  async function clickLink(target: string) {
+    await render(message({ content: `See [file](${target}).` }), {
+      session: session({ agent: "codex" }),
+    });
+    const link = document.querySelector<HTMLAnchorElement>(".text-content a")!;
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    await tick();
+    return { link, event };
+  }
+
+  it("shows the path of a clicked file link instead of leaving the session", async () => {
+    const { link, event } = await clickLink("tip.py");
+    expect(event.defaultPrevented).toBe(true);
+    const input = link.nextElementSibling!.querySelector("input")!;
+    expect(input.value).toBe("tip.py");
+    link.click();
+    expect(document.querySelectorAll(".file-link-path")).toHaveLength(1);
+    // kit-ui's CopyButton imports its clipboard helper directly, past copyMock.
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      await click('[aria-label="Copy path"]');
+      expect(writeText).toHaveBeenCalledWith("tip.py");
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it.each(["/home/me/app/tip.py:12", "/sessions/codex/x", "tip.py:12", "C:/a/tip.py"])(
+    "treats %s as a file path",
+    async (target) => {
+      const { event } = await clickLink(target);
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.querySelector<HTMLInputElement>(".file-link-path input")!.value).toBe(target);
+    },
+  );
+
+  it.each(["https://example.com", "http://host/sessions/claude/abc?msg=3"])(
+    "leaves %s to the browser",
+    async (target) => {
+      // jsdom logs "not implemented" for real navigation, so cancel after the handler.
+      let prevented: boolean | undefined;
+      const stop = (event: Event) => {
+        prevented = event.defaultPrevented;
+        event.preventDefault();
+      };
+      document.addEventListener("click", stop);
+      try {
+        await clickLink(target);
+      } finally {
+        document.removeEventListener("click", stop);
+      }
+      expect(prevented).toBe(false);
+      expect(document.querySelector(".file-link-path")).toBeNull();
+    },
+  );
+
+  it("adds no searchable text when showing a path", async () => {
+    await render(message({ content: "See [file](tip.py)." }));
+    const block = document.querySelector<HTMLElement>(".text-content")!;
+    const before = block.textContent;
+    block.querySelector("a")!.click();
+    await tick();
+    expect(document.querySelector(".file-link-path")).not.toBeNull();
+    expect(block.textContent).toBe(before);
+  });
+
   it("copies a message link without the current session filters", async () => {
     router.navigate("sessions", { project: "project-a", agent: "claude", desktop: "on" });
     try {

@@ -8,8 +8,9 @@ import {
   type TokenizerAndRendererExtension,
 } from "marked"; // kit-ui-check-ignore: app renderer preserves agent XML and shell wrappers; migration needs a behavior-preserving pass.
 // kit-ui-check-ignore: app renderer sanitizes the custom marked output above; migrating to kit-ui createMarkdownRenderer needs a dedicated behavior-preserving pass.
-import DOMPurify from "dompurify";
+import DOMPurify, { type UponSanitizeAttributeHookEvent } from "dompurify";
 import { LRUCache } from "./cache.js";
+import { LINE_OR_DRIVE_PATH } from "./file-links.js";
 import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
 import { AssetsService } from "../api/generated/index.js";
 
@@ -783,7 +784,7 @@ function createParser(renderUnknownXmlBlocksAsPreformatted: boolean): Marked {
 const parser = createParser(false);
 const preformattedParser = createParser(true);
 
-type RenderCacheEntry = [string | undefined, string | undefined];
+type RenderCacheEntry = (string | undefined)[];
 
 const cache = new LRUCache<string, RenderCacheEntry>(6000);
 
@@ -972,6 +973,18 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
+  /** Keep drive-path and `name.ext:line` link targets, for callers that handle the click. */
+  keepFilePathLinks?: boolean;
+}
+
+function keepFilePathHref(node: Element, data: UponSanitizeAttributeHookEvent): void {
+  if (
+    node.nodeName === "A" &&
+    data.attrName === "href" &&
+    LINE_OR_DRIVE_PATH.test(data.attrValue)
+  ) {
+    data.forceKeepAttr = true;
+  }
 }
 
 export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
@@ -979,7 +992,8 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
 
   const renderUnknownXmlBlocksAsPreformatted =
     options.renderUnknownXmlBlocksAsPreformatted === true;
-  const modeIndex = renderUnknownXmlBlocksAsPreformatted ? 1 : 0;
+  const keepFilePathLinks = options.keepFilePathLinks === true;
+  const modeIndex = (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (keepFilePathLinks ? 2 : 0);
   const cached = cache.get(text)?.[modeIndex];
   if (cached !== undefined) return cached;
 
@@ -987,9 +1001,15 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
   const html = markdownParser.parser(resolved) as string;
-  const safe = DOMPurify.sanitize(html);
+  if (keepFilePathLinks) DOMPurify.addHook("uponSanitizeAttribute", keepFilePathHref);
+  let safe: string;
+  try {
+    safe = DOMPurify.sanitize(html);
+  } finally {
+    if (keepFilePathLinks) DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
+  }
 
-  const entry: RenderCacheEntry = cache.get(text) ?? [undefined, undefined];
+  const entry: RenderCacheEntry = cache.get(text) ?? [];
   entry[modeIndex] = safe;
   cache.set(text, entry);
   return safe;

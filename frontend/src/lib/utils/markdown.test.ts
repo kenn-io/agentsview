@@ -228,6 +228,22 @@ describe("renderMarkdown", () => {
     });
   });
 
+  describe("file path link targets", () => {
+    const source = "[a](C:/a/tip.py) [b](tip.py:12) [c](javascript:alert(1))";
+    const targets = (html: string) =>
+      [...parseHTML(html).querySelectorAll("a")].map((a) => a.getAttribute("href"));
+
+    it("keeps drive and line targets only when asked", () => {
+      expect(targets(renderMarkdown(source))).toEqual([null, null, null]);
+      expect(targets(renderMarkdown(source, { keepFilePathLinks: true }))).toEqual([
+        "C:/a/tip.py",
+        "tip.py:12",
+        null,
+      ]);
+      expect(targets(renderMarkdown(`${source} `))).toEqual([null, null, null]);
+    });
+  });
+
   describe("custom XML-style prompt tags", () => {
     it("preserves non-HTML prompt tags as literal text", () => {
       const dom = parseHTML(

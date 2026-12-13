@@ -33,6 +33,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import { blockKey } from "../../search/block-text.js";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { highlightCodeFences } from "../../utils/highlight-fences.js";
+  import { revealFileLinks } from "../../utils/file-links.js";
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import { displayToolName } from "../../utils/toolDisplay.js";
   import { ChevronDownIcon, ChevronRightIcon, CirclePlayIcon, PinIcon } from "../../icons.js";
@@ -282,7 +283,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {#if offMainModel}<span class="message-model" title={offMainModel}>{offMainModel}</span>{/if}
     </div>
   </div>
-  <div class="message-body">
+  <div class="message-body" use:revealFileLinks>
     {#if attachedSkill && blockVisible("system")}
       <div class="markdown attached-skill">
         <SkillBlock content={attachedSkill.content} name={attachedSkill.label} />
@@ -360,7 +361,10 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {#if showText}
           <div class="text-content markdown" {@attach searchBlock(searchKey)}
             use:highlightCodeFences={{ content: segment.content }} use:loadAssetImages={segment.content}>
-            {@html renderMarkdown(segment.content, { renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted })}
+            {@html renderMarkdown(segment.content, {
+              renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+              keepFilePathLinks: true,
+            })}
           </div>
         {/if}
       {/if}
@@ -472,6 +476,14 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .markdown :global(h4), .markdown :global(h5), .markdown :global(h6) { font-size: 1em; }
   .markdown :global(a) { color: var(--accent-blue); text-decoration: none; }
   .markdown :global(a:hover) { text-decoration: underline; }
+  .markdown :global(.file-link-path) {
+    display: inline-flex; align-items: center; gap: 4px; margin-left: 4px;
+    max-width: calc(100% - 4px); vertical-align: middle;
+  }
+  .markdown :global(.file-link-path input) {
+    min-width: 0; font-family: var(--font-mono); font-size: 0.85em; color: inherit;
+    background: var(--bg-inset); border: 1px solid var(--border-muted); border-radius: 4px; padding: 0.15em 0.4em;
+  }
   .markdown :global(code) {
     font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-inset);
     border: 1px solid var(--border-muted); border-radius: 4px; padding: 0.15em 0.4em;

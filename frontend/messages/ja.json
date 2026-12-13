@@ -299,6 +299,7 @@
   "message_content_copy_link": "メッセージへのリンクをコピー",
   "message_content_copied_message": "コピーされたメッセージ",
   "message_content_copied": "コピーしました！",
+  "message_content_copy_path": "パスをコピー",
   "message_content_code_collapsed_with_language": "コードブロック（折りたたみ済み） · {language} · 展開",
   "message_content_code_collapsed": "コードブロック（折りたたみ済み） · 展開",
   "message_content_code_expanded_with_language": "コードブロック（展開済み） · {language} · 折りたたむ",

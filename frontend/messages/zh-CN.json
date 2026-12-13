@@ -293,6 +293,7 @@
   "message_content_copy_link": "复制消息链接",
   "message_content_copied_message": "消息已复制",
   "message_content_copied": "已复制！",
+  "message_content_copy_path": "复制路径",
   "message_content_code_collapsed_with_language": "代码块已折叠 · {language} · 展开",
   "message_content_code_collapsed": "代码块已折叠 · 展开",
   "message_content_code_expanded_with_language": "代码块已展开 · {language} · 折叠",
