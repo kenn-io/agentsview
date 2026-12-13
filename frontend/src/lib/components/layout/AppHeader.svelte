@@ -127,6 +127,9 @@
   const activeSessionFilePath = $derived(
     sessions.activeSession?.file_path ?? "",
   );
+
+  // main.ts marks <html> when the Kenn desktop app hosts the page.
+  const hostedByKenn = document.documentElement.hasAttribute("data-kit-host");
 </script>
 
 {#snippet searchField()}
@@ -185,20 +188,23 @@
         <MenuIcon size="16" strokeWidth="2" aria-hidden="true" />
       </button>
     {/if}
-    <button
-      class="header-home"
-      onclick={() => router.navigate("sessions")}
-      title={m.nav_home()}
-    >
-      <svg class="header-logo" width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)"/>
-        <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)"/>
-        <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)"/>
-        <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)"/>
-        <circle cx="18" cy="8.5" r="1" fill="#1d4ed8"/>
-      </svg>
-      <span class="header-title">AgentsView</span>
-    </button>
+    <!-- Kenn's tab already names the app there. -->
+    {#if !hostedByKenn}
+      <button
+        class="header-home"
+        onclick={() => router.navigate("sessions")}
+        title={m.nav_home()}
+      >
+        <svg class="header-logo" width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)"/>
+          <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)"/>
+          <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)"/>
+          <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)"/>
+          <circle cx="18" cy="8.5" r="1" fill="#1d4ed8"/>
+        </svg>
+        <span class="header-title">AgentsView</span>
+      </button>
+    {/if}
 
     <span class="project-picker">
       <ProjectTypeahead

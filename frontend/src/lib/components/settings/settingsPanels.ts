@@ -1,15 +1,4 @@
-import type { Component } from "svelte";
 import { m } from "../../i18n/index.js";
-import {
-  GlobeIcon,
-  LockIcon,
-  PaletteIcon,
-  PlugIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-  SettingsIcon,
-} from "../../icons.js";
-import GithubIcon from "../shared/GithubIcon.svelte";
 
 export type SettingsPanelId =
   | "appearance"
@@ -34,8 +23,6 @@ export interface SettingsPanelMeta {
   description: string;
   group: string;
   keywords: string;
-  /** Shown before the label in the settings navigation. */
-  icon: Component;
 }
 
 export function settingsPanels(): SettingsPanelMeta[] {
@@ -46,7 +33,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
   return [
     {
       id: "appearance",
-      icon: PaletteIcon,
       label: m.appearance_title(),
       title: m.appearance_title(),
       description: m.appearance_description(),
@@ -62,7 +48,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "general",
-      icon: SettingsIcon,
       label: m.settings_general_title(),
       title: m.settings_general_title(),
       description: m.settings_general_description(),
@@ -81,7 +66,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "agent-directories",
-      icon: PlugIcon,
       label: m.settings_session_providers_title(),
       title: m.settings_session_providers_title(),
       description: m.settings_session_providers_description(),
@@ -90,7 +74,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "sync",
-      icon: RefreshCwIcon,
       label: m.settings_sync_title(),
       title: m.settings_sync_title(),
       description: m.settings_sync_description(),
@@ -103,7 +86,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "tool-result-images",
-      icon: LockIcon,
       label: m.settings_privacy_storage_title(),
       title: m.settings_privacy_storage_title(),
       description: m.settings_privacy_storage_description(),
@@ -118,7 +100,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "embeddings",
-      icon: SparklesIcon,
       label: m.meaning_name(),
       title: m.meaning_name(),
       description: m.settings_embeddings_description(),
@@ -131,7 +112,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "github",
-      icon: GithubIcon,
       label: m.settings_nav_github(),
       title: m.settings_github_title(),
       description: m.settings_github_description(),
@@ -140,7 +120,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
     },
     {
       id: "remote-access",
-      icon: GlobeIcon,
       label: m.settings_nav_remote_access(),
       title: m.settings_remote_title(),
       description: m.settings_remote_description(),

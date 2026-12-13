@@ -168,6 +168,9 @@ class AnalyticsStore {
     signals: null,
   });
 
+  /** The thrown value behind errors.summary, for the page's error code. */
+  summaryFailure = $state.raw<unknown>(null);
+
   private versions: Record<Panel, number> = {
     summary: 0,
     activity: 0,
@@ -537,6 +540,7 @@ class AnalyticsStore {
           this.signals = null;
         }
         this.errors[panel] = e instanceof Error ? e.message : m.shared_failed_to_load();
+        if (panel === "summary") this.summaryFailure = e;
       }
       return "error";
     } finally {

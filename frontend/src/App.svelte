@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FlashBanner, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
+  import { Button, FlashBanner, IconButton, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
   import { onMount, untrack } from "svelte";
   import AppHeader from "./lib/components/layout/AppHeader.svelte";
   import ThreeColumnLayout from "./lib/components/layout/ThreeColumnLayout.svelte";
@@ -50,6 +50,7 @@
     type PanelDateState,
   } from "./lib/stores/yokedDates.svelte.js";
   import { m } from "./lib/i18n/index.js";
+  import { XIcon } from "./lib/icons.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
   import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
@@ -995,13 +996,15 @@
 {/if}
 
 {#if sessions.recentlyDeleted.length > 0}
-  <!-- kit-ui-check-ignore: undo toast carries an inline restore action; kit-ui FlashBanner only supports text+dismiss today, so replacing this would change the delete/undo workflow. -->
+  <!-- kit-ui-check-ignore: undo toast sits at the bottom with a bordered Undo button; kit-ui FlashBanner sits at the top and its action is borderless. -->
   <div class="undo-toast">
     <span>{m.app_undo_session_deleted()}</span>
-    <button
-      class="undo-btn"
+    <Button
+      label={m.app_undo_undo()}
+      surface="outline"
+      size="sm"
       onclick={async (e) => {
-        const btn = e.currentTarget;
+        const btn = e.currentTarget as HTMLButtonElement;
         if (btn.disabled) return;
         const last = sessions.recentlyDeleted[sessions.recentlyDeleted.length - 1];
         if (!last) return;
@@ -1014,9 +1017,14 @@
           btn.disabled = false;
         }
       }}
+    />
+    <IconButton
+      size="sm"
+      ariaLabel={m.app_undo_dismiss()}
+      onclick={() => sessions.clearRecentlyDeleted()}
     >
-      {m.app_undo_undo()}
-    </button>
+      <XIcon size="14" aria-hidden="true" />
+    </IconButton>
   </div>
 {/if}
 
@@ -1055,7 +1063,7 @@
     overflow: hidden;
   }
 
-  /* kit-ui-check-ignore: undo toast carries an inline restore action; kit-ui FlashBanner only supports text+dismiss today, so replacing this would change the delete/undo workflow. */
+  /* kit-ui-check-ignore: undo toast sits at the bottom with a bordered Undo button; kit-ui FlashBanner sits at the top and its action is borderless. */
   .undo-toast {
     position: fixed;
     bottom: 40px;
@@ -1084,21 +1092,6 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
-  }
-
-  .undo-btn {
-    background: none;
-    border: none;
-    color: var(--accent-blue);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    padding: 2px 6px;
-    border-radius: 4px;
-  }
-
-  .undo-btn:hover {
-    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
   }
 
   .auth-overlay {

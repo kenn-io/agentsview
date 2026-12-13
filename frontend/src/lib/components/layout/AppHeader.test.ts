@@ -223,6 +223,17 @@ describe("AppHeader export actions", () => {
     },
   );
 
+  it.each([
+    [false, true],
+    [true, false],
+  ])("shows the logo and name outside Kenn only (hosted: %s)", async (hosted, shown) => {
+    document.documentElement.toggleAttribute("data-kit-host", hosted);
+    onTestFinished(() => document.documentElement.removeAttribute("data-kit-host"));
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    expect(document.querySelector(".header-home") !== null).toBe(shown);
+  });
+
   it("leaves the transcript controls to the session header on wide screens", async () => {
     component = mount(AppHeader, { target: document.body });
     await tick();

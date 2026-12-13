@@ -16,7 +16,8 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
-import { MetadataService } from "../../api/generated/index.js";
+import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
+import { ApiError, TransportError } from "../../api/runtime.js";
 
 async function flushEffects() {
   await tick();
@@ -1051,5 +1052,94 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(panels).toHaveBeenCalledTimes(beforeRefresh + 2);
     expect(statsRequests).toHaveLength(1);
     expect(showsOpenedPRs()).toBe(true);
+  });
+});
+
+describe("AnalyticsPage failed load", () => {
+  afterEach(() => {
+    analytics.summary = null;
+    analytics.heatmap = null;
+    analytics.topSessions = null;
+    analytics.errors.summary = null;
+    analytics.errors.heatmap = null;
+  });
+
+  async function start() {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const refetch = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    return refetch;
+  }
+
+  function reject(error: Error) {
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(error);
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(error);
+  }
+
+  const message = () => document.querySelector(".analytics-unavailable");
+
+  it.each([
+    [new ApiError(500, "boom"), "Error code: 500"],
+    [
+      new TransportError(new TypeError("offline")),
+      "Couldn't reach the server. Error code: network",
+    ],
+  ])("replaces the charts with one message and retries", async (error, code) => {
+    const refetch = await start();
+    analytics.topSessions = { metric: "messages", sessions: [] };
+    reject(error);
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await flushEffects();
+
+    expect(message()?.textContent).toContain("Can't load analytics");
+    expect(message()?.textContent).toContain(code);
+    expect(document.querySelector(".chart-grid")).toBeNull();
+
+    refetch.mockClear();
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === "Try again")!
+      .click();
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the charts when only one of the two fails", async () => {
+    await start();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
+      new ApiError(500, "boom"),
+    );
+    await analytics.fetchSummary();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
+  });
+
+  it("keeps the charts when a refresh fails over loaded data", async () => {
+    await start();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockResolvedValue(
+      {} as Awaited<ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>>,
+    );
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockResolvedValue({
+      entries: [],
+      levels: {},
+      metric: "messages",
+    } as unknown as Awaited<ReturnType<typeof AnalyticsService.getApiV1AnalyticsHeatmap>>);
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    reject(new ApiError(500, "boom"));
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await flushEffects();
+
+    expect(analytics.errors.summary).toBe("boom");
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 });
