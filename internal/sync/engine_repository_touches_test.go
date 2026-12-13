@@ -588,6 +588,13 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
+	resolvedSession := func(t *testing.T, database *db.DB, id string) {
+		t.Helper()
+		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+			SessionID: id, Project: "app", Machine: "local", RootPath: filepath.Join(root, "app"),
+			GitRemote: "https://example.com/app.git", ObservedAt: time.Now(),
+		}))
+	}
 
 	t.Run("structured path extraction", func(t *testing.T) {
 		database := openTestDB(t)
@@ -656,6 +663,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 			require.Zero(t, outcome.failedSessions)
 			require.Equal(t, 1, outcome.writtenSessions)
+			resolvedSession(t, database, write.sess.ID)
 
 			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
 				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
@@ -709,6 +717,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		})
 		t.Cleanup(engine.Close)
 		engine.SyncAll(t.Context(), nil)
+		resolvedSession(t, database, "antigravity-cli:"+convID)
 
 		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{

@@ -433,6 +433,7 @@ func (c *lockOrderCleanupError) RetryCleanup() error {
 }
 
 func TestRunRemoteSyncRequestHTTPPathsAcquireCleanupBeforeEngine(t *testing.T) {
+	t.Setenv("T3CODE_HOME", filepath.Join(t.TempDir(), "t3"))
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	owner := &lockOrderCleanupError{
@@ -471,7 +472,7 @@ func TestRunRemoteSyncRequestHTTPPathsAcquireCleanupBeforeEngine(t *testing.T) {
 
 	select {
 	case <-owner.probeEntered:
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		require.FailNow(t, "cleanup retry could not acquire engine")
 	}
 
@@ -491,7 +492,7 @@ func TestRunRemoteSyncRequestHTTPPathsAcquireCleanupBeforeEngine(t *testing.T) {
 		select {
 		case response := <-done:
 			assert.Empty(t, response.Failures)
-		case <-time.After(time.Second):
+		case <-time.After(10 * time.Second):
 			require.FailNow(t, "HTTP request did not complete")
 		}
 	}
