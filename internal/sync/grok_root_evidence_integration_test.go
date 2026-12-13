@@ -48,7 +48,6 @@ func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 			assert.False(t, snapshot.PathExact, snapshot.SessionID)
 		}
 	}
-
 }
 
 // A legacy archive recorded a Grok cwd as the root and never verified it.

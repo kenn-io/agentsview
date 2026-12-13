@@ -86,6 +86,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			require.NoError(t, err)
 			rows, err := conn.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'trigger' AND (sql LIKE '%conversation_tool_changes%' OR sql LIKE '%conversation_session_changes%' OR sql LIKE '%path_exact%')`)
 			require.NoError(t, err)
+			defer rows.Close()
 			var triggers []string
 			for rows.Next() {
 				var name string
