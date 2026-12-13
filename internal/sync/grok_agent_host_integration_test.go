@@ -853,27 +853,44 @@ func TestGrokAgentHostFirstTimeSummaryOnlyImport(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "Summary-only first import", msgs[0].Content)
 
-	// A subsequent summary-only refresh updates title and counts cleanly.
+	initialSearch, err := database.Search(t.Context(), db.SearchFilter{Query: "Summary-only first import"})
+	require.NoError(t, err)
+	require.Len(t, initialSearch.Results, 1)
+	assert.Equal(t, fullID, initialSearch.Results[0].SessionID)
+
+	// An ordinary SyncAll after renaming a summary-only session must replace the
+	// stored title message and update full-text search results.
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{
 		"schemaVersion": 1,
 		"sessionId": "00000000-0000-4000-8000-000000004002",
 		"origin": "cli",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764590900000,
-		"title": "Summary-only renamed",
+		"title": "Summary-only renamed lighthouse",
 		"workspacePaths": ["/workspace/summary-app"]
 	}`), 0o644))
-	require.NoError(t, engine.SyncSingleSessionContext(t.Context(), fullID))
+	renameStats := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, renameStats.Synced)
+	require.Zero(t, renameStats.Failed)
 
 	sessAfter, err := database.GetSessionFull(t.Context(), fullID)
 	require.NoError(t, err)
 	require.NotNil(t, sessAfter)
 	assert.Equal(t, parser.TranscriptFidelitySummary, sessAfter.TranscriptFidelity)
 	require.NotNil(t, sessAfter.DisplayName)
-	assert.Equal(t, "Summary-only renamed", *sessAfter.DisplayName)
+	assert.Equal(t, "Summary-only renamed lighthouse", *sessAfter.DisplayName)
 
 	msgsAfter, err := database.GetAllMessages(t.Context(), fullID)
 	require.NoError(t, err)
 	require.Len(t, msgsAfter, 1)
-	assert.Equal(t, "Summary-only renamed", msgsAfter[0].Content)
+	assert.Equal(t, "Summary-only renamed lighthouse", msgsAfter[0].Content)
+
+	renamedSearch, err := database.Search(t.Context(), db.SearchFilter{Query: "lighthouse"})
+	require.NoError(t, err)
+	require.Len(t, renamedSearch.Results, 1)
+	assert.Equal(t, fullID, renamedSearch.Results[0].SessionID)
+
+	staleSearch, err := database.Search(t.Context(), db.SearchFilter{Query: "\"first import\""})
+	require.NoError(t, err)
+	assert.Empty(t, staleSearch.Results, "stale summary title must no longer match search after rename")
 }

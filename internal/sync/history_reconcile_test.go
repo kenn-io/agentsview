@@ -310,4 +310,69 @@ func TestReconcileProviderHistoryGrokAgentHostArchiveReads(t *testing.T) {
 		require.Len(t, events, 1)
 		assert.Equal(t, 45, events[0].OutputTokens)
 	})
+
+	for _, tc := range []struct {
+		name string
+		mode syncWriteMode
+	}{
+		{name: "default batch writer", mode: syncWriteDefault},
+		{name: "bulk batch writer", mode: syncWriteBulk},
+	} {
+		t.Run(tc.name+" replaces renamed summary-only stub without forceReplace", func(t *testing.T) {
+			t.Parallel()
+			database := openTestDB(t)
+			engine := &Engine{db: database, machine: "local"}
+			const localPath = "/synthetic/grok/agent-host/sessions/00000000-0000-4000-8000-000000005003/meta.json"
+			const sid = "grok:00000000-0000-4000-8000-000000005003"
+			ts1 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+			ts2 := time.Date(2026, 12, 1, 10, 5, 0, 0, time.UTC)
+
+			makeSummaryWrite := func(title string, endedAt time.Time) pendingWrite {
+				return pendingWrite{
+					sess: parser.ParsedSession{
+						ID:                  sid,
+						Project:             "summary_app",
+						Machine:             "local",
+						Agent:               parser.AgentGrok,
+						Cwd:                 "/workspace/summary-app",
+						SourceVersion:       "grok-agent-host-summary-v1",
+						TranscriptFidelity:  parser.TranscriptFidelitySummary,
+						FirstMessage:        title,
+						SessionName:         title,
+						StartedAt:           ts1,
+						EndedAt:             endedAt,
+						MessageCount:        2,
+						UserMessageCount:    1,
+						CountsAuthoritative: true,
+						File:                parser.FileInfo{Path: localPath, Size: int64(len(title)), Mtime: endedAt.UnixNano()},
+					},
+					msgs: []parser.ParsedMessage{{
+						Ordinal: 0, Role: parser.RoleUser, Content: title, ContentLength: len(title), Timestamp: ts1,
+					}},
+				}
+			}
+
+			written, _, failed, _ := engine.writeBatch([]pendingWrite{makeSummaryWrite("Initial cobalt stub", ts1)}, tc.mode, false)
+			require.Equal(t, 1, written)
+			require.Zero(t, failed)
+
+			written, _, failed, _ = engine.writeBatch([]pendingWrite{makeSummaryWrite("Renamed amber stub", ts2)}, tc.mode, false)
+			require.Equal(t, 1, written)
+			require.Zero(t, failed)
+
+			msgs, err := database.GetAllMessages(t.Context(), sid)
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, "Renamed amber stub", msgs[0].Content)
+
+			found, err := database.Search(t.Context(), db.SearchFilter{Query: "amber"})
+			require.NoError(t, err)
+			require.Len(t, found.Results, 1)
+			assert.Equal(t, sid, found.Results[0].SessionID)
+
+			stale, err := database.Search(t.Context(), db.SearchFilter{Query: "cobalt"})
+			require.NoError(t, err)
+			assert.Empty(t, stale.Results)
+		})
+	}
 }
