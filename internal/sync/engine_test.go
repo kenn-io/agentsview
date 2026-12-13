@@ -5732,7 +5732,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 	}
 }
 
-func TestProjectIdentityWriteBatchWithholdsLocalGitCheckout(t *testing.T) {
+func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -5766,7 +5766,7 @@ func TestProjectIdentityWriteBatchWithholdsLocalGitCheckout(t *testing.T) {
 			ID:        "identity-local",
 			Project:   "repo",
 			Machine:   "laptop",
-			Agent:     parser.AgentGemini,
+			Agent:     parser.AgentClaude,
 			Cwd:       cwd,
 			StartCwd:  cwd,
 			StartedAt: time.Now(),
@@ -5780,15 +5780,15 @@ func TestProjectIdentityWriteBatchWithholdsLocalGitCheckout(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
-	assert.Equal(t, cwd, observations[0].RootPath)
-	assert.Empty(t, observations[0].GitRemoteName)
-	assert.Empty(t, observations[0].GitRemote)
-	assert.Empty(t, observations[0].NormalizedRemote)
-	assert.Empty(t, observations[0].RepositoryPath)
-	assert.Empty(t, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeUnknown, observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutUnknown, observations[0].CheckoutState)
-	assert.Empty(t, observations[0].GitBranch)
+	assert.Equal(t, expectedRoot, observations[0].RootPath)
+	assert.Equal(t, "origin", observations[0].GitRemoteName)
+	assert.Equal(t, "github.com:Org/Repo.git", observations[0].GitRemote)
+	assert.Equal(t, "github.com/Org/Repo", observations[0].NormalizedRemote)
+	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
+	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
+	assert.Equal(t, export.WorktreeMain, observations[0].WorktreeRelationship)
+	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
+	assert.Equal(t, "feature/export", observations[0].GitBranch)
 
 	linked := filepath.Join(t.TempDir(), "feature")
 	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
