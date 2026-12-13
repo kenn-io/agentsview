@@ -212,6 +212,24 @@ func (ix *Index) noActiveGenerationError(ctx context.Context) error {
 	return &BuildingError{Percent: percent}
 }
 
+// ReplacementProgress returns a *BuildingError while a generation for space is
+// being built, and nil otherwise.
+func (ix *Index) ReplacementProgress(ctx context.Context, space embedmodel.Descriptor) error {
+	buildingFP, hasBuilding, err := ix.BuildingFingerprint(ctx)
+	if err != nil || !hasBuilding {
+		return err
+	}
+	matches, err := space.Matches(buildingFP)
+	if err != nil || !matches {
+		return err
+	}
+	percent, err := ix.buildingPercent(ctx, buildingFP)
+	if err != nil {
+		return err
+	}
+	return &BuildingError{Percent: percent}
+}
+
 // buildingPercent reports fingerprint's coverage of the current mirror as a
 // 0-100 percentage, guarding the divide-by-zero case of an empty mirror.
 func (ix *Index) buildingPercent(ctx context.Context, fingerprint string) (int, error) {

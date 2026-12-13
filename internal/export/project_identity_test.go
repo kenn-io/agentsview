@@ -1255,7 +1255,9 @@ func TestWithholdLocalTouchEvidence(t *testing.T) {
 	ambiguous := local
 	ambiguous.Resolution = ProjectResolutionAmbiguous
 	remote := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}}
-	refs := []ProjectReference{local, ambiguous, remote}
+	unverifiedRemote := remote
+	unverifiedRemote.Resolution = ProjectResolutionUnknown
+	refs := []ProjectReference{local, ambiguous, remote, unverifiedRemote}
 	WithholdLocalTouchEvidence(refs)
 	assert.Nil(t, refs[0].Identity)
 	assert.Equal(t, ProjectResolutionUnknown, refs[0].Resolution)
@@ -1263,6 +1265,10 @@ func TestWithholdLocalTouchEvidence(t *testing.T) {
 	assert.Nil(t, refs[1].Identity)
 	assert.Equal(t, ProjectResolutionAmbiguous, refs[1].Resolution)
 	assert.Equal(t, remote, refs[2])
+	assert.Nil(t, refs[3].Identity)
+	assert.Equal(t, ProjectResolutionUnknown, refs[3].Resolution)
+	assert.Equal(t, LocalRepositoryLabel, refs[3].DisplayLabel)
+	assert.Empty(t, refs[3].LocalAncestorRootKeys)
 }
 
 func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {

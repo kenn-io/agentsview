@@ -32,6 +32,8 @@ func TestIncrementalAppendKeepsCodexSnapshot(t *testing.T) {
 				out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
 				require.NoError(t, err, "%s", out)
 			}
+			checkout, err := filepath.EvalSymlinks(checkout)
+			require.NoError(t, err)
 			cwd := checkout
 			if nested {
 				cwd = filepath.Join(checkout, "sub")
@@ -46,6 +48,9 @@ func TestIncrementalAppendKeepsCodexSnapshot(t *testing.T) {
 			engine := NewEngine(ctx, database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"})
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			out, err := exec.CommandContext(ctx, "git", "-C", checkout, "remote", "set-url", "origin", "https://example.com/org/later.git").CombinedOutput()
+			require.NoError(t, err, "%s", out)
+			engine.clearResyncDiscoveryCaches()
 
 			snapshot := func() (remote string, exact int) {
 				require.NoError(t, database.Reader().QueryRow(ctx,
@@ -53,21 +58,22 @@ func TestIncrementalAppendKeepsCodexSnapshot(t *testing.T) {
 					"codex:"+id).Scan(&remote, &exact))
 				return remote, exact
 			}
-			remoteBefore, exactBefore := snapshot()
-
 			appendFile(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "next", "2024-01-01T10:00:02Z")))
 			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-			var count int
-			require.NoError(t, database.Reader().QueryRow(ctx, `SELECT message_count FROM sessions WHERE id = ?`, "codex:"+id).Scan(&count))
-			require.Equal(t, 2, count, "the append must have been ingested")
+			sess, err := database.GetSessionFull(ctx, "codex:"+id)
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			require.True(t, sess.LastWriteIncremental, "the append must take the incremental path")
+			require.Equal(t, 2, sess.MessageCount)
 
 			remoteAfter, exactAfter := snapshot()
-			assert.Equal(t, remoteBefore, remoteAfter)
-			assert.Equal(t, exactBefore, exactAfter)
 			assert.Equal(t, "https://example.com/org/today.git", remoteAfter)
-			if !nested {
-				assert.Equal(t, 1, exactAfter)
+			// A nested cwd does not prove the parent checkout root.
+			wantExact := 1
+			if nested {
+				wantExact = 0
 			}
+			assert.Equal(t, wantExact, exactAfter)
 		})
 	}
 }

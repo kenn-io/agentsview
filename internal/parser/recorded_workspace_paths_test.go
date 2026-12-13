@@ -14,8 +14,6 @@ import (
 func TestRecordedWorkspacePathsPreserveSpaces(t *testing.T) {
 	const path = "/work/project "
 	t.Run("opencode", func(t *testing.T) {
-		assert.Equal(t, path, resolveOpenCodeWorktree(path, ""))
-		assert.Equal(t, path, resolveOpenCodeWorktree("/", path))
 		stored, err := resolveOpenCodeStorageWorktree(filepath.Join(t.TempDir(), "session.json"), path)
 		require.NoError(t, err)
 		assert.Equal(t, path, stored)

@@ -210,7 +210,8 @@ func ParseGrokSummary(
 			TranscriptFidelity:   transcriptFidelity,
 			MalformedLines:       malformed,
 			FirstMessage: truncate(
-				strings.ReplaceAll(firstPrompt, "\n", " "), 300,
+				strings.ReplaceAll(firstPrompt, "\n", " "),
+				300,
 			),
 			SessionName:         strings.TrimSpace(summary.Summary),
 			StartedAt:           startedAt,

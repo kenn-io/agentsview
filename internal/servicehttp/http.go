@@ -39,7 +39,7 @@ var errHTTPNotImplemented = errors.New("http: not implemented")
 // notImplementedBodyError wraps errHTTPNotImplemented with the 501 response's
 // error message, so callers that need cause-specific detail — e.g.
 // SearchContent's "index is building: N% complete" or "index is stale ...
-// --full-rebuild" remediation — can recover it instead of seeing only the
+// index embeddings build" remediation — can recover it instead of seeing only the
 // bare sentinel. errors.Is(err, errHTTPNotImplemented) still holds for every
 // caller that only cares about the status.
 type notImplementedBodyError struct {
@@ -1052,8 +1052,8 @@ func (b *httpBackend) SearchContent(
 // wrapSemanticUnavailable turns a search/content 501 response's error
 // message into an error wrapping ErrSemanticUnavailable, preserving
 // whatever cause-specific remediation text the server attached (e.g. "index
-// is building: N% complete" or "... run 'agentsview embeddings build
-// --full-rebuild'") instead of discarding it for the bare sentinel.
+// is building: N% complete" or "... run 'agentsview index embeddings
+// build'") instead of discarding it for the bare sentinel.
 // errors.Is(result, ErrSemanticUnavailable) always holds. When message is
 // empty or is exactly the sentinel's own text (no extra cause), the bare
 // sentinel is returned rather than duplicating it.

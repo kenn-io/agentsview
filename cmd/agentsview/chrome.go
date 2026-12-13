@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/web"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/safefileio"
@@ -36,19 +37,7 @@ func newChromeCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		executable, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		assets, err := web.Assets()
-		if err != nil {
-			return err
-		}
-		folder, err := setupChrome(cfg.DataDir, home, executable, assets, registerChromeHost)
+		folder, err := setupInstalledChrome(cfg.DataDir)
 		if err != nil {
 			return err
 		}
@@ -56,6 +45,18 @@ func newChromeCommand() *cobra.Command {
 		return nil
 	}})
 	return cmd
+}
+
+// chromeSetupServing runs setup, then starts the Chrome host on the running
+// server so Chrome can connect without a restart.
+func chromeSetupServing(ctx context.Context, dataDir string, srv func() *server.Server, setup func(string) (string, error)) func() (string, error) {
+	return func() (string, error) {
+		folder, err := setup(dataDir)
+		if err != nil {
+			return "", err
+		}
+		return folder, startChromeHost(ctx, dataDir, srv())
+	}
 }
 
 func newChromeHostCommand() *cobra.Command {
@@ -201,7 +202,37 @@ func publishChromeExtension(tmp, folder string) error {
 	return nil
 }
 
+// setupInstalledChrome writes Chrome's files for this executable and its
+// bundled extension, and returns the extension folder.
+func setupInstalledChrome(dataDir string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	assets, err := web.Assets()
+	if err != nil {
+		return "", err
+	}
+	return setupChrome(dataDir, home, executable, assets, registerChromeHost)
+}
+
 func setupChrome(dataDir, home, executable string, assets fs.FS, register func(string) error) (string, error) {
+	executable, err := filepath.Abs(executable)
+	if err != nil {
+		return "", err
+	}
+	if appimage := os.Getenv("APPIMAGE"); appimage != "" {
+		if appdir, err := filepath.EvalSymlinks(os.Getenv("APPDIR")); err == nil && pathWithinRoot(executable, appdir) {
+			executable = appimage
+		}
+	}
+	if err := chromehost.CheckProgram(executable); err != nil {
+		return "", err
+	}
 	manifest, err := fs.ReadFile(assets, "chrome-extension/manifest.json")
 	if err != nil {
 		return "", fmt.Errorf("extension assets: %w; build the frontend first", err)
@@ -258,10 +289,7 @@ func setupChrome(dataDir, home, executable string, assets fs.FS, register func(s
 	if err := publishChromeExtension(tmp, folder); err != nil {
 		return "", err
 	}
-	executable, err = filepath.Abs(executable)
-	if err != nil {
-		return "", err
-	}
+
 	socket, err := chromehost.SocketPath(dataDir)
 	if err != nil {
 		return "", err
@@ -303,5 +331,8 @@ func warnStaleChromeLauncher(dataDir, socket string) {
 	}
 	if !chromehost.LauncherTargets(string(launcher), socket, runtime.GOOS) {
 		log.Printf("Chrome sync will not connect: %s points to a different socket than %s. Run `agentsview source chrome setup`, then reload the extension at chrome://extensions", path, socket)
+	}
+	if program := chromehost.MissingLauncherProgram(string(launcher)); program != "" {
+		log.Printf("Chrome launcher %s points to %s, which no longer exists. If Chrome sync won't connect, run `agentsview source chrome setup`, or click Set up Chrome in Import conversations, from the install you want to keep.", path, program)
 	}
 }

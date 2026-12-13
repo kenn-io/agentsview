@@ -3,7 +3,6 @@ package db
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -369,17 +368,8 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
 	old, replacement := testTouch("original")[0], testTouch("replacement")[0]
 	old.Identity.RootKey, replacement.Identity.RootKey = "same-checkout-path", "same-checkout-path"
-	replacement.LocalAncestorRootKeys = []string{"ancestor"}
 	merged := MergeRepositoryTouchEvidence([]export.ProjectReference{old}, []export.ProjectReference{replacement})
 	require.Len(t, merged, 1)
 	require.Equal(t, "example.com/replacement", merged[0].Identity.NormalizedRemote)
-	encoded, err := json.Marshal(merged)
-	require.NoError(t, err)
-	refs, err := decodeArtifactRepositoryTouches(string(encoded))
-	require.NoError(t, err)
-	require.Len(t, refs, 1)
-	assert.Nil(t, refs[0].Identity)
-	assert.Equal(t, export.ProjectResolutionUnknown, refs[0].Resolution)
-	assert.Equal(t, export.LocalRepositoryLabel, refs[0].DisplayLabel)
-	assert.Empty(t, refs[0].LocalAncestorRootKeys)
+	assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
 }

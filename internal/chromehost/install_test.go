@@ -1,11 +1,77 @@
 package chromehost
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestMissingLauncherProgram(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "host.sock")
+	present := filepath.Join(dir, "present")
+	require.NoError(t, os.WriteFile(present, nil, 0o600))
+	for _, platform := range []string{"linux", "windows"} {
+		for _, tt := range []struct {
+			name, program, suffix string
+			missing, unixOnly     bool
+		}{
+			{name: "present", program: present},
+			{name: "missing quoted", program: filepath.Join(dir, "bin's 100%"), missing: true},
+			{name: "non UTF-8", program: filepath.Join(dir, "bin\xff"), missing: true, unixOnly: true},
+			{name: "parent is file", program: filepath.Join(present, "child"), missing: true},
+			{name: "separator in path", program: filepath.Join(dir, "agentsview chrome-host --socket old 100%"), missing: true},
+			{name: "edited", program: filepath.Join(dir, "missing"), suffix: "custom"},
+		} {
+			t.Run(platform+"/"+tt.name, func(t *testing.T) {
+				if tt.unixOnly && platform == "windows" {
+					t.Skip("Windows paths are Unicode")
+				}
+				launcher := BuildLauncher(tt.program, socket, platform) + tt.suffix
+				want := ""
+				if tt.missing {
+					want = tt.program
+				}
+				assert.Equal(t, want, missingLauncherProgram(launcher, platform))
+			})
+		}
+	}
+}
+
+func TestUnreadableProgramParentIsNotMissing(t *testing.T) {
+	executable := unreadableProgramParent(t)
+	require.ErrorIs(t, CheckProgram(executable), os.ErrPermission)
+	launcher := BuildLauncher(executable, filepath.Join(t.TempDir(), "host.sock"), "linux")
+	assert.Empty(t, missingLauncherProgram(launcher, "linux"))
+}
+
+func unreadableProgramParent(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions require Unix semantics")
+	}
+	parent := filepath.Join(t.TempDir(), "restricted")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	executable := filepath.Join(parent, "agentsview")
+	require.NoError(t, os.WriteFile(executable, nil, 0o700))
+	require.NoError(t, os.Chmod(parent, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(parent, 0o700)) })
+	if _, err := os.Stat(executable); !os.IsPermission(err) {
+		t.Skip("filesystem does not enforce directory permissions")
+	}
+	return executable
+}
+
+func TestCheckProgram(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		err := CheckProgram(filepath.Join(t.TempDir(), "missing"))
+		assert.ErrorContains(t, err, "AgentsView is running from a program that no longer exists")
+	})
+}
 
 func TestLauncher(t *testing.T) {
 	for _, tt := range []struct{ platform, executable, socket, body string }{

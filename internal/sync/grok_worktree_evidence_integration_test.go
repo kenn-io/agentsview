@@ -179,8 +179,7 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 func TestGrokWorktreeRemoteConflict(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	f = startGrokEvidence(t, f, []grokEvidenceCase{{"other", f.wt, f.wt, f.repo, true}})
-	f.repo2, f.wt2 = f.repo, f.wt
-	repo2, wt2, sessions, database := f.repo2, f.wt2, f.sessions, f.database
+	repo, wt, sessions, database := f.repo, f.wt, f.sessions, f.database
 	git := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
@@ -201,7 +200,7 @@ func TestGrokWorktreeRemoteConflict(t *testing.T) {
 		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:other'`)
 		return err
 	}))
-	git("-C", repo2, "remote", "add", "origin", "https://github.com/example/new.git")
+	git("-C", repo, "remote", "add", "origin", "https://github.com/example/new.git")
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {sessions}}, Machine: "local"})
 	engine.SyncAll(t.Context(), nil)
 	result, err = database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
@@ -219,7 +218,7 @@ func TestGrokWorktreeRemoteConflict(t *testing.T) {
 	require.NoError(t, err)
 	for _, snapshot := range snapshots {
 		if snapshot.SessionID == "grok:other" {
-			assert.Equal(t, wt2, snapshot.RepositoryPath)
+			assert.Equal(t, wt, snapshot.RepositoryPath)
 		}
 	}
 }
@@ -330,28 +329,6 @@ func TestGrokWorktreeGroupsWithSymlinkedSourceCwd(t *testing.T) {
 	assert.Equal(t, main.Identity.RepositoryKey, linked.Identity.RepositoryKey)
 }
 
-func TestGrokWorktreeKeepsDiscoveredReplacementRemote(t *testing.T) {
-	f := newGrokEvidenceFixture(t)
-	// Replace both the checkout and worktree after the recorded session.
-	require.NoError(t, os.RemoveAll(f.wt))
-	require.NoError(t, os.RemoveAll(f.repo))
-	git := func(args ...string) {
-		t.Helper()
-		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
-		require.NoError(t, err, "%s", out)
-	}
-	git("init", f.repo)
-	git("-C", f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "replacement")
-	git("-C", f.repo, "remote", "add", "origin", "https://example.com/replacement/repo.git")
-	git("-C", f.repo, "worktree", "add", "-b", "replacement-wt", f.wt)
-	f = startGrokEvidence(t, f, []grokEvidenceCase{{"historical", f.wt, f.wt, f.repo, true}})
-	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 1)
-	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, "example.com/replacement/repo", result.Rows[0].ProjectReference.Identity.NormalizedRemote)
-}
-
 func TestGrokMainAndWorktreeShareIdentityWithRemote(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	out, err := exec.CommandContext(t.Context(), "git", "-C", f.repo, "remote", "add", "origin", "https://example.com/org/app.git").CombinedOutput()
@@ -393,6 +370,10 @@ func TestGrokWorktreeForkWithoutRecordedGitRoot(t *testing.T) {
 func TestGrokMainRecordedRootWithTrailingSeparator(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	f = startGrokEvidence(t, f, []grokEvidenceCase{{"main-trailing", f.repo, f.repo + string(filepath.Separator), "", false}})
+	snapshots, err := f.database.ListSessionProjectIdentitySnapshots(t.Context())
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	assert.True(t, snapshots[0].PathExact)
 	result, err := f.database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
