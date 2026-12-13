@@ -1066,8 +1066,9 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	engine.clearResyncDiscoveryCaches()
 	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
-	// The cwd alone leaves the session's own repository unknown; the file
-	// the session read still resolves to the renamed remote.
+	// The cwd alone leaves the session's own repository unknown. The file
+	// the session read now names a different remote at the same folder, which
+	// the transcript never recorded, so its touch keeps that remote as unknown.
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
 	assert.Empty(t, snaps["rename-sess"].NormalizedRemote)
@@ -1075,6 +1076,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
 	assert.NotContains(t, touches[1], "example.com/org/old-name")
+	assert.Contains(t, touches[1], `"resolution":"unknown"`)
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{
@@ -1090,5 +1092,5 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 			renamed += row.OutputTokens
 		}
 	}
-	assert.Equal(t, int64(10), renamed, "the read's reply follows the renamed remote")
+	assert.Zero(t, renamed, "the read's reply follows no remote the transcript did not record")
 }
