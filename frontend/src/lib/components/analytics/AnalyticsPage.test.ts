@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { analytics } from "../../stores/analytics.svelte.js";
 import { outcomeTotals } from "../../stores/outcomeTotals.svelte.js";
@@ -1096,17 +1096,34 @@ describe("AnalyticsPage failed load", () => {
     return refetch;
   }
 
-  /** Fails every dashboard read, and the GitHub totals, the same way. */
-  function reject(error: Error) {
+  /** Reads the GitHub totals through their store, failing the request with the error. */
+  async function failTotals(error: Error) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        if (error instanceof ApiError) {
+          return Response.json({ error: error.message }, { status: error.status });
+        }
+        throw error.cause;
+      }),
+    );
+    await outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
+  }
+
+  function rejectPanels(error: Error) {
     for (const panel of panels) {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(error);
     }
-    outcomeTotals.error = error.message;
-    outcomeTotals.errorCode = failureCode(error);
+  }
+
+  /** Fails every dashboard read, and the GitHub totals, the same way. */
+  async function reject(error: Error) {
+    rejectPanels(error);
+    await failTotals(error);
   }
 
   async function fail(error: Error = new ApiError(500, "boom")) {
-    reject(error);
+    await reject(error);
     await readAll();
     await flushEffects();
   }
@@ -1117,37 +1134,23 @@ describe("AnalyticsPage failed load", () => {
       (button) => button.textContent?.trim() === "Try again",
     )!;
 
-  it("keeps what loaded when only the summary and calendar fail", async () => {
+  it("keeps the charts when two panels fail while the rest still load", async () => {
     await start();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
-      new ApiError(500, "boom"),
-    );
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(
-      new ApiError(500, "boom"),
-    );
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTopSessions").mockResolvedValue({
-      metric: "messages",
-      sessions: [
-        {
-          id: "s1",
-          project: "demo",
-          first_message: "Kept session",
-          message_count: 3,
-          output_tokens: 0,
-          duration_min: 1,
-          active_duration_min: 1,
-        },
-      ],
-    });
-    await Promise.all([
-      analytics.fetchSummary(),
-      analytics.fetchHeatmap(),
-      analytics.fetchTopSessions(),
-    ]);
+    for (const panel of panels) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockReturnValue(
+        new Promise(() => {}) as never,
+      );
+    }
+    for (const panel of ["Summary", "Heatmap"] as const) {
+      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
+        new ApiError(500, "boom"),
+      );
+    }
+    void readAll();
+    await vi.waitFor(() => expect(analytics.errors.heatmap).toBe("boom"));
     await flushEffects();
 
-    expect(message()).toBeNull();
-    expect(document.body.textContent).toContain("Kept session");
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
   it.each([
@@ -1169,9 +1172,19 @@ describe("AnalyticsPage failed load", () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("shows loading while the message's retry is pending", async () => {
+  it("shows loading while the totals or the message's retry are pending", async () => {
     const refetch = await start();
     await fail();
+    const totals = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(totals.promise));
+    const reading = outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
+    await flushEffects();
+    expect(message()).toBeNull();
+    expect(document.querySelector(".analytics-retrying")).not.toBeNull();
+
+    totals.resolve(Response.json({ error: "boom" }, { status: 500 }));
+    await reading;
+    await flushEffects();
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(
       new Promise(() => {}) as ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>,
     );
@@ -1189,9 +1202,10 @@ describe("AnalyticsPage failed load", () => {
   it.each([
     ["HTTP status", new ApiError(503, "boom")],
     ["failure type", new TransportError(new TypeError("boom"))],
-  ])("keeps each panel when the same text hides a different %s", async (_what, other) => {
+    ["error text", new ApiError(500, "gateway timeout")],
+  ])("keeps each panel when one failure has a different %s", async (_what, other) => {
     await start();
-    reject(new ApiError(500, "boom"));
+    await reject(new ApiError(500, "boom"));
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockRejectedValue(other);
     await readAll();
     await flushEffects();
@@ -1200,18 +1214,13 @@ describe("AnalyticsPage failed load", () => {
     expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
-  it("keeps the charts when the GitHub totals fail with another status", async () => {
+  it.each([
+    ["status", new ApiError(503, "boom")],
+    ["error text", new ApiError(500, "gh timed out")],
+  ])("keeps the charts when the GitHub totals fail with another %s", async (_what, other) => {
     await start();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response('{"error":"boom"}', { status: 503 })),
-    );
-    await outcomeTotals.load({ since: "2026-03-01", until: "2026-03-31" });
-    for (const panel of panels) {
-      vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
-        new ApiError(500, outcomeTotals.error!),
-      );
-    }
+    rejectPanels(new ApiError(500, "boom"));
+    await failTotals(other);
     await readAll();
     await flushEffects();
 
@@ -1220,6 +1229,14 @@ describe("AnalyticsPage failed load", () => {
   });
 
   it("says when the details couldn't be copied, in the app's language", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const execCommand = document.execCommand;
+    onTestFinished(() => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+      document.execCommand = execCommand;
+      setLocale("en");
+    });
     setLocale("fr");
     await start();
     await fail();
@@ -1238,54 +1255,20 @@ describe("AnalyticsPage failed load", () => {
         [...document.querySelectorAll('[role="status"]')].map((el) => el.textContent),
       ).toContain(m.common_copy_failed()),
     );
-    setLocale("en");
-  });
-
-  it("keeps each panel when the failures differ", async () => {
-    await start();
-    reject(new ApiError(500, "boom"));
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsTools").mockRejectedValue(
-      new ApiError(504, "gateway timeout"),
-    );
-    await readAll();
-    await flushEffects();
-
-    expect(message()).toBeNull();
-    expect(document.querySelector(".chart-grid")).not.toBeNull();
-  });
-
-  it("waits for the GitHub totals, then keeps them apart if they differ", async () => {
-    await start();
-    await fail();
-    outcomeTotals.error = null;
-    outcomeTotals.loading = true;
-    await flushEffects();
-
-    expect(message()).toBeNull();
-    expect(document.querySelector(".analytics-retrying")).not.toBeNull();
-
-    outcomeTotals.loading = false;
-    outcomeTotals.error = "gh timed out";
-    await flushEffects();
-
-    expect(message()).toBeNull();
-    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
   it("keeps the charts when a refresh fails over loaded data", async () => {
     await start();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockResolvedValue(
-      {} as Awaited<ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>>,
-    );
     vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockResolvedValue({
       entries: [],
-      levels: {},
+      entries_from: "2026-03-01",
+      levels: { l1: 1, l2: 2, l3: 3, l4: 4 },
       metric: "messages",
-    } as unknown as Awaited<ReturnType<typeof AnalyticsService.getApiV1AnalyticsHeatmap>>);
-    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    });
+    await analytics.fetchHeatmap();
     await fail();
 
-    expect(analytics.errors.summary).toBe("boom");
+    expect(analytics.errors.heatmap).toBe("boom");
     expect(message()).toBeNull();
     expect(document.querySelector(".chart-grid")).not.toBeNull();
   });

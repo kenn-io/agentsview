@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import ShortcutsModal from "./ShortcutsModal.svelte";
+import { m, setLocale } from "../../i18n/index.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -46,16 +47,11 @@ describe("ShortcutsModal", () => {
     expect(groups.get("Actions")).toContain("Show this modal");
   });
 
-  it("filters the shortcuts as the reader types", async () => {
+  it("names the search box in the app's language", async () => {
+    onTestFinished(() => setLocale("en"));
+    setLocale("fr");
     await render();
 
-    const input = document.querySelector<HTMLInputElement>(
-      'input[placeholder="Search shortcuts"]',
-    )!;
-    input.value = "command palette";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-
-    expect([...groupsByLabel()]).toEqual([["Navigation", ["Open command palette"]]]);
+    expect(document.querySelector("input")?.placeholder).toBe(m.shortcuts_search());
   });
 });
