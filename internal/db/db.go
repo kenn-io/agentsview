@@ -1840,6 +1840,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.getWriter().ExecContext(ctx, dashboardGenerationTriggerSQL)
 	}
 	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, secretScanCandidateIndexSQL)
+	}
+	if err == nil {
 		err = ensureConversationSchemaLocked(ctx, d.getWriter())
 	}
 	if err == nil {
@@ -3727,6 +3730,8 @@ BEGIN
 END;
 `
 
+const secretScanCandidateIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_secret_scan_version ON sessions(COALESCE(secrets_rules_version, ''))`
+
 func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
@@ -3754,6 +3759,9 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	}
 	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, secretScanCandidateIndexSQL); err != nil {
+		return fmt.Errorf("installing secret scan candidate index: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
 		return fmt.Errorf("installing trends generation triggers: %w", err)

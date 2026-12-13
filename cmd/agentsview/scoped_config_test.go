@@ -264,7 +264,8 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 		{"classifier", []string{"classifier", "rebuild"}, "local daemon is serving on"},
 		{"chrome", nil, "authenticated API reached"},
 		{"conversation initialization", nil, ""},
-		{"recall extraction", nil, "a local daemon is running and owns the archive"},
+		{"recall extraction", nil, "turn on Recall in AgentsView Settings > Recall"},
+		{"recall retirement", []string{"recall", "extract", "retire", "fp", "--force"}, "daemon owns the archive; run 'agentsview daemon stop'"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			seedScopedConfigArchive(t)
@@ -323,7 +324,7 @@ func TestScopedConfigDirectDaemonClientsUseDeploymentAuth(t *testing.T) {
 				require.NoError(t, loadErr)
 				var database *db.DB
 				var lock *writeOwnerLock
-				database, lock, err = openWritableExtractDB(t.Context(), cfg)
+				database, lock, err = openWritableExtractDB(t.Context(), cfg, true)
 				if database != nil {
 					closeWriteDB(database, lock)
 				}

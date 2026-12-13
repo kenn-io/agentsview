@@ -579,6 +579,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		defer engine.Close()
 	}
 
+	if closeScan := enableExtractScan(ctx, extractSched, cfg, database, engine); closeScan != nil {
+		defer closeScan()
+	}
+
 	var identityBackfillFailure atomic.Pointer[string]
 	if !archiveOnly && !hosted {
 		identityBackfillEngine := engine

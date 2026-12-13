@@ -7,6 +7,7 @@ export type SettingsPanelId =
   | "sync"
   | "tool-result-images"
   | "embeddings"
+  | "recall"
   | "github"
   | "remote-access";
 
@@ -108,6 +109,18 @@ export function settingsPanels(): SettingsPanelMeta[] {
         m.settings_search_keywords_embeddings(),
         m.settings_embeddings_title(),
         m.settings_search_previous_embeddings_description(),
+      ].join(" "),
+    },
+    {
+      id: "recall",
+      label: m.nav_recall(),
+      title: m.nav_recall(),
+      description: m.settings_recall_description(),
+      group: data,
+      keywords: [
+        m.settings_search_keywords_recall(),
+        m.settings_recall_server_label(),
+        m.settings_recall_model_label(),
       ].join(" "),
     },
     {
