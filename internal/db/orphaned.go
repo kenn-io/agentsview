@@ -1984,8 +1984,8 @@ func (d *DB) CopySessionMetadataFrom(
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
 			) AND NOT (
-				-- A source-recorded URL and cwd supersede checkout-only evidence.
-				session_project_identity_snapshots.path_exact = 1
+				-- A source URL supersedes checkout evidence when the old path is unverified or the new one is verified.
+				(session_project_identity_snapshots.path_exact = 1 OR NOT excluded.path_exact)
 				AND session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.recorded_git_remote = '' OR excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote)
 			) AND NOT (
