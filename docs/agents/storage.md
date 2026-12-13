@@ -422,7 +422,8 @@ content still contains the thinking.
   `is_content` set, and payload loads restore it from the payload's content.
 - PostgreSQL sets `messages.dialogue_is_content` for known copies. Schema setup
   rewrites explicit copies once, guarded by `dialogue_dedupe_v1`. Rows already
-  deduplicated without a marker stay unclassified until republished.
+  deduplicated without a marker stay unclassified until the next push restores
+  matching copies from SQLite in a targeted pass per scope.
 - ClickHouse keeps no row marker. Schema setup rewrites copies once, guarded by
   `agentsview_dialogue_deduplicated`. The mutation must write `''` beneath the
   NULL; an UPDATE to plain NULL keeps the old string under the null mask.

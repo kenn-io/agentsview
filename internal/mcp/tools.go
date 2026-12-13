@@ -644,7 +644,7 @@ type getMessagesIn struct {
 	Before             *int     `json:"before,omitempty" jsonschema:"Messages of context before the around anchor, default 5. Requires around; replaces limit on that path."`
 	After              *int     `json:"after,omitempty" jsonschema:"Messages of context after the around anchor, default 5. Requires around; replaces limit on that path."`
 	Roles              []string `json:"roles,omitempty" jsonschema:"Roles to include, e.g. tool. Default: user and assistant only. System messages are always excluded."`
-	TextMode           string   `json:"text_mode,omitempty" jsonschema:"stored (default) returns archived text; visible returns conversation text without inline thinking or tool renderings where available."`
+	TextMode           string   `json:"text_mode,omitempty" jsonschema:"stored (default) returns archived text. visible omits thinking and tool renderings when classified, otherwise returns stored text with gap visible_text_unavailable."`
 	MaxCharsPerMessage int      `json:"max_chars_per_message,omitempty" jsonschema:"Truncate each message to this many characters, default 2000, max 20000."`
 	ExpectedRevision   string   `json:"expected_revision,omitempty" jsonschema:"Revision from search, file references, or an earlier read. Search and file references require the full session ID. Returns source_changed on mismatch."`
 	BodyCursor         string   `json:"body_cursor,omitempty" jsonschema:"Opaque continuation for the remainder of one oversized message. Use before advancing next_from."`
@@ -823,6 +823,7 @@ func (t *toolset) getMessages(
 	// around" when set without Around.
 	limit := clampLimit(in.Limit, defaultMessageLimit, maxMessageLimit)
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
+		IncludeDialogue:  in.TextMode == "visible",
 		From:             in.From,
 		Direction:        in.Direction,
 		Limit:            limit,
@@ -887,6 +888,7 @@ func (t *toolset) getMessagesAround(
 		roles = []string{"user", "assistant"}
 	}
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
+		IncludeDialogue:  in.TextMode == "visible",
 		From:             in.From,
 		Direction:        in.Direction,
 		Around:           in.Around,
@@ -1095,7 +1097,8 @@ func (t *toolset) getMessageBodyContinuation(
 	in.SessionID = cursor.SessionID
 	zero := 0
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
-		Around: &cursor.Ordinal, Before: &zero, After: &zero,
+		IncludeDialogue: cursor.TextMode == "visible",
+		Around:          &cursor.Ordinal, Before: &zero, After: &zero,
 		ExpectedRevision: cursor.Revision, EvidenceSource: cursor.EvidenceSource,
 	})
 	if err != nil {

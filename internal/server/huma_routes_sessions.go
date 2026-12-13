@@ -163,6 +163,7 @@ func parseSessionIDs(raw string) ([]string, error) {
 }
 
 type messageListInput struct {
+	IncludeDialogue  bool             `query:"include_dialogue" doc:"Include classified dialogue text keyed by message ordinal"`
 	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
 	Limit            int              `query:"limit" minimum:"0" doc:"Maximum number of messages"`
@@ -450,6 +451,14 @@ func (s *Server) humaGetMessages(
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
+	}
+	if in.IncludeDialogue {
+		list.DialogueText = make(map[int]string)
+		for _, m := range list.Messages {
+			if m.DialogueText != nil {
+				list.DialogueText[m.Ordinal] = *m.DialogueText
+			}
+		}
 	}
 	return &jsonOutput[*service.MessageList]{Body: list}, nil
 }

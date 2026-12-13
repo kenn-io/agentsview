@@ -26493,6 +26493,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDialogue Include classified dialogue text keyed by message ordinal
+	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
+
 	// CompactBoundary Only compact boundary messages
 	CompactBoundary *bool `json:"compact_boundary,omitempty"`
 

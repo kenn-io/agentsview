@@ -731,6 +731,43 @@ func TestGetMessages_TextMode(t *testing.T) {
 
 	_, _, err = ts.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "unknown"})
 	require.ErrorContains(t, err, "text_mode must be stored or visible")
+
+	t.Run("daemon", func(t *testing.T) {
+		daemon := httptest.NewUnstartedServer(nil)
+		srv := server.New(config.Config{
+			Host: "127.0.0.1", Port: daemon.Listener.Addr().(*net.TCPAddr).Port, DataDir: t.TempDir(),
+		}, d, nil)
+		daemon.Config.Handler = srv.Handler()
+		daemon.Start()
+		t.Cleanup(daemon.Close)
+		remote := &toolset{svc: servicehttp.NewHTTPBackend(daemon.URL, "", false, "")}
+		in := getMessagesIn{SessionID: sessionID, TextMode: "visible"}
+		_, page, err := remote.getMessages(t.Context(), nil, in)
+		require.NoError(t, err)
+		assert.Equal(t, visible.Messages, page.Messages)
+		assert.Equal(t, 1, page.Filtered)
+
+		in.Around, in.MaxCharsPerMessage = new(0), 3
+		_, window, err := remote.getMessages(t.Context(), nil, in)
+		require.NoError(t, err)
+		require.Len(t, window.Messages, 2)
+		assert.Equal(t, "Hel", window.Messages[0].Content)
+		require.NotEmpty(t, window.Messages[0].BodyCursor)
+		_, part, err := remote.getMessages(t.Context(), nil, getMessagesIn{
+			SessionID: sessionID, BodyCursor: window.Messages[0].BodyCursor,
+		})
+		require.NoError(t, err)
+		require.Len(t, part.Messages, 1)
+		assert.Equal(t, "lo", part.Messages[0].Content)
+		assert.Empty(t, part.Messages[0].Gap)
+
+		remote.svc = servicehttp.NewHTTPBackendForServer(daemon.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: 71})
+		_, legacyPage, err := remote.getMessages(t.Context(), nil, getMessagesIn{SessionID: sessionID, TextMode: "visible"})
+		require.NoError(t, err)
+		require.Len(t, legacyPage.Messages, 3)
+		assert.Equal(t, rendered, legacyPage.Messages[0].Content)
+		assert.Equal(t, "visible_text_unavailable", legacyPage.Messages[0].Gap)
+	})
 }
 
 func TestGetMessages_BodyCursorContinuesUnicodeMessage(t *testing.T) {

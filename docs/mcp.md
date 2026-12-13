@@ -455,11 +455,12 @@ repeat the search and use the updated citation.
 Set `text_mode: "visible"` to read conversation text without inline thinking or
 tool renderings. Messages with a known empty projection, such as tool-only
 turns, count toward `filtered`. If the visible text is unavailable, the message
-includes the archived text and `gap: "visible_text_unavailable"`. When MCP reads
-through the daemon's REST API, it receives only archived text. A direct
-PostgreSQL connection (`agentsview mcp --pg`) can read the visible projection.
-If the byte limit cuts a visible `around` window before the anchor, continue
-with `next_from` as `from` and omit `around`, `before`, and `after`.
+includes the archived text and `gap: "visible_text_unavailable"`. Skip messages
+with this gap if you need dialogue only. Visible text is available through the
+local daemon, `--server` with API version 72 or later, and `--pg`. Older servers
+return archived text with the gap on every message. If the byte limit cuts a
+visible `around` window before the anchor, continue with `next_from` as `from`
+and omit `around`, `before`, and `after`.
 
 `get_messages` also returns the revision observed for its page. If a message is
 longer than `max_chars_per_message`, the response includes a `body_cursor`; keep

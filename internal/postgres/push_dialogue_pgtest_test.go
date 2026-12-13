@@ -118,6 +118,23 @@ func TestPGDialogueBackfillPerScope(t *testing.T) {
 	var dialogue string
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT dialogue_text FROM messages WHERE session_id='dialogue-search' AND ordinal=1`).Scan(&dialogue))
 	assert.Equal(t, "answerneedle", dialogue)
+
+	// A mirror that already populated dialogue still needs the copy markers.
+	_, err = pg.ExecContext(ctx, `UPDATE messages SET dialogue_is_content=FALSE WHERE session_id='dialogue-search'`)
+	require.NoError(t, err)
+	require.NoError(t, filtered.syncState.SetSyncState(ctx, dialogueCopyBackfillStateKey, ""))
+	result, err := filtered.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.False(t, result.Full)
+	assert.Zero(t, result.SessionsPushed)
+	var copied, unknown bool
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT bool_or(dialogue_is_content) FILTER (WHERE ordinal=10),
+		bool_or(dialogue_is_content) FILTER (WHERE ordinal=0) FROM messages WHERE session_id='dialogue-search'`).Scan(&copied, &unknown))
+	assert.True(t, copied)
+	assert.False(t, unknown)
+	done, err := filtered.syncState.GetSyncState(ctx, dialogueCopyBackfillStateKey)
+	require.NoError(t, err)
+	assert.Equal(t, "1", done)
 }
 
 func TestPGPushStoresDialogueCopyOnceAndMigratesOldCopies(t *testing.T) {

@@ -530,6 +530,7 @@ export * from "./serviceMemoryStatusStatus.ts";
 export * from "./serviceMemoryVectorStatus.ts";
 export * from "./serviceMemoryVectorStatusStatus.ts";
 export * from "./serviceMessageList.ts";
+export * from "./serviceMessageListDialogueText.ts";
 export * from "./serviceRecallContextMeta.ts";
 export * from "./serviceRecallContextMetaIncludedMatchReasonsById.ts";
 export * from "./serviceRecallContextMetaIncludedTypesById.ts";

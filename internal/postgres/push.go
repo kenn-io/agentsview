@@ -35,6 +35,7 @@ const (
 	projectIdentityPublicationStateKey     = "project_identity_publication_revision_v3"
 	commitLinksBackfillStateKey            = "pg_commit_links_backfill_v3"
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
+	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
 	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
@@ -417,6 +418,10 @@ func (s *Sync) pushWithOptions(
 		noteFull("backfilling transcript revisions")
 	}
 	commitLinksBackfillNeeded, err := backfillNeeded(ctx, state, commitLinksBackfillStateKey)
+	if err != nil {
+		return result, err
+	}
+	dialogueCopyBackfillNeeded, err := backfillNeeded(ctx, state, dialogueCopyBackfillStateKey)
 	if err != nil {
 		return result, err
 	}
@@ -834,6 +839,9 @@ func (s *Sync) pushWithOptions(
 			if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
 				return result, err
 			}
+			if err := completeBackfill(ctx, state, dialogueCopyBackfillStateKey, dialogueCopyBackfillNeeded, result); err != nil {
+				return result, err
+			}
 		}
 		if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 			return result, err
@@ -859,7 +867,7 @@ func (s *Sync) pushWithOptions(
 		if !full && result.Errors == 0 {
 			if err := s.runTargetedBackfills(
 				ctx, state, markerID, legacyMarkerMachines,
-				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded, dialogueCopyBackfillNeeded,
 				onProgress,
 			); err != nil {
 				return result, err
@@ -1011,6 +1019,9 @@ func (s *Sync) pushWithOptions(
 		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
 			return result, err
 		}
+		if err := completeBackfill(ctx, state, dialogueCopyBackfillStateKey, dialogueCopyBackfillNeeded, result); err != nil {
+			return result, err
+		}
 	}
 	if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 		return result, err
@@ -1037,7 +1048,7 @@ func (s *Sync) pushWithOptions(
 		if !full {
 			if err := s.runTargetedBackfills(
 				ctx, state, markerID, legacyMarkerMachines,
-				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded, dialogueCopyBackfillNeeded,
 				onProgress,
 			); err != nil {
 				return result, err
