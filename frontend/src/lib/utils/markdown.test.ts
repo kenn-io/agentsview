@@ -249,6 +249,15 @@ describe("renderMarkdown", () => {
 
       expect(targets(renderMarkdown(`${source} `))).toEqual(untouched);
     });
+
+    it("keeps an image in a file link with text", () => {
+      const dom = parseHTML(
+        renderMarkdown("[![logo](a.png) guide](docs/a.md)", { fileLinksAsText: true }),
+      );
+      expect(dom.querySelector("a")).toBeNull();
+      expect(dom.querySelector("img")?.getAttribute("alt")).toBe("logo");
+      expect(dom.textContent?.trim()).toBe("guide docs/a.md");
+    });
   });
 
   describe("custom XML-style prompt tags", () => {

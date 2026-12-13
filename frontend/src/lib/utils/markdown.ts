@@ -8,9 +8,9 @@ import {
   type TokenizerAndRendererExtension,
 } from "marked"; // kit-ui-check-ignore: app renderer preserves agent XML and shell wrappers; migration needs a behavior-preserving pass.
 // kit-ui-check-ignore: app renderer sanitizes the custom marked output above; migrating to kit-ui createMarkdownRenderer needs a dedicated behavior-preserving pass.
-import DOMPurify, { type UponSanitizeAttributeHookEvent } from "dompurify";
+import DOMPurify from "dompurify";
 import { LRUCache } from "./cache.js";
-import { LINE_OR_DRIVE_PATH, replaceFileLinks } from "./file-links.js";
+import { replaceFileLinks } from "./file-links.js";
 import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
 import { AssetsService } from "../api/generated/index.js";
 
@@ -977,24 +977,13 @@ export interface MarkdownRenderOptions {
   fileLinksAsText?: boolean;
 }
 
-function keepFilePathHref(node: Element, data: UponSanitizeAttributeHookEvent): void {
-  if (
-    node.nodeName === "A" &&
-    data.attrName === "href" &&
-    LINE_OR_DRIVE_PATH.test(data.attrValue)
-  ) {
-    data.forceKeepAttr = true;
-  }
-}
-
-function sanitizeWithFileLinksAsText(html: string): string {
-  // The hook lets `file:`, drive-path, and `name:line` targets survive long
-  // enough to be shown. replaceFileLinks removes every link that has one.
-  DOMPurify.addHook("uponSanitizeAttribute", keepFilePathHref);
-  const body = DOMPurify.sanitize(html, { RETURN_DOM: true }) as HTMLElement;
-  DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
-  replaceFileLinks(body);
-  return body.innerHTML;
+function showFileLinksAsText(html: string): string {
+  // A template parses without loading anything. File links are replaced before
+  // sanitizing, which would drop `file:`, drive-path, and `name:line` targets.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  replaceFileLinks(template.content);
+  return template.innerHTML;
 }
 
 export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
@@ -1011,7 +1000,7 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
   const html = markdownParser.parser(resolved) as string;
-  const safe = fileLinksAsText ? sanitizeWithFileLinksAsText(html) : DOMPurify.sanitize(html);
+  const safe = DOMPurify.sanitize(fileLinksAsText ? showFileLinksAsText(html) : html);
 
   const entry: RenderCacheEntry = cache.get(text) ?? [];
   entry[modeIndex] = safe;
