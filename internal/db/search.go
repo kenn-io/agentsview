@@ -666,6 +666,18 @@ func (db *DB) searchAttempt(
 					WHERE ` + bestRowsWhere + `
 				)
 				WHERE rn = 1), `
+	// A newest-first page only needs names at least as new as its required-th
+	// message match; older name matches rank below all of those. A NULL day
+	// (too few matches, or an undated one) reads every name. A project filter
+	// stays unbounded so SQLite keeps reading only that project.
+	boundNames := f.Sort == "recency" && len(recentIDs) == 0 && f.Project == ""
+	if boundNames {
+		withSQL += `name_floor(day) AS MATERIALIZED (SELECT (
+				SELECT julianday(COALESCE(x.ended_at, x.started_at)) AS d
+				FROM best_rows b JOIN sessions x ON x.id = b.session_id
+				ORDER BY d DESC LIMIT 1 OFFSET ?)), `
+		args = append(args, required-1)
+	}
 	bestSQL := "SELECT session_id, best_rowid, best_ordinal, best_rank, ? AS best_query FROM best_rows"
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
@@ -704,13 +716,24 @@ func (db *DB) searchAttempt(
 			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
 	nameBranchSQL := ""
 	if includeNames {
-		args = append(args, likePattern)        // CASE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // CASE first_message LIKE
-		args = append(args, likePattern)        // name WHERE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // name WHERE first_message LIKE
-		args = append(args, nameProjectArgs...) // optional name branch project and dates
-		args = append(args, ftsSessionsArgs...) // NOT IN WHERE
-		nameBranchSQL = fmt.Sprintf(`
+		// CROSS JOIN keeps the one-row floor as the outer loop, so the copy
+		// that doesn't apply reads no sessions.
+		sources := []struct{ from, where string }{{"sessions s", ""}}
+		if boundNames {
+			sources = []struct{ from, where string }{
+				{"name_floor CROSS JOIN sessions s", "julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day AND"},
+				{"name_floor CROSS JOIN sessions s", "name_floor.day IS NULL AND"},
+			}
+		}
+		var nameBranchSQLSb728 strings.Builder
+		for _, source := range sources {
+			args = append(args, likePattern)        // CASE COALESCE(display_name,session_name) LIKE
+			args = append(args, likePattern)        // CASE first_message LIKE
+			args = append(args, likePattern)        // name WHERE COALESCE(display_name,session_name) LIKE
+			args = append(args, likePattern)        // name WHERE first_message LIKE
+			args = append(args, nameProjectArgs...) // optional name branch project and dates
+			args = append(args, ftsSessionsArgs...) // NOT IN WHERE
+			nameBranchSQLSb728.WriteString(fmt.Sprintf(`
 			UNION ALL
 
 			-- Name branch: display_name / session_name / first_message matches not in FTS branch
@@ -728,8 +751,8 @@ func (db *DB) searchAttempt(
 				0.0 AS rank,
 				0 AS match_pos,
 				%s AS tier
-			FROM sessions s
-			WHERE (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+			FROM %s
+			WHERE %s (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
 				OR s.first_message LIKE ? ESCAPE '\')
 				AND s.deleted_at IS NULL
 				AND EXISTS (
@@ -742,7 +765,10 @@ func (db *DB) searchAttempt(
 				%s
 				AND s.id NOT IN (
 					%s
-				)`, nameTier, nameProjectClause, nameCandidateClause, ftsSessionsSQL)
+				)`, nameTier, source.from, source.where,
+				nameProjectClause, nameCandidateClause, ftsSessionsSQL))
+		}
+		nameBranchSQL += nameBranchSQLSb728.String()
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
 	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH
