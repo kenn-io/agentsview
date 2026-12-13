@@ -18,6 +18,7 @@ import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
 import { ApiError, TransportError } from "../../api/runtime.js";
+import { m, setLocale } from "../../i18n/index.js";
 
 async function flushEffects() {
   await tick();
@@ -1109,6 +1110,66 @@ describe("AnalyticsPage failed load", () => {
       .find((button) => button.textContent?.trim() === "Try again")!
       .click();
     expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it("shows loading while the message's retry is pending", async () => {
+    const refetch = await start();
+    reject(new ApiError(500, "boom"));
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await flushEffects();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(
+      new Promise(() => {}) as ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>,
+    );
+    refetch.mockImplementation(async () => {
+      await analytics.fetchSummary();
+    });
+
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === "Try again")!
+      .click();
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.body.textContent).toContain("Loading analytics...");
+  });
+
+  it("says when the details couldn't be copied, in the app's language", async () => {
+    setLocale("fr");
+    await start();
+    reject(new ApiError(500, "boom"));
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await flushEffects();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+    });
+    document.execCommand = () => false;
+
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes(m.shared_copy_details()))!
+      .click();
+
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll('[role="status"]')].map((el) => el.textContent),
+      ).toContain(m.common_copy_failed()),
+    );
+    setLocale("en");
+  });
+
+  it("keeps each panel when the two failures differ", async () => {
+    await start();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockRejectedValue(
+      new ApiError(500, "internal error"),
+    );
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsHeatmap").mockRejectedValue(
+      new ApiError(504, "gateway timeout"),
+    );
+    await Promise.all([analytics.fetchSummary(), analytics.fetchHeatmap()]);
+    await flushEffects();
+
+    expect(message()).toBeNull();
+    expect(document.querySelector(".chart-grid")).not.toBeNull();
   });
 
   it("keeps the charts when only one of the two fails", async () => {

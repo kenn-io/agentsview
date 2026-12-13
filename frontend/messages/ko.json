@@ -622,6 +622,7 @@
   "analytics_refresh": "분석 새로고침",
   "analytics_export_csv": "CSV 내보내기",
   "analytics_load_failed": "분석을 불러올 수 없습니다",
+  "analytics_loading": "분석 불러오는 중...",
   "analytics_activity_by_day_hour": "요일 및 시간별 활동",
   "analytics_summary_sessions": "세션",
   "analytics_summary_sessions_scope": "{range} · 서브에이전트 포함",

@@ -645,6 +645,7 @@
   "analytics_refresh": "Actualizar analíticas",
   "analytics_export_csv": "Exportar CSV",
   "analytics_load_failed": "No se pueden cargar las analíticas",
+  "analytics_loading": "Cargando analíticas...",
   "analytics_activity_by_day_hour": "Actividad por día y hora",
   "analytics_summary_sessions": "Sesiones",
   "analytics_summary_sessions_scope": "{range} · incl. subagentes",

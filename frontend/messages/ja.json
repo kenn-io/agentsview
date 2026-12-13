@@ -638,6 +638,7 @@
   "analytics_refresh": "分析を更新する",
   "analytics_export_csv": "CSVのエクスポート",
   "analytics_load_failed": "アナリティクスを読み込めません",
+  "analytics_loading": "分析を読み込み中...",
   "analytics_activity_by_day_hour": "日別および時間別の活動",
   "analytics_summary_sessions": "セッション",
   "analytics_summary_sessions_scope": "{range} · サブエージェントを含む",

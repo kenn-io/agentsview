@@ -1098,6 +1098,12 @@
     }
   }
 
+  /* kit-ui-check-ignore: the undo toast above; Undo is white like the approved popup, sized like the message. */
+  .undo-toast :global(.kit-button) {
+    color: var(--text-primary);
+    font-size: inherit;
+  }
+
   .auth-overlay {
     display: flex;
     align-items: center;

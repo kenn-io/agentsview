@@ -3,6 +3,7 @@
   import { Card, LoadError, overlayScrollbars } from "@kenn-io/kit-ui";
   import { onMount, onDestroy, untrack } from "svelte";
   import RangePicker from "../shared/RangePicker.svelte";
+  import LoadingState from "../shared/LoadingState.svelte";
   import {
     resolveRange,
     selectionFromWindow,
@@ -246,12 +247,30 @@
     });
   }
 
-  // These two lead the page. When neither has anything to show, one message
-  // replaces the charts; any other failure stays in its own panel.
+  // These two lead the page. When neither has anything to show and both give
+  // the same error, one message replaces the charts; any other failure stays
+  // in its own panel.
   const loadFailed = $derived(
     analytics.errors.summary !== null && analytics.summary === null &&
-    analytics.errors.heatmap !== null && analytics.heatmap === null,
+    analytics.errors.heatmap === analytics.errors.summary &&
+    analytics.heatmap === null,
   );
+
+  // Errors stay set until a read succeeds, so the message's retry tracks
+  // itself to show loading while those two reads are pending.
+  let retrying = $state(false);
+  const retryPending = $derived(
+    retrying && (analytics.loading.summary || analytics.loading.heatmap),
+  );
+
+  async function retryLoad(): Promise<void> {
+    retrying = true;
+    try {
+      await refreshAnalytics();
+    } finally {
+      retrying = false;
+    }
+  }
 
   async function refreshAnalytics(): Promise<void> {
     cancelInitialLoad();
@@ -708,7 +727,9 @@
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
 
-    {#if loadFailed}
+    {#if retryPending}
+      <LoadingState align="center" label={m.analytics_loading()} />
+    {:else if loadFailed}
       {@const failure = analytics.summaryFailure}
       <div
         class="analytics-unavailable"
@@ -719,10 +740,11 @@
           code={failure instanceof ApiError ? failure.status : undefined}
           unreachable={failure instanceof TransportError}
           message={analytics.errors.summary ?? undefined}
-          onretry={refreshAnalytics}
+          onretry={retryLoad}
           retryLabel={m.shared_try_again()}
           copyLabel={m.shared_copy_details()}
           copiedLabel={m.common_copied()}
+          failedLabel={m.common_copy_failed()}
           codeLabel={m.shared_error_code()}
           unreachableLabel={m.shared_unreachable()}
           networkLabel={m.shared_error_network()}
