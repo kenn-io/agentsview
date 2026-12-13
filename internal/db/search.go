@@ -685,13 +685,11 @@ func (db *DB) searchAttempt(
 		 JOIN messages im ON im.session_id=o.session_id AND im.ordinal=COALESCE(e.tool_call_message_ordinal,cm.ordinal)`
 	imageVisibilitySQL := `im.is_system = 0 AND ` + SystemPrefixSQL("im.content", "im.role")
 	imageCandidateClause := ""
-	nameCandidateClause := ""
+	nameSource := "sessions s"
 	if len(recentIDs) > 0 {
 		imageCandidateClause = "AND o.session_id IN (SELECT id FROM recent_page)"
-		// By rowid, so the project index can't make SQLite read the
-		// openings of sessions outside the candidates.
-		nameCandidateClause = `AND s.rowid IN (SELECT x.rowid
-			FROM recent_page CROSS JOIN sessions x ON x.id = recent_page.id)`
+		// CROSS JOIN looks up only the candidates, whatever index exists.
+		nameSource = "recent_page CROSS JOIN sessions s ON s.id = recent_page.id"
 	}
 	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
@@ -709,14 +707,14 @@ func (db *DB) searchAttempt(
 	// message or image match; older name matches rank below all of those. A
 	// NULL day (too few matches, or an undated one) reads every name. Only
 	// relevance order walks ranks, so walk is nil whenever this applies.
-	boundNames := f.Sort == "recency" && len(recentIDs) == 0
+	boundNames := f.Sort == "recency"
 	if boundNames {
 		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
 		name_floor(day) AS MATERIALIZED (SELECT (
 				SELECT julianday(COALESCE(x.ended_at, x.started_at)) AS d
 				FROM (SELECT session_id FROM best_rows
 					UNION SELECT id FROM image_matches) b
-				JOIN sessions x ON x.id = b.session_id
+				CROSS JOIN sessions x ON x.id = b.session_id
 				ORDER BY d DESC LIMIT 1 OFFSET ?)), `
 		args = append(args, imageArgs...)
 		args = append(args, required-1)
@@ -735,14 +733,17 @@ func (db *DB) searchAttempt(
 		nameFloorClause := ""
 		if boundNames {
 			nameFloorClause = `s.rowid IN (
-				SELECT x.rowid FROM name_floor CROSS JOIN sessions x
-				WHERE julianday(COALESCE(x.ended_at, x.started_at)) >= name_floor.day
+				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
+				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day
 				UNION ALL
-				SELECT x.rowid FROM name_floor CROSS JOIN sessions x
-				WHERE name_floor.day IS NULL) AND`
+				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
+				WHERE name_floor.day IS NULL ` + nameProjectClause + `) AND`
 		}
-		args = append(args, likePattern)        // CASE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // CASE first_message LIKE
+		args = append(args, likePattern) // CASE COALESCE(display_name,session_name) LIKE
+		args = append(args, likePattern) // CASE first_message LIKE
+		if boundNames {
+			args = append(args, nameProjectArgs...) // name_floor.day IS NULL half
+		}
 		args = append(args, likePattern)        // name WHERE COALESCE(display_name,session_name) LIKE
 		args = append(args, likePattern)        // name WHERE first_message LIKE
 		args = append(args, nameProjectArgs...) // optional name branch project and dates
@@ -776,11 +777,10 @@ func (db *DB) searchAttempt(
 					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
 				)
 				%s
-				%s
 				AND s.id NOT IN (
 					%s
 				)`, nameTier, nameFloorClause,
-			nameProjectClause, nameCandidateClause, ftsSessionsSQL)
+			nameProjectClause, ftsSessionsSQL)
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
 	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH

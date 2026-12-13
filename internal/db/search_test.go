@@ -1,6 +1,8 @@
 package db
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -963,6 +965,87 @@ func TestSearchRecencyNameBoundCountsImageMatches(t *testing.T) {
 		assert.Equal(t, tc.next, page.NextCursor)
 		assert.Equal(t, tc.readNew, read["alpha title title-new"])
 		assert.False(t, read["alpha title title-old"])
+	}
+}
+
+// The newest candidates fill the page, so no older candidate's opening is read.
+func TestSearchRecencyNameBoundSkipsOldCandidateOpenings(t *testing.T) {
+	d := nameBoundFixture(t)
+	read := recordOpeningReads(t, d)
+
+	for _, tc := range []struct {
+		cursor int
+		want   []string
+	}{
+		{0, []string{"m1", "title-new"}},
+		{2, []string{"m2", "image"}},
+	} {
+		clear(read)
+		page, err := d.Search(t.Context(), SearchFilter{
+			Query: "alpha", Sort: "recency", Limit: 2, Cursor: tc.cursor,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, searchResultIDs(page.Results))
+		assert.Equal(t, tc.cursor+2, page.NextCursor)
+		assert.True(t, read["alpha title title-new"])
+		assert.False(t, read["alpha title title-old"])
+		assert.False(t, read["alpha title title-undated"])
+	}
+}
+
+// searchPlan runs a search and returns the query plan of its page query.
+func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
+	t.Helper()
+	var query string
+	var values []any
+	recorder := &readinessConnector{
+		dsn: makeDSN(d.Path(), true),
+		match: func(q string, args []driver.NamedValue) bool {
+			if !strings.Contains(q, "page AS MATERIALIZED") {
+				return false
+			}
+			query, values = q, nil
+			for _, a := range args {
+				values = append(values, a.Value)
+			}
+			return true
+		},
+	}
+	reader := sql.OpenDB(recorder)
+	original := d.reader.Swap(reader)
+	t.Cleanup(func() {
+		d.reader.Store(original)
+		assert.NoError(t, reader.Close())
+	})
+	_, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	rows, err := reader.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, values...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	return plan
+}
+
+// Neither path lists every session: a candidate page that fills, and a
+// project-filtered search with too few matches to set a cutoff.
+func TestSearchRecencyNameBoundNeverListsArchive(t *testing.T) {
+	d := nameBoundFixture(t)
+	for _, f := range []SearchFilter{
+		{Limit: 2},
+		{Limit: 20, Project: "project-a"},
+	} {
+		f.Query, f.Sort = "alpha", "recency"
+		plan := searchPlan(t, d, f)
+		for _, step := range plan {
+			assert.NotRegexp(t, `^SCAN (s|x)($| )`, step, strings.Join(plan, "\n"))
+		}
 	}
 }
 
