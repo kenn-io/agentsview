@@ -505,15 +505,15 @@ func (c expiringContext) Err() error {
 	}
 }
 
-// timeOutAnalyticsLoad starts a Velocity fill that keeps a reader connection
+// timeOutAnalyticsLoad starts a panel fill that keeps a reader connection
 // open, expires its only request, and returns the fill's context.
-func timeOutAnalyticsLoad(t *testing.T, d *DB, f AnalyticsFilter, beforeExpiry func()) context.Context {
+func timeOutAnalyticsLoad(t *testing.T, d *DB, panel string, f AnalyticsFilter, beforeExpiry func()) context.Context {
 	t.Helper()
 	req := expiringContext{Context: t.Context(), done: make(chan struct{})}
 	started := make(chan context.Context, 1)
 	result := make(chan error, 1)
 	go func() {
-		_, err := keptAnalytics(req, d, "velocity", f, func(ctx context.Context, _ AnalyticsFilter) (VelocityResponse, error) {
+		_, err := keptAnalytics(req, d, panel, f, func(ctx context.Context, _ AnalyticsFilter) (VelocityResponse, error) {
 			rows, err := d.getReader().QueryContext(ctx, "SELECT 1")
 			if err != nil {
 				return VelocityResponse{}, err
@@ -551,7 +551,7 @@ func openedDB(t *testing.T) *DB {
 func TestAnalyticsKeptHeldLoad(t *testing.T) {
 	t.Run("closing connections cancels it", func(t *testing.T) {
 		d := openedDB(t)
-		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{}, nil)
+		fill := timeOutAnalyticsLoad(t, d, "velocity", AnalyticsFilter{}, nil)
 		require.NoError(t, fill.Err())
 		require.NoError(t, d.CloseConnections(t.Context()))
 		require.ErrorIs(t, fill.Err(), context.Canceled)
@@ -560,7 +560,7 @@ func TestAnalyticsKeptHeldLoad(t *testing.T) {
 	t.Run("not held during a read pause", func(t *testing.T) {
 		d := openedDB(t)
 		var resume func()
-		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{}, func() {
+		fill := timeOutAnalyticsLoad(t, d, "velocity", AnalyticsFilter{}, func() {
 			d.mu.Lock()
 			resume = d.pauseReadsLocked()
 		})
@@ -570,14 +570,14 @@ func TestAnalyticsKeptHeldLoad(t *testing.T) {
 	})
 	t.Run("not held when recently active", func(t *testing.T) {
 		d := openedDB(t)
-		fill := timeOutAnalyticsLoad(t, d, AnalyticsFilter{ActiveSince: "2026-01-01T00:00:00Z"}, nil)
+		fill := timeOutAnalyticsLoad(t, d, "velocity", AnalyticsFilter{ActiveSince: "2026-01-01T00:00:00Z"}, nil)
 		require.ErrorIs(t, fill.Err(), context.Canceled)
 	})
 }
 
-// timeOutDashboardLoad stalls the first dashboard scan, expires its only
-// request, and returns the scan count and a func that lets the scan go on.
-func timeOutDashboardLoad(t *testing.T, d *DB) (*atomic.Int32, func()) {
+// stallDashboardScan inserts one session and stalls the first dashboard scan.
+// It returns the scan count and a func that lets the scan go on.
+func stallDashboardScan(t *testing.T, d *DB) (*atomic.Int32, func()) {
 	t.Helper()
 	insertSession(t, d, "session", "project", func(s *Session) {
 		s.StartedAt = new("2024-06-01T09:00:00Z")
@@ -585,12 +585,10 @@ func timeOutDashboardLoad(t *testing.T, d *DB) (*atomic.Int32, func()) {
 	})
 	insertMessages(t, d, asstMsgAt("session", 0, "hello", "2024-06-01T09:00:00Z"))
 	reads := &atomic.Int32{}
-	started := make(chan struct{})
 	gate := make(chan struct{})
 	resume := sync.OnceFunc(func() { close(gate) })
 	dashboardPartsReadObserver = func([]string) {
 		if reads.Add(1) == 1 {
-			close(started)
 			<-gate
 		}
 	}
@@ -598,85 +596,120 @@ func timeOutDashboardLoad(t *testing.T, d *DB) (*atomic.Int32, func()) {
 		resume()
 		dashboardPartsReadObserver = nil
 	})
-
-	req := expiringContext{Context: t.Context(), done: make(chan struct{})}
-	result := make(chan error, 1)
-	go func() {
-		_, err := d.GetAnalyticsActivity(req, AnalyticsFilter{Timezone: "UTC"}, "day")
-		result <- err
-	}()
-	select {
-	case <-started:
-	case err := <-result:
-		require.FailNow(t, "scan did not start", err)
-	}
-	close(req.done)
-	require.ErrorIs(t, <-result, context.DeadlineExceeded)
 	return reads, resume
 }
 
-func TestDashboardKeptHeldLoad(t *testing.T) {
-	read := func(t *testing.T, d *DB) {
+// startDashboardRequest runs load until it blocks and returns a func that
+// expires its deadline. It must run in a synctest bubble.
+func startDashboardRequest(t *testing.T, load func(context.Context) error) func() {
+	t.Helper()
+	req := expiringContext{Context: t.Context(), done: make(chan struct{})}
+	result := make(chan error, 1)
+	go func() { result <- load(req) }()
+	synctest.Wait()
+	return func() {
 		t.Helper()
-		// Bounded so that joining a stalled scan fails instead of hanging.
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		defer cancel()
-		_, err := d.GetAnalyticsActivity(ctx, AnalyticsFilter{Timezone: "UTC"}, "day")
-		require.NoError(t, err)
+		close(req.done)
+		require.ErrorIs(t, <-result, context.DeadlineExceeded)
+		synctest.Wait()
+	}
+}
+
+func TestDashboardKeptHeldLoad(t *testing.T) {
+	f := AnalyticsFilter{Timezone: "UTC", Project: "project"}
+	velocity := func(d *DB) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := d.GetAnalyticsVelocity(ctx, f)
+			return err
+		}
+	}
+	activity := func(d *DB) func(context.Context) error {
+		return func(ctx context.Context) error {
+			_, err := d.GetAnalyticsActivity(ctx, f, "day")
+			return err
+		}
 	}
 	t.Run("finished for the next request", func(t *testing.T) {
-		d := openedDB(t)
-		reads, resume := timeOutDashboardLoad(t, d)
-		resume()
-		read(t, d)
-		require.Equal(t, int32(1), reads.Load())
+		synctest.Test(t, func(t *testing.T) {
+			d := openedDB(t)
+			reads, resume := stallDashboardScan(t, d)
+			startDashboardRequest(t, velocity(d))()
+			resume()
+			require.NoError(t, velocity(d)(t.Context()))
+			require.Equal(t, int32(1), reads.Load())
+		})
+	})
+	t.Run("shared after an unrelated project write", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := openedDB(t)
+			reads, resume := stallDashboardScan(t, d)
+			expireActivity := startDashboardRequest(t, activity(d))
+			expireVelocity := startDashboardRequest(t, velocity(d))
+			expireActivity()
+			expireVelocity()
+			insertSession(t, d, "unrelated", "other", func(s *Session) {
+				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.MessageCount = 1
+			})
+			insertMessages(t, d, asstMsgAt("unrelated", 0, "hello", "2024-06-01T09:00:00Z"))
+			result := make(chan error, 1)
+			go func() { result <- velocity(d)(t.Context()) }()
+			synctest.Wait()
+			resume()
+			require.NoError(t, <-result)
+			require.Equal(t, int32(1), reads.Load())
+		})
+	})
+	t.Run("one place for panels sharing a scan", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := openedDB(t)
+			stallDashboardScan(t, d)
+			expireActivity := startDashboardRequest(t, activity(d))
+			expireVelocity := startDashboardRequest(t, velocity(d))
+			expireActivity()
+			expireVelocity()
+			signals := timeOutAnalyticsLoad(t, d, "signals", f, nil)
+			require.NoError(t, signals.Err())
+		})
 	})
 	t.Run("closing connections cancels it", func(t *testing.T) {
-		d := openedDB(t)
-		reads, _ := timeOutDashboardLoad(t, d)
-		require.NoError(t, d.CloseConnections(t.Context()))
-		require.NoError(t, d.Reopen())
-		// A canceled scan is not joined, so this request starts its own.
-		read(t, d)
-		require.Equal(t, int32(2), reads.Load())
+		synctest.Test(t, func(t *testing.T) {
+			d := openedDB(t)
+			reads, _ := stallDashboardScan(t, d)
+			startDashboardRequest(t, velocity(d))()
+			require.NoError(t, d.CloseConnections(t.Context()))
+			require.NoError(t, d.Reopen())
+			synctest.Wait()
+			// A canceled scan is not joined, so this request starts its own.
+			require.NoError(t, velocity(d)(t.Context()))
+			require.Equal(t, int32(2), reads.Load())
+		})
 	})
 }
 
 func TestDashboardKeptHeldWhileWaitingForSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := openedDB(t)
-		insertSession(t, d, "session", "project", func(s *Session) {
-			s.StartedAt = new("2024-06-01T09:00:00Z")
-			s.MessageCount = 1
-		})
-		insertMessages(t, d, asstMsgAt("session", 0, "hello", "2024-06-01T09:00:00Z"))
-		reads := 0
-		dashboardPartsReadObserver = func([]string) { reads++ }
-		t.Cleanup(func() { dashboardPartsReadObserver = nil })
+		reads, resume := stallDashboardScan(t, d)
+		resume()
 		var releases []func()
 		for range bulkReadSlots {
 			release, ok := d.tryAcquireBulkRead()
 			require.True(t, ok)
 			releases = append(releases, release)
 		}
-
-		req := expiringContext{Context: t.Context(), done: make(chan struct{})}
-		result := make(chan error, 1)
-		go func() {
-			_, err := d.GetAnalyticsActivity(req, AnalyticsFilter{Timezone: "UTC"}, "day")
-			result <- err
-		}()
-		synctest.Wait()
-		close(req.done)
-		require.ErrorIs(t, <-result, context.DeadlineExceeded)
+		startDashboardRequest(t, func(ctx context.Context) error {
+			_, err := d.GetAnalyticsVelocity(ctx, AnalyticsFilter{Timezone: "UTC"})
+			return err
+		})()
 		for _, release := range releases {
 			release()
 		}
 		synctest.Wait()
-		require.Equal(t, 1, reads)
+		require.Equal(t, int32(1), reads.Load())
 
 		_, err := d.GetAnalyticsHourOfWeek(t.Context(), AnalyticsFilter{Timezone: "UTC"})
 		require.NoError(t, err)
-		require.Equal(t, 1, reads)
+		require.Equal(t, int32(1), reads.Load())
 	})
 }

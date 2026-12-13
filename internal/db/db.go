@@ -1685,7 +1685,6 @@ func (db *DB) holdFill() (func(), bool) {
 // cancelHeldFills stops held fills so they release their connections.
 func (db *DB) cancelHeldFills() {
 	db.analyticsKept.CancelHeld()
-	db.dashboardFlights.CancelHeld()
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -5821,7 +5820,6 @@ func openAndInitDSN(
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
 	db.analyticsKept.Hold = db.holdFill
-	db.dashboardFlights.Hold = db.holdFill
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)

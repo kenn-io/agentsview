@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -126,8 +127,8 @@ func dashboardPartSize(p dashboardPart) int64 {
 }
 
 type dashboardPartsResult struct {
-	Sessions []dashboardSession
-	Parts    map[string]kept.Part[dashboardPart]
+	Parts   map[string]kept.Part[dashboardPart]
+	Handled bool
 }
 
 func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashboardSession, map[string]string, error) {
@@ -176,30 +177,31 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 	if identity == "" {
 		return nil, nil, false, nil
 	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	sessions, versions, err := db.dashboardSessions(ctx, f)
+	release()
+	if err != nil {
+		return nil, nil, false, err
+	}
 	filter, err := json.Marshal(f, json.Deterministic(true))
-	if err != nil {
-		return nil, nil, false, err
-	}
-	revision, err := db.UsageChangeRevision(ctx)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	analyticsRevision, err := db.archiveJournalRevision(ctx, archiveMetadataAnalyticsChangeRevisionKey, "analytics change")
 	if err != nil {
 		return nil, nil, false, err
 	}
 	slot := "dashboard-parts|" + TrendsTimezoneKey(f) + "|" + string(filter)
 	version := fmt.Sprintf("%s|%d", identity, dashboardPartsVersion)
-	result, err := db.dashboardFlights.Do(ctx, fmt.Sprintf("%s|%s|%d|%d", slot, identity, revision, analyticsRevision), func(ctx context.Context) (dashboardPartsResult, error) {
+	hash := sha256.New()
+	for _, session := range sessions {
+		fmt.Fprintf(hash, "%d:%s%d:%s", len(session.ID), session.ID, len(session.Fingerprint), session.Fingerprint)
+	}
+	result, err := db.dashboardFlights.Do(ctx, fmt.Sprintf("%s|%s|%x", slot, identity, hash.Sum(nil)), func(ctx context.Context) (dashboardPartsResult, error) {
 		release, err := db.acquireBulkRead(ctx)
 		if err != nil {
 			return dashboardPartsResult{}, err
 		}
 		defer release()
-		sessions, versions, err := db.dashboardSessions(ctx, f)
-		if err != nil {
-			return dashboardPartsResult{}, err
-		}
 		parts := kept.LoadParts[dashboardPart](&db.trendsDisk, slot, version)
 		changed := kept.StaleParts(parts, versions)
 		var ids []string
@@ -228,12 +230,12 @@ func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboar
 		if len(changed) > 0 {
 			saveDashboardParts(db, slot, version, parts)
 		}
-		return dashboardPartsResult{Sessions: sessions, Parts: parts}, nil
+		return dashboardPartsResult{Parts: parts, Handled: true}, nil
 	})
 	if err != nil {
 		return nil, nil, false, err
 	}
-	return result.Sessions, result.Parts, true, nil
+	return sessions, result.Parts, result.Handled, nil
 }
 
 func saveDashboardParts(db *DB, slot, version string, parts map[string]kept.Part[dashboardPart]) {
