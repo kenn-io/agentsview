@@ -1136,18 +1136,24 @@ describe("AnalyticsPage failed load", () => {
 
   it("keeps the charts when two panels fail while the rest still load", async () => {
     await start();
+    const pending = Promise.withResolvers<never>();
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await reading;
+    });
     for (const panel of panels) {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockReturnValue(
-        new Promise(() => {}) as never,
+        pending.promise as never,
       );
     }
-    for (const panel of ["Summary", "Heatmap"] as const) {
+    for (const panel of ["Velocity", "Tools"] as const) {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
         new ApiError(500, "boom"),
       );
     }
-    void readAll();
-    await vi.waitFor(() => expect(analytics.errors.heatmap).toBe("boom"));
+    const reading = readAll();
+    await vi.waitFor(() => expect(analytics.errors.tools).toBe("boom"));
     await flushEffects();
 
     expect(document.querySelector(".chart-grid")).not.toBeNull();
@@ -1185,10 +1191,14 @@ describe("AnalyticsPage failed load", () => {
     totals.resolve(Response.json({ error: "boom" }, { status: 500 }));
     await reading;
     await flushEffects();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(
-      new Promise(() => {}) as ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>,
-    );
+    const pending = Promise.withResolvers<never>();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(pending.promise);
     refetch.mockImplementation(readAll);
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await refetch.mock.results.at(-1)?.value;
+    });
 
     tryAgain().click();
     await flushEffects();
