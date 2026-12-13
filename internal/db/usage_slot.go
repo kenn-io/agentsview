@@ -17,6 +17,7 @@ func UsageSlot(f UsageFilter, keepBreakdowns bool) string {
 	f.SkipSessionCounts, f.PairwiseSides = false, false
 	if !keepBreakdowns {
 		f.Breakdowns = false
+		f.BranchBreakdowns = false
 	}
 	key, err := json.Marshal(f, json.Deterministic(true), json.FormatNilSliceAsNull(true))
 	if err != nil {

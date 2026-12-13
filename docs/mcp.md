@@ -45,12 +45,12 @@ arguments.
 Each tool declares read-only, non-destructive, and idempotent hints to help
 clients classify calls, though those hints do not authorize access. The
 read-only hint stays even though a lookup may index a new session, because that
-adds only what AgentsView's own sync would add.
-`search_content` and `query_recall` declare open-world hints because their
-semantic search modes can send queries to your configured embedding provider,
-and `get_session_file_references` does the same because it queries your
-configured Docbank service. All other tools advertise a closed environment of
-archived data and bundled guides.
+adds only what AgentsView's own sync would add. `search_content` and
+`query_recall` declare open-world hints because their semantic search modes can
+send queries to your configured embedding provider, and
+`get_session_file_references` does the same because it queries your configured
+Docbank service. All other tools advertise a closed environment of archived data
+and bundled guides.
 
 ### Discover running HTTP listeners
 
@@ -165,8 +165,8 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and all optional tools, the full tool list is about 100 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 100.1 KB.
+With Docbank and all optional tools, the full tool list is about 101.7 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -270,8 +270,8 @@ omitted, and omitting both keeps date matching unrestricted. Malformed dates or
 a `date_from` after `date_to` return an error.
 
 `search_sessions` also takes a T3 Code thread link or thread ID as `session_id`
-on the machine that ran T3 Code, and returns the session that ran in that
-thread (the latest one for a resumed delegated thread).
+on the machine that ran T3 Code, and returns the session that ran in that thread
+(the latest one for a resumed delegated thread).
 
 When a browser address is available, HTTP-backed session and search results
 include a `web_url` field that preserves the server's base path. Use that URL
@@ -507,6 +507,13 @@ provide. The response returns each side's cost, tokens, and session count along
 with the differences, and like `get_usage_summary`, it includes one-shot
 sessions.
 
+`get_usage_summary` and `list_sessions` accept `git_branch` with `project` to
+narrow results to one branch of one project; a branch name alone returns an
+error. Pass `by_branch: true` to `get_usage_summary` to get cost per
+`(project, branch)` in `branchTotals` and in each day's `branchBreakdowns`. Both
+lists are empty without it. Usage that no session owns, such as account-level
+billing rows, appears in the totals but under no branch.
+
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from
 [`agentsview session usage`](/docs/session-api/#agentsview-session-usage). It
@@ -526,11 +533,11 @@ expensive session. Pass a full stored ID or raw UUID as `session_id` to get:
 Totals include any subagent sessions that the session started; pass
 `own_only: true` to report only its own transcript, matching `--own-only`. If
 any model lacks a known price, `has_cost` is false and `unpriced_models` lists
-those models, while `by_model` still shows the cost of every priced model.
-A session not yet indexed is indexed first. An indexed session is read as
-stored, without the CLI's refresh, like `agentsview session usage --no-sync`.
-It omits the CLI's deprecated `cost_usd`, `server_running`, and
-`refresh_incomplete` fields.
+those models, while `by_model` still shows the cost of every priced model. A
+session not yet indexed is indexed first. An indexed session is read as stored,
+without the CLI's refresh, like `agentsview session usage --no-sync`. It omits
+the CLI's deprecated `cost_usd`, `server_running`, and `refresh_incomplete`
+fields.
 
 `get_activity_report` returns the same totals as `agentsview report activity`:
 agent minutes, sessions, tokens, and cost, peak concurrent agents, and
@@ -604,12 +611,12 @@ reads under the same daemon policy as the desktop app and prevents a
 long-running MCP process from holding its own archive handle.
 
 Native conversation-memory packages can run `agentsview memory session-start` on
-startup, resume, clear, and compact events. It makes sure the writable local daemon is
-available, queues a debounced background reconciliation, and returns within two
-seconds without waiting for the archive pass. With `--hook`, it skips the
-request when no server is running and still records the launcher link. Parallel
-starts coalesce in the daemon, while the file watcher keeps ingesting changed
-transcripts normally.
+startup, resume, clear, and compact events. It makes sure the writable local
+daemon is available, queues a debounced background reconciliation, and returns
+within two seconds without waiting for the archive pass. With `--hook`, it skips
+the request when no server is running and still records the launcher link.
+Parallel starts coalesce in the daemon, while the file watcher keeps ingesting
+changed transcripts normally.
 
 Packages configured as hosted contributors run the same command with
 `--mode hosted-contributor` and an optional named PostgreSQL target. That wakes

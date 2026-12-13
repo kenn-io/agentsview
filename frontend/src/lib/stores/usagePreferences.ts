@@ -4,7 +4,7 @@ import { isTreemapScale, type TreemapScale } from "../components/usage/treemapSc
 // Usage page choices remembered in localStorage: chart and attribution
 // toggles, and the picker exclusions.
 
-export type GroupBy = "project" | "model" | "agent";
+export type GroupBy = "project" | "model" | "agent" | "branch";
 export type TimeSeriesView = "smooth" | "lines" | "bars";
 export type AttributionView = "treemap" | "list" | "bars";
 
@@ -23,7 +23,7 @@ function defaultToggles(): Toggles {
 }
 
 function isGroupBy(value: unknown): value is GroupBy {
-  return value === "project" || value === "model" || value === "agent";
+  return value === "project" || value === "model" || value === "agent" || value === "branch";
 }
 
 function isTimeSeriesView(value: unknown): value is TimeSeriesView {
@@ -88,11 +88,18 @@ export interface UsageFilterState {
   excludedProjects: string;
   excludedProjectKeys?: string;
   excludedAgents: string;
+  selectedGitBranch: string;
   excludedModels: string;
 }
 
 function defaultUsageFilters(): UsageFilterState {
-  return { excludedProjects: "", excludedProjectKeys: "", excludedAgents: "", excludedModels: "" };
+  return {
+    excludedProjects: "",
+    excludedProjectKeys: "",
+    excludedAgents: "",
+    selectedGitBranch: "",
+    excludedModels: "",
+  };
 }
 
 const usageFiltersCodec: SettingCodec<UsageFilterState> = {
@@ -103,6 +110,8 @@ const usageFiltersCodec: SettingCodec<UsageFilterState> = {
         excludedProjects: typeof saved.excludedProjects === "string" ? saved.excludedProjects : "",
         excludedProjectKeys: "",
         excludedAgents: typeof saved.excludedAgents === "string" ? saved.excludedAgents : "",
+        selectedGitBranch:
+          typeof saved.selectedGitBranch === "string" ? saved.selectedGitBranch : "",
         excludedModels: typeof saved.excludedModels === "string" ? saved.excludedModels : "",
       };
     } catch {
@@ -113,6 +122,7 @@ const usageFiltersCodec: SettingCodec<UsageFilterState> = {
     JSON.stringify({
       excludedProjects: value.excludedProjects,
       excludedAgents: value.excludedAgents,
+      selectedGitBranch: value.selectedGitBranch,
       excludedModels: value.excludedModels,
     }),
 };

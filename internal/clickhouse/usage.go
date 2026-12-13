@@ -361,11 +361,7 @@ func chCursorUsageRowsWhere(
 	f db.UsageFilter, b chUsageBounds,
 ) (string, []any, bool) {
 	hasTermFilter := f.Termination != "" && f.Termination != "all"
-	if len(f.ProjectFilterLabels()) > 0 ||
-		len(f.ExcludedProjectFilterLabels()) > 0 ||
-		len(db.CSVFilterValues(f.Machine)) > 0 || f.GitBranch != "" || f.MinUserMessages > 0 ||
-		f.ExcludeOneShot || hasTermFilter ||
-		f.ActiveSince != "" {
+	if f.RequiresSessionScope() || hasTermFilter {
 		return "", nil, false
 	}
 	where := "1"
@@ -1925,6 +1921,18 @@ func (s *Store) dailyUsageForCatalog(
 		machine    string
 		model      string
 		providerID string
+		// gitBranch stays empty unless branch breakdowns are requested.
+		// branchAttributed separates a session with no recorded branch from
+		// account rows, which have no session to attribute.
+		gitBranch        string
+		branchAttributed bool
+	}
+	var sessionBranches map[string]string
+	if f.BranchBreakdowns {
+		sessionBranches, err = s.usageSessionBranches(ctx, f)
+		if err != nil {
+			return db.DailyUsageResult{}, err
+		}
 	}
 	accum := map[usageAccumKey]*chUsageBucket{}
 	type sessionCost struct {
@@ -1955,6 +1963,10 @@ func (s *Store) dailyUsageForCatalog(
 		key := usageAccumKey{
 			date: r.Date, project: r.Project, agent: r.Agent,
 			machine: r.Machine, model: r.Model, providerID: r.ProviderID,
+		}
+		if f.BranchBreakdowns && r.SessionID != "" {
+			key.gitBranch = sessionBranches[r.SessionID]
+			key.branchAttributed = true
 		}
 		if r.Project != "" {
 			projectLabels[r.Project] = true
@@ -2039,7 +2051,13 @@ func (s *Store) dailyUsageForCatalog(
 				if a.machine != b.machine {
 					return a.machine < b.machine
 				}
-				return a.model < b.model
+				if a.model != b.model {
+					return a.model < b.model
+				}
+				if a.gitBranch != b.gitBranch {
+					return a.gitBranch < b.gitBranch
+				}
+				return !a.branchAttributed && b.branchAttributed
 			})
 			weights := make([]money.Money, len(keys))
 			for i, key := range keys {
@@ -2082,6 +2100,7 @@ func (s *Store) dailyUsageForCatalog(
 		projects  map[string]chUsageBucket
 		agents    map[string]chUsageBucket
 		machines  map[string]chUsageBucket
+		branches  map[[2]string]chUsageBucket // keyed by (project, branch)
 		totalCost money.Money
 	}
 	days := map[string]*dayMaps{}
@@ -2098,6 +2117,7 @@ func (s *Store) dailyUsageForCatalog(
 				projects: map[string]chUsageBucket{},
 				agents:   map[string]chUsageBucket{},
 				machines: map[string]chUsageBucket{},
+				branches: map[[2]string]chUsageBucket{},
 			}
 			days[key.date] = day
 		}
@@ -2117,6 +2137,12 @@ func (s *Store) dailyUsageForCatalog(
 				return db.DailyUsageResult{}, err
 			}
 			if err := addChUsageBucket(day.machines, key.machine, *b); err != nil {
+				return db.DailyUsageResult{}, err
+			}
+		}
+		if f.BranchBreakdowns && key.branchAttributed {
+			branch := [2]string{key.project, key.gitBranch}
+			if err := addChUsageBucket(day.branches, branch, *b); err != nil {
 				return db.DailyUsageResult{}, err
 			}
 		}
@@ -2185,6 +2211,21 @@ func (s *Store) dailyUsageForCatalog(
 				)
 			}
 		}
+		if f.BranchBreakdowns {
+			entry.BranchBreakdowns = make([]db.BranchBreakdown, 0, len(day.branches))
+			for branch, b := range day.branches {
+				entry.BranchBreakdowns = append(entry.BranchBreakdowns, db.BranchBreakdown{
+					Project:             branch[0],
+					Branch:              branch[1],
+					InputTokens:         b.inputTok,
+					OutputTokens:        b.outputTok,
+					CacheCreationTokens: b.cacheCr,
+					CacheReadTokens:     b.cacheRd,
+					Cost:                b.cost,
+				})
+			}
+			db.SortBranchBreakdowns(entry.BranchBreakdowns)
+		}
 		result.Daily = append(result.Daily, entry)
 		result.Totals.InputTokens += entry.InputTokens
 		result.Totals.OutputTokens += entry.OutputTokens
@@ -2236,8 +2277,37 @@ func (s *Store) dailyUsageForCatalog(
 	return result, nil
 }
 
-func addChUsageBucket(
-	m map[string]chUsageBucket, key string, b chUsageBucket,
+// usageSessionBranches maps each session the filter selects to its branch.
+// Daily usage groups are keyed by the session a row is charged to, so a
+// branch breakdown needs only this lookup and leaves the group queries and
+// the rollup unchanged. A session pushed after this read is charged to no
+// branch until the next read.
+func (s *Store) usageSessionBranches(
+	ctx context.Context, f db.UsageFilter,
+) (map[string]string, error) {
+	where, args := appendChUsageSessionFilterClauses("s.deleted_at IS NULL", nil, f, "")
+	rows, err := s.queryContext(ctx,
+		"SELECT s.id, s.git_branch FROM sessions s WHERE "+where+" AND s.git_branch != ''", args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying clickhouse usage session branches: %w", err)
+	}
+	defer rows.Close()
+	branches := map[string]string{}
+	for rows.Next() {
+		var id, branch string
+		if err := rows.Scan(&id, &branch); err != nil {
+			return nil, fmt.Errorf("scanning clickhouse usage session branch: %w", err)
+		}
+		branches[id] = branch
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating clickhouse usage session branches: %w", err)
+	}
+	return branches, nil
+}
+
+func addChUsageBucket[K comparable](
+	m map[K]chUsageBucket, key K, b chUsageBucket,
 ) error {
 	cur := m[key]
 	cur.inputTok += b.inputTok

@@ -485,6 +485,7 @@ func (s *Store) activityReportSessions(
 		s.relationship_type = 'subagent' AS is_subagent,
 		ifNull(s.is_launched, false),
 		if(s.relationship_type = 'subagent', ifNull(s.parent_session_id, ''), ''),
+		s.git_branch,
 		s.push_version
 	FROM sessions s
 	WHERE ` + where
@@ -506,7 +507,7 @@ func (s *Store) activityReportSessions(
 		var version uint64
 		if err := rows.Scan(
 			&m.SessionID, &explicitTitle, &m.Project, &m.Agent,
-			&m.Machine, &startedAt, &endedAt, &m.IsAutomated, &m.IsSubagent, &m.IsLaunched, &m.ParentSessionID, &version,
+			&m.Machine, &startedAt, &endedAt, &m.IsAutomated, &m.IsSubagent, &m.IsLaunched, &m.ParentSessionID, &m.GitBranch, &version,
 		); err != nil {
 			return nil, nil, nil, fmt.Errorf(
 				"scanning clickhouse activity report session: %w", err)

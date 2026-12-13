@@ -452,6 +452,10 @@ const SessionAnnotationsAPIVersion = 11
 // session model filter; older daemons ignore it.
 const SessionModelFilterAPIVersion = 59
 
+// UsageBranchBreakdownsAPIVersion is the first daemon API that returns usage
+// per branch; older daemons ignore the request and return no branch totals.
+const UsageBranchBreakdownsAPIVersion = 68
+
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
 
