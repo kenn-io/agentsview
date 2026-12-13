@@ -135,7 +135,7 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 func withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
 	root, repo, exact := sourceRecordedRoot(pw, s)
 	if obs.RepositoryPath == "" {
-		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, repo
 		obs.WorktreeName = filepath.Base(root)
 	}
 	obs.PathExact = exact && obs.RootPath == root

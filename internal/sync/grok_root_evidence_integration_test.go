@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -59,7 +60,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 	sep := string(filepath.Separator)
 	recorded := filepath.VolumeName(root) + sep + "recorded" + sep
 	cwd := recorded + "repo" + sep + "subdir"
-	cwds := map[string]string{"gone": cwd, "equal": recorded + "repo", "relocated": cwd, "remote": cwd, "populated": cwd}
+	cwds := map[string]string{"gone": cwd, "equal": recorded + "repo", "relocated": cwd, "remote": cwd, "populated": cwd, "checkout": cwd, "linked": cwd}
 	for id, cwd := range cwds {
 		dir := filepath.Join(root, id, id)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -72,7 +73,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 	for _, resync := range []bool{false, true} {
 		database := dbtest.OpenTestDB(t)
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"})
-		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 5)
+		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 7)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 			// What a build before path evidence stored: the cwd as an unknown
 			// root, repeated as its worktree root.
@@ -93,6 +94,11 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 				return err
 			}
 			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
+				SET root_path = ?, repository_path = CASE WHEN session_id = 'grok:linked' THEN ? ELSE ? END, worktree_root_path = ?, remote_resolution = 'resolved'
+				WHERE session_id IN ('grok:checkout', 'grok:linked')`, recorded+"repo", recorded+"other", recorded+"repo", recorded+"repo"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
 				SET remote_resolution = 'resolved', key = 'github.com/o/r', git_remote = 'https://github.com/o/r.git', normalized_remote = 'github.com/o/r'
 				WHERE session_id = 'grok:remote'`); err != nil {
 				return err
@@ -107,7 +113,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 		}
 		snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 		require.NoError(t, err)
-		require.Len(t, snapshots, 5)
+		require.Len(t, snapshots, 7)
 		for _, snapshot := range snapshots {
 			switch snapshot.SessionID {
 			case "grok:gone", "grok:equal":
@@ -122,6 +128,22 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 			case "grok:populated":
 				assert.Equal(t, filepath.ToSlash(recorded+"repo"), filepath.ToSlash(snapshot.RepositoryPath), "resync=%v", resync)
 				assert.True(t, snapshot.PathExact, "resync=%v", resync)
+			case "grok:checkout":
+				assert.True(t, snapshot.PathExact, "resync=%v", resync)
+			case "grok:linked":
+				assert.False(t, snapshot.PathExact, "resync=%v", resync)
+			}
+		}
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+			return err
+		}))
+		database.SetReportingMachine("this-machine")
+		exported, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 20, Fields: []string{"id", "project_root"}})
+		require.NoError(t, err)
+		for _, row := range exported.Rows {
+			if row.ID == "grok:checkout" {
+				assert.Equal(t, filepath.ToSlash(recorded+"repo"), filepath.ToSlash(row.ProjectRoot), "resync=%v", resync)
 			}
 		}
 	}

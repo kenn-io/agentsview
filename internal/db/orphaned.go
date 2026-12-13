@@ -1960,7 +1960,7 @@ func (d *DB) CopySessionMetadataFrom(
 							AND session_project_identity_snapshots.machine = excluded.machine
 							AND session_project_identity_snapshots.root_path = excluded.root_path
 							AND session_project_identity_snapshots.repository_path = excluded.repository_path
-							AND session_project_identity_snapshots.worktree_root_path = excluded.worktree_root_path
+							AND excluded.worktree_root_path IN ('', session_project_identity_snapshots.worktree_root_path)
 						THEN 1 ELSE excluded.path_exact END
 			WHERE NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''

@@ -3847,8 +3847,7 @@ func applyColumnMigrations(
 	return nil
 }
 
-// pathEvidenceRepublishSQL gives each session with saved path evidence a new
-// conversation revision, then a new tool summary revision.
+// pathEvidenceRepublishSQL republishes session paths and all tool summaries.
 var pathEvidenceRepublishSQL = []string{
 	`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
 	`INSERT INTO conversation_session_changes(session_id, revision, deleted)
@@ -3862,11 +3861,11 @@ var pathEvidenceRepublishSQL = []string{
 	`INSERT INTO archive_metadata(key, value) VALUES ('` + conversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
 	`INSERT INTO conversation_tool_changes(session_id, revision)
 	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id)
-	 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+	 FROM sessions s, archive_metadata m
 	 WHERE m.key = '` + conversationToolRevisionKey + `'
 	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision`,
 	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
-	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+	 (SELECT count(*) FROM sessions s)
 	 WHERE key = '` + conversationToolRevisionKey + `'`,
 }
 
