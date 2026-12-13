@@ -224,6 +224,9 @@ type ProjectIdentityObservation struct {
 	// OriginImported marks an authoritative per-session identity loaded from
 	// origin metadata, exempting it from local checkout freshness checks.
 	OriginImported bool `json:"-"`
+	// OriginMachine marks a session from a machine whose checkout evidence
+	// comes from origin metadata, which a local parse cannot refute.
+	OriginMachine bool `json:"-"`
 }
 
 type SessionExportCursor struct {

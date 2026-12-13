@@ -1400,7 +1400,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&
 			existingRepoPath == "" && existingWorktreeRoot == ""
 
-		clearsCheckout = obs.PathExact && obs.GitRemote == "" && obs.RepositoryPath == "" &&
+		clearsCheckout = obs.PathExact && !obs.OriginMachine && obs.GitRemote == "" && obs.RepositoryPath == "" &&
 			obs.WorktreeRootPath == "" && existingRecordedRemote == "" &&
 			existing == export.ProjectResolutionResolved && existingRemote != "" &&
 			existingMachine == obs.Machine && existingRoot == obs.RootPath &&

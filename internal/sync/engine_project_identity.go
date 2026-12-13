@@ -125,6 +125,7 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		obs = historicalProjectIdentity(obs, pw, s)
+		obs.OriginMachine = e.hasOriginIdentities(s.Machine)
 	}
 	return obs, ok
 }
