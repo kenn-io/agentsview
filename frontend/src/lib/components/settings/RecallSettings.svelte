@@ -268,6 +268,17 @@
       </div>
     </div>
 
+    <!-- Turning Recall on or off, or saving, restarts the daemon at once and
+         reloads the page, so the warning shows before either control. -->
+    {#if settings.restartSupported && !unavailable}
+      <div class="setting-row restart-notice-row">
+        <span class="setting-label"></span>
+        <div class="control-stack">
+          <p class="setting-hint">{m.settings_recall_restart_notice()}</p>
+        </div>
+      </div>
+    {/if}
+
     <div class="setting-row toggle-row">
       <span class="setting-label">{m.settings_recall_toggle_label()}</span>
       {#key toggleRevision}
@@ -363,6 +374,11 @@
   /* Test sits closer to the fields it checks than to the switch below. */
   .test-setting-row {
     margin-top: calc(var(--space-3) - var(--space-5));
+  }
+
+  /* The restart warning belongs to the switch below it. */
+  .restart-notice-row {
+    margin-bottom: calc(var(--space-3) - var(--space-5));
   }
 
   .toggle-row :global(.kit-toggle__label) {

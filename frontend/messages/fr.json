@@ -3519,5 +3519,6 @@
   "settings_recall_saving": "Enregistrement…",
   "settings_recall_test_needed": "Cliquez sur Tester pour vérifier ce modèle.",
   "settings_recall_save_failed": "Impossible d’enregistrer les réglages du rappel.",
+  "settings_recall_restart_notice": "Modifier le rappel redémarre AgentsView et recharge cette page. Enregistrez d’abord les autres réglages.",
   "recall_page_set_up": "Configurer le rappel"
 }

@@ -3493,5 +3493,6 @@
   "settings_recall_saving": "Saving…",
   "settings_recall_test_needed": "Click Test to check this model.",
   "settings_recall_save_failed": "Couldn't save Recall settings.",
+  "settings_recall_restart_notice": "Changing Recall restarts AgentsView and reloads this page. Save other settings first.",
   "recall_page_set_up": "Set up Recall"
 }

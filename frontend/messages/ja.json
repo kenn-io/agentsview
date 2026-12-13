@@ -3442,5 +3442,6 @@
   "settings_recall_saving": "保存中…",
   "settings_recall_test_needed": "「テスト」をクリックして、このモデルを確認してください。",
   "settings_recall_save_failed": "リコールの設定を保存できませんでした。",
+  "settings_recall_restart_notice": "リコールを変更すると AgentsView が再起動し、このページが再読み込みされます。先にほかの設定を保存してください。",
   "recall_page_set_up": "リコールを設定"
 }

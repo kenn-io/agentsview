@@ -3369,5 +3369,6 @@
   "settings_recall_saving": "正在儲存…",
   "settings_recall_test_needed": "按一下「測試」檢查此模型。",
   "settings_recall_save_failed": "無法儲存召回設定。",
+  "settings_recall_restart_notice": "變更召回設定會重新啟動 AgentsView 並重新載入此頁面。請先儲存其他設定。",
   "recall_page_set_up": "設定召回"
 }

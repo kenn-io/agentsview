@@ -3482,5 +3482,6 @@
   "settings_recall_saving": "Saxlanılır…",
   "settings_recall_test_needed": "Bu modeli yoxlamaq üçün Yoxla düyməsinə basın.",
   "settings_recall_save_failed": "Yada salma ayarlarını saxlamaq alınmadı.",
+  "settings_recall_restart_notice": "Yada salmanı dəyişmək AgentsView-u yenidən başladır və bu səhifəni yenidən yükləyir. Əvvəlcə digər ayarları saxlayın.",
   "recall_page_set_up": "Yada salmanı qur"
 }

@@ -3372,5 +3372,6 @@
   "settings_recall_saving": "저장 중…",
   "settings_recall_test_needed": "테스트를 눌러 이 모델을 확인하세요.",
   "settings_recall_save_failed": "리콜 설정을 저장하지 못했습니다.",
+  "settings_recall_restart_notice": "리콜을 변경하면 AgentsView가 다시 시작되고 이 페이지를 다시 불러옵니다. 다른 설정을 먼저 저장하세요.",
   "recall_page_set_up": "리콜 설정"
 }

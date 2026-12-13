@@ -156,6 +156,18 @@ describe("RecallSettings", () => {
     await run();
   });
 
+  it("warns that changes reload the page only where Recall restarts AgentsView itself", () => {
+    const notice =
+      "Changing Recall restarts AgentsView and reloads this page. Save other settings first.";
+    render(RecallSettings);
+    expect(screen.queryByText(notice)).not.toBeNull();
+
+    cleanup();
+    settings.restartSupported = false;
+    render(RecallSettings);
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
   it("saves then restarts when Recall turns on", async () => {
     save.mockImplementation(async () => {
       settings.recallExtract = saved({

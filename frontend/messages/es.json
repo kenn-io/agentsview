@@ -3519,5 +3519,6 @@
   "settings_recall_saving": "Guardando…",
   "settings_recall_test_needed": "Haz clic en Probar para comprobar este modelo.",
   "settings_recall_save_failed": "No se pudo guardar la configuración de Recordar.",
+  "settings_recall_restart_notice": "Cambiar Recordar reinicia AgentsView y vuelve a cargar esta página. Guarda antes los demás ajustes.",
   "recall_page_set_up": "Configurar Recordar"
 }
