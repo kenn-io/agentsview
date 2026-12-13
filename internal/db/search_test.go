@@ -807,47 +807,34 @@ func insertNameBoundImage(t *testing.T, d *DB, id string, day int) {
 
 func TestSearchRecencyNameBoundResults(t *testing.T) {
 	d := nameBoundFixture(t)
+	ties := testDB(t)
+	for _, id := range []string{"m1", "m2", "m3"} {
+		insertNameBoundSession(t, ties, id, 6, false)
+	}
+	insertNameBoundSession(t, ties, "a-title", 6, true)
+	undated := testDB(t)
+	insertNameBoundSession(t, undated, "m-dated", 5, false)
+	insertNameBoundSession(t, undated, "m-undated-1", 0, false)
+	insertNameBoundSession(t, undated, "m-undated-2", 0, false)
+	insertNameBoundSession(t, undated, "title-old", 1, true)
+
 	for _, tc := range []struct {
 		name   string
+		db     *DB
 		filter SearchFilter
 		want   []string
 	}{
-		{"page 1", SearchFilter{Limit: 2}, []string{"m1", "title-new"}},
-		{"page 2", SearchFilter{Limit: 2, Cursor: 2}, []string{"m2", "image"}},
-		{"negative cursor", SearchFilter{Limit: 2, Cursor: -5}, []string{"m1", "title-new"}},
-		{"too few matches", SearchFilter{Limit: 2, Cursor: 4}, []string{"m3", "title-tie"}},
-		{"old and undated titles", SearchFilter{Limit: 4, Cursor: 7}, []string{"m5", "title-old", "title-undated"}},
-		{"date filter page 1", SearchFilter{Limit: 1, DateTo: "2026-06-06"}, []string{"m3"}},
-		{"date filter page 2", SearchFilter{Limit: 1, Cursor: 1, DateTo: "2026-06-06"}, []string{"title-tie"}},
+		{"page 2", d, SearchFilter{Limit: 2, Cursor: 2}, []string{"m2", "image"}},
+		{"negative cursor", d, SearchFilter{Limit: 2, Cursor: -5}, []string{"m1", "title-new"}},
+		{"old and undated titles", d, SearchFilter{Limit: 4, Cursor: 7}, []string{"m5", "title-old", "title-undated"}},
+		{"date filter page 2", d, SearchFilter{Limit: 1, Cursor: 1, DateTo: "2026-06-06"}, []string{"title-tie"}},
+		{"ties at the cutoff", ties, SearchFilter{Limit: 2}, []string{"a-title", "m1"}},
+		{"undated cutoff", undated, SearchFilter{Limit: 2}, []string{"m-dated", "title-old"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, fullRecencySearchIDs(t, d, tc.filter))
+			assert.Equal(t, tc.want, fullRecencySearchIDs(t, tc.db, tc.filter))
 		})
 	}
-}
-
-func TestSearchRecencyNameBoundKeepsTies(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	for _, id := range []string{"m1", "m2", "m3"} {
-		insertNameBoundSession(t, d, id, 6, false)
-	}
-	insertNameBoundSession(t, d, "a-title", 6, true)
-	assert.Equal(t, []string{"a-title", "m1"}, fullRecencySearchIDs(t, d, SearchFilter{Limit: 2}))
-}
-
-func TestSearchRecencyNameBoundUndatedCutoff(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	insertNameBoundSession(t, d, "m-dated", 5, false)
-	insertNameBoundSession(t, d, "m-undated-1", 0, false)
-	insertNameBoundSession(t, d, "m-undated-2", 0, false)
-	insertNameBoundSession(t, d, "title-old", 1, true)
-	insertNameBoundSession(t, d, "a-title-undated", 0, true)
-	assert.Equal(t, []string{"m-dated", "title-old"},
-		fullRecencySearchIDs(t, d, SearchFilter{Limit: 2}))
-	assert.Equal(t, []string{"a-title-undated", "m-undated-1"},
-		fullRecencySearchIDs(t, d, SearchFilter{Limit: 2, Cursor: 2}))
 }
 
 // recordOpeningReads reports which values search matches with LIKE.
@@ -875,28 +862,64 @@ func recordOpeningReads(t *testing.T, d *DB) map[string]bool {
 
 func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 	d := nameBoundFixture(t)
-	read := recordOpeningReads(t, d)
+	// Image matches fill the page although transcript matches alone are too few.
+	images := testDB(t)
+	requireFTS(t, images)
+	insertNameBoundSession(t, images, "m1", 9, false)
+	for i, day := range []int{10, 8, 6, 4} {
+		insertNameBoundImage(t, images, fmt.Sprintf("image%d", i+1), day)
+	}
+	insertNameBoundSession(t, images, "title-new", 7, true)
+	insertNameBoundSession(t, images, "title-old", 1, true)
+	read, imagesRead := recordOpeningReads(t, d), recordOpeningReads(t, images)
 
 	for _, tc := range []struct {
 		name    string
+		db      *DB
+		read    map[string]bool
 		filter  SearchFilter
+		want    []string
+		readNew bool
 		readOld bool
 	}{
-		{"enough matches", SearchFilter{Limit: 2}, false},
-		{"too few matches", SearchFilter{Limit: 2, Cursor: 4}, true},
-		{"project filter", SearchFilter{Limit: 2, Project: "project-a"}, false},
+		{
+			"enough matches", d, read,
+			SearchFilter{Limit: 2},
+			[]string{"m1", "title-new"},
+			true, false,
+		},
+		{
+			"too few matches", d, read,
+			SearchFilter{Limit: 2, Cursor: 4},
+			[]string{"m3", "title-tie"},
+			true, true,
+		},
+		{
+			"project filter", d, read,
+			SearchFilter{Limit: 2, Project: "project-a"},
+			[]string{"m1", "title-new"},
+			true, false,
+		},
+		{
+			"image matches", images, imagesRead,
+			SearchFilter{Limit: 2},
+			[]string{"image1", "m1"},
+			false, false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.filter
 			f.Query, f.Sort = "alpha", "recency"
 			// Without and with the newest-501 candidate list.
 			for _, tryRecency := range []bool{false, true} {
-				clear(read)
-				_, _, err := d.searchAttempt(t.Context(), f, false, tryRecency)
+				clear(tc.read)
+				page, _, err := tc.db.searchAttempt(t.Context(), f, false, tryRecency)
 				require.NoError(t, err)
-				assert.True(t, read["alpha title title-new"])
-				assert.Equal(t, tc.readOld, read["alpha title title-old"])
-				assert.Equal(t, tc.readOld, read["alpha title title-undated"])
+				assert.Equal(t, tc.want, searchResultIDs(page.Results))
+				assert.Equal(t, f.Cursor+f.Limit, page.NextCursor)
+				assert.Equal(t, tc.readNew, tc.read["alpha title title-new"])
+				assert.Equal(t, tc.readOld, tc.read["alpha title title-old"])
+				assert.Equal(t, tc.readOld, tc.read["alpha title title-undated"])
 			}
 		})
 	}
@@ -939,37 +962,6 @@ func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 		assert.Equal(t, "m3", page.Results[1].SessionID)
 		assert.Equal(t, 4, page.NextCursor)
 		assert.True(t, read["alpha title title-new"])
-		assert.False(t, read["alpha title title-old"])
-	}
-}
-
-// Image matches fill the page although transcript matches alone are too few.
-func TestSearchRecencyNameBoundCountsImageMatches(t *testing.T) {
-	d := newestSessionsWithoutMatch(t)
-	insertNameBoundSession(t, d, "m1", 9, false)
-	for i, day := range []int{10, 8, 6, 4} {
-		insertNameBoundImage(t, d, fmt.Sprintf("image%d", i+1), day)
-	}
-	insertNameBoundSession(t, d, "title-new", 7, true)
-	insertNameBoundSession(t, d, "title-old", 1, true)
-	read := recordOpeningReads(t, d)
-
-	for _, tc := range []struct {
-		cursor, next int
-		want         []string
-		readNew      bool
-	}{
-		{0, 2, []string{"image1", "m1"}, false},
-		{2, 4, []string{"image2", "title-new"}, true},
-	} {
-		clear(read)
-		page, err := d.Search(t.Context(), SearchFilter{
-			Query: "alpha", Sort: "recency", Limit: 2, Cursor: tc.cursor,
-		})
-		require.NoError(t, err)
-		assert.Equal(t, tc.want, searchResultIDs(page.Results))
-		assert.Equal(t, tc.next, page.NextCursor)
-		assert.Equal(t, tc.readNew, read["alpha title title-new"])
 		assert.False(t, read["alpha title title-old"])
 	}
 }
