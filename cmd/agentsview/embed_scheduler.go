@@ -748,7 +748,13 @@ func staleIndexError(
 	translate func(error) error, guidance string,
 ) error {
 	if err := ix.ReplacementProgress(ctx, space); err != nil {
-		return translate(err)
+		translated := translate(err)
+		if _, building := errors.AsType[*vector.BuildingError](err); building {
+			if progress, ok := errors.AsType[*db.SemanticUnavailableError](translated); ok {
+				return db.NewSemanticUnavailableError(progress.Reason + "; " + guidance)
+			}
+		}
+		return translated
 	}
 	return db.NewSemanticUnavailableError(guidance)
 }

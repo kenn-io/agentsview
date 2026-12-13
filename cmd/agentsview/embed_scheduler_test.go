@@ -1049,6 +1049,12 @@ func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = adapter.PrepareSemanticSearch(ctx, "query")
 	require.ErrorContains(t, err, "index is building: 0% complete")
+	require.ErrorContains(t, err, "if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
+
+	err = staleIndexError(ctx, ix, adapter.space, translateRecallSearchError,
+		"if it isn't rebuilding automatically, run 'agentsview index embeddings build --store recall'")
+	require.ErrorContains(t, err, "recall index is building: 0% complete")
+	require.ErrorContains(t, err, "if it isn't rebuilding automatically, run 'agentsview index embeddings build --store recall'")
 }
 
 func TestSearcherAdapterProjectConceptKeepsWindowAcrossWrites(t *testing.T) {
