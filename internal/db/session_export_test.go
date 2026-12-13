@@ -2831,11 +2831,15 @@ func TestSessionExportProjectRoot(t *testing.T) {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
 				}
 				if slices.Contains(fields, "project") {
+					// A path-only unverified snapshot may have no identity at all.
 					if identity := got["unverified"].ProjectReference.Identity; identity != nil {
 						assert.Empty(t, identity.RootKey)
 					}
 					if assert.NotNil(t, got["local"].ProjectReference.Identity) {
 						assert.NotEmpty(t, got["local"].ProjectReference.Identity.RootKey)
+					}
+					if assert.NotNil(t, got["remote"].ProjectReference.Identity) {
+						assert.NotEmpty(t, got["remote"].ProjectReference.Identity.RootKey)
 					}
 				}
 				if mode == "paginated" && slices.Contains(fields, "start_folder") {
