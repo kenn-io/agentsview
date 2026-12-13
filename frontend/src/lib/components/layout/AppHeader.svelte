@@ -675,6 +675,12 @@
     .search-hint {
       padding: 0 8px;
     }
+
+    /* A phone has no width to spare for it; with it the last button
+       crowds the edge. */
+    .header-divider {
+      display: none;
+    }
   }
 
   /* Touch targets for coarse pointers */
