@@ -329,6 +329,40 @@ func TestGrokWorktreeGroupsWithSymlinkedSourceCwd(t *testing.T) {
 	assert.Equal(t, main.Identity.RepositoryKey, linked.Identity.RepositoryKey)
 }
 
+func TestGrokSymlinkedWorktreeUpgrade(t *testing.T) {
+	f := newGrokEvidenceFixture(t)
+	alias := filepath.Join(f.root, "worktree-alias")
+	require.NoError(t, os.Symlink(f.wt, alias))
+	cases := []grokEvidenceCase{{"linked", alias, alias, f.repo, true}}
+	old := startGrokEvidence(t, f, cases)
+	t.Cleanup(old.engine.Close)
+	require.NoError(t, old.database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ?, repository_path = ?, worktree_root_path = ?, worktree_relationship = 'unknown', path_exact = 0 WHERE session_id = 'grok:linked'`, f.wt, f.wt, f.wt)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = 225 WHERE id = 'grok:linked'`)
+		return err
+	}))
+	fresh := startGrokEvidence(t, f, cases)
+	t.Cleanup(fresh.engine.Close)
+	require.NoError(t, fresh.database.CopySessionMetadataFrom(t.Context(), old.database.Path()))
+	engine := sync.NewEngine(t.Context(), old.database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {old.sessions}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	for name, database := range map[string]*db.DB{"live": old.database, "rebuild": fresh.database} {
+		t.Run(name, func(t *testing.T) {
+			snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
+			require.NoError(t, err)
+			require.Len(t, snapshots, 1)
+			assert.Equal(t, f.wt, snapshots[0].RootPath)
+			assert.Equal(t, f.repo, snapshots[0].RepositoryPath)
+			assert.Equal(t, f.wt, snapshots[0].WorktreeRootPath)
+			assert.Equal(t, export.WorktreeLinked, snapshots[0].WorktreeRelationship)
+		})
+	}
+}
+
 func TestGrokMainAndWorktreeShareIdentityWithRemote(t *testing.T) {
 	f := newGrokEvidenceFixture(t)
 	out, err := exec.CommandContext(t.Context(), "git", "-C", f.repo, "remote", "add", "origin", "https://example.com/org/app.git").CombinedOutput()

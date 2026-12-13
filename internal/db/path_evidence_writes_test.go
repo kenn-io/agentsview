@@ -153,6 +153,24 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	}
 }
 
+func TestLinkedObservationAddsRemoteToLegacySnapshot(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	s := Session{ID: "linked-remote", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/work", ObservedAt: time.Now()}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET remote_resolution = 'resolved' WHERE session_id = ?`, s.ID)
+	require.NoError(t, err)
+	fresh := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: "https://example.com/org/app.git", GitRemoteName: "origin", ObservedAt: old.ObservedAt.Add(time.Hour)}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, fresh))
+	snapshots, err := d.ListSessionProjectIdentitySnapshots(ctx)
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	assert.Equal(t, "example.com/org/app", snapshots[0].NormalizedRemote)
+	assert.Equal(t, "/main", snapshots[0].RepositoryPath)
+	assert.Equal(t, export.WorktreeLinked, snapshots[0].WorktreeRelationship)
+}
+
 func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
