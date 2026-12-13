@@ -131,7 +131,7 @@ jobs:
         timeout-minutes: 10
         run: |
           pattern=$(GOFLAGS="$GOFLAGS -tags=fts5" scripts/macos-watcher-tests.sh ./internal/fsevents ./internal/sync)
-          pattern="$pattern|^(TestProjectIdentityObservationKeepsTrailingSpaceInFolderName|TestCodexIncrementalAppendKeepsRecordedRepository)$"
+          pattern="$pattern|^(TestProjectIdentityObservationKeepsTrailingSpaceInFolderName|TestCodexIncrementalAppendKeepsRecordedRepository|TestSourcePathEvidenceThroughSymlink|TestCodexSymlinkCheckoutUpgrade|TestGrokSymlinkCheckoutUpgrade)$"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync" -- -tags "fts5" -run "$pattern" -count=1 -timeout=5m
         env:
           CGO_ENABLED: "1"

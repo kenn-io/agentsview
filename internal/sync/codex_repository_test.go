@@ -81,6 +81,12 @@ func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
 	assert.Equal(t, checkout, snapshots[0].RootPath)
 	assert.True(t, snapshots[0].PathExact)
 	assert.Equal(t, source, database.GetSessionFilePath(ctx, "codex:"+id))
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
+	database.SetReportingMachine("this-machine")
+	page, err := database.ExportSessionSummaries(ctx, db.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, checkout, page.Rows[0].ProjectRoot)
 }
 
 func TestCodexRemoteWorktreeProjectSurvivesAppendAndRebuild(t *testing.T) {

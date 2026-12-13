@@ -49,7 +49,7 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 	if err := os.Symlink(checkout, alias); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range []string{"claude", "codex", "grok"} {
 		for _, nested := range []bool{false, true} {
 			cwd := alias
 			if nested {
@@ -57,11 +57,11 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 			}
 			e := &Engine{machine: "local"}
 			s := db.Session{ID: agent, Project: "project", Machine: "local", Agent: agent, Cwd: cwd}
-			pw := pendingWrite{sess: parser.ParsedSession{Cwd: cwd}}
+			pw := pendingWrite{sess: parser.ParsedSession{Cwd: cwd, SourceRootPath: alias}}
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
 			require.Equal(t, checkout, obs.RootPath)
-			require.Equal(t, !nested, obs.PathExact, "%s nested=%v", agent, nested)
+			require.Equal(t, agent == "grok" || !nested, obs.PathExact, "%s nested=%v", agent, nested)
 		}
 	}
 }

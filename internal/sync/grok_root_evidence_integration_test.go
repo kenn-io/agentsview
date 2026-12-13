@@ -9,10 +9,56 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
+
+func TestGrokSymlinkCheckoutUpgrade(t *testing.T) {
+	ctx := t.Context()
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(checkout, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "session", "session")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	summary := fmt.Sprintf(`{"info":{"id":"session","cwd":%q},"git_root_dir":%q,"session_summary":"test root","created_at":"2026-07-08T10:00:00Z","updated_at":"2026-07-08T10:30:00Z","num_messages":1}`, alias, alias)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "summary.json"), []byte(summary), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "updates.jsonl"), []byte(`{"params":{"update":{"usage":{"inputTokens":100,"outputTokens":10,"modelUsage":{"grok-4.5-build":{"inputTokens":100,"outputTokens":10}}}}}}`+"\n"), 0o644))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 0 WHERE session_id = 'grok:session'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 226; PRAGMA user_version = 226`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
+	database.SetReportingMachine("this-machine")
+	page, err := database.ExportSessionSummaries(ctx, db.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, "grok:session", page.Rows[0].ID)
+	assert.Equal(t, checkout, page.Rows[0].ProjectRoot)
+}
 
 func TestGrokSourceRootEvidenceSurvivesExport(t *testing.T) {
 	root := t.TempDir()
