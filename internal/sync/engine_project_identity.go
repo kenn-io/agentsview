@@ -146,9 +146,9 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 				return obs
 			}
 		}
-		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath, obs.WorktreeName = root, repo, repo, filepath.Base(root)
-		obs.WorktreeRelationship = export.WorktreeUnknown
-	} else if obs.RepositoryPath == "" {
+		obs.RepositoryPath, obs.WorktreeRelationship = "", export.WorktreeUnknown
+	}
+	if obs.RepositoryPath == "" {
 		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, repo
 		obs.WorktreeName = filepath.Base(root)
 	}

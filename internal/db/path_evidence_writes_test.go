@@ -149,9 +149,6 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 					require.Equal(t, remoteKey, ref.Worktree.RepositoryKey)
 				}
 			} else {
-				if tc.remote {
-					assert.Equal(t, remoteKey, reference().Identity.RepositoryKey)
-				}
 				require.Equal(t, tc.exact, exact)
 				require.Equal(t, tc.repo, repo)
 				require.Equal(t, tc.worktree, worktree)

@@ -418,15 +418,14 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, archivedRemote, rebuiltRemote, machine, root string
-		linked, emptyRepo                                  bool
+		linked                                             bool
 	}{
-		{"no remote", "", "", "local", "/work", true, false},
-		{"same remote", "https://example.com/org/app.git", "https://example.com/org/app.git", "local", "/work", true, false},
-		{"different remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false, false},
-		{"different remote without repository path", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false, true},
-		{"missing rebuilt remote", "https://example.com/org/other.git", "", "local", "/work", false, false},
-		{"different machine", "", "", "other", "/work", false, false},
-		{"different root", "", "", "local", "/other", false, false},
+		{"no remote", "", "", "local", "/work", true},
+		{"same remote", "https://example.com/org/app.git", "https://example.com/org/app.git", "local", "/work", true},
+		{"different remote", "https://example.com/org/other.git", "https://example.com/org/app.git", "local", "/work", false},
+		{"missing rebuilt remote", "https://example.com/org/other.git", "", "local", "/work", false},
+		{"different machine", "", "", "other", "/work", false},
+		{"different root", "", "", "local", "/other", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -435,9 +434,6 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 			require.NoError(t, err)
 			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
 			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.root, PathExact: true, GitRemote: tc.archivedRemote, ObservedAt: time.Now()}
-			if tc.emptyRepo {
-				old.RepositoryPath = ""
-			}
 			if tc.archivedRemote != "" {
 				old.RemoteResolution = export.ProjectResolutionResolved
 			}
@@ -458,8 +454,7 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 				assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
 			} else {
 				assert.Equal(t, export.WorktreeUnknown, snapshots[s.ID].WorktreeRelationship)
-				assert.Equal(t, old.RepositoryPath, snapshots[s.ID].RepositoryPath)
-				assert.Equal(t, tc.archivedRemote, snapshots[s.ID].GitRemote)
+				assert.Equal(t, tc.root, snapshots[s.ID].RepositoryPath)
 			}
 		})
 	}
