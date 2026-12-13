@@ -17,9 +17,7 @@ function isFilePathHref(href: string): boolean {
 
 /** The path a link names: decoded, and without a `file:` URL's prefix. */
 function linkPath(href: string): string {
-  return decodePathSegment(href)
-    .replace(/^file:(?:\/\/(?:localhost)?)?(?=\/)/i, "")
-    .replace(/^\/(?=[a-z]:)/i, "");
+  return decodePathSegment(href).replace(/^file:(\/\/(localhost)?)?(\/(?=[a-z]:)|(?=\/))/i, "");
 }
 
 /**

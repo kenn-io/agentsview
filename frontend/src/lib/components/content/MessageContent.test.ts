@@ -212,6 +212,7 @@ describe("MessageContent", () => {
     "Makefile:12#L12",
     "README:12",
     "C:/a/tip.py",
+    "/c:/src/file.ts",
   ])("treats %s as a file path", async (target) => {
     const { event } = await clickLink(target);
     expect(event.defaultPrevented).toBe(true);
