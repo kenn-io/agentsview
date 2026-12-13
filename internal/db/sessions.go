@@ -242,7 +242,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 7 stops calls without retained input from counting as retries.
 // Version 8 skips token-drop compaction heuristics on stateless direct-api
 // sessions and adds 2026 model context windows.
-const CurrentQualitySignalVersion = 8
+// Version 9 counts rows split from one provider call once.
+const CurrentQualitySignalVersion = 9
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 // formatRange formats a tool-call span in UTC, as in jilog health.rs:154-156.
@@ -40,6 +42,9 @@ func detectIterationRunaway(subjectID string, isSubAgent bool, in PatternInput) 
 		events = append(events, iterationEvent{ordinal: ordinal, user: true})
 	}
 	for i, call := range in.Calls {
+		if i > 0 && signals.SameProviderCall(in.Calls[i-1], call) {
+			continue
+		}
 		events = append(events, iterationEvent{ordinal: call.MessageOrdinal, call: i})
 	}
 	slices.SortStableFunc(events, func(a, b iterationEvent) int {

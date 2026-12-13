@@ -169,7 +169,7 @@ func countFailures(
 			failures++
 		}
 		// A row split from a call neither extends nor breaks its streak.
-		if i > 0 && sameProviderCall(calls[i-1], c) {
+		if i > 0 && SameProviderCall(calls[i-1], c) {
 			continue
 		}
 		if failed {
@@ -222,11 +222,11 @@ func RetryRuns(calls []ToolCallRow) []ToolRun {
 // result. A parser can split a call into several rows of one message, such as
 // a row per file a patch names, and those are not further attempts.
 func ProviderCalls(calls []ToolCallRow) []ToolCallRow {
-	return slices.CompactFunc(slices.Clone(calls), sameProviderCall)
+	return slices.CompactFunc(slices.Clone(calls), SameProviderCall)
 }
 
-// sameProviderCall reports whether two adjacent rows come from one call.
-func sameProviderCall(a, b ToolCallRow) bool {
+// SameProviderCall reports whether two adjacent rows come from one call.
+func SameProviderCall(a, b ToolCallRow) bool {
 	return a.ToolUseID != "" && a.ToolUseID == b.ToolUseID &&
 		a.MessageOrdinal == b.MessageOrdinal
 }

@@ -80,7 +80,7 @@ func ExtractToolSequences(calls []ToolCallRow, complete bool) ToolSequences {
 	for i, call := range calls {
 		wasActive := state.Active != nil
 		fact := SequenceFactFor(call)
-		fact.Split = i > 0 && sameProviderCall(calls[i-1], call)
+		fact.Split = i > 0 && SameProviderCall(calls[i-1], call)
 		observed, recovered := state.Step(fact)
 		observed.ToolUseID = call.ToolUseID
 		result.Calls = append(result.Calls, observed)

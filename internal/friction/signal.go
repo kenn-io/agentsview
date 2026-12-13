@@ -14,7 +14,8 @@ import (
 
 // RulesVersion identifies the finding rule set. Bump it whenever the
 // persisted output can change for the same input.
-const RulesVersion = "friction-v3"
+// friction-v4 counts rows split from one provider call once.
+const RulesVersion = "friction-v4"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.

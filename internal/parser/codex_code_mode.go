@@ -181,7 +181,9 @@ func guardsCalls(n js.INode) bool {
 	switch n := n.(type) {
 	case *js.IfStmt, *js.WhileStmt, *js.DoWhileStmt, *js.ForStmt, *js.ForInStmt,
 		*js.ForOfStmt, *js.SwitchStmt, *js.TryStmt, *js.FuncDecl,
-		*js.MethodDecl, *js.ArrowFunc, *js.ClassDecl, *js.CondExpr:
+		*js.MethodDecl, *js.ArrowFunc, *js.ClassDecl, *js.CondExpr,
+		// A destructuring default runs only when its value is missing.
+		*js.BindingArray, *js.BindingObject:
 		return true
 	case *js.BinaryExpr:
 		return slices.Contains(shortCircuitOps, n.Op)
@@ -275,6 +277,15 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 		if isGlobal(n.X, "exit") {
 			w.exited = true
 		}
+	case *js.BinaryExpr:
+		if n.Op != js.EqToken || !isPattern(n.X) {
+			return false
+		}
+		// Destructuring assignment defaults are conditional too.
+		w.guards++
+		js.Walk(w, n.X)
+		w.guards--
+		js.Walk(w, n.Y)
 	case *js.Var:
 		// Any other use of tools, such as an alias, can hide a command.
 		w.uncertain = w.uncertain || isGlobal(n, "tools")
@@ -282,6 +293,14 @@ func (w *codeModeWalker) walkChildren(n js.INode) bool {
 		return false
 	}
 	return true
+}
+
+func isPattern(expr js.IExpr) bool {
+	switch expr.(type) {
+	case *js.ArrayExpr, *js.ObjectExpr:
+		return true
+	}
+	return false
 }
 
 // isGlobal reports whether expr names the undeclared global name.
