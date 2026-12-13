@@ -63,7 +63,7 @@ func titleIndexPages(t *testing.T, d *DB) []SearchPage {
 		for _, sort := range []string{"relevance", "recency"} {
 			for _, cursor := range []int{0, 2} {
 				f.Sort, f.Cursor, f.Limit = sort, cursor, 1
-				page, err := d.Search(t.Context(), f)
+				page, err := d.search(t.Context(), f, false)
 				require.NoError(t, err)
 				pages = append(pages, page)
 			}
