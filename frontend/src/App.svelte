@@ -1072,6 +1072,9 @@
     display: flex;
     align-items: center;
     gap: 12px;
+    /* Without this, left: 50% leaves it half a phone's width to lay out in. */
+    width: max-content;
+    max-width: calc(100vw - 32px);
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: 8px;
