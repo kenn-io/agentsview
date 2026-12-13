@@ -419,6 +419,7 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name, archivedRemote, rebuiltRemote, machine, root, repo, worktree string
 		resolution                                                         export.ProjectResolution
+		relationship                                                       export.WorktreeRelationship
 		exact, linked                                                      bool
 	}{
 		{name: "no remote", machine: "local", root: "/work", repo: "/work", exact: true, linked: true},
@@ -428,10 +429,14 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 		{name: "different machine", machine: "other", root: "/work", repo: "/work", exact: true},
 		{name: "different root", machine: "local", root: "/other", repo: "/other", exact: true},
 		{name: "different repository", machine: "local", root: "/work", repo: "/other", exact: true},
-		{name: "different worktree", machine: "local", root: "/work", worktree: "/other", exact: true},
+		{name: "different worktree", machine: "local", root: "/work", repo: "/work", worktree: "/other", exact: true},
 		{name: "nested cwd", machine: "local", root: "/work/sub", worktree: "/work/sub", linked: true},
 		{name: "nested remote", machine: "local", root: "/work/sub", worktree: "/work/sub", archivedRemote: "https://example.com/org/app.git", rebuiltRemote: "https://example.com/org/app.git"},
 		{name: "outside root", machine: "local", root: "/outside/sub", worktree: "/outside/sub"},
+		{name: "nested exact", machine: "local", root: "/work/sub", worktree: "/work/sub", exact: true},
+		{name: "nested repository", machine: "local", root: "/work/sub", repo: "/other", worktree: "/work/sub"},
+		{name: "nested worktree", machine: "local", root: "/work/sub", worktree: "/other"},
+		{name: "archived linked", machine: "local", root: "/work", repo: "/work", worktree: "/work", relationship: export.WorktreeLinked, exact: true},
 		{name: "ambiguous", machine: "local", root: "/work", resolution: export.ProjectResolutionAmbiguous, rebuiltRemote: "https://example.com/org/app.git"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -440,7 +445,7 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 			source, err := Open(ctx, path)
 			require.NoError(t, err)
 			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: tc.root}
-			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, PathExact: tc.exact, GitRemote: tc.archivedRemote, RemoteResolution: tc.resolution, ObservedAt: time.Now()}
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, WorktreeRelationship: tc.relationship, PathExact: tc.exact, GitRemote: tc.archivedRemote, RemoteResolution: tc.resolution, ObservedAt: time.Now()}
 			if tc.archivedRemote != "" {
 				old.RemoteResolution = export.ProjectResolutionResolved
 			}
@@ -462,7 +467,11 @@ func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
 				assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
 				assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
 			} else {
-				assert.Equal(t, export.WorktreeUnknown, snapshots[s.ID].WorktreeRelationship)
+				wantRelationship := tc.relationship
+				if wantRelationship == "" {
+					wantRelationship = export.WorktreeUnknown
+				}
+				assert.Equal(t, wantRelationship, snapshots[s.ID].WorktreeRelationship)
 				assert.Equal(t, tc.repo, snapshots[s.ID].RepositoryPath)
 				assert.Equal(t, tc.archivedRemote, snapshots[s.ID].GitRemote)
 				if tc.resolution == export.ProjectResolutionAmbiguous {

@@ -19,19 +19,11 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-type grokEvidenceCase struct {
-	id, cwd, recorded, source string
-	linked                    bool
-}
-
-type grokEvidenceFixture struct {
-	root, repo, wt string
-	cases          []grokEvidenceCase
-	database       *db.DB
-}
-
-func newGrokEvidenceFixture(t *testing.T) grokEvidenceFixture {
-	t.Helper()
+func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
+	type grokEvidenceCase struct {
+		id, cwd, recorded, source string
+		linked                    bool
+	}
 	testutil.IsolateGit(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -46,18 +38,6 @@ func newGrokEvidenceFixture(t *testing.T) grokEvidenceFixture {
 	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
 	wt := filepath.Join(root, "wt")
 	git("-C", repo, "worktree", "add", "-b", "test-wt", wt)
-	return grokEvidenceFixture{root: root, repo: repo, wt: wt}
-}
-
-func newGrokEvidenceMatrix(t *testing.T) grokEvidenceFixture {
-	t.Helper()
-	f := newGrokEvidenceFixture(t)
-	root, repo, wt := f.root, f.repo, f.wt
-	git := func(args ...string) {
-		t.Helper()
-		out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
-		require.NoError(t, err, "%s", out)
-	}
 	cases := []grokEvidenceCase{{"linked", wt, wt, repo, true}}
 	repoAlias := filepath.Join(root, "repo-alias")
 	require.NoError(t, os.Symlink(repo, repoAlias))
@@ -80,13 +60,6 @@ func newGrokEvidenceMatrix(t *testing.T) grokEvidenceFixture {
 		grokEvidenceCase{"outside-cwd", wt, repo, repo, false},
 		grokEvidenceCase{"subdir", wt, wt, filepath.Join(repo, "sub"), false},
 	)
-	return startGrokEvidence(t, f, cases)
-}
-
-func startGrokEvidence(t *testing.T, f grokEvidenceFixture, cases []grokEvidenceCase) grokEvidenceFixture {
-	t.Helper()
-	root := f.root
-
 	sessions := filepath.Join(root, "sessions")
 	for _, tc := range cases {
 		dir := filepath.Join(sessions, tc.id, tc.id)
@@ -111,13 +84,6 @@ func startGrokEvidence(t *testing.T, f grokEvidenceFixture, cases []grokEvidence
 	t.Cleanup(engine.Close)
 	require.Equal(t, len(cases), engine.SyncAll(t.Context(), nil).Synced)
 
-	f.cases, f.database = cases, database
-	return f
-}
-
-func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
-	f := newGrokEvidenceMatrix(t)
-	repo, cases, database := f.repo, f.cases, f.database
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 	require.NoError(t, err)
 	snapshotByID := make(map[string]export.ProjectIdentityObservation)
@@ -131,9 +97,9 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 			assert.True(t, snapshot.PathExact)
 		}
 		if tc.id == "subdir" {
-			assert.Equal(t, f.wt, snapshot.RootPath)
-			assert.Equal(t, f.wt, snapshot.RepositoryPath)
-			assert.Equal(t, f.wt, snapshot.WorktreeRootPath)
+			assert.Equal(t, wt, snapshot.RootPath)
+			assert.Equal(t, wt, snapshot.RepositoryPath)
+			assert.Equal(t, wt, snapshot.WorktreeRootPath)
 		}
 		if tc.source == "" {
 			continue

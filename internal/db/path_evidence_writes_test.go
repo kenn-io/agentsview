@@ -77,6 +77,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name, repo, worktree                           string
 		exact, remote, linked, legacyResolved, renamed bool
+		nonExact, otherMachine, otherRoot, unlinked    bool
 		relationship                                   export.WorktreeRelationship
 		checkoutRemote                                 string
 	}{
@@ -88,6 +89,12 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 		{name: "renamed linked checkout", repo: "/main", worktree: "/work", relationship: export.WorktreeLinked, exact: true, remote: true, checkoutRemote: "example.com/org/other", linked: true, renamed: true},
 		{name: "different worktree root", repo: "/work", worktree: "/other", exact: true, remote: true, checkoutRemote: "example.com/org/app"},
 		{name: "remote added", repo: "/work", legacyResolved: true, checkoutRemote: "example.com/org/app", linked: true},
+		{name: "nonexact renamed checkout", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/other", linked: true, renamed: true, nonExact: true},
+		{name: "existing exact different root", repo: "/main", exact: true, remote: true, checkoutRemote: "example.com/org/app"},
+		{name: "different machine", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", otherMachine: true},
+		{name: "different root", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", otherRoot: true},
+		{name: "unlinked observation", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", unlinked: true},
+		{name: "existing worktree root", repo: "/work", worktree: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
@@ -124,6 +131,18 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 			}
 			incoming := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: "/work", RepositoryPath: "/main", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: "https://" + tc.checkoutRemote + ".git", ObservedAt: stored.ObservedAt.Add(time.Hour)}
 			incoming.RemoteResolution = export.ProjectResolutionResolved
+			if tc.nonExact {
+				incoming.PathExact = false
+			}
+			if tc.otherMachine {
+				incoming.Machine = "other"
+			}
+			if tc.otherRoot {
+				incoming.RootPath = "/other"
+			}
+			if tc.unlinked {
+				incoming.WorktreeRelationship = export.WorktreeUnknown
+			}
 			if tc.checkoutRemote == "" {
 				incoming.GitRemote = ""
 			} else {
@@ -134,7 +153,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 			var exact bool
 			require.NoError(t, d.getReader().QueryRow(ctx, `SELECT repository_path, worktree_root_path, worktree_relationship, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&repo, &worktree, &relationship, &exact))
 			if tc.linked {
-				require.True(t, exact)
+				require.Equal(t, !tc.nonExact, exact)
 				require.Equal(t, "/main", repo)
 				require.Equal(t, "/work", worktree)
 				require.Equal(t, string(export.WorktreeLinked), relationship)

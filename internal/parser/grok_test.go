@@ -1378,6 +1378,7 @@ func TestGrokSourceRepository(t *testing.T) {
 		{"relative", func(s *grokSummaryFields) { s.SourceWorkspaceDir = "repo" }, ""},
 		{"lossy", func(s *grokSummaryFields) { s.SourceWorkspaceDir = filepath.Join(root, "\uFFFD") }, ""},
 		{"worktree fork", func(s *grokSummaryFields) { s.GitRootDir = "" }, repository},
+		{"unusable root", func(s *grokSummaryFields) { s.GitRootDir = "relative" }, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { s := base; tc.edit(&s); assert.Equal(t, tc.want, grokSourceRepository(s)) })
