@@ -214,6 +214,50 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 	}
 }
 
+func TestArchiveAuditRetryHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		startupReady bool
+		accept       bool
+	}{
+		{name: "startup recovery accepted", accept: true},
+		{name: "routine audit accepted", startupReady: true, accept: true},
+		{name: "startup recovery rejected"},
+		{name: "routine audit rejected", startupReady: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			var batches []sync.WatchBatch
+			engineCfg := workerEngineConfig(cfg)
+			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool {
+				batches = append(batches, batch)
+				return tc.accept
+			}
+			engine := sync.NewEngine(t.Context(), database, engineCfg)
+			t.Cleanup(engine.Close)
+			if tc.startupReady {
+				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+			}
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				if req.Mode != "audit" {
+					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+				}
+				return workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: sync.WatchBatch{Paths: []string{"source"}}}, &workerReportedError{detail: "audit failed"}
+			})
+			defer restore()
+
+			err := runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil)
+			if tc.accept {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "audit failed")
+			}
+			assert.Equal(t, []sync.WatchBatch{{Paths: []string{"source"}}}, batches)
+		})
+	}
+}
+
 func TestArchiveAuditRecoveryMarksMissedSourcesMissing(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)

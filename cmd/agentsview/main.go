@@ -3978,6 +3978,7 @@ func runArchiveAudit(
 		}
 		stats := statsFromWorkerResult(auditResult)
 		if queueWorkerRetries(ctx, engine, database, auditResult, &stats, auditErr, false) {
+			auditErr = nil
 			return nil
 		}
 		if auditErr == nil {
