@@ -326,17 +326,6 @@
     color: var(--text-muted);
   }
 
-  /* On a mobile viewport the reserved label width would crowd the session
-     title beside the trigger. There the trigger shows only its icon,
-     filter dot, and chevron; the tooltip and accessible
-     name still carry the label. Matches the 760px mobile layout query. */
-  @media (max-width: 760px) {
-    .view-trigger-sizer,
-    .view-trigger-text {
-      display: none;
-    }
-  }
-
   :global(.view-trigger) :global(svg) {
     flex-shrink: 0;
   }
@@ -353,6 +342,23 @@
 
   .view-filter-dot.shown {
     background: var(--accent-blue);
+  }
+
+  /* On a mobile viewport the reserved label width would crowd the session
+     title beside the trigger. There the trigger shows only its icon,
+     filter dot, and chevron; the tooltip and accessible
+     name still carry the label. Matches the 760px mobile layout query. */
+  @media (max-width: 760px) {
+    .view-trigger-sizer,
+    .view-trigger-text,
+    .view-filter-dot:not(.shown) {
+      display: none;
+    }
+
+    /* The chevron sits by its icon, as on the Resume trigger. */
+    .view-trigger-current {
+      gap: var(--space-2);
+    }
   }
 
   /* The block toggles' icon slot matches the radio items' 12px check

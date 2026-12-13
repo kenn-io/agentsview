@@ -301,9 +301,9 @@ test("the View trigger shows its full label and keeps its width across layouts a
 });
 
 for (const width of [600, 760]) {
-  // On phones the transcript controls move into the top bar beside its
-  // actions.
-  test(`every top bar control stays on screen with a session open at ${width}px`, async ({
+  // The transcript controls sit in the session header, leaving the top bar
+  // the same with or without a session.
+  test(`every header control stays on screen with a session open at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -311,24 +311,30 @@ for (const width of [600, 760]) {
     const id = (await listed.json()).sessions[0].id;
     await page.goto(`/sessions/${id}`);
     await expect(page.locator(".virtual-row").first()).toBeVisible();
-    const header = page.locator(".kit-top-bar");
+    const header = page.locator(".session-breadcrumb");
     await expect(header.locator(".view-trigger")).toBeVisible();
     const offscreen = await header.evaluate((element) => {
       const pane = element.getBoundingClientRect();
       const right = Math.min(pane.right, window.innerWidth);
-      return [...element.querySelectorAll<HTMLElement>("button, summary, a[href]")]
-        .filter((control) => {
-          const r = control.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && getComputedStyle(control).visibility !== "hidden";
-        })
-        .filter((control) => {
-          const r = control.getBoundingClientRect();
-          return r.left < pane.left - 0.5 || r.right > right + 0.5;
-        })
-        .map(
-          (control) =>
-            control.getAttribute("aria-label") ?? control.textContent?.trim() ?? control.className,
-        );
+      return (
+        [...element.querySelectorAll<HTMLElement>("button, summary, a[href]")]
+          .filter((control) => {
+            const r = control.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && getComputedStyle(control).visibility !== "hidden";
+          })
+          // The phone metadata strip scrolls sideways.
+          .filter((control) => window.innerWidth > 640 || !control.closest(".meta-groups"))
+          .filter((control) => {
+            const r = control.getBoundingClientRect();
+            return r.left < pane.left - 0.5 || r.right > right + 0.5;
+          })
+          .map(
+            (control) =>
+              control.getAttribute("aria-label") ??
+              control.textContent?.trim() ??
+              control.className,
+          )
+      );
     });
     expect(offscreen).toEqual([]);
   });

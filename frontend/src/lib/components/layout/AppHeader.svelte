@@ -58,9 +58,9 @@
    * side-region snippets read it to drop their labels. */
   let navCollapsed = $state(false);
 
-  /** Phone widths can't fit every control beside the nav dropdown: search
-   * shrinks to an icon button, and Theme, Settings, Keyboard shortcuts, and
-   * a running import move into the More actions menu. */
+  /** Phone widths give the nav dropdown its own row so translated page
+   * names fit. The actions take the second row: search is an icon button,
+   * and Theme, Settings, and a running import move into More actions. */
   const phone = new MediaQuery(MEDIA.compact);
 
   const moreActionsLabel = $derived(
@@ -228,14 +228,7 @@
 
   {#snippet right()}
     {#if phone.current}
-      <button
-        class="header-btn"
-        onclick={openCommandPalette}
-        title={m.nav_search_sessions_shortcut({ shortcut: `${modKey} K` })}
-        aria-label={m.nav_search_sessions()}
-      >
-        <SearchIcon size="16" aria-hidden="true" />
-      </button>
+      {@render searchIconOnly()}
     {/if}
 
     {#if !sync.archiveOnly}
@@ -270,7 +263,10 @@
         ariaLabel={moreActionsLabel}
       >
         {#if phone.current && browserSync.running}
-          <span class="sync-spinner" aria-hidden="true"><Spinner size={16} /></span>
+          <span class="overflow-progress" aria-hidden="true">
+            <span class="sync-spinner"><Spinner size={24} /></span>
+            <MoreHorizontalIcon size="14" />
+          </span>
         {:else}
           <MoreHorizontalIcon size="16" aria-hidden="true" />
         {/if}
@@ -326,10 +322,6 @@
           <MenuItem onselect={() => router.navigate("settings")}>
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
             {m.header_actions_settings()}
-          </MenuItem>
-          <MenuItem onselect={() => (ui.activeModal = "shortcuts")}>
-            {#snippet icon()}<CircleQuestionMarkIcon size="14" />{/snippet}
-            {m.header_actions_keyboard_shortcuts()}
           </MenuItem>
         {/if}
       </MenuContent>
@@ -387,16 +379,16 @@
       >
         <SettingsIcon size="16" aria-hidden="true" />
       </button>
-
-      <button
-        class="header-btn help-btn"
-        onclick={() => (ui.activeModal = "shortcuts")}
-        title={m.header_actions_keyboard_shortcuts_shortcut()}
-        aria-label={m.header_actions_keyboard_shortcuts()}
-      >
-        <CircleQuestionMarkIcon size="16" aria-hidden="true" />
-      </button>
     {/if}
+
+    <button
+      class="header-btn help-btn"
+      onclick={() => (ui.activeModal = "shortcuts")}
+      title={m.header_actions_keyboard_shortcuts_shortcut()}
+      aria-label={m.header_actions_keyboard_shortcuts()}
+    >
+      <CircleQuestionMarkIcon size="16" aria-hidden="true" />
+    </button>
   {/snippet}
 </TopBar>
 
@@ -585,7 +577,7 @@
   :global(:root .kit-menu__trigger.overflow-btn:hover),
   :global(:root .kit-menu__trigger.overflow-btn[aria-expanded="true"]) {
     border-color: transparent;
-    background: var(--bg-surface-hover);
+    background-color: var(--bg-surface-hover);
     color: var(--text-primary);
   }
 
@@ -621,6 +613,16 @@
   .sync-spinner {
     display: flex;
     align-items: center;
+  }
+
+  /* The spinner rings the dots, so the button still reads as a menu. */
+  .overflow-progress {
+    display: grid;
+    place-items: center;
+  }
+
+  .overflow-progress > :global(*) {
+    grid-area: 1 / 1;
   }
 
   .sync-btn {
@@ -700,17 +702,52 @@
     }
   }
 
-  /* 640px: phone bar. The logo goes so the page name fits; the nav
-   * dropdown still reaches Sessions. */
+  /* 640px: two-row phone bar, the page name above the actions. A single
+   * row can't hold 44px targets and a translated page name. The logo goes
+   * too; the nav dropdown still reaches Sessions. --header-height carries
+   * the taller bar to the layout and the sidebar drawer. */
   @media (max-width: 640px) {
+    :global(html:root) {
+      --header-height: 88px;
+    }
+
+    /* :root outranks kit-ui's scoped gap, which would push the second
+       row past the bar. */
+    :global(:root header.kit-top-bar) {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+
+    :global(.kit-top-bar__nav) {
+      flex: 1 1 0;
+    }
+
+    :global(.kit-top-bar__right) {
+      flex-basis: 100%;
+      justify-content: flex-end;
+    }
+
     .header-home {
       display: none;
+    }
+
+    /* A ghost button like the icons beside it. */
+    .search-hint--icon {
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-secondary);
+    }
+
+    .search-hint--icon :global(svg) {
+      width: 16px;
+      height: 16px;
     }
   }
 
   /* Touch targets for coarse pointers */
   @media (pointer: coarse) {
     .header-btn,
+    .search-hint--icon,
     .hamburger,
     .import-btn {
       min-width: 44px;
@@ -723,6 +760,14 @@
       --kit-control-height: 44px;
       min-width: 44px;
       height: 44px;
+    }
+
+    /* The open or pressed fill stays inside the bar, rounded like other
+       controls, while the tap target keeps 44px. */
+    :global(:root .kit-menu__trigger.overflow-btn) {
+      border-width: 6px;
+      border-radius: calc(var(--radius-sm) + 6px);
+      background-clip: padding-box;
     }
   }
 </style>

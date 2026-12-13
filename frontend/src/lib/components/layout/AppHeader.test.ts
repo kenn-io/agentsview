@@ -667,15 +667,14 @@ describe("AppHeader export actions", () => {
     const button = (label: string) =>
       document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-    const menuOnly = ["Toggle theme", "Settings", "Keyboard shortcuts"];
+    const menuOnly = ["Toggle theme", "Settings"];
 
-    it("keeps search and Sync as buttons and moves the rest into More actions", async () => {
+    it("keeps search, Sync, and Keyboard shortcuts as buttons", async () => {
       stubMatchMediaWidth(390);
       component = mount(AppHeader, { target: document.body });
       await tick();
 
       for (const label of menuOnly) expect(button(label)).toBeNull();
-      expect(document.querySelector(".search-hint")).toBeNull();
       expect(button("Sync sessions")).not.toBeNull();
 
       onTestFinished(() => {
@@ -694,12 +693,12 @@ describe("AppHeader export actions", () => {
       await tick();
       expect(ui.theme).not.toBe(theme);
 
-      await openMoreActions();
-      menuItem("Keyboard shortcuts")!.click();
+      button("Keyboard shortcuts")!.click();
       await tick();
       expect(ui.activeModal).toBe("shortcuts");
 
       await openMoreActions();
+      expect(menuItem("Keyboard shortcuts")).toBeUndefined();
       menuItem("Settings")!.click();
       await tick();
       expect(router.route).toBe("settings");
@@ -711,7 +710,7 @@ describe("AppHeader export actions", () => {
       await tick();
 
       for (const label of menuOnly) expect(button(label)).not.toBeNull();
-      expect(document.querySelector(".search-hint")).not.toBeNull();
+      expect(button("Keyboard shortcuts")).not.toBeNull();
       await openMoreActions();
       for (const label of menuOnly) expect(menuItem(label)).toBeUndefined();
     });

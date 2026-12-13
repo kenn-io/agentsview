@@ -1268,7 +1268,7 @@ describe("SessionBreadcrumb", () => {
       expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
     });
 
-    it("keeps the phone strip order with the actions last", async () => {
+    it("puts the metadata ahead of the controls and actions on a phone", async () => {
       stubMatchMediaWidth(400);
       ui.isMobileViewport = true;
       mount(SessionBreadcrumb, {
@@ -1276,7 +1276,7 @@ describe("SessionBreadcrumb", () => {
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["view", "grade", "id", "actions"]);
+      expect(tabOrder()).toEqual(["grade", "id", "view", "actions"]);
     });
 
     it("keeps the open menu open when the header moves it to the other row", async () => {
@@ -1309,7 +1309,7 @@ describe("SessionBreadcrumb", () => {
       });
       await flushPromises();
       // From 641px the actions share the title row, ahead of the metadata.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeNull();
+      expect(document.querySelector(".phone-actions")).toBeNull();
       document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
@@ -1320,8 +1320,8 @@ describe("SessionBreadcrumb", () => {
       }
       await tick();
 
-      // Below 641px the actions move into the metadata strip.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeTruthy();
+      // Below 641px the actions move to the second row.
+      expect(document.querySelector(".phone-actions .open-group")).toBeTruthy();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
       unmount(component);
     });

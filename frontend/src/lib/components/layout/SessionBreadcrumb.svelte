@@ -217,12 +217,14 @@
     }
   }
 
-  // Above phone width the header is two rows: the title with its actions,
-  // then the session metadata. From 1100px, and on a mobile viewport, the
-  // transcript controls join the title row; otherwise they start the
-  // metadata row. The markup follows these rows directly (instead of CSS order) so keyboard focus
-  // moves through the header in the order it reads. Keep the widths in
-  // step with the media queries in the style block.
+  // The header is two rows. Above phone width: the title with its actions,
+  // then the session metadata; from 1100px, and on a mobile viewport, the
+  // transcript controls join the title row, otherwise they start the
+  // metadata row. On phones: the title with the metadata, then the
+  // transcript controls and actions. The markup follows these rows directly
+  // (instead of CSS order) so keyboard focus moves through the header in the
+  // order it reads. Keep the widths in step with the media queries in the
+  // style block.
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
@@ -406,7 +408,7 @@
   {/if}
   <!-- Outside the session check: the transcript controls must stay usable
        when the session details fail to load but its messages do not. -->
-  {#if !(twoRowHeader && (wideHeader || ui.isMobileViewport))}
+  {#if twoRowHeader && !(wideHeader || ui.isMobileViewport)}
     <TranscriptControls />
   {/if}
   {#if session}
@@ -415,9 +417,8 @@
          separates groups; items inside a group are spaced only. Groups with
          nothing to show are left out, so no placeholder renders. -->
     <span class="breadcrumb-meta">
-      <!-- The groups share one wrapper so the phone strip can scroll them
-           sideways while the open menu and actions after it stay put and
-           their menus are not clipped by the scroller. -->
+      <!-- The groups share one wrapper so the phone header can scroll them
+           sideways. -->
       <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
         <span class="meta-group meta-identity">
           <span
@@ -507,13 +508,17 @@
           </span>
         {/if}
       </span>
-      {#if !twoRowHeader}
-        <SessionOpenMenu {openers} />
-      {/if}
-      {#if !twoRowHeader}
-        {@render sessionActions()}
-      {/if}
     </span>
+  {/if}
+  {#if !twoRowHeader}
+    <span class="row-break" aria-hidden="true"></span>
+    <TranscriptControls />
+    {#if session}
+      <span class="phone-actions">
+        <SessionOpenMenu {openers} />
+        {@render sessionActions()}
+      </span>
+    {/if}
   {/if}
 </div>
 <DocbankStatus />
@@ -570,6 +575,17 @@
     text-overflow: ellipsis;
     flex: 1;
     min-width: 0;
+  }
+
+  .row-break {
+    flex-basis: 100%;
+    height: 0;
+  }
+
+  .phone-actions {
+    display: flex;
+    align-items: center;
+    margin-left: auto;
   }
 
   .rename-error {
@@ -928,7 +944,7 @@
      its actions, then the session metadata. The markup already lists the
      items row by row (see twoRowHeader); the meta wrapper dissolves so its
      children wrap as header items, and .row-break ends the first row.
-     Phones keep the single scrolling strip. */
+     Phones keep the metadata beside the title. */
   /* With a mouse, header controls stay 26px tall so the two-line header
      stays close to a single toolbar's height. Touch keeps 44px targets. */
   @media (min-width: 641px) and (pointer: fine) {
@@ -957,11 +973,6 @@
     .model-badge,
     .session-time {
       line-height: 16px;
-    }
-
-    .row-break {
-      flex-basis: 100%;
-      height: 0;
     }
 
     /* In a very narrow pane the buttons wrap below the View trigger rather
@@ -1060,7 +1071,27 @@
       flex-wrap: wrap;
       height: auto;
       min-height: 32px;
-      gap: 4px;
+      gap: 0 4px;
+      padding: 0 6px 2px;
+    }
+
+    /* The second row is one toolbar: the transcript controls share the
+       session actions' 28px size and spacing. */
+    .session-breadcrumb > :global(.transcript-controls) {
+      --kit-control-height: 28px;
+      gap: 0;
+    }
+
+    .session-breadcrumb > :global(.transcript-controls .control-btn) {
+      width: 28px;
+      height: 28px;
+    }
+
+    .session-breadcrumb > :global(.transcript-controls .view-trigger) {
+      --kit-control-height: 28px;
+      min-width: 28px;
+      height: 28px;
+      margin-right: 0;
       padding: 0 6px;
     }
 
@@ -1085,14 +1116,17 @@
       display: none;
     }
 
-    /* The title, or the rename input in its place, shares the remaining
-       space with the metadata groups, which scroll sideways; the
-       open menu and actions after them stay in view, outside the
-       scroller, so their menus are not clipped. */
+    /* The title, or the rename input in its place, shares its row with
+       the metadata groups, which scroll sideways. */
     .breadcrumb-current,
     .rename-input {
       flex: 1 1 6em;
       min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
+    }
+
+    .breadcrumb-current {
+      flex: 0 1 auto;
+      max-width: 50%;
     }
 
     /* Keep the full error readable without taking space from the header. */
@@ -1112,9 +1146,19 @@
       pointer-events: none;
     }
 
+    /* The strip scrolls, so the model name keeps its full width. */
+    .model-badge {
+      max-width: none;
+      flex-shrink: 0;
+    }
+
+    .meta-group:first-child {
+      margin-left: auto;
+    }
+
     .breadcrumb-meta {
       gap: 1px;
-      flex: 1 1 auto;
+      flex: 1 1 0;
       flex-wrap: wrap;
       min-width: min(100%, 150px);
     }
@@ -1138,7 +1182,7 @@
       display: none;
     }
 
-    /* The phone header is one fixed-height strip that scrolls sideways,
+    /* The phone metadata is one fixed-height strip that scrolls sideways,
        so its groups stay on one line at full width. A group that shrank
        would let its badges paint over the next group. */
     .meta-group {

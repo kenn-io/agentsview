@@ -303,6 +303,7 @@ test.describe("phone top bar", () => {
       bar.getByRole("button", { name: "Search sessions...", exact: true }),
       bar.getByRole("button", { name: "Sync sessions", exact: true }),
       bar.getByRole("button", { name: /^More actions/ }),
+      bar.getByRole("button", { name: "Keyboard shortcuts", exact: true }),
     ];
   }
 
@@ -329,15 +330,37 @@ test.describe("phone top bar", () => {
         await takesOwnTaps(controls);
         await expectPageNameWhole(page, name);
         await expectNothingPastRightEdge(page);
+        const bar = (await page.locator(".kit-top-bar").boundingBox())!;
+        for (const control of barButtons(page)) {
+          const box = (await control.boundingBox())!;
+          expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+        }
       });
     }
   }
 
-  test("More actions opens Keyboard shortcuts at 360px", async ({ page }) => {
+  // The longest page names among the interface languages.
+  for (const [locale, name] of [
+    ["az", "Son düzəlişlər"],
+    ["es", "Ediciones recientes"],
+    ["fr", "Modifications récentes"],
+    ["ja", "最近の編集"],
+  ] as const) {
+    test(`the ${locale} page name shows whole at 360px`, async ({ page }) => {
+      await page.addInitScript((value) => {
+        localStorage.setItem("agentsview-locale", value);
+      }, locale);
+      await page.setViewportSize({ width: 360, height: 844 });
+      await page.goto("/recent-edits");
+      await expectPageNameWhole(page, name);
+      await expectNothingPastRightEdge(page);
+    });
+  }
+
+  test("a tap opens Keyboard shortcuts at 360px", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 844 });
     await page.goto("/sessions");
-    await page.getByRole("button", { name: "More actions" }).tap();
-    await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).tap();
+    await page.getByRole("button", { name: "Keyboard shortcuts", exact: true }).tap();
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
   });
 
@@ -358,6 +381,21 @@ test.describe("phone top bar", () => {
       }
     });
   }
+
+  test("the session controls and actions share the second row at 360px", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto(SESSION);
+    const header = page.locator(".session-breadcrumb");
+    const actions = header.getByRole("button", { name: "Session actions", exact: true });
+    await takesOwnTaps([...sessionControls(page), actions]);
+    const title = (await header.locator(".breadcrumb-current").boundingBox())!;
+    const row = (await actions.boundingBox())!;
+    expect(row.y).toBeGreaterThanOrEqual(title.y + title.height);
+    for (const control of sessionControls(page)) {
+      const box = (await control.boundingBox())!;
+      expect(box.y + box.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
+    }
+  });
 
   test("a running browser import shows on More actions at 360px", async ({ page }) => {
     await page.route("**/api/v1/import/claude-ai/chrome", (route) =>
