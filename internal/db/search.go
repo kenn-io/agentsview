@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -514,6 +515,48 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	return page, err
 }
 
+// searchNameSelect is one UNION ALL select of display_name, session_name, and
+// first_message matches that the FTS branch didn't return.
+func searchNameSelect(
+	from, where, tier, filterClause, excludeSQL, likePattern string,
+	filterArgs []any,
+) (string, []any) {
+	// Two LIKEs for the snippet CASE, two for the WHERE.
+	args := append([]any{likePattern, likePattern, likePattern, likePattern}, filterArgs...)
+	return fmt.Sprintf(`
+			UNION ALL
+
+			-- Name branch: display_name / session_name / first_message matches not in FTS branch
+			SELECT s.id, s.project, s.agent, s.machine,
+				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
+				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
+				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
+				CASE
+					WHEN COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+						THEN COALESCE(s.display_name, s.session_name, '')
+					WHEN s.first_message LIKE ? ESCAPE '\'
+						THEN COALESCE(s.first_message, '')
+					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
+				END AS snippet,
+				0.0 AS rank,
+				0 AS match_pos,
+				%s AS tier
+			FROM %s
+			WHERE %s (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+				OR s.first_message LIKE ? ESCAPE '\')
+				AND s.deleted_at IS NULL
+				AND EXISTS (
+					SELECT 1 FROM messages mx
+					WHERE mx.session_id = s.id
+					  AND mx.is_system = 0
+					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
+				)
+				%s
+				AND s.id NOT IN (
+					%s
+				)`, tier, from, where, filterClause, excludeSQL), args
+}
+
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, tryRecency bool,
 ) (page SearchPage, retry bool, err error) {
@@ -730,60 +773,28 @@ func (db *DB) searchAttempt(
 	}
 	nameBranchSQL := ""
 	if includeNames {
-		// A rowid list lets SQLite read sessions in storage order. CROSS JOIN
-		// keeps the one-row floor as the outer loop, so the half of the union
-		// that doesn't apply reads no sessions.
-		nameFloorClause := ""
+		from, where := "sessions s", ""
 		if boundNames {
-			nameFloorClause = `s.rowid IN (
+			// A rowid list lets SQLite read sessions in storage order. CROSS
+			// JOIN keeps the one-row floor as the outer loop, so the select
+			// that doesn't apply reads no sessions.
+			where = `s.rowid IN (
 				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
-				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day
-				UNION ALL
-				SELECT s.rowid FROM name_floor CROSS JOIN ` + nameSource + `
-				WHERE name_floor.day IS NULL ` + nameProjectClause + `) AND`
+				WHERE julianday(COALESCE(s.ended_at, s.started_at)) >= name_floor.day) AND `
 		}
-		args = append(args, likePattern) // CASE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern) // CASE first_message LIKE
+		// optional name branch project and dates, then NOT IN
+		filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
+		add := func(from, where string) {
+			part, selectArgs := searchNameSelect(from, where, nameTier,
+				nameProjectClause, ftsSessionsSQL, likePattern, filterArgs)
+			nameBranchSQL += part
+			args = append(args, selectArgs...)
+		}
+		add(from, where)
 		if boundNames {
-			args = append(args, nameProjectArgs...) // name_floor.day IS NULL half
+			// Without a cutoff, one scan of the source and no rowid list.
+			add("name_floor CROSS JOIN "+nameSource, "name_floor.day IS NULL AND ")
 		}
-		args = append(args, likePattern)        // name WHERE COALESCE(display_name,session_name) LIKE
-		args = append(args, likePattern)        // name WHERE first_message LIKE
-		args = append(args, nameProjectArgs...) // optional name branch project and dates
-		args = append(args, ftsSessionsArgs...) // NOT IN WHERE
-		nameBranchSQL = fmt.Sprintf(`
-			UNION ALL
-
-			-- Name branch: display_name / session_name / first_message matches not in FTS branch
-			SELECT s.id, s.project, s.agent, s.machine,
-				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
-				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
-				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
-				CASE
-					WHEN COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
-						THEN COALESCE(s.display_name, s.session_name, '')
-					WHEN s.first_message LIKE ? ESCAPE '\'
-						THEN COALESCE(s.first_message, '')
-					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
-				END AS snippet,
-				0.0 AS rank,
-				0 AS match_pos,
-				%s AS tier
-			FROM sessions s
-			WHERE %s (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
-				OR s.first_message LIKE ? ESCAPE '\')
-				AND s.deleted_at IS NULL
-				AND EXISTS (
-					SELECT 1 FROM messages mx
-					WHERE mx.session_id = s.id
-					  AND mx.is_system = 0
-					  AND `+SystemPrefixSQL("mx.content", "mx.role")+`
-				)
-				%s
-				AND s.id NOT IN (
-					%s
-				)`, nameTier, nameFloorClause,
-			nameProjectClause, ftsSessionsSQL)
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
 	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH

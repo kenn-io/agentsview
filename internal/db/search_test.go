@@ -1001,18 +1001,7 @@ func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
 	})
 	_, err := d.Search(t.Context(), f)
 	require.NoError(t, err)
-	rows, err := reader.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, values...)
-	require.NoError(t, err)
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-		plan = append(plan, detail)
-	}
-	require.NoError(t, rows.Err())
-	return plan
+	return explainQueryPlan(t, d, query, values...)
 }
 
 // Neither path lists every session: a candidate page that fills, and a
@@ -1029,6 +1018,17 @@ func TestSearchRecencyNameBoundNeverListsArchive(t *testing.T) {
 			assert.NotRegexp(t, `^SCAN (s|x)($| )`, step, strings.Join(plan, "\n"))
 		}
 	}
+}
+
+// Too few matches means no cutoff: names come from one scan of sessions, not
+// from a rowid list of every session.
+func TestSearchRecencyNameBoundScansArchiveWithoutRowidList(t *testing.T) {
+	d := newestSessionsWithoutMatch(t)
+	plan := searchPlan(t, d, SearchFilter{
+		Query: "alpha", Sort: "recency", Limit: 2, Cursor: 2,
+	})
+	// The scan reads the rows themselves; a covering scan would list rowids.
+	assert.Regexp(t, `(?m)^SCAN s($| USING INDEX )`, strings.Join(plan, "\n"))
 }
 
 func TestSearchRecencyIndexUpgrade(t *testing.T) {
