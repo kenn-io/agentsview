@@ -1237,7 +1237,8 @@ class UsageStore {
       contextStep.end();
       attributionStep.end();
       referenceStep.end();
-      this.clearAbortSignal("summary", signal);
+      // A failed or provisional load can leave reads under this signal queued or in flight.
+      if (this.abortControllers.summary?.signal === signal) this.abortPanel("summary");
       if (this.versions.summary === v) {
         this.loading.summary = false;
       }

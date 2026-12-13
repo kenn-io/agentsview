@@ -4,6 +4,7 @@ import { OutcomeTotalsStore } from "./outcomeTotals.svelte.js";
 import { createSessionsStore } from "./sessions.svelte.js";
 import { usage } from "./usage.svelte.js";
 import { AnalyticsService, SessionsService, UsageService } from "../api/generated/index";
+import { panelReads } from "../utils/limit.js";
 import { makeVelocity } from "../test-support/analytics.js";
 
 vi.mock("../api/generated/index", () => ({
@@ -95,6 +96,28 @@ describe("dashboard slow reads", () => {
     } finally {
       usage.cancelInFlightReads();
       usage.backToProjects();
+    }
+  });
+
+  it("drops a failed Usage load's other reads", async () => {
+    const { sent } = holdReads();
+    const others = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const held = others.map((other) => panelReads.run(() => other.promise));
+    const params = { from: "2024-01-01", to: "2024-01-31" };
+    const load = usage.fetchSummary({ loadComparison: false, params, contextParams: params });
+    const next = vi.fn(async () => {});
+    try {
+      expect(sent).toHaveLength(1);
+      sent[0]!.reject(new Error("boom"));
+      await load;
+      expect(sent.slice(1).every((read) => read.signal.aborted)).toBe(true);
+      const after = panelReads.run(next);
+      await vi.waitFor(() => expect(next).toHaveBeenCalled());
+      await after;
+    } finally {
+      usage.cancelInFlightReads();
+      for (const other of others) other.resolve();
+      await Promise.all(held);
     }
   });
 
