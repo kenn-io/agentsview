@@ -72,6 +72,7 @@
   width="360px"
   onclose={() => (ui.activeModal = null)}
 >
+  <!-- kit-ui-check-ignore: predates kit-ui ShortcutSheet, which adds search and would change this dialog -->
   <div class="shortcuts-list">
     {#each groups as group, g}
       <div class="shortcut-group" role="group" aria-labelledby="{uid}-group-{g}">
