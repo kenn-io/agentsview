@@ -139,8 +139,10 @@ func TestListFrictionErrorGroups(t *testing.T) {
 		findings := make([]db.FrictionFinding, count)
 		for i := range count {
 			calls[i] = db.ToolCall{ToolName: "Bash", Category: "Bash"}
-			findings[i] = db.FrictionFinding{Kind: "error", Detector: "error", ToolName: "Bash",
-				Title: "failed", MessageOrdinal: new(4), CallIndex: new(i), Seq: i}
+			findings[i] = db.FrictionFinding{
+				Kind: "error", Detector: "error", ToolName: "Bash",
+				Title: "failed", MessageOrdinal: new(4), CallIndex: new(i), Seq: i,
+			}
 		}
 		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{toolCallMsg(id, 4, calls...)})
 		require.NoError(t, d.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
@@ -171,8 +173,10 @@ func TestListFrictionErrorGroups(t *testing.T) {
 			require.NotNil(t, groups)
 			require.Len(t, groups, tt.count)
 			if tt.count == 1 {
-				assert.Equal(t, db.FrictionErrorGroup{SessionID: "codex:" + unique, ToolName: "Bash",
-					Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1}, groups[0])
+				assert.Equal(t, db.FrictionErrorGroup{
+					SessionID: "codex:" + unique, ToolName: "Bash",
+					Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1,
+				}, groups[0])
 			}
 		})
 	}
