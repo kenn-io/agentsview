@@ -157,13 +157,7 @@ func ComputeSignalsFromToolRows(
 	} else if parser.AgentType(session.Agent).HasConversationContext() {
 		compactionCount = contextPressure.CompactionCount
 	}
-	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
-	for _, row := range rows {
-		ordinalRows = append(ordinalRows, signals.ToolCallOrdinal{
-			MessageOrdinal: row.MessageOrdinal, ToolName: row.ToolName,
-		})
-	}
-	midTaskCount := signals.CountMidTaskCompactions(boundaries, ordinalRows)
+	midTaskCount := signals.CountMidTaskCompactions(boundaries, signals.CompactionCallOrdinals(rows))
 	finalStreak := ComputeFinalStreak(rows)
 	hasContextData := session.HasPeakContextTokens
 	if !hasContextData {
@@ -277,7 +271,7 @@ func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 				status = call.ResultEvents[count-1].Status
 			}
 			rows = append(rows, signals.ToolCallRow{
-				ToolName: call.ToolName, Category: call.Category,
+				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
 				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
 				FilePath:       call.FilePath,
 				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),

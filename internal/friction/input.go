@@ -189,7 +189,6 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		emitCall(calls[j])
 	}
 
-	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
 		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
@@ -199,14 +198,23 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 			}
 			in.Patterns.IterationExcluded[len(in.Patterns.Calls)-1] = true
 		}
-		ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
-	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, ordinals)
+	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, compactionCallOrdinals(calls, patchEvents))
 	in.Patterns.PressureMax = opts.PressureMax
 	if opts.PressureMax != nil {
 		in.Patterns.PressureAt = peakContextTime(msgs)
 	}
 	return in
+}
+
+func compactionCallOrdinals(calls []RawToolCall, patchEvents map[int]bool) []signals.ToolCallOrdinal {
+	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
+	for _, c := range calls {
+		if !patchEvents[c.MessageOrdinal] {
+			ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
+		}
+	}
+	return ordinals
 }
 
 // peakContextTime returns the first assistant timestamp at the maximum

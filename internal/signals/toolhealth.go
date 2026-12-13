@@ -18,6 +18,7 @@ type ToolCallRow struct {
 	MessageOrdinal      int
 	CallIndex           int
 	ToolUseID           string
+	SourceSubtype       string
 	ResultContentLength int
 	EventStatus         string // Provider status; empty when no status was retained.
 	// ResultContentUnknown is set by ingestion for image-only or staged evidence.

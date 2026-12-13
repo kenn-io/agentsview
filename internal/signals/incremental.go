@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -32,7 +34,8 @@ const (
 	// v4 recognizes provider error and denied statuses in failure facts.
 	// v5 uses normalized file paths and all supported JSON path keys for churn.
 	// v6 retains bounded tool sequence continuation and per-call observations.
-	IncrementalStateCodecVersion = 6
+	// v7 excludes Codex patch presentation rows from compaction windows.
+	IncrementalStateCodecVersion = 7
 
 	// TrailingFactCount is the size of the trailing facts window. It must
 	// cover every window any delta can affect: a modified call in the last
@@ -300,7 +303,7 @@ func SeedIncrementalState(
 	// Pending compaction boundaries: after-window still open and the
 	// pre-boundary window non-empty (an empty before-window can never
 	// reach the overlap threshold — mirror CountMidTaskCompactions).
-	ords := callOrdinals(calls)
+	ords := CompactionCallOrdinals(calls)
 	for _, b := range boundaries {
 		before := toolWindowBefore(ords, b, midTaskWindowBefore)
 		if len(before) == 0 {
@@ -352,13 +355,18 @@ func ExactToolSignature(c ToolCallRow) string { return toolSignature(c) }
 // CommandClass returns the command class the runaway window detector uses.
 func CommandClass(c ToolCallRow) string { return commandClass(c) }
 
-func callOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
+// CompactionCallOrdinals excludes presentation-only patch rows from tool windows.
+func CompactionCallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
 	ords := make([]ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
-		ords = append(ords, ToolCallOrdinal{
-			MessageOrdinal: c.MessageOrdinal,
-			ToolName:       c.ToolName,
-		})
+		ords = appendCompactionOrdinal(ords, c)
+	}
+	return ords
+}
+
+func appendCompactionOrdinal(ords []ToolCallOrdinal, c ToolCallRow) []ToolCallOrdinal {
+	if c.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+		ords = append(ords, ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
 	return ords
 }
@@ -549,7 +557,7 @@ func (s *IncrementalState) FoldToolHealth(
 		after := append([]string(nil), b.AfterNames...)
 		decided, counted := false, false
 		for _, c := range appended {
-			if c.MessageOrdinal <= b.Ordinal {
+			if c.MessageOrdinal <= b.Ordinal || c.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
 				continue
 			}
 			after = append(after, c.ToolName)
