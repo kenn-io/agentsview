@@ -1234,10 +1234,10 @@ describe("SessionBreadcrumb", () => {
         order: ["view", "actions", "grade", "id"],
       },
       {
-        row: "metadata ahead of the controls and actions on a phone",
+        row: "transcript controls ahead of the metadata and actions on a phone",
         width: 400,
         mobile: true,
-        order: ["grade", "id", "view", "actions"],
+        order: ["view", "grade", "id", "actions"],
       },
     ])("at width $width puts the $row", async ({ width, mobile, order }) => {
       stubMatchMediaWidth(width);

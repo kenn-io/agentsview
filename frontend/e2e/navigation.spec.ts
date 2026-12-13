@@ -306,7 +306,6 @@ test.describe("phone top bar", () => {
       bar.getByRole("button", { name: "Search sessions...", exact: true }),
       bar.getByRole("button", { name: "Sync sessions", exact: true }),
       bar.getByRole("button", { name: /^More actions/ }),
-      bar.getByRole("button", { name: "Keyboard shortcuts", exact: true }),
     ];
   }
 
@@ -319,58 +318,76 @@ test.describe("phone top bar", () => {
     ];
   }
 
+  async function boxOf(control: Locator) {
+    return (await control.boundingBox())!;
+  }
+
+  const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+
   // The two ends of the phone layout.
   for (const width of [360, 640]) {
-    test(`a session shows the page name and every control at ${width}px`, async ({ page }) => {
+    test(`a session keeps one top row and two header rows at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(SESSION);
       await takesOwnTaps([...barButtons(page), ...sessionControls(page)]);
       await expectPageNameWhole(page, "Sessions");
       await expectNothingPastScreenEdges(page);
-      const bar = (await page.locator(".kit-top-bar").boundingBox())!;
-      for (const control of barButtons(page)) {
-        const box = (await control.boundingBox())!;
-        expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
-      }
-      // The second row, touch target sizes, and the page menu's edge.
-      if (width !== 360) return;
 
-      const menu = (await page.locator(".kit-top-bar__nav-select").boundingBox())!;
-      const last = (await barButtons(page).at(-1)!.boundingBox())!;
-      expect(menu.x + menu.width).toBeCloseTo(last.x + last.width, 0);
+      // Menu button, page menu, then the actions flush right on the same row.
+      const menu = await boxOf(page.locator(".kit-top-bar .hamburger"));
+      const picker = await boxOf(page.locator(".kit-top-bar__nav-select"));
+      expect([menu.x, menu.width, menu.height]).toEqual([4, 44, 44]);
+      expect(picker.x).toBeCloseTo(menu.x + menu.width, 0);
+      let edge: number | undefined;
+      for (const control of barButtons(page)) {
+        const box = await boxOf(control);
+        expect([box.width, box.height]).toEqual([40, 40]);
+        expect(middle(box)).toBeCloseTo(middle(menu), 0);
+        if (edge !== undefined) expect(box.x).toBeCloseTo(edge, 0);
+        edge = box.x + box.width;
+      }
+      expect(edge).toBeCloseTo(width - 4, 0);
+      expect((await boxOf(page.locator(".kit-top-bar"))).height).toBe(44);
 
       const header = page.locator(".session-breadcrumb");
       const actions = header.getByRole("button", { name: "Session actions", exact: true });
       await takesOwnTaps([actions]);
-      const title = (await header.locator(".breadcrumb-current").boundingBox())!;
-      const row = (await actions.boundingBox())!;
-      expect(row.y).toBeGreaterThanOrEqual(title.y + title.height);
+      const back = await boxOf(header.locator(".breadcrumb-link"));
+      const title = await boxOf(header.locator(".breadcrumb-current"));
       for (const control of sessionControls(page)) {
-        const box = (await control.boundingBox())!;
-        expect(box.y + box.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(middle(await boxOf(control))).toBeCloseTo(middle(title), 0);
       }
+      // The second row starts under the back link.
+      const details = await boxOf(header.locator(".meta-groups"));
+      expect(details.x).toBeCloseTo(back.x, 0);
+      expect((await boxOf(actions)).y).toBeGreaterThanOrEqual(title.y + title.height);
     });
   }
 
-  // The longest page names among the interface languages.
-  for (const [locale, name] of [
-    ["az", "Son düzəlişlər"],
-    ["es", "Ediciones recientes"],
-    ["fr", "Modifications récentes"],
-    ["ja", "最近の編集"],
-  ] as const) {
-    test(`the ${locale} page name shows whole at 360px`, async ({ page }) => {
-      await page.addInitScript((value) => {
-        localStorage.setItem("agentsview-locale", value);
-      }, locale);
-      await page.setViewportSize({ width: 360, height: 844 });
-      await page.goto("/recent-edits");
-      await expectPageNameWhole(page, name);
-      await expectNothingPastScreenEdges(page);
-    });
-  }
+  test("the longest English page name shows whole at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/recent-edits");
+    await expectPageNameWhole(page, "Recent Edits");
+    await takesOwnTaps(barButtons(page));
+  });
+
+  // French has the widest page name among the interface languages.
+  test("a page name too long for the row ends in an ellipsis", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("agentsview-locale", "fr"));
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto("/recent-edits");
+    const value = page.locator(".kit-top-bar__nav-select .kit-select-dropdown__value");
+    await expect(value).toHaveText("Modifications récentes");
+    await expect(value).toHaveCSS("text-overflow", "ellipsis");
+    // Cut short, but with room for at least five characters.
+    const shown = await value.evaluate((el) => ({
+      cut: el.scrollWidth > el.clientWidth,
+      chars: el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize),
+    }));
+    expect(shown.cut).toBe(true);
+    expect(shown.chars).toBeGreaterThan(3);
+    await expectNothingPastScreenEdges(page);
+  });
 
   for (const width of [641, 760]) {
     test(`the session controls share the title's row at ${width}px`, async ({ page }) => {

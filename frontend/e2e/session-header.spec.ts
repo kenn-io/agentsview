@@ -693,6 +693,10 @@ test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   });
   await page.mouse.click(point.x, point.y);
   await expect(page.locator(".plan-usage-headline")).toBeVisible();
+  // At this width the actions sit under the metadata row, where the popup
+  // opens, so close it before using them.
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator(".plan-usage-headline")).toBeHidden();
   await page.locator(".session-breadcrumb .actions-btn").click();
   const menu = page.locator(".session-breadcrumb .actions-menu");
   await expect(menu).toBeVisible();

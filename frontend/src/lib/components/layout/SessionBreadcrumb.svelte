@@ -220,15 +220,17 @@
   // The header is two rows. Above phone width: the title with its actions,
   // then the session metadata; from 1100px, and on a mobile viewport, the
   // transcript controls join the title row, otherwise they start the
-  // metadata row. On phones: the title with the metadata, then the
-  // transcript controls and actions. The markup follows these rows directly
+  // metadata row. On phones: the title with the transcript controls, then
+  // the metadata with the actions. The markup follows these rows directly
   // (instead of CSS order) so keyboard focus moves through the header in the
   // order it reads. Keep the widths in step with the media queries in the
   // style block.
   const twoRowQuery = new MediaQuery("min-width: 641px");
   const wideQuery = new MediaQuery("min-width: 1100px");
   const twoRowHeader = $derived(twoRowQuery.current);
-  const wideHeader = $derived(wideQuery.current);
+  const controlsOnTitleRow = $derived(
+    !twoRowQuery.current || wideQuery.current || ui.isMobileViewport,
+  );
 
   function handleClickOutside(e: MouseEvent) {
     const target = e.target as Node;
@@ -396,19 +398,17 @@
       {session?.display_name ?? session?.project ?? ""}
     </span>
   {/if}
-  {#if twoRowHeader && (wideHeader || ui.isMobileViewport)}
+  {#if controlsOnTitleRow}
     <TranscriptControls />
   {/if}
   {#if session && twoRowHeader}
     <SessionOpenMenu {openers} />
     {@render sessionActions()}
   {/if}
-  {#if twoRowHeader}
-    <span class="row-break" aria-hidden="true"></span>
-  {/if}
+  <span class="row-break" aria-hidden="true"></span>
   <!-- Outside the session check: the transcript controls must stay usable
        when the session details fail to load but its messages do not. -->
-  {#if twoRowHeader && !(wideHeader || ui.isMobileViewport)}
+  {#if !controlsOnTitleRow}
     <TranscriptControls />
   {/if}
   {#if session}
@@ -510,15 +510,11 @@
       </span>
     </span>
   {/if}
-  {#if !twoRowHeader}
-    <span class="row-break" aria-hidden="true"></span>
-    <TranscriptControls />
-    {#if session}
-      <span class="phone-actions">
-        <SessionOpenMenu {openers} />
-        {@render sessionActions()}
-      </span>
-    {/if}
+  {#if session && !twoRowHeader}
+    <span class="phone-actions">
+      <SessionOpenMenu {openers} />
+      {@render sessionActions()}
+    </span>
   {/if}
 </div>
 <DocbankStatus />
@@ -943,8 +939,7 @@
   /* Above phone width the strip becomes two lines: the session title with
      its actions, then the session metadata. The markup already lists the
      items row by row (see twoRowHeader); the meta wrapper dissolves so its
-     children wrap as header items, and .row-break ends the first row.
-     Phones keep the metadata beside the title. */
+     children wrap as header items, and .row-break ends the first row. */
   /* With a mouse, header controls stay 26px tall so the two-line header
      stays close to a single toolbar's height. Touch keeps 44px targets. */
   @media (min-width: 641px) and (pointer: fine) {
@@ -1075,8 +1070,8 @@
       padding: 0 6px 2px;
     }
 
-    /* The second row is one toolbar. The transcript controls keep their
-       own sizes, so touch screens get 44px targets. */
+    /* The transcript controls keep their own sizes, so touch screens get
+       44px targets. */
     .session-breadcrumb > :global(.transcript-controls) {
       gap: 0;
     }
@@ -1107,17 +1102,12 @@
       display: none;
     }
 
-    /* The title, or the rename input in its place, shares its row with
-       the metadata groups, which scroll sideways. */
+    /* The title, or the rename input in its place, takes the room the
+       transcript controls leave. */
     .breadcrumb-current,
     .rename-input {
       flex: 1 1 6em;
       min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
-    }
-
-    .breadcrumb-current {
-      flex: 0 1 auto;
-      max-width: 50%;
     }
 
     /* Keep the full error readable without taking space from the header. */
@@ -1140,10 +1130,6 @@
     /* The model name takes its full width when the strip has room. */
     .model-badge {
       max-width: none;
-    }
-
-    .meta-group:first-child {
-      margin-left: auto;
     }
 
     .breadcrumb-meta {

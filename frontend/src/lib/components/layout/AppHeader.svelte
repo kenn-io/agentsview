@@ -58,9 +58,9 @@
    * side-region snippets read it to drop their labels. */
   let navCollapsed = $state(false);
 
-  /** Phone widths give the nav dropdown its own row so translated page
-   * names fit. The actions take the second row: search is an icon button,
-   * and Theme, Settings, and a running import move into More actions. */
+  /** At phone width the bar keeps one row: menu button, nav dropdown,
+   * Search, Sync, and More actions. The logo's Home, Theme, Settings,
+   * Keyboard shortcuts, and a running import move into More actions. */
   const phone = new MediaQuery(MEDIA.compact);
 
   const moreActionsLabel = $derived(
@@ -141,6 +141,16 @@
   );
 </script>
 
+{#snippet logo(size: number)}
+  <svg class="header-logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)"/>
+    <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)"/>
+    <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)"/>
+    <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)"/>
+    <circle cx="18" cy="8.5" r="1" fill="#1d4ed8"/>
+  </svg>
+{/snippet}
+
 {#snippet searchField()}
   <button
     class="search-hint"
@@ -207,13 +217,7 @@
       onclick={() => router.navigate("sessions")}
       title={m.nav_home()}
     >
-      <svg class="header-logo" width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="6" fill="var(--accent-blue, #3b82f6)"/>
-        <rect x="13" y="10" width="6" height="16" rx="2" fill="var(--bg-surface, #fff)"/>
-        <rect x="11" y="5" width="10" height="7" rx="2" fill="var(--bg-surface, #fff)"/>
-        <circle cx="18" cy="8.5" r="2" fill="var(--accent-blue, #3b82f6)"/>
-        <circle cx="18" cy="8.5" r="1" fill="#1d4ed8"/>
-      </svg>
+      {@render logo(18)}
       <span class="header-title">AgentsView</span>
     </button>
 
@@ -313,6 +317,10 @@
         </MenuItem>
         {#if phone.current}
           <MenuSeparator />
+          <MenuItem onselect={() => router.navigate("sessions")}>
+            {#snippet icon()}{@render logo(14)}{/snippet}
+            {m.nav_home()}
+          </MenuItem>
           <MenuItem onselect={() => ui.toggleTheme()}>
             {#snippet icon()}
               {#if ui.theme === "light"}<MoonIcon size="14" />{:else}<SunIcon size="14" />{/if}
@@ -322,6 +330,11 @@
           <MenuItem onselect={() => router.navigate("settings")}>
             {#snippet icon()}<SettingsIcon size="14" />{/snippet}
             {m.header_actions_settings()}
+          </MenuItem>
+          <MenuItem onselect={() => (ui.activeModal = "shortcuts")} keyshortcuts="?">
+            {#snippet icon()}<CircleQuestionMarkIcon size="14" />{/snippet}
+            {#snippet trailing()}<span class="menu-key">?</span>{/snippet}
+            {m.header_actions_keyboard_shortcuts()}
           </MenuItem>
         {/if}
       </MenuContent>
@@ -379,16 +392,16 @@
       >
         <SettingsIcon size="16" aria-hidden="true" />
       </button>
-    {/if}
 
-    <button
-      class="header-btn help-btn"
-      onclick={() => (ui.activeModal = "shortcuts")}
-      title={m.header_actions_keyboard_shortcuts_shortcut()}
-      aria-label={m.header_actions_keyboard_shortcuts()}
-    >
-      <CircleQuestionMarkIcon size="16" aria-hidden="true" />
-    </button>
+      <button
+        class="header-btn help-btn"
+        onclick={() => (ui.activeModal = "shortcuts")}
+        title={m.header_actions_keyboard_shortcuts_shortcut()}
+        aria-label={m.header_actions_keyboard_shortcuts()}
+      >
+        <CircleQuestionMarkIcon size="16" aria-hidden="true" />
+      </button>
+    {/if}
   {/snippet}
 </TopBar>
 
@@ -702,54 +715,6 @@
     }
   }
 
-  /* 640px: two-row phone bar, the page name above the actions. A single
-   * row can't hold 44px targets and a translated page name. The logo goes
-   * too; the nav dropdown still reaches Sessions. --header-height carries
-   * the taller bar to the layout and the sidebar drawer. */
-  @media (max-width: 640px) {
-    :global(html:root) {
-      --header-height: 88px;
-    }
-
-    /* :root outranks kit-ui's scoped gap, which would push the second
-       row past the bar. */
-    :global(:root header.kit-top-bar) {
-      flex-wrap: wrap;
-      row-gap: 0;
-    }
-
-    :global(.kit-top-bar__nav) {
-      flex: 1 1 0;
-    }
-
-    /* The page menu ends where the action row below it ends. */
-    :global(:root .kit-top-bar__nav-select) {
-      --kit-select-dropdown-max-width: none;
-      flex: 1;
-    }
-
-    :global(.kit-top-bar__right) {
-      flex-basis: 100%;
-      justify-content: flex-end;
-    }
-
-    .header-home {
-      display: none;
-    }
-
-    /* A ghost button like the icons beside it. */
-    .search-hint--icon {
-      border-color: transparent;
-      background: transparent;
-      color: var(--text-secondary);
-    }
-
-    .search-hint--icon :global(svg) {
-      width: 16px;
-      height: 16px;
-    }
-  }
-
   /* Touch targets for coarse pointers */
   @media (pointer: coarse) {
     .header-btn,
@@ -774,6 +739,63 @@
       border-width: 6px;
       border-radius: calc(var(--radius-sm) + 6px);
       background-clip: padding-box;
+    }
+  }
+
+  /* 640px: one phone row. The menu button and the page menu sit on the
+   * left, then 40px action squares on the right. It follows the touch rules
+   * so its sizes win. */
+  @media (max-width: 640px) {
+    /* :root outranks kit-ui's scoped padding and gaps. */
+    :global(:root header.kit-top-bar) {
+      gap: 0;
+      padding: 0 4px;
+    }
+
+    :global(:root .kit-top-bar__right) {
+      gap: 0;
+    }
+
+    /* The page menu is as wide as its label, not the longest one, and keeps
+       about five characters before the ellipsis when the row is short. */
+    :global(:root .kit-top-bar__nav-select .kit-select-dropdown__value-box) {
+      min-width: 6ch;
+    }
+
+    :global(:root .kit-top-bar__nav-select .kit-select-dropdown__value-box::after) {
+      content: none;
+    }
+
+    .header-home {
+      display: none;
+    }
+
+    .hamburger {
+      width: min(44px, calc(44px * var(--agentsview-zoom-compensation, 1)));
+      min-width: 0;
+      height: 44px;
+    }
+
+    .search-hint--icon,
+    .header-btn,
+    :global(:root .kit-menu__trigger.overflow-btn) {
+      width: min(40px, calc(40px * var(--agentsview-zoom-compensation, 1)));
+      min-width: 0;
+      height: 40px;
+      min-height: 0;
+      padding: 0;
+    }
+
+    .header-btn,
+    .header-btn + .header-btn {
+      margin-left: 0;
+    }
+
+    /* A ghost button like the icons beside it. */
+    .search-hint--icon {
+      border-color: transparent;
+      background: transparent;
+      color: var(--text-secondary);
     }
   }
 </style>

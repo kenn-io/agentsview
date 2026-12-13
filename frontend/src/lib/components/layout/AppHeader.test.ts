@@ -667,7 +667,7 @@ describe("AppHeader export actions", () => {
     const button = (label: string) =>
       document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
-    const menuOnly = ["Toggle theme", "Settings"];
+    const menuOnly = ["Toggle theme", "Settings", "Keyboard shortcuts"];
 
     // Both widths are under 760px, where the app sets the mobile viewport.
     it.each([390, 700])("offers every header action at %ipx", async (width) => {
@@ -677,7 +677,7 @@ describe("AppHeader export actions", () => {
       component = mount(AppHeader, { target: document.body });
       await tick();
 
-      // On a phone, Theme and Settings move from the bar into More actions.
+      // On a phone, these move from the bar into More actions.
       for (const label of menuOnly) expect(button(label) === null).toBe(phone);
       expect(button("Sync sessions")).not.toBeNull();
 
@@ -688,19 +688,27 @@ describe("AppHeader export actions", () => {
       await tick();
       expect(ui.activeModal).toBe("commandPalette");
 
-      button("Keyboard shortcuts")!.click();
+      await openMoreActions();
+      for (const label of [...menuOnly, "Home"]) {
+        expect(menuItem(label) !== undefined).toBe(phone);
+      }
+      if (!phone) return;
+
+      menuItem("Keyboard shortcuts")!.click();
       await tick();
       expect(ui.activeModal).toBe("shortcuts");
 
+      router.navigate("usage");
       await openMoreActions();
-      expect(menuItem("Keyboard shortcuts")).toBeUndefined();
-      for (const label of menuOnly) expect(menuItem(label) !== undefined).toBe(phone);
-      if (!phone) return;
+      menuItem("Home")!.click();
+      await tick();
+      expect(router.route).toBe("sessions");
 
       const theme = ui.theme;
       onTestFinished(() => {
         ui.theme = theme;
       });
+      await openMoreActions();
       menuItem("Toggle theme")!.click();
       await tick();
       expect(ui.theme).not.toBe(theme);
