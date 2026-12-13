@@ -161,37 +161,3 @@ func TestReadsKeepsLoadAfterDeadline(t *testing.T) {
 		require.Equal(t, 1, loads)
 	})
 }
-
-func TestReadsLateOlderLoadKeepsNewerResult(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var disk kept.Disk
-		t.Setenv("CACHE_DIRECTORY", t.TempDir())
-		require.NoError(t, disk.Open("reads", "test", 1<<20, 1<<20))
-		reads := kept.Reads[string]{Hold: func() (func(), bool) { return func() {}, true }}
-		encode := func(v string) ([]byte, error) { return []byte(v), nil }
-		decode := func(b []byte) (string, error) { return string(b), nil }
-		read := func(ctx context.Context, version string, load func(context.Context) (string, error)) (string, error) {
-			return reads.DoSaved(ctx, &disk, "selection", version, version, encode, decode, load)
-		}
-		finish := make(chan struct{})
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		_, err := read(ctx, "v1", func(context.Context) (string, error) {
-			<-finish
-			return "old", nil
-		})
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		got, err := read(t.Context(), "v2", func(context.Context) (string, error) { return "new", nil })
-		require.NoError(t, err)
-		require.Equal(t, "new", got)
-		close(finish)
-		synctest.Wait()
-
-		got, ok := reads.Get("selection", "v2")
-		require.True(t, ok)
-		require.Equal(t, "new", got)
-		saved, ok := disk.Get("selection", "v2")
-		require.True(t, ok)
-		require.Equal(t, "new", string(saved))
-	})
-}

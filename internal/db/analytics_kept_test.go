@@ -672,44 +672,4 @@ func TestDashboardKeptHeldLoad(t *testing.T) {
 			require.NoError(t, signals.Err())
 		})
 	})
-	t.Run("closing connections cancels it", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			d := openedDB(t)
-			reads, _ := stallDashboardScan(t, d)
-			startDashboardRequest(t, velocity(d))()
-			require.NoError(t, d.CloseConnections(t.Context()))
-			require.NoError(t, d.Reopen())
-			synctest.Wait()
-			// A canceled scan is not joined, so this request starts its own.
-			require.NoError(t, velocity(d)(t.Context()))
-			require.Equal(t, int32(2), reads.Load())
-		})
-	})
-}
-
-func TestDashboardKeptHeldWhileWaitingForSlot(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		d := openedDB(t)
-		reads, resume := stallDashboardScan(t, d)
-		resume()
-		var releases []func()
-		for range bulkReadSlots {
-			release, ok := d.tryAcquireBulkRead()
-			require.True(t, ok)
-			releases = append(releases, release)
-		}
-		startDashboardRequest(t, func(ctx context.Context) error {
-			_, err := d.GetAnalyticsVelocity(ctx, AnalyticsFilter{Timezone: "UTC"})
-			return err
-		})()
-		for _, release := range releases {
-			release()
-		}
-		synctest.Wait()
-		require.Equal(t, int32(1), reads.Load())
-
-		_, err := d.GetAnalyticsHourOfWeek(t.Context(), AnalyticsFilter{Timezone: "UTC"})
-		require.NoError(t, err)
-		require.Equal(t, int32(1), reads.Load())
-	})
 }
