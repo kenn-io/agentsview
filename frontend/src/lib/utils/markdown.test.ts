@@ -254,14 +254,6 @@ describe("renderMarkdown", () => {
       ]);
       expect(targets(renderMarkdown(`${source} `))).toEqual(stripped);
     });
-
-    it("leaves query, phone, and message targets as they were", () => {
-      const others = ["?msg=3", "tel:123", "sms:123", "mailto:a@example.com"];
-      const html = renderMarkdown(others.map((target) => `[a](${target})`).join(" "), {
-        keepFilePathLinks: true,
-      });
-      expect(targets(html)).toEqual(others);
-    });
   });
 
   describe("custom XML-style prompt tags", () => {

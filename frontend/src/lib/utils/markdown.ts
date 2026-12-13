@@ -1002,12 +1002,8 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
   const html = markdownParser.parser(resolved) as string;
   if (keepFilePathLinks) DOMPurify.addHook("uponSanitizeAttribute", keepFilePathHref);
-  let safe: string;
-  try {
-    safe = DOMPurify.sanitize(html);
-  } finally {
-    if (keepFilePathLinks) DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
-  }
+  const safe = DOMPurify.sanitize(html);
+  if (keepFilePathLinks) DOMPurify.removeHook("uponSanitizeAttribute", keepFilePathHref);
 
   const entry: RenderCacheEntry = cache.get(text) ?? [];
   entry[modeIndex] = safe;

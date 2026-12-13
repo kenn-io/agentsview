@@ -479,7 +479,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   /* The space before the path sits on the link, so a wrapped path starts at the text's left edge. */
   .markdown :global(a:has(+ .file-link-path)) { margin-right: 4px; }
   .markdown :global(.file-link-path) {
-    display: inline-flex; align-items: center; gap: 0; max-width: 100%; vertical-align: baseline;
+    display: inline-flex; align-items: center; max-width: 100%;
   }
   .markdown :global(.file-link-path .kit-copy-btn) { width: 22px; height: 22px; }
   .markdown :global(.file-link-path input) {
