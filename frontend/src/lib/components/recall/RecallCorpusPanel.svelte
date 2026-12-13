@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { formatCount } from "../../utils/format.js";
   import {
     Button,
@@ -29,6 +30,7 @@
   import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "../../icons.js";
   import { router } from "../../stores/router.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
+  import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { LatestRead } from "../../utils/latest-read.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
@@ -60,6 +62,7 @@
     generation: RecallExtractGeneration;
   };
 
+  const ENTRIES_PAGE = 200;
   let entries = $state<RecallEntry[]>([]);
   let nextCursor = $state("");
   let resultCap = $state(0);
@@ -202,7 +205,7 @@
     let load: LoadTiming | null = null;
     try {
       const page = await RecallService.getApiV1RecallEntries({
-        limit: 200,
+        limit: ENTRIES_PAGE,
         q: query || undefined,
         project: project || undefined,
         type: entryType || undefined,
@@ -271,6 +274,8 @@
     }
   }
 
+  const PROGRESS_PAGE = 50;
+
   async function loadProgress(cursor = "") {
     const signal = progressRead.begin();
     const appending = cursor !== "";
@@ -278,7 +283,7 @@
     progressError = null;
     try {
       const page = await RecallService.getApiV1RecallExtractionProgress({
-        limit: 50,
+        limit: PROGRESS_PAGE,
         generation: status?.fingerprint || undefined,
         state: progressState || undefined,
         cursor: cursor || undefined,
@@ -511,11 +516,14 @@
     };
   });
 
+  const configured = $derived(status?.configured ?? false);
+  const fingerprint = $derived(status?.fingerprint);
   $effect(() => {
     if (!progressExpanded) return;
     void progressState;
-    void status?.fingerprint;
-    void loadProgress();
+    void fingerprint;
+    // loadProgress reads status too; only a new generation or filter reloads.
+    untrack(() => void loadProgress());
   });
 </script>
 
@@ -624,6 +632,16 @@
         <p class="status-state">
           {m.recall_page_extraction_unconfigured()}
         </p>
+        {#if !sync.readOnly}
+          <Button
+            class="status-setup"
+            size="sm"
+            surface="solid"
+            tone="info"
+            label={m.recall_page_set_up()}
+            onclick={() => router.navigate("settings", { panel: "recall" })}
+          />
+        {/if}
       {:else if status.stats}
         <div class="status-metrics">
           <span>{m.recall_page_status_done({
@@ -1153,6 +1171,10 @@
   .status-state {
     padding-bottom: 0;
     text-align: left;
+  }
+
+  .extraction-content :global(.status-setup) {
+    margin-top: var(--space-3);
   }
 
   .provenance-revoked {

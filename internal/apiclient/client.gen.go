@@ -24446,6 +24446,24 @@ func (i IntegrationsdocbankMatchState) Validate() error {
 	}
 }
 
+type RecallExtractResponseAPIKeySource string
+
+const (
+	Env   RecallExtractResponseAPIKeySource = "env"
+	None  RecallExtractResponseAPIKeySource = "none"
+	Saved RecallExtractResponseAPIKeySource = "saved"
+)
+
+// Validate checks if the RecallExtractResponseAPIKeySource value is valid
+func (r RecallExtractResponseAPIKeySource) Validate() error {
+	switch r {
+	case Env, None, Saved:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RecallExtractResponseAPIKeySource value, got: %v", r))
+	}
+}
+
 type ServiceFileReferenceOccurrenceState string
 
 const (
@@ -24545,15 +24563,15 @@ func (s ServiceMemoryVectorStatusStatus) Validate() error {
 type SessionProviderResponseScanDirsState string
 
 const (
-	Default SessionProviderResponseScanDirsState = "default"
-	Env     SessionProviderResponseScanDirsState = "env"
-	Saved   SessionProviderResponseScanDirsState = "saved"
+	Default                                   SessionProviderResponseScanDirsState = "default"
+	SessionProviderResponseScanDirsStateEnv   SessionProviderResponseScanDirsState = "env"
+	SessionProviderResponseScanDirsStateSaved SessionProviderResponseScanDirsState = "saved"
 )
 
 // Validate checks if the SessionProviderResponseScanDirsState value is valid
 func (s SessionProviderResponseScanDirsState) Validate() error {
 	switch s {
-	case Default, Env, Saved:
+	case Default, SessionProviderResponseScanDirsStateEnv, SessionProviderResponseScanDirsStateSaved:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SessionProviderResponseScanDirsState value, got: %v", s))
@@ -24601,15 +24619,15 @@ func (s SessionToolSequenceCallOutcome) Validate() error {
 type SessionToolSequenceCallRepeat string
 
 const (
-	Identical     SessionToolSequenceCallRepeat = "identical"
-	NearIdentical SessionToolSequenceCallRepeat = "near_identical"
-	None          SessionToolSequenceCallRepeat = "none"
+	Identical                         SessionToolSequenceCallRepeat = "identical"
+	NearIdentical                     SessionToolSequenceCallRepeat = "near_identical"
+	SessionToolSequenceCallRepeatNone SessionToolSequenceCallRepeat = "none"
 )
 
 // Validate checks if the SessionToolSequenceCallRepeat value is valid
 func (s SessionToolSequenceCallRepeat) Validate() error {
 	switch s {
-	case Identical, NearIdentical, None:
+	case Identical, NearIdentical, SessionToolSequenceCallRepeatNone:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SessionToolSequenceCallRepeat value, got: %v", s))
@@ -33671,6 +33689,47 @@ func (r RecallEntriesResponse) Validate() error {
 	return errors
 }
 
+type RecallExtractResponse struct {
+	APIKeySource RecallExtractResponseAPIKeySource `json:"api_key_source" validate:"required"`
+
+	// Available False when this server cannot change Recall settings
+	Available bool `json:"available"`
+	Enabled   bool `json:"enabled"`
+
+	// Endpoint Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only
+	Endpoint string `json:"endpoint" validate:"required"`
+	Model    string `json:"model" validate:"required"`
+}
+
+func (r RecallExtractResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(r.APIKeySource).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("APIKeySource", err)
+		}
+	}
+	if err := typesValidator.Var(r.Endpoint, "required"); err != nil {
+		errors = errors.Append("Endpoint", err)
+	}
+	if err := typesValidator.Var(r.Model, "required"); err != nil {
+		errors = errors.Append("Model", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type RecallExtractUpdate struct {
+	// APIKey New API key, or empty to remove it; omit to keep it while the address is unchanged
+	APIKey  *string `json:"api_key,omitempty"`
+	Enabled bool    `json:"enabled"`
+
+	// Endpoint Model server base URL; omit to keep the saved one
+	Endpoint *string `json:"endpoint,omitempty"`
+	Model    *string `json:"model,omitempty"`
+}
+
 type RecallScoreBreakdown struct {
 	BaseScore              float64 `json:"base_score"`
 	ConfidenceBonus        float64 `json:"confidence_bonus"`
@@ -34548,6 +34607,7 @@ type SettingsResponse struct {
 	InsightDefaultAgent            string                    `json:"insight_default_agent" validate:"required"`
 	Port                           int64                     `json:"port"`
 	ReadOnly                       bool                      `json:"read_only"`
+	RecallExtract                  RecallExtractResponse     `json:"recall_extract"`
 	RequireAuth                    bool                      `json:"require_auth"`
 	RestartRequired                bool                      `json:"restart_required"`
 	RestartSupported               bool                      `json:"restart_supported"`
@@ -34584,6 +34644,11 @@ func (s SettingsResponse) Validate() error {
 	}
 	if err := typesValidator.Var(s.InsightDefaultAgent, "required"); err != nil {
 		errors = errors.Append("InsightDefaultAgent", err)
+	}
+	if v, ok := any(s.RecallExtract).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("RecallExtract", err)
+		}
 	}
 	if err := typesValidator.Var(s.ResultContentBlockedCategories, "required"); err != nil {
 		errors = errors.Append("ResultContentBlockedCategories", err)
@@ -34640,14 +34705,15 @@ type SettingsUpdateRequest struct {
 	FrictionEnabled        *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
 
 	// FrictionRunDate With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
-	FrictionRunDate                *string             `json:"friction_run_date,omitempty"`
-	RequireAuth                    *bool               `json:"require_auth,omitempty"`
-	ResetScanDirs                  []string            `json:"reset_scan_dirs,omitempty"`
-	ResultContentBlockedCategories []string            `json:"result_content_blocked_categories,omitempty"`
-	ScanDirs                       map[string][]string `json:"scan_dirs,omitempty"`
-	SyncIncludeCwdPrefixes         []string            `json:"sync_include_cwd_prefixes,omitempty"`
-	SyncInterval                   *string             `json:"sync_interval,omitempty"`
-	Terminal                       *TerminalResponse   `json:"terminal,omitempty"`
+	FrictionRunDate                *string              `json:"friction_run_date,omitempty"`
+	RecallExtract                  *RecallExtractUpdate `json:"recall_extract,omitempty"`
+	RequireAuth                    *bool                `json:"require_auth,omitempty"`
+	ResetScanDirs                  []string             `json:"reset_scan_dirs,omitempty"`
+	ResultContentBlockedCategories []string             `json:"result_content_blocked_categories,omitempty"`
+	ScanDirs                       map[string][]string  `json:"scan_dirs,omitempty"`
+	SyncIncludeCwdPrefixes         []string             `json:"sync_include_cwd_prefixes,omitempty"`
+	SyncInterval                   *string              `json:"sync_interval,omitempty"`
+	Terminal                       *TerminalResponse    `json:"terminal,omitempty"`
 
 	// ToolResultImages Inline tool-result image retention applied to ingestion after a daemon restart
 	ToolResultImages *SettingsUpdateRequestToolResultImages `json:"tool_result_images,omitempty"`
@@ -34667,6 +34733,13 @@ func (s SettingsUpdateRequest) Validate() error {
 		if v, ok := any(s.FrictionEnabled).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("FrictionEnabled", err)
+			}
+		}
+	}
+	if s.RecallExtract != nil {
+		if v, ok := any(s.RecallExtract).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("RecallExtract", err)
 			}
 		}
 	}

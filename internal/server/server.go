@@ -79,7 +79,7 @@ type VersionInfo struct {
 // Bump it when a client-visible contract cannot be decoded safely by an older
 // CLI or daemon.
 const (
-	APIVersion = 67
+	APIVersion = 68
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -126,6 +126,7 @@ type Server struct {
 	cfg                     config.Config
 	activeDisabledAgents    []parser.AgentType
 	activeArchiveContent    config.ArchiveContent
+	activeRecallExtract     config.RecallExtractConfig
 	activeCwdPrefixes       []string
 	activeBlockedCategories []string
 	// ingestionReloader applies saved provider settings to the running
@@ -330,6 +331,7 @@ func New(
 		modelGroups:               modelGroups,
 		activeDisabledAgents:      append([]parser.AgentType(nil), cfg.DisabledAgents...),
 		activeArchiveContent:      cfg.ArchiveContent,
+		activeRecallExtract:       cloneRecallExtract(cfg.Recall.Extract),
 		activeCwdPrefixes:         append([]string{}, cfg.SyncIncludeCwdPrefixes...),
 		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
