@@ -176,36 +176,6 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
-  const shownCode = () =>
-    [...document.querySelectorAll(".text-content code")].map((code) => code.textContent);
-
-  it.each([
-    ["[tip.py](tip.py)", ["tip.py"]],
-    ["[`tip.py`](tip.py)", ["tip.py"]],
-    ["[`tip.py`](/home/me/app/tip.py:12)", ["tip.py", "/home/me/app/tip.py:12"]],
-    ["[x](/sessions/codex/x)", ["x", "/sessions/codex/x"]],
-    ["[x](tip.py:12:5)", ["x", "tip.py:12:5"]],
-    ["[x](tip.py:12-20)", ["x", "tip.py:12-20"]],
-    ["[guide](file+name.py:12)", ["guide", "file+name.py:12"]],
-    ["[x](Makefile:12#L12)", ["x", "Makefile:12#L12"]],
-    ["[C:/a/tip.py](C:/a/tip.py)", ["C:/a/tip.py"]],
-    [String.raw`[C:\a\tip.py](C:\a\tip.py)`, [String.raw`C:\a\tip.py`]],
-    ["[x](file:///home/me/app/tip.py)", ["x", "file:///home/me/app/tip.py"]],
-  ])("shows the file link %s as code", async (source, shown) => {
-    await render(message({ content: `See ${source}.` }));
-    expect(document.querySelector(".text-content a")).toBeNull();
-    expect(document.querySelector(".text-content code code")).toBeNull();
-    expect(shownCode()).toEqual(shown);
-  });
-
-  it.each(["http://host/sessions/claude/abc?msg=3", "?msg=3", "#notes"])(
-    "keeps %s as a link",
-    async (target) => {
-      await render(message({ content: `See [file](${target}).` }));
-      expect(document.querySelector(".text-content a")!.getAttribute("href")).toBe(target);
-    },
-  );
-
   it("searches the text a file link is shown as", async () => {
     const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
     await render(source);

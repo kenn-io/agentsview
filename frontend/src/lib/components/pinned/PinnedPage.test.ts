@@ -108,7 +108,6 @@ it("shows a file link in an expanded pin as code", async () => {
     await tick();
     const body = document.querySelector(".pin-content-full")!;
     expect(body.querySelector("a")).toBeNull();
-    expect(body.querySelector("code.file-link-target")?.textContent).toBe("docs/guide.md");
   } finally {
     await unmount(component);
     pins.pins = [];

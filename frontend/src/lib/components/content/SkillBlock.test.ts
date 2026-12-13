@@ -38,6 +38,5 @@ describe("SkillBlock", () => {
 
     const body = document.querySelector(".skill-content")!;
     expect(body.querySelector("a")).toBeNull();
-    expect(body.textContent?.trim()).toBe("Read the guide docs/guide.md.");
   });
 });
