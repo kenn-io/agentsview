@@ -783,9 +783,7 @@ func (db *DB) searchAttempt(
 	nameBranchSQL := ""
 	if includeNames {
 		from, where, cutoff := "sessions s", "", ""
-		if !boundNames {
-			from = nameSource
-		} else {
+		if boundNames {
 			// A rowid list lets SQLite read sessions in storage order. CROSS
 			// JOIN keeps the one-row floor as the outer loop, so the select
 			// that doesn't apply reads no sessions.
