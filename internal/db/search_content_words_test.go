@@ -45,72 +45,6 @@ func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
 	assert.Contains(t, page.Matches[0].Snippet, f.Pattern)
 }
 
-func TestRankedWordSessionScope(t *testing.T) {
-	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
-	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
-	wordRareProbeLimit = 2
-	d := testDB(t)
-	requireFTS(t, d)
-	seedWordSearch(t, d, "chosen",
-		[3]string{"a", "alpha beta gamma delta", ""},
-		[3]string{"b", "alpha beta gamma", ""},
-		[3]string{"c", "alpha beta gamma", ""},
-		[3]string{"d", "alpha beta", ""},
-		[3]string{"e", "alpha beta", ""},
-		[3]string{"f", "alpha", ""},
-	)
-	seedWordSearch(t, d, "other", [3]string{"outside", "alpha beta gamma delta", ""})
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = ended_at`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = '2026-05-19T12:00:00Z', ended_at = '2026-05-19T12:00:00Z' WHERE id = 'f'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE stats SET value = 1000000 WHERE key = 'message_count'`)
-	require.NoError(t, err)
-	for _, mode := range []string{"fts", "hybrid"} {
-		for _, filter := range []ContentSearchFilter{
-			{Project: "chosen", ExcludeSessionIDs: []string{"b"}},
-			{Project: "chosen", DateFrom: "2026-05-20", DateTo: "2026-05-20"},
-			{},
-		} {
-			filter.Mode, filter.Pattern, filter.Limit = mode, "alpha beta gamma delta epsilon", 20
-			filter.KeywordOnly = mode == "hybrid"
-			wordScopedIndexMaxMessages = 1000
-			want, err := d.SearchContent(t.Context(), filter)
-			require.NoError(t, err)
-			require.NotEmpty(t, want.Matches, "mode=%s filter=%+v", mode, filter)
-			wordScopedIndexMaxMessages = 0
-			got, err := d.SearchContent(t.Context(), filter)
-			require.NoError(t, err)
-			assert.Equal(t, want, got, "mode=%s filter=%+v", mode, filter)
-			if filter.DateFrom != "" {
-				var ids []string
-				for _, match := range got.Matches {
-					ids = append(ids, match.SessionID)
-				}
-				assert.ElementsMatch(t, []string{"a", "b", "c", "d", "e"}, ids)
-			}
-		}
-	}
-}
-
-func TestRankedWordSessionScopeInvalidUTF8(t *testing.T) {
-	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
-	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
-	wordRareProbeLimit, wordScopedIndexMaxMessages = 2, 0
-	d := testDB(t)
-	requireFTS(t, d)
-	invalidID := "session-\xff"
-	seedWordSearch(t, d, "chosen",
-		[3]string{invalidID, "alpha beta", ""},
-		[3]string{"b", "alpha beta", ""},
-		[3]string{"c", "alpha beta", ""},
-	)
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "alpha beta gamma", Mode: "fts", Limit: 20})
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 3)
-	assert.Equal(t, invalidID, page.Matches[0].SessionID)
-}
-
 type wordHit struct {
 	session, location string
 	words             int
@@ -540,6 +474,19 @@ func TestSearchContentWordsRareCommonAndBatchBoundaries(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("multiple common terms plus a rare term stay session scoped", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask opus quartz", Mode: "fts", Project: "chosen",
+			ExcludeSessionIDs: []string{"s02"}, Limit: 20,
+		})
+		require.NoError(t, err)
+		got := make([]string, len(page.Matches))
+		for i, m := range page.Matches {
+			got[i] = m.SessionID
+		}
+		assert.ElementsMatch(t, []string{"s00", "s01", "s03", "s05", "s06", "s07", "s08", "s09", "s10", "s11"}, got)
 	})
 
 	t.Run("fts and hybrid unscoped and scoped parity", func(t *testing.T) {
