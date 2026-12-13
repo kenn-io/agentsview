@@ -89,42 +89,28 @@ type yieldOnlyGapError struct{}
 func (yieldOnlyGapError) Error() string                      { return "yielded" }
 func (yieldOnlyGapError) ReconciliationRetryYieldOnly() bool { return true }
 
-func TestCompleteWorkerStartupReconciliationYieldQueuesRetry(t *testing.T) {
-	queued := false
-	recorded := errors.New("not recorded")
-	completeWorkerStartupReconciliation(t.Context(), []string{"/sessions"}, syncpkg.SyncStats{}, func(bool) {},
-		startupReconcilerFunc(func(context.Context, []string, bool) error { return yieldOnlyGapError{} }),
-		func(syncpkg.WatchBatch) bool { queued = true; return true },
-		func(_ syncpkg.SyncStats, err error) { recorded = err })
-	assert.True(t, queued)
-	assert.NoError(t, recorded)
-}
-
-func TestCompleteWorkerStartupReconciliationKeepsFailureWhenRetryUnavailable(t *testing.T) {
-	var recorded error
-	completeWorkerStartupReconciliation(t.Context(), []string{"/sessions"}, syncpkg.SyncStats{}, func(bool) {},
-		startupReconcilerFunc(func(context.Context, []string, bool) error { return yieldOnlyGapError{} }),
-		func(syncpkg.WatchBatch) bool { return false },
-		func(_ syncpkg.SyncStats, err error) { recorded = err })
-	assert.Error(t, recorded)
-}
-
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 	tests := []struct {
-		name        string
-		roots       []string
-		err         error
-		wantOutcome string
-		wantQueued  bool
+		name          string
+		roots         []string
+		err           error
+		wantOutcome   string
+		wantQueued    bool
+		retryRetained bool
+		wantErr       error
 	}{
 		{name: "no roots", wantOutcome: "completed"},
 		{
-			name:        "failed reconciliation",
-			roots:       []string{"/sessions"},
-			err:         errors.New("reconciliation failed"),
-			wantOutcome: "failed",
-			wantQueued:  true,
+			name:          "failed reconciliation",
+			roots:         []string{"/sessions"},
+			err:           errors.New("reconciliation failed"),
+			wantOutcome:   "failed",
+			wantQueued:    true,
+			retryRetained: true,
+			wantErr:       errors.New("reconciliation failed"),
 		},
+		{name: "yield retained", roots: []string{"/sessions"}, err: yieldOnlyGapError{}, wantOutcome: "completed", wantQueued: true, retryRetained: true},
+		{name: "yield unavailable", roots: []string{"/sessions"}, err: yieldOnlyGapError{}, wantOutcome: "failed", wantQueued: true, wantErr: yieldOnlyGapError{}},
 	}
 
 	for _, tc := range tests {
@@ -139,7 +125,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 					reconcileCalls++
 					return tc.err
 				}),
-				func(syncpkg.WatchBatch) bool { queued = true; return true },
+				func(syncpkg.WatchBatch) bool { queued = true; return tc.retryRetained },
 				func(_ syncpkg.SyncStats, errorValue error) { recordedErr = errorValue },
 			)
 
@@ -151,7 +137,7 @@ func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 			assert.Contains(t, output, "outcome="+tc.wantOutcome)
 			assert.Equal(t, len(tc.roots) > 0, reconcileCalls > 0)
 			assert.Equal(t, tc.wantQueued, queued)
-			assert.Equal(t, tc.err, recordedErr)
+			assert.Equal(t, tc.wantErr, recordedErr)
 		})
 	}
 }
@@ -762,4 +748,32 @@ func TestStartDeferredArchiveTaskAfterWaitsForStartupWorker(t *testing.T) {
 			assert.False(t, ran)
 		})
 	})
+}
+
+func TestUnavailableWatcherQueueRetainsUpgrade(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	original := newFileWatcher
+	t.Cleanup(func() { newFileWatcher = original })
+	newFileWatcher = func(time.Duration, time.Duration, syncpkg.WatchCallback, []string, syncpkg.WatcherOptions) (*syncpkg.Watcher, error) {
+		return nil, errors.New("unavailable")
+	}
+	watcher := startFileWatcher(config.Config{}, time.Second, nil, nil, syncpkg.WatcherOptions{})
+	assert.Nil(t, watcher.queueRetry)
+	cfg := testConfigWithClaudeFixture(t)
+	database, _ := openTestWriteDB(t, cfg)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	ingestion := &daemonIngestion{watchers: &ingestionWatchers{queueRetry: watcher.queueRetry}}
+	ecfg := workerEngineConfig(cfg)
+	ecfg.OnRebuildDeferred = ingestion.QueueWatchRetry
+	engine := syncpkg.NewEngine(t.Context(), database, ecfg)
+	t.Cleanup(engine.Close)
+	result := workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: syncpkg.WatchBatch{Paths: []string{"/unreadable"}}}
+	stats := statsFromWorkerResult(result)
+	assert.False(t, queueWorkerRetries(t.Context(), engine, database, result, &stats, &workerReportedError{detail: "unreadable"}))
+	pending, err := database.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
 }

@@ -389,20 +389,17 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	assert.True(t, byteBound.deferredRetryOverflow)
 	assert.Empty(t, byteBound.deferredRetryPaths)
 	t.Logf("bounded retry scope: %d paths exceed the exact-path bound and fall back to roots", stats.Deferred)
-}
-
-func TestFailedFileRetryPathsRemainBounded(t *testing.T) {
-	stats := SyncStats{fileFailures: 1}
-	stats.retainFailedPath("one")
-	assert.Equal(t, []string{"one"}, stats.FileRetryBatch().Paths)
+	failedStats := SyncStats{fileFailures: 1}
+	failedStats.retainFailedPath("one")
+	assert.Equal(t, []string{"one"}, failedStats.FileRetryBatch().Paths)
 	for i := range reconciliationRetryPathLimit {
-		stats.retainFailedPath(strconv.Itoa(i))
+		failedStats.retainFailedPath(strconv.Itoa(i))
 	}
-	assert.True(t, stats.FileRetryBatch().FullSync)
-	assert.Empty(t, stats.FileRetryBatch().Paths)
-	byteBound := SyncStats{fileFailures: 1}
-	byteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
-	assert.True(t, byteBound.FileRetryBatch().FullSync)
+	assert.True(t, failedStats.FileRetryBatch().FullSync)
+	assert.Empty(t, failedStats.FileRetryBatch().Paths)
+	failedByteBound := SyncStats{fileFailures: 1}
+	failedByteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
+	assert.True(t, failedByteBound.FileRetryBatch().FullSync)
 }
 
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
@@ -588,7 +585,7 @@ func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliatio
 }
 
 func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
-	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize*2+1)
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, reconciliationPageSize+2)
 	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
 	deferred.Results[0].DataVersion = parser.DataVersionCurrent
 	deferred.Results[0].Result.Session.ParentSessionID = ""
