@@ -681,10 +681,9 @@ func (db *DB) searchAttempt(
 	}
 	// A shortlist shorter than asked for holds every eligible session.
 	exhausted := len(recentIDs) < shortlist
-	// A first page over the whole history can read just the shortlist's
+	// A first page without date filters can read just the shortlist's
 	// messages. Rare words are cheaper to read straight from the index.
-	if len(recentIDs) > 0 && f.Cursor == 0 &&
-		f.Project == "" && f.DateFrom == "" && f.DateTo == "" {
+	if len(recentIDs) > 0 && f.Cursor == 0 && f.DateFrom == "" && f.DateTo == "" {
 		_, rare, err := ftsProbeMatch(ctx, tx, "rendered", f.Query, wordRareProbeLimit)
 		if err != nil {
 			return SearchPage{}, false, false, err
