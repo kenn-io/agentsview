@@ -14,12 +14,10 @@ var searchTierMatches = 1 << 16
 
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.
-func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, innerWhereSQL string, args []any) (int64, error) {
-	// The first predicate and argument are the FTS match. Its posting count
-	// bounds eligible matches even before applying the session and message filters.
-	matchSQL, _, _ := strings.Cut(innerWhereSQL, " AND ")
+func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any) (int64, error) {
+	// The posting count bounds eligible matches before applying filters.
 	postingQuery := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
-	rows, err := q.QueryContext(ctx, postingQuery, args[0], searchTierMatches)
+	rows, err := q.QueryContext(ctx, postingQuery, matchArg, searchTierMatches)
 	if err != nil {
 		return 0, fmt.Errorf("finding search postings: %w", err)
 	}

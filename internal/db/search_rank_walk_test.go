@@ -178,7 +178,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		check := func(table, match string, expectedQueries int, expectedFloor int64) {
 			t.Helper()
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, table, match, []any{`"boundaryword"`})
+			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`})
 			require.NoError(t, err)
 			assert.Equal(t, expectedFloor, floor)
 			assert.Equal(t, expectedQueries, q.queries)
@@ -190,6 +190,10 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES ('boundary',65536,'user','boundaryword')`)
 		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, err := d.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id='boundary'; DROP TABLE test_fts`)
+			assert.NoError(t, err)
+		})
 		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages WHERE session_id='boundary'`)
 		require.NoError(t, err)
 		var oldest int64
@@ -201,19 +205,18 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 	})
 	t.Run("posting upper bound includes ineligible matches", func(t *testing.T) {
-		for _, where := range []string{
-			`messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`,
-			`messages_fts MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ?`,
-			`messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.started_at >= ?`,
+		for _, tc := range []struct {
+			match, filter string
+			filterArgs    []any
+		}{
+			{`messages_fts.rendered MATCH ?`, ``, nil},
+			{`messages_fts MATCH ?`, ` AND s2.project = ?`, []any{"other"}},
+			{`messages_fts.rendered MATCH ?`, ` AND s2.started_at >= ?`, []any{"2026-07-01"}},
 		} {
-			args := []any{`"eligibleword"`}
-			if strings.Contains(where, "s2.project") {
-				args = append(args, "other")
-			} else if strings.Contains(where, "s2.started_at") {
-				args = append(args, "2026-07-01")
-			}
+			args := append([]any{`"eligibleword"`}, tc.filterArgs...)
+			where := tc.match + ` AND s2.deleted_at IS NULL AND m2.is_system = 0` + tc.filter
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, "messages_fts", where, args)
+			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args)
 			require.NoError(t, err)
 			assert.Equal(t, 2, q.queries)
 			if len(args) > 1 {
@@ -233,7 +236,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	})
 	t.Run("small posting list excludes hidden and deleted matches", func(t *testing.T) {
 		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`})
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`})
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
 		assert.Equal(t, 1, q.queries)
@@ -241,6 +244,49 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, "eligible-edge", page.Results[0].SessionID)
+	})
+	t.Run("small posting list filtered pages", func(t *testing.T) {
+		_, err := d.getWriter().ExecContext(ctx, `
+			INSERT INTO sessions(id, project, started_at, ended_at, deleted_at) VALUES
+			('page-a', 'pages', '2026-06-01', '2026-06-03', NULL),
+			('page-b', 'pages', '2026-06-01', '2026-06-02', NULL),
+			('page-c', 'pages', '2026-06-01', '2026-06-01', NULL),
+			('page-other', 'other', '2026-06-01', '2026-06-04', NULL),
+			('page-old', 'pages', '2026-05-01', '2026-05-02', NULL),
+			('page-deleted', 'pages', '2026-06-01', '2026-06-05', '2026-06-06'),
+			('page-hidden', 'pages', '2026-06-01', '2026-06-06', NULL);
+			INSERT INTO messages(session_id, ordinal, role, content, is_system) VALUES
+			('page-a', 0, 'user', 'pageword alpha', 0),
+			('page-b', 0, 'user', 'pageword bravo', 0),
+			('page-c', 0, 'user', 'pageword charl', 0),
+			('page-other', 0, 'user', 'pageword other', 0),
+			('page-old', 0, 'user', 'pageword older', 0),
+			('page-deleted', 0, 'user', 'pageword delet', 0),
+			('page-hidden', 0, 'user', 'pageword hidde', 1),
+			('page-a', 1, 'user', 'pageword pageword pageword', 1)`)
+		require.NoError(t, err)
+		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(math.MinInt64), floor)
+		assert.Equal(t, 1, q.queries)
+
+		filter := SearchFilter{Query: "pageword", Project: "pages", DateFrom: "2026-06-01", DateTo: "2026-06-30", Limit: 1}
+		for i, want := range []struct{ id, snippet string }{
+			{"page-a", "<mark>pageword</mark> alpha"}, {"page-b", "<mark>pageword</mark> bravo"}, {"page-c", "<mark>pageword</mark> charl"},
+		} {
+			page, err := d.Search(ctx, filter)
+			require.NoError(t, err)
+			require.Len(t, page.Results, 1)
+			assert.Equal(t, want.id, page.Results[0].SessionID)
+			assert.Equal(t, want.snippet, page.Results[0].Snippet)
+			if i < 2 {
+				require.Equal(t, i+1, page.NextCursor)
+			} else {
+				assert.Zero(t, page.NextCursor)
+			}
+			filter.Cursor = page.NextCursor
+		}
 	})
 	t.Run("image tier", func(t *testing.T) {
 		page, err := d.Search(ctx, SearchFilter{Query: "imageword", Limit: 1})

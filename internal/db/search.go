@@ -717,7 +717,7 @@ func (db *DB) searchAttempt(
 	var walk *searchRankWalk
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
-		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs)
+		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
