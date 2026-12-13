@@ -4537,6 +4537,18 @@ func TestCodexCodeModeExecCalls(t *testing.T) {
 		assert.Empty(t, calls[2].ResultEvents)
 	})
 
+	t.Run("escaped tool name still adds Edit calls", func(t *testing.T) {
+		script := strings.Replace(codeModeTwoFileScript, "tools.apply_patch(", `tools.apply_\u0070atch(`, 1)
+		require.NotEqual(t, codeModeTwoFileScript, script)
+		calls := parse(t, codeModeExecCall(t, "call_exec", script))[1].ToolCalls
+
+		assertToolCalls(t, calls, []ParsedToolCall{
+			{ToolUseID: "call_exec", ToolName: "exec", Category: "Bash"},
+			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
+			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
+		})
+	})
+
 	t.Run("runtime-built patch adds no Edit call", func(t *testing.T) {
 		calls := parse(t, codeModeExecCall(t, "call_exec", `await tools.apply_patch(makePatch());`))[1].ToolCalls
 

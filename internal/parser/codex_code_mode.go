@@ -308,14 +308,13 @@ func readCodeModeCall(call *js.CallExpr, consts map[*js.Var]string) (CodeModeCal
 	if !ok {
 		return CodeModeCall{}, false
 	}
-	read := CodeModeCall{Tool: string(prop.Data)}
+	var read CodeModeCall
+	read.Tool, _ = decodeJSStringLiteral(`"` + string(prop.Data) + `"`)
 	if len(call.Args.List) == 0 || call.Args.List[0].Rest {
 		return read, true
 	}
 	arg := unwrapJSGroup(call.Args.List[0].Value)
-	if str, ok := resolveJSStringExpr(arg, consts); ok {
-		read.Arg = str
-	}
+	read.Arg, _ = resolveJSStringExpr(arg, consts)
 	if obj, ok := arg.(*js.ObjectExpr); ok {
 		read.Fields = parseJSObjectExpr(obj, consts)
 	}
