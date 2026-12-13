@@ -667,6 +667,9 @@ type substringCandidateFilters struct {
 // a search's scope that the index may list before the branch scans instead.
 const substringIndexMaxShare = 4
 
+// Above this list size, reading a session batch costs less than probing the list.
+var substringCandidateBatchThreshold int64 = 1024
+
 // toolSubstringCandidateLimit bounds cached tool IDs independently of archive
 // size, with one extra ID to detect overflow.
 const toolSubstringCandidateLimit = 4_000_000
@@ -678,7 +681,7 @@ const toolSubstringGrowthFactor = 16
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
 // literal is too short, candidates exceed a quarter of its scoped rows, or a
-// tool candidate list exceeds toolLimit (4 million in production).
+// candidate list exceeds its cache limit.
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
@@ -729,18 +732,8 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
-		if n > branchLimit && branchLimit < scopeMessages/substringIndexMaxShare {
-			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
-			if err != nil {
-				return out, err
-			}
-			if selective {
-				*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
-			}
-			continue
-		}
 		if n <= branchLimit {
-			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+			*branch.filter = candidateFilter(branch.temp, "m", n)
 		}
 	}
 	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
@@ -843,11 +836,12 @@ func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp
 	return res.RowsAffected()
 }
 
-func candidateFilter(table, temp, alias, query string, n, limit int64) substringFilter {
-	if n <= limit {
-		return substringFilter{sql: " AND " + alias + ".id IN (SELECT id FROM " + temp + ")"}
+func candidateFilter(temp, alias string, n int64) substringFilter {
+	prefix := ""
+	if n > substringCandidateBatchThreshold {
+		prefix = "+"
 	}
-	return substringFilter{sql: " AND " + alias + ".id IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?)", args: []any{query}}
+	return substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")"}
 }
 
 // substringScopeMessages sums message_count over the sessions that from,
