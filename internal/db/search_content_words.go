@@ -224,11 +224,6 @@ type wordCandidate struct {
 	rank        float64
 }
 
-type wordScopeSession struct {
-	id       string
-	messages int
-}
-
 // contentWordFilter limits word ranking. sessionsWhere selects sessions on the
 // sessions table; where filters the message m and its session s, and may read
 // message content.
@@ -424,34 +419,16 @@ func queryIDSet(ctx context.Context, tx *sql.Tx, query string, args ...any) (map
 	return out, nil
 }
 
-// listWordScopeSessions lists sessions in filter's scope in exact recency
-// order (julianday(COALESCE(ended_at, started_at, ”)) DESC, id ASC), along
-// with a rank map and summed message count.
-func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter) ([]wordScopeSession, map[string]int, int64, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, message_count FROM sessions WHERE `+filter.sessionsWhere+`
-		ORDER BY julianday(COALESCE(ended_at, started_at, '')) DESC, id ASC`,
-		filter.sessionsArgs...,
-	)
+// listWordScopeSessions lists sessions in filter's scope in the order
+// listScopeSessions gives, along with a rank map and summed message count.
+func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter, sessionID string) ([]contentSession, map[string]int, int64, error) {
+	sessions, err := listScopeSessions(ctx, tx, filter.sessionsWhere, filter.sessionsArgs, sessionID)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("listing word search sessions: %w", err)
+		return nil, nil, 0, err
 	}
-	defer rows.Close()
-	var sessions []wordScopeSession
 	var totalMessages int64
-	for rows.Next() {
-		var s wordScopeSession
-		if err := rows.Scan(&s.id, &s.messages); err != nil {
-			return nil, nil, 0, fmt.Errorf("scanning word search session: %w", err)
-		}
-		sessions = append(sessions, s)
+	for _, s := range sessions {
 		totalMessages += int64(max(s.messages, 0))
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, 0, fmt.Errorf("reading word search sessions: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, 0, fmt.Errorf("closing word search sessions: %w", err)
 	}
 	ranks := make(map[string]int, len(sessions))
 	for i, s := range sessions {
@@ -782,7 +759,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if need <= 0 {
 		return nil, nil
 	}
-	sessions, sessionRank, scopeMessages, err := listWordScopeSessions(ctx, tx, filter)
+	sessions, sessionRank, scopeMessages, err := listWordScopeSessions(ctx, tx, filter, f.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -874,7 +851,7 @@ func selectWordPageFromExactSet(
 // the highest remaining tier fills offset+need.
 func selectRecencyWordPage(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords,
-	sessions []wordScopeSession, sessionRank map[string]int,
+	sessions []contentSession, sessionRank map[string]int,
 	where string, whereArgs []any, offset, need int,
 ) ([]ContentMatch, error) {
 	all := len(q.terms)
@@ -1295,7 +1272,7 @@ func populateRankedRowsTemp(ctx context.Context, tx *sql.Tx, rows []wordCandidat
 	return nil
 }
 
-func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []wordScopeSession) error {
+func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []contentSession) error {
 	for _, stmt := range []string{
 		`CREATE TEMP TABLE IF NOT EXISTS content_word_scope_sessions (id TEXT PRIMARY KEY) WITHOUT ROWID`,
 		`DELETE FROM content_word_scope_sessions`,
@@ -1322,7 +1299,7 @@ func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []wordS
 // DESC, then BM25 rank ASC). All heavy joins stay inside SQLite C code.
 func selectRankedWordPage(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords,
-	sessions []wordScopeSession, sessionRank map[string]int, scopeMessages int64,
+	sessions []contentSession, sessionRank map[string]int, scopeMessages int64,
 	where string, whereArgs []any, offset, need int,
 ) ([]ContentMatch, error) {
 	all := len(q.terms)
