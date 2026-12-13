@@ -399,7 +399,7 @@ func projectFromWorktreeLayouts(path string, includeGitFallbacks bool) string {
 			continue
 		}
 		parts := strings.Split(rest, string(filepath.Separator))
-		if layout.roborevCIBareLayout && isRoborevCIWorktreeLeaf(parts[0]) {
+		if layout.roborevCIBareLayout && IsRoborevCIWorktreeLeaf(parts[0]) {
 			return roborevCIBareProject
 		}
 		if len(parts) < layout.minParts {
@@ -421,7 +421,9 @@ func projectFromWorktreeLayouts(path string, includeGitFallbacks bool) string {
 	return ""
 }
 
-func isRoborevCIWorktreeLeaf(name string) bool {
+// IsRoborevCIWorktreeLeaf reports whether name matches a bare roborev CI
+// worktree directory leaf (roborev-ci-<jobID>-<id>) without a parent repo name.
+func IsRoborevCIWorktreeLeaf(name string) bool {
 	rest, ok := strings.CutPrefix(name, "roborev-ci-")
 	if !ok {
 		return false

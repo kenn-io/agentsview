@@ -200,6 +200,7 @@ func (db *DB) ApplyWorktreeReclassification(
 			"committing worktree reclassification apply: %w", err,
 		)
 	}
+	db.bumpWorktreeMappingVersion()
 
 	preview := worktreeReclassificationPreviewFromEvaluation(
 		acceptedToken,

@@ -241,6 +241,22 @@ func (e *Engine) resyncBuildLocked(
 		restoreSkipCache()
 		return SyncStats{Aborted: true}, err
 	}
+	if err := newDB.CopyWorktreeProjectMappingsFrom(ctx, origPath); err != nil {
+		log.Printf("resync: pre-sync copy worktree mappings: %v", err)
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		stats = SyncStats{
+			Aborted: true,
+			Warnings: []string{
+				"resync failed: copy worktree mappings: " + err.Error(),
+			},
+		}
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, err
+	}
 
 	// 2b. Copy excluded session IDs from the old DB so that
 	// UpsertSession skips permanently deleted sessions during

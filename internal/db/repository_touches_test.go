@@ -40,6 +40,25 @@ func TestMergeRepositoryTouchEvidencePreservesFreshOrderAndAmbiguity(t *testing.
 	local.Identity = &localIdentity
 	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{local, b}, []export.ProjectReference{a}))
 	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{a, b}, []export.ProjectReference{a}))
+
+	// Neighbor-recovered touch fills empty saved touches but never overwrites
+	// saved evidence for the same checkout; a live touch replaces it.
+	neighborB := testTouch("b")[0]
+	neighborB.Identity.RootKey = "root-a"
+	neighborB.LocalRecoveredFromNeighbor = true
+	assert.Equal(t, []export.ProjectReference{neighborB}, MergeRepositoryTouchEvidence(nil, []export.ProjectReference{neighborB}))
+	assert.Equal(t, []export.ProjectReference{a}, MergeRepositoryTouchEvidence([]export.ProjectReference{a}, []export.ProjectReference{neighborB}))
+	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{a, b}, []export.ProjectReference{neighborB, b}))
+	assert.Equal(t, []export.ProjectReference{a}, MergeRepositoryTouchEvidence([]export.ProjectReference{neighborB}, []export.ProjectReference{a}))
+
+	encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: []export.ProjectReference{neighborB}})
+	require.NoError(t, err)
+	raw, ok := encoded.(string)
+	require.True(t, ok)
+	artifactRefs, err := decodeArtifactRepositoryTouches(raw)
+	require.NoError(t, err)
+	require.Len(t, artifactRefs, 1)
+	assert.False(t, artifactRefs[0].LocalRecoveredFromNeighbor)
 }
 
 // savedTouchLabels returns the final touch label of each call with evidence,
