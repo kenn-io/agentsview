@@ -184,9 +184,6 @@ func outputDigest(providers map[string]map[string]string) (string, string, error
 }
 
 func TestParsedOutputMatchesDataVersion(t *testing.T) {
-	local := time.Local                      //nolint:forbidigo // Pin local parser timestamps for a stable digest.
-	time.Local = time.UTC                    //nolint:forbidigo // Pin local parser timestamps for a stable digest.
-	t.Cleanup(func() { time.Local = local }) //nolint:forbidigo // Restore the test process timezone.
 	providers := make(map[string]map[string]string)
 	for _, factory := range parser.ProviderFactories() {
 		agent := factory.Definition().Type

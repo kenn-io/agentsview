@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,6 +17,10 @@ var sharedParserFixtureRoots = struct {
 }{}
 
 func TestMain(m *testing.M) {
+	// Stored-output digests depend on the zone of local wall-clock timestamps.
+	// Set it before any test starts: goroutines left by earlier tests read
+	// time.Local, so a write during a test is a data race.
+	time.Local = time.UTC //nolint:forbidigo // Pin local parser timestamps for stable digests.
 	var err error
 	sharedParserFixtureTempDir, err = os.MkdirTemp("", "agentsview-parser-fixtures-*")
 	if err != nil {

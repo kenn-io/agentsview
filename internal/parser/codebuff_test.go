@@ -1590,19 +1590,8 @@ func TestAgentByPrefix_FreebuffAlias(t *testing.T) {
 // parser to drift back to the session directory's original date
 // for any time-only message that followed a real boundary.
 func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
-	// Pin time.Local to UTC so the session-date parse and the
-	// time-only message reconstruction are deterministic regardless
-	// of the host TZ. t.Setenv only triggers a TZ reload on the next
-	// time.Local access, and earlier tests in the package can cache
-	// the location before this runs; assigning time.Local directly
-	// and restoring it on cleanup is the only reliable way to pin
-	// the state for this single test without touching package init.
-	origLocal := time.Local                      //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-	t.Cleanup(func() { time.Local = origLocal }) //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-	time.Local = time.UTC                        //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-
 	sessionID := "2026-07-15T22-00-00.000Z"
-	sessionDate := parseCodebuffSessionDate(sessionID)
+	sessionDate := parseCodebuffSessionDateIn(sessionID, time.UTC)
 	require.Equal(t, 2026, sessionDate.Year())
 	require.Equal(t, time.July, sessionDate.Month())
 	require.Equal(t, 15, sessionDate.Day())
@@ -1659,15 +1648,7 @@ func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
 // so the first message could never roll over midnight and was stamped
 // July 16 00:01, skewing StartedAt.
 func TestParseCodebuffMessages_FirstMessageMidnightRollover(t *testing.T) {
-	// Pin time.Local to a fixed UTC-7 zone so the session-date parse
-	// and the time-only reconstruction are deterministic regardless of
-	// the host TZ (same pinning approach as the mixed-format rollover
-	// test above).
-	origLocal := time.Local                       //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-	t.Cleanup(func() { time.Local = origLocal })  //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-	time.Local = time.FixedZone("UTC-7", -7*3600) //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
-
-	sessionDate := parseCodebuffSessionDate("2026-07-17T06-58-00.000Z")
+	sessionDate := parseCodebuffSessionDateIn("2026-07-17T06-58-00.000Z", time.FixedZone("UTC-7", -7*3600))
 	require.Equal(t, 16, sessionDate.Day(), "06:58 UTC is 23:58 on July 16 in UTC-7")
 	require.Equal(t, 23, sessionDate.Hour())
 

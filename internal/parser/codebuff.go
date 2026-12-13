@@ -673,21 +673,27 @@ func IsCodebuffTimestamp(s string) bool {
 // The returned time is always in the local timezone so that time-only
 // message timestamps (HH:MM PM) combine correctly with the date.
 func parseCodebuffSessionDate(sessionID string) time.Time {
+	return parseCodebuffSessionDateIn(sessionID, time.Local) //nolint:forbidigo // Codebuff combines local wall-clock message times with the session date.
+}
+
+// parseCodebuffSessionDateIn is parseCodebuffSessionDate with loc as the
+// local timezone.
+func parseCodebuffSessionDateIn(sessionID string, loc *time.Location) time.Time {
 	// Try full ISO format with milliseconds and Z suffix.
 	if ts, err := time.Parse("2006-01-02T15-04-05.999Z", sessionID); err == nil {
-		return ts.In(time.Local) //nolint:forbidigo // Codebuff combines local wall-clock message times with the session date.
+		return ts.In(loc)
 	}
 	// Try without milliseconds.
 	if ts, err := time.Parse("2006-01-02T15-04-05Z", sessionID); err == nil {
-		return ts.In(time.Local) //nolint:forbidigo // Codebuff combines local wall-clock message times with the session date.
+		return ts.In(loc)
 	}
 	// Try with milliseconds, no Z. Interpret as local time since
 	// codebuff records wall-clock timestamps without a UTC offset.
-	if ts, err := time.ParseInLocation("2006-01-02T15-04-05.999", sessionID, time.Local); err == nil { //nolint:forbidigo // Codebuff combines local wall-clock message times with the session date.
+	if ts, err := time.ParseInLocation("2006-01-02T15-04-05.999", sessionID, loc); err == nil {
 		return ts
 	}
 	// Try basic ISO date only.
-	if ts, err := time.ParseInLocation("2006-01-02", sessionID, time.Local); err == nil { //nolint:forbidigo // Codebuff combines local wall-clock message times with the session date.
+	if ts, err := time.ParseInLocation("2006-01-02", sessionID, loc); err == nil {
 		return ts
 	}
 	return time.Time{}
