@@ -235,12 +235,9 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			wantSnapshot := "example.com/team/api"
 			if tc.noRecorded {
 				wantSnapshot = "example.com/team/replacement"
-				assert.Equal(t, !tc.nested, snapshots[0].PathExact)
 			}
 			assert.Equal(t, wantSnapshot, snapshots[0].NormalizedRemote)
-			if tc.nested {
-				assert.False(t, snapshots[0].PathExact)
-			}
+			assert.Equal(t, !tc.nested, snapshots[0].PathExact)
 		})
 	}
 }
