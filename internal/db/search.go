@@ -696,12 +696,16 @@ func (db *DB) searchAttempt(
 	if walked {
 		messages := 0
 		for i, n := range recentMessages {
-			if messages += n; messages >= recencyWalkMaxMessages {
-				capped = true
-				exhausted = exhausted && i == len(recentIDs)-1
-				recentIDs = recentIDs[:i+1]
+			if messages+n > recencyWalkMaxMessages {
+				capped, exhausted = true, false
+				recentIDs = recentIDs[:i]
 				break
 			}
+			messages += n
+		}
+		// The newest session alone is over budget.
+		if len(recentIDs) == 0 {
+			return SearchPage{}, true, false, nil
 		}
 		if _, err := populateBatchTemp(ctx, tx, recentIDs, 0, false, wordIntervalGap); err != nil {
 			return SearchPage{}, false, false, err

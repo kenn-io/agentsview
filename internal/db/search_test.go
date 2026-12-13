@@ -906,6 +906,29 @@ func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
 	assert.EqualValues(t, 1, walks.reads.Load())
 }
 
+func TestSearchRecencyWalkSkipsOversizedNewestSession(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencyWalkMaxMessages = 2
+	_, err := d.getWriter().ExecContext(t.Context(),
+		`UPDATE sessions SET message_count = 3 WHERE id = 'new1'`)
+	require.NoError(t, err)
+	f := SearchFilter{Query: "alpha", Sort: "recency", Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	// Loading a batch and walking it both read content_word_batch.
+	batches := recordReads(t, d, "content_word_batch")
+
+	_, retry, walkMore, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.False(t, walkMore)
+	got, err := d.Search(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Zero(t, batches.reads.Load())
+}
+
 func TestSearchRecencyWalkSkipped(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
