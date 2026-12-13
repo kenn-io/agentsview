@@ -1363,9 +1363,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 			(existing == export.ProjectResolutionAmbiguous ||
 				(existing == export.ProjectResolutionResolved &&
 					strings.TrimSpace(existingRemote) == ""))
-		// A recorded URL supersedes a checkout-derived URL when this parse
-		// also proves the session's own cwd. Keep earlier source URLs intact.
-		sourceOverridesCheckout = obs.SourceRecorded && obs.PathExact && obs.GitRemote != "" &&
+		// A recorded URL supersedes a checkout URL when this cwd is verified
+		// or the stored path is unverified. Keep earlier source URLs intact.
+		sourceOverridesCheckout = obs.SourceRecorded && (obs.PathExact || !existingPathExact) && obs.GitRemote != "" &&
 			existing == export.ProjectResolutionResolved && existingRemote != "" &&
 			existingNormalizedRemote != obs.NormalizedRemote &&
 			(existingRecordedRemote == "" || existingRecordedRemote == obs.GitRemote)
