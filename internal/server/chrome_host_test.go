@@ -230,6 +230,34 @@ func TestClaudeAIChromeStatusArchiveChecks(t *testing.T) {
 	}
 }
 
+func TestClaudeAIChromeSetup(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		opts     []Option
+		readOnly bool
+		status   int
+		want     string
+	}{
+		{"folder", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, false, http.StatusOK, `"folder":"/data/chrome/extension"`},
+		{"failed", []Option{WithChromeSetup(func() (string, error) { return "", errors.New("extension assets missing") })}, false, http.StatusInternalServerError, "extension assets missing"},
+		{"unavailable", nil, false, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+		{"read only", []Option{WithChromeSetup(func() (string, error) { return "/data/chrome/extension", nil })}, true, http.StatusNotImplemented, "Chrome setup is not available from this server"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := testServer(t, 5*time.Second, tt.opts...)
+			if tt.readOnly {
+				srv.db = chromeStatusStore{Store: srv.db, readOnly: true}
+			}
+			response := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/claude-ai/chrome", nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			srv.mux.ServeHTTP(response, req)
+			assert.Equal(t, tt.status, response.Code)
+			assert.Contains(t, response.Body.String(), tt.want)
+		})
+	}
+}
+
 func TestChromeHostLocalOnly(t *testing.T) {
 	for _, tt := range []struct {
 		name, method, route, remote, forwarded, body string
@@ -241,6 +269,7 @@ func TestChromeHostLocalOnly(t *testing.T) {
 		{"forwarded", http.MethodPost, "/api/v1/import/claude-ai/sync?browser=chrome", "127.0.0.1:1234", "for=192.0.2.10", "Chrome Sync requires a local connection", true, http.StatusForbidden},
 		{"repeated browser", http.MethodPost, "/api/v1/import/claude-ai/sync?browser&browser=chrome", "192.0.2.10:1234", "", `expected value to be one of \"chrome\" (query.browser: true)`, true, http.StatusBadRequest},
 		{"status", http.MethodGet, "/api/v1/import/claude-ai/chrome", "192.0.2.10:1234", "", "Chrome Sync requires a local connection", true, http.StatusForbidden},
+		{"setup", http.MethodPost, "/api/v1/import/claude-ai/chrome", "192.0.2.10:1234", "", "Chrome Sync requires a local connection", true, http.StatusForbidden},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -453,6 +482,58 @@ func TestChromeHostAcceptRetries(t *testing.T) {
 		assert.Contains(t, output.String(), "temporary accept failure")
 		assert.NotContains(t, output.String(), net.ErrClosed.Error())
 	})
+}
+
+// Concurrent calls to ServeChromeHost all return nil, and the endpoint keeps
+// accepting connections afterward.
+func TestChromeHostServeConcurrent(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		srv.chrome.shutdown()
+		require.NoError(t, os.RemoveAll(dir))
+	})
+	socket := filepath.Join(dir, "chrome", "host.sock")
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	const n = 5
+	errs := make(chan error, n)
+	for range n {
+		go func() { errs <- srv.ServeChromeHost(ctx, socket) }()
+	}
+	for range n {
+		require.NoError(t, <-errs)
+	}
+	again, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
+	require.NoError(t, err)
+	require.NoError(t, again.Close())
+}
+
+// A second Set up Chrome click returns nil and leaves the connected extension
+// alone: the first endpoint keeps its socket and connection.
+func TestChromeHostServeTwice(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	socket, conn := testChromeConnection(t, srv)
+	require.NoError(t, srv.ServeChromeHost(t.Context(), socket))
+	// The extension still answers requests over its original connection.
+	finished := make(chan error, 1)
+	go func() {
+		response, err := srv.chrome.fetch(t.Context(), "claude-ai", "/api/organizations")
+		if err == nil {
+			assert.Equal(t, "[]", string(response.Body))
+		}
+		finished <- err
+	}()
+	id, path := readChromeRequest(t, conn)
+	require.Equal(t, "/api/organizations", path)
+	writeChromeReply(t, conn, id, 200, "[]")
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "fetch did not finish over the existing connection")
+	}
 }
 
 func TestChromeHostCloseRemovesEndpointFiles(t *testing.T) {

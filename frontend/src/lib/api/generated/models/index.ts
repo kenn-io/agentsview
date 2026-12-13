@@ -33,6 +33,7 @@ export * from "./chatGPTProjectConfig.ts";
 export * from "./chatGPTProjectSaveInputBody.ts";
 export * from "./chatGPTProjectSelectionInputBody.ts";
 export * from "./chatGPTProjectState.ts";
+export * from "./chromeSetupOutputBody.ts";
 export * from "./chromeStatusOutputBody.ts";
 export * from "./codexcloudHomeStatus.ts";
 export * from "./commitSessionsInputBody.ts";
