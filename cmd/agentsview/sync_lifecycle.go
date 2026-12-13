@@ -53,6 +53,8 @@ func completeWorkerStartupReconciliation(
 		queueRetry(gapReconciliationRetryBatch(gapErr))
 		if deferred, ok := gapErr.(interface{ ReconciliationRetryDeferOnly() bool }); ok && deferred.ReconciliationRetryDeferOnly() {
 			gapErr = nil
+		} else if yielded, ok := gapErr.(interface{ ReconciliationRetryYieldOnly() bool }); ok && yielded.ReconciliationRetryYieldOnly() {
+			gapErr = nil
 		}
 	}
 	record(workerStats, gapErr)

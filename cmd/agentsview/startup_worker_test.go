@@ -84,6 +84,22 @@ func (f startupReconcilerFunc) ReconcileStartupWatchRoots(ctx context.Context, r
 	return f(ctx, roots, full)
 }
 
+type yieldOnlyGapError struct{}
+
+func (yieldOnlyGapError) Error() string                      { return "yielded" }
+func (yieldOnlyGapError) ReconciliationRetryYieldOnly() bool { return true }
+
+func TestCompleteWorkerStartupReconciliationYieldQueuesRetry(t *testing.T) {
+	queued := false
+	recorded := errors.New("not recorded")
+	completeWorkerStartupReconciliation(t.Context(), []string{"/sessions"}, syncpkg.SyncStats{}, func(bool) {},
+		startupReconcilerFunc(func(context.Context, []string, bool) error { return yieldOnlyGapError{} }),
+		func(syncpkg.WatchBatch) { queued = true },
+		func(_ syncpkg.SyncStats, err error) { recorded = err })
+	assert.True(t, queued)
+	assert.NoError(t, recorded)
+}
+
 func TestCompleteWorkerStartupReconciliationLogsLifecycle(t *testing.T) {
 	tests := []struct {
 		name        string

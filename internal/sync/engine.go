@@ -5004,7 +5004,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			ctx, page, providers, force,
 		)
 		if err != nil {
-			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok && ctx.Value(startupReconciliationKey{}) == true {
+			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
 				for _, candidate := range page {
 					if candidate.Path == missing.path {
 						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
@@ -5037,7 +5037,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 					onProgress(p)
 				}
 			},
-			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true},
+			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: true},
 		)
 		op.recordStats(pageStats)
 		op.setPhase("baselines")
@@ -5206,6 +5206,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			completed:   completedScopes,
 			cause:       discoveryErr,
 			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
+			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
 		}
 		if yielded && incomplete.retryCauses == "" {
@@ -5893,6 +5894,7 @@ type incompleteReconciliationError struct {
 	completed []reconciliationProviderScope
 	cause     error
 	deferOnly bool
+	yieldOnly bool
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
@@ -5922,6 +5924,10 @@ func (e *incompleteReconciliationError) Unwrap() error { return e.cause }
 
 func (e *incompleteReconciliationError) ReconciliationRetryDeferOnly() bool {
 	return e.deferOnly
+}
+
+func (e *incompleteReconciliationError) ReconciliationRetryYieldOnly() bool {
+	return e.yieldOnly
 }
 
 func (e *incompleteReconciliationError) ReconciliationRetryRoots() []string {

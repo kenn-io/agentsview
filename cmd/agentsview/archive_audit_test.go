@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -132,6 +133,50 @@ func TestArchiveAuditRetriesRequiredRebuild(t *testing.T) {
 	}
 }
 
+func TestArchiveAuditRetriesPendingSync(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                    string
+		startupReady, upgradePending, discoveryComplete, failed bool
+		wantReady, wantErr                                      bool
+	}{
+		{name: "startup completes despite file failure", discoveryComplete: true, failed: true, wantReady: true},
+		{name: "incomplete discovery retries", failed: true, wantErr: true},
+		{name: "pending upgrade retries", startupReady: true, upgradePending: true, discoveryComplete: true, wantReady: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			if tc.upgradePending {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+					return err
+				}))
+			}
+			engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
+			t.Cleanup(engine.Close)
+			if tc.startupReady {
+				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+			}
+			var mode string
+			restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				mode = req.Mode
+				result := workerResult{Status: "ok", DiscoveryComplete: tc.discoveryComplete}
+				if tc.failed {
+					result.Status = "failed"
+					result.Failed = 1
+					return result, errors.New("worker failed")
+				}
+				return result, nil
+			})
+			defer restore()
+			err := runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil)
+			assert.Equal(t, tc.wantErr, err != nil)
+			assert.Equal(t, "sync", mode)
+			assert.Equal(t, tc.wantReady, engine.StartupReconciled())
+		})
+	}
+}
+
 func TestArchiveAuditPublishesAndClearsWorkerProgress(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
@@ -139,6 +184,7 @@ func TestArchiveAuditPublishesAndClearsWorkerProgress(t *testing.T) {
 		ProgressStallAfter: time.Nanosecond,
 	})
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	workerStarted := make(chan struct{})
 	emitProgress := make(chan struct{}, 1)
 	progressSeen := make(chan struct{})
@@ -220,6 +266,7 @@ func TestArchiveAuditEmitsOnDataChange(t *testing.T) {
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	em := &scopedEmitter{scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -248,6 +295,7 @@ func TestArchiveAuditReloadsParentSkipCacheAfterWorkerTombstones(t *testing.T) {
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{hashKey: 123}))
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	require.Contains(t, engine.SnapshotSkipCache(), hashKey)
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -285,6 +333,7 @@ func TestArchiveAuditReloadsSkipCacheOnLostTerminalResult(t *testing.T) {
 	require.NoError(t, database.ReplaceSkippedFiles(t.Context(), map[string]int64{hashKey: 123}))
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	require.Contains(t, engine.SnapshotSkipCache(), hashKey)
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -315,6 +364,7 @@ func TestArchiveAuditEmitsOnPartialSuccess(t *testing.T) {
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	em := &scopedEmitter{scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -343,6 +393,8 @@ func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
 	database, lock := openTestWriteDB(t, cfg)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
 	t.Cleanup(engine.Close)
+	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+	lastSync := engine.LastSync()
 	em := &scopedEmitter{scopes: make(chan string, 1)}
 
 	restore := stubLaunchSyncWorker(t, func(
@@ -354,7 +406,7 @@ func TestArchiveAuditSurfacesWorkerFailureWithoutFallback(t *testing.T) {
 
 	err := runArchiveAudit(t.Context(), cfg, engine, database, lock, em, nil)
 	require.Error(t, err, "a failed audit must surface the error for retry")
-	assert.True(t, engine.LastSync().IsZero(),
+	assert.Equal(t, lastSync, engine.LastSync(),
 		"a failed audit must not fall back to an in-process sync")
 	select {
 	case <-em.scopes:
@@ -442,9 +494,11 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 		stale   bool
 		battery bool
 		idle    bool
+		pending bool
 		want    attempt
 	}{
 		{name: "current", want: attempt{archiveAuditInterval, "audit"}},
+		{name: "pending startup", pending: true, want: attempt{archiveAuditRetryInitial, "sync"}},
 		{name: "battery", battery: true, want: attempt{archiveAuditInterval + 3*batteryRecheckInterval, "audit"}},
 		{name: "required on battery", battery: true, stale: true, want: attempt{archiveAuditRetryInitial, "resync-build"}},
 		{name: "required while idle", idle: true, stale: true, want: attempt{archiveAuditRetryInitial + batteryRecheckInterval, "resync-build"}},
@@ -474,6 +528,9 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 				defer restore()
 				engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
 				defer engine.Close()
+				if !tc.pending {
+					engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+				}
 				ingestion := &daemonIngestion{paused: tc.idle}
 				done := make(chan struct{})
 				go func() {
@@ -505,6 +562,36 @@ func TestStartArchiveAuditSelectsFirstDelay(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestStartArchiveAuditPendingSyncBacksOffToDaily(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfigWithClaudeFixture(t)
+		database, lock := openTestWriteDB(t, cfg)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
+		defer engine.Close()
+		attempts := make(chan time.Time, 1)
+		restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+			attempts <- time.Now()
+			return workerResult{}, errors.New("worker stopped")
+		})
+		defer restore()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			startArchiveAudit(ctx, cfg, engine, database, lock, nil, nil, nil, nil, nil)
+		}()
+		previous := time.Now()
+		for _, delay := range []time.Duration{time.Hour, time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 16 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
+			next := <-attempts
+			assert.Equal(t, delay, next.Sub(previous))
+			previous = next
+		}
+		cancel()
+		<-done
+	})
 }
 
 // TestArchiveAuditLoopStopsOnContextCancel guards the shutdown path: a cancelled

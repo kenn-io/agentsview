@@ -3808,17 +3808,33 @@ func startArchiveAudit(
 	if startupReady != nil {
 		first = 0
 	}
+	firstWait := true
 	runArchiveAuditLoop(
 		ctx,
 		first,
 		func(ctx context.Context, delay time.Duration) bool {
-			timer := time.NewTimer(delay)
+			remaining := delay
+			step := delay
+			if firstWait && delay == archiveAuditInterval && !cfg.NoSync {
+				step = archiveAuditRetryInitial
+			}
+			firstWait = false
+			timer := time.NewTimer(step)
 			defer timer.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return false
 				case <-timer.C:
+					remaining -= step
+					if remaining > 0 {
+						pending, err := database.ScopedUpgradePending(ctx)
+						if err == nil && engine.StartupReconciled() && !pending {
+							step = min(archiveAuditRetryInitial, remaining)
+							timer.Reset(step)
+							continue
+						}
+					}
 					if ingestion != nil && !ingestion.Active() {
 						timer.Reset(batteryRecheckInterval)
 						continue
@@ -3934,6 +3950,27 @@ func runArchiveAudit(
 		close(startupReady)
 	}
 	if cfg.NoSync {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return err
+	}
+	if !engine.StartupReconciled() || pending {
+		stats, ran, syncErr := runWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil)
+		if ran && syncErr != nil && ctx.Err() == nil && stats.AuthoritativeDiscoveryComplete() {
+			engine.RecordStartupReconciled(stats, nil)
+		}
+		pending, err = database.ScopedUpgradePending(ctx)
+		if err != nil {
+			return err
+		}
+		if !engine.StartupReconciled() || pending {
+			if syncErr != nil {
+				return syncErr
+			}
+			return errors.New("startup or upgrade reconciliation remains pending")
+		}
 		return nil
 	}
 	result, err := runWorkerWritePass(
