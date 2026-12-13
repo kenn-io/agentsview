@@ -3,6 +3,7 @@ package server_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +19,40 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+const (
+	t3TestOrchestrator = "11111111-1111-4111-8111-111111111111"
+	t3TestChild        = "22222222-2222-4222-8222-222222222222"
+)
+
+func TestServerTestsIgnoreInheritedT3Data(t *testing.T) {
+	if os.Getenv("AGENTSVIEW_TEST_T3_CHILD") == "1" {
+		te := newT3NoSyncServer(t)
+		assertStatus(t, te.post(t, "/api/v1/sync", "{}"), http.StatusOK)
+		for _, id := range []string{t3TestOrchestrator, t3TestChild} {
+			session, err := te.db.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+		}
+		children, err := te.db.GetChildSessions(t.Context(), t3TestOrchestrator)
+		require.NoError(t, err)
+		assert.Empty(t, children)
+		return
+	}
+
+	home := t.TempDir()
+	statePath := filepath.Join(home, "userdata", "statev2.sqlite")
+	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
+	dbtest.WriteT3Delegations(t, statePath, t3TestOrchestrator, map[string]dbtest.T3Delegate{
+		"claude": {Driver: "claudeAgent", NativeID: t3TestChild},
+	})
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestServerTestsIgnoreInheritedT3Data$")
+	cmd.Env = append(os.Environ(), "T3CODE_HOME="+home, "AGENTSVIEW_TEST_T3_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+}
 
 // A daemon started with --no-sync registers no background T3 job, so every
 // manual sync that ingests local sessions, normal or full, must replay the T3
@@ -45,22 +80,22 @@ func TestManualSyncNoSyncDaemonReplaysT3Delegations(t *testing.T) {
 // files, so a replay finds them only after a manual sync has ingested them.
 func newT3NoSyncEnv(t *testing.T) (*testEnv, string) {
 	t.Helper()
-	const (
-		orchestrator = "11111111-1111-4111-8111-111111111111"
-		child        = "22222222-2222-4222-8222-222222222222"
-	)
 	t.Setenv("T3CODE_HOME", filepath.Join(t.TempDir(), "t3"))
 	statePath := config.T3StateDBPath()
 	require.NoError(t, os.MkdirAll(filepath.Dir(statePath), 0o755))
-	dbtest.WriteT3Delegations(t, statePath, orchestrator, map[string]dbtest.T3Delegate{
-		"claude": {Driver: "claudeAgent", NativeID: child},
+	dbtest.WriteT3Delegations(t, statePath, t3TestOrchestrator, map[string]dbtest.T3Delegate{
+		"claude": {Driver: "claudeAgent", NativeID: t3TestChild},
 	})
+	return newT3NoSyncServer(t), t3TestOrchestrator
+}
 
+func newT3NoSyncServer(t *testing.T) *testEnv {
+	t.Helper()
 	// The sessions exist only as files, so the replay finds them only if it
 	// runs after the manual sync has ingested them.
 	dir := t.TempDir()
 	claudeDir := filepath.Join(dir, "claude")
-	for _, id := range []string{orchestrator, child} {
+	for _, id := range []string{t3TestOrchestrator, t3TestChild} {
 		path := filepath.Join(claudeDir, "project", id+".jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		content := testjsonl.NewSessionBuilder().
@@ -87,5 +122,5 @@ func newT3NoSyncEnv(t *testing.T) (*testEnv, string) {
 		server.WithReplicas(postgres.Backend{}, clickhouse.Backend{}))
 	te := &testEnv{srv: srv, handler: wrapTestHandler(cfg, srv.Handler()), db: database, dataDir: dir}
 
-	return te, orchestrator
+	return te
 }
