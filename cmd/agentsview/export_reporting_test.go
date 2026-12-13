@@ -132,6 +132,32 @@ func TestExportMarkedDayRefresh(t *testing.T) {
 	})
 }
 
+func TestExportDigestNoticesMarkerChange(t *testing.T) {
+	path := filepath.Join(testDataDir(t), "sessions.db")
+	session := db.Session{ID: "folder-session", Project: "notes", Machine: "local", Agent: "codex", StartedAt: dbtest.Ptr("2026-07-28T12:00:00Z"), EndedAt: dbtest.Ptr("2026-07-28T12:01:00Z")}
+	save := func(startCwd string) {
+		database := dbtest.OpenTestDBAt(t, path)
+		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+		session.StartCwd = startCwd
+		require.NoError(t, database.UpsertSession(t.Context(), session))
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), session.ID, []db.UsageEvent{{SessionID: session.ID, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
+		require.NoError(t, database.Close())
+	}
+	digest := func() string {
+		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)),
+			"export", "digest", "--from", "2026-07-28", "--to", "2026-07-28", "--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example")
+		require.NoError(t, err)
+		var got export.ReportingDigest
+		require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+		require.Len(t, got.Days, 1)
+		return got.Days[0].DayDigest
+	}
+	save("")
+	unmarked := digest()
+	save("/home/example")
+	assert.NotEqual(t, unmarked, digest())
+}
+
 func TestExportHourRejectsOpenAndMalformedPeriods(t *testing.T) {
 	seedExportReportingArchive(t)
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)

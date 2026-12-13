@@ -44,6 +44,7 @@ type ReportingDigestExportOptions struct {
 	SchemaVersion int
 	ProjectKeys   []string
 	Bucket        string
+	StartFolders  []string
 
 	afterSnapshot   func()
 	afterSourceLoad func(reportingSourceLoadStats)
@@ -243,7 +244,7 @@ func (db *DB) ExportReportingDigest(
 
 	source, err := db.loadReportingExportSnapshot(
 		ctx, from, unionEnd, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		nil, opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return nil, err

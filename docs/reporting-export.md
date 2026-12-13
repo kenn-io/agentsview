@@ -27,8 +27,8 @@ By default, `hour`, `day`, and `digest` use schema version 3, and you can also
 pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
 evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code, Codex,
-and Antigravity CLI replies to repositories their tools touched. Schema 9 adds
-optional start folder attribution. Versions 1, 2,
+and Antigravity CLI replies to repositories their tools touched. Schema 9 keeps
+schema 8's attribution and adds optional start folder attribution. Versions 1, 2,
 and 4 are no longer available. Any unsupported schema version fails before the
 command opens the archive or writes output. If your integration is pinned to
 version 1 or 2, update it to version 3; if it is pinned to version 4, update it
@@ -172,7 +172,7 @@ conversation IDs separately. Mirrors apply the same reconciliation rule, and
 `key` remains the fingerprint for every conversation. A later fetch fills a
 missing conversation ID.
 
-Schemas 7 and 8 report Codex Cloud chats under `codex-cloud-account:<key>`.
+Schemas 7 through 9 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
 ChatGPT login downloads the same chats. `<key>` is the 32-character hex account
 key that AgentsView derives from the login's workspace and user IDs, and it
@@ -428,12 +428,14 @@ same SQLite transaction as activity and usage, and includes it in the hour
 digest. It never contains session IDs or raw filesystem paths. Empty hours carry
 an empty catalog, and standalone usage has no project identity.
 
-For a schema 9 day export with `--by-machine`, repeat `--mark-start-folder PATH`
+For a schema 9 export with `--by-machine`, repeat `--mark-start-folder PATH`
 to mark projects whose contributors all started in one of those exact local
 folders and were charged to their own project. Marked entries contain
 `start_folder_only: true` in the combined hour and local machine part. Remote
 machine parts remain unmarked. An absent field means the condition was not
 proven. Paths are not included in the export.
+The folders change hour and day digests, so pass the same ones to `hour`, `day`,
+and `digest`.
 Start-folder evidence currently comes from Claude Code and Codex sessions.
 Projects with contributions from other agents or sessions without stored start
 folders, including older sessions awaiting reparse, remain unmarked.

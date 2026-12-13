@@ -494,7 +494,7 @@ func validateReportingBuckets(
 	return nil
 }
 
-// ValidateReportingStartFolders checks the day export attribution options.
+// ValidateReportingStartFolders checks the start folder attribution options.
 func ValidateReportingStartFolders(schema int, byMachine bool, folders []string) error {
 	if len(folders) > 0 && (schema != ReportingStartFolderSchemaVersion || !byMachine) {
 		return errors.New("--mark-start-folder requires --schema-version 9 and --by-machine")

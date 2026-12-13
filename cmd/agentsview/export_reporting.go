@@ -33,12 +33,12 @@ type reportingExportFlags struct {
 	projectKeys   []string
 	bucket        string
 	byMachine     bool
+	startFolders  []string
 }
 
 func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
-	flags := &reportingExportFlags{
-		profile: bindExportProfile(command),
-	}
+	flags := &reportingExportFlags{profile: bindExportProfile(command)}
+	command.Flags().StringArrayVar(&flags.startFolders, "mark-start-folder", nil, "mark projects whose work all started in this folder (repeatable)")
 	command.Flags().IntVar(
 		&flags.schemaVersion,
 		"schema-version",
@@ -58,10 +58,27 @@ func (f *reportingExportFlags) validate() (time.Duration, error) {
 	if !export.IsSupportedReportingSchemaVersion(f.schemaVersion) {
 		return 0, fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion)
 	}
-	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
+	if err := f.validateScope(); err != nil {
 		return 0, err
 	}
 	return export.ParseReportingBucket(f.schemaVersion, f.bucket)
+}
+
+// validateScope checks the options that choose what an export reports.
+func (f *reportingExportFlags) validateScope() error {
+	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
+		return err
+	}
+	return export.ValidateReportingStartFolders(f.schemaVersion, f.byMachine, f.startFolders)
+}
+
+// dayOptions selects the day document that hour and day exports print from.
+func (f *reportingExportFlags) dayOptions(date, now time.Time) db.ReportingExportOptions {
+	return db.ReportingExportOptions{
+		Date: date, Now: now, SchemaVersion: f.schemaVersion,
+		ProjectKeys: f.projectKeys, Bucket: f.bucket, ByMachine: f.byMachine,
+		StartFolders: f.startFolders,
+	}
 }
 
 func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
@@ -88,14 +105,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
-					Date:          hourStart.Truncate(24 * time.Hour),
-					Now:           now,
-					SchemaVersion: flags.schemaVersion,
-					ProjectKeys:   flags.projectKeys,
-					Bucket:        flags.bucket,
-					ByMachine:     flags.byMachine,
-				},
+				flags.dayOptions(hourStart.Truncate(24*time.Hour), now),
 			)
 			if err != nil {
 				return err
@@ -116,7 +126,6 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 
 func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 	var flags *reportingExportFlags
-	var startFolders []string
 	command := &cobra.Command{
 		Use:          "day YYYY-MM-DD",
 		Short:        "Export all closed UTC reporting hours for a date",
@@ -125,9 +134,6 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			defer startSyncProfile(*flags.profile)()
 			if _, err := flags.validate(); err != nil {
-				return err
-			}
-			if err := export.ValidateReportingStartFolders(flags.schemaVersion, flags.byMachine, startFolders); err != nil {
 				return err
 			}
 			date, err := export.ParseReportingDate(args[0])
@@ -141,11 +147,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
-					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
-					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
-					StartFolders: startFolders,
-				},
+				flags.dayOptions(date, deps.now()),
 			)
 			if err != nil {
 				return err
@@ -154,7 +156,6 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 		},
 	}
 	flags = bindReportingExportFlags(command)
-	command.Flags().StringArrayVar(&startFolders, "mark-start-folder", nil, "mark projects whose work all started in this folder (repeatable)")
 	return command
 }
 
@@ -206,7 +207,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				cmd.Context(),
 				db.ReportingDigestExportOptions{
 					From: from, To: to, Now: now, SchemaVersion: flags.schemaVersion,
-					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
+					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine, StartFolders: flags.startFolders,
 				},
 			)
 			if err != nil {
