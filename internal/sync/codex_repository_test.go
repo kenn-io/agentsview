@@ -139,6 +139,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 		{name: "recorded"},
 		{name: "legacy same", oldRemote: "https://example.com/team/api.git"},
 		{name: "legacy different", oldRemote: "https://example.com/team/previous.git"},
+		{name: "legacy different nested", oldRemote: "https://example.com/team/previous.git", nested: true},
 		{name: "checkout root", noRecorded: true},
 		{name: "nested checkout", noRecorded: true, nested: true},
 	} {
@@ -234,9 +235,9 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 			wantSnapshot := "example.com/team/api"
 			if tc.noRecorded {
 				wantSnapshot = "example.com/team/replacement"
-				assert.Equal(t, !tc.nested, snapshots[0].PathExact)
 			}
 			assert.Equal(t, wantSnapshot, snapshots[0].NormalizedRemote)
+			assert.Equal(t, !tc.nested, snapshots[0].PathExact)
 		})
 	}
 }

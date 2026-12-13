@@ -1924,6 +1924,14 @@ func TestCopySessionMetadataKeepsRenamedCheckoutRemoteAndLeavesSavedTouches(t *t
 	require.NoError(t, err)
 	require.Len(t, obs, 1)
 	assert.Equal(t, "example.com/org/new-name", obs[0].NormalizedRemote)
+	for _, id := range []string{"s-live", "s-pruned"} {
+		var raw string
+		require.NoError(t, fresh.getReader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id = ?`, id).Scan(&raw))
+		refs, err := decodeRepositoryTouches(raw)
+		require.NoError(t, err)
+		require.Len(t, refs, 1)
+		assert.Equal(t, "example.com/org/old-name", refs[0].Identity.NormalizedRemote, id)
+	}
 }
 
 func TestNestedCheckoutBoundariesOnLiveRemoteUpdates(t *testing.T) {

@@ -345,16 +345,16 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
 }
 
-// distrustReplacedCheckout marks fresh evidence unknown when it names a
-// different remote at the root of the saved remote it replaces: the folder
-// was found on disk later, and nothing shows the transcript recorded it.
-func distrustReplacedCheckout(saved []export.ProjectReference, match int, fresh export.ProjectReference) export.ProjectReference {
-	if match == 0 || match > len(saved) {
-		return fresh
-	}
-	old := saved[match-1].Identity
-	if old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && (old.Key != fresh.Identity.Key || saved[match-1].Resolution == export.ProjectResolutionUnknown) {
-		fresh.Resolution = export.ProjectResolutionUnknown
+// distrustReplacedCheckout marks fresh evidence unknown when it names another
+// remote than the saved one at its root, or one no fresh evidence matched: the
+// folder was found on disk later, and nothing shows the transcript recorded it.
+func distrustReplacedCheckout(saved []export.ProjectReference, replaced []bool, match int, fresh export.ProjectReference) export.ProjectReference {
+	for i, old := range saved {
+		same := i == match-1 && old.Identity.RootKey == fresh.Identity.RootKey
+		moved := match == 0 && !replaced[i] && old.Identity != nil && old.Identity.RootKey != "" && fresh.Identity.Kind == export.ProjectKindGitRemote
+		if same && old.Resolution == export.ProjectResolutionUnknown || (same || moved) && old.Identity.Kind == export.ProjectKindGitRemote && old.Identity.Key != fresh.Identity.Key {
+			fresh.Resolution = export.ProjectResolutionUnknown
+		}
 	}
 	return fresh
 }
@@ -380,7 +380,7 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 				}
 				next++
 			}
-			result = append(result, distrustReplacedCheckout(saved, matched[i], fresh))
+			result = append(result, distrustReplacedCheckout(saved, replaced, matched[i], fresh))
 		}
 	}
 	for ; next < len(saved); next++ {
