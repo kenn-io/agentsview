@@ -71,8 +71,19 @@ func listContentSessions(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter,
 ) ([]contentSession, error) {
 	where, args := contentScopeWhere(f)
-	rows, err := q.QueryContext(ctx, `SELECT id, message_count FROM sessions WHERE `+where+`
-		ORDER BY julianday(COALESCE(ended_at, started_at, '')) DESC, id ASC`, args...)
+	return listScopeSessions(ctx, q, where, args, f.SessionID)
+}
+
+// listScopeSessions lists the sessions matching where, newest first, then by
+// ID.
+func listScopeSessions(
+	ctx context.Context, q messageRowsQuerier, where string, args []any, sessionID string,
+) ([]contentSession, error) {
+	query, err := scopeSessionsSQL(ctx, q, where, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing search sessions: %w", err)
 	}
@@ -89,4 +100,26 @@ func listContentSessions(
 		return nil, fmt.Errorf("listing search sessions: %w", err)
 	}
 	return sessions, nil
+}
+
+// scopeSessionsSQL returns listScopeSessions' query. Unless one session is
+// named, it reads the wide idx_sessions_search_recency, which holds every
+// column the scope reads, so listing never touches session rows or sorts.
+// Before deferred maintenance widens that index, it returns the plain query,
+// which gives the same order: julianday of an empty string and of NULL are
+// both NULL.
+func scopeSessionsSQL(ctx context.Context, q messageRowsQuerier, where, sessionID string) (string, error) {
+	if sessionID == "" {
+		wide, err := indexHasColumns(ctx, q, "idx_sessions_search_recency", searchRecencyIndexColumns)
+		if err != nil {
+			return "", err
+		}
+		if wide {
+			return `SELECT id, message_count FROM sessions INDEXED BY idx_sessions_search_recency
+				WHERE ` + where + `
+				ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC`, nil
+		}
+	}
+	return `SELECT id, message_count FROM sessions WHERE ` + where + `
+		ORDER BY julianday(COALESCE(ended_at, started_at, '')) DESC, id ASC`, nil
 }
