@@ -530,3 +530,34 @@ func TestStoredRootWithin(t *testing.T) {
 		})
 	}
 }
+
+func TestResyncAmbiguousRemoteKeepsHistoricalEvidence(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source, err := Open(ctx, path)
+	require.NoError(t, err)
+	started := time.Now().UTC().Format(time.RFC3339)
+	s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: "/work", StartedAt: &started, MessageCount: 1}
+	old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RemoteResolution: export.ProjectResolutionAmbiguous, RemoteCandidateCount: 2, ObservedAt: time.Now()}
+	require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+	require.NoError(t, source.Close())
+	destination := testDB(t)
+	rebuilt := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, RepositoryPath: "/repo", WorktreeRootPath: s.Cwd, WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: "https://example.com/org/app.git", RemoteResolution: export.ProjectResolutionResolved, ObservedAt: old.ObservedAt}
+	require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, rebuilt, s.Project))
+	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+	snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+	require.NoError(t, err)
+	require.Contains(t, snapshots, s.ID)
+	assert.Equal(t, export.ProjectResolutionAmbiguous, snapshots[s.ID].RemoteResolution)
+	assert.Equal(t, 2, snapshots[s.ID].RemoteCandidateCount)
+	assert.Equal(t, export.WorktreeUnknown, snapshots[s.ID].WorktreeRelationship)
+	assert.Empty(t, snapshots[s.ID].GitRemote)
+	var exact bool
+	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&exact))
+	assert.True(t, exact)
+	result, err := destination.ExportSessionSummaries(ctx, SessionExportOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	assert.Equal(t, export.ProjectResolutionAmbiguous, result.Rows[0].ProjectReference.Resolution)
+	assert.Nil(t, result.Rows[0].ProjectReference.Identity)
+}
