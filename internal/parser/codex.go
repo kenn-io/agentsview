@@ -865,11 +865,10 @@ func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload 
 	for i, path := range paths {
 		change := changes[path]
 		input, err := json.Marshal(struct {
-			Path     string `json:"path"`
-			Kind     string `json:"kind"`
-			Diff     string `json:"diff"`
-			MovePath any    `json:"move_path"`
-		}{path, change.Get("type").Str, firstNonEmpty(change.Get("unified_diff").Str, change.Get("content").Str), change.Get("move_path").Value()})
+			Path string         `json:"path"`
+			Kind map[string]any `json:"kind"`
+			Diff string         `json:"diff"`
+		}{path, map[string]any{"type": change.Get("type").Str, "move_path": change.Get("move_path").Value()}, firstNonEmpty(change.Get("unified_diff").Str, change.Get("content").Str)})
 		if err != nil {
 			continue
 		}

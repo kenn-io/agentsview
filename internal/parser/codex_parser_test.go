@@ -4489,7 +4489,7 @@ func codeModeExecCall(t *testing.T, callID, script string) string {
 }
 
 func TestCodexCompletedPatchEvents(t *testing.T) {
-	const changes = `{"a.go":{"type":"update","unified_diff":"@@\n-old\n+new","move_path":null},"b.go":{"type":"add","content":"package b"}}`
+	const changes = `{"a.go":{"type":"update","unified_diff":"@@\n-old\n+new","move_path":"renamed.go"},"b.go":{"type":"add","content":"package b"}}`
 	item := func(id, status string) string {
 		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"` + id + `","status":"` + status + `","stdout":"done","changes":` + changes + `}}}`
 	}
@@ -4550,6 +4550,8 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 					assert.Equal(t, "done", call.ResultEvents[0].Content)
 				}
 				assert.Contains(t, calls[0].InputJSON, "-old")
+				assert.JSONEq(t, `{"path":"a.go","kind":{"type":"update","move_path":"renamed.go"},"diff":"@@\n-old\n+new"}`, calls[0].InputJSON)
+				assert.JSONEq(t, `{"path":"b.go","kind":{"type":"add","move_path":null},"diff":"package b"}`, calls[1].InputJSON)
 			}
 		})
 	}
