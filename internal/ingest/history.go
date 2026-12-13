@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"slices"
+	"strconv"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -319,6 +321,7 @@ func reconcileGrokAgentHostCompactionArchive(
 
 	prefixAllUUIDCounts := make(map[string]int, len(prefix))
 	prefixUserUUIDCounts := make(map[string]int, len(prefix))
+	replyCounts := make(map[string]int)
 	for i := range prefix {
 		uuid := prefix[i].SourceUUID
 		if uuid == "" {
@@ -327,13 +330,15 @@ func reconcileGrokAgentHostCompactionArchive(
 		prefixAllUUIDCounts[uuid]++
 		if prefix[i].Role == "user" && !prefix[i].IsSystem {
 			prefixUserUUIDCounts[uuid]++
+		} else if prefix[i].Role == "assistant" {
+			base, _, _ := strings.Cut(uuid, "#")
+			replyCounts[base]++
 		}
 	}
 
-	// Only pre-boundary overlap (when priorBoundaryIdx < 0) deduplicates across
-	// all roles. From the compaction boundary onward, Grok only replays prior
-	// user prompts; assistant replies carry no requestId in their blob, so an
-	// identical post-compaction reply must never be suppressed.
+	// After a boundary only user prompts are replayed. Keep identical
+	// replies and continue the parser's occurrence numbering across the
+	// archive join so a pin on the original reply remains unambiguous.
 	boundaryOffset := 0
 	if priorBoundaryIdx < 0 {
 		boundaryOffset = firstBoundaryIdx
@@ -351,6 +356,13 @@ func reconcileGrokAgentHostCompactionArchive(
 			} else if m.Role == "user" && !m.IsSystem && prefixUserUUIDCounts[m.SourceUUID] > 0 {
 				prefixUserUUIDCounts[m.SourceUUID]--
 				continue
+			}
+			if m.Role == "assistant" {
+				base, _, _ := strings.Cut(m.SourceUUID, "#")
+				replyCounts[base]++
+				if n := replyCounts[base]; n > 1 {
+					m.SourceUUID = base + "#" + strconv.Itoa(n)
+				}
 			}
 		}
 		merged = append(merged, m)

@@ -2707,21 +2707,38 @@ fixtures retain this field; missing identities remain source-local.
   [`notification.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/notification.rs)
   and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
   empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
-  For `meta.json` and `session.sqlite`, no public first-party 2.x persistence
-  source was found; the reported `meta.json` shape (`createdAtMs`,
-  `updatedAtMs`, `title`, `workspacePaths`) and `session.sqlite` schema
-  (`ItemTable` keys `agentHost:sessionManifest` and `agentHost:turnModel` plus
-  `cursorDiskKV` `agentKv:blob:<sha256>` protobuf root/turn blobs and AI-SDK
-  JSON message blobs) come from #3888 and independent consumer observations in
-  [`phuryn/grok-build-vscode`](https://github.com/phuryn/grok-build-vscode/blob/ccb977c2b47a77e169759e0236829021c89aacd9/research/grok-unified-history.md)
+  A manual `/compact` in 2.0.15 wrote a zero-token turn without `modelUsage`.
+
+- **Unified transcripts (verified 2026-12-13):** Local Linux captures from
+  Grok CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
+  `updatedAtMs`, `title`, `origin`, and `workspacePaths`. In `session.sqlite`,
+  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`.
+  The manifest's `latestRootBlobIdHex` selects a protobuf root under
+  `cursorDiskKV` key `agentKv:blob:<sha256>`. Root field 1 references AI-SDK
+  JSON messages, and field 8 references turns. Identical native replies had
+  distinct message IDs. Earlier consumer observations are in
+  [Grok Build for VS Code](https://github.com/phuryn/grok-build-vscode/blob/ccb977c2b47a77e169759e0236829021c89aacd9/research/grok-unified-history.md)
   and
-  [`atuinsh/atuin`](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs)
-  (consumer observations, not xAI authority; real 2.x `session.sqlite`
-  verification is still pending). When Grok 2.x resumes an older 1.x session
-  under the same UUID, both directories exist on disk; Agentsview prefers the
-  2.x `meta.json` source so one conversation is not imported twice, and falls
-  back to summary-only mode (preserving `usage.json` events) when
-  `session.sqlite` is absent or holds an empty root.
+  [Atuin](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs).
+  AgentsView keeps the title and usage when SQLite is absent or the root is
+  empty.
+
+- **Unified compaction:** Running `/compact` in 2.0.15, continuing the
+  session and compacting it again in 2.0.21 produced two ordered field-13
+  references on the root. Each record lists the displaced message hashes
+  in field 1 and its summary message hash in field 4. The live list starts
+  its conversation with the latest summary and replays the preceding user
+  prompt with the same hash. Restoring the records in order recovers the
+  prompts, replies and tool calls shown by `grok export` on first import.
+  See `TestGrokAgentHostFirstImportAfterTwoCompactions`.
+
+- **Migration:** Resuming separate 1.0.112 sessions with 2.0.15 and 2.0.21
+  preserved their UUIDs and transcripts. Both builds wrote
+  `origin: "migrated-from-renderer-cas"` and restarted `usage.json` at turn 1.
+  The original usage remained in the legacy directory, in both `usage.json`
+  and `updates.jsonl`. AgentsView uses the legacy usage file once, reads the
+  1.x update stream when it has no events, and keeps those turn keys separate
+  from unified turns. See `TestGrokAgentHostDeduplicatesMigratedLegacySession`.
 
 - **Agentsview:** `internal/parser/grok.go`,
   `internal/parser/grok_agent_host.go`, `internal/parser/grok_compaction.go`,

@@ -733,3 +733,49 @@ func TestGrokAgentHostChangedPathAndFingerprint(t *testing.T) {
 	require.Len(t, missingRemove, 1)
 	assert.Equal(t, filepath.Clean(metaPath), filepath.Clean(missingRemove[0].DisplayPath))
 }
+
+func TestGrokAgentHostFirstImportAfterTwoCompactions(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "00000000-0000-4000-8000-000000000033")
+	store := grokfixture.Open(t, filepath.Join(dir, "session.sqlite"), false)
+	meta := filepath.Join(dir, "meta.json")
+	writeGrokFixtureFile(t, meta, `{"origin":"host-native"}`)
+	u1 := store.PutBlob([]byte(`{"role":"user","content":"<user_query>Read file</user_query>"}`))
+	call := store.PutBlob([]byte(`{"role":"assistant","content":[{"type":"tool-call","toolName":"Read","toolCallId":"c1","args":{"path":"test.txt"}}]}`))
+	result := store.PutBlob([]byte(`{"role":"tool","content":[{"type":"tool-result","toolCallId":"c1","result":"oak"}]}`))
+	reply := store.PutBlob([]byte(`{"role":"assistant","content":"oak"}`))
+	s1 := store.PutBlob([]byte(`{"role":"user","content":"[Previous conversation summary]: First."}`))
+	u2 := store.PutBlob([]byte(`{"role":"user","content":"<user_query>Repeat</user_query>"}`))
+	s2 := store.PutBlob([]byte(`{"role":"user","content":"[Previous conversation summary]: Second."}`))
+	// Field 13 points to one record per compaction in chronological order.
+	segment := func(summary [32]byte, messages ...[32]byte) [32]byte {
+		var data []byte
+		for _, id := range messages {
+			data = append(data, grokfixture.PBBytes(1, id[:])...)
+		}
+		return store.PutBlob(append(data, grokfixture.PBBytes(4, summary[:])...))
+	}
+	first := segment(s1, u1, call, result, reply)
+	second := segment(s2, u1, u2, reply)
+	root := grokfixture.PBBytes(1, s2[:])
+	root = append(root, grokfixture.PBBytes(1, u2[:])...)
+	root = append(root, grokfixture.PBBytes(13, first[:])...)
+	root = append(root, grokfixture.PBBytes(13, second[:])...)
+	id := store.PutBlob(root)
+	store.PutItem("sessionManifest", map[string]string{"latestRootBlobIdHex": hex.EncodeToString(id[:])})
+
+	got, err := ParseGrokAgentHostSession(t.Context(), meta, "local")
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Session.UserMessageCount)
+	require.Len(t, got.Messages, 8)
+	assert.Equal(t, "Read file", got.Messages[0].Content)
+	require.Len(t, got.Messages[1].ToolCalls, 1)
+	assert.Equal(t, "Read", got.Messages[1].ToolCalls[0].ToolName)
+	require.Len(t, got.Messages[2].ToolResults, 1)
+	assert.Equal(t, "oak", got.Messages[2].ToolResults[0].DecodedContent())
+	assert.Equal(t, "oak", got.Messages[3].Content)
+	assert.Equal(t, "First.", got.Messages[4].Content)
+	assert.Equal(t, "Repeat", got.Messages[5].Content)
+	assert.Equal(t, "oak", got.Messages[6].Content)
+	assert.Equal(t, "Second.", got.Messages[7].Content)
+}

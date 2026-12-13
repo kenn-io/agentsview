@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -256,6 +257,14 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 		`{"type":"user","content":"legacy prompt"}`+"\n",
 	), 0o644))
 
+	legacyUsage := filepath.Join(legacySharedDir, "usage.json")
+	const legacyUsageData = `{
+		"session":{"turnCount":1},
+		"turns":[{"turnNumber":1,"endedAt":"2026-11-30T10:05:00Z",
+			"modelUsage":{"grok-example":{"inputTokens":140,"cachedReadTokens":20,"outputTokens":12}}}]
+	}`
+	require.NoError(t, os.WriteFile(legacyUsage, []byte(legacyUsageData), 0o644))
+
 	legacyOnlyDir := filepath.Join(legacyRoot, "%2Fworkspace%2Flegacy-app", legacyOnlyID)
 	require.NoError(t, os.MkdirAll(legacyOnlyDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(legacyOnlyDir, "summary.json"), []byte(`{
@@ -327,6 +336,31 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.NotNil(t, sharedSess.FilePath)
 	assert.Equal(t, filepath.Clean(sharedMeta), filepath.Clean(*sharedSess.FilePath))
 
+	// Both stores start at turn 1, even with the same model.
+	events, err := database.GetUsageEvents(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	assert.Equal(t, 120, events[0].InputTokens)
+	assert.Equal(t, 20, events[0].CacheReadInputTokens)
+	assert.Equal(t, 12, events[0].OutputTokens)
+	assert.Equal(t, 45, events[1].OutputTokens)
+	assert.Equal(t, 57, sharedSess.TotalOutputTokens)
+	assert.NotEqual(t, events[0].DedupKey, events[1].DedupKey)
+
+	// A late legacy usage record refreshes the unified source. Never add
+	// updates.jsonl on top of usage.json when the latter becomes available.
+	updates := filepath.Join(legacySharedDir, "updates.jsonl")
+	require.NoError(t, os.WriteFile(updates, []byte(`{"timestamp":1796033100,"params":{"update":{"usage":{"modelUsage":{"grok-example":{"outputTokens":7}}}}}}`+"\n"), 0o644))
+	require.NoError(t, os.Remove(legacyUsage))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{updates}))
+	events, err = database.GetUsageEvents(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	assert.Equal(t, 7, events[0].OutputTokens)
+	assert.Equal(t, 45, events[1].OutputTokens)
+	require.NoError(t, os.WriteFile(legacyUsage, []byte(legacyUsageData), 0o644))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{legacyUsage}))
+
 	// Watcher event on shadowed 1.x summary must not overwrite the 2.x session.
 	legacySummary := filepath.Join(legacySharedDir, "summary.json")
 	require.NoError(t, os.WriteFile(legacySummary, []byte(`{
@@ -380,8 +414,9 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 
 	preservedUsage, err := database.GetUsageEvents(t.Context(), "grok:"+sharedID)
 	require.NoError(t, err)
-	require.Len(t, preservedUsage, 1)
-	assert.Equal(t, 45, preservedUsage[0].OutputTokens)
+	require.Len(t, preservedUsage, 2)
+	assert.Equal(t, 12, preservedUsage[0].OutputTokens)
+	assert.Equal(t, 45, preservedUsage[1].OutputTokens)
 }
 
 func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
@@ -508,6 +543,12 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 }
 
 func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) { checkGrokCompaction(t, policy) })
+	}
+}
+
+func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
@@ -542,15 +583,21 @@ func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
 
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}},
-		Machine:   "local",
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentGrok: {root}},
+		Machine:        "local",
+		ArchiveContent: policy,
 	})
 	t.Cleanup(engine.Close)
+	engine.SetSoleArchiveWriter(true)
 
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	initial, err := database.GetAllMessages(t.Context(), fullID)
 	require.NoError(t, err)
 	require.Len(t, initial, 6)
+	if !policy.UsageOnly() {
+		_, err = database.PinMessage(t.Context(), fullID, initial[1].ID, new("keep first"))
+		require.NoError(t, err)
+	}
 
 	// Grok compacts the 6-message transcript into a shorter 4-message snapshot
 	// (summary + replayed prompt + new turn). Ordinary SyncAll must retain all
@@ -558,7 +605,7 @@ func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
 	// contiguous ordinals 0..8.
 	s1 := `{"role":"user","content":"[Previous conversation summary]: Covered turns 1-3."}`
 	u3 := `{"role":"user","content":"<user_query>Turn 4 after compaction</user_query>","providerOptions":{"cursor":{"requestId":"r4"}}}`
-	a3 := `{"role":"assistant","content":[{"type":"text","text":"Turn 4 reply"}]}`
+	a3 := a0 // identical reply on the other side of the boundary
 	store.WriteSnapshot("grok-example", 1764590400000, []string{s1, u0, u3, a3})
 	require.NoError(t, os.Chtimes(sqlitePath, time.Date(2026, 12, 1, 12, 5, 0, 0, time.UTC), time.Date(2026, 12, 1, 12, 5, 0, 0, time.UTC)))
 
@@ -569,12 +616,35 @@ func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
 	for i := range afterCompact {
 		assert.Equal(t, i, afterCompact[i].Ordinal)
 	}
-	assert.Equal(t, "Turn 1 prompt", afterCompact[0].Content)
-	assert.Equal(t, "Turn 3 reply", afterCompact[5].Content)
 	assert.True(t, afterCompact[6].IsCompactBoundary)
-	assert.Contains(t, afterCompact[6].Content, "Covered turns 1-3.")
-	assert.Equal(t, "Turn 4 after compaction", afterCompact[7].Content)
-	assert.Equal(t, "Turn 4 reply", afterCompact[8].Content)
+	assert.NotEqual(t, afterCompact[1].SourceUUID, afterCompact[8].SourceUUID)
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{"title":"Renamed"}`), 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	refreshed, err := database.GetAllMessages(t.Context(), fullID)
+	require.NoError(t, err)
+	require.Len(t, refreshed, 9)
+	assert.Equal(t, afterCompact[8].SourceUUID, refreshed[8].SourceUUID)
+	session, err := database.GetSession(t.Context(), fullID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 4, session.UserMessageCount)
+	assert.Equal(t, 9, session.MessageCount)
+	if policy.UsageOnly() {
+		for _, m := range refreshed {
+			assert.Empty(t, m.Content)
+		}
+	} else {
+		assert.Equal(t, "Turn 1 prompt", afterCompact[0].Content)
+		assert.Equal(t, "Turn 3 reply", afterCompact[5].Content)
+		assert.Contains(t, afterCompact[6].Content, "Covered turns 1-3.")
+		assert.Equal(t, "Turn 4 after compaction", afterCompact[7].Content)
+		assert.Equal(t, "Turn 1 reply", afterCompact[8].Content)
+		pins, err := database.ListPinnedMessages(t.Context(), fullID, "")
+		require.NoError(t, err)
+		require.Len(t, pins, 1)
+		assert.Equal(t, 1, pins[0].Ordinal)
+		assert.Equal(t, new("keep first"), pins[0].Note)
+	}
 
 	// Another turn after the same compaction boundary updates cleanly without
 	// duplicating pre-compaction messages or the boundary.
@@ -587,8 +657,10 @@ func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
 	afterFollowUp, err := database.GetAllMessages(t.Context(), fullID)
 	require.NoError(t, err)
 	require.Len(t, afterFollowUp, 11)
-	assert.Equal(t, "Turn 5 follow-up", afterFollowUp[9].Content)
-	assert.Equal(t, "Turn 5 reply", afterFollowUp[10].Content)
+	if !policy.UsageOnly() {
+		assert.Equal(t, "Turn 5 follow-up", afterFollowUp[9].Content)
+		assert.Equal(t, "Turn 5 reply", afterFollowUp[10].Content)
+	}
 	assert.Equal(t, 10, afterFollowUp[10].Ordinal)
 
 	// A second compaction appends after the first post-compaction turns.
@@ -603,7 +675,9 @@ func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, afterSecond, 14)
 	assert.True(t, afterSecond[11].IsCompactBoundary)
-	assert.Contains(t, afterSecond[11].Content, "Covered turns 1-5.")
-	assert.Equal(t, "Turn 6 after second compaction", afterSecond[12].Content)
-	assert.Equal(t, "Turn 6 reply", afterSecond[13].Content)
+	if !policy.UsageOnly() {
+		assert.Contains(t, afterSecond[11].Content, "Covered turns 1-5.")
+		assert.Equal(t, "Turn 6 after second compaction", afterSecond[12].Content)
+		assert.Equal(t, "Turn 6 reply", afterSecond[13].Content)
+	}
 }

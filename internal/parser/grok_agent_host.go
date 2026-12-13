@@ -17,12 +17,13 @@ import (
 )
 
 const (
-	grokAgentHostBlobPrefix        = "agentKv:blob:"
-	grokAgentHostEmptyBlobHex      = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	grokAgentHostCompactionPrefix  = "[Previous conversation summary]:"
-	grokAgentHostSQLiteChunkSize   = 500
-	grokAgentHostRootMessagesField = 1
-	grokAgentHostRootTurnsField    = 8
+	grokAgentHostBlobPrefix           = "agentKv:blob:"
+	grokAgentHostEmptyBlobHex         = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	grokAgentHostCompactionPrefix     = "[Previous conversation summary]:"
+	grokAgentHostSQLiteChunkSize      = 500
+	grokAgentHostRootMessagesField    = 1
+	grokAgentHostRootTurnsField       = 8
+	grokAgentHostRootCompactionsField = 13
 )
 
 type grokAgentHostMeta struct {
@@ -68,7 +69,7 @@ func newGrokAgentHostTiming() grokAgentHostTiming {
 // directory anchored by meta.json, reading usage.json and session.sqlite when
 // present.
 func ParseGrokAgentHostSession(
-	ctx context.Context, metaPath, machine string,
+	ctx context.Context, metaPath, machine string, roots ...string,
 ) (ParseResult, error) {
 	info, err := os.Stat(metaPath)
 	if err != nil {
@@ -100,6 +101,31 @@ func ParseGrokAgentHostSession(
 	)
 	if err != nil {
 		return ParseResult{}, err
+	}
+
+	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
+		previous, oldMeta, err := parseGrokAgentHostUsageFile(
+			filepath.Join(legacy, "usage.json"), sessionID, startedAt, endedAt,
+		)
+		if err != nil {
+			return ParseResult{}, err
+		}
+		// Older 1.x builds recorded turn usage in updates.jsonl.
+		if len(previous) == 0 {
+			previous, err = parseGrokUsageEvents(ctx, filepath.Join(legacy, "updates.jsonl"), sessionID, "", startedAt, endedAt)
+			if err != nil {
+				return ParseResult{}, err
+			}
+		}
+		for i := range previous {
+			// The unified store starts its turn numbering over at one.
+			previous[i].DedupKey = "legacy:" + previous[i].DedupKey
+			if ts := grokParseTime(previous[i].OccurredAt); !ts.IsZero() && (startedAt.IsZero() || ts.Before(startedAt)) {
+				startedAt = ts
+			}
+		}
+		usageEvents = append(previous, usageEvents...)
+		usageMeta.TurnCount += oldMeta.TurnCount
 	}
 
 	messages, hasCompaction, err := parseGrokAgentHostSQLite(
@@ -403,7 +429,7 @@ func parseGrokAgentHostSQLite(
 	}
 
 	var msgIDs []string
-	var turnIDs []string
+	var turnIDs, compactionIDs []string
 	for _, f := range rootFields {
 		if f.Wire != pbWireBytes || len(f.Bytes) != 32 {
 			continue
@@ -413,10 +439,47 @@ func parseGrokAgentHostSQLite(
 			msgIDs = append(msgIDs, hex.EncodeToString(f.Bytes))
 		case grokAgentHostRootTurnsField:
 			turnIDs = append(turnIDs, hex.EncodeToString(f.Bytes))
+		case grokAgentHostRootCompactionsField:
+			compactionIDs = append(compactionIDs, hex.EncodeToString(f.Bytes))
 		}
 	}
 	if len(msgIDs) == 0 {
 		return nil, false, nil
+	}
+
+	// Each field-13 record holds the messages replaced by one compaction.
+	// The live message list already includes the most recent summary.
+	if len(compactionIDs) > 0 {
+		records, err := readGrokAgentHostBlobs(ctx, tx, compactionIDs)
+		if err != nil {
+			return nil, false, err
+		}
+		var prefix []string
+		for i, id := range compactionIDs {
+			fields, err := agProtoParse(records[id])
+			if err != nil {
+				return nil, false, fmt.Errorf("decode compaction %s: %w", id, err)
+			}
+			var summary string
+			for _, f := range fields {
+				if f.Wire != pbWireBytes || len(f.Bytes) != 32 {
+					continue
+				}
+				switch f.Number {
+				case 1:
+					prefix = append(prefix, hex.EncodeToString(f.Bytes))
+				case 4:
+					summary = hex.EncodeToString(f.Bytes)
+				}
+			}
+			if summary == "" {
+				return nil, false, fmt.Errorf("missing Grok compaction summary in %s", id)
+			}
+			if i < len(compactionIDs)-1 {
+				prefix = append(prefix, summary)
+			}
+		}
+		msgIDs = append(prefix, msgIDs...)
 	}
 
 	timing, err := loadGrokAgentHostTiming(ctx, tx, turnIDs)
@@ -771,13 +834,13 @@ func buildGrokAgentHostMessages(
 	var (
 		ordinal        int
 		currentRequest string
-		hasCompaction  bool
 		prevTimestamp  = startedAt
 	)
 	messages := make([]ParsedMessage, 0, len(msgIDs))
 	callIndex := make(map[string]struct{ msgIdx, callIdx int })
 	consumedTextCounts := make(map[string]int)
-	preCompactionUserBlobs := make(map[string]int)
+	userSegments := make(map[string]int)
+	segment := 0
 	blobCounts := make(map[string]int)
 	blobSourceUUID := func(id string) string {
 		blobCounts[id]++
@@ -817,7 +880,7 @@ func buildGrokAgentHostMessages(
 			}
 			rawContent := root.Get("content")
 			if summary, ok := grokAgentHostCompactionSummary(rawContent); ok {
-				hasCompaction = true
+				segment++
 				boundary := grokCompactBoundary(summary, clampTime(ts))
 				boundary.Ordinal = ordinal
 				boundary.SourceUUID = blobSourceUUID(id)
@@ -829,14 +892,12 @@ func buildGrokAgentHostMessages(
 			if content == "" {
 				continue
 			}
-			if hasCompaction {
-				if preCompactionUserBlobs[id] > 0 {
-					preCompactionUserBlobs[id]--
-					continue
-				}
-			} else {
-				preCompactionUserBlobs[id]++
+			// Grok replays the previous prompt after each summary. A new
+			// request with the same text has a different requestId and blob.
+			if previous, seen := userSegments[id]; seen && previous < segment {
+				continue
 			}
+			userSegments[id] = segment
 			messages = append(messages, ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -892,7 +953,7 @@ func buildGrokAgentHostMessages(
 
 	grokDropLoneStartEvents(messages)
 	grokAttachSpawnedSubagents(messages)
-	return messages, hasCompaction
+	return messages, segment > 0
 }
 
 func buildGrokAgentHostAssistantMessage(

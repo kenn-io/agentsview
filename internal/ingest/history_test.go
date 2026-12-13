@@ -231,7 +231,7 @@ func TestReconcileProviderHistoryGrokAgentHostMerge(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, ingest.HistoryMerge, res1.Action)
 		require.Len(t, res1.Candidate.Messages, 5)
-		for i, want := range []string{"blob-u0", "blob-a0", "blob-s1", "blob-u1", "blob-a0"} {
+		for i, want := range []string{"blob-u0", "blob-a0", "blob-s1", "blob-u1", "blob-a0#2"} {
 			assert.Equal(t, i, res1.Candidate.Messages[i].Ordinal)
 			assert.Equal(t, want, res1.Candidate.Messages[i].SourceUUID)
 		}
@@ -245,7 +245,7 @@ func TestReconcileProviderHistoryGrokAgentHostMerge(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, ingest.HistoryMerge, res2.Action)
 		require.Len(t, res2.Candidate.Messages, 6)
-		assert.Equal(t, "blob-a0", res2.Candidate.Messages[4].SourceUUID)
+		assert.Equal(t, "blob-a0#2", res2.Candidate.Messages[4].SourceUUID)
 		assert.Equal(t, "blob-u2", res2.Candidate.Messages[5].SourceUUID)
 		assert.Equal(t, 5, res2.Candidate.Messages[5].Ordinal)
 	})

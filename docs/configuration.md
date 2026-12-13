@@ -1044,9 +1044,11 @@ when present for the full transcript (falling back to summary-only mode when
 `session.sqlite` is absent). Legacy Grok 1.x sessions under `~/.grok/sessions/`
 remain supported from `summary.json`, optional `signals.json`,
 `chat_history.jsonl`, and `updates.jsonl` (rebuilding pre-compaction turns and
-marking compactions). When the same session UUID exists in both stores, the 2.x
-copy takes precedence. Set `GROK_HOME` to re-root both defaults, or `GROK_DIR` /
-`agents.grok.dirs` to override the sessions directory.
+marking compactions). For migrated sessions, AgentsView uses the 2.x
+transcript and includes pre-migration usage from the matching 1.x directory.
+Keep both directories configured to include those turns. Set `GROK_HOME` to
+re-root both defaults, or `GROK_DIR` / `agents.grok.dirs` to override the
+sessions directory.
 
 **Goose default directories.**
 
