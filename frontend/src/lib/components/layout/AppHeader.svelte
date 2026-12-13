@@ -163,6 +163,9 @@
   const activeSessionFilePath = $derived(
     sessions.activeSession?.file_path ?? "",
   );
+
+  // main.ts marks <html> when a host app embeds the page.
+  const hosted = document.documentElement.hasAttribute("data-kit-host");
 </script>
 
 {#snippet logo(size: number)}
@@ -240,14 +243,17 @@
         <MenuIcon size="16" strokeWidth="2" aria-hidden="true" />
       </button>
     {/if}
-    <button
-      class="header-home"
-      onclick={() => router.navigate("sessions")}
-      title={m.nav_home()}
-    >
-      {@render logo(18)}
-      <span class="header-title">AgentsView</span>
-    </button>
+    <!-- A host's tab already names the app. -->
+    {#if !hosted}
+      <button
+        class="header-home"
+        onclick={() => router.navigate("sessions")}
+        title={m.nav_home()}
+      >
+        {@render logo(18)}
+        <span class="header-title">AgentsView</span>
+      </button>
+    {/if}
 
     <span class="project-picker">
       <ProjectTypeahead

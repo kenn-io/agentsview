@@ -19,7 +19,13 @@ import {
   type DbHeatmapResponse,
   type DbTopSessionsResponse,
 } from "../api/generated/index";
-import { ApiError, isAbortError, responseTimingOf } from "../api/runtime.js";
+import {
+  ApiError,
+  failureCode,
+  type FailureCode,
+  isAbortError,
+  responseTimingOf,
+} from "../api/runtime.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
@@ -167,6 +173,23 @@ class AnalyticsStore {
     topSessions: null,
     signals: null,
   });
+
+  /** The code of each panel's failure; read only where errors[panel] is set. */
+  errorCodes = $state<Partial<Record<Panel, FailureCode>>>({});
+
+  /** Every panel failed the way the summary did and none has data to show. */
+  get allPanelsFailed(): boolean {
+    const error = this.errors.summary;
+    return (
+      error !== null &&
+      PANEL_ORDER.every(
+        (panel) =>
+          this.errors[panel] === error &&
+          this.errorCodes[panel] === this.errorCodes.summary &&
+          this[panel] === null,
+      )
+    );
+  }
 
   private versions: Record<Panel, number> = {
     summary: 0,
@@ -537,6 +560,7 @@ class AnalyticsStore {
           this.signals = null;
         }
         this.errors[panel] = e instanceof Error ? e.message : m.shared_failed_to_load();
+        this.errorCodes[panel] = failureCode(e);
       }
       return "error";
     } finally {

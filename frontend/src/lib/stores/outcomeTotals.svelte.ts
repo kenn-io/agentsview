@@ -1,5 +1,6 @@
 import { MetadataService } from "../api/generated/index.js";
 import type { DbStatsOutcomeStats } from "../api/generated/index.js";
+import { failureCode, type FailureCode } from "../api/runtime.js";
 import { LatestRead } from "../utils/latest-read.js";
 
 /** The window the totals are read for. */
@@ -31,6 +32,8 @@ export class OutcomeTotalsStore {
   stats = $state<DbStatsOutcomeStats | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
+  /** The code of that failure; read only where error is set. */
+  errorCode = $state<FailureCode>(null);
   includePullRequests = $state(false);
   pullRequestLookupFailed = $derived(
     this.includePullRequests &&
@@ -106,6 +109,7 @@ export class OutcomeTotalsStore {
       if (!this.latest.isCurrent(signal)) return;
       this.stats = null;
       this.error = cause instanceof Error ? cause.message : String(cause);
+      this.errorCode = failureCode(cause);
     } finally {
       if (this.latest.finish(signal)) this.loading = false;
     }

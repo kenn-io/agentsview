@@ -24,7 +24,7 @@
      announced as an alert, with Retry when the read can be repeated. It
      replaces content that never loaded, and sits above content kept from
      an earlier load when a refresh fails. -->
-<!-- kit-ui-check-ignore: predates kit-ui LoadError; moving to it changes every failed-load panel -->
+<!-- kit-ui-check-ignore: also sits above content kept from an earlier load, which kit-ui LoadError replaces -->
 <div class="load-error {className}" {@attach errorTelemetry(telemetry, message)}>
   <Notice
     tone="error"
@@ -39,7 +39,7 @@
   /* Above content kept from an earlier load, the card keeps one step of
      space before it; alone it needs none. Zero specificity, so a caller's
      class (a flex or grid gap, say) overrides it. */
-  /* kit-ui-check-ignore: spacing for the card above, until it moves to kit-ui LoadError */
+  /* kit-ui-check-ignore: spacing for the card above, kept beside content from an earlier load */
   :global(:where(.load-error:not(:last-child))) {
     margin-bottom: var(--space-5);
   }

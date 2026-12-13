@@ -224,6 +224,17 @@ describe("AppHeader export actions", () => {
     },
   );
 
+  it.each([
+    [false, true],
+    [true, false],
+  ])("shows the logo and name only without a host app (hosted: %s)", async (hosted, shown) => {
+    document.documentElement.toggleAttribute("data-kit-host", hosted);
+    onTestFinished(() => document.documentElement.removeAttribute("data-kit-host"));
+    component = mount(AppHeader, { target: document.body });
+    await tick();
+    expect(document.querySelector(".header-home") !== null).toBe(shown);
+  });
+
   it.each([false, true])(
     "leaves the transcript controls to the session header when mobile=%s",
     async (mobile) => {
