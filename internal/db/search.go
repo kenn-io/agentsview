@@ -522,8 +522,8 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
-	page, retry, walkMore, err := db.searchAttempt(ctx, f, cjk, recencySearchSessionLimit)
-	if retry && walkMore {
+	page, retry, walked, err := db.searchAttempt(ctx, f, cjk, recencySearchSessionLimit)
+	if retry && walked {
 		page, retry, _, err = db.searchAttempt(ctx, f, cjk, recencyWalkSessions)
 	}
 	if retry {
@@ -576,12 +576,11 @@ func searchNameSelect(
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
 // considers only that many of the newest sessions and asks for a retry when
-// they don't fill the page; 0 considers the whole archive. walkMore reports
-// that it read only the shortlisted sessions' messages and stopped short of the
-// message cap, so a longer shortlist can read more.
+// they don't fill the page; 0 considers the whole archive. walked reports
+// that it read only the shortlisted sessions' messages.
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, shortlist int,
-) (page SearchPage, retry, walkMore bool, err error) {
+) (page SearchPage, retry, walked bool, err error) {
 	if StripFTSQuotes(PrepareFTSQuery(f.Query)) == "" {
 		return SearchPage{}, false, false, nil
 	}
@@ -682,7 +681,6 @@ func (db *DB) searchAttempt(
 	}
 	// A shortlist shorter than asked for holds every eligible session.
 	exhausted := len(recentIDs) < shortlist
-	walked, capped := false, false
 	// A first page over the whole history can read just the shortlist's
 	// messages. Rare words are cheaper to read straight from the index.
 	if len(recentIDs) > 0 && f.Cursor == 0 &&
@@ -697,7 +695,6 @@ func (db *DB) searchAttempt(
 		messages := 0
 		for i, n := range recentMessages {
 			if messages+n > recencyWalkMaxMessages {
-				capped = true
 				// The first shortlist stays whole: over budget, it is
 				// searched without the walk.
 				keep := i
@@ -974,16 +971,15 @@ func (db *DB) searchAttempt(
 		return SearchPage{}, false, false, err
 	}
 
-	walkMore = walked && !capped
 	if len(recentIDs) > 0 && !exhausted && len(results) <= f.Limit {
-		return SearchPage{}, true, walkMore, nil
+		return SearchPage{}, true, walked, nil
 	}
 	page = SearchPage{Results: results}
 	if len(results) > f.Limit {
 		page.Results = results[:f.Limit]
 		page.NextCursor = f.Cursor + f.Limit
 	}
-	return page, false, walkMore, nil
+	return page, false, walked, nil
 }
 
 // SearchSession performs a case-insensitive substring search within a single

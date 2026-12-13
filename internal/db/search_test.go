@@ -926,10 +926,9 @@ func TestSearchRecencyWalkStopsAtMessageBudget(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, retry)
 	assert.True(t, walkMore)
-	_, retry, walkMore, err = d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
+	_, retry, _, err = d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
 	require.NoError(t, err)
 	assert.True(t, retry)
-	assert.False(t, walkMore)
 	walks := recordBatchReads(t, d)
 
 	got, err := d.Search(t.Context(), f)
