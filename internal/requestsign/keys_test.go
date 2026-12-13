@@ -74,16 +74,6 @@ func TestReadPolicyRejectsDuplicateJSONMembers(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestConfiguredSignerRejectsLocalHTTPSDowngrade(t *testing.T) {
-	file := filepath.Join(testutil.PrivateTempDir(t), "key")
-	require.NoError(t, GenerateSecretFile(file))
-	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://127.0.0.1:8443/native")
-	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "reader")
-	t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", file)
-	_, err := ClientFromEnvironment("http://127.0.0.1:8443/native", nil)
-	require.Error(t, err)
-}
-
 func TestGenerateSecretFileRefusesExistingKey(t *testing.T) {
 	file := filepath.Join(testutil.PrivateTempDir(t), "key")
 	require.NoError(t, GenerateSecretFile(file))

@@ -153,6 +153,10 @@ func TestClientFromEnvironmentSelectsSigningByOrigin(t *testing.T) {
 		assert.Nil(t, got, target)
 		assert.False(t, SignsFromEnvironment(target), target)
 	}
+	// A loopback signing host gets no exemption from the downgrade rule.
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://127.0.0.1:8443/native")
+	_, err := ClientFromEnvironment("http://127.0.0.1:8443/native", nil)
+	require.ErrorContains(t, err, "downgrade")
 }
 
 func TestSignerCanonicalizesOriginSpelling(t *testing.T) {

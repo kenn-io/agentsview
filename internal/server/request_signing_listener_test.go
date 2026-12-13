@@ -256,7 +256,6 @@ func TestRestrictedListenerRejectsPublicBinding(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, listener.listener.Addr().String(), "127.0.0.1:")
 	require.NoError(t, srv.Shutdown(t.Context()))
-	require.Error(t, requestsign.GenerateSecretFile(secretFile), "key generation cannot overwrite a key")
 }
 
 func TestRestrictedListenerDefaultAvoidsOccupiedHTTPPort(t *testing.T) {
