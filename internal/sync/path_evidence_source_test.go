@@ -1,11 +1,8 @@
 package sync
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,11 +46,7 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, "nested"), 0o755))
 	alias := filepath.Join(t.TempDir(), "checkout")
-	if err := os.Symlink(checkout, alias); runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-		t.Skipf("symlink creation requires Windows privileges: %v", err)
-	} else {
-		require.NoError(t, err)
-	}
+	require.NoError(t, os.Symlink(checkout, alias))
 	for _, agent := range []string{"claude", "codex", "grok"} {
 		for _, nested := range []bool{false, true} {
 			cwd := alias

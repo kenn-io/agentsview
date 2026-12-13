@@ -2,11 +2,8 @@ package sync
 
 import (
 	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
-	"syscall"
 	"testing"
 	"time"
 
@@ -49,11 +46,7 @@ func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
 	alias := filepath.Join(t.TempDir(), "checkout")
-	if err := os.Symlink(checkout, alias); runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-		t.Skipf("symlink creation requires Windows privileges: %v", err)
-	} else {
-		require.NoError(t, err)
-	}
+	require.NoError(t, os.Symlink(checkout, alias))
 	root := t.TempDir()
 	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	source := filepath.Join(root, "rollout-"+id+".jsonl")
