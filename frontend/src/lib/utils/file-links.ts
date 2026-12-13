@@ -38,7 +38,7 @@ export function revealFileLinks(node: HTMLElement) {
     const input = document.createElement("input");
     input.readOnly = true;
     input.value = path;
-    input.size = path.length;
+    input.style.width = `${path.length}ch`; // exact in the monospace font
     input.setAttribute("aria-label", path);
     reveal.append(input);
     link.after(reveal);
