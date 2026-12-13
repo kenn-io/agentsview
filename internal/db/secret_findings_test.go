@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -396,6 +397,47 @@ func TestSecretScanCandidatesReplaceableVersions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"never", "inline"}, got)
+}
+
+func TestSecretScanCandidatesIndexedNewestFirst(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	// A database created before this index must gain it on the next writable open.
+	_, err := d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_secret_scan_version`)
+	require.NoError(t, err)
+	require.NoError(t, applySchemaColumnMigrations(ctx, d.getWriter(), nil))
+	for _, item := range []struct{ id, ended, version string }{
+		{"old", "2020-01-01T00:00:00Z", ""},
+		{"new", "2022-01-01T00:00:00Z", "old"},
+		{"current", "2023-01-01T00:00:00Z", "current"},
+	} {
+		insertSession(t, d, item.id, "proj", func(s *Session) { s.MessageCount = 1; s.EndedAt = &item.ended })
+		if item.version != "" {
+			require.NoError(t, d.ReplaceSessionSecretFindings(ctx, item.id, nil, 0, item.version))
+		}
+	}
+	got, err := d.SecretScanCandidates(ctx, SecretScanCandidateFilter{
+		CurrentVersion: "current", OnlyStale: true, ReplaceableVersions: []string{"old"},
+		NewestEndedFirst: true, Limit: 2, ExcludeAutomated: true, EndedBefore: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new", "old"}, got)
+
+	rows, err := d.getReader().QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT id FROM sessions
+		WHERE message_count > 0 AND deleted_at IS NULL AND secrets_rules_version != ?
+		AND COALESCE(secrets_rules_version, '') IN ('', ?) AND strftime('%Y-%m-%dT%H:%M:%fZ', ended_at) <= ?
+		AND is_automated = 0 ORDER BY ended_at DESC, id DESC LIMIT ?`, "current", "old", "2024-01-01T00:00:00.000Z", 2)
+	require.NoError(t, err)
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(plan, "\n"), "idx_sessions_secret_scan_version")
 }
 
 func TestSecretScanCandidatesExcludeAutomated(t *testing.T) {

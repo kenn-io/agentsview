@@ -215,7 +215,7 @@ func (s *Server) probeRecallModel(ctx context.Context, endpoint, key, model stri
 		recipe.Prompts[extract.RoleGeneric], "This is a connection check.", 1)
 	switch {
 	case errors.Is(err, extract.ErrPersistentTruncation):
-		return apiError(http.StatusBadGateway, "This model can't finish an answer. Pick another.")
+		return apiError(http.StatusBadGateway, "The answer exceeded the output budget. Increase [recall.extract].max_tokens or choose another model.")
 	case err != nil:
 		return recallCallError(err, key,
 			model+" can't write Recall entries. Pick another model.")

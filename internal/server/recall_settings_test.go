@@ -180,7 +180,7 @@ func TestRecallTestReportsModelResults(t *testing.T) {
 		want   string
 	}{
 		{"works", http.StatusOK, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"entries\":[]}"}}]}`, ""},
-		{"cut off", http.StatusOK, `{"choices":[{"finish_reason":"length","message":{"content":"{\"entries\":[]}"}}]}`, "This model can't finish an answer. Pick another."},
+		{"cut off", http.StatusOK, `{"choices":[{"finish_reason":"length","message":{"content":"{\"entries\":[]}"}}]}`, "The answer exceeded the output budget. Increase [recall.extract].max_tokens or choose another model."},
 		{"rate limited", http.StatusTooManyRequests, "", "The model server is busy or slow. Try Test again."},
 		{"unreachable", 0, "", "Can't reach the model server. Check the address and that the server is running."},
 		{"rejected", http.StatusBadRequest, `{"error":{"message":"not a chat model"}}`, "m can't write Recall entries. Pick another model."},

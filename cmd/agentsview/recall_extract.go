@@ -206,7 +206,7 @@ const extractReconcileDebounce = 2 * time.Second
 // command's lifetime so a multi-step extraction pass cannot overlap another
 // direct writer or a resync swapping the database underneath it.
 func openWritableExtractDB(
-	ctx context.Context, cfg config.Config,
+	ctx context.Context, cfg config.Config, extractionRun bool,
 ) (*db.DB, *writeOwnerLock, error) {
 	if cfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
@@ -216,6 +216,9 @@ func openWritableExtractDB(
 		return nil, nil, err
 	}
 	if tr.Mode == transportHTTP {
+		if !extractionRun {
+			return nil, nil, errors.New("the AgentsView daemon owns the archive; run 'agentsview daemon stop' first to run this command")
+		}
 		if cfg.Recall.Extract.Enabled {
 			return nil, nil, errors.New("the AgentsView daemon is running and extracts Recall entries " +
 				"itself; run 'agentsview daemon stop' first to run this command")
@@ -312,7 +315,7 @@ func newRecallExtractRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, true)
 			if err != nil {
 				return err
 			}
@@ -438,7 +441,7 @@ func newRecallExtractActivateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}
@@ -471,7 +474,7 @@ func newRecallExtractRetireCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWritableExtractDB(cmd.Context(), cfg)
+			database, lock, err := openWritableExtractDB(cmd.Context(), cfg, false)
 			if err != nil {
 				return err
 			}

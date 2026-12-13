@@ -56,9 +56,9 @@ func (db *DB) SecretScanCandidates(
 			marks[i] = "?"
 			args = append(args, v)
 		}
-		pred := "(secrets_rules_version IS NULL OR secrets_rules_version = ''"
+		pred := "COALESCE(secrets_rules_version, '') IN (''"
 		if len(marks) > 0 {
-			pred += " OR secrets_rules_version IN (" + strings.Join(marks, ",") + ")"
+			pred += "," + strings.Join(marks, ",")
 		}
 		preds = append(preds, pred+")")
 	}
