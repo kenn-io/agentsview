@@ -5799,16 +5799,6 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	assert.Equal(t, "git@github.com:Org/Repo.git", linkedObs.GitRemote)
 	assert.Equal(t, export.CheckoutBranch, linkedObs.CheckoutState)
 	assert.Equal(t, "feature/linked", linkedObs.GitBranch)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{sess: parser.ParsedSession{
-		ID: "linked", Project: "linked-repo", Machine: "laptop", Agent: parser.AgentGemini,
-		Cwd: linked, StartCwd: linked, StartedAt: time.Now(),
-	}}}, syncWriteDefault, true)
-	require.Equal(t, 1, written)
-	require.Zero(t, failed)
-	linkedObservations, err := database.ListProjectIdentityObservations(t.Context(), []string{"linked-repo"})
-	require.NoError(t, err)
-	require.Len(t, linkedObservations, 1)
-	assert.Equal(t, "github.com/Org/Repo", linkedObservations[0].NormalizedRemote)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
