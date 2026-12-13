@@ -470,11 +470,13 @@ type diagnosisMessageService struct {
 }
 
 func TestSessionDiagnosisCodeModeEditsAreNotRetries(t *testing.T) {
-	calls := []db.ToolCall{{ToolName: "exec", ToolUseID: "call", InputJSON: "script"}}
-	for range 3 {
-		calls = append(calls, db.ToolCall{ToolName: "apply_patch", ToolUseID: "call", InputJSON: "patch"})
-	}
-	got := testSessionDiagnosis(t, "session", &service.SessionUsageReport{}, []db.Message{{Ordinal: 0, ToolCalls: calls}})
+	got := testSessionDiagnosis(t, "session", &service.SessionUsageReport{}, []db.Message{
+		{Ordinal: 0, ToolCalls: []db.ToolCall{{ToolName: "exec", ToolUseID: "call", InputJSON: "script"}}},
+		{Ordinal: 1, ToolCalls: []db.ToolCall{
+			{ToolName: "apply_patch", ToolUseID: "patch#1", InputJSON: `{"path":"a.go"}`},
+			{ToolName: "apply_patch", ToolUseID: "patch#2", InputJSON: `{"path":"b.go"}`},
+		}},
+	})
 	assert.Empty(t, got.RetryRuns)
 }
 

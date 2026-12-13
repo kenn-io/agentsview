@@ -464,27 +464,6 @@ func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
 	assert.Equal(t, findings, after)
 }
 
-func TestStripToolImagesRescanCountsSplitPatchInputOnce(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "split", "project")
-	message := testImageMessage("split")
-	// Assembled at run time so the fixture is not itself a committed secret.
-	patch := "key: " + "AKIA" + "7QHWN2DKR4FYPLJA"
-	// The code-mode script row holds the patch its per-file row repeats.
-	message.ToolCalls[0].ToolName, message.ToolCalls[0].InputJSON = "exec", patch
-	message.ToolCalls = append(message.ToolCalls, ToolCall{
-		ToolUseID: message.ToolCalls[0].ToolUseID, ToolName: "apply_patch",
-		Category: "Edit", InputJSON: patch, CallIndex: 1,
-	})
-	require.NotEmpty(t, message.ToolCalls[0].ToolUseID)
-	insertMessages(t, d, message)
-	_, err := d.StripToolImages(t.Context(), StripImagesFilter{})
-	require.NoError(t, err)
-	session, err := d.GetSessionFull(t.Context(), "split")
-	require.NoError(t, err)
-	assert.Equal(t, 1, session.SecretLeakCount)
-}
-
 func TestStripToolImagesRescansStoredEventCoordinates(t *testing.T) {
 	for _, orphan := range []bool{false, true} {
 		name := "attached"

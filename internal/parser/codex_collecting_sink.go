@@ -44,9 +44,7 @@ func (s *CodexCollectingSink) AppendMessage(m ParsedMessage) int {
 			messageIndex: len(s.messages) - 1,
 			callIndex:    callIdx,
 		}
-		if !RepeatsToolUseID(m.ToolCalls, callIdx) {
-			s.callRefs[callID] = ref
-		}
+		s.callRefs[callID] = ref
 		s.callRefsByPosition[ParsedToolCallPosition{
 			MessageOrdinal: m.Ordinal,
 			CallIndex:      callIdx,
@@ -230,7 +228,7 @@ func (s *CodexCollectingSink) ApplyTokenUsageToLastAssistant(
 		if msg.Role == RoleUser {
 			break
 		}
-		if msg.Role != RoleAssistant || msg.IsSystem {
+		if msg.Role != RoleAssistant || msg.IsSystem || msg.SourceSubtype == SourceSubtypeCodexPatchEvent {
 			continue
 		}
 		if msg.TokenUsage == nil && (!newerResponse || !codexReasoningOnly(msg)) {

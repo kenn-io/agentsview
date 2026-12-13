@@ -120,14 +120,11 @@ func PatchToolCallRowsWithContentFailures(
 	occurrences := make(map[string]int)
 	for _, message := range messages {
 		for _, call := range message.ToolCalls {
-			occurrence := occurrences[call.ToolUseID]
-			occurrences[call.ToolUseID] = occurrence + 1
-			if IsCodeModeEdit(message, call) {
-				continue
-			}
 			if index >= len(rows) {
 				return
 			}
+			occurrence := occurrences[call.ToolUseID]
+			occurrences[call.ToolUseID] = occurrence + 1
 			if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
 				rows[index].ContentFailure = verdict.Failure
 				rows[index].ContentFailureKnown = true
@@ -269,20 +266,11 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 	return update
 }
 
-// IsCodeModeEdit identifies a per-file display row added to an exec call.
-func IsCodeModeEdit(message db.Message, call db.ToolCall) bool {
-	return call.ToolName == "apply_patch" && call.ToolUseID != "" && len(message.ToolCalls) > 0 &&
-		message.ToolCalls[0].ToolName == "exec" && message.ToolCalls[0].ToolUseID == call.ToolUseID
-}
-
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	rows := make([]signals.ToolCallRow, 0)
 	for _, message := range messages {
 		for callIndex, call := range message.ToolCalls {
-			if IsCodeModeEdit(message, call) {
-				continue
-			}
 			db.RestoreToolCallResultContent(&call)
 			status := ""
 			if count := len(call.ResultEvents); count > 0 {
@@ -328,16 +316,9 @@ func ScanSecretsFromMessages(
 	var items []scanItem
 	for _, message := range messages {
 		items = append(items, scanItem{message.SessionID, "message", message.Ordinal, nil, nil, message.Content})
-		seenCalls := make(map[string]bool, len(message.ToolCalls))
 		for callIndex, call := range message.ToolCalls {
 			resolvedCallIndex := db.ResolvedToolCallIndex(callIndex, call)
-			// Skip the input of a patch row sharing an earlier row's
-			// ToolUseID, so one provider call's patch is not counted once
-			// per file.
-			if call.ToolName != "apply_patch" || !seenCalls[call.ToolUseID] {
-				items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
-			}
-			seenCalls[call.ToolUseID] = call.ToolUseID != ""
+			items = append(items, scanItem{message.SessionID, "tool_input", message.Ordinal, &resolvedCallIndex, nil, call.InputJSON})
 			if len(call.ResultEvents) > 0 {
 				for eventIndex, event := range call.ResultEvents {
 					items = append(items, scanItem{

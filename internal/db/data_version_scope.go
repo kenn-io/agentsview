@@ -133,7 +133,7 @@ var dataVersionSessionScopes = map[int]string{
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
 	224: transcriptContains("<synthetic>"),
 	// A script can write tools . apply_patch, so match the tool name alone.
-	225: transcriptContains("apply_patch"),
+	225: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

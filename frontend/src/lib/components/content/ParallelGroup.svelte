@@ -38,8 +38,7 @@
     {/if}
   </div>
   <div class="pg-members">
-    <!-- Calls split from one provider call share its ID. -->
-    {#each toolCalls as toolCall, i (i)}
+    {#each toolCalls as toolCall, i (toolCall.tool_use_id || `idx:${i}`)}
       {@const ct = callTimingByID?.get(toolCall.tool_use_id ?? "")}
       {@const dur = ct?.duration_ms != null ? formatDuration(ct.duration_ms) : undefined}
       <ToolBlock {sessionId} {ordinal}

@@ -82,15 +82,27 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	if session.Machine == "" {
 		session.Machine = "local"
 	}
+	var scriptPatches map[string]bool
 	for i := range msgs {
-		calls := msgs[i].ToolCalls
-		for j := range calls {
-			// A code-mode exec call already records its patched files in
-			// script order, so its edit rows would reorder the touches.
-			if ingest.IsCodeModeEdit(msgs[i], calls[j]) {
+		if msgs[i].SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+			scriptPatches = nil
+		}
+		for j := range msgs[i].ToolCalls {
+			call := &msgs[i].ToolCalls[j]
+			if msgs[i].SourceSubtype == parser.SourceSubtypeCodexPatchEvent && scriptPatches[joinTouchPath(session.Cwd, call.FilePath)] {
 				continue
 			}
-			o.observeCall(session, &calls[j])
+			o.observeCall(session, call)
+			if call.ToolName == "exec" {
+				scriptPatches = make(map[string]bool)
+				for _, nested := range parser.CodeModeCalls(call.InputJSON) {
+					if nested.Tool == "apply_patch" {
+						for _, location := range patchedFileTouchTargets(session.Cwd, nested.Patch()) {
+							scriptPatches[location.path] = true
+						}
+					}
+				}
+			}
 		}
 	}
 }

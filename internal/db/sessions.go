@@ -3638,6 +3638,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			 WHERE m.session_id = s.id
 			   AND m.role = 'assistant'
 			   AND m.is_system = 0
+			   AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
 			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
@@ -3646,7 +3647,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			(SELECT ordinal FROM (
 			 SELECT m.ordinal, m.has_thinking, m.has_tool_use, m.token_usage
 			 FROM messages m
-			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0
+			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0 AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC LIMIT 1
 			) WHERE has_thinking = 1 AND has_tool_use = 0

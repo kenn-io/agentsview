@@ -436,9 +436,7 @@ func (s *codexStagingSink) AppendMessage(m parser.ParsedMessage) int {
 		occurrence := s.callOccurrences[tc.ToolUseID]
 		s.callOccurrences[tc.ToolUseID] = occurrence + 1
 		stageKey := db.StagedToolCallKey(tc.ToolUseID, occurrence)
-		if !parser.RepeatsToolUseID(m.ToolCalls, callIndex) {
-			s.currentCallKey[tc.ToolUseID] = stageKey
-		}
+		s.currentCallKey[tc.ToolUseID] = stageKey
 		s.callKeyByPosition[parser.ParsedToolCallPosition{
 			MessageOrdinal: ordinal,
 			CallIndex:      callIndex,

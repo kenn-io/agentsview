@@ -182,9 +182,6 @@ func FrictionRawInput(
 			HasContextTokens:  m.HasContextTokens,
 		})
 		for ci, tc := range m.ToolCalls {
-			if IsCodeModeEdit(m, tc) {
-				continue
-			}
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal,
 				CallIndex:      db.ResolvedToolCallIndex(ci, tc),

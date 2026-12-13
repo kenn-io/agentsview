@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -352,20 +353,11 @@ func (b *codexSessionBuilder) forgetToolCall(id string) {
 	b.pendingCallsOverflow = len(b.overflowPendingCalls) > 0
 }
 
-// RepeatsToolUseID reports whether an earlier call of the same message has the
-// call ID of calls[i]. Calls split from one provider call share its ID, and the
-// first of them holds its results.
-func RepeatsToolUseID(calls []ParsedToolCall, i int) bool {
-	return slices.ContainsFunc(calls[:i], func(prior ParsedToolCall) bool {
-		return prior.ToolUseID == calls[i].ToolUseID
-	})
-}
-
 func (b *codexSessionBuilder) refreshPendingCallPositions() {
 	positionsByID := make(map[string][]ParsedToolCallPosition)
 	for _, msg := range b.sink.Messages() {
 		for callIndex, call := range msg.ToolCalls {
-			if call.ToolUseID == "" || RepeatsToolUseID(msg.ToolCalls, callIndex) {
+			if call.ToolUseID == "" {
 				continue
 			}
 			positionsByID[call.ToolUseID] = append(
@@ -465,7 +457,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			}
 			return false, nil
 		}
-		b.handleEventMsg(payload)
+		b.handleEventMsg(ctx, payload)
 	case codexTypeHistoryMutation:
 		return false, b.handleHistoryMutation(ctx, payload, ts)
 	case codexTypeTokenUsageRecord:
@@ -830,7 +822,7 @@ func (b *codexSessionBuilder) applyThreadSettings(payload gjson.Result) {
 	}
 }
 
-func (b *codexSessionBuilder) handleEventMsg(payload gjson.Result) {
+func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
 	case "task_started", "task_complete", "turn_aborted":
@@ -838,10 +830,61 @@ func (b *codexSessionBuilder) handleEventMsg(payload gjson.Result) {
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)
+	case "item_completed", "patch_apply_end":
+		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)
 	case "sub_agent_activity":
 		b.handleSubagentActivity(payload)
+	}
+}
+
+func (b *codexSessionBuilder) handleCompletedPatch(ctx context.Context, payload gjson.Result) {
+	event := payload
+	id := payload.Get("call_id").Str
+	if payload.Get("type").Str == "item_completed" {
+		event = payload.Get("item")
+		if event.Get("type").Str != "FileChange" || event.Get("status").Str != "completed" {
+			return
+		}
+		id = event.Get("id").Str
+	} else if !event.Get("success").Bool() || (event.Get("status").Exists() && event.Get("status").Str != "completed") {
+		return
+	}
+	if id == "" || b.callNames[id] == "apply_patch" {
+		return
+	}
+	changes := event.Get("changes").Map()
+	paths := make([]string, 0, len(changes))
+	for path := range changes {
+		paths = append(paths, path)
+	}
+	slices.Sort(paths)
+	calls := make([]ParsedToolCall, 0, len(paths))
+	renderings := make([]string, 0, len(paths))
+	for i, path := range paths {
+		change := changes[path]
+		input, err := json.Marshal(struct {
+			Path     string `json:"path"`
+			Kind     string `json:"kind"`
+			Diff     string `json:"diff"`
+			MovePath any    `json:"move_path"`
+		}{path, change.Get("type").Str, firstNonEmpty(change.Get("unified_diff").Str, change.Get("content").Str), change.Get("move_path").Value()})
+		if err != nil {
+			continue
+		}
+		callID := fmt.Sprintf("%s#%d", id, i+1)
+		rendering := formatToolHeader("Edit", path)
+		calls = append(calls, ParsedToolCall{ToolUseID: callID, ToolName: "apply_patch", Category: "Edit", InputJSON: string(input), FilePath: path, Rendering: rendering})
+		renderings = append(renderings, rendering)
+	}
+	if len(calls) == 0 {
+		return
+	}
+	content := strings.Join(renderings, "\n")
+	b.sink.AppendMessage(ParsedMessage{CodexOrigin: CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)}, Role: RoleAssistant, Content: content, DialogueText: new(""), Timestamp: b.sourceTimestamp, HasToolUse: true, ContentLength: len(content), Model: b.model, ReasoningEffort: b.reasoningEffort, ProviderID: b.serviceTierProviderID, SourceSubtype: SourceSubtypeCodexPatchEvent, ToolCalls: calls})
+	for _, call := range calls {
+		b.sink.AppendToolResultEvent(ctx, call.ToolUseID, nil, ParsedToolResultEvent{ToolUseID: call.ToolUseID, Source: "tool_result", Status: "completed", Content: event.Get("stdout").Str, Timestamp: b.sourceTimestamp})
 	}
 }
 
@@ -1075,9 +1118,6 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
-	if name == "exec" {
-		toolCalls = append(toolCalls, codexCodeModeEditCalls(call)...)
-	}
 	if name == "apply_patch" {
 		// The patch body is the only place the paths appear, and one
 		// patch can touch several files. Emit a call per file so
@@ -1087,6 +1127,9 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			for i, file := range files {
 				toolCalls[i] = call
 				toolCalls[i].FilePath = file
+				if i > 0 && callID != "" {
+					toolCalls[i].ToolUseID = fmt.Sprintf("%s#%d", callID, i+1)
+				}
 			}
 		}
 	}
@@ -1635,29 +1678,6 @@ func formatCodexApplyPatchCall(
 		return header + "\n" + preview
 	}
 	return header
-}
-
-// codexCodeModeEditCalls returns an apply_patch call per file named by each
-// literal patch a code-mode exec script applies, so those edits read and group
-// like top-level apply_patch calls. The exec call keeps the script and result.
-func codexCodeModeEditCalls(exec ParsedToolCall) []ParsedToolCall {
-	var edits []ParsedToolCall
-	for _, call := range CodeModeCalls(exec.InputJSON) {
-		if call.Tool != "apply_patch" {
-			continue
-		}
-		patch := call.Patch()
-		for _, file := range extractPatchedFiles(patch) {
-			edits = append(edits, ParsedToolCall{
-				ToolUseID: exec.ToolUseID,
-				ToolName:  "apply_patch",
-				Category:  NormalizeToolCategory("apply_patch"),
-				InputJSON: patch,
-				FilePath:  file,
-			})
-		}
-	}
-	return edits
 }
 
 // codexApplyPatchFiles returns the files an apply_patch call names, in
@@ -3493,6 +3513,10 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 	case codexTypeEventMsg:
 		payload := gjson.Get(line, "payload")
 		switch payload.Get("type").Str {
+		case "item_completed":
+			return payload.Get("item.type").Str == "FileChange"
+		case "patch_apply_end":
+			return true
 		case "collab_agent_spawn_end":
 			return true
 		case "sub_agent_activity":

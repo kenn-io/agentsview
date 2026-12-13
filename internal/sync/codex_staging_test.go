@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1201,31 +1200,4 @@ func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provi
 	provider, ok := parser.NewProvider(parser.AgentCodex, cfg)
 	require.True(tb, ok)
 	return provider
-}
-
-func TestCodexStagedSecondOutputStaysOnExecCall(t *testing.T) {
-	t.Parallel()
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b07"
-	const script = `const patch = "*** Begin Patch\n*** Add File: a.go\n+a\n*** Add File: b.go\n+b\n*** End Patch"; await tools.apply_patch(patch);`
-	input, err := json.Marshal(script)
-	require.NoError(t, err)
-	root := writeCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2024-01-01T10:00:00Z"),
-		testjsonl.CodexMsgJSON("user", "patch", "2024-01-01T10:00:01Z"),
-		`{"timestamp":"2024-01-01T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":`+string(input)+`}}`,
-		testjsonl.CodexFunctionCallOutputJSON("call_exec", "first", "2024-01-01T10:00:03Z"),
-		testjsonl.CodexFunctionCallOutputJSON("call_exec", "second", "2024-01-01T10:00:04Z"),
-	))
-	database := openTestDB(t)
-	syncCodexParityEngine(t, database, root, 1)
-
-	msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-	calls := msgs[1].ToolCalls
-	require.Len(t, calls, 3)
-	require.Len(t, calls[0].ResultEvents, 2)
-	assert.Equal(t, "second", calls[0].ResultEvents[1].Content)
-	assert.Empty(t, calls[1].ResultEvents)
-	assert.Empty(t, calls[2].ResultEvents)
 }

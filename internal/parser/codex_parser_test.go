@@ -4507,34 +4507,11 @@ func TestCodexCodeModeExecCalls(t *testing.T) {
 		return msgs
 	}
 
-	t.Run("literal patch adds an Edit call per file", func(t *testing.T) {
+	t.Run("script alone has only its Bash call", func(t *testing.T) {
 		calls := parse(t, codeModeExecCall(t, "call_exec", codeModeTwoFileScript), outputLine)[1].ToolCalls
-
-		assertToolCalls(t, calls, []ParsedToolCall{
-			{ToolUseID: "call_exec", ToolName: "exec", Category: "Bash"},
-			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
-			{ToolUseID: "call_exec", ToolName: "apply_patch", Category: "Edit"},
-		})
-		assert.Equal(t, codeModeTwoFileScript, calls[0].InputJSON)
-		assert.Equal(t, "a.go", calls[1].FilePath)
-		assert.Equal(t, "b.go", calls[2].FilePath)
-		assert.Contains(t, calls[2].InputJSON, "*** Begin Patch")
-		assert.Empty(t, calls[1].Rendering)
-		require.Len(t, calls[0].ResultEvents, 1)
+		require.Len(t, calls, 1)
+		assert.Equal(t, "exec", calls[0].ToolName)
 		assert.Equal(t, output, calls[0].ResultEvents[0].Content)
-		assert.Empty(t, calls[1].ResultEvents)
-		assert.Empty(t, calls[2].ResultEvents)
-	})
-
-	t.Run("a second output stays on the exec call", func(t *testing.T) {
-		second := testjsonl.CodexFunctionCallOutputJSON("call_exec", "second", "2026-07-08T03:20:45Z")
-		calls := parse(t, codeModeExecCall(t, "call_exec", codeModeTwoFileScript), outputLine, second)[1].ToolCalls
-
-		require.Len(t, calls, 3)
-		require.Len(t, calls[0].ResultEvents, 2)
-		assert.Equal(t, "second", calls[0].ResultEvents[1].Content)
-		assert.Empty(t, calls[1].ResultEvents)
-		assert.Empty(t, calls[2].ResultEvents)
 	})
 
 	t.Run("runtime-built patch adds no Edit call", func(t *testing.T) {
@@ -4580,4 +4557,101 @@ func TestCodexCodeModeExecCalls(t *testing.T) {
 		assert.Equal(t, 1, incremental.ToolCallUpdates[0].MessageOrdinal)
 		assert.Equal(t, 0, incremental.ToolCallUpdates[0].CallIndex)
 	})
+}
+
+func TestCodexCompletedPatchEvents(t *testing.T) {
+	const changes = `{"a.go":{"type":"update","unified_diff":"@@\n-old\n+new","move_path":null},"b.go":{"type":"add","content":"package b"}}`
+	item := func(id, status string) string {
+		return `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"` + id + `","status":"` + status + `","stdout":"done","changes":` + changes + `}}}`
+	}
+	legacy := func(id string, success bool) string {
+		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":%q,"success":%t,"stdout":"done","changes":%s}}`, id, success, changes)
+	}
+	top := `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"patch","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch"}}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  int
+	}{
+		{"completed item", []string{item("patch", "completed")}, 2},
+		{"applied legacy", []string{legacy("patch", true)}, 2},
+		{"failed item", []string{item("patch", "failed")}, 0},
+		{"declined item", []string{item("patch", "declined")}, 0},
+		{"failed legacy", []string{legacy("patch", false)}, 0},
+		{"top level and item", []string{top, item("patch", "completed")}, 1},
+		{"top level and legacy", []string{top, legacy("patch", true)}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := append([]string{testjsonl.CodexSessionMetaJSON("patch-event", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1)}, tc.lines...)
+			_, msgs := runCodexParserTest(t, "test.jsonl", testjsonl.JoinJSONL(lines...), false)
+			var calls []ParsedToolCall
+			for _, m := range msgs {
+				calls = append(calls, m.ToolCalls...)
+			}
+			require.Len(t, calls, tc.want)
+			if tc.want == 2 {
+				assert.Equal(t, []string{"a.go", "b.go"}, []string{calls[0].FilePath, calls[1].FilePath})
+				assert.NotEqual(t, calls[0].ToolUseID, calls[1].ToolUseID)
+				for _, call := range calls {
+					require.Len(t, call.ResultEvents, 1)
+					assert.Equal(t, "done", call.ResultEvents[0].Content)
+				}
+				assert.Contains(t, calls[0].InputJSON, "-old")
+			}
+		})
+	}
+}
+
+func TestCodexTopLevelMultiFilePatchKeepsResult(t *testing.T) {
+	call := `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"patch","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+a\n*** Add File: b.go\n+b\n*** End Patch"}}`
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON("patch-multi", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1), call, testjsonl.CodexFunctionCallOutputJSON("patch", "done", tsEarlyS5))
+	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs[1].ToolCalls, 2)
+	assert.NotEqual(t, msgs[1].ToolCalls[0].ToolUseID, msgs[1].ToolCalls[1].ToolUseID)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "done", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+}
+
+func TestCodexCompletedPatchIncrementalReparses(t *testing.T) {
+	top := `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"patch","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch"}}`
+	for _, event := range []string{
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch","status":"completed","changes":{"a.go":{"type":"add","content":"x"}}}}}`,
+		`{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"patch","success":true,"changes":{"a.go":{"type":"add","content":"x"}}}}`,
+	} {
+		t.Run(gjson.Get(event, "payload.type").Str, func(t *testing.T) {
+			initial := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON("patch-inc", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1), top)
+			path := createTestFile(t, "patch.jsonl", initial)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(testjsonl.JoinJSONL(event))
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			_, _, _, err = parseCodexTestSessionFrom(t, path, int64(len(initial)), 2, false)
+			require.ErrorIs(t, err, errCodexIncrementalNeedsFullParse)
+			_, msgs, err := parseCodexTestSession(t, path, "local", false)
+			require.NoError(t, err)
+			var calls []ParsedToolCall
+			for _, msg := range msgs {
+				calls = append(calls, msg.ToolCalls...)
+			}
+			require.Len(t, calls, 1)
+		})
+	}
+}
+
+func TestCodexPatchEventDoesNotTakeTokenUsage(t *testing.T) {
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("patch-usage", "/workspace", "codex-tui", tsEarly),
+		testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1),
+		codeModeExecCall(t, "exec", `await tools.apply_patch(patch);`),
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch","status":"completed","changes":{"a.go":{"type":"add","content":"a"}}}}}`,
+		testjsonl.CodexFunctionCallOutputJSON("exec", "done", tsEarlyS5),
+		testjsonl.CodexTokenCountJSON(tsEarlyS5, 10000, 500, 6000),
+	)
+	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, 500, msgs[1].OutputTokens)
+	assert.Empty(t, msgs[2].TokenUsage)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "done", msgs[1].ToolCalls[0].ResultEvents[0].Content)
 }
