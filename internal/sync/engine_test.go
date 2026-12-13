@@ -12859,7 +12859,7 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 	original := evalSymlinks
 	t.Cleanup(func() { evalSymlinks = original })
 	evalSymlinks = func(path string) (string, error) {
-		t.Errorf("unexpected path probe: %s", path)
+		assert.Fail(t, "unexpected path probe", "%s", path)
 		return path, nil
 	}
 	for _, tc := range []struct{ root, repo string }{
