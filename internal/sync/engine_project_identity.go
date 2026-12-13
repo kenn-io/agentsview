@@ -138,7 +138,7 @@ func withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWri
 		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, ""
 		obs.WorktreeName = filepath.Base(root)
 	}
-	obs.PathExact = exact && obs.RootPath == root && obs.RepositoryPath == repo
+	obs.PathExact = exact && obs.RootPath == root
 	return obs
 }
 
