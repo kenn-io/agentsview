@@ -409,13 +409,28 @@ Read full compaction summaries for one session or for sessions active since an
 RFC3339 timestamp. RooCode and legacy Kilo sessions are excluded. Older Evener
 labels that may be literal summary text appear separately as ambiguous, along
 with their session ID and ordinal. The session limit does not cap response
-bytes, and `--limit 0` uses the default of 20 sessions. Use `--limit` and
-`--cursor` to page through sessions, and pass the same `--active-since` value
-when resuming a cursor, even if a page has no summaries.
+bytes, and `--limit 0` uses the default of 20 sessions. When resuming with
+`--cursor`, repeat the same `--active-since` and filters, even if a page has no
+summaries.
+
+With `--active-since`, use `--include-automated=false`,
+`--include-one-shot=false`, or `--include-children=false` to skip those
+sessions. Repeat `--exclude-label` to skip sessions carrying any listed label
+(exact match after paging). Use `--latest-only` for the newest valid summary per
+session.
+
+With `--active-since`, `--max-bytes` sets a JSON byte budget for the page (0
+means unlimited). AgentsView returns whole sessions in order and always keeps
+the first session with summaries, even if it exceeds the budget. Sessions with
+only ambiguous labels use the remaining space. Dropping those labels sets
+`truncated`, but `omitted_sessions` lists only IDs with omitted summaries. Read
+those IDs individually: the cursor advances past the whole page.
 
 ```bash
 agentsview session compactions <id> --json
 agentsview session compactions --active-since 2024-01-01T00:00:00Z --limit 20 --json
+agentsview session compactions --active-since 2024-01-01T00:00:00Z \
+  --exclude-label nightly --latest-only --max-bytes 12000 --json
 ```
 
 In linear reads, the messages API accepts `compact_boundary=true` to return
