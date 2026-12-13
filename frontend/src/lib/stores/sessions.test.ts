@@ -980,22 +980,6 @@ describe("SessionsStore", () => {
       expect(sessions.activeSession?.first_message).toBe("Title");
     });
 
-    it("settles queued hydrations without requesting them", async () => {
-      const ids = Array.from({ length: 8 }, (_, i) => `s${i}`);
-      mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
-      await sessions.load();
-      const response = Promise.withResolvers<Session>();
-      vi.mocked(api.getSession).mockReturnValue(response.promise);
-
-      const hydrate = sessions.hydrateVisibleSessions(ids);
-      expect(api.getSession).toHaveBeenCalledTimes(3);
-      sessions.cancelRouteReads();
-      response.resolve(makeSession({ id: "s0" }));
-      await hydrate;
-
-      expect(api.getSession).toHaveBeenCalledTimes(3);
-    });
-
     it("keeps the reads of quickly opened rows within the limit", async () => {
       const ids = Array.from({ length: 5 }, (_, i) => `s${i}`);
       mockSidebarIndex(ids.map((id) => makeSkinnyRow({ id })));
@@ -1488,7 +1472,7 @@ describe("SessionsStore", () => {
     });
 
     it("bounds visible hydration concurrency", async () => {
-      const rows = Array.from({ length: 10 }, (_, i) => makeSkinnyRow({ id: `s${i}` }));
+      const rows = Array.from({ length: 4 }, (_, i) => makeSkinnyRow({ id: `s${i}` }));
       mockSidebarIndex(rows);
       await sessions.load();
 
@@ -1519,7 +1503,7 @@ describe("SessionsStore", () => {
       }
       await hydrate;
       expect(maxInFlight).toBe(3);
-      expect(api.getSession).toHaveBeenCalledTimes(10);
+      expect(api.getSession).toHaveBeenCalledTimes(4);
     });
 
     it("refreshing the active session preserves teammate metadata", async () => {

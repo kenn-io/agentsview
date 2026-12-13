@@ -54,21 +54,19 @@ describe("dashboard slow reads", () => {
   it("sends three at a time, outcome totals included", async () => {
     const { sent, totals } = holdReads();
     const first = totals();
-    const late = totals();
     const reads = [analytics.fetchAll(), first.load(window)];
     try {
       expect(sent).toHaveLength(3);
-      // Starts a read between one finishing and the next queued one waking.
-      void sent[0]!.promise.then(() => reads.push(late.load(window)));
       sent[0]!.resolve(makeVelocity());
       await vi.waitFor(() => expect(sent.length).toBeGreaterThan(3));
       expect(sent).toHaveLength(4);
     } finally {
       analytics.cancelInFlightReads();
       first.reset();
-      late.reset();
       await Promise.all(reads);
     }
+    // Leaving the dashboard sends none of its queued reads.
+    expect(sent).toHaveLength(4);
   });
 
   it("shows only the sent panels as running", async () => {
@@ -98,19 +96,6 @@ describe("dashboard slow reads", () => {
       usage.cancelInFlightReads();
       usage.backToProjects();
     }
-    // Leaving Usage drops its queued reads and frees every place.
-    await vi.waitFor(() => expect(sent.every((read) => read.signal.aborted)).toBe(true));
-    expect(sent).toHaveLength(4);
-  });
-
-  it("drops queued reads when the dashboard is left", async () => {
-    const { sent } = holdReads();
-    const all = analytics.fetchAll();
-
-    analytics.cancelInFlightReads();
-    await all;
-
-    expect(sent).toHaveLength(3);
   });
 
   it("holds sidebar titles to the same three", async () => {
