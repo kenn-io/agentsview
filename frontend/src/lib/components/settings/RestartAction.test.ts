@@ -82,6 +82,4 @@ describe("RestartAction", () => {
       else expect(getByRole("status").textContent).toContain("has not reconnected");
     },
   );
-
-
 });

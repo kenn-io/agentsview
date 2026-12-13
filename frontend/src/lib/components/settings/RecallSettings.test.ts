@@ -299,8 +299,6 @@ describe("RecallSettings", () => {
     expect(screen.queryByRole("button", { name: "Remove saved key" })).toBeNull();
   });
 
-
-
   it("takes a typed model name when the server can't list its models", async () => {
     save.mockResolvedValue(true);
     render(RecallSettings);

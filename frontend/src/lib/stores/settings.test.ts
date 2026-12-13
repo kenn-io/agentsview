@@ -419,8 +419,6 @@ describe("SettingsStore chart palette", () => {
     expect(settings.chartPalette).toBe("agentsview");
     expect(settings.saveError).toBe("save failed");
   });
-
-
 });
 
 describe("SettingsStore session providers", () => {
