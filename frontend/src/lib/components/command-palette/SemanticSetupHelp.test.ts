@@ -336,7 +336,8 @@ describe("SemanticSetupHelp", () => {
   it("shows a specific search 501 reason verbatim in the ready state", async () => {
     const stale =
       "semantic search not available: index is stale (embedding config " +
-      "changed): run 'agentsview index embeddings build --full-rebuild'";
+      "changed): if it isn't rebuilding automatically, run " +
+      "'agentsview index embeddings build'";
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(idleStatus());
 
     const { component } = mountHelp(vi.fn(), stale);
