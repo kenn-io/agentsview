@@ -74,8 +74,6 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 }
 
 func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
 	for _, tc := range []struct {
 		name, repo, worktree                           string
 		exact, remote, linked, legacyResolved, renamed bool
@@ -92,6 +90,8 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 		{name: "remote added", repo: "/work", legacyResolved: true, checkoutRemote: "example.com/org/app", linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
 			s := Session{ID: tc.name, Project: "app", Machine: "local", Agent: "grok", Cwd: "/work"}
 			started := time.Now().UTC().Format(time.RFC3339)
 			s.StartedAt, s.MessageCount = &started, 1
