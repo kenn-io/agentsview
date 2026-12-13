@@ -13114,22 +13114,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		case parser.AgentGrok:
 			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
-				if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary {
-					break
-				}
-				store := e.historyStore()
-				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-				if err != nil {
-					return ingest.HistoryResult{}, err
-				}
-				if stored != nil {
-					prior = &ingest.PriorSession{
-						Session: *stored,
-						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-							return store.GetAllMessages(ctx, candidate.Session.ID)
-						},
-					}
-				}
 				break
 			}
 			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
@@ -13636,11 +13620,6 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentGrok &&
-			pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary &&
-			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) {
-			return true
-		}
 		return false
 	}
 
@@ -13873,14 +13852,7 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentReasonix ||
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
-		pw.sess.Agent == parser.AgentCommandCode ||
-		// Grok CLI 2.x (agent-host) sessions always emit a complete reconciled
-		// projection: complete session.sqlite parses replace stored rows, while
-		// summary-only parses either retain richer archived transcripts via
-		// ReconcileProviderHistory or replace an earlier summary stub when the
-		// session title changes.
-		(pw.sess.Agent == parser.AgentGrok &&
-			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
+		pw.sess.Agent == parser.AgentCommandCode
 }
 
 // writeSessionFull upserts a session and does a full

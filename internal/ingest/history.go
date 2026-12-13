@@ -126,22 +126,15 @@ func ReconcileProviderHistory(
 		}
 		return result, ctx.Err()
 	case parser.AgentGrok:
-		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
-			if prior.Session.FilePath != nil &&
-				parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
-				result.Candidate.Session = prior.Session
-				result.Candidate.Messages = prior.Messages
-				result.Action = HistoryPreserve
-				result.PriorContributed = true
-			}
-			return result, ctx.Err()
+		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) &&
+			prior.Session.FilePath != nil &&
+			parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
 		}
-		if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary {
-			return result, ctx.Err()
-		}
-		return reconcileGrokAgentHostSummaryArchive(
-			ctx, candidate, *prior, options, result,
-		)
+		return result, ctx.Err()
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 		if len(candidate.Messages) != 0 {
 			return result, ctx.Err()
@@ -193,76 +186,6 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
-}
-
-// reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x
-// transcript when a later parse falls back to summary-only metadata (for
-// example after session.sqlite is removed or truncated to an empty root).
-// Fresh metadata from meta.json and usage.json (title, file fingerprint,
-// usage events, token totals) still applies, while transcript-derived fields
-// and retained rows remain intact so downstream signals and secret findings
-// are derived from the archived conversation instead of the title stub.
-func reconcileGrokAgentHostSummaryArchive(
-	ctx context.Context,
-	candidate Candidate,
-	prior PriorSession,
-	options ContentOptions,
-	result HistoryResult,
-) (HistoryResult, error) {
-	if err := prior.loadMessages(ctx); err != nil {
-		return HistoryResult{}, err
-	}
-	if len(prior.Messages) == 0 {
-		return result, ctx.Err()
-	}
-	// Only preserve archived rows when prior holds richer history than the
-	// summary-only fallback. A session that has only ever been imported as
-	// summary-only replaces normally so title and usage count updates apply.
-	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
-		len(prior.Messages) <= len(candidate.Messages) {
-		return result, ctx.Err()
-	}
-
-	merged, _ := ApplyBlockedResultCategories(
-		prior.Messages, options.BlockedResultCategories,
-	)
-	merged = dropToolResultImagesIfPolicy(merged, options)
-	candidate.Messages = merged
-
-	candidate.Session.TranscriptFidelity = prior.Session.TranscriptFidelity
-	if prior.Session.SourceVersion != "" {
-		candidate.Session.SourceVersion = prior.Session.SourceVersion
-	}
-	if prior.Session.FirstMessage != nil {
-		candidate.Session.FirstMessage = cloneStringPtr(prior.Session.FirstMessage)
-	}
-	if stringPtrEmpty(candidate.Session.SessionName) && prior.Session.SessionName != nil {
-		candidate.Session.SessionName = cloneStringPtr(prior.Session.SessionName)
-	}
-	if candidate.Session.Cwd == "" && prior.Session.Cwd != "" {
-		candidate.Session.Cwd = prior.Session.Cwd
-		if candidate.Session.Project == "" || candidate.Session.Project == "unknown" {
-			candidate.Session.Project = prior.Session.Project
-		}
-	}
-	if prior.Session.NextOrdinal > candidate.Session.NextOrdinal {
-		candidate.Session.NextOrdinal = prior.Session.NextOrdinal
-	}
-	if prior.Session.LastEntryUUID != nil {
-		candidate.Session.LastEntryUUID = cloneStringPtr(prior.Session.LastEntryUUID)
-	}
-	candidate.Session.StartedAt = earlierSessionTime(prior.Session.StartedAt, candidate.Session.StartedAt)
-	candidate.Session.EndedAt = laterSessionTime(prior.Session.EndedAt, candidate.Session.EndedAt)
-	candidate.Parsed.Session.CountsAuthoritative = false
-	if err := ApplySessionMessageDerivedFieldsContext(
-		ctx, &candidate.Session, merged, false,
-	); err != nil {
-		return HistoryResult{}, err
-	}
-	result.Candidate = candidate
-	result.Action = HistoryMerge
-	result.PriorContributed = true
-	return result, ctx.Err()
 }
 
 // toolResultEventIdentity ties a current tool_result event to its archived

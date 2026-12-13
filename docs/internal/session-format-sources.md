@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-12
+last_edited: 2026-12-13
 ---
 
 # Session Format Source Inventory
@@ -2693,37 +2693,35 @@ fixtures retain this field; missing identities remain source-local.
   [copied-fork](https://github.com/xai-org/grok-build/blob/d71f6e0c1f5acc5469e503e192fe14824e6f8c90/crates/codegen/xai-grok-shell/src/agent/subagent/mod.rs#L1291-L1306)
   summary writes in `subagent/mod.rs` at the commit above.
 
-- **Grok CLI 2.x unified agent-host layout (checked 2026-12-12):** Grok CLI 2.x
+- **Grok CLI 2.x unified agent-host layout (checked 2026-12-13):** Grok CLI 2.x
   ("unified" build, reported on `grok 2.0.15` in
   [#3888](https://github.com/kenn-io/agentsview/issues/3888)) stores sessions
   under `~/.grok/agent-host/sessions/<session-uuid>/` (re-rooted by
-  `GROK_HOME`) with `meta.json`, `usage.json`, `session.sqlite` (WAL mode),
-  and small state files such as `grok-session-model`. `usage.json` follows the
-  `SessionUsageFile` schema pinned in
+  `GROK_HOME`) with `meta.json`, `usage.json`, and `session.sqlite` (WAL
+  mode). `usage.json` follows the `SessionUsageFile` schema pinned in
   [`usage_file.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/usage_file.rs)
-  (first-party `source` evidence): per-turn deltas in `turns[]` carry
-  `turnNumber`, `endedAt`, optional `turnId`, and per-model `modelUsage`,
-  where both `cachedReadTokens` and `cacheCreationTokens` are subsets of
-  `inputTokens` per
+  (first-party `source` evidence): per-turn deltas in `turns[]` carry unique
+  `turnNumber`, `endedAt`, and per-model `modelUsage` (the sample in #3888
+  also includes an optional `turnId`), where both `cachedReadTokens` and
+  `cacheCreationTokens` are subsets of `inputTokens` per
   [`notification.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/notification.rs)
   and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
   empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
   For `meta.json` and `session.sqlite`, no public first-party 2.x persistence
-  source was found; the reported `meta.json` shape (`schemaVersion`,
-  `sessionId`, `origin`, `createdAtMs`, `updatedAtMs`, `title`, `isArchived`,
-  `workspacePaths`, `latestRootBlobIdHex`) and `session.sqlite` schema
-  (`ItemTable` keys `agentHost:sessionManifest`,
-  `agentHost:listingProjection`, `agentHost:turnModel` plus `cursorDiskKV`
-  `agentKv:blob:<sha256>` protobuf root/turn blobs and AI-SDK JSON message
-  blobs) are corroborated by independent consumer observations in
+  source was found; the reported `meta.json` shape (`createdAtMs`,
+  `updatedAtMs`, `title`, `workspacePaths`) and `session.sqlite` schema
+  (`ItemTable` keys `agentHost:sessionManifest` and `agentHost:turnModel` plus
+  `cursorDiskKV` `agentKv:blob:<sha256>` protobuf root/turn blobs and AI-SDK
+  JSON message blobs) come from #3888 and independent consumer observations in
   [`phuryn/grok-build-vscode`](https://github.com/phuryn/grok-build-vscode/blob/ccb977c2b47a77e169759e0236829021c89aacd9/research/grok-unified-history.md)
   and
   [`atuinsh/atuin`](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs)
-  (consumer observations, not xAI authority). When Grok 2.x resumes an older
-  1.x session under the same UUID, both directories exist on disk; Agentsview
-  prefers the 2.x `meta.json` source so one conversation is not imported
-  twice, and falls back to summary-only mode (preserving `usage.json` events)
-  when `session.sqlite` is absent or holds an empty root.
+  (consumer observations, not xAI authority; real 2.x `session.sqlite`
+  verification is still pending). When Grok 2.x resumes an older 1.x session
+  under the same UUID, both directories exist on disk; Agentsview prefers the
+  2.x `meta.json` source so one conversation is not imported twice, and falls
+  back to summary-only mode (preserving `usage.json` events) when
+  `session.sqlite` is absent or holds an empty root.
 
 - **Agentsview:** `internal/parser/grok.go`,
   `internal/parser/grok_agent_host.go`, `internal/parser/grok_compaction.go`,
