@@ -62,6 +62,8 @@ func TestRankedWordSessionScope(t *testing.T) {
 	seedWordSearch(t, d, "other", [3]string{"outside", "alpha beta gamma delta", ""})
 	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = ended_at`)
 	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET started_at = '2026-05-19T12:00:00Z', ended_at = '2026-05-19T12:00:00Z' WHERE id = 'f'`)
+	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE stats SET value = 1000000 WHERE key = 'message_count'`)
 	require.NoError(t, err)
 	for _, mode := range []string{"fts", "hybrid"} {
@@ -80,7 +82,57 @@ func TestRankedWordSessionScope(t *testing.T) {
 			got, err := d.SearchContent(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, want, got, "mode=%s filter=%+v", mode, filter)
+			if filter.DateFrom != "" {
+				var ids []string
+				for _, match := range got.Matches {
+					ids = append(ids, match.SessionID)
+				}
+				assert.ElementsMatch(t, []string{"a", "b", "c", "d", "e"}, ids)
+			}
 		}
+	}
+}
+
+func TestRankedWordPageUsesSelectedSessions(t *testing.T) {
+	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
+	wordRareProbeLimit, wordScopedIndexMaxMessages = 2, 0
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "proj",
+		[3]string{"a", "alpha beta gamma", ""},
+		[3]string{"b", "alpha beta gamma", ""},
+		[3]string{"c", "alpha beta gamma", ""},
+		[3]string{"outside", "alpha beta gamma", ""},
+	)
+	f := ContentSearchFilter{Pattern: "alpha beta gamma", Mode: "fts", Limit: 20}
+	q, ok := contentWordsQuery(f.Pattern)
+	require.True(t, ok)
+	filter := lexicalMessageFilter(f)
+	tx, err := d.BeginReadTx(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	sessions, ranks, count, err := listWordScopeSessions(t.Context(), tx, filter)
+	require.NoError(t, err)
+	for i, session := range sessions {
+		if session.id == "outside" {
+			sessions = append(sessions[:i], sessions[i+1:]...)
+			delete(ranks, session.id)
+			break
+		}
+	}
+	for _, pattern := range []string{"alpha beta gamma", "alpha beta gamma delta"} {
+		f.Pattern = pattern
+		q, ok = contentWordsQuery(pattern)
+		require.True(t, ok)
+		where, args := filter.fullWhere(q)
+		matches, err := selectRankedWordPage(t.Context(), tx, f, q, sessions, ranks, count, where, args, 0, 20)
+		require.NoError(t, err)
+		var ids []string
+		for _, match := range matches {
+			ids = append(ids, match.SessionID)
+		}
+		assert.ElementsMatch(t, []string{"a", "b", "c"}, ids, pattern)
 	}
 }
 

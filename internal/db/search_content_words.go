@@ -807,7 +807,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if !ranked {
 		return selectRecencyWordPage(ctx, tx, f, q, sessions, sessionRank, where, whereArgs, offset, need)
 	}
-	return selectRankedWordPage(ctx, tx, f, q, filter, sessions, sessionRank, scopeMessages, where, whereArgs, offset, need)
+	return selectRankedWordPage(ctx, tx, f, q, sessions, sessionRank, scopeMessages, where, whereArgs, offset, need)
 }
 
 // selectWordPageFromExactSet ranks a complete, small superset of candidate
@@ -1295,11 +1295,33 @@ func populateRankedRowsTemp(ctx context.Context, tx *sql.Tx, rows []wordCandidat
 	return nil
 }
 
+func populateWordScopeSessions(ctx context.Context, tx *sql.Tx, sessions []wordScopeSession) error {
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE IF NOT EXISTS content_word_scope_sessions (id TEXT PRIMARY KEY) WITHOUT ROWID`,
+		`DELETE FROM content_word_scope_sessions`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("preparing word session scope: %w", err)
+		}
+	}
+	for start := 0; start < len(sessions); start += 500 {
+		batch := sessions[start:min(start+500, len(sessions))]
+		args := make([]any, len(batch))
+		for i, session := range batch {
+			args[i] = session.id
+		}
+		values := strings.TrimSuffix(strings.Repeat("(?),", len(batch)), ",")
+		if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions VALUES `+values, args...); err != nil {
+			return fmt.Errorf("populating word session scope: %w", err)
+		}
+	}
+	return nil
+}
+
 // selectRankedWordPage handles fts and hybrid modes (ordered by matched words
 // DESC, then BM25 rank ASC). All heavy joins stay inside SQLite C code.
 func selectRankedWordPage(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords,
-	filter contentWordFilter,
 	sessions []wordScopeSession, sessionRank map[string]int, scopeMessages int64,
 	where string, whereArgs []any, offset, need int,
 ) ([]ContentMatch, error) {
@@ -1330,6 +1352,11 @@ func selectRankedWordPage(
 	var totalArchiveMessages int64
 	_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
 	useScopedIndex := scopeMessages <= wordScopedIndexMaxMessages && (totalArchiveMessages == 0 || scopeMessages*2 <= totalArchiveMessages)
+	if !useScopedIndex && !allComplete {
+		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
+			return nil, err
+		}
+	}
 
 	scopedLoaded := false
 	scopedHasRows := false
@@ -1403,9 +1430,8 @@ func selectRankedWordPage(
 			rankExpr = "f.rank"
 			allHasRank = true
 		}
-		args := make([]any, 0, 2+len(filter.sessionsArgs)+len(whereArgs))
+		args := make([]any, 0, 2+len(whereArgs))
 		args = append(args, all, allMatch)
-		args = append(args, filter.sessionsArgs...)
 		args = append(args, whereArgs...)
 		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal)
@@ -1413,7 +1439,7 @@ func selectRankedWordPage(
 			FROM messages_fts f
 			CROSS JOIN messages m ON m.id = f.rowid
 			CROSS JOIN sessions s ON s.id = m.session_id
-			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM sessions WHERE `+filter.sessionsWhere+`) AND `+where,
+			WHERE f.content MATCH ? AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND `+where,
 			args...,
 		)
 		if err != nil {
@@ -1545,16 +1571,10 @@ func selectRankedWordPage(
 		return finishRankedTempRows(ctx, tx, f, q, total, offset, need)
 	}
 
-	for _, stmt := range []string{
-		`CREATE TEMP TABLE IF NOT EXISTS content_word_scope_sessions (id TEXT PRIMARY KEY) WITHOUT ROWID`,
-		`DELETE FROM content_word_scope_sessions`,
-	} {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("preparing word session scope: %w", err)
+	if allComplete {
+		if err := populateWordScopeSessions(ctx, tx, sessions); err != nil {
+			return nil, err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO content_word_scope_sessions SELECT id FROM sessions WHERE `+filter.sessionsWhere, filter.sessionsArgs...); err != nil {
-		return nil, fmt.Errorf("populating word session scope: %w", err)
 	}
 
 	// Fast path 3: unscoped with c >= 2 common terms — check tier n == c via
