@@ -857,14 +857,11 @@ func (db *DB) substringIndexSelective(
 	ctx context.Context, q recallQueryRower, table, query string, scopeRows int64,
 ) (bool, error) {
 	limit := scopeRows / substringIndexMaxShare
-	var listed int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`,
-		query, limit+1,
-	).Scan(&listed); err != nil {
-		return false, fmt.Errorf("counting substring candidates: %w", err)
+	listed, err := substringIndexHits(ctx, q, table, query, int(limit)+1)
+	if err != nil {
+		return false, err
 	}
-	return listed <= limit, nil
+	return int64(listed) <= limit, nil
 }
 
 // termsRareHits bounds the index count used to select the search path.

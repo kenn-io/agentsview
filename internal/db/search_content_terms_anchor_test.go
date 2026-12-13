@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -224,7 +225,7 @@ func TestTermsWalkKeepsSnapshotBetweenBatches(t *testing.T) {
 	var got []ContentMatch
 	visits := 0
 	err = walkContentSessions(sessions, func(scope string, args []any) (bool, error) {
-		query, queryArgs := buildTermsAnchorSQL(f, terms, "needle", indexed["needle"].query, "m."+scope, args, true)
+		query, queryArgs := buildTermsAnchorSQL(f, terms, "needle", indexed["needle"].query, "m."+scope, args, true, true)
 		rows, err := snap.tx.QueryContext(ctx, query, queryArgs...)
 		if err != nil {
 			return false, err
@@ -248,4 +249,49 @@ func TestTermsWalkKeepsSnapshotBetweenBatches(t *testing.T) {
 	fresh, err := d.SearchContent(ctx, f)
 	require.NoError(t, err)
 	assert.Len(t, fresh.Matches, 4)
+}
+
+func TestTermsWalkShortAndSmallBatchMatchesScan(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	old := termsRareHits
+	termsRareHits = 2
+	t.Cleanup(func() { termsRareHits = old })
+	for i := range 5 {
+		id := fmt.Sprintf("small-%d", i)
+		project := "other"
+		if i == 0 {
+			project = "small"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+			s.UserMessageCount = 2
+			if i == 1 {
+				s.RelationshipType = "subagent"
+				s.ParentSessionID = new("small-0")
+			}
+		})
+		insertMessages(t, d, userMsg(id, 0, "needle"))
+		if i == 0 {
+			insertMessages(t, d, Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
+		}
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = ? WHERE id = ?`, 1, id)
+		require.NoError(t, err)
+	}
+	for _, f := range []ContentSearchFilter{
+		{Pattern: "needle", Mode: "terms", Limit: 10},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 4},
+		{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 10},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 10, Project: "small"},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: math.MaxInt},
+	} {
+		snap, err := d.BeginMessageSnapshot(ctx)
+		require.NoError(t, err)
+		want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
+		require.NoError(t, err)
+		require.NoError(t, snap.Close())
+		got, err := d.SearchContent(ctx, f)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%+v", f)
+	}
 }

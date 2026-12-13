@@ -98,7 +98,7 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 func BuildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
 ) (string, []any, error) {
-	return buildTermsSearchSQL(f, terms, dialect, nil)
+	return buildTermsSearchSQL(f, terms, dialect)
 }
 
 // termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
@@ -118,12 +118,9 @@ func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) 
 	return where, append(scopeArgs, b.Args()...)
 }
 
-// buildTermsSearchSQL renders the terms query. indexed holds the SQLite
-// substring index query for each term the index should prefilter; the
-// session prefilter then reads only the messages the index lists.
+// buildTermsSearchSQL renders the terms query.
 func buildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
-	indexed map[string]string,
 ) (string, []any, error) {
 	frag, ok := termsSQLByDialect[dialect.name]
 	if !ok {
@@ -146,15 +143,10 @@ func buildTermsSearchSQL(
 	}
 	var prefilter strings.Builder
 	for _, term := range terms {
-		listed := ""
-		if query, ok := indexed[term]; ok {
-			listed = "id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH " +
-				b.Add(query) + ")\n\t\t\t\t  AND "
-		}
 		prefilter.WriteString(`
 			  AND m.session_id IN (
 				SELECT session_id FROM messages
-				WHERE ` + listed + `session_id IN (SELECT id FROM scoped)
+				WHERE session_id IN (SELECT id FROM scoped)
 				  AND ` + b.ContainsPredicate(frag.prefilterText, term) + ")")
 	}
 	predicates := make([]string, 0, len(terms)+1)

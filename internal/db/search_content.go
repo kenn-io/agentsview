@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"regexp"
@@ -826,8 +827,8 @@ func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, te
 
 func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
 	anchor, ok := termsAnchorTerm(terms, indexed)
-	if !ok {
-		query, args, err := buildTermsSearchSQL(f, terms, SQLiteQueryDialect(), nil)
+	scan := func() (ContentSearchPage, error) {
+		query, args, err := buildTermsSearchSQL(f, terms, SQLiteQueryDialect())
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
@@ -839,10 +840,26 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		var timestamp string
 		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
 	}
+	if !ok {
+		return scan()
+	}
 	where, scopeArgs := termsScopeSQL(f, SQLiteQueryDialect())
 	full := func() (ContentSearchPage, error) {
+		if indexed[anchor].hits > termsRareHits {
+			var scopeMessages int64
+			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(message_count), 0) FROM sessions WHERE "+where, scopeArgs...).Scan(&scopeMessages); err != nil {
+				return ContentSearchPage{}, fmt.Errorf("counting terms scope: %w", err)
+			}
+			selective, err := db.substringIndexSelective(ctx, tx, "message_trigram_fts", indexed[anchor].query, scopeMessages)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			if !selective {
+				return scan()
+			}
+		}
 		condition := "EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND " + where + ")"
-		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false)
+		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false, true)
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
@@ -854,9 +871,13 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if indexed[anchor].hits <= termsRareHits || f.Scope == "subordinate" {
 		return full()
 	}
+	need := f.Cursor + f.Limit + 1
+	if need <= f.Cursor {
+		return full()
+	}
 	topWhere := where + " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
 	var misplaced int
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+topWhere+" AND julianday(COALESCE(ended_at, started_at)) IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+topWhere+" AND ended_at IS NULL AND started_at IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
 	if err != nil {
 		return ContentSearchPage{}, fmt.Errorf("checking terms session order: %w", err)
 	}
@@ -867,14 +888,25 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
-	need := f.Cursor + f.Limit + 1
-	var matches []ContentMatch
+	counts := make(map[string]int, len(sessions))
+	for _, session := range sessions {
+		counts[session.id] = session.messages
+	}
+	matches := make([]ContentMatch, 0)
 	// Top-level exchanges sort first, and the session recency and ID order
 	// matches the exchange order once the created_at precondition holds.
 	err = walkContentSessions(sessions, func(scope string, args []any) (bool, error) {
 		batch := f
 		batch.Cursor, batch.Limit = 0, need-len(matches)-1
-		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+		var ids []string
+		if err := json.Unmarshal([]byte(args[0].(string)), &ids); err != nil {
+			return false, err
+		}
+		batchMessages := 0
+		for _, id := range ids {
+			batchMessages += counts[id]
+		}
+		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true, batchMessages > termsRareHits)
 		rows, err := tx.QueryContext(ctx, query, queryArgs...)
 		if err != nil {
 			return false, fmt.Errorf("terms search: %w", err)
@@ -892,8 +924,18 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		return ContentSearchPage{}, err
 	}
 	if len(matches) < need {
-		return full()
+		if f.Scope != "top" {
+			sub := f
+			sub.Scope, sub.Cursor, sub.Limit = "subordinate", 0, need-len(matches)
+			page, err := db.termsSearchPage(ctx, tx, sub, terms, indexed)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			matches = append(matches, page.Matches...)
+		}
+		return f.Page(matches[min(f.Cursor, len(matches)):]), nil
 	}
+	// need exceeds Cursor, so a full probe always contains the cursor.
 	return f.Page(matches[f.Cursor:]), nil
 }
 
