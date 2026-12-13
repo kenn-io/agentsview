@@ -338,7 +338,7 @@ func parseDevinSession(ctx context.Context, dbPath, rawSessionID, machine string
 	}
 
 	model := firstNonEmpty(root.Get("agent.model_name").Str, metaValue(meta, func(m *DevinSessionMeta) string { return m.Model }))
-	cwd := firstNonEmpty(
+	cwd := firstPath(
 		metaValue(meta, func(m *DevinSessionMeta) string { return m.CWD }),
 		devinTranscriptCWD(root),
 	)
@@ -895,7 +895,7 @@ func firstNonZeroTime(times ...time.Time) time.Time {
 }
 
 func devinTranscriptCWD(root gjson.Result) string {
-	if cwd := firstNonEmpty(
+	if cwd := firstPath(
 		root.Get("working_directory").Str,
 		root.Get("cwd").Str,
 		root.Get("agent.working_directory").Str,
@@ -912,7 +912,7 @@ func devinTranscriptCWD(root gjson.Result) string {
 	if len(first) == 0 {
 		return ""
 	}
-	return firstNonEmpty(first[0].Str, first[0].Get("root_path").Str, first[0].Get("path").Str)
+	return firstPath(first[0].Str, first[0].Get("root_path").Str, first[0].Get("path").Str)
 }
 
 func applyDevinFinalMetrics(sess *ParsedSession, metrics gjson.Result) {

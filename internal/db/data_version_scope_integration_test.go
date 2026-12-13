@@ -1023,14 +1023,14 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 		{name: "another session remains ambiguous", resolution: export.ProjectResolutionAmbiguous, wantNormalized: recorded, otherUnresolved: true},
 		{name: "full rebuild retains another ambiguous session", resolution: export.ProjectResolutionAmbiguous, wantNormalized: recorded, fullRebuild: true, otherUnresolved: true},
 		{
-			name: "full rebuild retains checkout remote", resolution: export.ProjectResolutionResolved,
+			name: "full rebuild repairs checkout remote", resolution: export.ProjectResolutionResolved,
 			remote: "https://example.com/team/other.git", remoteName: "origin",
-			wantNormalized: "example.com/team/other", fullRebuild: true,
+			wantNormalized: recorded, fullRebuild: true,
 		},
 		{
 			name: "resolved checkout remote", resolution: export.ProjectResolutionResolved,
 			remote: "https://example.com/team/other.git", remoteName: "origin",
-			wantNormalized: "example.com/team/other",
+			wantNormalized: recorded,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1069,6 +1069,15 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, priorSnapshots, 1)
 			oldRoot := priorSnapshots[0].RootPath
+			if tc.nested {
+				// Older parsers recorded the discovered checkout as the root of a
+				// session that ran in one of its folders.
+				oldRoot = checkout
+				priorSnapshots[0].RootPath = checkout
+				priorSnapshots[0].RepositoryPath = checkout
+				priorSnapshots[0].WorktreeRootPath = checkout
+				priorSnapshots[0].WorktreeRelationship = export.WorktreeMain
+			}
 			// Older parsers discarded the URL and kept checkout-derived evidence.
 			version := 137
 			if tc.fullRebuild {
@@ -1083,10 +1092,10 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				for _, table := range []string{"session_project_identity_snapshots", "project_identity_observations"} {
 					_, err := tx.ExecContext(ctx, `
-					UPDATE `+table+` SET git_remote=?, git_remote_name=?,
+					UPDATE `+table+` SET root_path=?, git_remote=?, git_remote_name=?,
 					    normalized_remote=?, key=?, key_source=?, remote_resolution=?,
 					    remote_candidate_count=0`,
-						tc.remote, tc.remoteName, oldIdentity.NormalizedRemote,
+						oldRoot, tc.remote, tc.remoteName, oldIdentity.NormalizedRemote,
 						oldIdentity.Key, oldIdentity.KeySource, tc.resolution)
 					if err != nil {
 						return err
@@ -1171,7 +1180,7 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			projects, err := database.BuildProjectIdentityMap(ctx, []string{after.Project})
 			require.NoError(t, err)
 			wantResolution := export.ProjectResolutionResolved
-			if (tc.otherUnresolved && !tc.otherAssigned && (!tc.otherRootOnly || tc.nested)) || tc.remote != "" {
+			if tc.otherUnresolved && !tc.otherAssigned && (!tc.otherRootOnly || tc.nested) {
 				wantResolution = export.ProjectResolutionAmbiguous
 			}
 			assert.Equal(t, wantResolution, projects[after.Project].Resolution)
@@ -3316,8 +3325,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, 2, stats.Synced)
-			assert.Equal(t, 2, stats.Skipped)
+			assert.Equal(t, 4, stats.Synced)
+			assert.Equal(t, 0, stats.Skipped)
 			fixRequest, err := database.GetSession(ctx, "fix-request")
 			require.NoError(t, err)
 			require.NotNil(t, fixRequest)

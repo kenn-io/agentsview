@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 type projectIdentityCacheEntry struct {
@@ -60,7 +61,10 @@ func (e *Engine) projectIdentityObservation(
 ) (export.ProjectIdentityObservation, bool) {
 	project := strings.TrimSpace(s.Project)
 	machine := strings.TrimSpace(s.Machine)
-	rootPath := strings.TrimSpace(s.Cwd)
+	rootPath := s.Cwd
+	if strings.TrimSpace(rootPath) == "" {
+		rootPath = ""
+	}
 	if project == "" || machine == "" {
 		return export.ProjectIdentityObservation{}, false
 	}
@@ -115,6 +119,49 @@ func (e *Engine) projectIdentityObservationForWrite(
 	obs = export.WithRecordedGitRemote(obs, pw.sess.GitRemote)
 	e.invalidateWrittenIdentityForCheckout(obs)
 	return obs, true
+}
+
+func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	if ok && !obs.OriginImported {
+		obs = withSourceRecordedRoot(obs, pw, s)
+	}
+	return obs, ok
+}
+
+// withSourceRecordedRoot marks the observation's root verified when the
+// source recorded that same folder. With no checkout on disk, the root the
+// source recorded stands in for the repository.
+func withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
+	root, repo, exact := sourceRecordedRoot(pw, s)
+	if obs.RepositoryPath == "" {
+		obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = root, repo, repo
+		obs.WorktreeName = filepath.Base(root)
+	}
+	obs.PathExact = exact && obs.RootPath == root
+	return obs
+}
+
+// sourceRecordedRoot returns the root the source recorded for the stored cwd,
+// the repository it names, and whether the source proves that root. Grok
+// records the git root holding the cwd. Claude and Codex record only the cwd,
+// which can sit inside a checkout, so it stands as the root.
+func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
+	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+		return s.Cwd, "", false
+	}
+	switch parser.AgentType(s.Agent) {
+	case parser.AgentGrok:
+		root = pw.sess.SourceRootPath
+		rel, err := filepath.Rel(root, s.Cwd)
+		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return root, root, true
+		}
+	case parser.AgentClaude, parser.AgentCodex:
+		_, exact = export.NormalizeStoredRootPath(s.Cwd)
+	default:
+	}
+	return s.Cwd, "", exact
 }
 
 func (e *Engine) invalidateWrittenIdentityForCheckout(obs export.ProjectIdentityObservation) {
@@ -389,8 +436,7 @@ func discoverLocalGitIdentity(
 }
 
 func safeLocalAbsolutePath(p string) bool {
-	p = strings.TrimSpace(p)
-	if p == "" || strings.Contains(p, "://") {
+	if strings.TrimSpace(p) == "" || strings.Contains(p, "://") {
 		return false
 	}
 	if looksWindowsDrivePath(p) {

@@ -546,8 +546,7 @@ func validWorktreeRelationship(value WorktreeRelationship) bool {
 }
 
 func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false, nil
 	}
 	if looksWindowsDrivePath(raw) {
@@ -583,9 +582,11 @@ func NormalizeRootPath(raw string) (normalized string, ok bool, err error) {
 	return filepath.Clean(abs), true, nil
 }
 
+// NormalizeStoredRootPath normalizes an archived path without filesystem access.
+// Keys for POSIX paths containing backslashes or edge whitespace change within
+// existing export versions.
 func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "://") {
+	if strings.TrimSpace(raw) == "" || strings.Contains(raw, "://") {
 		return "", false
 	}
 	if looksWindowsDrivePath(raw) {
@@ -595,9 +596,7 @@ func NormalizeStoredRootPath(raw string) (normalized string, ok bool) {
 		return "", false
 	}
 	if strings.HasPrefix(raw, "/") {
-		cleaned := path.Clean("/" + strings.TrimLeft(
-			strings.ReplaceAll(raw, "\\", "/"), "/",
-		))
+		cleaned := path.Clean(raw)
 		return cleaned, true
 	}
 	if !filepath.IsAbs(raw) {
@@ -1305,4 +1304,23 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 		return ProjectReference{}, false
 	}
 	return ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity)}, true
+}
+
+// WithholdLocalTouchEvidence makes touches fit for reporting and shared
+// output. A stored touch records the checkout found on this machine when it
+// was observed, and its keys may stand for several spellings of a folder, so
+// nothing ties them to the folder the call ran in. A machine-root touch, or a
+// touch whose remote was marked unknown, loses its identity and, if resolved,
+// becomes unknown; any other remote touch keeps its remote.
+func WithholdLocalTouchEvidence(refs []ProjectReference) {
+	for i := range refs {
+		if refs[i].Identity == nil || refs[i].Identity.Kind != ProjectKindMachineRoot && refs[i].Resolution != ProjectResolutionUnknown {
+			continue
+		}
+		refs[i].LocalAncestorRootKeys = nil
+		if refs[i].Resolution == ProjectResolutionResolved {
+			refs[i].Resolution = ProjectResolutionUnknown
+		}
+		refs[i].Identity, refs[i].DisplayLabel = nil, LocalRepositoryLabel
+	}
 }
