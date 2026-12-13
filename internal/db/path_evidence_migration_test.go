@@ -2,8 +2,8 @@ package db
 
 import (
 	"database/sql"
-	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,7 +28,7 @@ func TestPathExactRepublishesConversation(t *testing.T) {
 
 func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 	for _, active := range []bool{false, true} {
-		t.Run(fmt.Sprint(active), func(t *testing.T) {
+		t.Run(strconv.FormatBool(active), func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
 			d := testDBAtPath(t, path, "legacy")
