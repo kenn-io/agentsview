@@ -3858,10 +3858,11 @@ func (e *Engine) recordStartupReconciled(
 	if ctx.Err() != nil {
 		return
 	}
-	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled && stats.Deferred > 0 &&
-		err == nil && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
-		stats.deferredRetryScheduled = e.onRebuildDeferred(stats.DeferredRetryBatch())
-		if stats.deferredRetryScheduled {
+	fileFailures := stats.OnlyFileFailures()
+	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled &&
+		(stats.Deferred > 0 || fileFailures) && err == nil && (stats.Failed == 0 || fileFailures) &&
+		stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
+		if e.QueueWorkerRetries(&stats, fileFailures) {
 			e.ReleaseStartupMaintenance()
 		}
 	}

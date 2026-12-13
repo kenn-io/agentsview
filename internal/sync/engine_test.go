@@ -12722,6 +12722,39 @@ func TestChunkHasRealUserPromptCodex(t *testing.T) {
 	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
 }
 
+func TestInlineStartupQueuesFailedFileRetry(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			if !deferred {
+				outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+				outcome.Results[0].DataVersion = parser.DataVersionCurrent
+				fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			}
+			failedPath := fixture.sources[7].Key
+			fixture.provider.faults = map[string]*streamingFault{failedPath: {action: "fail"}}
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return true
+			}
+
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			require.Len(t, batches, 1)
+			assert.Contains(t, batches[0].Paths, failedPath)
+			if deferred {
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			}
+			assert.True(t, fixture.engine.startupReconciledStats.fileRetryScheduled)
+		})
+	}
+}
+
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
