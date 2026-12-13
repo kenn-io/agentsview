@@ -122,6 +122,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	224:                    {parser.AgentClaude},
 	225:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCrush, parser.AgentDevin, parser.AgentAntigravityCLI, parser.AgentGrok}, // Recover exact project paths.
 	226:                    {parser.AgentGrok},                                                                                                                                                                                               // Verify Grok worktree repositories.
+	227:                    {parser.AgentClaude, parser.AgentCodex},                                                                                                                                                                          // Verify checkout roots recorded through symlinks.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

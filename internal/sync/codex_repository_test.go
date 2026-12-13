@@ -39,6 +39,50 @@ func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
 	assert.Equal(t, "git_remote", snapshots[0].KeySource)
 }
 
+func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(checkout, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	root := t.TempDir()
+	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	source := filepath.Join(root, "rollout-"+id+".jsonl")
+	body := testjsonl.CodexSessionMetaJSON(id, alias, "codex_cli_rs", "2026-10-08T12:00:00Z") + "\n" + testjsonl.CodexMsgJSON("user", "change the project", "2026-10-08T12:00:01Z") + "\n"
+	dbtest.WriteTestFile(t, source, []byte(body))
+	cfg := EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}}
+	engine := NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 0 WHERE session_id = ?`, "codex:"+id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 226; PRAGMA user_version = 226`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	engine = NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	snapshots, err := database.ListSessionProjectIdentitySnapshots(ctx)
+	require.NoError(t, err)
+	require.Len(t, snapshots, 1)
+	assert.Equal(t, "codex:"+id, snapshots[0].SessionID)
+	assert.Equal(t, checkout, snapshots[0].RootPath)
+	assert.True(t, snapshots[0].PathExact)
+	assert.Equal(t, source, database.GetSessionFilePath(ctx, "codex:"+id))
+}
+
 func TestCodexRemoteWorktreeProjectSurvivesAppendAndRebuild(t *testing.T) {
 	t.Parallel()
 	for _, cwd := range []string{

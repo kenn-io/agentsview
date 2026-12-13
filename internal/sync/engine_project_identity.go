@@ -152,6 +152,11 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 		obs.WorktreeName = filepath.Base(root)
 	}
 	obs.PathExact = exact && filepath.Clean(obs.RootPath) == filepath.Clean(root)
+	if exact && !obs.PathExact && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, obs.RootPath) {
+		recorded, recordedErr := evalSymlinks(root)
+		discovered, discoveredErr := evalSymlinks(obs.RootPath)
+		obs.PathExact = recordedErr == nil && discoveredErr == nil && recorded == discovered
+	}
 	return obs
 }
 
