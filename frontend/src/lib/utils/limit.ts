@@ -1,6 +1,7 @@
 /**
  * Runs at most `max` tasks at once; the rest wait their turn, first come first served.
- * `front` tasks go ahead of the others, in order among themselves. Aborting `signal` drops a task that is still waiting.
+ * `front` tasks go ahead of the others, in order among themselves.
+ * Aborting `signal` drops a task that is still waiting.
  */
 export function createLimiter(max: number) {
   const queue: Array<() => void> = [];
