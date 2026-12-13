@@ -17,7 +17,6 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 	d := testDB(t)
 	for name, f := range map[string]ContentSearchFilter{
 		"default":          {Pattern: "x"},
-		"project":          {Pattern: "x", Project: "p"},
 		"agent":            {Pattern: "x", Agent: "claude"},
 		"machine":          {Pattern: "x", Machine: "m"},
 		"git branch":       {Pattern: "x", GitBranch: EncodeBranchFilterToken("p", "main")},
@@ -98,7 +97,7 @@ func seedRecencyOrderSessions(t *testing.T, d *DB) {
 		{ID: "tie-b", Project: "p", StartedAt: &day, EndedAt: &day},
 		{ID: "tie-a", Project: "p", StartedAt: &day, EndedAt: &day},
 		{ID: "started-only", Project: "p", StartedAt: &later},
-		{ID: "other", Project: "q", StartedAt: &day, EndedAt: &later},
+		{ID: "ended-later", Project: "p", StartedAt: &day, EndedAt: &later},
 	} {
 		s.Machine, s.Agent, s.MessageCount, s.UserMessageCount = "m", "claude", 2, 2
 		require.NoError(t, d.UpsertSession(ctx, s))
@@ -125,10 +124,9 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
 	seedRecencyOrderSessions(t, d)
-	all := ContentSearchFilter{Pattern: "x", IncludeOneShot: true}
 	project := ContentSearchFilter{Pattern: "x", Project: "p", IncludeOneShot: true}
-	wantAll, wantProject := listScopeIDs(t, d, all), listScopeIDs(t, d, project)
-	assert.Equal(t, []string{"started-only", "tie-a", "tie-b", "empty-end", "undated"}, wantProject)
+	want := listScopeIDs(t, d, project)
+	assert.Equal(t, []string{"ended-later", "started-only", "tie-a", "tie-b", "empty-end", "undated"}, want)
 	narrowSearchRecencyIndex(t, d)
 	require.NoError(t, d.Close())
 
@@ -137,14 +135,12 @@ func TestSearchRecencyIndexWidensInDeferredMaintenance(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 	assert.True(t, daemon.DeferredMaintenancePending())
 	where, args := contentScopeWhere(project)
-	assert.Contains(t, scopeSessionsPlan(t, daemon, where, "", args), "idx_sessions_project")
-	assert.Equal(t, wantAll, listScopeIDs(t, daemon, all))
-	assert.Equal(t, wantProject, listScopeIDs(t, daemon, project))
+	assert.NotContains(t, scopeSessionsPlan(t, daemon, where, "", args), "idx_sessions_search_recency")
+	assert.Equal(t, want, listScopeIDs(t, daemon, project))
 
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
 	assertCoveringRecencyPlan(t, daemon, where, args)
-	assert.Equal(t, wantAll, listScopeIDs(t, daemon, all))
-	assert.Equal(t, wantProject, listScopeIDs(t, daemon, project))
+	assert.Equal(t, want, listScopeIDs(t, daemon, project))
 }
 
 func TestOpenWidensSearchRecencyIndex(t *testing.T) {

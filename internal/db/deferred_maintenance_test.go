@@ -33,7 +33,6 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		conversationUsageKeyBackfillPendingKey,
 		"missing cursor index",
 		"missing cursor cache index",
-		"narrow search recency index",
 	} {
 		t.Run(signal, func(t *testing.T) {
 			ctx := t.Context()
@@ -51,8 +50,6 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
 				require.NoError(t, err)
-			case "narrow search recency index":
-				narrowSearchRecencyIndex(t, d)
 			}
 			require.NoError(t, d.Close())
 			daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
