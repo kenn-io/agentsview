@@ -178,7 +178,7 @@
   onchange={(id) => router.navigate(id as Route)}
   bind:collapsed={navCollapsed}
   search={phone.current ? undefined : searchRegion}
-  searchMinWidth={phone.current ? undefined : navCollapsed ? 48 : 284}
+  searchMinWidth={navCollapsed ? 48 : 284}
   ariaLabel={m.nav_primary()}
 >
   {#snippet left()}
