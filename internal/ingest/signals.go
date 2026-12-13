@@ -162,7 +162,9 @@ func ComputeSignalsFromToolRows(
 	}
 	ordinalRows := make([]signals.ToolCallOrdinal, 0, len(rows))
 	for _, row := range rows {
-		ordinalRows = append(ordinalRows, signals.ToolCallOrdinal{MessageOrdinal: row.MessageOrdinal, ToolName: row.ToolName})
+		ordinalRows = append(ordinalRows, signals.ToolCallOrdinal{
+			MessageOrdinal: row.MessageOrdinal, ToolName: row.ToolName,
+		})
 	}
 	midTaskCount := signals.CountMidTaskCompactions(boundaries, ordinalRows)
 	finalStreak := ComputeFinalStreak(rows)

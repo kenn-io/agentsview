@@ -87,8 +87,7 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 		for j := range calls {
 			// A code-mode exec call already records its patched files in
 			// script order, so its edit rows would reorder the touches.
-			if j > 0 && calls[0].ToolName == "exec" && calls[j].ToolName == "apply_patch" &&
-				calls[j].ToolUseID == calls[0].ToolUseID {
+			if ingest.IsCodeModeEdit(msgs[i], calls[j]) {
 				continue
 			}
 			o.observeCall(session, &calls[j])

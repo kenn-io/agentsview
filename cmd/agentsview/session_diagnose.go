@@ -198,7 +198,7 @@ func (out *sessionDiagnosis) readMessages(ctx context.Context, svc service.Sessi
 						out.LargeResults = out.LargeResults[:10]
 					}
 				}
-				calls = append(calls, signals.ToolCallRow{ToolName: c.ToolName, InputJSON: c.InputJSON, MessageOrdinal: m.Ordinal, CallIndex: db.ResolvedToolCallIndex(i, c)})
+				calls = append(calls, signals.ToolCallRow{ToolName: c.ToolName, InputJSON: c.InputJSON, MessageOrdinal: m.Ordinal, CallIndex: i})
 			}
 		}
 		if len(page.Messages) < db.MaxMessageLimit {
