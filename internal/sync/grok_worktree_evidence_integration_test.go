@@ -153,8 +153,9 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 		}
 		if tc.id == "subdir" {
 			assert.Equal(t, f.wt, snapshot.RootPath)
-			assert.Empty(t, snapshot.RepositoryPath)
-			assert.Empty(t, snapshot.WorktreeRootPath)
+			assert.Equal(t, f.wt, snapshot.RepositoryPath)
+			assert.Equal(t, f.wt, snapshot.WorktreeRootPath)
+			assert.Equal(t, filepath.Base(f.wt), snapshot.WorktreeName)
 		}
 		if tc.source == "" {
 			continue
@@ -180,6 +181,9 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 	require.Equal(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:linked-alias"].Identity.RepositoryKey)
 	require.NotNil(t, refs["grok:main-trailing"].Identity)
 	assert.NotEmpty(t, refs["grok:main-trailing"].Identity.RepositoryKey)
+	require.NotNil(t, refs["grok:subdir"].Identity)
+	assert.NotEmpty(t, refs["grok:subdir"].Identity.RepositoryKey)
+	assert.NotEqual(t, refs["grok:main"].Identity.RepositoryKey, refs["grok:subdir"].Identity.RepositoryKey)
 	for _, tc := range cases {
 		if tc.source == "" {
 			continue

@@ -89,6 +89,7 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 		{name: "resolved remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/app", linked: true},
 		{name: "missing checkout remote", repo: "/work", exact: true, remote: true},
 		{name: "conflicting checkout remote", repo: "/work", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
+		{name: "conflicting remote without repository path", exact: true, remote: true, checkoutRemote: "example.com/org/other"},
 		{name: "remote added", repo: "/work", legacyResolved: true, checkoutRemote: "example.com/org/app", linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,6 +149,9 @@ func TestLinkedObservationVerifiesStoredPaths(t *testing.T) {
 					require.Equal(t, remoteKey, ref.Worktree.RepositoryKey)
 				}
 			} else {
+				if tc.remote {
+					assert.Equal(t, remoteKey, reference().Identity.RepositoryKey)
+				}
 				require.Equal(t, tc.exact, exact)
 				require.Equal(t, tc.repo, repo)
 				require.Equal(t, tc.worktree, worktree)
