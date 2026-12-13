@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"strings"
@@ -9,6 +11,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type tierQueryCounter struct {
+	messageRowsQuerier
+	queries int
+}
+
+func (q *tierQueryCounter) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.queries++
+	return q.messageRowsQuerier.QueryContext(ctx, query, args...)
+}
 
 // The rank walk must return the pages that ranking every match returns.
 // A page larger than the fixture ranks every match. Compare it with pages
@@ -114,6 +126,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	INSERT INTO messages(session_id,ordinal,role,content) SELECT 'eligible',i,'user','eligibleword' FROM n;
  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<5)
  INSERT INTO messages(session_id,ordinal,role,content,is_system) SELECT CASE WHEN i<2 THEN 'deleted' ELSE 'eligible' END,%[3]d+i,'user','eligibleword',CASE WHEN i>=2 THEN 1 ELSE 0 END FROM n;
+ INSERT INTO messages(session_id,ordinal,role,content,is_system) VALUES ('deleted',100,'user','smallword',0),('eligible',100,'user','smallword',1),('eligible-edge',100,'user','smallword',0);
  INSERT INTO messages(session_id,ordinal,role,content) VALUES ('image',0,'user','other'),('message-0',0,'user','imageword');
  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<%[4]d)
  INSERT INTO messages(session_id,ordinal,role,content) SELECT 'message-2',i,'user','imageword' FROM n;
@@ -160,17 +173,71 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 	})
 	t.Run("boundary", func(t *testing.T) {
-		floor, err := searchTierFloor(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"boundaryword"`})
+		_, err := d.getWriter().ExecContext(ctx, `CREATE VIRTUAL TABLE test_fts USING fts5(content, rendered); INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages`)
 		require.NoError(t, err)
-		assert.Equal(t, int64(math.MinInt64), floor)
+		check := func(table, match string, expectedQueries int, expectedFloor int64) {
+			t.Helper()
+			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+			floor, err := searchTierFloor(ctx, q, table, match, []any{`"boundaryword"`})
+			require.NoError(t, err)
+			assert.Equal(t, expectedFloor, floor)
+			assert.Equal(t, expectedQueries, q.queries)
+		}
+		for _, table := range []string{"messages_fts", "test_fts"} {
+			for _, match := range []string{"messages_fts.rendered MATCH ?", "messages_fts MATCH ?"} {
+				check(table, match, 1, math.MinInt64)
+			}
+		}
 		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES ('boundary',65536,'user','boundaryword')`)
 		require.NoError(t, err)
-		floor, err = searchTierFloor(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"boundaryword"`})
+		_, err = d.getWriter().ExecContext(ctx, `INSERT INTO test_fts(rowid, content, rendered) SELECT id, content, content FROM messages WHERE session_id='boundary'`)
 		require.NoError(t, err)
-		assert.Greater(t, floor, int64(math.MinInt64))
+		var oldest int64
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT min(id) FROM messages WHERE content LIKE '%boundaryword%'`).Scan(&oldest))
+		for _, table := range []string{"messages_fts", "test_fts"} {
+			for _, match := range []string{"messages_fts.rendered MATCH ?", "messages_fts MATCH ?"} {
+				check(table, match, 2, oldest+1)
+			}
+		}
+	})
+	t.Run("posting upper bound includes ineligible matches", func(t *testing.T) {
+		for _, where := range []string{
+			`messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`,
+			`messages_fts MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ?`,
+			`messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.started_at >= ?`,
+		} {
+			args := []any{`"eligibleword"`}
+			if strings.Contains(where, "s2.project") {
+				args = append(args, "other")
+			} else if strings.Contains(where, "s2.started_at") {
+				args = append(args, "2026-07-01")
+			}
+			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+			floor, err := searchTierFloor(ctx, q, "messages_fts", where, args)
+			require.NoError(t, err)
+			assert.Equal(t, 2, q.queries)
+			if len(args) > 1 {
+				assert.Equal(t, int64(math.MinInt64), floor)
+			} else {
+				var cutoff int64
+				require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT m.id FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.content LIKE '%eligibleword%' AND s.deleted_at IS NULL AND m.is_system=0 ORDER BY m.id DESC LIMIT 1 OFFSET ?`, searchTierMatches).Scan(&cutoff))
+				assert.Equal(t, cutoff+1, floor)
+			}
+		}
 	})
 	t.Run("eligible", func(t *testing.T) {
 		page, err := d.Search(ctx, SearchFilter{Query: "eligibleword", Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, "eligible-edge", page.Results[0].SessionID)
+	})
+	t.Run("small posting list excludes hidden and deleted matches", func(t *testing.T) {
+		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`})
+		require.NoError(t, err)
+		assert.Equal(t, int64(math.MinInt64), floor)
+		assert.Equal(t, 1, q.queries)
+		page, err := d.Search(ctx, SearchFilter{Query: "smallword", Limit: 1})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, "eligible-edge", page.Results[0].SessionID)
