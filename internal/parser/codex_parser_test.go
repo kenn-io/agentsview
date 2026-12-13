@@ -4602,16 +4602,6 @@ func TestCodexCompletedPatchEvents(t *testing.T) {
 	}
 }
 
-func TestCodexTopLevelMultiFilePatchKeepsResult(t *testing.T) {
-	call := `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"patch","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+a\n*** Add File: b.go\n+b\n*** End Patch"}}`
-	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON("patch-multi", "/workspace", "codex-tui", tsEarly), testjsonl.CodexMsgJSON("user", "edit", tsEarlyS1), call, testjsonl.CodexFunctionCallOutputJSON("patch", "done", tsEarlyS5))
-	_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
-	require.Len(t, msgs[1].ToolCalls, 2)
-	assert.NotEqual(t, msgs[1].ToolCalls[0].ToolUseID, msgs[1].ToolCalls[1].ToolUseID)
-	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
-	assert.Equal(t, "done", msgs[1].ToolCalls[0].ResultEvents[0].Content)
-}
-
 func TestCodexCompletedPatchIncrementalReparses(t *testing.T) {
 	top := `{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"patch","name":"apply_patch","input":"*** Begin Patch\n*** Add File: a.go\n+x\n*** End Patch"}}`
 	for _, event := range []string{

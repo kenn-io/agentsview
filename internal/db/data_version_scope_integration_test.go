@@ -3388,7 +3388,7 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	const patched = "eeeeeeee-1111-4111-8111-111111111111"
 	const legacy = "eeeeeeee-3333-4333-8333-333333333333"
 	const plain = "eeeeeeee-2222-4222-8222-222222222222"
-	script := `await tools.exec_command({cmd: "go test ./..."});`
+	script := `await tools.exec_command({cmd: "go test ./..."}); await tools.apply_patch(patch);`
 	for id, input := range map[string]string{patched: script, legacy: script, plain: `await tools.exec_command({cmd: "ls"});`} {
 		encoded, err := json.Marshal(input)
 		require.NoError(t, err)

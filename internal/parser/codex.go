@@ -1127,9 +1127,6 @@ func (b *codexSessionBuilder) handleFunctionCall(
 			for i, file := range files {
 				toolCalls[i] = call
 				toolCalls[i].FilePath = file
-				if i > 0 && callID != "" {
-					toolCalls[i].ToolUseID = fmt.Sprintf("%s#%d", callID, i+1)
-				}
 			}
 		}
 	}
