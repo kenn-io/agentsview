@@ -73,7 +73,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 	sep := string(filepath.Separator)
 	recorded := filepath.VolumeName(root) + sep + "recorded" + sep
 	cwd := recorded + "repo" + sep + "subdir"
-	cwds := map[string]string{"gone": cwd, "equal": recorded + "repo", "relocated": cwd, "remote": cwd}
+	cwds := map[string]string{"gone": cwd, "equal": recorded + "repo", "relocated": cwd, "remote": cwd, "populated": cwd}
 	for id, cwd := range cwds {
 		dir := filepath.Join(root, id, id)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -86,7 +86,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 	for _, resync := range []bool{false, true} {
 		database := dbtest.OpenTestDB(t)
 		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local"})
-		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 4)
+		require.GreaterOrEqual(t, engine.SyncAll(t.Context(), nil).Synced, 5)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 			// What a build before path evidence stored: the cwd as an unknown
 			// root, repeated as its worktree root.
@@ -99,6 +99,11 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 				}
 			}
 			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 'grok:relocated'`, relocated); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
+				SET root_path = ?, repository_path = ?, worktree_root_path = '', remote_resolution = 'resolved', key = 'github.com/o/r', git_remote = 'https://github.com/o/r.git', normalized_remote = 'github.com/o/r'
+				WHERE session_id = 'grok:populated'`, recorded+"repo", recorded+"repo"); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(t.Context(), `UPDATE session_project_identity_snapshots
@@ -116,7 +121,7 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 		}
 		snapshots, err := database.ListSessionProjectIdentitySnapshots(t.Context())
 		require.NoError(t, err)
-		require.Len(t, snapshots, 4)
+		require.Len(t, snapshots, 5)
 		for _, snapshot := range snapshots {
 			switch snapshot.SessionID {
 			case "grok:gone", "grok:equal":
@@ -128,6 +133,9 @@ func TestGrokLegacyRecoveryAdoptsSourceRoot(t *testing.T) {
 			case "grok:remote":
 				assert.Equal(t, "github.com/o/r", snapshot.NormalizedRemote, "resync=%v", resync)
 				assert.Equal(t, filepath.ToSlash(cwd), filepath.ToSlash(snapshot.RootPath), "resync=%v", resync)
+			case "grok:populated":
+				assert.Equal(t, filepath.ToSlash(recorded+"repo"), filepath.ToSlash(snapshot.RepositoryPath), "resync=%v", resync)
+				assert.True(t, snapshot.PathExact, "resync=%v", resync)
 			}
 		}
 	}

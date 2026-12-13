@@ -2904,7 +2904,7 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		{id: "linked", agent: "grok", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
-		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "foreign", agent: "grok", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
 		{id: "unverified", machine: "local", root: "/unverified", repo: "/unverified"},
 		{id: "missing", machine: "local"},

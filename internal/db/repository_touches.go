@@ -353,7 +353,7 @@ func distrustReplacedCheckout(saved []export.ProjectReference, match int, fresh 
 		return fresh
 	}
 	old := saved[match-1].Identity
-	if old != nil && fresh.Identity != nil && old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && old.Key != fresh.Identity.Key {
+	if old != nil && fresh.Identity != nil && old.Kind == export.ProjectKindGitRemote && old.RootKey == fresh.Identity.RootKey && (old.Key != fresh.Identity.Key || saved[match-1].Resolution == export.ProjectResolutionUnknown) {
 		fresh.Resolution = export.ProjectResolutionUnknown
 	}
 	return fresh

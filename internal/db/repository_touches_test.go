@@ -372,4 +372,7 @@ func TestReplacementCheckoutTouchRemainsUnknown(t *testing.T) {
 	require.Len(t, merged, 1)
 	require.Equal(t, "example.com/replacement", merged[0].Identity.NormalizedRemote)
 	assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
+	merged = MergeRepositoryTouchEvidence(merged, []export.ProjectReference{replacement})
+	require.Len(t, merged, 1)
+	assert.Equal(t, export.ProjectResolutionUnknown, merged[0].Resolution)
 }

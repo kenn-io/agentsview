@@ -35,7 +35,7 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return nested
 		}},
-		{"claude cwd at a checkout root", "claude", "https://example.com/new/repo.git", "", true, func(t *testing.T) string {
+		{"claude cwd at a checkout root", "claude", "https://example.com/new/repo.git", "", false, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
@@ -53,7 +53,7 @@ func TestFullParseKeepsFoundCheckout(t *testing.T) {
 			git("-C", repo, "remote", "add", "origin", "https://example.com/new/repo.git")
 			return repo
 		}},
-		{"recorded remote overrides checkout", "codex", "https://example.com/old/repo.git", "https://example.com/old/repo.git", true, func(t *testing.T) string {
+		{"recorded remote overrides checkout", "codex", "https://example.com/old/repo.git", "https://example.com/old/repo.git", false, func(t *testing.T) string {
 			t.Helper()
 			repo := filepath.Join(t.TempDir(), "repo")
 			git("init", repo)
