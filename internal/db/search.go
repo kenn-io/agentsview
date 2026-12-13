@@ -668,17 +668,6 @@ func (db *DB) searchAttempt(
 					WHERE ` + bestRowsWhere + `
 				)
 				WHERE rn = 1), `
-	// A newest-first page only needs names at least as new as its required-th
-	// message match; older name matches rank below all of those. A NULL day
-	// (too few matches, or an undated one) reads every name.
-	boundNames := f.Sort == "recency" && len(recentIDs) == 0
-	if boundNames {
-		withSQL += `name_floor(day) AS MATERIALIZED (SELECT (
-				SELECT julianday(COALESCE(x.ended_at, x.started_at)) AS d
-				FROM best_rows b JOIN sessions x ON x.id = b.session_id
-				ORDER BY d DESC LIMIT 1 OFFSET ?)), `
-		args = append(args, required-1)
-	}
 	bestSQL := "SELECT session_id, best_rowid, best_ordinal, best_rank, ? AS best_query FROM best_rows"
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
@@ -689,8 +678,6 @@ func (db *DB) searchAttempt(
 		// Name rows rank after every message and image match.
 		includeNames = walk.complete
 	}
-	args = append(args, bestArgs...)
-
 	imageOccurrenceSQL := ` JOIN image_text_occurrences o ON o.image_hash=c.image_hash
 		 LEFT JOIN tool_result_events e ON e.id=o.event_id
 		 LEFT JOIN tool_calls tc ON tc.id=o.call_id
@@ -706,10 +693,7 @@ func (db *DB) searchAttempt(
 		nameCandidateClause = `AND s.rowid IN (SELECT x.rowid
 			FROM recent_page CROSS JOIN sessions x ON x.id = recent_page.id)`
 	}
-	args = append(args, f.Query)
-	args = append(args, nameProjectArgs...)
-	imageBranchSQL := fmt.Sprintf(`
-			UNION ALL
+	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
 			 COALESCE(s.display_name,s.session_name,s.first_message,'') AS name,
 			 COALESCE(s.ended_at,s.started_at,'') AS session_ended_at,
@@ -718,6 +702,31 @@ func (db *DB) searchAttempt(
 			 %s
 			 JOIN sessions s ON s.id=o.session_id
 			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
+	imageArgs := append([]any{f.Query}, nameProjectArgs...)
+	imageBranchSQL := `
+			UNION ALL` + imageSelectSQL
+	// A newest-first page only needs names at least as new as its required-th
+	// message or image match; older name matches rank below all of those. A
+	// NULL day (too few matches, or an undated one) reads every name. Only
+	// relevance order walks ranks, so walk is nil whenever this applies.
+	boundNames := f.Sort == "recency" && len(recentIDs) == 0
+	if boundNames {
+		withSQL += `image_matches AS MATERIALIZED (` + imageSelectSQL + `),
+		name_floor(day) AS MATERIALIZED (SELECT (
+				SELECT julianday(COALESCE(x.ended_at, x.started_at)) AS d
+				FROM (SELECT session_id FROM best_rows
+					UNION SELECT id FROM image_matches) b
+				JOIN sessions x ON x.id = b.session_id
+				ORDER BY d DESC LIMIT 1 OFFSET ?)), `
+		args = append(args, imageArgs...)
+		args = append(args, required-1)
+		imageBranchSQL = `
+			UNION ALL SELECT * FROM image_matches`
+	}
+	args = append(args, bestArgs...)
+	if !boundNames {
+		args = append(args, imageArgs...)
+	}
 	nameBranchSQL := ""
 	if includeNames {
 		// A rowid list lets SQLite read sessions in storage order. CROSS JOIN

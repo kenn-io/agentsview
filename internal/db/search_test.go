@@ -777,20 +777,30 @@ func nameBoundFixture(t *testing.T) *DB {
 	insertNameBoundSession(t, d, "title-tie", 6, true)
 	insertNameBoundSession(t, d, "title-old", 1, true)
 	insertNameBoundSession(t, d, "title-undated", 0, true)
-	insertSession(t, d, "image", "project-a", func(s *Session) {
-		s.StartedAt = new("2026-06-07T00:00:00Z")
-		s.EndedAt = new("2026-06-07T00:00:00Z")
-	})
-	insertMessages(t, d, userMsg("image", 0, "look at this"))
-	_, err := d.getWriter().ExecContext(t.Context(), `
-		INSERT INTO tool_calls(message_id,session_id,tool_name,category)
-		SELECT id,'image','tool','other' FROM messages WHERE session_id='image';
-		INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded)
-		VALUES(-1,'bound-image','processor','provider','model','revision','alpha image text',1);
-		INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)
-		SELECT 'image',id,0,'bound-image' FROM tool_calls WHERE session_id='image';`)
-	require.NoError(t, err)
+	insertNameBoundImage(t, d, "image", 7)
 	return d
+}
+
+// insertNameBoundImage adds a session ending on the given June 2026 day where
+// "alpha" matches only the text of an image.
+func insertNameBoundImage(t *testing.T, d *DB, id string, day int) {
+	t.Helper()
+	at := fmt.Sprintf("2026-06-%02dT00:00:00Z", day)
+	insertSession(t, d, id, "project-a", func(s *Session) {
+		s.StartedAt, s.EndedAt = &at, &at
+	})
+	insertMessages(t, d, userMsg(id, 0, "look at this"))
+	for _, stmt := range []string{
+		`INSERT INTO tool_calls(message_id,session_id,tool_name,category)
+		SELECT id,session_id,'tool','other' FROM messages WHERE session_id=?1`,
+		`INSERT INTO image_text_cache(id,image_hash,processor,provider,model,revision,text,succeeded)
+		VALUES(-?2,?1,'processor','provider','model','revision','alpha image text',1)`,
+		`INSERT INTO image_text_occurrences(session_id,call_id,image_index,image_hash)
+		SELECT ?1,id,0,?1 FROM tool_calls WHERE session_id=?1`,
+	} {
+		_, err := d.getWriter().ExecContext(t.Context(), stmt, id, day)
+		require.NoError(t, err)
+	}
 }
 
 func TestSearchRecencyNameBoundResults(t *testing.T) {
@@ -884,8 +894,10 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 	}
 }
 
-// The newest 501 sessions hold no match, so Search retries over all of them.
-func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
+// newestSessionsWithoutMatch fills the recency candidates with sessions that
+// don't match, so Search retries over every session.
+func newestSessionsWithoutMatch(t *testing.T) *DB {
+	t.Helper()
 	d := testDB(t)
 	requireFTS(t, d)
 	for i := range recencySearchSessionLimit {
@@ -895,6 +907,12 @@ func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
 		UPDATE messages SET content = 'unrelated';`)
 	require.NoError(t, err)
+	return d
+}
+
+// The newest 501 sessions hold no match, so Search retries over all of them.
+func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
+	d := newestSessionsWithoutMatch(t)
 	for i, day := range []int{10, 8, 6, 4, 3} {
 		insertNameBoundSession(t, d, fmt.Sprintf("m%d", i+1), day, false)
 	}
@@ -913,6 +931,37 @@ func TestSearchRecencyNameBoundAfterCandidateFallback(t *testing.T) {
 		assert.Equal(t, "m3", page.Results[1].SessionID)
 		assert.Equal(t, 4, page.NextCursor)
 		assert.True(t, read["alpha title title-new"])
+		assert.False(t, read["alpha title title-old"])
+	}
+}
+
+// Image matches fill the page although transcript matches alone are too few.
+func TestSearchRecencyNameBoundCountsImageMatches(t *testing.T) {
+	d := newestSessionsWithoutMatch(t)
+	insertNameBoundSession(t, d, "m1", 9, false)
+	for i, day := range []int{10, 8, 6, 4} {
+		insertNameBoundImage(t, d, fmt.Sprintf("image%d", i+1), day)
+	}
+	insertNameBoundSession(t, d, "title-new", 7, true)
+	insertNameBoundSession(t, d, "title-old", 1, true)
+	read := recordOpeningReads(t, d)
+
+	for _, tc := range []struct {
+		cursor, next int
+		want         []string
+		readNew      bool
+	}{
+		{0, 2, []string{"image1", "m1"}, false},
+		{2, 4, []string{"image2", "title-new"}, true},
+	} {
+		clear(read)
+		page, err := d.Search(t.Context(), SearchFilter{
+			Query: "alpha", Sort: "recency", Limit: 2, Cursor: tc.cursor,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, searchResultIDs(page.Results))
+		assert.Equal(t, tc.next, page.NextCursor)
+		assert.Equal(t, tc.readNew, read["alpha title title-new"])
 		assert.False(t, read["alpha title title-old"])
 	}
 }
