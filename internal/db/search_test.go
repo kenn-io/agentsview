@@ -871,7 +871,15 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 	}
 	insertNameBoundSession(t, images, "title-new", 7, true)
 	insertNameBoundSession(t, images, "title-old", 1, true)
+	// The same matches with enough other sessions that the title index is used.
+	indexed := nameBoundFixture(t)
+	for i := range 6 {
+		insertSession(t, indexed, fmt.Sprintf("filler%02d", i), "project-a", func(s *Session) {
+			s.FirstMessage = new("filler opening")
+		})
+	}
 	read, imagesRead := recordOpeningReads(t, d), recordOpeningReads(t, images)
+	indexedRead := recordOpeningReads(t, indexed)
 
 	for _, tc := range []struct {
 		name    string
@@ -897,6 +905,12 @@ func TestSearchRecencyNameBoundSkipsOldOpenings(t *testing.T) {
 		{
 			"project filter", d, read,
 			SearchFilter{Limit: 2, Project: "project-a"},
+			[]string{"m1", "title-new"},
+			true, false,
+		},
+		{
+			"title index, enough matches", indexed, indexedRead,
+			SearchFilter{Limit: 2},
 			[]string{"m1", "title-new"},
 			true, false,
 		},
@@ -944,7 +958,9 @@ func newestSessionsWithoutMatch(t *testing.T) *DB {
 	}
 	_, err := d.getWriter().ExecContext(t.Context(), `
 		UPDATE sessions SET ended_at = '2026-07-01T00:00:00Z';
-		UPDATE messages SET content = 'unrelated';`)
+		UPDATE messages SET content = 'unrelated';
+		-- Leave the title index unbuilt so names come from a scan of sessions.
+		UPDATE stats SET value = '1:0' WHERE key = 'session_name_index_ready';`)
 	require.NoError(t, err)
 	return d
 }

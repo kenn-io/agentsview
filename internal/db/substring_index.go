@@ -134,17 +134,24 @@ func dropToolSubstringSQL() []string {
 	return stmts
 }
 
-func hasToolSubstringIndex(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-},
-) bool {
-	var ready bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", toolSubstringStateKey, toolSubstringReady).Scan(&ready); err != nil || !ready {
+func hasToolSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+	return hasBuiltIndex(ctx, q, toolSubstringStateKey, toolSubstringReady,
+		"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts")
+}
+
+// hasBuiltIndex reports whether stateKey holds ready and every table can be read.
+func hasBuiltIndex(ctx context.Context, q recallQueryRower, stateKey, ready string, tables ...string) bool {
+	var built bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", stateKey, ready).Scan(&built); err != nil || !built {
 		return false
 	}
-	var input, result, event sql.NullInt64
-	err := q.QueryRowContext(ctx, "SELECT (SELECT 1 FROM tool_input_trigram_fts LIMIT 1), (SELECT 1 FROM tool_result_trigram_fts LIMIT 1), (SELECT 1 FROM tool_event_trigram_fts LIMIT 1)").Scan(&input, &result, &event)
-	return err == nil
+	reads := make([]string, len(tables))
+	rows := make([]any, len(tables))
+	for i, table := range tables {
+		reads[i] = "(SELECT 1 FROM " + table + " LIMIT 1)"
+		rows[i] = new(sql.NullInt64)
+	}
+	return q.QueryRowContext(ctx, "SELECT "+strings.Join(reads, ", ")).Scan(rows...) == nil
 }
 
 // prepareToolSubstringIndex creates missing tables and resumes incomplete builds.
@@ -180,16 +187,22 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if pending {
 		return false, nil
 	}
+	// Prepared before the tool version check, so a tool index from a newer
+	// build cannot skip the title index.
+	namesPending, err := prepareSessionNameIndexTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
 	var count int
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
 		return false, err
 	}
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
-		return false, nil
+		return namesPending, nil
 	}
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
-		return false, nil
+		return namesPending, nil
 	}
 	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
@@ -240,6 +253,7 @@ type toolSubstringCursor struct {
 }
 
 // buildToolSubstringBatch bounds each transaction by source rows and bytes.
+// The session title index builds first, one batch per call.
 // The builder carries packing scratch space and FTS5 config state across the
 // batches of one build.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *toolSubstringBuilder) (bool, error) {
@@ -253,9 +267,18 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
 		return false, err
 	}
+	if built, err := buildSessionNameBatchTx(ctx, tx); err != nil {
+		return false, err
+	} else if built {
+		return false, tx.Commit()
+	}
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
 		return false, err
+	}
+	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		// A newer build's tool index leaves nothing here to build.
+		return true, tx.Commit()
 	}
 	if !strings.HasPrefix(state.String, toolSubstringVersion+":") {
 		return false, fmt.Errorf("unknown tool substring index version %q", state.String)
