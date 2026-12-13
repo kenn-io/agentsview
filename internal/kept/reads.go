@@ -10,7 +10,10 @@ import (
 // Its zero value is ready to use.
 type Reads[T any] struct {
 	// Size overrides JSON sizing. Set it before the first Do call.
-	Size    func(T) int64
+	Size func(T) int64
+	// Hold lets a load outlive a deadline; see Flights.Hold. Set it before
+	// the first Do call.
+	Hold    func() (release func(), ok bool)
 	once    sync.Once
 	memo    Memo[T]
 	flights Flights[T]
@@ -18,6 +21,7 @@ type Reads[T any] struct {
 
 func (r *Reads[T]) init() {
 	r.once.Do(func() {
+		r.flights.Hold = r.Hold
 		if r.Size != nil {
 			r.memo.Size = r.Size
 			return
@@ -129,6 +133,11 @@ func JSONBytes(value any) int64 {
 		return DefaultMaxBytes + 1
 	}
 	return int64(len(encoded))
+}
+
+// CancelHeld cancels loads that are running past their requests' deadlines.
+func (r *Reads[T]) CancelHeld() {
+	r.flights.CancelHeld()
 }
 
 // Clear drops all finished values.
