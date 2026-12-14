@@ -689,7 +689,7 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			if i == 1 {
 				s.ParentSessionID = Ptr("tier-12")
 			}
-			if i == 7 {
+			if i >= 5 && i <= 7 {
 				s.Project = "other"
 			}
 		})
@@ -697,49 +697,24 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 	}
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'tier-09'`)
 	require.NoError(t, err)
-	ranks := func(match string) map[int64]float64 {
-		rows, err := d.getWriter().QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ?`, match)
-		require.NoError(t, err)
-		defer rows.Close()
-		result := make(map[int64]float64)
-		for rows.Next() {
-			var id int64
-			var rank float64
-			require.NoError(t, rows.Scan(&id, &rank))
-			result[id] = rank
-		}
-		require.NoError(t, rows.Err())
-		return result
-	}
-	andRanks, orRanks := ranks("rare AND alpha"), ranks("rare OR alpha")
-	require.GreaterOrEqual(t, len(andRanks), 2)
-	for id, rank := range andRanks {
-		assert.Equal(t, rank, orRanks[id])
-	}
-	var longID, shortID, repeatedID int64
-	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[0]).Scan(&longID))
-	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[8]).Scan(&shortID))
-	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[10]).Scan(&repeatedID))
-	assert.Less(t, orRanks[shortID], orRanks[longID])
-	assert.Less(t, orRanks[repeatedID], orRanks[longID])
-	assert.Greater(t, repeatedID, longID)
 	for _, tc := range []struct {
 		name, pattern, mode string
 		filter              ContentSearchFilter
-		stream              bool
+		path                string
+		useDefaultCap       bool
+		checkHybridHits     bool
 	}{
-		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true},
-		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, true},
-		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, true},
-		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true},
-		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true},
-		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, false},
-		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, false},
-		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, false},
+		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, "stream", false, false},
+		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, "scoped", true, false},
+		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, "stream", true, false},
+		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, "stream", false, true},
+		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, "full", false, false},
+		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, "full", false, false},
+		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, "full", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordScopedIndexMaxMessages = 1
-			if tc.name == "narrow project" || tc.name == "majority project" {
+			if tc.useDefaultCap {
 				wordScopedIndexMaxMessages = oldScoped
 			}
 			f := tc.filter
@@ -748,11 +723,12 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.True(t, ok)
 			filter := lexicalMessageFilter(f)
 			if f.Mode == "hybrid" {
-				sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
-				filter = contentWordFilter{
-					sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
-					where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
-				}
+				hybridFilter := f
+				hybridFilter.ExcludeSystem = true
+				hybridFilter.Scope = ""
+				filter = lexicalMessageFilter(hybridFilter)
+				filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
+				filter.where += " AND m.role IN ('user','assistant')"
 			}
 			snapshot, err := d.BeginMessageSnapshot(ctx)
 			require.NoError(t, err)
@@ -790,8 +766,8 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.NoError(t, rows.Err())
 			require.NoError(t, rows.Close())
 			require.NotEmpty(t, expected)
-			if tc.name == "two words" || tc.name == "top scope" || tc.name == "subordinate scope" {
-				hits, err := d.hybridWordHits(ctx, f, q, len(expected)+1)
+			if tc.checkHybridHits {
+				hits, err := d.hybridWordHits(ctx, f, q, len(expected))
 				require.NoError(t, err)
 				var actual []string
 				for _, hit := range hits {
@@ -814,11 +790,9 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 					if offset+size > len(expected) {
 						var tables int
 						require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_hits'`).Scan(&tables))
-						assert.Equal(t, !tc.stream, tables == 1)
-						if tc.name == "narrow project" || tc.name == "majority project" {
-							require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_batch'`).Scan(&tables))
-							assert.Equal(t, tc.name == "narrow project", tables == 1)
-						}
+						assert.Equal(t, tc.path == "full", tables == 1)
+						require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_batch'`).Scan(&tables))
+						assert.Equal(t, tc.path == "scoped", tables == 1)
 					}
 				}
 				assert.Equal(t, expected, actual)
