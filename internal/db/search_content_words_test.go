@@ -669,6 +669,40 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 	}
 }
 
+func TestStreamRankedCandidatesHybridTies(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 8 {
+		id := fmt.Sprintf("tie-%d", i)
+		seedWordSearch(t, d, "proj", [3]string{id, "alpha bravo", ""})
+	}
+	ctx := t.Context()
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	rows, err := snapshot.tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH 'alpha' ORDER BY rowid`)
+	require.NoError(t, err)
+	var ids []int64
+	var ranks []float64
+	for rows.Next() {
+		var id int64
+		var rank float64
+		require.NoError(t, rows.Scan(&id, &rank))
+		ids, ranks = append(ids, id), append(ranks, rank)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	require.Len(t, ids, 8)
+	for _, rank := range ranks {
+		assert.Equal(t, ranks[0], rank)
+	}
+	skip := map[int64]struct{}{ids[0]: {}, ids[4]: {}}
+	picked, err := streamRankedCandidates(ctx, snapshot.tx, "hybrid", "alpha", `m.id NOT IN (?, ?)`, []any{ids[1], ids[3]}, 1, 3, skip)
+	require.NoError(t, err)
+	require.Len(t, picked, 3)
+	assert.Equal(t, []int64{ids[2], ids[5], ids[6]}, []int64{picked[0].id, picked[1].id, picked[2].id})
+}
+
 func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
 	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
