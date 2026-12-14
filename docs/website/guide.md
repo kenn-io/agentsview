@@ -4,10 +4,10 @@ Your agents already write the raw session data. AgentsView turns it into a
 searchable archive, and turns that archive into answers your agents can use on
 their next run. Nine stops, five minutes.
 
-Updated for [v0.50.0](/docs/changelog/#0500) with scan folder and sync timing
-controls in Settings, archive maintenance from Settings, CodeBuddy 5.x support,
-worktree mapping rules, one-click Friction Log activation, and remote-host sync
-failures in the status bar.
+Updated for [v0.51.0](/docs/changelog/#0510) with Privacy & storage controls in
+Settings, `session materialize` for Claude Code and Pi, Codex `session retries`,
+Freebuff Desktop and ChatGPT Project sync, `--failed` and `--tool` content
+search, `friction groups`, and faster search, usage, and exports.
 
 ## 01. Capture every session
 
