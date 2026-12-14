@@ -495,31 +495,26 @@ func TestMetadataAnswersSurviveIndexWidening(t *testing.T) {
 		projects []ProjectInfo
 		agents   []AgentInfo
 	}
-	read := func(oneShot, automated bool) answers {
-		stats, err := d.GetStats(t.Context(), oneShot, automated)
-		require.NoError(t, err)
-		projects, err := d.GetProjects(t.Context(), oneShot, automated)
-		require.NoError(t, err)
-		agents, err := d.GetAgents(t.Context(), oneShot, automated)
-		require.NoError(t, err)
-		return answers{stats, projects, agents}
-	}
-	var before []answers
-	for _, oneShot := range []bool{false, true} {
-		for _, automated := range []bool{false, true} {
-			before = append(before, read(oneShot, automated))
+	read := func() []answers {
+		var all []answers
+		for _, oneShot := range []bool{false, true} {
+			for _, automated := range []bool{false, true} {
+				stats, err := d.GetStats(t.Context(), oneShot, automated)
+				require.NoError(t, err)
+				projects, err := d.GetProjects(t.Context(), oneShot, automated)
+				require.NoError(t, err)
+				agents, err := d.GetAgents(t.Context(), oneShot, automated)
+				require.NoError(t, err)
+				all = append(all, answers{stats, projects, agents})
+			}
 		}
+		return all
 	}
+	before := read()
 	for _, spec := range widenedArchiveIndexSpecs {
 		if spec.name == "idx_sessions_message_count" {
 			require.NoError(t, ensureIndexColumnsLocked(t.Context(), d.getWriter(), spec.name, spec.columns, spec.ddl))
 		}
 	}
-	var after []answers
-	for _, oneShot := range []bool{false, true} {
-		for _, automated := range []bool{false, true} {
-			after = append(after, read(oneShot, automated))
-		}
-	}
-	assert.Equal(t, before, after)
+	assert.Equal(t, before, read())
 }
