@@ -743,7 +743,7 @@ func (db *DB) substringCandidates(
 			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
 		}
 	}
-	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
+	if hasToolSubstringIndex(ctx, tx) {
 		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
 			field               toolSubstringField

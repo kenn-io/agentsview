@@ -133,18 +133,20 @@ func parseJunieSessionWithSummary(
 	}
 	lr := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(lr)
-	for lineNumber := 1; ; lineNumber++ {
+	for record := 1; ; record++ {
 		line, ok := lr.next()
 		if !ok {
 			break
 		}
-		if err := contextErrEvery(ctx, lineNumber); err != nil {
+		if err := contextErrEvery(ctx, record); err != nil {
 			return nil, nil, err
 		}
 		if !gjson.Valid(line) {
 			state.malformedLines++
 			continue
 		}
+		// Usage deduplication keys include the event's position in the stream.
+		lineNumber := record + lr.SkippedLines()
 		if err := state.consumeEvent(gjson.Parse(line), lineNumber); err != nil {
 			return nil, nil, fmt.Errorf("parsing Junie session %s line %d: %w", path, lineNumber, err)
 		}
@@ -152,13 +154,16 @@ func parseJunieSessionWithSummary(
 	if err := lr.Err(); err != nil {
 		return nil, nil, fmt.Errorf("reading Junie session %s: %w", path, err)
 	}
-	if lr.SkippedLines() > 0 {
-		return nil, nil, fmt.Errorf("reading Junie session %s: record exceeds %d bytes", path, maxLineSize)
-	}
-	return state.session(
+	state.malformedLines += lr.SkippedLines()
+	session, messages, err := state.session(
 		ctx, path, machine, filepath.Base(filepath.Dir(path)),
 		info.Size(), info.ModTime().UnixNano(), summary, summaryPresent,
 	)
+	// Metadata alone cannot establish that an incomplete stream cleared the transcript.
+	if lr.SkippedLines() > 0 && len(messages) == 0 {
+		return nil, nil, err
+	}
+	return session, messages, err
 }
 
 func (s *junieParserState) consumeEvent(event gjson.Result, lineNumber int) error {

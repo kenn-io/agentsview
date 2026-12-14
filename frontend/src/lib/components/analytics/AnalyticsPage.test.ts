@@ -11,6 +11,7 @@ import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { yokedDates } from "../../stores/yokedDates.svelte.js";
+import { branchFilterToken } from "../../branchFilters.js";
 // @ts-ignore
 import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
@@ -81,6 +82,8 @@ afterEach(() => {
   sessions.filters.dateFrom = "";
   sessions.filters.dateTo = "";
   sessions.filters.machine = "";
+  sessions.filters.branch = "";
+  analytics.branch = "";
   yokedDates.setEnabled(false);
   analyticsPageDates.clear();
   ui.sidebarOpen = true;
@@ -405,6 +408,7 @@ describe("AnalyticsPage outcome window", () => {
   });
 
   it.each([
+    ["branch", branchFilterToken("pl1:sha256:alpha", "main"), ""],
     ["machine", "demo-machine", ""],
     ["model", "demo-model", ""],
     ["termination", "completed", ""],
@@ -420,7 +424,7 @@ describe("AnalyticsPage outcome window", () => {
       Object.assign(analytics, { [key]: value });
       await flushEffects();
       expect(document.querySelector(".outcome-empty")?.textContent).toContain(
-        "Clear machine, model",
+        "Clear branch, machine, model",
       );
       expect(load).not.toHaveBeenCalled();
 
@@ -874,6 +878,32 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(analytics.windowDays).toBe(7);
   });
 
+  it("mirrors the sidebar branch filter into the analytics store", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+
+    sessions.filters.branch = "proj-amain";
+    await flushEffects();
+
+    expect(analytics.branch).toBe("proj-amain");
+
+    sessions.filters.branch = "";
+    await flushEffects();
+
+    expect(analytics.branch).toBe("");
+  });
+
   it("uses an Activity brush as a Sessions filter without replacing the chart window", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     vi.stubGlobal(
@@ -1136,18 +1166,24 @@ describe("AnalyticsPage failed load", () => {
 
   it("keeps the charts when two panels fail while the rest still load", async () => {
     await start();
+    const pending = Promise.withResolvers<never>();
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await reading;
+    });
     for (const panel of panels) {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockReturnValue(
-        new Promise(() => {}) as never,
+        pending.promise as never,
       );
     }
-    for (const panel of ["Summary", "Heatmap"] as const) {
+    for (const panel of ["Velocity", "Tools"] as const) {
       vi.spyOn(AnalyticsService, `getApiV1Analytics${panel}`).mockRejectedValue(
         new ApiError(500, "boom"),
       );
     }
-    void readAll();
-    await vi.waitFor(() => expect(analytics.errors.heatmap).toBe("boom"));
+    const reading = readAll();
+    await vi.waitFor(() => expect(analytics.errors.tools).toBe("boom"));
     await flushEffects();
 
     expect(document.querySelector(".chart-grid")).not.toBeNull();
@@ -1185,10 +1221,14 @@ describe("AnalyticsPage failed load", () => {
     totals.resolve(Response.json({ error: "boom" }, { status: 500 }));
     await reading;
     await flushEffects();
-    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(
-      new Promise(() => {}) as ReturnType<typeof AnalyticsService.getApiV1AnalyticsSummary>,
-    );
+    const pending = Promise.withResolvers<never>();
+    vi.spyOn(AnalyticsService, "getApiV1AnalyticsSummary").mockReturnValue(pending.promise);
     refetch.mockImplementation(readAll);
+    onTestFinished(async () => {
+      analytics.cancelInFlightReads();
+      pending.reject(new DOMException("Aborted", "AbortError"));
+      await refetch.mock.results.at(-1)?.value;
+    });
 
     tryAgain().click();
     await flushEffects();

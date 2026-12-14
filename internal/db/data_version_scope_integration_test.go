@@ -3421,8 +3421,8 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 
-	// Put the archive back in the state the version 226 parser left.
-	previous := 226
+	// Put the archive back in the state the version 227 parser left.
+	previous := 227
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE category = 'Edit'`); err != nil {
 			return err

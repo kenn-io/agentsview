@@ -804,11 +804,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // the session awaiting_user; reparse Claude in place.)
 // (225: reparse all available sources to recover exact project paths.)
 // (226: verify Grok worktree repositories.)
-// (227: add an Edit call per file a Codex code-mode script patches; reparse
+// (227: verify checkout roots recorded through symlinks.)
+// (228: add an Edit call per file a Codex code-mode script patches; reparse
 // the Codex parser's providers in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 227
+	dataVersion                         = 228
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -1079,6 +1080,7 @@ type DB struct {
 	dashboardMemo        dashboardPartsMemo
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
+	heldFills            readerLane // analytics fills running past their requests
 	sessionStatsFacts    *sessionStatsFactsMemo
 	frustrationMemo      FrustrationMarkerMemo
 	usageRollupMu        sync.Mutex
@@ -1673,6 +1675,21 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// holdFill grants a place to an analytics fill whose requests timed out. One
+// bulk read place stays free of held fills for requests still being waited on.
+// A read pause means the pools are about to close, so nothing is held then.
+func (db *DB) holdFill() (func(), bool) {
+	if db.readPause.Load() != nil {
+		return nil, false
+	}
+	return db.heldFills.tryAcquire(bulkReadSlots - 1)
+}
+
+// cancelHeldFills stops held fills so they release their connections.
+func (db *DB) cancelHeldFills() {
+	db.analyticsKept.CancelHeld()
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -5410,7 +5427,13 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
+	if err := w.QueryRow(ctx, `SELECT
+		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
+		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
+		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
@@ -5864,6 +5887,7 @@ func openAndInitDSN(
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
+	db.analyticsKept.Hold = db.holdFill
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -6418,6 +6442,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
+	db.cancelHeldFills()
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()
@@ -6595,6 +6620,7 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 // Keeping that lock held is important for staged database replacement: no
 // writer can reopen a fresh pool between the close and the file swap.
 func (db *DB) closeConnectionsLocked(ctx context.Context) error {
+	db.cancelHeldFills()
 	db.connMu.Lock()
 
 	// Close the writer last: SQLite checkpoints and removes the WAL when

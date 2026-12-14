@@ -1754,7 +1754,7 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, so
 			}}, ResultSetComplete: true,
 		}
 	}
-	deferredPath := sources[deferredFixtureIndex].Key
+	deferredPath := sources[min(deferredFixtureIndex, len(sources)-1)].Key
 	deferred := outcomes[deferredPath]
 	deferred.Results[0].Result.Session.ID = "forked-child"
 	deferred.Results[0].Result.Session.ParentSessionID = "codex:missing-parent"
@@ -2718,8 +2718,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
-	require.Error(t, err)
-	require.ErrorContains(t, err, "failed")
+	require.ErrorContains(t, err, "watch root reconciliation could not read session files")
 	result := engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)
@@ -6207,6 +6206,9 @@ func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) 
 	spaced := filepath.Join(t.TempDir(), "repo ")
 	if runtime.GOOS != "windows" {
 		require.NoError(t, os.Mkdir(spaced, 0o755))
+		var err error
+		spaced, err = filepath.EvalSymlinks(spaced)
+		require.NoError(t, err)
 	}
 	// Windows normalizes trailing spaces on disk, so exercise source spelling
 	// without probing the filesystem there.
@@ -12723,6 +12725,39 @@ func TestChunkHasRealUserPromptCodex(t *testing.T) {
 	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
 }
 
+func TestInlineStartupQueuesFailedFileRetry(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			if !deferred {
+				outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+				outcome.Results[0].DataVersion = parser.DataVersionCurrent
+				fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			}
+			failedPath := fixture.sources[7].Key
+			fixture.provider.faults = map[string]*streamingFault{failedPath: {action: "fail"}}
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return true
+			}
+
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			require.Len(t, batches, 1)
+			assert.Contains(t, batches[0].Paths, failedPath)
+			if deferred {
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			}
+			assert.True(t, fixture.engine.startupReconciledStats.fileRetryScheduled)
+		})
+	}
+}
+
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
@@ -12733,7 +12768,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 			} else if fault != "recovered deferred" {
 				outcome.Results[0].DataVersion = parser.DataVersionCurrent
 			}
@@ -12762,7 +12797,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)
@@ -12857,5 +12892,72 @@ func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
 			assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
 			assert.Empty(t, probed)
 		}
+	}
+}
+
+func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		watcher bool
+		accept  bool
+		pending bool
+	}{
+		{name: "rejected", watcher: true, pending: true},
+		{name: "accepted", watcher: true, accept: true},
+		{name: "no watcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			fixture.provider.faults = map[string]*streamingFault{fixture.sources[7].Key: {action: "fail"}}
+			if tc.watcher {
+				fixture.engine.onRebuildDeferred = func(WatchBatch) bool { return tc.accept }
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			assert.Equal(t, !tc.pending, fixture.engine.StartupReconciled())
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.pending, pending)
+		})
+	}
+}
+
+func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return accept
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.Positive(t, stats.Deferred)
+			require.Zero(t, stats.Failed)
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, !accept, pending)
+			if accept {
+				require.Len(t, batches, 1)
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			} else {
+				require.NotEmpty(t, batches)
+			}
+		})
 	}
 }

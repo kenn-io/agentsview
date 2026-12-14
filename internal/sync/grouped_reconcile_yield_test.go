@@ -87,6 +87,7 @@ func TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups(t *testin
 		assert.NoError(t, incomplete.cause)
 		assert.Equal(t, []string{rootA}, incomplete.ReconciliationRetryRoots())
 		assert.False(t, incomplete.ReconciliationRetryDeferOnly())
+		assert.True(t, incomplete.ReconciliationRetryYieldOnly())
 		require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{rootA}))
 	}
 

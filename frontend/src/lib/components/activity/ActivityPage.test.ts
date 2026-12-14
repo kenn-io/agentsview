@@ -97,6 +97,7 @@ function projectReport(): Report {
     ],
     by_model: [],
     by_agent: [],
+    by_branch: [],
     by_session: [],
     sessions_total: 0,
     projects: {},
@@ -160,6 +161,30 @@ it("reloads empty machine choices when clearing a rejected selector", async () =
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
     activity.setMachine("");
+  }
+});
+
+it("names the project when the branch filter applies to one project", async () => {
+  stubActivityPageCollaborators();
+  const component = mount(ActivityPage, { target: document.body });
+  try {
+    await flushEffects();
+    const trigger = document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!;
+
+    // A name matches the branch in every project, so it stands alone.
+    activity.setBranch("main");
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("main");
+
+    activity.setBranch("alpha\u001fmain");
+    await flushEffects();
+    expect(trigger.textContent?.trim()).toBe("alpha/main");
+  } finally {
+    unmount(component);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+    activity.setBranch("");
   }
 });
 

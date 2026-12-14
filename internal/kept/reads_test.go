@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -131,4 +132,32 @@ func TestReadsConcurrentCancellation(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestReadsKeepsLoadAfterDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reads := kept.Reads[string]{Hold: func() (func(), bool) { return func() {}, true }}
+		finish := make(chan struct{})
+		loads := 0
+		load := func(ctx context.Context) (string, error) {
+			loads++
+			select {
+			case <-finish:
+				return "finished", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := reads.Do(ctx, "selection", "v1", load)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		synctest.Wait()
+		close(finish)
+		synctest.Wait()
+		got, err := reads.Do(t.Context(), "selection", "v1", load)
+		require.NoError(t, err)
+		require.Equal(t, "finished", got)
+		require.Equal(t, 1, loads)
+	})
 }

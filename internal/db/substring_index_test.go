@@ -806,7 +806,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	for _, image := range []struct {
 		hash, text, occurrenceSQL string
 	}{
-		{"call-image", "before\x00rare-needle call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
+		{"call-image", "before\x00rare-needle ImageOnly call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
 		{"event-image", "before\x00rare-needle event image", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
 	} {
 		result, err := d.getWriter().Exec(ctx, image.occurrenceSQL, image.hash)
@@ -883,7 +883,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
 	}
 	assert.Len(t, toolOnly, 5)
-	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`}
+	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
 		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern, Mode: "regex", Limit: 50})
@@ -920,6 +920,77 @@ func seedToolSubstringRows(t *testing.T, d *DB, input, result, event string) {
 	 SELECT 'tools',0,'','stdout','success',CASE WHEN i=0 THEN ? ELSE 'other' END,
 	 CASE WHEN i=0 THEN length(CAST(? AS BLOB)) ELSE 5 END,i FROM n`, event, event)
 	require.NoError(t, err)
+}
+
+func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "RareNeedle message"}})
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = content, thinking_text = 'RareNeedle thought' WHERE session_id = 'tools'`)
+	require.NoError(t, err)
+	countMessagesForSubstringIndex(t, d, "tools")
+	seedToolSubstringRows(t, d, "RareNeedle ToolOnly input", "RareNeedle ToolOnly result", "RareNeedle ToolOnly event")
+	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
+	reader := d.rawReader()
+	reader.SetMaxOpenConns(1)
+	conn, err := reader.Conn(ctx)
+	require.NoError(t, err)
+	var reads [3]atomic.Int64
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
+			if op == sqlite3.SQLITE_READ {
+				for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+					if table == name {
+						reads[i].Add(1)
+					}
+				}
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	defer sqlite.RegisterAuthorizer(nil)
+
+	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`}
+	indexed := make(map[string][]ContentSearchPage)
+	for _, pattern := range patterns {
+		f.Pattern, f.Cursor = pattern, 0
+		for {
+			page, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			indexed[pattern] = append(indexed[pattern], page)
+			if page.NextCursor == 0 {
+				break
+			}
+			f.Cursor = page.NextCursor
+		}
+	}
+	for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+		assert.Positive(t, reads[i].Load(), name)
+	}
+	assert.Len(t, indexed[patterns[0]], 3)
+	assert.Len(t, indexed[patterns[2]], 2)
+	locations := make(map[string]int)
+	for _, page := range indexed[patterns[0]] {
+		for _, match := range page.Matches {
+			locations[match.Location]++
+		}
+	}
+	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 2}, locations)
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, toolSubstringStateKey)
+	require.NoError(t, err)
+	for _, pattern := range patterns {
+		f.Pattern, f.Cursor = pattern, 0
+		for _, want := range indexed[pattern] {
+			page, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, want, page, pattern)
+			f.Cursor = page.NextCursor
+		}
+	}
 }
 
 func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {

@@ -1376,7 +1376,7 @@ func TestProcessFileS3SameMetadataDifferentURIRewritesSourcePath(t *testing.T) {
 	assert.Equal(t, newPath, derefString(updated.FilePath))
 }
 
-func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
+func TestS3FetchErrorDoesNotCacheSkipOrQueueLocalRetry(t *testing.T) {
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fetch-fails.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 1, 0, 0, time.UTC).UnixNano()
@@ -1388,7 +1388,8 @@ func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
 		return nil, errors.New("temporary s3 failure")
 	}
 
-	e := &Engine{db: database}
+	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(e.Close)
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -1402,6 +1403,14 @@ func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
 	assert.True(t, res.cacheSkip)
 	assert.Equal(t, mtime, res.mtime)
 	assert.True(t, res.noCacheSkip)
+
+	jobs := make(chan syncJob, 1)
+	jobs <- syncJob{path: path, agent: parser.AgentClaude, processResult: res}
+	close(jobs)
+	stats := e.collectAndBatch(t.Context(), jobs, 1, 1, nil, syncWriteDefault)
+	assert.Equal(t, 1, stats.Failed)
+	assert.False(t, stats.OnlyFileFailures())
+	assert.Equal(t, WatchBatch{}, stats.FileRetryBatch())
 }
 
 func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {

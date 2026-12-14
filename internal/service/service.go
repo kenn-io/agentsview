@@ -452,6 +452,10 @@ const SessionAnnotationsAPIVersion = 11
 // session model filter; older daemons ignore it.
 const SessionModelFilterAPIVersion = 59
 
+// UsageBranchBreakdownsAPIVersion is the first daemon API that returns usage
+// per branch; older daemons ignore the request and return no branch totals.
+const UsageBranchBreakdownsAPIVersion = 68
+
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
 
@@ -507,6 +511,8 @@ type ListFilter struct {
 	Starred            bool   `json:"starred,omitempty"`
 	// Labels keeps sessions carrying every listed label.
 	Labels []string `json:"label,omitempty"`
+	// RequireLabels rejects servers that omit labels needed for local filtering.
+	RequireLabels bool `json:"-"`
 	// Model keeps sessions with a message or usage event recorded under this exact model.
 	Model string `json:"model,omitempty"`
 	// PR keeps sessions linked to a pull request: owner/repo,
