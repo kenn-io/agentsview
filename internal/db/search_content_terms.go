@@ -29,11 +29,10 @@ func ParseContentSearchTerms(pattern string) []string {
 	return terms
 }
 
-// termsContainsPredicate keeps SQLite's fast LIKE path when its ASCII case
-// folding agrees with the Unicode lower-case matching used for snippets.
+// termsContainsPredicate keeps SQLite's native LIKE path for ASCII terms.
 func termsContainsPredicate(b *QueryBuilder, col, term string) string {
 	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
-		return r > 127 || r == 'i' || r == 'I' || r == 'k' || r == 'K'
+		return r > 127
 	}) >= 0 {
 		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
 	}

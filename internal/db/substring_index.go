@@ -992,13 +992,7 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 	}
 	indexed := make(map[string]termsIndexEntry, len(terms))
 	for _, term := range terms {
-		// SQLite's tokenizer and Go's Unicode lowercasing differ. ASCII runs
-		// without i or k are safe even when the rest of the term is Unicode:
-		// dotted I and Kelvin sign lowercase to those two ASCII letters in Go.
-		runs := strings.FieldsFunc(term, func(r rune) bool {
-			return r > 127 || r == 'i' || r == 'I' || r == 'k' || r == 'K'
-		})
-		query, ok := substringIndexQuery(runs...)
+		query, ok := substringIndexQuery(term)
 		if !ok {
 			continue
 		}

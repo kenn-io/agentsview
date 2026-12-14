@@ -1602,7 +1602,9 @@ that exchange's messages, and joins bodies only for the page. When the index
 lists no term, the session prefilter finds the sessions where each term occurs
 and the query groups every message of those sessions into exchanges. Both
 queries must return the same rows; `TestSearchContentTermsAnchorMatchesScan`
-compares them.
+compares them. ASCII terms use SQLite `LIKE`; terms containing non-ASCII text
+use Go's Unicode lowercase matching. The trigram tokenizer and `LIKE` do not
+share all of Go's Unicode case mappings, including dotted I and Kelvin sign.
 
 Triggers keep both tables current on message insert, delete, and edits to
 `content`, `dialogue_text`, or `thinking_text`. Bulk session deletes remove a
