@@ -225,3 +225,36 @@ func TestTombstoneOwnershipPagesHandOffLiveWork(t *testing.T) {
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)
 }
+
+func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
+	database := openTestDB(t)
+	root := t.TempDir()
+	path := writeClaudeProjectSession(t, root, "project", "missing-session")
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	require.NoError(t, os.Remove(path))
+
+	sink := newWatchEventSink(32, 4096)
+	done := make(chan error, 1)
+	sink.offerFlushLive(&flushLiveWork{batch: WatchBatch{Paths: []string{path}}, done: done})
+	ctx := context.WithValue(withHandoffPass(t.Context()), liveDrainKey{}, &liveDrain{sink: sink})
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	live := lockLiveOnce(engine)
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	checked := false
+	engine.lstat = func(path string) (os.FileInfo, error) {
+		checked = true
+		select {
+		case <-live:
+			t.Error("live work ran inside the drained missing-path check")
+		default:
+		}
+		return os.Lstat(path)
+	}
+	require.True(t, engine.handoffLive(ctx))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.True(t, checked, "the drained batch must check the missing source")
+	requireReceiveWithin(t, live, 10*time.Second)
+}
