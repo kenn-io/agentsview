@@ -68,9 +68,9 @@ const (
 	// price a row only when the catalog cannot.
 	// Version 24 separates snapshot ranking from billed output and stores priced
 	// totals for external account rows that cannot deduplicate against other usage.
-	// Version 25 adds a partial index on authoritative rollup installs so daily
-	// total reads avoid scanning usage_daily_rollups when no authoritative
-	// sessions exist.
+	// Version 25 adds partial and timestamp indexes on authoritative rollup
+	// installs and Cursor usage facts so daily-total and hourly reads avoid
+	// full-table scans.
 	usageCacheFormatVersion = 25
 	// Formats 21 through 24 are audited sources for format 25.
 	usageCacheUpgradeFrom               = 21
@@ -247,6 +247,7 @@ CREATE TABLE cursor_usage_facts (
 );
 CREATE INDEX cursor_usage_facts_dedup_key
     ON cursor_usage_facts (dedup_key);
+` + usageCacheCursorTimestampIndexSQL + `
 CREATE TABLE usage_rollup_timezones (
     id INTEGER PRIMARY KEY,
     timezone_key TEXT NOT NULL UNIQUE,
@@ -406,6 +407,9 @@ const usageCacheClaudeIdentityIndexSQL = `CREATE INDEX usage_facts_claude_identi
 const usageCacheAuthoritativeInstallsIndexSQL = `CREATE INDEX usage_rollup_installs_authoritative
     ON usage_rollup_installs (timezone_id, id)
     WHERE has_authoritative = 1;`
+
+const usageCacheCursorTimestampIndexSQL = `CREATE INDEX cursor_usage_facts_timestamp
+    ON cursor_usage_facts (timestamp_ms, source_id);`
 
 const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
     rollup_install_id INTEGER NOT NULL REFERENCES usage_rollup_installs(id)
@@ -1203,6 +1207,7 @@ func usageCacheSchemaComplete(ctx context.Context, database *sql.DB) (bool, erro
 		"usage_daily_rollups_window", "usage_rollup_exceptions_window",
 		"usage_facts_claude_identity", "usage_facts_source_uuid",
 		"usage_facts_usage_dedup_key", "cursor_usage_facts_dedup_key",
+		"cursor_usage_facts_timestamp",
 	} {
 		var exists bool
 		if err := database.QueryRowContext(ctx,

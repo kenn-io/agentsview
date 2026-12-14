@@ -391,7 +391,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	v24Path := usageCacheGenerationPath(archivePath, 24, id)
 	require.NoError(t, os.Rename(v25Path, v24Path))
 	raw := openRawUsageCacheTestDB(t, v24Path)
-	_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; UPDATE usage_cache_metadata SET value='24' WHERE key='format_version'`)
+	_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; DROP INDEX cursor_usage_facts_timestamp; UPDATE usage_cache_metadata SET value='24' WHERE key='format_version'`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
@@ -410,7 +410,9 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	assert.Equal(t, want, got)
 	assert.Zero(t, extracted, "v24 -> v25 upgrade must not re-extract usage facts")
 	assert.Zero(t, installed, "v24 -> v25 upgrade must not rebuild rollups")
-	var hasIndex bool
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='usage_rollup_installs_authoritative')`).Scan(&hasIndex))
-	assert.True(t, hasIndex)
+	for _, idx := range []string{"usage_rollup_installs_authoritative", "cursor_usage_facts_timestamp"} {
+		var hasIndex bool
+		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`, idx).Scan(&hasIndex))
+		assert.True(t, hasIndex, "expected upgraded index %s", idx)
+	}
 }

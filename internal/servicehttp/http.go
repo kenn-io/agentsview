@@ -1254,6 +1254,112 @@ func (b *httpBackend) UsageSummary(
 	return out, nil
 }
 
+func (b *httpBackend) UsageHourly(
+	ctx context.Context, req service.UsageRequest,
+) (*service.UsageHourlyResult, error) {
+	if err := b.requireAPIVersion(ctx, service.UsageHourlyAPIVersion, "hourly usage"); err != nil {
+		return nil, err
+	}
+	q := &apiclient.GetAPIV1UsageHourlyQuery{}
+	if req.From != "" {
+		parsedFrom, err := time.Parse(time.DateOnly, req.From)
+		if err != nil {
+			return nil, err
+		}
+		q.From = &runtime.Date{Time: parsedFrom}
+	}
+	if req.To != "" {
+		parsedTo, err := time.Parse(time.DateOnly, req.To)
+		if err != nil {
+			return nil, err
+		}
+		q.To = &runtime.Date{Time: parsedTo}
+	}
+	if req.Timezone != "" {
+		q.Timezone = new(req.Timezone)
+	}
+	if req.Agent != "" {
+		q.Agent = new(req.Agent)
+	}
+	if req.Project != "" {
+		q.Project = new(req.Project)
+	}
+	if req.Machine != "" {
+		q.Machine = new(req.Machine)
+	}
+	if req.GitBranch != "" {
+		q.GitBranch = new(req.GitBranch)
+	}
+	if req.SelectedGitBranch != "" {
+		q.SelectedGitBranch = new(req.SelectedGitBranch)
+	}
+	if req.ExcludeProject != "" {
+		q.ExcludeProject = new(req.ExcludeProject)
+	}
+	if req.ProjectKey != "" {
+		q.ProjectKey = new(req.ProjectKey)
+	}
+	if req.ExcludeProjectKey != "" {
+		q.ExcludeProjectKey = new(req.ExcludeProjectKey)
+	}
+	if req.ExcludeAgent != "" {
+		q.ExcludeAgent = new(req.ExcludeAgent)
+	}
+	if req.ExcludeModel != "" {
+		q.ExcludeModel = new(req.ExcludeModel)
+	}
+	if req.Model != "" {
+		q.Model = new(req.Model)
+	}
+	if req.ActiveSince != "" {
+		parsedActiveSince, err := time.Parse(time.RFC3339, req.ActiveSince)
+		if err != nil {
+			return nil, err
+		}
+		q.ActiveSince = &parsedActiveSince
+	}
+	if req.Termination != "" {
+		q.Termination = new(req.Termination)
+	}
+	if req.MinUserMessages > 0 {
+		q.MinUserMessages = new(int64(req.MinUserMessages))
+	}
+	q.IncludeOneShot = new(req.IncludeOneShot)
+	q.IncludeAutomated = new(req.IncludeAutomated)
+
+	api, err := b.apiClient(b.longRunningClient)
+	if err != nil {
+		return nil, err
+	}
+	response, err := api.GetAPIV1UsageHourlyWithResponse(ctx, &apiclient.GetAPIV1UsageHourlyRequestOptions{Query: q})
+	if response == nil {
+		return nil, err
+	}
+	err = serviceResponseError(response.HTTPResponse, response.Body, err)
+	if errors.Is(err, errHTTPNotImplemented) {
+		return nil, fmt.Errorf(
+			"usage hourly: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	wire := response.JSON200
+	out := &service.UsageHourlyResult{
+		Pricing:     wire.Pricing,
+		From:        wire.From,
+		To:          wire.To,
+		Timezone:    wire.Timezone,
+		Totals:      wire.Totals,
+		Hourly:      wire.Hourly,
+		AgentTotals: wire.AgentTotals,
+	}
+	if wire.SchemaVersion != nil {
+		out.SchemaVersion = int(*wire.SchemaVersion)
+	}
+	return out, nil
+}
+
 // subagentUsageAPIVersion mirrors server.SubagentUsageAPIVersion, the first
 // daemon API that folds subagent usage into a session's usage response.
 const subagentUsageAPIVersion = 6

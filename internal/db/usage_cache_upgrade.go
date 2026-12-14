@@ -130,7 +130,10 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		)
 	}
 	if from <= 24 {
-		queries = append(queries, usageCacheAuthoritativeInstallsIndexSQL)
+		queries = append(queries,
+			usageCacheAuthoritativeInstallsIndexSQL,
+			usageCacheCursorTimestampIndexSQL,
+		)
 	}
 	queries = append(queries,
 		fmt.Sprintf(`UPDATE usage_cache_metadata SET value = '%d' WHERE key = 'format_version'`, usageCacheUpgradeTo),

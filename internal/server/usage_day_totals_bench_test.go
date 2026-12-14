@@ -204,3 +204,39 @@ func BenchmarkUsageTopSessionsBudget(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkUsageHourly(b *testing.B) {
+	count := 300
+	if raw := os.Getenv("AGENTSVIEW_BENCH_SESSIONS"); raw != "" {
+		var err error
+		count, err = strconv.Atoi(raw)
+		require.NoError(b, err)
+		require.Positive(b, count)
+	}
+	database := usagefixture.SeedPage(b, count)
+	s := &Server{db: database, sessions: service.NewReadOnlyBackend(database)}
+	for _, tc := range []struct {
+		name     string
+		from, to string
+	}{
+		{"1-day", "2026-08-04", "2026-08-04"},
+		{"7-days", "2026-08-04", "2026-08-10"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			input := UsageHourlyInput{From: tc.from, To: tc.to, Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true}
+			out, err := s.humaUsageHourly(b.Context(), &input)
+			require.NoError(b, err)
+			require.Positive(b, out.Body.Totals.InputTokens)
+			runtime.GC()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out, err := s.humaUsageHourly(b.Context(), &input)
+				b.StopTimer()
+				require.NoError(b, err)
+				require.NotNil(b, out)
+				b.StartTimer()
+			}
+		})
+	}
+}

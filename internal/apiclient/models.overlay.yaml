@@ -216,6 +216,12 @@ actions:
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/db
         name: db
+  - target: $.components.schemas.DbHourlyUsageEntry
+    update:
+      x-go-type: db.HourlyUsageEntry
+      x-go-type-import:
+        path: go.kenn.io/agentsview/internal/db
+        name: db
   - target: $.components.schemas.DbPlanUsageView
     update:
       x-go-type: db.PlanUsageView

@@ -383,6 +383,133 @@ type UnsupportedUsage struct {
 	Kind string `json:"kind"`
 }
 
+// MaxHourlyUsageDays caps the inclusive calendar-day span of a single
+// GET /api/v1/usage/hourly request to bound per-fact reads.
+const MaxHourlyUsageDays = 31
+
+// BuildHourlyUsageFilter validates a UsageRequest for hourly aggregation and
+// maps it to a bounded db.UsageFilter. Omitted from/to default to today in the
+// requested timezone; ranges exceeding MaxHourlyUsageDays return UsageInputError.
+func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
+	tz := req.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
+	}
+	from, to := req.From, req.To
+	if from == "" && to == "" {
+		today := time.Now().In(loc).Format(time.DateOnly)
+		from, to = today, today
+	} else if from == "" {
+		from = to
+	} else if to == "" {
+		to = from
+	}
+	if !timeutil.IsValidDate(from) || !timeutil.IsValidDate(to) {
+		return db.UsageFilter{}, &UsageInputError{
+			Msg: "invalid date format: use YYYY-MM-DD",
+		}
+	}
+	if from > to {
+		return db.UsageFilter{}, &UsageInputError{Msg: "from must not be after to"}
+	}
+	fromT, err := time.Parse(time.DateOnly, from)
+	if err != nil {
+		return db.UsageFilter{}, &UsageInputError{Msg: "invalid date format: use YYYY-MM-DD"}
+	}
+	toT, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return db.UsageFilter{}, &UsageInputError{Msg: "invalid date format: use YYYY-MM-DD"}
+	}
+	days := int(toT.Sub(fromT).Hours()/24) + 1
+	if days > MaxHourlyUsageDays {
+		return db.UsageFilter{}, &UsageInputError{
+			Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays),
+		}
+	}
+	normalized := req
+	normalized.From = from
+	normalized.To = to
+	normalized.Timezone = tz
+	normalized.NoDefaultRange = true
+	normalized.Breakdowns = new(true)
+	normalized.BranchBreakdowns = new(false)
+	normalized.SessionCounts = new(false)
+	return BuildUsageFilter(normalized, groups)
+}
+
+// UsageHourlyResult is the transport-neutral hourly-usage response, the
+// JSON shape served by GET /api/v1/usage/hourly.
+type UsageHourlyResult struct {
+	SchemaVersion int                   `json:"schema_version,omitempty"`
+	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
+	From          string                `json:"from"`
+	To            string                `json:"to"`
+	Timezone      string                `json:"timezone"`
+	Totals        db.UsageTotals        `json:"totals"`
+	Hourly        []db.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal          `json:"agentTotals"`
+}
+
+func buildUsageHourly(
+	f db.UsageFilter, result db.HourlyUsageResult,
+) (*UsageHourlyResult, error) {
+	hourly := result.Hourly
+	if hourly == nil {
+		hourly = []db.HourlyUsageEntry{}
+	}
+	agentTotals, err := foldHourlyAgentTotals(hourly)
+	if err != nil {
+		return nil, err
+	}
+	return &UsageHourlyResult{
+		SchemaVersion: result.SchemaVersion,
+		Pricing:       result.Pricing,
+		From:          f.From,
+		To:            f.To,
+		Timezone:      f.Timezone,
+		Totals:        result.Totals,
+		Hourly:        hourly,
+		AgentTotals:   agentTotals,
+	}, nil
+}
+
+func foldHourlyAgentTotals(hourly []db.HourlyUsageEntry) ([]AgentTotal, error) {
+	m := make(map[string]*AgentTotal)
+	for _, h := range hourly {
+		for _, ab := range h.AgentBreakdowns {
+			at, ok := m[ab.Agent]
+			if !ok {
+				at = &AgentTotal{Agent: ab.Agent}
+				m[ab.Agent] = at
+			}
+			at.InputTokens += ab.InputTokens
+			at.OutputTokens += ab.OutputTokens
+			at.CacheCreationTokens += ab.CacheCreationTokens
+			at.CacheReadTokens += ab.CacheReadTokens
+			var err error
+			at.Cost, err = money.Add(at.Cost, ab.Cost)
+			if err != nil {
+				return nil, fmt.Errorf("summing hourly agent totals: %w", err)
+			}
+		}
+	}
+	out := make([]AgentTotal, 0, len(m))
+	for _, at := range m {
+		out = append(out, *at)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Cost.Microdollars != out[j].Cost.Microdollars {
+			return out[i].Cost.Microdollars > out[j].Cost.Microdollars
+		}
+		return out[i].Agent < out[j].Agent
+	})
+	return out, nil
+}
+
 // UsageSummaryResult is the transport-neutral usage-summary response, the
 // JSON shape served by GET /api/v1/usage/summary. The prior-period
 // comparison is a separate endpoint, so it is intentionally absent here.
