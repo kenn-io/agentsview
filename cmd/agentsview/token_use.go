@@ -55,20 +55,35 @@ func resolveRawSessionID(
 	agentDirs map[parser.AgentType][]string,
 	input string,
 ) (resolved string, known bool) {
-	if host, _ := parser.StripHostPrefix(input); host != "" {
-		return input, true
-	}
+	resolved, known, _ = resolveRawSessionIDWithPolicy(ctx, database, agentDirs, input, false)
+	return resolved, known
+}
 
-	matches, err := database.FindSessionIDsByRawSuffix(
-		ctx, input, tokenUseResolveMatchLimit,
-	)
+func resolveRawSessionIDForUsage(ctx context.Context, database *db.DB, agentDirs map[parser.AgentType][]string, input string) (string, bool, error) {
+	return resolveRawSessionIDWithPolicy(ctx, database, agentDirs, input, true)
+}
+
+func resolveRawSessionIDWithPolicy(ctx context.Context, database *db.DB, agentDirs map[parser.AgentType][]string, input string, rejectAmbiguity bool) (resolved string, known bool, resultErr error) {
+	if host, _ := parser.StripHostPrefix(input); host != "" {
+		return input, true, nil
+	}
+	limit := tokenUseResolveMatchLimit
+	if rejectAmbiguity {
+		limit = db.MaxSessionLimit
+	}
+	matches, err := database.FindSessionIDsByRawSuffix(ctx, input, limit)
+	if rejectAmbiguity && err == nil {
+		if ids := ambiguousProviderIDs(input, matches); len(ids) > 1 {
+			return "", false, ambiguousSessionIDError(input, ids)
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr,
 			"warning: session id lookup failed: %v\n", err)
 	}
 	if len(matches) > 0 {
 		if matches[0] == input {
-			return input, true
+			return input, true, nil
 		}
 		if len(matches) > 1 {
 			fmt.Fprintf(os.Stderr,
@@ -77,13 +92,13 @@ func resolveRawSessionID(
 				input, matches[0],
 			)
 		}
-		return matches[0], true
+		return matches[0], true, nil
 	}
 
 	// An archive-only database resolves IDs from its stored history. A mode
 	// lookup failure also leaves receiving-host sources untouched.
 	if err := database.RequireSourceSync(ctx); err != nil {
-		return input, false
+		return input, false, nil
 	}
 
 	// Canonical disk probe: if the input starts with a known
@@ -101,7 +116,7 @@ func resolveRawSessionID(
 		bareID := strings.TrimPrefix(input, def.IDPrefix)
 		for _, dir := range agentDirs[def.Type] {
 			if findAgentSourceFile(ctx, def, dir, bareID) != "" {
-				return input, true
+				return input, true, nil
 			}
 		}
 	}
@@ -117,12 +132,12 @@ func resolveRawSessionID(
 		}
 		for _, dir := range agentDirs[def.Type] {
 			if findAgentSourceFile(ctx, def, dir, input) != "" {
-				return def.IDPrefix + input, true
+				return def.IDPrefix + input, true, nil
 			}
 		}
 	}
 
-	return input, false
+	return input, false, nil
 }
 
 // agentHasDiskSourceLookup reports whether a provider-authoritative session

@@ -82,31 +82,27 @@ var errSessionNotFound = errors.New("session not found")
 var errAmbiguousSessionID = errors.New("ambiguous session id")
 
 func ambiguousSessionIDError(raw string, ids []string) error {
-	shown := ids
-	if len(shown) > 5 {
-		shown = shown[:5]
-	}
-	return fmt.Errorf("%w %q: matches %d canonical sessions: %s. Re-run with one of the canonical IDs to disambiguate", errAmbiguousSessionID, raw, len(ids), strings.Join(shown, ", "))
+	return fmt.Errorf("%w %q: matches %d canonical sessions: %s. Re-run with one of the canonical IDs to disambiguate", errAmbiguousSessionID, raw, len(ids), strings.Join(ids, ", "))
 }
 
 func ambiguousProviderIDs(raw string, ids []string) []string {
-	if slices.Contains(ids, raw) {
+	if _, err := uuid.Parse(raw); err != nil || slices.Contains(ids, raw) {
 		return nil
 	}
+	groups := make(map[string]bool)
 	var matches []string
-	for _, candidate := range parser.SessionIDCandidates(raw) {
-		var selected string
-		for _, id := range ids {
-			_, withoutHost := parser.StripHostPrefix(id)
-			if id == candidate || withoutHost == candidate || strings.HasPrefix(id, candidate+"~") || strings.HasPrefix(withoutHost, candidate+"~") {
-				if selected == "" || id == candidate {
-					selected = id
-				}
+	for _, id := range ids {
+		for _, candidate := range parser.SessionIDCandidates(raw) {
+			_, unhosted := parser.StripHostPrefix(id)
+			if id == candidate || unhosted == candidate || strings.HasPrefix(id, candidate+"~") || strings.HasPrefix(unhosted, candidate+"~") {
+				groups[candidate] = true
+				matches = append(matches, id)
+				break
 			}
 		}
-		if selected != "" {
-			matches = append(matches, selected)
-		}
+	}
+	if len(groups) < 2 {
+		return nil
 	}
 	return matches
 }

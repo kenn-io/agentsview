@@ -132,7 +132,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		wantErr    error
 		wantGets   []string
 	}{
-		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, wantErr: errAmbiguousSessionID},
+		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
 		{name: "exact wins", ids: []string{"codex:abc", "abc"}, want: "abc"},
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
@@ -140,8 +140,8 @@ func TestResolveServiceSessionID(t *testing.T) {
 		{name: "old server empty", rawErr: service.ErrRawLookupAmbiguousEmpty, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "probe fails", rawErr: lookupErr, wantErr: lookupErr},
 		{name: "host alias", ids: []string{"host~codex:abc"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"codex:abc"}},
-		{name: "host alias precedes exact", ids: []string{"codex:abc", "host~abc"}, wantErr: errAmbiguousSessionID},
-		{name: "ambiguous host alias", ids: []string{"codex:abc", "host~abc"}, getErr: lookupErr, wantErr: errAmbiguousSessionID},
+		{name: "host alias precedes exact", ids: []string{"codex:abc", "host~abc"}, getDetails: map[string]*service.SessionDetail{"abc": {}}, want: "abc", wantGets: []string{"abc"}},
+		{name: "ambiguous host alias", ids: []string{"codex:abc", "host~abc"}, getErr: lookupErr, wantErr: lookupErr, wantGets: []string{"abc"}},
 		{name: "exact and host", ids: []string{"codex:abc", "host~codex:abc"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"codex:abc"}},
 		{name: "host copy only", ids: []string{"host~codex:abc"}, wantErr: errSessionNotFound, wantGets: []string{"codex:abc"}},
 		{name: "mapped alias", ids: []string{"opaque-public-id"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
@@ -171,21 +171,23 @@ func TestResolveServiceSessionID(t *testing.T) {
 }
 
 func TestResolveServiceSessionIDAmbiguousProviders(t *testing.T) {
-	svc := &stubGetService{rawIDs: []string{"codex:abc", "pi:abc"}}
-	id, err := resolveServiceSessionID(t.Context(), svc, "abc")
-	assert.Empty(t, id)
-	require.ErrorContains(t, err, "ambiguous session id")
-	assert.ErrorContains(t, err, "codex:abc")
-	assert.ErrorContains(t, err, "pi:abc")
-	assert.Empty(t, svc.getCalls)
-}
-
-func TestAmbiguousProviderIDs(t *testing.T) {
-	assert.Equal(t, []string{"codex:abc~b1", "pi:abc"}, ambiguousProviderIDs("abc", []string{"codex:abc~b1", "pi:abc"}))
-	assert.Len(t, ambiguousProviderIDs("abc", []string{"codex:abc~b1", "codex:abc~b2"}), 1)
-	assert.Equal(t, []string{"codex:abc"}, ambiguousProviderIDs("abc", []string{"host~codex:abc", "codex:abc"}))
-	assert.Nil(t, ambiguousProviderIDs("abc", []string{"codex:abc", "abc"}))
-	assert.NotContains(t, ambiguousSessionIDError("abc", []string{"1", "2", "3", "4", "5", "6"}).Error(), ", 6")
+	const raw = "11111111-2222-4333-8444-000000000005"
+	ids := []string{"codex:" + raw, "host~codex:" + raw, "pi:" + raw}
+	svc := &stubGetService{rawIDs: ids}
+	_, err := resolveServiceSessionID(t.Context(), svc, raw)
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	for _, id := range ids {
+		assert.ErrorContains(t, err, id)
+	}
+	svc = &stubGetService{rawIDs: []string{"pi:" + raw}}
+	id, err := resolveServiceSessionID(t.Context(), svc, raw)
+	require.NoError(t, err)
+	assert.Equal(t, "pi:"+raw, id)
+	assert.Contains(t, ambiguousSessionIDError(raw, []string{"1", "2", "3", "4", "5", "6"}).Error(), ", 6")
+	assert.Nil(t, ambiguousProviderIDs(raw, []string{"codex:" + raw, "host~codex:" + raw}))
+	assert.Nil(t, ambiguousProviderIDs(raw, []string{raw, "pi:" + raw}))
+	assert.Equal(t, []string{"host~" + raw, "codex:" + raw}, ambiguousProviderIDs(raw, []string{"host~" + raw, "codex:" + raw}))
+	assert.Equal(t, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}, ambiguousProviderIDs(raw, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}))
 }
 
 func TestResolveServiceSessionIDOldServerAmbiguity(t *testing.T) {
@@ -203,19 +205,19 @@ func TestResolveServiceSessionIDOldServerAmbiguity(t *testing.T) {
 
 func TestResolveStoreSessionIDAmbiguity(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, d, "codex:abc", "project")
-	dbtest.SeedSession(t, d, "pi:abc", "project")
-	_, err := resolveStoreSessionID(t.Context(), d, "abc")
+	dbtest.SeedSession(t, d, "codex:11111111-2222-4333-8444-000000000005", "project")
+	dbtest.SeedSession(t, d, "pi:11111111-2222-4333-8444-000000000005", "project")
+	_, err := resolveStoreSessionID(t.Context(), d, "11111111-2222-4333-8444-000000000005")
 	require.ErrorIs(t, err, errAmbiguousSessionID)
-	id, err := resolveStoreSessionID(t.Context(), d, "pi:abc")
+	id, err := resolveStoreSessionID(t.Context(), d, "pi:11111111-2222-4333-8444-000000000005")
 	require.NoError(t, err)
-	assert.Equal(t, "pi:abc", id)
+	assert.Equal(t, "pi:11111111-2222-4333-8444-000000000005", id)
 	copyDB := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, copyDB, "codex:abc", "project")
-	dbtest.SeedSession(t, copyDB, "host~codex:abc", "project")
-	id, err = resolveStoreSessionID(t.Context(), copyDB, "abc")
+	dbtest.SeedSession(t, copyDB, "codex:11111111-2222-4333-8444-000000000005", "project")
+	dbtest.SeedSession(t, copyDB, "host~codex:11111111-2222-4333-8444-000000000005", "project")
+	id, err = resolveStoreSessionID(t.Context(), copyDB, "11111111-2222-4333-8444-000000000005")
 	require.NoError(t, err)
-	assert.Contains(t, []string{"codex:abc", "host~codex:abc"}, id)
+	assert.Contains(t, []string{"codex:11111111-2222-4333-8444-000000000005", "host~codex:11111111-2222-4333-8444-000000000005"}, id)
 }
 
 func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {

@@ -18,6 +18,12 @@ import (
 )
 
 func TestSessionUsageAmbiguousProviders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	const raw = "11111111-1111-4111-8111-111111111111"
 	d := dbtest.OpenTestDB(t)
 	seedUsageSession(t, d, "codex:"+raw, "project", "codex", 0)
@@ -50,13 +56,40 @@ func TestSessionUsageAmbiguousProviders(t *testing.T) {
 	assert.Equal(t, tokenUseExitErr, code)
 	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve"}, paths)
 
+	_, code, err = httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: raw, NoSync: true})
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.Equal(t, tokenUseExitErr, code)
 	newAgentDataDir(t)
+	for _, subcommand := range []string{"get", "messages"} {
+		_, err := executeCommand(newRootCommand(), "session", subcommand, raw, "--server", ts.URL, "--json")
+		require.ErrorIs(t, err, errAmbiguousSessionID)
+		assert.ErrorContains(t, err, "codex:"+raw)
+		assert.ErrorContains(t, err, "pi:"+raw)
+	}
 	cmd := sessionUsageCommand(t, "session", "usage-batch", raw, "--server", ts.URL, "--no-sync")
 	batch, err := sessionUsageBatchDataForCommand(cmd, []string{raw, "pi:" + raw})
 	require.NoError(t, err)
 	require.Len(t, batch.Results, 2)
 	assert.Equal(t, tokenUseExitErr, batch.Results[0].ExitCode)
 	assert.Contains(t, batch.Results[0].Error, "ambiguous session id")
+	assert.Equal(t, tokenUseExitOK, batch.Results[1].ExitCode)
+	require.NotNil(t, batch.Results[1].Usage)
+	assert.Equal(t, 5, batch.Results[1].Usage.TotalOutputTokens)
+}
+
+func TestSessionUsageBatchLocalAmbiguousUUID(t *testing.T) {
+	const raw = "11111111-2222-4333-8444-000000000005"
+	d := dbtest.OpenTestDB(t)
+	seedUsageSession(t, d, "codex:"+raw, "project", "codex", 0)
+	seedUsageSession(t, d, "pi:"+raw, "project", "pi", 5)
+	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
+	batch := sessionUsageBatchData([]string{raw, "pi:" + raw}, func(id string) (*sessionUsageOutput, int, error) {
+		return backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: id, NoSync: true})
+	})
+	require.Len(t, batch.Results, 2)
+	assert.Equal(t, tokenUseExitErr, batch.Results[0].ExitCode)
+	assert.Contains(t, batch.Results[0].Error, "codex:"+raw)
+	assert.Contains(t, batch.Results[0].Error, "pi:"+raw)
 	assert.Equal(t, tokenUseExitOK, batch.Results[1].ExitCode)
 	require.NotNil(t, batch.Results[1].Usage)
 	assert.Equal(t, 5, batch.Results[1].Usage.TotalOutputTokens)

@@ -374,9 +374,6 @@ func (b localArchiveQueryBackend) SessionUsage(
 	ctx context.Context,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
-	if _, err := findAmbiguousStoreSessionID(ctx, b.database, query.SessionID); errors.Is(err, errAmbiguousSessionID) {
-		return nil, tokenUseExitErr, err
-	}
 	hosted := b.cfg.HostedRawMode()
 	applyCustomPricing(b.database, b.cfg)
 	if !hosted {
@@ -387,9 +384,12 @@ func (b localArchiveQueryBackend) SessionUsage(
 	if hosted {
 		agentDirs = nil
 	}
-	resolvedID, known := resolveRawSessionID(
+	resolvedID, known, err := resolveRawSessionIDForUsage(
 		ctx, b.database, agentDirs, query.SessionID,
 	)
+	if err != nil {
+		return nil, tokenUseExitErr, err
+	}
 
 	stale := b.database.NeedsResync()
 	upgradePending, upgradeErr := b.database.ScopedUpgradePending(ctx)

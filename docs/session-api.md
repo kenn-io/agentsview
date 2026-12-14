@@ -219,9 +219,10 @@ configured Codebuff and Freebuff roots, filtered by `--machine` (default
 Codebuff or Freebuff timestamp with an explicit error pointing you to
 `session list`, because a bare timestamp is ambiguous across machines and
 projects. This rejection applies only to the Codebuff/Freebuff timestamp shape;
-bare IDs that match more than one provider fail with a list of full IDs to
-retry with. When you know the full canonical ID, pass it on
-remote reads:
+bare UUIDs that match more than one provider fail with a list of full IDs to
+retry with in `session get`, `messages`, `usage`, `usage-batch`, and other
+session readers. Batch errors apply only to the ambiguous entry. When you know
+the full canonical ID, pass it on remote reads:
 
 ```bash
 # Local reads: bare timestamp OK (--machine=local by default).
