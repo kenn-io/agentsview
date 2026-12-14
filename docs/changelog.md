@@ -188,6 +188,11 @@ The latest release is
 
 **Bug fixes**
 
+- Semantic search no longer polls a loopback embeddings server that is not
+  Ollama, such as LM Studio or llama-swap, for Ollama's model status every four
+  minutes. The first reply that is not Ollama's stops the checks until the
+  endpoint or model changes.
+
 - Codex code-mode calls show the commands they ran and the text they printed,
   and each file their patches change gets an Edit row and a Recent Edits entry.
 

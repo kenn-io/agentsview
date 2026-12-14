@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,6 +25,7 @@ type warmQuery struct {
 	armed     bool
 	checked   bool
 	short     bool
+	notOllama bool
 	lastTouch time.Time
 	touches   uint64
 }
@@ -217,6 +219,7 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, starte
 		current.lastTouch = time.Time{}
 		current.checked = false
 		current.short = false
+		current.notOllama = false
 	} else if current.short {
 		current.checked = false
 		current.short = false
@@ -234,7 +237,7 @@ func (w *queryWarmer) querySucceeded(current *warmQuery, endpoint string, starte
 func (w *queryWarmer) run(ctx context.Context) error {
 	w.mu.Lock()
 	current := w.current
-	if current == nil || !current.armed || current.short {
+	if current == nil || !current.armed || current.short || current.notOllama {
 		w.mu.Unlock()
 		return nil
 	}
@@ -244,7 +247,7 @@ func (w *queryWarmer) run(ctx context.Context) error {
 
 	attempt, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	short, known, refreshed := warmOllama(attempt, identity.endpoint, identity.model, identity.key, func() (time.Time, bool) {
+	check := warmOllama(attempt, identity.endpoint, identity.model, identity.key, func() (time.Time, bool) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if w.current != current || current.identity != identity || current.touches != touches || w.stopped {
@@ -253,55 +256,95 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return current.lastTouch, true
 	})
 	w.mu.Lock()
-	if known && w.current == current && current.identity == identity && current.touches == touches {
+	if check.known && w.current == current && current.identity == identity && current.touches == touches {
 		current.checked = true
-		current.short = short
+		current.short = check.short
+		current.notOllama = check.notOllama
 	}
 	w.mu.Unlock()
-	if !refreshed.IsZero() {
-		recordEmbeddingTouch(identity.endpoint, identity.model, refreshed)
+	if !check.refreshed.IsZero() {
+		recordEmbeddingTouch(identity.endpoint, identity.model, check.refreshed)
 	}
 	return nil
+}
+
+// warmCheck is the outcome of one keep-warm tick. known is false when the
+// tick reached no verdict and the next tick should check again.
+type warmCheck struct {
+	known, short, notOllama bool
+	refreshed               time.Time
 }
 
 var ollamaWarmClient = &http.Client{}
 
 // warmOllama leaves a short or absent model alone after an embedding. On a
 // later tick it refreshes a loaded model using the server's own retention.
-func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func() (time.Time, bool)) (bool, bool, time.Time) {
+func warmOllama(ctx context.Context, endpoint, model, key string, lastTouch func() (time.Time, bool)) warmCheck {
 	u, err := url.Parse(endpoint)
 	if err != nil || !isLoopbackHost(u.Hostname()) || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/v1") {
-		return false, false, time.Time{}
+		return warmCheck{}
 	}
 	base := strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), "/v1")
 	u.RawPath = ""
 	u.Path = base + "/api/ps"
-	expiry, ok := ollamaExpiry(ctx, u.String(), model, key)
-	if !ok {
-		return false, false, time.Time{}
+	expiry, probe := ollamaExpiry(ctx, u.String(), model, key)
+	switch probe {
+	case ollamaProbeRetry:
+		return warmCheck{}
+	case ollamaProbeOther:
+		return warmCheck{known: true, notOllama: true}
+	case ollamaProbeOllama:
 	}
 	touched, current := lastTouch()
 	if !current {
-		return false, false, time.Time{}
+		return warmCheck{}
 	}
 	if expiry == nil {
-		return true, true, time.Time{}
+		return warmCheck{known: true, short: true}
 	}
 	if !expiry.IsZero() && expiry.Sub(touched) < 4*time.Minute+50*time.Second {
-		return true, true, time.Time{}
+		return warmCheck{known: true, short: true}
 	}
 	if expiry.IsZero() || time.Until(*expiry) > queryKeepWarmInterval+30*time.Second {
-		return false, true, time.Time{}
+		return warmCheck{known: true}
 	}
 	u.Path = base + "/api/embed"
 	started := time.Now()
 	if !ollamaRefresh(ctx, u.String(), model, key) {
-		return false, false, time.Time{}
+		return warmCheck{}
 	}
-	return false, true, started
+	return warmCheck{known: true, refreshed: started}
 }
 
-func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, bool) {
+type ollamaProbe int
+
+const (
+	ollamaProbeRetry ollamaProbe = iota
+	ollamaProbeOllama
+	ollamaProbeOther
+)
+
+// ollamaExpiry reads the model's expiry from Ollama's /api/ps. Ollama always
+// answers 200 with a models array, empty when nothing is loaded. Any other
+// complete reply comes from a different server on the same port, such as LM
+// Studio or llama-swap, so the caller stops checking it. Connection failures,
+// server errors, and cut-off bodies are retried.
+func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time, ollamaProbe) {
+	resp, err := ollamaDo(ctx, http.MethodGet, endpoint, key, nil)
+	if err != nil {
+		return nil, ollamaProbeRetry
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		return nil, ollamaProbeRetry
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, ollamaProbeOther
+	}
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, ollamaProbeRetry
+	}
 	var processes struct {
 		Models []struct {
 			Name      string    `json:"name"`
@@ -309,15 +352,21 @@ func ollamaExpiry(ctx context.Context, endpoint, model, key string) (*time.Time,
 			ExpiresAt time.Time `json:"expires_at"`
 		} `json:"models"`
 	}
-	if !ollamaJSON(ctx, http.MethodGet, endpoint, key, nil, &processes) || processes.Models == nil {
-		return nil, false
+	if err := json.Unmarshal(payload, &processes); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, ollamaProbeRetry
+		}
+		return nil, ollamaProbeOther
+	}
+	if processes.Models == nil {
+		return nil, ollamaProbeOther
 	}
 	for _, running := range processes.Models {
 		if sameOllamaModel(model, running.Name) || sameOllamaModel(model, running.Model) {
-			return &running.ExpiresAt, true
+			return &running.ExpiresAt, ollamaProbeOllama
 		}
 	}
-	return nil, true
+	return nil, ollamaProbeOllama
 }
 
 func ollamaRefresh(ctx context.Context, endpoint, model, key string) bool {
@@ -325,21 +374,26 @@ func ollamaRefresh(ctx context.Context, endpoint, model, key string) bool {
 		Model string `json:"model"`
 		Input string `json:"input"`
 	}{Model: model}
-	return ollamaJSON(ctx, http.MethodPost, endpoint, key, body, nil)
+	resp, err := ollamaDo(ctx, http.MethodPost, endpoint, key, body)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
-func ollamaJSON(ctx context.Context, method, endpoint, key string, input, output any) bool {
+func ollamaDo(ctx context.Context, method, endpoint, key string, input any) (*http.Response, error) {
 	var body io.Reader
 	if input != nil {
 		payload, err := json.Marshal(input)
 		if err != nil {
-			return false
+			return nil, err
 		}
 		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return false
+		return nil, err
 	}
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -347,15 +401,7 @@ func ollamaJSON(ctx context.Context, method, endpoint, key string, input, output
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := ollamaWarmClient.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || output != nil && resp.StatusCode != http.StatusOK {
-		return false
-	}
-	return output == nil || json.UnmarshalRead(io.LimitReader(resp.Body, 1<<20), output) == nil
+	return ollamaWarmClient.Do(req)
 }
 
 func sameOllamaModel(a, b string) bool {
