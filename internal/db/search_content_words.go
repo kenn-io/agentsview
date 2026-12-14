@@ -879,6 +879,9 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 		}
 		if mode != "hybrid" {
 			slices.SortFunc(verified, func(a, b wordCandidate) int {
+				if n := cmp.Compare(a.rank, b.rank); n != 0 {
+					return n
+				}
 				if n := cmp.Compare(a.ordinal, b.ordinal); n != 0 {
 					return n
 				}
@@ -897,7 +900,7 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			continue
 		}
 		c.n = n
-		if mode != "hybrid" && len(group) > 0 && c.rank != group[0].rank {
+		if mode != "hybrid" && len(group) >= 512 && c.rank != group[len(group)-1].rank {
 			if err := consume(); err != nil {
 				return nil, err
 			}

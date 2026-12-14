@@ -538,6 +538,51 @@ func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing
 	}
 }
 
+func TestSearchContentRankedWordStreamBatchesScores(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "batch", "chosen")
+	messages := make([]Message, 520)
+	for i := range messages {
+		messages[i] = Message{SessionID: "batch", Ordinal: i, Role: "assistant", Content: "alpha " + strings.Repeat("filler ", i%517)}
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "batch", messages))
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, snapshot.Close()) })
+
+	for _, mode := range []string{"fts", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			order := "f.rank, m.ordinal, m.id"
+			if mode == "hybrid" {
+				order = "f.rank, m.id"
+			}
+			rows, err := snapshot.tx.QueryContext(t.Context(), `SELECT m.id FROM messages_fts f JOIN messages m ON m.id = f.rowid WHERE f.content MATCH 'alpha' ORDER BY `+order+` LIMIT 20`)
+			require.NoError(t, err)
+			defer rows.Close()
+			var expected []int64
+			for rows.Next() {
+				var id int64
+				require.NoError(t, rows.Scan(&id))
+				expected = append(expected, id)
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			require.Len(t, expected, 20)
+
+			// The filter sees the JSON array supplied to each verification query.
+			picked, err := streamRankedCandidates(t.Context(), snapshot.tx, mode, "alpha", "json_array_length(j.json) >= 32", nil, 1, 20, nil)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(picked), 20)
+			var actual []int64
+			for _, c := range picked[:20] {
+				actual = append(actual, c.id)
+			}
+			assert.Equal(t, expected, actual)
+		})
+	}
+}
+
 func TestSearchContentRankedWordStream(t *testing.T) {
 	oldCap, oldStreamLimit := wordScopedIndexMaxMessages, wordStreamMaxPostings
 	t.Cleanup(func() { wordScopedIndexMaxMessages, wordStreamMaxPostings = oldCap, oldStreamLimit })
