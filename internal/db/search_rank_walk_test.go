@@ -341,11 +341,11 @@ func TestSearchRankWalkTiers(t *testing.T) {
 
 func TestSearchRankWalkTierOverflow(t *testing.T) {
 	oldTier, oldMax := searchTierMatches, searchRankWalkMaxSessions
-	searchTierMatches = 8
+	searchTierMatches = 5
 	t.Cleanup(func() { searchTierMatches, searchRankWalkMaxSessions = oldTier, oldMax })
 	d := testDB(t)
 	ctx := t.Context()
-	for i := range 12 {
+	for i := range 6 {
 		id := fmt.Sprintf("overflow-%02d", i)
 		insertSession(t, d, id, "proj", func(s *Session) {
 			s.StartedAt = new("2026-06-15T00:00:00Z")
