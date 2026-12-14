@@ -24,7 +24,7 @@ runs:
     - name: Prepare Windows Go paths
       uses: $/.github/actions/windows-go-paths
 
-    - uses: actions/setup-go@v7.0.0
+    - uses: actions/setup-go@v7.1.0
       with:
         go-version-file: go.mod
         cache: false
@@ -35,9 +35,9 @@ runs:
         group: test-${{ runner.os }}-${{ runner.arch }}
         owner: ${{ (runner.os == 'Linux' && runner.arch == 'ARM64') || (runner.os == 'macOS' && runner.arch == 'X64') }}
 
-    - uses: actions/setup-node@v7.1.0
+    - uses: actions/setup-node@v7.2.0
       with:
-        node-version: "26.12.1"
+        node-version: "26.14.0"
         cache: npm
         cache-dependency-path: |
           desktop/package-lock.json
@@ -63,7 +63,7 @@ runs:
         toolchain: stable
 
     - name: Cache Rust dependencies
-      uses: step-security/rust-cache@v2.9.2
+      uses: step-security/rust-cache@v2.9.3
       with:
         workspaces: desktop/src-tauri -> target
         # Pull requests restore main's build without saving their own copy.
@@ -71,7 +71,7 @@ runs:
 
     - name: Setup MinGW (Windows)
       if: runner.os == 'Windows'
-      uses: msys2/setup-msys2@v2.33.0
+      uses: msys2/setup-msys2@v2.34.0
       with:
         msystem: MINGW64
         update: false
