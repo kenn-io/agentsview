@@ -450,6 +450,16 @@ func readUsageDailyRollups(
 		Groups:           make([]usageFactsGroup, 0, len(snapshot.Sessions)),
 		MatchingSessions: make(map[string]UsageSessionInfo, len(snapshot.Sessions)),
 	}
+	if err := scanUsageDailyRollupRows(rows, sessions, filter, &result); err != nil {
+		return usageFactsResult{}, err
+	}
+	return result, nil
+}
+
+func scanUsageDailyRollupRows(
+	rows *sql.Rows, sessions map[string]*usageQuerySession,
+	filter UsageFilter, result *usageFactsResult,
+) error {
 	for rows.Next() {
 		var group usageFactsGroup
 		var rateOK int
@@ -463,7 +473,7 @@ func readUsageDailyRollups(
 			&group.ComputedRequestCount, &group.ComputedAggregateCount,
 			&group.ReportedCount, &group.BaseRequestCount, &band,
 			&group.DiscardedSnapshotOutputTokens); err != nil {
-			return usageFactsResult{}, err
+			return err
 		}
 		session, ok := sessions[group.SessionID]
 		if !ok || !session.PassesFilter || !usageRollupModelPasses(filter, group.Model) {
@@ -485,7 +495,7 @@ func readUsageDailyRollups(
 			Project: group.Project, Agent: group.Agent,
 		}
 	}
-	return result, rows.Err()
+	return rows.Err()
 }
 
 func readUsageRollupExceptions(
@@ -512,7 +522,7 @@ func readUsageRollupExceptions(
 		e.cache_read_tokens, e.web_search_requests,
 		e.reported_cost_microdollars, e.cost_source, e.cost_status, e.request_scoped,
 		e.is_headless, e.claude_message_id, e.claude_request_id, e.source_uuid,
-		e.usage_dedup_key, e.ranking_output_tokens, COUNT(*) OVER ()
+		e.usage_dedup_key, e.ranking_output_tokens
 		FROM usage_rollup_exceptions e
 		JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
 		WHERE `+where+`
@@ -528,7 +538,7 @@ func readUsageRollupExceptions(
 	for rows.Next() {
 		var fact usageRollupFact
 		var ordinal, millis, nanos, reported sql.NullInt64
-		var usesStart, requestScoped, isHeadless, resultCount int
+		var usesStart, requestScoped, isHeadless int
 		if err := rows.Scan(&fact.CachedSessionID, &fact.FactIndex,
 			&fact.SourceSessionID, &fact.LocalDate, &fact.Fact.Source, &ordinal,
 			&millis, &nanos, &fact.Fact.RawTimestamp, &usesStart, &fact.Model,
@@ -539,11 +549,8 @@ func readUsageRollupExceptions(
 			&fact.Fact.CostSource, &fact.Fact.CostStatus, &requestScoped, &isHeadless,
 			&fact.Fact.ClaudeMessageID,
 			&fact.Fact.ClaudeRequestID, &fact.Fact.SourceUUID,
-			&fact.Fact.UsageDedupKey, &fact.Fact.RankingOutputTokens, &resultCount); err != nil {
+			&fact.Fact.UsageDedupKey, &fact.Fact.RankingOutputTokens); err != nil {
 			return nil, err
-		}
-		if result == nil && resultCount > 0 {
-			result = make([]usageRollupFact, 0, resultCount)
 		}
 		if sessions == nil {
 			sessions = usageRollupSessionMap(snapshot)
@@ -760,12 +767,13 @@ func aggregateUsageRollupExceptions(
 		group *usageFactsGroup
 	}
 	authoritative := make(map[string]authoritativeCandidate)
+	rateMemo := newUsageRateMemo(resolver)
 	for _, fact := range survivors {
-		priced, err := priceUsageFact(usagePriceInput{
+		priced, err := priceUsageFactWithMemo(usagePriceInput{
 			Fact: fact.Fact, Timestamp: fact.Fact.RawTimestamp,
 			ReportedModel: fact.Model,
 			ProviderID:    fact.Fact.ProviderID,
-		}, resolver)
+		}, resolver, rateMemo)
 		if err != nil {
 			return nil, err
 		}
@@ -903,7 +911,7 @@ func rankUsageRollupSnapshots(
 	for index := range facts {
 		key := usageRollupSnapshotKey(facts[index])
 		if key == "" {
-			survivors = append(survivors, survivorRef{index: index, general: true})
+			survivors = append(survivors, survivorRef{index: index, general: usageRollupGeneralKey(facts[index]) != ""})
 			continue
 		}
 		group, exists := bySnapshot[key]

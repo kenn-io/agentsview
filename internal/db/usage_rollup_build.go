@@ -117,12 +117,29 @@ type usageRollupBuild struct {
 func priceUsageFact(
 	input usagePriceInput, resolver *export.PricingResolver,
 ) (usagePriceResult, error) {
+	return priceUsageFactWithMemo(input, resolver, nil)
+}
+
+func priceUsageFactWithMemo(
+	input usagePriceInput, resolver *export.PricingResolver, memo *usageRateMemo,
+) (usagePriceResult, error) {
 	model := input.ReportedModel
 	if model == "" {
 		model = input.Fact.Model
 	}
-	canonicalModel := usageLookupModel(model, input.Timestamp)
-	timestamp := usagePricingTimestamp(input.Timestamp)
+	var (
+		canonicalModel string
+		timestamp      time.Time
+		rate           export.UsageRate
+		hasMemoRate    bool
+	)
+	if memo != nil {
+		rate, _ = memo.resolve(input.ProviderID, model, input.Timestamp)
+		hasMemoRate = true
+	} else {
+		canonicalModel = usageLookupModel(model, input.Timestamp)
+		timestamp = usagePricingTimestamp(input.Timestamp)
+	}
 	reported := input.Fact.ReportedCostMicrodollars
 	copilot := input.Fact.CostSource == CopilotReportedCostSource
 	// useReported is whether the row's own cost is its price. A
@@ -132,6 +149,9 @@ func priceUsageFact(
 		useReported = ReportedCostForPricing(
 			sql.NullInt64{Int64: *reported, Valid: true}, input.Fact.CostStatus,
 			func() bool {
+				if hasMemoRate {
+					return rate.Catalog.OK
+				}
 				_, plain := resolver.ResolveAt(model, canonicalModel, timestamp)
 				return plain.OK
 			}).Valid
@@ -141,11 +161,19 @@ func priceUsageFact(
 	var pricedModel string
 	var lookup export.PricingLookup
 	if useReported {
-		pricedModel, lookup = resolver.ResolveAt(model, canonicalModel, timestamp)
+		if hasMemoRate {
+			pricedModel, lookup = rate.CatalogModel, rate.Catalog
+		} else {
+			pricedModel, lookup = resolver.ResolveAt(model, canonicalModel, timestamp)
+		}
 	} else {
 		var err error
-		pricedModel, lookup, err = resolver.ResolveBilledAt(
-			input.ProviderID, model, canonicalModel, timestamp)
+		if hasMemoRate {
+			pricedModel, lookup, err = rate.BilledModel, rate.Billed, rate.BilledErr
+		} else {
+			pricedModel, lookup, err = resolver.ResolveBilledAt(
+				input.ProviderID, model, canonicalModel, timestamp)
+		}
 		if err != nil {
 			return usagePriceResult{}, fmt.Errorf("pricing usage row for model %q: %w", model, err)
 		}
@@ -166,8 +194,14 @@ func priceUsageFact(
 	savingsRates := selectedRates
 	if useReported &&
 		(input.Fact.CacheReadTokens != 0 || input.Fact.CacheCreationTokens != 0) {
-		_, savingsLookup, err := resolver.ResolveBilledAt(
-			input.ProviderID, model, canonicalModel, timestamp)
+		var savingsLookup export.PricingLookup
+		var err error
+		if hasMemoRate {
+			savingsLookup, err = rate.Billed, rate.BilledErr
+		} else {
+			_, savingsLookup, err = resolver.ResolveBilledAt(
+				input.ProviderID, model, canonicalModel, timestamp)
+		}
 		if err != nil {
 			return usagePriceResult{}, fmt.Errorf(
 				"pricing reported usage cache savings for model %q: %w", model, err)

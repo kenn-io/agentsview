@@ -135,7 +135,7 @@ func TestUsageCacheUpgradeRejectsInvalidCandidate(t *testing.T) {
 			assert.False(t, seeded)
 			if variant == "cancelled" {
 				require.ErrorIs(t, err, context.Canceled)
-				_, _, err = publishUsageCache(ctx, archive, usageCacheGenerationPath(archive, 24, id), id)
+				_, _, err = publishUsageCache(ctx, archive, usageCacheGenerationPath(archive, usageCacheFormatVersion, id), id)
 				require.ErrorIs(t, err, context.Canceled)
 				candidates, err := filepath.Glob(filepath.Join(filepath.Dir(archive), ".usage-cache-init-*"))
 				require.NoError(t, err)
@@ -373,4 +373,44 @@ func TestUsableCopiedUsageCache(t *testing.T) {
 			assert.False(t, usable)
 		})
 	}
+}
+
+func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	seedJournaledUsage(t, database, "session-one")
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+	want, err := database.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	id, err := database.GetDatabaseID(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+
+	v25Path := usageCacheGenerationPath(archivePath, usageCacheFormatVersion, id)
+	v24Path := usageCacheGenerationPath(archivePath, 24, id)
+	require.NoError(t, os.Rename(v25Path, v24Path))
+	raw := openRawUsageCacheTestDB(t, v24Path)
+	_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; UPDATE usage_cache_metadata SET value='24' WHERE key='format_version'`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	reopened, err := Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	cache, err := reopened.usageCache.Generation(t.Context(), id)
+	require.NoError(t, err)
+	var extracted int
+	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted += len(versions) }
+	var installed int
+	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) { installed += len(builds) }
+
+	got, err := reopened.GetDailyUsage(t.Context(), filter)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Zero(t, extracted, "v24 -> v25 upgrade must not re-extract usage facts")
+	assert.Zero(t, installed, "v24 -> v25 upgrade must not rebuild rollups")
+	var hasIndex bool
+	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='usage_rollup_installs_authoritative')`).Scan(&hasIndex))
+	assert.True(t, hasIndex)
 }

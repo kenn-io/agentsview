@@ -63,17 +63,20 @@ func readUsageDayTotals(ctx context.Context, conn *sql.Conn, timezoneID int64, s
 		return usageFactsResult{}, err
 	}
 
-	if err := readUsageOwners(ctx, conn, timezoneID, snapshot, filter); err != nil {
-		return usageFactsResult{}, err
-	}
-	authoritative, err := readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, " AND i.has_authoritative=1")
+	authoritativeIDs, err := readUsageOwners(ctx, conn, timezoneID, snapshot, filter)
 	if err != nil {
 		return usageFactsResult{}, err
 	}
-	result.Groups = append(result.Groups, authoritative.Groups...)
-	result.MatchingSessions = authoritative.MatchingSessions
+	if len(authoritativeIDs) > 0 {
+		authoritative, err := readUsageAuthoritativeRollups(ctx, conn, timezoneID, *snapshot, filter, authoritativeIDs)
+		if err != nil {
+			return usageFactsResult{}, err
+		}
+		result.Groups = append(result.Groups, authoritative.Groups...)
+		result.MatchingSessions = authoritative.MatchingSessions
+	}
 	if !filter.SkipSessionCounts || filter.PairwiseSides {
-		if err := readUsageSessionCounts(ctx, conn, timezoneID, *snapshot, filter, &result); err != nil {
+		if err := readUsageSessionCounts(ctx, conn, timezoneID, *snapshot, filter, len(authoritativeIDs) > 0, &result); err != nil {
 			return usageFactsResult{}, err
 		}
 	}
@@ -82,9 +85,9 @@ func readUsageDayTotals(ctx context.Context, conn *sql.Conn, timezoneID int64, s
 
 // readUsageSessionCounts counts ordinary sessions and retains owner identities
 // for distinct counting after the exception fold.
-func readUsageSessionCounts(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot usageQuerySnapshot, filter UsageFilter, result *usageFactsResult) error {
+func readUsageSessionCounts(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot usageQuerySnapshot, filter UsageFilter, hasAuthoritative bool, result *usageFactsResult) error {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	where, owner := usageOrdinaryWindowWhere(b, timezoneID, snapshot, filter, !filter.PairwiseSides)
+	where, owner := usageOrdinaryWindowWhere(b, timezoneID, snapshot, filter, !filter.PairwiseSides, hasAuthoritative)
 	selectOwner, model, count := `s.session_id`, `r.reported_model`, `0`
 	if !filter.PairwiseSides {
 		selectOwner, model, count = `CASE WHEN (`+owner+`) THEN s.session_id ELSE '' END`, `''`, `COUNT(DISTINCT s.session_id)`
@@ -125,61 +128,157 @@ func readUsageSessionCounts(ctx context.Context, conn *sql.Conn, timezoneID int6
 	return nil
 }
 
-func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot, filter UsageFilter) error {
+func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot, filter UsageFilter) ([]int64, error) {
 	from, to := usageRollupDateBounds(*snapshot)
 	// Include every exception owner before ranking; filtering earlier can change
-	// snapshot attribution. Authoritative sessions keep per-session allocation.
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	passing := strings.Join(BuildUsageSessionFilter(filter, b, ""), " AND ")
-	if passing == "" {
-		passing = "1=1"
-	}
-	where := `s.timezone_id=` + b.Add(timezoneID)
-	authoritativeScope := strings.Join(BuildUsageSessionFilter(filter, b, ""), " AND ")
-	if authoritativeScope == "" {
-		authoritativeScope = "1=1"
-	}
-	dates := "1=1"
+	// snapshot attribution. Authoritative sessions keep per-session allocation
+	// and are queried first through the partial index usage_rollup_installs_authoritative
+	// so ordinary archives with no authoritative sessions never scan usage_daily_rollups.
+	snapshot.Sessions = nil
+	seen := make(map[int64]struct{})
+	var authoritativeIDs []int64
+
+	authBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	authWhere := `s.timezone_id=` + authBuilder.Add(timezoneID) + ` AND s.has_authoritative=1`
+	authWhere = AppendUsagePredicates(authWhere, BuildUsageSessionFilter(filter, authBuilder, ""), "")
+	authDates := `r.rollup_install_id=s.id`
 	if from != "" {
-		dates += ` AND local_date>=` + b.Add(from)
+		authDates += ` AND r.local_date>=` + authBuilder.Add(from)
 	}
 	if to != "" {
-		dates += ` AND local_date<=` + b.Add(to)
+		authDates += ` AND r.local_date<=` + authBuilder.Add(to)
 	}
-	authoritativeScope += ` AND s.id IN (SELECT r.rollup_install_id FROM usage_daily_rollups r WHERE ` + dates + `)`
-	owner := usageOwnerPredicate("s", b, from, to, authoritativeScope)
-	rows, err := conn.QueryContext(ctx, `SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, (`+passing+`)
-        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+where+` AND (`+owner+`)`, b.Args()...)
+	authWhere += ` AND EXISTS (SELECT 1 FROM usage_daily_rollups r WHERE ` + authDates + `)`
+	authRows, err := conn.QueryContext(ctx, `SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch
+        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+authWhere, authBuilder.Args()...)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer rows.Close()
-	snapshot.Sessions = nil
-	for rows.Next() {
+	defer authRows.Close()
+	for authRows.Next() {
+		var installID int64
 		var session usageQuerySession
-		if err := rows.Scan(&session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch, &session.PassesFilter); err != nil {
-			return err
+		session.PassesFilter = true
+		if err := authRows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch); err != nil {
+			return nil, err
 		}
 		if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
 			session.StartedAtMillis = millis
 			session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
 		}
+		seen[installID] = struct{}{}
+		authoritativeIDs = append(authoritativeIDs, installID)
 		snapshot.Sessions = append(snapshot.Sessions, session)
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	if err := authRows.Err(); err != nil {
+		return nil, err
 	}
-	if err := rows.Close(); err != nil {
-		return err
+	if err := authRows.Close(); err != nil {
+		return nil, err
 	}
-	return nil
+
+	excBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	passing := strings.Join(BuildUsageSessionFilter(filter, excBuilder, ""), " AND ")
+	if passing == "" {
+		passing = "1=1"
+	}
+	excWhere := `s.timezone_id=` + excBuilder.Add(timezoneID)
+	excDates := "1=1"
+	if from != "" {
+		excDates += ` AND local_date>=` + excBuilder.Add(from)
+	}
+	if to != "" {
+		excDates += ` AND local_date<=` + excBuilder.Add(to)
+	}
+	excWhere += ` AND s.id IN (SELECT e.rollup_install_id FROM usage_rollup_exceptions e WHERE ` + excDates + `)`
+	excRows, err := conn.QueryContext(ctx, `SELECT s.id, s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, (`+passing+`)
+        FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+excWhere, excBuilder.Args()...)
+	if err != nil {
+		return nil, err
+	}
+	defer excRows.Close()
+	for excRows.Next() {
+		var installID int64
+		var session usageQuerySession
+		if err := excRows.Scan(&installID, &session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch, &session.PassesFilter); err != nil {
+			return nil, err
+		}
+		if _, exists := seen[installID]; exists {
+			continue
+		}
+		if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {
+			session.StartedAtMillis = millis
+			session.StartedAtNanos = usagefacts.ParseTimestampNanos(session.StartedAt)
+		}
+		seen[installID] = struct{}{}
+		snapshot.Sessions = append(snapshot.Sessions, session)
+	}
+	if err := excRows.Err(); err != nil {
+		return nil, err
+	}
+	if err := excRows.Close(); err != nil {
+		return nil, err
+	}
+	return authoritativeIDs, nil
 }
 
-func usageOwnerPredicate(alias string, b *QueryBuilder, from, to, authoritativeScope string) string {
-	authoritative := alias + `.has_authoritative=1`
-	if authoritativeScope != "" {
-		authoritative += ` AND (` + authoritativeScope + `)`
+func readUsageAuthoritativeRollups(
+	ctx context.Context, conn *sql.Conn, timezoneID int64,
+	snapshot usageQuerySnapshot, filter UsageFilter, installIDs []int64,
+) (usageFactsResult, error) {
+	from, to := usageRollupDateBounds(snapshot)
+	sessions := usageRollupSessionMap(snapshot)
+	result := usageFactsResult{
+		Groups:           make([]usageFactsGroup, 0, len(installIDs)),
+		MatchingSessions: make(map[string]UsageSessionInfo, len(installIDs)),
 	}
+	chunkSize := max(1, maxSQLVars-3)
+	for start := 0; start < len(installIDs); start += chunkSize {
+		end := min(start+chunkSize, len(installIDs))
+		chunk := installIDs[start:end]
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		idArgs := make([]string, len(chunk))
+		for i, id := range chunk {
+			idArgs[i] = b.Add(id)
+		}
+		where := `i.id IN (` + strings.Join(idArgs, ",") + `) AND i.timezone_id=` + b.Add(timezoneID)
+		if from != "" {
+			where += ` AND r.local_date>=` + b.Add(from)
+		}
+		if to != "" {
+			where += ` AND r.local_date<=` + b.Add(to)
+		}
+		if err := func() error {
+			rows, err := conn.QueryContext(ctx, `SELECT i.session_id, r.local_date,
+				r.reported_model, r.provider_id, r.priced_model, r.matched_pattern, r.rate_ok,
+				r.pricing_timestamp,
+				r.input_tokens, r.output_tokens, r.reasoning_tokens,
+				r.cache_creation_tokens, r.cache_read_tokens,
+				r.estimated_cost_microdollars, r.savings_microdollars,
+				r.authoritative_cost_microdollars, r.computed_request_count,
+				r.computed_aggregate_count, r.reported_count, r.base_request_count,
+				r.band_threshold, r.discarded_snapshot_output_tokens
+				FROM usage_rollup_installs i
+				CROSS JOIN usage_daily_rollups r ON r.rollup_install_id = i.id
+				WHERE `+where+`
+				ORDER BY r.local_date, i.session_id, r.reported_model,
+					r.provider_id, r.band_threshold`, b.Args()...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			if err := scanUsageDailyRollupRows(rows, sessions, filter, &result); err != nil {
+				return err
+			}
+			return rows.Close()
+		}(); err != nil {
+			return usageFactsResult{}, err
+		}
+	}
+	return result, nil
+}
+
+func usageOwnerPredicate(alias string, b *QueryBuilder, from, to, authoritativeScope string, includeAuthoritative bool) string {
 	dates := "1=1"
 	if from != "" {
 		dates += ` AND local_date>=` + b.Add(from)
@@ -187,16 +286,24 @@ func usageOwnerPredicate(alias string, b *QueryBuilder, from, to, authoritativeS
 	if to != "" {
 		dates += ` AND local_date<=` + b.Add(to)
 	}
-	return `(` + authoritative + `) OR ` + alias + `.id IN (SELECT e.rollup_install_id FROM usage_rollup_exceptions e WHERE ` + dates + `)`
+	exceptions := alias + `.id IN (SELECT e.rollup_install_id FROM usage_rollup_exceptions e WHERE ` + dates + `)`
+	if !includeAuthoritative {
+		return exceptions
+	}
+	authoritative := alias + `.has_authoritative=1`
+	if authoritativeScope != "" {
+		authoritative += ` AND (` + authoritativeScope + `)`
+	}
+	return `(` + authoritative + `) OR ` + exceptions
 }
 
 // usageOrdinaryWindowWhere shares the daily-row window and owner classification.
 // Bind the owner expression first because counts select it before their WHERE.
-func usageOrdinaryWindowWhere(b *QueryBuilder, timezoneID int64, snapshot usageQuerySnapshot, filter UsageFilter, includeOwner bool) (string, string) {
+func usageOrdinaryWindowWhere(b *QueryBuilder, timezoneID int64, snapshot usageQuerySnapshot, filter UsageFilter, includeOwner, hasAuthoritative bool) (string, string) {
 	from, to := usageRollupDateBounds(snapshot)
 	owner := ""
 	if includeOwner {
-		owner = usageOwnerPredicate("s", b, from, to, "")
+		owner = usageOwnerPredicate("s", b, from, to, "", hasAuthoritative)
 	}
 	where := `s.timezone_id=` + b.Add(timezoneID)
 	if from != "" {
