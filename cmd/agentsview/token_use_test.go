@@ -108,8 +108,8 @@ func TestResolveSessionID_Ambiguous_Rejects(t *testing.T) {
 	assert.Empty(t, got)
 	assert.False(t, known)
 	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.ErrorContains(t, err, "codex:"+bare)
-	assert.ErrorContains(t, err, "amp:"+bare)
+	require.ErrorContains(t, err, "codex:"+bare)
+	require.ErrorContains(t, err, "amp:"+bare)
 }
 
 func TestResolveSessionID_AmbiguousNonUUIDMostRecentWins(t *testing.T) {

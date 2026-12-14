@@ -81,7 +81,7 @@ func resolveRawSessionID(
 	// An archive-only database resolves IDs from its stored history. A mode
 	// lookup failure also leaves receiving-host sources untouched.
 	if err := database.RequireSourceSync(ctx); err != nil {
-		return input, false, nil
+		return input, false, nil //nolint:nilerr // A source mode failure intentionally skips disk probes.
 	}
 
 	// Canonical disk probe: if the input starts with a known

@@ -64,8 +64,8 @@ func TestLocalSessionUsageAmbiguousProviders(t *testing.T) {
 	assert.Nil(t, out)
 	assert.Equal(t, tokenUseExitErr, code)
 	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.ErrorContains(t, err, "kimi:project:"+ambiguousUsageRaw)
-	assert.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
+	require.ErrorContains(t, err, "kimi:project:"+ambiguousUsageRaw)
+	require.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
 }
 
 func TestSessionUsageWaitAmbiguousProviders(t *testing.T) {
@@ -89,6 +89,52 @@ func TestSessionUsageWaitBecomesAmbiguous(t *testing.T) {
 	assert.Contains(t, got, "/api/v1/sync/status")
 }
 
+func TestSessionUsageWaitStartupRechecksBareUUID(t *testing.T) {
+	for _, tc := range []struct {
+		name, id           string
+		startup, ambiguous bool
+		wantResolves       int
+	}{
+		{name: "startup collision", id: ambiguousUsageRaw, startup: true, ambiguous: true, wantResolves: 2},
+		{name: "exact ID", id: "codex:" + ambiguousUsageRaw, startup: true, wantResolves: 0},
+		{name: "already ready", id: ambiguousUsageRaw, wantResolves: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:" + ambiguousUsageRaw})
+			resolves, statuses := 0, 0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/session-ids/resolve":
+					resolves++
+					if tc.ambiguous && resolves > 1 {
+						writeJSONResponse(w, `{"ids":["codex:`+ambiguousUsageRaw+`","pi:`+ambiguousUsageRaw+`"],"raw_suffix":true}`)
+						return
+					}
+				case "/api/v1/sync/status":
+					statuses++
+					if tc.startup && statuses == 1 {
+						writeJSONResponse(w, `{"startup_pending":true}`)
+					} else {
+						writeJSONResponse(w, `{}`)
+					}
+					return
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(ts.Close)
+			_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: tc.id, Wait: true, NoSync: true})
+			if tc.ambiguous {
+				require.ErrorIs(t, err, errAmbiguousSessionID)
+				assert.Equal(t, tokenUseExitErr, code)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, 0, code)
+			}
+			assert.Equal(t, tc.wantResolves, resolves)
+		})
+	}
+}
+
 func isolateAmbiguousUsageCLI(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
@@ -107,8 +153,8 @@ func TestSessionCommandsAmbiguousProviders(t *testing.T) {
 		t.Run(subcommand, func(t *testing.T) {
 			_, err := executeCommand(newRootCommand(), "session", subcommand, ambiguousUsageRaw, "--server", ts.URL, "--json")
 			require.ErrorIs(t, err, errAmbiguousSessionID)
-			assert.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
-			assert.ErrorContains(t, err, "pi:"+ambiguousUsageRaw)
+			require.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
+			require.ErrorContains(t, err, "pi:"+ambiguousUsageRaw)
 		})
 	}
 }

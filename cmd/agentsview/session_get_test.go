@@ -163,9 +163,9 @@ func TestResolveServiceSessionID(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
-				if tc.wantErr == errAmbiguousSessionID {
-					assert.ErrorContains(t, err, "codex:"+raw)
-					assert.ErrorContains(t, err, "pi:"+raw)
+				if errors.Is(tc.wantErr, errAmbiguousSessionID) {
+					require.ErrorContains(t, err, "codex:"+raw)
+					require.ErrorContains(t, err, "pi:"+raw)
 				}
 			} else {
 				require.NoError(t, err)

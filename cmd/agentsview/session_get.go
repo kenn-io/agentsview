@@ -78,8 +78,10 @@ func newSessionGetCommand() *cobra.Command {
 	return cmd
 }
 
-var errSessionNotFound = errors.New("session not found")
-var errAmbiguousSessionID = errors.New("ambiguous session id")
+var (
+	errSessionNotFound    = errors.New("session not found")
+	errAmbiguousSessionID = errors.New("ambiguous session id")
+)
 
 func ambiguousSessionIDError(raw string, ids []string) error {
 	return fmt.Errorf("%w %q: matches %d canonical sessions: %s. Re-run with one of the canonical IDs to disambiguate", errAmbiguousSessionID, raw, len(ids), strings.Join(ids, ", "))
@@ -169,14 +171,14 @@ func resolveServiceSessionID(
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
 	var found []string
-	_, uuidErr := uuid.Parse(id)
+	isUUID := uuid.Validate(id) == nil
 	for _, candidate := range candidates[1:] {
 		detail, err := svc.Get(ctx, candidate)
 		if err != nil {
 			return "", err
 		}
 		if detail != nil {
-			if uuidErr != nil {
+			if !isUUID {
 				return candidate, nil
 			}
 			found = append(found, candidate)
