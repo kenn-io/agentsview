@@ -5489,8 +5489,21 @@ func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Bump local_modified_at so sync_marker advances and replica push targets
-	// (PostgreSQL and ClickHouse) re-select the backfilled sessions.
+	// Only backfill branchless providers: branch-emitting providers own
+	// sessions.git_branch directly from their parser. Bump local_modified_at so
+	// sync_marker advances and replica push targets (PostgreSQL and ClickHouse)
+	// re-select the backfilled sessions.
+	supportedAgents := parser.GitBranchSupportingAgents()
+	args := make([]any, 0, len(supportedAgents))
+	agentExclusion := ""
+	if len(supportedAgents) > 0 {
+		placeholders := make([]string, len(supportedAgents))
+		for i, a := range supportedAgents {
+			placeholders[i] = "?"
+			args = append(args, string(a))
+		}
+		agentExclusion = " AND agent NOT IN (" + strings.Join(placeholders, ",") + ")"
+	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE sessions
 		SET git_branch = (
@@ -5499,13 +5512,13 @@ func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
 				WHERE snap.session_id = sessions.id
 			),
 			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE git_branch = ''
+		WHERE git_branch = ''`+agentExclusion+`
 		  AND EXISTS (
 			SELECT 1
 			FROM session_project_identity_snapshots snap
 			WHERE snap.session_id = sessions.id
 			  AND snap.git_branch != ''
-		  )`)
+		  )`, args...)
 	if err != nil {
 		return fmt.Errorf("backfilling session git_branch from snapshots: %w", err)
 	}

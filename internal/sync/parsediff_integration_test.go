@@ -2603,6 +2603,10 @@ func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing
 	}
 
 	vibeDir := t.TempDir()
+	repoRoot := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(repoRoot, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repoRoot, ".git", "HEAD"), []byte("ref: refs/heads/feat/live-checkout\n"), 0o644))
+
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {vibeDir}}, Machine: "local"}
 	engine := sync.NewEngine(t.Context(), database, cfg)
@@ -2611,11 +2615,35 @@ func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing
 	sessionDir := filepath.Join(vibeDir, "session_20260616_083518_branch")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "messages.jsonl"), []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "meta.json"), []byte(`{"session_id":"`+sessionID+`","title":"Branch check","model":"mistral-medium-3.5","environment":{"working_directory":"/tmp/vibe-repo"}}`+"\n"), 0o644))
+	metaBytes, err := json.Marshal(map[string]any{
+		"session_id":  sessionID,
+		"title":       "Branch check",
+		"model":       "mistral-medium-3.5",
+		"environment": map[string]any{"working_directory": repoRoot},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(sessionDir, "meta.json"), append(metaBytes, '\n'), 0o644))
 
 	runSyncAndAssert(t, engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
 
+	// A branch-emitting provider whose source file omits git_branch inside a
+	// named checkout leaves sessions.git_branch empty so parse-diff sees no
+	// false drift.
 	storedID := "vibe:" + sessionID
+	sess, err := database.GetSession(t.Context(), storedID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Empty(t, sess.GitBranch)
+
+	diffEngine := sync.NewDiffEngine(t.Context(), database, cfg)
+	t.Cleanup(diffEngine.Close)
+	unchanged, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Identical: 1}, unchanged.Totals)
+	assert.False(t, unchanged.HasFailures())
+
+	// If a stored session previously held a parser-supplied branch and the
+	// parser stops emitting it, parse-diff still flags FieldGitBranch drift.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET git_branch = 'feat/vibe-branch' WHERE id = ?`, storedID); err != nil {
 			return err
@@ -2624,8 +2652,6 @@ func TestParseDiffBranchEmittingParserRegressionIsNotMaskedBySnapshot(t *testing
 		return err
 	}))
 
-	diffEngine := sync.NewDiffEngine(t.Context(), database, cfg)
-	t.Cleanup(diffEngine.Close)
 	report, err := diffEngine.ParseDiff(t.Context(), sync.ParseDiffOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, sync.ParseDiffTotals{Examined: 1, Changed: 1}, report.Totals)

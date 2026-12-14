@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -862,7 +863,7 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		if obs.Project != "" && strings.TrimSpace(snapshotProject) != "" {
 			fallbackBranch = strings.TrimSpace(obs.GitBranch)
 		}
-		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, fallbackBranch); err != nil {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, fallbackBranch); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}
@@ -1338,9 +1339,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil
 	}
-	var sessionProject, sessionCwd, sessionGitBranch string
-	if err := queryRow(ctx, `SELECT project, cwd, git_branch FROM sessions WHERE id = ?`,
-		obs.SessionID).Scan(&sessionProject, &sessionCwd, &sessionGitBranch); err != nil {
+	var sessionProject, sessionCwd, sessionGitBranch, sessionAgent string
+	if err := queryRow(ctx, `SELECT project, cwd, git_branch, agent FROM sessions WHERE id = ?`,
+		obs.SessionID).Scan(&sessionProject, &sessionCwd, &sessionGitBranch, &sessionAgent); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1479,7 +1480,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				existingGitBranch = obs.GitBranch
 			}
 			if existingGitBranch != "" {
-				if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID); err != nil {
+				if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 					return err
 				}
 			}
@@ -1547,7 +1548,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
 	if strings.TrimSpace(obs.GitBranch) != "" {
-		if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID); err != nil {
+		if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 			return err
 		}
 	}
@@ -1582,12 +1583,16 @@ func upsertSessionProjectIdentitySnapshotExec(
 	return nil
 }
 
-// resolveSessionGitBranchTx resolves a blank parser-supplied git_branch from
-// checkout identity evidence, preserving any historical snapshot checkout state
-// (named branch or detached HEAD) over fallbackBranch.
+// resolveSessionGitBranchTx resolves a blank git_branch from checkout identity
+// evidence for providers whose parser does not extract branch metadata,
+// preserving any historical snapshot checkout state (named branch or detached
+// HEAD) over fallbackBranch.
 func resolveSessionGitBranchTx(
-	ctx context.Context, tx *sql.Tx, sessionID, fallbackBranch string,
+	ctx context.Context, tx *sql.Tx, sessionID, agent, fallbackBranch string,
 ) (string, error) {
+	if parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
+		return "", nil
+	}
 	var existingState export.CheckoutState
 	var existingBranch string
 	err := tx.QueryRowContext(ctx, `
@@ -1610,10 +1615,10 @@ func resolveSessionGitBranchTx(
 }
 
 // syncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
-// onto a blank sessions.git_branch and bumps local_modified_at so replica push
-// windows re-select the session.
-func syncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
-	if strings.TrimSpace(sessionID) == "" {
+// onto a blank sessions.git_branch for branchless providers and bumps
+// local_modified_at so replica push windows re-select the session.
+func syncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID, agent string) (bool, error) {
+	if strings.TrimSpace(sessionID) == "" || parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
 		return false, nil
 	}
 	res, err := tx.ExecContext(ctx, `

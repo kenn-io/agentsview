@@ -509,6 +509,7 @@ type originSessionScope struct {
 
 type matchedRemoteSession struct {
 	id      string
+	agent   string
 	machine string
 	project string
 	cwd     string
@@ -722,7 +723,7 @@ func applyOriginSessionTx(
 	branchChanged := false
 	if strings.TrimSpace(obs.GitBranch) != "" {
 		var err error
-		branchChanged, err = syncSessionGitBranchFromSnapshotTx(ctx, tx, target.id)
+		branchChanged, err = syncSessionGitBranchFromSnapshotTx(ctx, tx, target.id, target.agent)
 		if err != nil {
 			return false, err
 		}
@@ -760,11 +761,11 @@ func findOriginSessionTx(
 	host := scope.machine
 	var target matchedRemoteSession
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, machine, project, cwd
+		SELECT id, agent, machine, project, cwd
 		FROM sessions
 		WHERE id = ? AND machine = ? AND deleted_at IS NULL`,
 		scope.idPrefix+rawSessionID, host,
-	).Scan(&target.id, &target.machine, &target.project, &target.cwd)
+	).Scan(&target.id, &target.agent, &target.machine, &target.project, &target.cwd)
 	if err == nil {
 		return target, true, nil
 	}
@@ -779,7 +780,7 @@ func findOriginSessionTx(
 	exactPath := host + ":" + remoteFilePath
 	normalizedPath := host + ":" + strings.ReplaceAll(remoteFilePath, `\`, "/")
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, project, cwd
+		SELECT id, agent, machine, project, cwd
 		FROM sessions
 		WHERE machine = ?
 		  AND (file_path = ? OR REPLACE(file_path, '\', '/') = ?)
@@ -795,7 +796,7 @@ func findOriginSessionTx(
 	matches := make([]matchedRemoteSession, 0, 2)
 	for rows.Next() {
 		var row matchedRemoteSession
-		if err := rows.Scan(&row.id, &row.machine, &row.project, &row.cwd); err != nil {
+		if err := rows.Scan(&row.id, &row.agent, &row.machine, &row.project, &row.cwd); err != nil {
 			return matchedRemoteSession{}, false, fmt.Errorf("scanning remote session by path: %w", err)
 		}
 		matches = append(matches, row)

@@ -1056,7 +1056,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
 		}
 		var err error
-		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, fallbackBranch); err != nil {
+		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, write.Session.Agent, fallbackBranch); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}

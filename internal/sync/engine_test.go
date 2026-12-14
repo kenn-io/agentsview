@@ -5810,7 +5810,7 @@ func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	localSess, err := database.GetSession(t.Context(), "identity-local")
 	require.NoError(t, err)
 	require.NotNil(t, localSess)
-	assert.Equal(t, "feature/export", localSess.GitBranch)
+	assert.Empty(t, localSess.GitBranch)
 
 	linkedSess, err := database.GetSession(t.Context(), "linked")
 	require.NoError(t, err)

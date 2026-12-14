@@ -2145,7 +2145,7 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
-		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, ""); err != nil {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}

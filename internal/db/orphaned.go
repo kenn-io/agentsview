@@ -18,61 +18,61 @@ type sqlContextExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func shouldRestoreHistoricalCheckoutBranch(agent, oldSessBranch string, state export.CheckoutState) bool {
-	return state != "" && state != export.CheckoutUnknown &&
-		(!parser.ProviderSupportsGitBranch(parser.AgentType(agent)) ||
-			(oldSessBranch == "" && state == export.CheckoutDetached))
-}
-
 // reconcileRebuiltGitBranchesTx preserves historical checkout_state/git_branch
-// across live-remote-rename snapshot skips and aligns main.sessions.git_branch
-// with restored snapshots without undoing parser-supplied branch upgrades.
+// across live-remote-rename snapshot skips, keeps parser-supplied branches on
+// rebuilt snapshots for branch-emitting providers, and aligns
+// main.sessions.git_branch with restored snapshots for branchless providers.
 func reconcileRebuiltGitBranchesTx(ctx context.Context, tx *sql.Tx) error {
-	oldBranchExpr := "''"
-	if oldDBHasColumn(ctx, tx, "sessions", "git_branch") {
-		oldBranchExpr = "COALESCE(os.git_branch, '')"
-	}
-
 	type branchFix struct {
 		sessionID string
 		state     export.CheckoutState
 		branch    string
 	}
-	collectFixes := func(query string, include func(agent, curBranch, oldSessBranch string, state export.CheckoutState, targetBranch string) bool) ([]branchFix, error) {
-		rows, err := tx.QueryContext(ctx, query)
+
+	querySnapFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT m.session_id, s.agent, s.git_branch,
+			       m.checkout_state, m.git_branch,
+			       o.checkout_state, o.git_branch
+			FROM main.session_project_identity_snapshots m
+			JOIN main.sessions s ON s.id = m.session_id
+			JOIN old_db.session_project_identity_snapshots o
+				ON o.session_id = COALESCE((SELECT source_id FROM _codex_page_metadata WHERE target_id = m.session_id LIMIT 1), m.session_id)
+			WHERE (o.checkout_state NOT IN ('', 'unknown')
+				   AND (m.checkout_state != o.checkout_state OR m.git_branch != o.git_branch))
+			   OR (s.git_branch != ''
+				   AND (m.checkout_state != 'branch' OR m.git_branch != s.git_branch))`)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("querying rebuilt snapshot checkout branches: %w", err)
 		}
 		defer rows.Close()
 		var fixes []branchFix
 		for rows.Next() {
-			var sessionID, agent, curBranch, oldSessBranch, targetBranch string
-			var state export.CheckoutState
-			if err := rows.Scan(&sessionID, &agent, &curBranch, &oldSessBranch, &state, &targetBranch); err != nil {
-				return nil, err
+			var sessionID, agent, curBranch, mainBranch, oldBranch string
+			var mainState, oldState export.CheckoutState
+			if err := rows.Scan(&sessionID, &agent, &curBranch, &mainState, &mainBranch, &oldState, &oldBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt snapshot checkout branches: %w", err)
 			}
-			if include(agent, curBranch, oldSessBranch, state, targetBranch) {
-				fixes = append(fixes, branchFix{sessionID: sessionID, state: state, branch: targetBranch})
+			var wantState export.CheckoutState
+			var wantBranch string
+			switch {
+			case parser.ProviderSupportsGitBranch(parser.AgentType(agent)) && curBranch != "":
+				wantState, wantBranch = export.CheckoutBranch, curBranch
+			case oldState != "" && oldState != export.CheckoutUnknown:
+				wantState, wantBranch = oldState, oldBranch
+			default:
+				continue
+			}
+			if mainState != wantState || mainBranch != wantBranch {
+				fixes = append(fixes, branchFix{sessionID: sessionID, state: wantState, branch: wantBranch})
 			}
 		}
 		return fixes, rows.Err()
 	}
 
-	snapFixes, err := collectFixes(`
-		SELECT m.session_id, s.agent, m.git_branch, `+oldBranchExpr+`, o.checkout_state, o.git_branch
-		FROM main.session_project_identity_snapshots m
-		JOIN main.sessions s ON s.id = m.session_id
-		JOIN old_db.session_project_identity_snapshots o
-			ON o.session_id = COALESCE((SELECT source_id FROM _codex_page_metadata WHERE target_id = m.session_id LIMIT 1), m.session_id)
-		LEFT JOIN old_db.sessions os ON os.id = o.session_id
-		WHERE o.checkout_state != 'unknown'
-		  AND (m.checkout_state != o.checkout_state OR m.git_branch != o.git_branch)`,
-		func(agent, _, oldSessBranch string, state export.CheckoutState, _ string) bool {
-			return shouldRestoreHistoricalCheckoutBranch(agent, oldSessBranch, state)
-		},
-	)
+	snapFixes, err := querySnapFixes()
 	if err != nil {
-		return fmt.Errorf("querying rebuilt snapshot checkout branches: %w", err)
+		return err
 	}
 	for _, fix := range snapFixes {
 		if _, err := tx.ExecContext(ctx,
@@ -82,19 +82,34 @@ func reconcileRebuiltGitBranchesTx(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 
-	sessFixes, err := collectFixes(`
-		SELECT s.id, s.agent, s.git_branch, `+oldBranchExpr+`, snap.checkout_state, snap.git_branch
-		FROM main.sessions s
-		JOIN main.session_project_identity_snapshots snap ON snap.session_id = s.id
-		LEFT JOIN _codex_page_metadata mapped ON mapped.target_id = s.id
-		LEFT JOIN old_db.sessions os ON os.id = COALESCE(mapped.source_id, s.id)
-		WHERE s.git_branch != snap.git_branch`,
-		func(agent, curBranch, oldSessBranch string, state export.CheckoutState, targetBranch string) bool {
-			return (curBranch == "" && targetBranch != "") || shouldRestoreHistoricalCheckoutBranch(agent, oldSessBranch, state)
-		},
-	)
+	querySessFixes := func() ([]branchFix, error) {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT s.id, s.agent, snap.git_branch
+			FROM main.sessions s
+			JOIN main.session_project_identity_snapshots snap ON snap.session_id = s.id
+			WHERE s.git_branch != snap.git_branch
+			  AND snap.checkout_state NOT IN ('', 'unknown')`)
+		if err != nil {
+			return nil, fmt.Errorf("querying rebuilt session git branches: %w", err)
+		}
+		defer rows.Close()
+		var fixes []branchFix
+		for rows.Next() {
+			var sessionID, agent, targetBranch string
+			if err := rows.Scan(&sessionID, &agent, &targetBranch); err != nil {
+				return nil, fmt.Errorf("scanning rebuilt session git branches: %w", err)
+			}
+			if parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
+				continue
+			}
+			fixes = append(fixes, branchFix{sessionID: sessionID, branch: targetBranch})
+		}
+		return fixes, rows.Err()
+	}
+
+	sessFixes, err := querySessFixes()
 	if err != nil {
-		return fmt.Errorf("querying rebuilt session git branches: %w", err)
+		return err
 	}
 	for _, fix := range sessFixes {
 		if _, err := tx.ExecContext(ctx,
@@ -2051,8 +2066,16 @@ func (d *DB) CopySessionMetadataFrom(
 				worktree_name = excluded.worktree_name,
 				worktree_root_path = excluded.worktree_root_path,
 				worktree_relationship = excluded.worktree_relationship,
-				checkout_state = excluded.checkout_state,
-				git_branch = excluded.git_branch,
+				checkout_state = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.checkout_state
+					ELSE excluded.checkout_state END,
+				git_branch = CASE
+					WHEN excluded.checkout_state IN ('', 'unknown')
+						AND session_project_identity_snapshots.checkout_state NOT IN ('', 'unknown')
+					THEN session_project_identity_snapshots.git_branch
+					ELSE excluded.git_branch END,
 				remote_resolution = excluded.remote_resolution,
 				remote_candidate_count = excluded.remote_candidate_count,
 					observed_at = excluded.observed_at,

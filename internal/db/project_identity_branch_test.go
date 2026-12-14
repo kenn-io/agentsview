@@ -105,22 +105,22 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 	t.Run("detached checkout stays blank across branch switch and source-recorded repair", func(t *testing.T) {
 		t.Parallel()
 		d := testDB(t)
-		det := branchTestObs("codex-det", "/repos/demo", "", export.CheckoutDetached, "", now)
-		_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{branchBatchWrite("codex-det", "codex", "/repos/demo", "", det)})
+		det := branchTestObs("agy-det", "/repos/demo", "", export.CheckoutDetached, "", now)
+		_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{branchBatchWrite("agy-det", "antigravity-cli", "/repos/demo", "", det)})
 		require.NoError(t, err)
 
-		later := branchTestObs("codex-det", "/repos/demo", "git@github.com:org/demo.git", export.CheckoutBranch, "main", now.Add(time.Minute))
+		later := branchTestObs("agy-det", "/repos/demo", "git@github.com:org/demo.git", export.CheckoutBranch, "main", now.Add(time.Minute))
 		later.SourceRecorded = true
-		_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{branchBatchWrite("codex-det", "codex", "/repos/demo", "", later)})
+		_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{branchBatchWrite("agy-det", "antigravity-cli", "/repos/demo", "", later)})
 		require.NoError(t, err)
 
-		got, err := d.GetSession(ctx, "codex-det")
+		got, err := d.GetSession(ctx, "agy-det")
 		require.NoError(t, err)
 		assert.Empty(t, got.GitBranch)
-		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"codex-det"})
+		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"agy-det"})
 		require.NoError(t, err)
-		assert.Equal(t, export.CheckoutDetached, snaps["codex-det"].CheckoutState)
-		assert.Empty(t, snaps["codex-det"].GitBranch)
+		assert.Equal(t, export.CheckoutDetached, snaps["agy-det"].CheckoutState)
+		assert.Empty(t, snaps["agy-det"].GitBranch)
 	})
 
 	t.Run("resolved CheckoutUnknown snapshot adopts newly discovered branch and keeps it", func(t *testing.T) {
@@ -160,12 +160,15 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 			Session: Session{ID: "agy-unv", Project: "demo", Machine: "local", Agent: "antigravity-cli", Cwd: wt},
 		}})
 		require.NoError(t, err)
+		got, err := d.GetSession(ctx, "agy-unv")
+		require.NoError(t, err)
+		assert.Equal(t, "feat/keep-me", got.GitBranch)
+
 		_, err = d.UpsertSessionPendingContent(ctx, Session{
 			ID: "agy-unv", Project: "demo", Machine: "local", Agent: "antigravity-cli", Cwd: wt,
 		})
 		require.NoError(t, err)
-
-		got, err := d.GetSession(ctx, "agy-unv")
+		got, err = d.GetSession(ctx, "agy-unv")
 		require.NoError(t, err)
 		assert.Equal(t, "feat/keep-me", got.GitBranch)
 
@@ -178,6 +181,26 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 		nosnap, err := d.GetSession(ctx, "agy-nosnap")
 		require.NoError(t, err)
 		assert.Empty(t, nosnap.GitBranch)
+	})
+
+	t.Run("branch-emitting providers stay blank when parser omits git_branch inside a named checkout", func(t *testing.T) {
+		t.Parallel()
+		d := testDB(t)
+		for _, tc := range []struct {
+			id    string
+			agent string
+		}{
+			{id: "vibe-no-branch", agent: "vibe"},
+			{id: "grok-no-branch", agent: "grok"},
+			{id: "freebuff-no-branch", agent: "freebuff"},
+		} {
+			obs := branchTestObs(tc.id, "/repos/demo", "", export.CheckoutBranch, "feat/live-checkout", now)
+			_, err := d.WriteSessionBatchContext(ctx, []SessionBatchWrite{branchBatchWrite(tc.id, tc.agent, "/repos/demo", "", obs)})
+			require.NoError(t, err)
+			got, err := d.GetSession(ctx, tc.id)
+			require.NoError(t, err)
+			assert.Empty(t, got.GitBranch, tc.agent)
+		}
 	})
 
 	t.Run("standalone snapshot upsert heals blank git_branch and advances local_modified_at", func(t *testing.T) {
@@ -203,31 +226,38 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 	t.Parallel()
 	ctx := t.Context()
 
-	seedLegacy := func(t *testing.T) string {
+	seedLegacy := func(t *testing.T) (path, beforeMarker string, beforeUsageRev int64) {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "sessions.db")
+		path = filepath.Join(t.TempDir(), "sessions.db")
 		d, err := Open(ctx, path)
 		require.NoError(t, err)
 		for _, s := range []Session{
 			{ID: "agy-legacy", Project: "demo", Machine: "local", Agent: "antigravity-cli", Cwd: "/worktrees/demo/t3-legacy"},
 			{ID: "claude-explicit", Project: "demo", Machine: "local", Agent: "claude", Cwd: "/repos/demo", GitBranch: "feat/claude"},
 			{ID: "codex-detached", Project: "demo", Machine: "local", Agent: "codex", Cwd: "/repos/demo"},
+			{ID: "vibe-no-meta", Project: "demo", Machine: "local", Agent: "vibe", Cwd: "/repos/demo"},
 		} {
 			require.NoError(t, d.UpsertSession(ctx, s))
 		}
 		_, err = d.getWriter().ExecContext(ctx, `
 			UPDATE session_project_identity_snapshots SET checkout_state = 'branch', git_branch = 'feat/recovered', remote_resolution = 'resolved' WHERE session_id = 'agy-legacy';
 			UPDATE session_project_identity_snapshots SET checkout_state = 'detached', git_branch = '', remote_resolution = 'resolved' WHERE session_id = 'codex-detached';
-			UPDATE sessions SET git_branch = '', local_modified_at = NULL WHERE id IN ('agy-legacy', 'codex-detached');
+			UPDATE session_project_identity_snapshots SET checkout_state = 'branch', git_branch = 'feat/live', remote_resolution = 'resolved' WHERE session_id = 'vibe-no-meta';
+			UPDATE sessions SET git_branch = '', created_at = '2026-01-01T00:00:00.000Z', local_modified_at = NULL WHERE id IN ('agy-legacy', 'codex-detached', 'vibe-no-meta');
 			DELETE FROM stats WHERE key = ?`, sessionGitBranchBackfillStatsKey)
 		require.NoError(t, err)
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'agy-legacy'`).Scan(&beforeMarker))
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT COALESCE((SELECT revision FROM usage_session_changes WHERE session_id = 'agy-legacy'), 0)`).Scan(&beforeUsageRev))
 		require.NoError(t, d.Close())
-		return path
+		return path, beforeMarker, beforeUsageRev
 	}
 
 	t.Run("eager Open backfills blank git_branch and triggers usage and sync_marker", func(t *testing.T) {
 		t.Parallel()
-		d, err := Open(ctx, seedLegacy(t))
+		path, beforeMarker, beforeUsageRev := seedLegacy(t)
+		d, err := Open(ctx, path)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = d.Close() })
 
@@ -240,6 +270,9 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 		det, err := d.GetSession(ctx, "codex-detached")
 		require.NoError(t, err)
 		assert.Empty(t, det.GitBranch)
+		vibe, err := d.GetSession(ctx, "vibe-no-meta")
+		require.NoError(t, err)
+		assert.Empty(t, vibe.GitBranch)
 
 		var syncMarker string
 		var usageRev int64
@@ -247,13 +280,14 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 			`SELECT COALESCE(sync_marker, '') FROM sessions WHERE id = 'agy-legacy'`).Scan(&syncMarker))
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
 			`SELECT revision FROM usage_session_changes WHERE session_id = 'agy-legacy'`).Scan(&usageRev))
-		assert.NotEmpty(t, syncMarker)
-		assert.Positive(t, usageRev)
+		assert.Greater(t, syncMarker, beforeMarker)
+		assert.Greater(t, usageRev, beforeUsageRev)
 	})
 
 	t.Run("daemon open queues and drains backfill in RunDeferredMaintenance", func(t *testing.T) {
 		t.Parallel()
-		daemon, err := OpenDaemonWithProgress(ctx, seedLegacy(t), config.ArchiveContentFull, nil)
+		path, _, _ := seedLegacy(t)
+		daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = daemon.Close() })
 
@@ -282,9 +316,14 @@ func TestCopySessionMetadataFromReconcilesRebuiltGitBranches(t *testing.T) {
 	_, err = oldDB.WriteSessionBatchContext(ctx, []SessionBatchWrite{
 		branchBatchWrite("agy-deleted", "antigravity-cli", "/wt/del", "", branchTestObs("agy-deleted", "/wt/del", remote, export.CheckoutBranch, "feat/deleted", now)),
 		branchBatchWrite("agy-switched", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-switched", "/repos/demo", remote, export.CheckoutBranch, "feat/original", now)),
-		branchBatchWrite("codex-detached", "codex", "/repos/demo", "", branchTestObs("codex-detached", "/repos/demo", remote, export.CheckoutDetached, "", now)),
+		branchBatchWrite("agy-detached", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-detached", "/repos/demo", remote, export.CheckoutDetached, "", now)),
+		branchBatchWrite("agy-unknown-to-branch", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-unknown-to-branch", "/repos/demo", remote, export.CheckoutUnknown, "", now)),
 		branchBatchWrite("agy-renamed", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-renamed", "/repos/demo", "git@github.com:org/demo-old.git", export.CheckoutBranch, "feat/before-rename", now)),
+		branchBatchWrite("codex-detached", "codex", "/repos/demo", "", branchTestObs("codex-detached", "/repos/demo", remote, export.CheckoutDetached, "", now)),
+		branchBatchWrite("codex-resumed", "codex", "/repos/demo", "", branchTestObs("codex-resumed", "/repos/demo", remote, export.CheckoutDetached, "", now)),
 		branchBatchWrite("claude-upgraded", "claude", "/repos/demo", "feat/old-parse", branchTestObs("claude-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/old-parse", now)),
+		branchBatchWrite("grok-upgraded", "grok", "/repos/demo", "feat/grok-old", branchTestObs("grok-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/grok-old", now)),
+		branchBatchWrite("freebuff-upgraded", "freebuff", "/repos/demo", "feat/freebuff-old", branchTestObs("freebuff-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/freebuff-old", now)),
 	})
 	require.NoError(t, err)
 	require.NoError(t, oldDB.Close())
@@ -294,28 +333,51 @@ func TestCopySessionMetadataFromReconcilesRebuiltGitBranches(t *testing.T) {
 	_, err = newDB.WriteSessionBatchContext(ctx, []SessionBatchWrite{
 		branchBatchWrite("agy-deleted", "antigravity-cli", "/wt/del", "", branchTestObs("agy-deleted", "/wt/del", "", export.CheckoutUnknown, "", later)),
 		branchBatchWrite("agy-switched", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-switched", "/repos/demo", remote, export.CheckoutBranch, "main", later)),
-		branchBatchWrite("codex-detached", "codex", "/repos/demo", "", branchTestObs("codex-detached", "/repos/demo", remote, export.CheckoutBranch, "main", later)),
+		branchBatchWrite("agy-detached", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-detached", "/repos/demo", remote, export.CheckoutBranch, "main", later)),
+		branchBatchWrite("agy-unknown-to-branch", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-unknown-to-branch", "/repos/demo", remote, export.CheckoutBranch, "feat/newly-found", later)),
 		branchBatchWrite("agy-renamed", "antigravity-cli", "/repos/demo", "", branchTestObs("agy-renamed", "/repos/demo", "git@github.com:org/demo-new.git", export.CheckoutBranch, "main", later)),
+		branchBatchWrite("codex-detached", "codex", "/repos/demo", "", branchTestObs("codex-detached", "/repos/demo", remote, export.CheckoutBranch, "main", later)),
+		branchBatchWrite("codex-resumed", "codex", "/repos/demo", "feat/resumed", branchTestObs("codex-resumed", "/repos/demo", remote, export.CheckoutBranch, "feat/resumed", later)),
 		branchBatchWrite("claude-upgraded", "claude", "/repos/demo", "feat/new-parse", branchTestObs("claude-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/new-parse", later)),
+		branchBatchWrite("grok-upgraded", "grok", "/repos/demo", "feat/grok-new", branchTestObs("grok-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/grok-new", later)),
+		branchBatchWrite("freebuff-upgraded", "freebuff", "/repos/demo", "feat/freebuff-new", branchTestObs("freebuff-upgraded", "/repos/demo", remote, export.CheckoutBranch, "feat/freebuff-new", later)),
 	})
 	require.NoError(t, err)
 	require.NoError(t, newDB.CopySessionMetadataFrom(ctx, oldPath))
 
 	for id, want := range map[string]string{
-		"agy-deleted":     "feat/deleted",
-		"agy-switched":    "feat/original",
-		"codex-detached":  "",
-		"agy-renamed":     "feat/before-rename",
-		"claude-upgraded": "feat/new-parse",
+		"agy-deleted":           "feat/deleted",
+		"agy-switched":          "feat/original",
+		"agy-detached":          "",
+		"agy-unknown-to-branch": "feat/newly-found",
+		"agy-renamed":           "feat/before-rename",
+		"codex-detached":        "",
+		"codex-resumed":         "feat/resumed",
+		"claude-upgraded":       "feat/new-parse",
+		"grok-upgraded":         "feat/grok-new",
+		"freebuff-upgraded":     "feat/freebuff-new",
 	} {
 		got, err := newDB.GetSession(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, want, got.GitBranch, id)
 	}
-	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"agy-renamed"})
+	snaps, err := newDB.ListSessionProjectIdentitySnapshotsByID(ctx, []string{
+		"agy-detached", "agy-unknown-to-branch", "agy-renamed",
+		"codex-detached", "codex-resumed", "claude-upgraded",
+	})
 	require.NoError(t, err)
+	assert.Equal(t, export.CheckoutDetached, snaps["agy-detached"].CheckoutState)
+	assert.Empty(t, snaps["agy-detached"].GitBranch)
+	assert.Equal(t, export.CheckoutBranch, snaps["agy-unknown-to-branch"].CheckoutState)
+	assert.Equal(t, "feat/newly-found", snaps["agy-unknown-to-branch"].GitBranch)
 	assert.Equal(t, "github.com:org/demo-new.git", snaps["agy-renamed"].GitRemote)
 	assert.Equal(t, "feat/before-rename", snaps["agy-renamed"].GitBranch)
+	assert.Equal(t, export.CheckoutDetached, snaps["codex-detached"].CheckoutState)
+	assert.Empty(t, snaps["codex-detached"].GitBranch)
+	assert.Equal(t, export.CheckoutBranch, snaps["codex-resumed"].CheckoutState)
+	assert.Equal(t, "feat/resumed", snaps["codex-resumed"].GitBranch)
+	assert.Equal(t, export.CheckoutBranch, snaps["claude-upgraded"].CheckoutState)
+	assert.Equal(t, "feat/new-parse", snaps["claude-upgraded"].GitBranch)
 }
 
 func TestApplyRemoteOriginMetadataPopulatesBlankSessionGitBranch(t *testing.T) {
