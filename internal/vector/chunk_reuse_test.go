@@ -74,11 +74,13 @@ func TestBuildSettleAfter(t *testing.T) {
 	build(1, 0) // The second edit restarts the wait.
 	require.NoError(t, ix.Close())
 	ix = open()
-	build(1, 0)
+	src.rows[0].unit.Ordinal++
+	src.rows[0].unit.OrdinalEnd++
+	build(1, 0) // Moving the document cannot clear its wait.
 	backdate()
 	src.rows[0].unit.Ordinal++
 	src.rows[0].unit.OrdinalEnd++
-	build(0, 3, "qrstuvwxyz") // Moving the document preserves its edit time.
+	build(0, 3, "qrstuvwxyz") // Moving it again cannot restart the wait.
 	build(0, 0)
 	src.rows[0].unit.Content += "A"
 	opts.SettleAfter = 0
@@ -140,7 +142,13 @@ func TestBuildChunkReuse(t *testing.T) {
 				buildGen = other
 			}
 			fail := func(context.Context, []string) ([][]float32, error) { return nil, errors.New("offline") }
-			if mode != "mismatched chunks" {
+			if mode == "full rebuild" {
+				opts.SettleAfter = time.Hour
+				_, err = ix.Build(ctx, src, fail, buildGen, opts)
+				require.NoError(t, err, "ordinary build defers the edit")
+				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true, SettleAfter: time.Hour})
+				require.ErrorContains(t, err, "offline")
+			} else if mode != "mismatched chunks" {
 				_, err = ix.Build(ctx, src, fail, buildGen, opts)
 				require.Error(t, err)
 			}
@@ -148,11 +156,6 @@ func TestBuildChunkReuse(t *testing.T) {
 				var count int
 				require.NoError(t, ix.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_vectors_reuse`).Scan(&count))
 				assert.Positive(t, count)
-			}
-			if mode == "full rebuild" {
-				opts.SettleAfter = time.Hour
-				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true, SettleAfter: time.Hour})
-				require.Error(t, err)
 			}
 			if mode == "grows twice" || mode == "mismatched chunks" {
 				src.rows[0].unit.Content += "ABCDEFGH"
