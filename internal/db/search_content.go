@@ -875,16 +875,19 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		var timestamp string
 		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
 	}
-	if indexed[anchor].hits <= termsRareHits || f.Scope == "subordinate" {
+	if indexed[anchor].hits <= termsRareHits {
 		return full()
 	}
 	need := f.Cursor + f.Limit + 1
 	if need <= f.Cursor {
 		return full()
 	}
-	topWhere := where + " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
+	walkWhere := where
+	if f.Scope != "subordinate" {
+		walkWhere += " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
+	}
 	var misplaced int
-	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+topWhere+" AND ended_at IS NULL AND started_at IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+walkWhere+" AND ended_at IS NULL AND started_at IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
 	if err != nil {
 		return ContentSearchPage{}, fmt.Errorf("checking terms session order: %w", err)
 	}
@@ -894,8 +897,8 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	matches := make([]ContentMatch, 0)
 	scanned := 0
 	walkCapped := false
-	// Top-level exchanges sort first, and session recency and ID match the
-	// exchange order once the created_at precondition holds.
+	// Within each scope, session recency and ID match the exchange order once
+	// the created_at precondition holds.
 	batchLimit := termsWalkFirstBatchSessions
 	for _, dated := range []bool{true, false} {
 		var lastID string
@@ -906,7 +909,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			if dated {
 				query += ", julianday(COALESCE(ended_at, started_at))"
 			}
-			query += " FROM sessions WHERE " + topWhere
+			query += " FROM sessions WHERE " + walkWhere
 			args := append([]any(nil), scopeArgs...)
 			if dated {
 				query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
@@ -998,7 +1001,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		if walkCapped {
 			return full()
 		}
-		if f.Scope != "top" {
+		if f.Scope != "top" && f.Scope != "subordinate" {
 			sub := f
 			sub.Scope = "subordinate"
 			if len(matches) < f.Cursor {

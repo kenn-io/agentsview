@@ -98,6 +98,76 @@ func TestSearchContentTermsAnchorMatchesScan(t *testing.T) {
 	assert.Greater(t, nonEmpty, 20)
 }
 
+func TestSearchContentTermsAnchorSubordinateBatch(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "parent", "project", func(s *Session) { s.UserMessageCount = 2 })
+	insertSession(t, d, "child", "project", func(s *Session) {
+		s.UserMessageCount = 2
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("parent")
+	})
+	insertMessages(t, d, userMsg("child", 0, "needle child"))
+	insertMessages(t, d, Message{SessionID: "parent", Ordinal: 0, Role: "user", Content: "needle sidechain", IsSidechain: true})
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 10}
+	scope, args, err := contentSessionScope([]string{"parent", "child"})
+	require.NoError(t, err)
+	query, args := buildTermsAnchorSQL(f, []string{"needle"}, "needle", "", "m."+scope, args, true)
+	rows, err := d.getReader().QueryContext(ctx, query, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var timestamp string
+	page, err := ScanTermsMatches(rows, f, []string{"needle"}, &timestamp, func() string { return timestamp })
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	assert.ElementsMatch(t, []string{"parent", "child"}, []string{page.Matches[0].SessionID, page.Matches[1].SessionID})
+}
+
+func TestTermsWalkSubordinateMatchesScanAcrossBatches(t *testing.T) {
+	oldRare, oldBatch := termsRareHits, termsWalkFirstBatchSessions
+	termsRareHits, termsWalkFirstBatchSessions = 2, 2
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions = oldRare, oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 300 {
+		id := fmt.Sprintf("subwalk-%03d", i)
+		project := "other"
+		if i%2 == 0 {
+			project = "project"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-%02dT%02d:00:00Z", 1+i/48, (i/2)%24))
+			s.UserMessageCount = 2
+			if i%3 == 0 {
+				s.RelationshipType = "subagent"
+				s.ParentSessionID = new("root")
+			}
+		})
+		insertMessages(t, d, userMsg(id, 0, "needle extra"), Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle extra sidechain", IsSidechain: true})
+	}
+	var filters []ContentSearchFilter
+	for _, cursor := range []int{-1, 0, 8, 20, 220, 500} {
+		filters = append(filters, ContentSearchFilter{Pattern: "needle extra", Mode: "terms", Scope: "subordinate", Limit: 40, Cursor: cursor})
+	}
+	filters = append(filters,
+		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 40, Project: "project", DateFrom: "2026-05-02", DateTo: "2026-05-05", ExcludeSessionIDs: []string{"subwalk-100"}},
+		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 40, Cursor: 190},
+	)
+	snap, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snap.Close()
+	for _, f := range filters {
+		terms := ParseContentSearchTerms(f.Pattern)
+		indexed, err := d.termsIndexQueries(ctx, snap.tx, f, terms)
+		require.NoError(t, err)
+		want, err := d.termsSearchPage(ctx, snap.tx, f, terms, nil)
+		require.NoError(t, err)
+		got, err := d.termsSearchPage(ctx, snap.tx, f, terms, indexed)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%+v", f)
+	}
+}
+
 func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 	t.Run("large", func(t *testing.T) {
 		d := testDB(t)
@@ -222,6 +292,10 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 		insertSession(t, d, id, "project", func(s *Session) {
 			s.StartedAt = new("2026-05-01T00:00:00Z")
 			s.UserMessageCount = 2
+			if i%2 == 0 {
+				s.RelationshipType = "subagent"
+				s.ParentSessionID = new("root")
+			}
 		})
 		insertMessages(t, d, userMsg(id, 0, "needle"))
 		if i >= 5 {
@@ -229,17 +303,30 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	for _, cursor := range []int{0, 1, 3, 5, 8} {
-		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 3, Cursor: cursor}
-		snap, err := d.BeginMessageSnapshot(ctx)
-		require.NoError(t, err)
-		want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
-		require.NoError(t, err)
-		require.NoError(t, snap.Close())
-		got, err := d.SearchContent(ctx, f)
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "cursor=%d", cursor)
+	for _, scope := range []string{"top", "subordinate"} {
+		for _, cursor := range []int{0, 1, 3, 5, 8} {
+			f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: scope, Limit: 3, Cursor: cursor}
+			snap, err := d.BeginMessageSnapshot(ctx)
+			require.NoError(t, err)
+			want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
+			require.NoError(t, err)
+			require.NoError(t, snap.Close())
+			got, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "scope=%s cursor=%d", scope, cursor)
+		}
 	}
+	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, "2026-05-02T00:00:00Z", "boundary-06")
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 3}
+	snap, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snap.Close()
+	want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
+	require.NoError(t, err)
+	got, err := d.SearchContent(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
@@ -266,6 +353,14 @@ func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
 		assert.Equal(t, "cap-1", page.Matches[0].SessionID)
 		assert.Equal(t, "cap-0", page.Matches[1].SessionID)
 	}
+	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET relationship_type = 'subagent', parent_session_id = 'root'`)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 10}
+	page, err := d.SearchContent(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	assert.Equal(t, "cap-1", page.Matches[0].SessionID)
+	assert.Equal(t, "cap-0", page.Matches[1].SessionID)
 }
 
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
