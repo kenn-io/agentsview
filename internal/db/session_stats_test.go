@@ -17,7 +17,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -1593,8 +1595,9 @@ func seedCacheEconomicsMessage(
 
 // TestGetSessionStats_CacheEconomics exercises the cache-economics
 // computation end-to-end: three Claude sessions with known token
-// mixes across two models, one codex session that must NOT affect
-// the output (cache economics is Claude-only). The test locks the
+// mixes across two models, a Codex session that contributes to the
+// ratio and dollars like any other agent, and a Pi session without
+// per-message token usage that contributes nothing. The test locks the
 // weighted-mean overall rule, the bucket assignment, and the two
 // dollar calculations against hand-computed values.
 func TestGetSessionStats_CacheEconomics(t *testing.T) {
@@ -1615,6 +1618,12 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 			OutputPerMTok:        money.MustParseDollars("15.0"),
 			CacheCreationPerMTok: money.MustParseDollars("3.75"),
 			CacheReadPerMTok:     money.MustParseDollars("0.3"),
+		},
+		{
+			ModelPattern:     "gpt-5",
+			InputPerMTok:     money.MustParseDollars("1.25"),
+			OutputPerMTok:    money.MustParseDollars("10.0"),
+			CacheReadPerMTok: money.MustParseDollars("0.125"),
 		},
 	}), "UpsertModelPricing")
 
@@ -1654,33 +1663,39 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 			cacheCreation: 0, cacheRead: 100,
 		})
 
-	// Codex session with non-empty token_usage: must NOT influence
-	// any cache_economics number (section is Claude-only).
+	// cx1 (codex, gpt-5): every agent counts, so its tokens join the
+	// ratio and dollars. ratio = 3000/(1000+3000) = 0.75 → bucket 3.
 	insertSessionFixture(t, d, sessionFixture{
 		id: "cx1", agent: "codex", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
 	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
 		cacheTokenBreakdown{
-			input: 100000, output: 50000,
-			cacheCreation: 0, cacheRead: 0,
+			input: 1000, output: 100,
+			cacheCreation: 0, cacheRead: 3000,
 		})
+
+	// A session without per-message token usage contributes nothing.
+	insertSessionFixture(t, d, sessionFixture{
+		id: "pi1", agent: "pi", userMsgs: 3,
+		startedAt: hoursAgo(1),
+	})
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
 
 	ce := stats.CacheEconomics
 	require.NotNil(t, ce, "CacheEconomics: want populated")
-	assert.True(t, ce.ClaudeOnly, "ClaudeOnly")
+	assert.False(t, ce.ClaudeOnly, "ClaudeOnly")
 
 	// Overall = sum(cache_read) / sum(denominator) (weighted mean).
-	// = (9000 + 3000 + 100) / (10100 + 3550 + 200)
-	// = 12100 / 13850 ≈ 0.873646.
-	wantOverall := 12100.0 / 13850.0
+	// = (9000 + 3000 + 100 + 3000) / (10100 + 3550 + 200 + 4000)
+	// = 15100 / 17850 ≈ 0.845938.
+	wantOverall := 15100.0 / 17850.0
 	assert.InDelta(t, wantOverall, ce.CacheHitRatio.Overall, 1e-6,
 		"CacheHitRatio.Overall")
 
-	wantBuckets := []int{0, 0, 1, 2, 0}
+	wantBuckets := []int{0, 0, 1, 3, 0}
 	require.Len(t, ce.CacheHitRatio.Buckets, len(wantBuckets),
 		"CacheHitRatio.Buckets")
 	for i, w := range wantBuckets {
@@ -1695,24 +1710,23 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 	//           = (1500 + 3000 + 187.5 + 900)/1e6 = 0.0055875
 	//   ce3 opus = (100*15 + 50*75 + 0 + 100*1.5)/1e6
 	//           = (1500 + 3750 + 150)/1e6 = 0.0054
-	wantSpent := money.MustParseDollars("0.078863")
+	//   cx1 gpt5 = (1000*1.25 + 100*10 + 3000*0.125)/1e6
+	//           = (1250 + 1000 + 375)/1e6 = 0.002625
+	wantSpent := money.MustParseDollars("0.081488")
 	assert.Equal(t, wantSpent, ce.DollarsSpent, "DollarsSpent")
 
-	// cost_without_cache reprices input + cache_creation + cache_read
-	// at the input rate, keeping output unchanged. cache_creation
-	// tokens would still have been sent as ordinary input in the
-	// counterfactual, so they are not zeroed (matches usage.go and
-	// frontend/src/lib/utils/usageSavings.ts).
-	//   ce1 opus = (15*(1000+100+9000) + 75*500)/1e6
-	//           = (15*10100 + 37500)/1e6 = 0.189
-	//   ce2 sonn = (3*(500+50+3000) + 15*200)/1e6
-	//           = (3*3550 + 3000)/1e6 = 0.01365
-	//   ce3 opus = (15*(100+0+100) + 75*50)/1e6
-	//           = (3000 + 3750)/1e6 = 0.00675
-	wantWithoutCache := money.MustParseDollars("0.2094")
-	wantSavings := money.MustSub(wantWithoutCache, wantSpent)
-	assert.Equal(t, wantSavings, ce.DollarsSavedVsUncached,
-		"DollarsSavedVsUncached")
+	// The saving reprices cache tokens at the input rate, the way
+	// GetDailyUsage computes it, rounded per message: each cache_read
+	// token saves (input - cache_read) and each cache_creation token
+	// saves (input - cache_creation), which is negative here.
+	//   ce1 opus = (9000*(15-1.5) + 100*(15-18.75))/1e6
+	//           = (121500 - 375)/1e6 = 0.121125
+	//   ce2 sonn = (3000*(3-0.3) + 50*(3-3.75))/1e6
+	//           = (8100 - 37.5)/1e6 = 0.0080625 -> 0.008063
+	//   ce3 opus = 100*(15-1.5)/1e6 = 0.00135
+	//   cx1 gpt5 = 3000*(1.25-0.125)/1e6 = 0.003375
+	assert.Equal(t, money.MustParseDollars("0.133913"),
+		ce.DollarsSavedVsUncached, "DollarsSavedVsUncached")
 }
 
 func TestGetSessionStats_CacheEconomicsOneHour(t *testing.T) {
@@ -1724,7 +1738,13 @@ func TestGetSessionStats_CacheEconomicsOneHour(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.CacheEconomics)
 	assert.Equal(t, int64(206), got.CacheEconomics.DollarsSpent.Microdollars)
-	assert.Equal(t, int64(54), got.CacheEconomics.DollarsSavedVsUncached.Microdollars)
+	// GetDailyUsage rounds the saving per message, so the stats figure
+	// must land on the same microdollar.
+	daily, err := d.GetDailyUsage(t.Context(), UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, daily.Totals.TotalCost, got.CacheEconomics.DollarsSpent)
+	assert.Equal(t, daily.Totals.CacheSavings, got.CacheEconomics.DollarsSavedVsUncached)
+	assert.Equal(t, int64(55), got.CacheEconomics.DollarsSavedVsUncached.Microdollars)
 }
 
 func TestGetSessionStats_CacheEconomicsUsesHistoricalRates(t *testing.T) {
@@ -1825,12 +1845,83 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 		ce.DollarsSavedVsUncached, "DollarsSavedVsUncached")
 }
 
-// TestGetSessionStats_CacheEconomics_NoClaude verifies that the
-// pointer remains nil when the window contains zero Claude sessions.
-// A zero-valued *StatsCacheEconomics would emit "claude_only":false,
-// "overall":0, etc. — false negatives the profile page would render
-// as a legitimate empty cache-economics section.
-func TestGetSessionStats_CacheEconomics_NoClaude(t *testing.T) {
+// TestGetSessionStats_CacheEconomicsMatchesDailyUsage pins cache
+// economics to the prices GetDailyUsage charges for the same messages.
+// Codex records a priority service tier as a provider ID and can report
+// reasoning tokens with zero output tokens; both change the bill, so a
+// stats figure that ignored them would disagree with `usage daily`.
+func TestGetSessionStats_CacheEconomicsMatchesDailyUsage(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	d.SetEffectivePricing(map[string]export.ModelRates{
+		"tier-model": {
+			InputPerMTok:     money.MustParseDollars("1"),
+			OutputPerMTok:    money.MustParseDollars("2"),
+			CacheReadPerMTok: money.MustParseDollars("0.1"),
+			Source:           export.PricingRowSourceFetched,
+		},
+		"tier-model@priority": {
+			InputPerMTok:     money.MustParseDollars("2"),
+			OutputPerMTok:    money.MustParseDollars("4"),
+			CacheReadPerMTok: money.MustParseDollars("0.2"),
+			Source:           export.PricingRowSourceFetched,
+		},
+	})
+	for _, id := range []string{"priority", "reasoning"} {
+		insertSessionFixture(t, d, sessionFixture{
+			id: id, agent: "codex", userMsgs: 3,
+			startedAt: "2026-08-10T08:00:00Z",
+		})
+	}
+	insertMessages(t, d,
+		Message{
+			SessionID: "priority", Ordinal: 0, Role: "assistant",
+			Timestamp: "2026-08-10T09:00:00Z", Model: "tier-model",
+			ProviderID: pricing.OpenAIPriorityProviderID,
+			TokenUsage: jsontext.Value(
+				`{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":4000}`),
+		},
+		Message{
+			SessionID: "reasoning", Ordinal: 0, Role: "assistant",
+			Timestamp: "2026-08-10T09:00:00Z", Model: "tier-model",
+			TokenUsage: jsontext.Value(
+				`{"input_tokens":1000,"output_tokens":0,"reasoning_tokens":500,"cache_read_input_tokens":1000}`),
+		},
+	)
+
+	stats, err := d.GetSessionStats(ctx, StatsFilter{
+		Since: "2026-08-10", Until: "2026-08-11", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	ce := stats.CacheEconomics
+	require.NotNil(t, ce, "CacheEconomics")
+
+	// priority at priority rates: 1000*2 + 100*4 + 4000*0.2 = 3200
+	// reasoning-only output bills at the output rate:
+	//   1000*1 + 500*2 + 1000*0.1 = 2100
+	assert.Equal(t, money.MustParseDollars("0.0053"), ce.DollarsSpent,
+		"DollarsSpent")
+	// Saving per cache-read token is input rate minus cache-read rate:
+	//   priority 4000*(2-0.2) = 7200, reasoning 1000*(1-0.1) = 900
+	assert.Equal(t, money.MustParseDollars("0.0081"),
+		ce.DollarsSavedVsUncached, "DollarsSavedVsUncached")
+
+	daily, err := d.GetDailyUsage(ctx, UsageFilter{
+		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, daily.Totals.TotalCost, ce.DollarsSpent,
+		"spent matches usage daily")
+	assert.Equal(t, daily.Totals.CacheSavings, ce.DollarsSavedVsUncached,
+		"saving matches usage daily")
+}
+
+// TestGetSessionStats_CacheEconomics_NoTokenUsage verifies that the
+// pointer remains nil when no session in the window records per-message
+// token usage. A zero-valued *StatsCacheEconomics would emit
+// "overall":0, "saved_vs_uncached":0, etc. — false negatives the profile
+// page would render as a legitimate empty cache-economics section.
+func TestGetSessionStats_CacheEconomics_NoTokenUsage(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1843,14 +1934,17 @@ func TestGetSessionStats_CacheEconomics_NoClaude(t *testing.T) {
 	}}), "UpsertModelPricing")
 
 	insertSessionFixture(t, d, sessionFixture{
-		id: "cx1", agent: "codex", userMsgs: 3,
+		id: "s1", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
-		cacheTokenBreakdown{input: 1000, output: 500})
+	insertSessionFixture(t, d, sessionFixture{
+		id: "pi1", agent: "pi", userMsgs: 3,
+		startedAt: hoursAgo(1),
+	})
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
+	require.Equal(t, 2, stats.Totals.SessionsAll, "window holds both sessions")
 	assert.Nil(t, stats.CacheEconomics, "CacheEconomics")
 }
 
@@ -2397,13 +2491,14 @@ func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
 		"user_messages want 1 (blank skipped)")
 }
 
-// TestGetSessionStats_Outcomes_Happy seeds five Claude sessions spanning
-// the full outcome vocabulary that agentsview actually stores
+// TestGetSessionStats_Outcomes_Happy seeds five sessions from three agents
+// (Claude, Codex, Pi) spanning the full outcome vocabulary that agentsview actually stores
 // ("completed", "abandoned", "errored", "unknown" — see
 // internal/signals/outcome.go) and asserts every field on StatsOutcomes.
 // Per-row tool/retry/compaction/churn values are deliberately asymmetric
 // (distinct sums: retries=7, compactions=10, churn=15) so a field-swap
-// regression in the loader or aggregator would be caught.
+// regression in the loader or aggregator would be caught. Every agent
+// counts, so dropping the non-Claude rows would change every figure.
 func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -2449,7 +2544,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 
 	// s-d: errored / grade D / 8 tools / 2 retries / 2 compactions / 6 churn
 	insertSessionFixture(t, d, sessionFixture{
-		id: "s-d", userMsgs: 5, startedAt: hoursAgo(3),
+		id: "s-d", agent: "codex", userMsgs: 5, startedAt: hoursAgo(3),
 		totalToolCalls: 8, assistantTurns: 5,
 	})
 	updateSignals(t, d, "s-d", SessionSignalUpdate{
@@ -2464,7 +2559,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	// Explicit "unknown" exercises the default branch; the nil HealthGrade
 	// pointer must NOT add an entry to GradeDistribution.
 	insertSessionFixture(t, d, sessionFixture{
-		id: "s-e", userMsgs: 2, startedAt: hoursAgo(2),
+		id: "s-e", agent: "pi", userMsgs: 2, startedAt: hoursAgo(2),
 		totalToolCalls: 5, assistantTurns: 2,
 	})
 	updateSignals(t, d, "s-e", SessionSignalUpdate{
@@ -2479,7 +2574,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	require.NoError(t, err, "GetSessionStats")
 	out := stats.Outcomes
 	require.NotNil(t, out, "Outcomes: want populated")
-	assert.True(t, out.ClaudeOnly, "ClaudeOnly")
+	assert.False(t, out.ClaudeOnly, "ClaudeOnly")
 	// Two "completed" -> Success.
 	assert.Equal(t, 2, out.Success, "Success: got")
 	// One "abandoned" + one "errored" -> Failure.
@@ -2508,18 +2603,18 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	assert.InDelta(t, 3.0, out.AvgEditChurn, 1e-9, "AvgEditChurn")
 }
 
-// TestGetSessionStats_Outcomes_NoClaude verifies that Outcomes stays
-// nil — NOT zero-valued — when the window contains zero Claude
-// sessions. A *StatsOutcomes with ClaudeOnly=false would misrepresent
-// a pure codex workload as having an outcome signal of all-zeroes.
-func TestGetSessionStats_Outcomes_NoClaude(t *testing.T) {
+// TestGetSessionStats_Outcomes_EmptyWindow verifies that Outcomes stays
+// nil — NOT zero-valued — when the window contains no sessions. A
+// zero-valued *StatsOutcomes would misrepresent an empty window as
+// having an outcome signal of all-zeroes.
+func TestGetSessionStats_Outcomes_EmptyWindow(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
 	insertSessionFixture(t, d, sessionFixture{
-		id: "cx1", agent: "codex", userMsgs: 3, startedAt: hoursAgo(2),
+		id: "old", agent: "codex", userMsgs: 3, startedAt: hoursAgo(24 * 60),
 	})
-	updateSignals(t, d, "cx1", SessionSignalUpdate{
+	updateSignals(t, d, "old", SessionSignalUpdate{
 		Outcome:        "completed",
 		HealthGrade:    new("A"),
 		ToolRetryCount: 5,
@@ -2527,6 +2622,7 @@ func TestGetSessionStats_Outcomes_NoClaude(t *testing.T) {
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
+	require.Zero(t, stats.Totals.SessionsAll, "window holds no sessions")
 	assert.Nil(t, stats.Outcomes, "Outcomes")
 }
 
