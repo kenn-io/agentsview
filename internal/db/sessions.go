@@ -1079,23 +1079,36 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 		boundary(activity) AS (
 			SELECT CASE WHEN COUNT(*) < %d THEN NULL ELSE MIN(src_activity) END FROM recent
 		),
-		up(src_activity, node_id) AS (
-			SELECT src_activity, src_id FROM recent
+		up(node_id) AS (
+			SELECT src_id FROM recent
 			UNION
-			SELECT up.src_activity, s.parent_session_id
+			SELECT s.parent_session_id
 			FROM up JOIN sessions s ON s.id = up.node_id
 			WHERE s.parent_session_id IS NOT NULL AND %s
 		),
-		root_activity(id, activity) AS (
-			SELECT sessions.id, MAX(up.src_activity)
+		root_candidates(id) AS (
+			SELECT sessions.id
 			FROM up JOIN sessions ON sessions.id = up.node_id
 			WHERE %s AND %s
-			GROUP BY sessions.id
+		),
+		tree(root_id, id) AS (
+			SELECT id, id FROM root_candidates
+			UNION
+			SELECT t.root_id, s.id
+			FROM tree t
+			CROSS JOIN sessions s ON s.parent_session_id = t.id
+			WHERE %s
+		),
+		root_activity(id, activity) AS (
+			SELECT t.root_id, MAX(%s)
+			FROM tree t JOIN sessions s ON s.id = t.id
+			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON boundary.activity IS NULL OR root_activity.activity > boundary.activity
 		ORDER BY root_activity.activity DESC, root_activity.id DESC`, activity, sidebarRecentWhere(f), activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere)
+		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
+		predicates.treeMemberWhere, sidebarActivityExprSQLiteS)
 }
 
 // A nil result asks the caller to use the full root query after two probes.

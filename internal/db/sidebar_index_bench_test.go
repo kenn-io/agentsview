@@ -54,3 +54,27 @@ func BenchmarkSidebarSessionIndexRoots(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSidebarRecentRootsDeepChain(b *testing.B) {
+	for _, depth := range []int{1000, 4000} {
+		b.Run(fmt.Sprintf("depth=%d", depth), func(b *testing.B) {
+			d := testDB(b)
+			_, err := d.getWriter().ExecContext(b.Context(), `
+				WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n + 1 < ?)
+				INSERT INTO sessions (id, parent_session_id, relationship_type, project, machine, agent, message_count, user_message_count, started_at, ended_at)
+				SELECT printf('chain-%04d', n), CASE WHEN n = 0 THEN NULL ELSE printf('chain-%04d', n - 1) END,
+					CASE WHEN n = 0 THEN '' ELSE 'continuation' END, 'project', 'local', 'claude', 4, 2,
+					'2024-01-01T00:00:00Z', printf('2024-01-01T%02d:%02d:%02dZ', n / 3600, n / 60 % 60, n % 60)
+				FROM seq`, depth)
+			require.NoError(b, err)
+			f := SessionFilter{Limit: 1, IncludeOrphans: true}
+			predicates := buildSidebarPredicates(f)
+			b.ResetTimer()
+			for range b.N {
+				roots, err := d.sidebarFirstRootPage(b.Context(), f, predicates, depth+1)
+				require.NoError(b, err)
+				require.Len(b, roots, 1)
+			}
+		})
+	}
+}
