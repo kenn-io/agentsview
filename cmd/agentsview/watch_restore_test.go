@@ -1,0 +1,105 @@
+package main
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
+	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "changed", true: "missing"}[missing], func(t *testing.T) {
+			root := t.TempDir()
+			write := func(id string, prompts ...string) {
+				t.Helper()
+				b := testjsonl.NewSessionBuilder()
+				for _, p := range prompts {
+					b.AddClaudeUser("2024-01-01T00:00:00Z", p)
+				}
+				path := filepath.Join(root, "project", id+".jsonl")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
+				require.NoError(t, os.WriteFile(path, []byte(b.String()), 0644))
+			}
+			write("restored", "first")
+			write("control", "first")
+			database := dbtest.OpenTestDB(t)
+			cfg := config.Config{Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, SyncInterval: time.Second}
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "local"})
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+			t.Cleanup(ingestion.Stop)
+			ingestion.OpenWatcherDispatch()
+			ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
+			request := func(method, path string) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), method, ts.URL+path, nil)
+				require.NoError(t, err)
+				req.Header.Set("Origin", ts.URL)
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				require.Equal(t, http.StatusNoContent, resp.StatusCode)
+			}
+			request(http.MethodDelete, "/api/v1/sessions/restored")
+			write("restored", "first", "second")
+			write("control", "first", "second")
+			count := func(id string) int {
+				s, err := database.GetSessionFull(t.Context(), id)
+				require.NoError(t, err)
+				if s == nil {
+					return 0
+				}
+				return s.UserMessageCount
+			}
+			require.Eventually(t, func() bool { return count("control") == 2 }, 20*time.Second, 100*time.Millisecond)
+			_, err := ingestion.FlushChanges(t.Context())
+			require.NoError(t, err)
+			if missing {
+				require.NoError(t, os.Remove(filepath.Join(root, "project", "restored.jsonl")))
+			}
+			request(http.MethodPost, "/api/v1/sessions/restored/restore")
+			_, err = ingestion.FlushChanges(t.Context())
+			require.NoError(t, err)
+			want := 2
+			if missing {
+				want = 1
+			}
+			require.Equal(t, want, count("restored"))
+		})
+	}
+}
+
+func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	external := filepath.Join(outside, "external.jsonl")
+	require.NoError(t, os.WriteFile(external, []byte("outside"), 0600))
+	link := filepath.Join(root, "link.jsonl")
+	paths := []string{external}
+	if os.Symlink(external, link) == nil {
+		paths = append(paths, link)
+	}
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	var batches []agentsync.WatchBatch
+	ingestion := newDaemonIngestionDeferred(t.Context(), config.Config{}, engine, database, nil, nil)
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) { batches = append(batches, batch) }}
+	for _, path := range paths {
+		dbtest.SeedSession(t, database, "restored", "project", func(s *db.Session) { s.FilePath = &path })
+		ingestion.QueueRestoredSession(t.Context(), "restored")
+		require.Empty(t, batches)
+	}
+}

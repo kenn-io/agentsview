@@ -1291,6 +1291,11 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 		// to read a transcript that changed while the session was in the trash.
 		s.engine.ForgetPollScans()
 	}
+	if refresher, ok := s.ingestionFreshness.(interface {
+		QueueRestoredSession(context.Context, string)
+	}); ok {
+		refresher.QueueRestoredSession(ctx, in.ID)
+	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}

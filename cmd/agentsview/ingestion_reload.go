@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -251,6 +253,37 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
+	}
+}
+
+// QueueRestoredSession feeds the restored local source back through the same
+// path as a watcher event. Only sources inside enabled roots are eligible.
+func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
+	if host, _ := parser.StripHostPrefix(id); host != "" {
+		return
+	}
+	def, ok := parser.AgentByPrefix(id)
+	if !ok {
+		return
+	}
+	path := parser.ResolveSourceFilePath(d.database.GetSessionFilePath(ctx, id))
+	if !filepath.IsAbs(path) {
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return
+	}
+	for _, root := range d.engine.ReconciliationRootsForAgent(string(def.Type)) {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err == nil && pathWithinRoot(filepath.Clean(resolved), filepath.Clean(resolvedRoot)) &&
+			pathWithinRoot(filepath.Clean(path), filepath.Clean(root)) {
+			d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
+			return
+		}
 	}
 }
 
