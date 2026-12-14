@@ -90,22 +90,24 @@ func ambiguousProviderIDs(raw string, ids []string) []string {
 		return nil
 	}
 	groups := make(map[string]bool)
-	candidates := parser.SessionIDCandidates(raw)
-	var matches []string
 	for _, id := range ids {
-		_, unhosted := parser.StripHostPrefix(id)
-		for _, candidate := range candidates {
-			if id == candidate || unhosted == candidate || strings.HasPrefix(id, candidate+"~") || strings.HasPrefix(unhosted, candidate+"~") {
-				groups[candidate] = true
-				matches = append(matches, id)
-				break
-			}
+		// Hosted aliases may return a branch ID with a suffix after the UUID.
+		base := id
+		if before, _, ok := strings.Cut(id, raw+"~"); ok {
+			base = before + raw
+		}
+		if agent, ok := parser.AgentByPrefix(base); ok {
+			groups[string(agent.Type)] = true
+		} else {
+			_, unhosted := parser.StripHostPrefix(base)
+			groups[unhosted] = true
 		}
 	}
+
 	if len(groups) < 2 {
 		return nil
 	}
-	return matches
+	return ids
 }
 
 // resolveServiceSessionID returns the canonical session ID matching id,

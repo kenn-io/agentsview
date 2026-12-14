@@ -222,8 +222,9 @@ projects. This rejection applies only to the Codebuff/Freebuff timestamp shape;
 unique bare IDs that are not timestamps (such as Codex, Copilot, or Gemini
 UUIDs) continue to resolve through the registered agent prefix retry on remote
 reads, the same way they do locally. Bare UUIDs that match more than one
-provider fail with a list of full IDs to retry with in `session get`, `messages`, `usage`, `usage-batch`, and other
-session readers. Batch errors apply only to the ambiguous entry. When you know
+provider fail with a list of full IDs to retry with in `session get`,
+`messages`, `usage`, and `usage-batch`. Batch errors apply only to the
+ambiguous entry. When you know
 the full canonical ID, pass it on remote reads:
 
 ```bash

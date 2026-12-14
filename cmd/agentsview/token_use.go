@@ -56,11 +56,9 @@ func resolveRawSessionID(
 	if host, _ := parser.StripHostPrefix(input); host != "" {
 		return input, true, nil
 	}
-	matches, err := database.FindSessionIDsByRawSuffix(ctx, input, db.MaxSessionLimit)
-	if err == nil {
-		if ids := ambiguousProviderIDs(input, matches); len(ids) > 1 {
-			return "", false, ambiguousSessionIDError(input, ids)
-		}
+	matches, err := findAmbiguousStoreSessionID(ctx, database, input)
+	if errors.Is(err, errAmbiguousSessionID) {
+		return "", false, err
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr,

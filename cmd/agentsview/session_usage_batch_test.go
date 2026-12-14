@@ -58,12 +58,14 @@ func ambiguousUsageServer(t *testing.T, initiallyMissing bool) (*httptest.Server
 func TestLocalSessionUsageAmbiguousProviders(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	seedUsageSession(t, d, "codex:"+ambiguousUsageRaw, "project", "codex", 0)
-	seedUsageSession(t, d, "pi:"+ambiguousUsageRaw, "project", "pi", 5)
+	seedUsageSession(t, d, "kimi:project:"+ambiguousUsageRaw, "project", "kimi", 5)
 	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
 	out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: ambiguousUsageRaw, NoSync: true})
 	assert.Nil(t, out)
 	assert.Equal(t, tokenUseExitErr, code)
 	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.ErrorContains(t, err, "kimi:project:"+ambiguousUsageRaw)
+	assert.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
 }
 
 func TestSessionUsageWaitAmbiguousProviders(t *testing.T) {

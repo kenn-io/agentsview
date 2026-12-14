@@ -137,7 +137,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		{name: "ambiguous UUID", raw: raw, ids: []string{"codex:" + raw, "pi:" + raw}, wantErr: errAmbiguousSessionID},
 		{name: "unique UUID", raw: raw, ids: []string{"pi:" + raw}, want: "pi:" + raw},
 		{name: "exact UUID wins", raw: raw, ids: []string{"pi:" + raw, raw}, want: raw},
-		{name: "old server ambiguous UUID", raw: raw, rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:" + raw: {}, "pi:" + raw: {}}, wantErr: errAmbiguousSessionID},
+		{name: "old server ambiguous UUID", raw: raw, rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:" + raw: {}, "pi:" + raw: {}}, wantErr: errAmbiguousSessionID, wantGets: parser.SessionIDCandidates(raw)},
 		{name: "old server registry order", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}, "pi:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
 		{name: "missing", wantErr: errSessionNotFound},
@@ -172,9 +172,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 			}
 			assert.Equal(t, 1, svc.rawCalls)
 			assert.Equal(t, 500, svc.rawLimit)
-			if tc.name != "old server ambiguous UUID" {
-				assert.Equal(t, tc.wantGets, svc.getCalls)
-			}
+			assert.Equal(t, tc.wantGets, svc.getCalls)
 		})
 	}
 	t.Run("canonical", func(t *testing.T) {
@@ -192,6 +190,9 @@ func TestAmbiguousProviderIDs(t *testing.T) {
 		name      string
 		ids, want []string
 	}{
+		{"unknown provider", []string{"unknown:project:" + raw, "codex:" + raw}, []string{"unknown:project:" + raw, "codex:" + raw}},
+		{"project-qualified provider", []string{"kimi:project:" + raw, "codex:" + raw}, []string{"kimi:project:" + raw, "codex:" + raw}},
+		{"same provider hosted branches", []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2"}, nil},
 		{"same provider host copy", []string{"codex:" + raw, "host~codex:" + raw}, nil},
 		{"host and provider", []string{"host~" + raw, "codex:" + raw}, []string{"host~" + raw, "codex:" + raw}},
 		{"hosted branches and provider", []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}},
@@ -203,12 +204,14 @@ func TestAmbiguousProviderIDs(t *testing.T) {
 func TestResolveStoreSessionIDAmbiguity(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "codex:11111111-2222-4333-8444-000000000005", "project")
-	dbtest.SeedSession(t, d, "pi:11111111-2222-4333-8444-000000000005", "project")
+	dbtest.SeedSession(t, d, "kimi:project:11111111-2222-4333-8444-000000000005", "project")
 	_, err := resolveStoreSessionID(t.Context(), d, "11111111-2222-4333-8444-000000000005")
 	require.ErrorIs(t, err, errAmbiguousSessionID)
-	id, err := resolveStoreSessionID(t.Context(), d, "pi:11111111-2222-4333-8444-000000000005")
+	assert.ErrorContains(t, err, "kimi:project:11111111-2222-4333-8444-000000000005")
+	assert.ErrorContains(t, err, "codex:11111111-2222-4333-8444-000000000005")
+	id, err := resolveStoreSessionID(t.Context(), d, "kimi:project:11111111-2222-4333-8444-000000000005")
 	require.NoError(t, err)
-	assert.Equal(t, "pi:11111111-2222-4333-8444-000000000005", id)
+	assert.Equal(t, "kimi:project:11111111-2222-4333-8444-000000000005", id)
 }
 
 func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {
