@@ -1596,18 +1596,18 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 				})
 			}
 			ms := time.Millisecond
-			// The retry backs off 20, 40, 80ms; fresh events run alone on the 20ms floor.
+			// A fresh batch precedes each due retry, which runs at the next interval.
 			retry := []string{root}
 			none := []string{}
 			assert.Equal(t, []observed{
 				{at: 0, retained: true, roots: none},
-				{at: 20 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 40 * ms, fresh: true, roots: none},
-				{at: 60 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 80 * ms, fresh: true, roots: none},
-				{at: 100 * ms, fresh: true, roots: none},
+				{at: 20 * ms, fresh: true},
+				{at: 40 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 60 * ms, fresh: true, roots: none},
+				{at: 80 * ms, fresh: true},
+				{at: 100 * ms, retained: true, fresh: true, lost: true, roots: retry},
 				{at: 120 * ms, fresh: true, roots: none},
-				{at: 140 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 140 * ms, fresh: true, roots: none},
 			}, got)
 		})
 	})
@@ -1702,8 +1702,8 @@ func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
 		synctest.Wait()
 		ms := time.Millisecond
 		// The older retry backs off 20, 40, 80ms. Fresh failures from 80ms on
-		// must not push its fourth attempt past 140ms.
-		assert.Equal(t, []time.Duration{0, 20 * ms, 60 * ms, 140 * ms}, olderAt)
+		// can delay its fourth attempt by at most one 20ms dispatch interval.
+		assert.Equal(t, []time.Duration{0, 20 * ms, 60 * ms, 160 * ms}, olderAt)
 	})
 }
 
@@ -1753,7 +1753,10 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 		attempt := 0
 		w, err := newWatcherWithBackend(
 			0, 20*time.Millisecond,
-			func(_ context.Context, _ WatchBatch) error {
+			func(_ context.Context, batch WatchBatch) error {
+				if !slices.Contains(batch.Paths, "/retained") {
+					return nil
+				}
 				attempt++
 				starts <- time.Now()
 				if attempt == 1 {
@@ -1780,10 +1783,10 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 		for range 4 {
 			observed = append(observed, requireReceiveWithin(t, starts, time.Second))
 		}
-		assert.Equal(t, 20*time.Millisecond, observed[1].Sub(observed[0]))
+		assert.Equal(t, 40*time.Millisecond, observed[1].Sub(observed[0]))
 		assert.Equal(t, 40*time.Millisecond, observed[2].Sub(observed[1]))
 		assert.Equal(t, 80*time.Millisecond, observed[3].Sub(observed[2]))
-		t.Log("ordinary wake gaps: [20ms 40ms 80ms]")
+		t.Log("ordinary wake gaps: [40ms 40ms 80ms]")
 	})
 }
 
@@ -2930,4 +2933,46 @@ func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
 	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
 	assert.Equal(t, []string{"/project/changed"}, batch.Paths)
 	assert.Equal(t, []string{"/project"}, batch.ReconcileRoots)
+}
+
+func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
+	for _, pendingRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pendingRoot=%t", pendingRoot), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := make(chan WatchBatch, 3)
+				started := make(chan struct{})
+				release := make(chan struct{})
+				backend := newFakeWatchBackend()
+				attempt := 0
+				w, err := newWatcherWithBackend(0, 20*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
+					attempt++
+					if attempt == 1 {
+						close(started)
+						<-release
+						return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/retry"}}}
+					}
+					calls <- batch
+					return nil
+				}, backend, 8, 1000)
+				require.NoError(t, err)
+				w.Start()
+				t.Cleanup(w.Stop)
+				backend.sendEvent(t, "/initial")
+				<-started
+				w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
+				if pendingRoot {
+					w.eventSink.pending.AddReconcileRoot("/other")
+				}
+				close(release)
+				first := requireReceiveWithin(t, calls, time.Second)
+				assert.Equal(t, []string{"/fresh/file"}, first.Paths)
+				require.Empty(t, first.ReconcileRoots)
+				second := requireReceiveWithin(t, calls, time.Second)
+				assert.Contains(t, second.ReconcileRoots, "/retry")
+				if pendingRoot {
+					assert.Contains(t, second.ReconcileRoots, "/other")
+				}
+			})
+		})
+	}
 }
