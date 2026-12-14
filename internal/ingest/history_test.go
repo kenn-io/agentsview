@@ -790,6 +790,28 @@ func TestClaudeIncompleteRewriteTranscriptToolPath(t *testing.T) {
 	}
 }
 
+func TestClaudeIncompleteRewriteChecksRetainedEvidenceWithContentPrefix(t *testing.T) {
+	size := int64(1000)
+	session := db.Session{ID: "session", Agent: "claude", FileSize: &size}
+	old := db.Message{Role: "assistant", Content: "start", DialogueText: new("start and finish"), SourceUUID: "a2", ClaudeMessageID: "m1", OutputTokens: 20, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"inspect"}`}}}
+	for _, tc := range []struct{ name, input, dialogue string }{
+		{"changed input", `{"description":"delete"}`, "start"},
+		{"changed dialogue", `{"description":"inspect"}`, "different"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := old
+			current.SourceUUID = "a1"
+			current.OutputTokens = 10
+			current.DialogueText = &tc.dialogue
+			current.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: tc.input}}
+			candidate := ingest.Candidate{Session: session, Messages: []db.Message{current}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: true, File: parser.FileInfo{Size: 500}}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: []db.Message{old}}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentFull})
+			require.NoError(t, err)
+			assert.Equal(t, ingest.HistoryReplace, result.Action)
+		})
+	}
+}
+
 func TestClaudeIncompleteRewriteStoragePolicies(t *testing.T) {
 	oldSize := int64(1000)
 	session := db.Session{ID: "session", Agent: "claude", FileSize: &oldSize}

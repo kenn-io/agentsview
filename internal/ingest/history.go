@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -97,7 +96,7 @@ func ReconcileProviderHistory(
 			return HistoryResult{}, err
 		}
 		prior.LoadMessages = nil
-		if claudeIncompleteLosesHistory(ctx, projected, prior.Messages, candidate.Parsed.Session.File.Size, prior.Session.FileSize, options.ArchiveContent) {
+		if claudeIncompleteLosesHistory(ctx, projected, prior.Messages, candidate.Parsed.Session.File.Size, prior.Session.FileSize) {
 			result.Candidate.Session = prior.Session
 			result.Candidate.Messages = prior.Messages
 			result.Action = HistoryPreserve
@@ -200,7 +199,7 @@ func ReconcileProviderHistory(
 // claudeIncompleteLosesHistory compares the retained prefix before treating a
 // truncated parse as a replacement. A shorter source and stable tool identities
 // provide evidence when rendered tool input makes text prefixes incomparable.
-func claudeIncompleteLosesHistory(ctx context.Context, current, prior []db.Message, size int64, oldSize *int64, policy config.ArchiveContent) bool {
+func claudeIncompleteLosesHistory(ctx context.Context, current, prior []db.Message, size int64, oldSize *int64) bool {
 	if len(current) > len(prior) {
 		return false
 	}
@@ -215,6 +214,9 @@ func claudeIncompleteLosesHistory(ctx context.Context, current, prior []db.Messa
 			return false
 		}
 		last := i == len(current)-1
+		if shrunk && len(msg.ToolCalls) > 0 && !claudeToolPrefix(ctx, msg, old) {
+			return false
+		}
 		if msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
 			if ((shrunk || oldSize == nil) && claudeMissingResults(ctx, msg, old)) || (shrunk && msg.OutputTokens < old.OutputTokens) {
 				lost = true
@@ -225,10 +227,8 @@ func claudeIncompleteLosesHistory(ctx context.Context, current, prior []db.Messa
 			return false
 		}
 		prefix := strings.HasPrefix(old.Content, msg.Content)
-		if shrunk && policy == config.ArchiveContentTranscripts && len(msg.ToolCalls) > 0 && msg.DialogueText != nil && old.DialogueText != nil {
-			prefix = claudeToolPrefix(ctx, msg, old, policy)
-		} else if !prefix && shrunk {
-			prefix = claudeToolPrefix(ctx, msg, old, policy)
+		if shrunk && len(msg.ToolCalls) > 0 {
+			prefix = true // Tool identities, inputs and dialogue were checked above.
 		}
 		if !prefix {
 			return false
@@ -276,7 +276,7 @@ func claudeMissingResults(ctx context.Context, current, prior db.Message) bool {
 	return false
 }
 
-func claudeToolPrefix(ctx context.Context, current, prior db.Message, policy config.ArchiveContent) bool {
+func claudeToolPrefix(ctx context.Context, current, prior db.Message) bool {
 	if len(current.ToolCalls) == 0 || len(current.ToolCalls) > len(prior.ToolCalls) {
 		return false
 	}
@@ -285,22 +285,33 @@ func claudeToolPrefix(ctx context.Context, current, prior db.Message, policy con
 			return false
 		}
 		old := prior.ToolCalls[i]
-		if call.ToolUseID == "" || call.ToolUseID != old.ToolUseID || call.ToolName != old.ToolName ||
-			call.FilePath != old.FilePath || !claudeInputPrefix(call.InputJSON, old.InputJSON) {
+		if call.ToolUseID == "" || call.ToolUseID != old.ToolUseID || call.ToolName != old.ToolName {
+			return false
+		}
+		if old.InputJSON != "" {
+			if !claudeInputPrefix(call.InputJSON, old.InputJSON) {
+				return false
+			}
+		} else if call.FilePath != old.FilePath {
 			return false
 		}
 	}
-	if policy == config.ArchiveContentTranscripts && current.DialogueText != nil && prior.DialogueText != nil {
+	if current.DialogueText != nil && prior.DialogueText != nil {
 		return strings.HasPrefix(*prior.DialogueText, *current.DialogueText)
 	}
-	// Rendered tool input may change in the middle of a cumulative response.
-	name := current.ToolCalls[0].ToolName
-	if name == "" {
-		return false
+	// Older rows may lack dialogue projections. Compare all remaining content.
+	return strings.HasPrefix(claudeWithoutTools(prior), claudeWithoutTools(current))
+}
+
+func claudeWithoutTools(message db.Message) string {
+	content := message.Content
+	for _, call := range message.ToolCalls {
+		rendering := parser.ToolUseRendering(call.ToolName, call.InputJSON)
+		if rendering != "" {
+			content = strings.Replace(content, rendering, "", 1)
+		}
 	}
-	a := strings.Index(current.Content, parser.ToolUseRendering(name, current.ToolCalls[0].InputJSON))
-	b := strings.Index(prior.Content, parser.ToolUseRendering(name, prior.ToolCalls[0].InputJSON))
-	return a >= 0 && b >= 0 && strings.HasPrefix(strings.TrimSpace(prior.Content[:b]), strings.TrimSpace(current.Content[:a]))
+	return strings.TrimSpace(content)
 }
 
 // Streaming tool inputs add fields and extend strings across snapshots.

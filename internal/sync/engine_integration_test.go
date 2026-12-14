@@ -19250,3 +19250,42 @@ func TestIncrementalSync_ClaudeIncompleteMergedFinalMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestIncrementalSync_ClaudeIncompleteToolSnapshots(t *testing.T) {
+	for _, tc := range []struct {
+		name, earlyInput, finalInput, earlyText, finalText string
+		preserve                                           bool
+	}{
+		{"added path", `{}`, `{"file_path":"/synthetic/file.go"}`, "final", "finaleproof", true},
+		{"changed dialogue after tool", `{"description":"inspect"}`, `{"description":"inspect"}`, "other", "finaleproof", false},
+		{"changed input with content prefix", `{"description":"inspect"}`, `{"description":"inspect more"}`, "final", "finaleproof", true},
+		{"changed input", `{"description":"delete"}`, `{"description":"inspect"}`, "final", "finaleproof", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			first := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"question"}}`
+			tool := "Agent"
+			if tc.name == "added path" {
+				tool = "Read"
+			}
+			row := func(uuid, input, text string, tokens int) string {
+				return fmt.Sprintf(`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":%q,"message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"start"},{"type":"tool_use","id":"tool1","name":%q,"input":%s},{"type":"text","text":%q}],"usage":{"input_tokens":1,"output_tokens":%d}}}`, uuid, tool, input, text, tokens)
+			}
+			early := row("a1", tc.earlyInput, "final", 3)
+			final := row("a2", tc.finalInput, tc.finalText, 10)
+			path := env.writeClaudeSession(t, "proj", "tool-snapshot.jsonl", testjsonl.JoinJSONL(first, early, final))
+			require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)
+			before := fetchMessages(t, env.db, "tool-snapshot")
+			early = row("a1", tc.earlyInput, tc.earlyText, 3)
+			require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(first, early)+final[:32]), 0o644))
+			env.engine.SyncPaths([]string{path})
+			after := fetchMessages(t, env.db, "tool-snapshot")
+			if tc.preserve {
+				assert.Equal(t, before, after)
+			} else {
+				assert.NotEqual(t, before, after)
+				assert.NotContains(t, after[len(after)-1].Content, "finaleproof")
+			}
+		})
+	}
+}
