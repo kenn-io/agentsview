@@ -80,6 +80,9 @@ type contentSession struct {
 
 var contentSessionPage = 256
 
+const contentSessionJulianDay = "julianday(COALESCE(ended_at, started_at))"
+const contentSessionRecencyOrder = contentSessionJulianDay + " DESC, id ASC"
+
 // contentSessions incrementally lists a scope within the caller's snapshot.
 type contentSessions struct {
 	q                    sessionExportQuerier
@@ -111,7 +114,7 @@ func newContentSessions(ctx context.Context, q sessionExportQuerier, f ContentSe
 }
 
 func (s *contentSessions) pageSQL() (string, []any) {
-	jd := "julianday(COALESCE(ended_at, started_at))"
+	jd := contentSessionJulianDay
 	query := "SELECT id, message_count"
 	if !s.undated {
 		query += ", " + jd
@@ -124,7 +127,7 @@ func (s *contentSessions) pageSQL() (string, []any) {
 			query += " AND " + jd + " <= ? AND (" + jd + " < ? OR id > ?)"
 			args = append(args, s.lastJD, s.lastJD, s.lastID)
 		}
-		query += " ORDER BY " + jd + " DESC, id ASC LIMIT ?"
+		query += " ORDER BY " + contentSessionRecencyOrder + " LIMIT ?"
 	} else {
 		query += " AND " + jd + " IS NULL"
 		if !s.first {
@@ -268,7 +271,7 @@ func scopeSessionsSQL(ctx context.Context, q messageRowsQuerier, where, sessionI
 		if wide {
 			return `SELECT id, message_count FROM sessions INDEXED BY idx_sessions_search_recency
 				WHERE ` + where + `
-				ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC`, nil
+				ORDER BY ` + contentSessionRecencyOrder, nil
 		}
 	}
 	return `SELECT id, message_count FROM sessions WHERE ` + where + `

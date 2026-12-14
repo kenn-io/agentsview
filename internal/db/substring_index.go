@@ -682,6 +682,8 @@ const toolSubstringGrowthFactor = 16
 // literals, ignoring case. A branch scans when its index is unavailable, the
 // literal is too short, candidates exceed a quarter of its scoped rows, or a
 // tool candidate list exceeds toolLimit (4 million in production).
+// Message candidates above limit are walked unfiltered even if they are under
+// a quarter of the scope, avoiding a count of the whole scope.
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
@@ -731,6 +733,7 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
+		// Above the limit, walk unfiltered without counting the whole scope.
 		if n <= branchLimit {
 			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
 		}
