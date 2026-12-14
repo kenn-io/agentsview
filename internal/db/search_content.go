@@ -992,8 +992,8 @@ func (p *regexPage) read(rows *sql.Rows) error {
 // sessions scope selects, prefiltered by required literals, ordered for
 // stable paging. Each branch selects: session_id, project, agent,
 // transcript_revision, location, role, tool_name, ordinal, ts AS ts, body,
-// sort_ts, src, row_id, legacy_thinking. The message and thinking branches
-// keep only the rows candidates lists.
+// sort_ts, src, row_id, legacy_thinking. Indexed branches keep only the rows
+// candidates lists.
 func regexCandidateRows(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
@@ -1068,8 +1068,9 @@ func regexCandidateRows(
 			FROM messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s AND m.thinking_text <> '' AND %s`, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), w, sysPred))
 	}
-	if hasSource(f, "tool_input") {
-		w := prefilterClause("tc.input_json")
+	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
+		w := prefilterClause("tc.input_json") + candidates.toolInput.sql
+		args = append(args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
@@ -1086,8 +1087,9 @@ func regexCandidateRows(
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
-	if hasSource(f, "tool_result") && f.toolResultLegacyBranches() {
-		w := prefilterClause("tc.result_content")
+	if hasSource(f, "tool_result") && !candidates.toolResult.empty && f.toolResultLegacyBranches() {
+		w := prefilterClause("tc.result_content") + candidates.toolResult.sql
+		args = append(args, candidates.toolResult.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
@@ -1107,8 +1109,9 @@ func regexCandidateRows(
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
-	if hasSource(f, "tool_result") {
-		wEv := prefilterClause("tre.content")
+	if hasSource(f, "tool_result") && !candidates.toolEvent.empty {
+		wEv := prefilterClause("tre.content") + candidates.toolEvent.sql
+		args = append(args, candidates.toolEvent.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id AS session_id, s.project AS project,
 				s.agent AS agent,
@@ -2630,14 +2633,16 @@ func (f ContentSearchFilter) SemanticSnippet(content, approx string) string {
 
 func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, predicate string, regex bool, callFilter, eventFilter string) []string {
 	legacy := ""
+	textAlias := "snippet"
 	if regex {
 		legacy = ", 0 AS legacy_thinking"
+		textAlias = "body"
 	}
 	cache := `JOIN image_text_occurrences o ON o.session_id=s.id
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
-	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS snippet,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
+	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
- WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s%s`, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
+ WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
 	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
  FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
  WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
