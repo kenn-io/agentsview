@@ -656,6 +656,7 @@ type substringFilter struct {
 	sql      string
 	args     []any
 	sessions string
+	ids      string
 	rows     int64
 	empty    bool
 }
@@ -816,7 +817,7 @@ func (db *DB) substringCandidates(
 			}
 		}
 	}
-	out.narrow = out.sessionNarrower(f, literals)
+	out.narrow = out.sessionNarrower(f, literals, db.readAhead)
 	return out, nil
 }
 
@@ -840,12 +841,16 @@ func candidateFilter(temp, alias, table string, n, threshold int64) substringFil
 	if n > threshold {
 		prefix = "+"
 	}
-	return substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")", sessions: "SELECT session_id FROM " + table + " WHERE id IN (SELECT id FROM " + temp + ")", rows: n}
+	filter := substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")", sessions: "SELECT session_id FROM " + table + " WHERE id IN (SELECT id FROM " + temp + ")", rows: n}
+	if table == "messages" {
+		filter.ids = "SELECT id FROM " + temp
+	}
+	return filter
 }
 
 // sessionNarrower is available only when every searched branch has a bounded candidate set.
-func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, literals []string) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
-	var queries []string
+func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, literals []string, readAhead func(context.Context, messageRowsQuerier, string, ...any)) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
+	var queries, idQueries []string
 	var count int64
 	branches := []struct {
 		read   bool
@@ -869,9 +874,17 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 			return nil
 		}
 		queries = append(queries, branch.filter.sessions)
+		if branch.filter.ids != "" {
+			idQueries = append(idQueries, branch.filter.ids)
+		}
 	}
 	images := hasSource(f, "tool_result") && f.imageTextBranches()
 	return func(ctx context.Context, tx *sql.Tx, visited []string) ([]contentSession, bool, error) {
+		if readAhead != nil {
+			for _, query := range idQueries {
+				readAhead(ctx, tx, query)
+			}
+		}
 		parts := append([]string(nil), queries...)
 		var args []any
 		if images {

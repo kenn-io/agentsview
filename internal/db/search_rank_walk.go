@@ -14,7 +14,7 @@ var searchTierMatches = 1 << 16
 
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.
-func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any) (int64, error) {
+func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any, readAhead func()) (int64, error) {
 	// The posting count bounds eligible matches before applying filters.
 	postingQuery := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
 	more, err := func() (bool, error) {
@@ -36,6 +36,9 @@ func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL 
 		return math.MinInt64, nil
 	}
 
+	if readAhead != nil {
+		readAhead()
+	}
 	query := strings.ReplaceAll(`SELECT messages_fts.rowid FROM messages_fts JOIN messages m2 ON messages_fts.rowid = m2.id JOIN sessions s2 ON m2.session_id = s2.id WHERE `+innerWhereSQL+` ORDER BY messages_fts.rowid DESC LIMIT 1 OFFSET ?`, "messages_fts", table)
 	rows, err := q.QueryContext(ctx, query, append(append([]any{}, args...), searchTierMatches)...)
 	if err != nil {

@@ -713,10 +713,14 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
+	warmPostings := func() {
+		query := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` ORDER BY rowid DESC LIMIT ?`, "messages_fts", ftsQuery.table)
+		db.readAhead(ctx, tx, query, f.Query, searchTierMatches+1)
+	}
 	var walk *searchRankWalk
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
-		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs)
+		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
@@ -724,6 +728,9 @@ func (db *DB) searchAttempt(
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
+	}
+	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
+		warmPostings()
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
 	if floor != math.MinInt64 {

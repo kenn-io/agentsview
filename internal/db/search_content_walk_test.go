@@ -353,7 +353,9 @@ func TestSubstringSessionNarrowerBranches(t *testing.T) {
 		{"combined rows", ContentSearchFilter{Sources: []string{"messages", "thinking"}}, substringCandidateFilters{message: substringFilter{sessions: "SELECT session_id FROM messages", rows: substringMaterializeLimit}, thinking: substringFilter{sessions: "SELECT session_id FROM messages", rows: 1}}, false},
 		{"failed events only", ContentSearchFilter{Sources: []string{"tool_result"}, FailedOnly: true}, substringCandidateFilters{toolEvent: materialized}, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, tc.c.sessionNarrower(tc.f, []string{"needle"}) != nil) })
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.c.sessionNarrower(tc.f, []string{"needle"}, nil) != nil)
+		})
 	}
 }
 
@@ -419,7 +421,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		{[]string{"needle", "missing"}, false},
 		{[]string{strings.Repeat("x", 50001)}, false},
 	} {
-		narrow := candidates.sessionNarrower(f, tc.literals)
+		narrow := candidates.sessionNarrower(f, tc.literals, nil)
 		kept, narrowed, err := narrow(ctx, snapshot.tx, visitedIDs)
 		require.NoError(t, err)
 		require.True(t, narrowed)
@@ -527,7 +529,7 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	c := substringCandidateFilters{sessions: sessions, message: substringFilter{sessions: "SELECT session_id FROM messages"}}
-	narrow := c.sessionNarrower(f, nil)
+	narrow := c.sessionNarrower(f, nil, nil)
 	got, narrowed, err := narrow(ctx, snapshot.tx, []string{"a"})
 	require.True(t, narrowed)
 	require.NoError(t, err)
@@ -542,7 +544,7 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	c.sessions, err = newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	assert.True(t, c.sessions.done)
-	got, narrowed, err = c.sessionNarrower(f, nil)(ctx, snapshot.tx, nil)
+	got, narrowed, err = c.sessionNarrower(f, nil, nil)(ctx, snapshot.tx, nil)
 	require.True(t, narrowed)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
