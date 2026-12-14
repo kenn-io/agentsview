@@ -7,12 +7,58 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const sidebarParentIndexRebuildLog = "rebuilding stale SQLite index idx_sessions_parent"
+
+func TestSidebarRecentRootsSelection(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		filter SessionFilter
+		want   bool
+	}{
+		{"default", SessionFilter{}, true},
+		{"sidebar defaults", SessionFilter{ExcludeOneShot: true, ExcludeAutomated: true, IncludeEmpty: true, IncludeChildren: true, IncludeOrphans: true, SidebarTree: true, Limit: 500}, true},
+		{"all scopes", SessionFilter{AutomatedScope: "all", Termination: "all"}, true},
+		{"cursor", SessionFilter{Cursor: "next"}, false},
+		{"starred", SessionFilter{Starred: true}, false},
+		{"ids", SessionFilter{IDs: []string{}}, false},
+		{"session", SessionFilter{SessionID: "session"}, false},
+		{"project", SessionFilter{Project: "project"}, false},
+		{"project labels", SessionFilter{ProjectLabels: []string{}}, false},
+		{"excluded project", SessionFilter{ExcludeProject: "project"}, false},
+		{"machine", SessionFilter{Machine: "machine"}, false},
+		{"folder", SessionFilter{StartFolders: []string{"folder"}}, false},
+		{"branch", SessionFilter{GitBranch: "branch"}, false},
+		{"exact branch", SessionFilter{GitBranchExact: "branch"}, false},
+		{"agent", SessionFilter{Agent: "agent"}, false},
+		{"date", SessionFilter{Date: "2024-01-01"}, false},
+		{"date from", SessionFilter{DateFrom: "2024-01-01"}, false},
+		{"date to", SessionFilter{DateTo: "2024-01-01"}, false},
+		{"active since", SessionFilter{ActiveSince: "2024-01-01"}, false},
+		{"exclude active since", SessionFilter{ExcludeActiveSince: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)}, false},
+		{"minimum messages", SessionFilter{MinMessages: 1}, false},
+		{"maximum messages", SessionFilter{MaxMessages: 1}, false},
+		{"minimum user messages", SessionFilter{MinUserMessages: 1}, false},
+		{"automated scope", SessionFilter{AutomatedScope: "automated"}, false},
+		{"outcome", SessionFilter{Outcome: []string{"completed"}}, false},
+		{"health", SessionFilter{HealthGrade: []string{"A"}}, false},
+		{"tool failures", SessionFilter{MinToolFailures: new(1)}, false},
+		{"secret", SessionFilter{HasSecret: true}, false},
+		{"label", SessionFilter{Labels: []string{"label"}}, false},
+		{"model", SessionFilter{Model: "model"}, false},
+		{"pull request", SessionFilter{PR: PRFilter{Repository: "owner/repo"}}, false},
+		{"termination", SessionFilter{Termination: "clean"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, sidebarUseRecentRoots(tt.filter))
+		})
+	}
+}
 
 func captureLog(t *testing.T) *bytes.Buffer {
 	t.Helper()

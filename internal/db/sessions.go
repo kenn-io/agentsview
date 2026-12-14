@@ -1013,6 +1013,17 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 	}
 }
 
+func sidebarUseRecentRoots(f SessionFilter) bool {
+	return f.Cursor == "" && !f.Starred && f.IDs == nil && f.SessionID == "" &&
+		f.Project == "" && f.ProjectLabels == nil && f.ExcludeProject == "" && f.Machine == "" &&
+		len(f.StartFolders) == 0 && f.GitBranch == "" && f.GitBranchExact == "" && f.Agent == "" &&
+		f.Date == "" && f.DateFrom == "" && f.DateTo == "" && f.ActiveSince == "" &&
+		f.MinMessages == 0 && f.MaxMessages == 0 && f.MinUserMessages == 0 && f.ExcludeActiveSince.IsZero() &&
+		(f.AutomatedScope == "" || f.AutomatedScope == "all") && len(f.Outcome) == 0 &&
+		len(f.HealthGrade) == 0 && f.MinToolFailures == nil && !f.HasSecret && len(f.Labels) == 0 &&
+		f.Model == "" && f.PR.IsZero() && (f.Termination == "" || f.Termination == "all")
+}
+
 func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebarPredicates) (string, []any) {
 	pageBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(predicates.rootArgs))
 	cursorWhere := ""
@@ -1258,7 +1269,7 @@ func (db *DB) getSidebarSessionIndexPage(
 		})
 	}
 	group.Go(func() error {
-		if f.Cursor == "" && !f.Starred {
+		if sidebarUseRecentRoots(f) {
 			var err error
 			roots, err = db.sidebarFirstRootPage(groupCtx, f, predicates, 4*(f.Limit+1))
 			if err != nil || roots != nil {
