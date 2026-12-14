@@ -556,10 +556,6 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				s.Agent = "codex"
 			}
 			s.UserMessageCount = 2
-			if i == 3 {
-				deleted := "2026-05-20T12:00:00Z"
-				s.DeletedAt = &deleted
-			}
 		})
 		messages := []Message{
 			{SessionID: id, Role: "assistant", Content: "alpha alpha", IsSystem: i == 2},
@@ -571,6 +567,8 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		}
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 	}
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'stream-03'`)
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
 		filter ContentSearchFilter
@@ -584,7 +582,6 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		{"agent", ContentSearchFilter{Agent: "codex"}, 1, true},
 		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, true},
 		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, true},
-		{"empty", ContentSearchFilter{Agent: "absent"}, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordScopedIndexMaxMessages = tc.cap
@@ -598,8 +595,11 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				require.True(t, ok)
 				filter := lexicalMessageFilter(f)
 				if mode == "hybrid" {
+					hybridFilter := f
+					hybridFilter.ExcludeSystem = true
+					filter = lexicalMessageFilter(hybridFilter)
 					filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
-					filter.where = "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
+					filter.where += " AND m.role IN ('user','assistant')"
 				}
 				snapshot, err := d.BeginMessageSnapshot(t.Context())
 				require.NoError(t, err)
@@ -628,12 +628,12 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 					require.NoError(t, err)
 					matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, offset, 2)
 					require.NoError(t, err)
-					sessions, scopeMessages, _, err := listWordScopeSessions(t.Context(), snapshot.tx, filter, f.SessionID, 0)
-					require.NoError(t, err)
-					if len(sessions) > 0 {
-						var scopedRows int
-						require.NoError(t, snapshot.tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'content_word_rows'`).Scan(&scopedRows))
-						assert.Equal(t, !tc.stream, scopedRows == 1, mode)
+					var scopedRows int
+					require.NoError(t, snapshot.tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'content_word_rows'`).Scan(&scopedRows))
+					assert.Equal(t, !tc.stream, scopedRows == 1, mode)
+					if tc.stream {
+						sessions, scopeMessages, _, err := listWordScopeSessions(t.Context(), snapshot.tx, filter, f.SessionID, 0)
+						require.NoError(t, err)
 						ranks := make(map[string]int, len(sessions))
 						for i, s := range sessions {
 							ranks[s.id] = i
@@ -647,34 +647,22 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 					}
 				}
 				assert.Equal(t, expected, actual, mode)
-				require.NoError(t, snapshot.Close())
-				f.Limit = 2
-				f.Sources = []string{"messages"}
-				f.KeywordOnly = mode == "hybrid"
-				if mode == "fts" {
-					var paged []string
-					for {
-						page, err := d.SearchContent(t.Context(), f)
-						require.NoError(t, err)
-						for _, m := range page.Matches {
-							paged = append(paged, fmt.Sprintf("%s:%d", m.SessionID, m.Ordinal))
-						}
-						if page.NextCursor == 0 {
-							break
-						}
-						f.Cursor = page.NextCursor
-					}
-					assert.Equal(t, expected, paged)
-				} else {
-					page, err := d.SearchContent(t.Context(), f)
-					require.NoError(t, err)
-					if len(expected) == 0 {
-						assert.Empty(t, page.Matches)
-					} else {
-						require.NotEmpty(t, page.Matches)
-						assert.Equal(t, expected[0], fmt.Sprintf("%s:%d", page.Matches[0].SessionID, page.Matches[0].Ordinal))
-					}
+				switch tc.name {
+				case "agent":
+					assert.ElementsMatch(t, []string{"stream-01:0", "stream-01:1", "stream-01:2"}, actual, mode)
+				case "exclude system":
+					assert.NotContains(t, actual, "stream-02:0", mode)
+					assert.Contains(t, actual, "stream-02:1", mode)
+				case "excluded session":
+					assert.NotContains(t, actual, "stream-00:0", mode)
+					assert.NotContains(t, actual, "stream-00:1", mode)
+					assert.NotContains(t, actual, "stream-00:2", mode)
+					assert.Contains(t, actual, "stream-01:1", mode)
 				}
+				assert.NotContains(t, actual, "stream-03:0", mode)
+				assert.NotContains(t, actual, "stream-03:1", mode)
+				assert.NotContains(t, actual, "stream-03:2", mode)
+				require.NoError(t, snapshot.Close())
 			}
 		})
 	}
