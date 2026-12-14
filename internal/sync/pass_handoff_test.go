@@ -226,7 +226,7 @@ func liveSyncDuringSyncAll(t *testing.T) {
 	assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
 }
 
-func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
+func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
@@ -260,19 +260,15 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	releaseFirst()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
-	require.Error(t, requireReceiveWithin(t, done, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.Nil(t, session.SourceMissingAt)
+	assert.NotNil(t, session.SourceMissingAt)
 	liveSession, err := archive.GetSessionFull(t.Context(), "live")
 	require.NoError(t, err)
 	require.NotNil(t, liveSession)
 	assert.Nil(t, liveSession.SourceMissingAt)
-	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
-	session, err = archive.GetSessionFull(t.Context(), "missing")
-	require.NoError(t, err)
-	assert.NotNil(t, session.SourceMissingAt)
 }
 
 func TestHandoffKeepsPreferredKiroSession(t *testing.T) {

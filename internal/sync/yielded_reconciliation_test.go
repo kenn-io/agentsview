@@ -34,7 +34,7 @@ func (s *yieldedHookSpool) Candidate(ctx context.Context, agent parser.AgentType
 	return s.reconciliationSpoolStore.Candidate(ctx, agent, identity)
 }
 
-func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
+func TestYieldedReconciliationRefreshesReplacementProof(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		live, oldCandidate bool
@@ -58,11 +58,16 @@ func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Join(otherRoot, "project", "other-root-session.jsonl")))
 			}
 			factory := engine.reconciliationSpoolFactory
+			firstSpool := true
 			engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 				spool, err := factory(ctx, path)
 				if err != nil {
 					return nil, err
 				}
+				if !firstSpool {
+					return spool, nil
+				}
+				firstSpool = false
 				candidate := ""
 				if tc.oldCandidate {
 					candidate = old
@@ -80,54 +85,18 @@ func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
 					require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 				}}, nil
 			}
-			err := engine.ReconcileWatchRoots(t.Context(), []string{root, otherRoot}, false)
-			var retryRoots []string
-			if tc.live {
-				// The live sync repoints ownership, so no stale proof remains.
-				require.NoError(t, err)
-			} else {
-				var incomplete *incompleteReconciliationError
-				require.ErrorAs(t, err, &incomplete)
-				assert.True(t, incomplete.ReconciliationRetryYieldOnly())
-				retryRoots = incomplete.ReconciliationRetryRoots()
-				assert.ElementsMatch(t, []string{root, otherRoot}, retryRoots)
-				plans, _ := engine.resolveReconciliationPlans(t.Context(), "", retryRoots, false, false)
-				var scopes []reconciliationProviderScope
-				for _, plan := range plans {
-					require.NoError(t, plan.err)
-					for _, scope := range plan.plan.Scopes {
-						scopes = append(scopes, reconciliationProviderScope{
-							agent: plan.agent, roots: scope.RetryRoots,
-							proofScopes:                scope.PhysicalProofScopes,
-							coverageIdentities:         scope.CoverageIdentities,
-							requiredCoverageIdentities: plan.plan.RequiredCoverageIdentities,
-						})
-					}
-				}
-				spool, err := factory(t.Context(), database.Path())
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
-				ctx := withHandoffPass(t.Context())
-				handoffPassFrom(ctx).yielded.Store(true)
-				engine.syncMu.Lock()
-				_, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
-				engine.syncMu.Unlock()
-				require.NoError(t, err)
-				assert.ElementsMatch(t, []string{root, otherRoot}, withheld)
-			}
+			require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root, otherRoot}, false))
 			session, err := database.GetSessionFull(t.Context(), "moved-session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
-			assert.Nil(t, session.SourceMissingAt)
 			if tc.live {
+				assert.Nil(t, session.SourceMissingAt)
 				assert.Equal(t, filepath.Join(root, "new", "moved-session.jsonl"), *session.FilePath)
-			}
-			engine.reconciliationSpoolFactory = factory
-			if !tc.live {
-				require.NoError(t, engine.ReconcileWatchRoots(t.Context(), retryRoots, false))
-				session, err = database.GetSessionFull(t.Context(), "moved-session")
-				require.NoError(t, err)
+			} else {
 				assertSourceMissingState(t, session)
+				other, err := database.GetSessionFull(t.Context(), "other-root-session")
+				require.NoError(t, err)
+				assertSourceMissingState(t, other)
 			}
 		})
 	}
@@ -177,7 +146,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	}
 	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
 	require.NoError(t, err)
-	assert.Equal(t, 2*db.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, 2*db.WatchReconcileSourcePageSize+1, deleted)
 	assert.True(t, state.yielded.Load())
 }
 
@@ -218,9 +187,57 @@ func TestTombstoneOwnershipPagesHandOffLiveWork(t *testing.T) {
 	ctx := withHandoffPass(t.Context())
 	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, db.WatchReconcileSourcePageSize+1, deleted)
 	assert.True(t, handoffPassFrom(ctx).yielded.Load())
 	session, err := database.GetSessionFull(t.Context(), fmt.Sprintf("session-%04d", db.WatchReconcileSourcePageSize))
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assertSourceMissingState(t, session)
+}
+
+func TestTombstoneOwnershipPagesRefreshReplacementAfterHandoff(t *testing.T) {
+	database := openTestDB(t)
+	root := t.TempDir()
+	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
+	for i := range db.WatchReconcileSourcePageSize + 1 {
+		id := fmt.Sprintf("session-%04d", i)
+		path := filepath.Join(root, "old", id+".jsonl")
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
+		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
+	}
+	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", sources))
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	spool, err := engine.reconciliationSpoolFactory(t.Context(), database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
+	id := fmt.Sprintf("session-%04d", db.WatchReconcileSourcePageSize)
+	staged := writeClaudeProjectSession(t, t.TempDir(), "new", id)
+	replacement := filepath.Join(root, "new", id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(replacement), 0o755))
+	done := make(chan error, 1)
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	calls := 0
+	engine.lstat = func(path string) (os.FileInfo, error) {
+		calls++
+		if calls == 1 {
+			go func() {
+				engine.syncMu.LockLive()
+				defer engine.syncMu.Unlock()
+				done <- os.Rename(staged, replacement)
+			}()
+			require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+		}
+		return os.Lstat(path)
+	}
+	ctx := withHandoffPass(t.Context())
+	handoffPassFrom(ctx).yielded.Store(true)
+	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
+	require.NoError(t, err)
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
+	session, err := database.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)

@@ -147,6 +147,11 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 		var provider parser.Provider
 		var replacementIndex reconciliationSpoolStore
 		ownsReplacementIndex := false
+		defer func() {
+			if ownsReplacementIndex {
+				retErr = errors.Join(retErr, replacementIndex.CloseAndRemove(ctx))
+			}
+		}()
 		hasNonAuthoritativeScopes := false
 		if spool != nil {
 			hasNonAuthoritativeScopes, err = spool.HasNonAuthoritativeScopes(ctx, agent)
@@ -222,8 +227,15 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							"list %s watch source ownership: %w", agent, err,
 						)
 					}
-					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 {
-						e.handoffLive(ctx)
+					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && e.handoffLive(ctx) {
+						if ownsReplacementIndex {
+							err := replacementIndex.CloseAndRemove(ctx)
+							ownsReplacementIndex = false
+							if err != nil {
+								return deleted, withheldRoots, err
+							}
+						}
+						replacementIndex = nil
 					}
 					if len(page) == 0 {
 						queryIndex++
@@ -334,14 +346,14 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						// UUID can exist as both a live dated copy and a flat
 						// archived copy sharing one discovery identity. Both resolve
 						// through a bounded per-source index lookup: the streamed
-						// pass's spool when it covers every configured root, else a
-						// lazily built disk-backed index (at most one per pass).
+						// pass's spool when it covers every configured root and
+						// has not yielded, else a fresh disk-backed index.
 						replacementIdentity := reconciliationReplacementIdentity(
 							agent, ownership.FilePath,
 						)
 						if replacementIdentity != "" && provider != nil {
 							if replacementIndex == nil {
-								if spool != nil {
+								if spool != nil && (state == nil || !state.yielded.Load()) {
 									if !allProviderRootsCovered {
 										// A scoped pass cannot prove that a same-identity
 										// replacement does not exist under another configured root.
@@ -366,13 +378,6 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 											codexReplacementIndexBuild()
 									}
 									ownsReplacementIndex = true
-									defer func() {
-										if ownsReplacementIndex {
-											retErr = errors.Join(
-												retErr, replacementIndex.CloseAndRemove(ctx),
-											)
-										}
-									}()
 								}
 							}
 							replacement, found, lookupErr := replacementIndex.Candidate(
@@ -386,9 +391,6 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							if found && !sameReconciliationSourcePath(
 								replacement.Path, ownership.FilePath,
 							) {
-								continue
-							}
-							if withholdIfYielded() {
 								continue
 							}
 						}
