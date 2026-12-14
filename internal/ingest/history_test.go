@@ -1,6 +1,8 @@
 package ingest_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -802,4 +804,37 @@ func TestClaudeIncompleteRewriteStoragePolicies(t *testing.T) {
 			assert.Equal(t, ingest.HistoryPreserve, result.Action)
 		})
 	}
+}
+
+// cancelOnCheck cancels a real context during reconciliation, without relying
+// on timing or a large allocation to race the comparison.
+type cancelOnCheck struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+	limit  int
+}
+
+func (c *cancelOnCheck) Err() error {
+	c.checks++
+	if c.checks == c.limit {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestClaudeIncompleteRewriteComparisonPropagatesCancellation(t *testing.T) {
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := &cancelOnCheck{Context: base, cancel: cancel, limit: 8}
+	size := int64(1000)
+	session := db.Session{ID: "session", Agent: "claude", FileSize: &size}
+	message := db.Message{Role: "assistant", Content: "response", SourceUUID: "a1"}
+	for i := range 100 {
+		message.ToolCalls = append(message.ToolCalls, db.ToolCall{ToolUseID: fmt.Sprintf("tool-%d", i)})
+	}
+	candidate := ingest.Candidate{Session: session, Messages: []db.Message{message}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: true, File: parser.FileInfo{Size: 500}}}}
+	_, err := ingest.ReconcileProviderHistory(ctx, candidate, &ingest.PriorSession{Session: session, Messages: []db.Message{message}}, ingest.ContentOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, base.Err(), context.Canceled)
 }

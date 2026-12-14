@@ -181,3 +181,32 @@ func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) 
 	require.NoError(t, err)
 	assert.NotNil(t, good3)
 }
+
+func TestWriteBatchBulkFlushesBeforeIncompleteClaude(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 2
+	now := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
+	makePending := func(id string, truncated bool) pendingWrite {
+		return pendingWrite{
+			sess: parser.ParsedSession{
+				ID: id, Project: "sample", Machine: "local", Agent: parser.AgentClaude,
+				StartedAt: now, EndedAt: now, MessageCount: 1, UserMessageCount: 1,
+				IsTruncated: truncated, File: parser.FileInfo{Path: "/synthetic/" + id + ".jsonl", Size: 64},
+			},
+			msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "hello", Timestamp: now}},
+		}
+	}
+	batch := []pendingWrite{makePending("complete", false), makePending("torn-1", true), makePending("torn-2", true)}
+	outcome := engine.writeBatchBulkWithOutcomeContext(ctx, batch, false)
+	require.NoError(t, outcome.err)
+	require.Equal(t, 3, outcome.writtenSessions)
+	assert.Equal(t, int64(3), engine.phaseStats.Batches.Load(), "each incomplete session must prepare after the preceding write is flushed")
+	for _, pw := range batch {
+		stored, err := database.GetSession(ctx, pw.sess.ID)
+		require.NoError(t, err)
+		assert.NotNil(t, stored)
+	}
+}
