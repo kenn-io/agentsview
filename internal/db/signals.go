@@ -501,21 +501,17 @@ func (db *DB) BackfillSignals(
 	ctx context.Context,
 	computeFn func(ctx context.Context, sessionID string) error,
 ) error {
-	db.mu.Lock()
 	var done int
-	if err := db.getWriter().QueryRow(ctx,
+	if err := db.getReader().QueryRowContext(ctx,
 		`SELECT count(*)
 		 FROM stats
 		 WHERE key = ? AND value != 0`,
 		signalsBackfillMarker,
 	).Scan(&done); err != nil {
-		db.mu.Unlock()
 		return fmt.Errorf(
 			"probing signals backfill marker: %w", err,
 		)
 	}
-	db.mu.Unlock()
-
 	// Filter on the stored signal version even when the completion
 	// marker is unset: quality_signal_version defaults to 0, so
 	// sessions that never had signals computed always qualify, while
