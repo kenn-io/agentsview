@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type countingReadAheadQuerier struct {
+	messageRowsQuerier
+	queries int
+}
+
+func (q *countingReadAheadQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.queries++
+	return q.messageRowsQuerier.QueryContext(ctx, query, args...)
+}
 
 func observeReadAhead(t *testing.T) *atomic.Int64 {
 	t.Helper()
@@ -80,7 +91,9 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 		require.True(t, ok)
 		releases = append(releases, release)
 	}
-	d.readAhead(t.Context(), tx, ids)
+	q := &countingReadAheadQuerier{messageRowsQuerier: tx}
+	d.readAhead(t.Context(), q, ids)
+	assert.Zero(t, q.queries)
 	assert.Zero(t, rowsRead.Load())
 	for _, release := range releases {
 		release()

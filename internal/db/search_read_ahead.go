@@ -28,6 +28,11 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 	if readAheadCalled != nil {
 		readAheadCalled()
 	}
+	firstRelease, ok := db.readAheads.tryAcquire(readAheadSlots)
+	if !ok {
+		return
+	}
+	defer firstRelease()
 	ids, err := func() ([]int64, error) {
 		rows, err := q.QueryContext(ctx, idsSQL, args...)
 		if err != nil {
@@ -66,14 +71,20 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 		release func()
 	}
 	var workers []worker
-	for range min(readAheadSlots, len(ids)/readAheadSamples) {
-		release, ok := db.readAheads.tryAcquire(readAheadSlots)
-		if !ok {
-			break
+	for i := range min(readAheadSlots, len(ids)/readAheadSamples) {
+		var release func()
+		if i > 0 {
+			var ok bool
+			release, ok = db.readAheads.tryAcquire(readAheadSlots)
+			if !ok {
+				break
+			}
 		}
 		conn, err := db.getReader().tryConn(ctx)
 		if err != nil || conn == nil {
-			release()
+			if release != nil {
+				release()
+			}
 			break
 		}
 		workers = append(workers, worker{conn, release})
@@ -81,7 +92,9 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 	var wg sync.WaitGroup
 	for i, w := range workers {
 		wg.Go(func() {
-			defer w.release()
+			if w.release != nil {
+				defer w.release()
+			}
 			defer w.conn.Close()
 			var read int64
 			defer func() {
