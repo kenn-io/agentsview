@@ -49,7 +49,7 @@ require (
 	go.kenn.io/docbank v0.20.0
 	go.kenn.io/kata v0.26.0
 	go.kenn.io/kit v0.67.0
-	go.yaml.in/yaml/v3 v3.0.6
+	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.64.0
