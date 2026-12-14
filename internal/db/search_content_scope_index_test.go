@@ -121,7 +121,7 @@ func listScopeIDs(t *testing.T, d *DB, f ContentSearchFilter) []string {
 	require.NoError(t, err)
 	defer func() { _ = snapshot.Close() }()
 	where, args := contentScopeWhere(f)
-	sessions, err := listScopeSessions(t.Context(), snapshot.tx, where, args, f.SessionID)
+	sessions, _, err := listScopeSessions(t.Context(), snapshot.tx, where, args, f.SessionID, 0)
 	require.NoError(t, err)
 	ids := make([]string, len(sessions))
 	for i, s := range sessions {
