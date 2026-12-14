@@ -50,13 +50,9 @@ func TestBuildSettleAfter(t *testing.T) {
 	build := func(missing, chunks int64, want ...string) {
 		t.Helper()
 		var inputs []string
-		enc := func(ctx context.Context, texts []string) ([][]float32, error) {
-			inputs = append(inputs, texts...)
-			return fakeBuildEncoder()(ctx, texts)
-		}
 		var progress BuildProgress
 		opts.Progress = func(p BuildProgress) { progress = p }
-		_, err := ix.Build(ctx, src, enc, gen, opts)
+		_, err := ix.Build(ctx, src, recordingEncoder(&inputs), gen, opts)
 		require.NoError(t, err)
 		assert.Equal(t, want, inputs)
 		assert.Equal(t, chunks, progress.Total)
@@ -106,11 +102,7 @@ func TestBuildSettleAfterSkipsDeferredPage(t *testing.T) {
 	}
 	src.rows = append(src.rows, fakeUnit{unit: userDoc("s", "z", 128, "new")})
 	var inputs []string
-	enc := func(ctx context.Context, texts []string) ([][]float32, error) {
-		inputs = append(inputs, texts...)
-		return fakeBuildEncoder()(ctx, texts)
-	}
-	_, err = ix.Build(ctx, src, enc, gen, opts)
+	_, err = ix.Build(ctx, src, recordingEncoder(&inputs), gen, opts)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"new"}, inputs)
 	missing, err := ix.MissingEmbeddedDocs(ctx, gen.Fingerprint(), nil)
