@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -40,8 +41,8 @@ import (
 //  3. Canonical provider probe: when input begins with a registered
 //     agent prefix, strip the prefix and ask that agent's source lookup
 //     so a truly canonical-but-unsynced ID still resolves.
-//  4. Raw provider probe: ask every file-backed agent plus Devin for a
-//     raw-ID source lookup; the first hit yields "<prefix><input>".
+//  4. Raw provider probe: resolve UUIDs across providers, preserving an
+//     exact ID and rejecting ambiguity; other IDs use the first hit.
 //  5. No match anywhere: returned unchanged with known=false.
 //
 // known reports whether resolution found evidence for the ID.
@@ -109,15 +110,28 @@ func resolveRawSessionID(
 	// the input via IsValidSessionID; agents that accept
 	// colon-bearing raw IDs (Kimi, OpenClaw, Kiro IDE) may
 	// match.
+	var diskMatches []string
+	isUUID := uuid.Validate(input) == nil
 	for _, def := range parser.Registry {
 		if !agentHasDiskSourceLookup(def) {
 			continue
 		}
 		for _, dir := range agentDirs[def.Type] {
 			if findAgentSourceFile(ctx, def, dir, input) != "" {
-				return def.IDPrefix + input, true, nil
+				id := def.IDPrefix + input
+				if !isUUID || id == input {
+					return id, true, nil
+				}
+				diskMatches = append(diskMatches, id)
+				break
 			}
 		}
+	}
+	if len(diskMatches) > 1 {
+		return "", false, ambiguousSessionIDError(input, diskMatches)
+	}
+	if len(diskMatches) == 1 {
+		return diskMatches[0], true, nil
 	}
 
 	return input, false, nil

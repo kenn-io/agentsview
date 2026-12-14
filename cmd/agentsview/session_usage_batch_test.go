@@ -89,6 +89,45 @@ func TestSessionUsageWaitBecomesAmbiguous(t *testing.T) {
 	assert.Contains(t, got, "/api/v1/sync/status")
 }
 
+func TestSessionUsageWaitMissingThenUniqueThenAmbiguous(t *testing.T) {
+	handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:" + ambiguousUsageRaw})
+	resolves, statuses := 0, 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/session-ids/resolve":
+			resolves++
+			switch resolves {
+			case 1:
+				writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+			case 2:
+				writeJSONResponse(w, `{"ids":["codex:`+ambiguousUsageRaw+`"],"raw_suffix":true}`)
+			default:
+				writeJSONResponse(w, `{"ids":["codex:`+ambiguousUsageRaw+`","pi:`+ambiguousUsageRaw+`"],"raw_suffix":true}`)
+			}
+			return
+		case "/api/v1/sync/status":
+			statuses++
+			if statuses == 1 {
+				writeJSONResponse(w, `{"sync_pending":true}`)
+			} else {
+				writeJSONResponse(w, `{}`)
+			}
+			return
+		default:
+			if resolves == 1 && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
+				http.NotFound(w, r)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: ambiguousUsageRaw, Wait: true, NoSync: true})
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.Equal(t, tokenUseExitErr, code)
+	assert.Equal(t, 3, resolves)
+}
+
 func TestSessionUsageWaitStartupRechecksBareUUID(t *testing.T) {
 	for _, tc := range []struct {
 		name, id                   string

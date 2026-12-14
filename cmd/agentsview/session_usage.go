@@ -395,7 +395,6 @@ func sessionUsageRetryError(wait bool, err error) error {
 
 func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool, extend func()) (string, error) {
 	started := false
-	recheckBareID := wait && resolvedID != "" && resolvedID != sessionID && uuid.Validate(sessionID) == nil
 	var lastProgress time.Time
 	var startErr error
 	startupCtx, cancelStartup := context.WithCancel(ctx)
@@ -418,6 +417,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 	}
 	id, err := backoff.Retry(ctx, func() (string, error) {
 		collectStart()
+		resolvedThisPoll := false
 		startup, stale, upgradePending, pending, progress, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
 		if statusErr != nil {
 			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
@@ -437,6 +437,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
 			if lookupErr == nil {
 				resolvedID = found
+				resolvedThisPoll = true
 			} else if !errors.Is(lookupErr, errSessionNotFound) {
 				return resolvedID, sessionUsageRetryError(wait, lookupErr)
 			} else if !pending {
@@ -447,7 +448,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			}
 		}
 		if resolvedID != "" && !startup && !stale && !upgradePending && (!pending || refresh) {
-			if recheckBareID {
+			if wait && !resolvedThisPoll && resolvedID != sessionID && uuid.Validate(sessionID) == nil {
 				found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
 				if lookupErr != nil {
 					return resolvedID, sessionUsageRetryError(wait, lookupErr)

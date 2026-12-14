@@ -145,6 +145,43 @@ func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 	assert.True(t, known, "disk probe found match")
 }
 
+func TestResolveSessionID_DiskProviderAmbiguity(t *testing.T) {
+	isolateAmbiguousUsageCLI(t)
+	d := newTestDB(t)
+	root := t.TempDir()
+	const raw = "33333333-3333-4333-8333-333333333333"
+	codex := filepath.Join(root, "codex", "2026", "04", "17")
+	pi := filepath.Join(root, "pi")
+	claude := filepath.Join(root, "claude")
+	for _, dir := range []string{codex, pi, claude} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(codex, "rollout-2026-04-17T10-00-00-"+raw+".jsonl"), []byte("{}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(pi, raw+".jsonl"), []byte("{}\n"), 0o600))
+	dirs := map[parser.AgentType][]string{parser.AgentCodex: {filepath.Join(root, "codex"), filepath.Join(root, "codex")}, parser.AgentPi: {pi}}
+	got, known, err := resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	require.ErrorContains(t, err, "codex:"+raw)
+	require.ErrorContains(t, err, "pi:"+raw)
+	assert.Empty(t, got)
+	assert.False(t, known)
+
+	delete(dirs, parser.AgentPi)
+	got, known, err = resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, "codex:"+raw, got)
+	assert.True(t, known)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(claude, "project"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(claude, "project", raw+".jsonl"), []byte("{}\n"), 0o600))
+	dirs[parser.AgentClaude] = []string{claude}
+	dirs[parser.AgentPi] = []string{pi}
+	got, known, err = resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+	assert.True(t, known)
+}
+
 func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 	d := newTestDB(t)
 	root := t.TempDir()
