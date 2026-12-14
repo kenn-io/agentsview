@@ -257,43 +257,29 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 }
 
-// QueueRestoredSession feeds the restored local source back through the same
-// path as a watcher event. Only sources inside enabled roots are eligible.
+// QueueRestoredSession feeds a restored local Claude source through the watcher.
 func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
 	if host, _ := parser.StripHostPrefix(id); host != "" {
 		return
 	}
 	def, ok := parser.AgentByPrefix(id)
-	if !ok {
+	if !ok || def.Type != parser.AgentClaude {
 		return
 	}
-	path := parser.ResolveSourceFilePath(d.database.GetSessionFilePath(ctx, id))
-	if !filepath.IsAbs(path) || (def.Type == parser.AgentClaude && path != filepath.Clean(path)) {
+	path := d.database.GetSessionFilePath(ctx, id)
+	if !filepath.IsAbs(path) || path != filepath.Clean(path) {
 		return
 	}
-	// Claude discovery accepts symlinked project directories. Reject a
-	// symlinked session file itself, but keep the lexical path so the
-	// provider classifies it under its configured root.
-	for _, root := range d.engine.ReconciliationRootsForAgent(string(def.Type)) {
-		if !filepath.IsAbs(root) || !pathWithinRoot(filepath.Clean(path), filepath.Clean(root)) {
+	for _, root := range d.engine.ReconciliationRootsForAgent(string(parser.AgentClaude)) {
+		if !filepath.IsAbs(root) || !pathWithinRoot(path, filepath.Clean(root)) {
 			continue
 		}
-		if def.Type == parser.AgentClaude {
-			info, err := os.Lstat(path)
-			if err != nil || !info.Mode().IsRegular() {
-				return
-			}
-		} else {
-			resolved, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return
-			}
-			resolvedRoot, err := filepath.EvalSymlinks(root)
-			if err != nil || !pathWithinRoot(filepath.Clean(resolved), filepath.Clean(resolvedRoot)) {
-				continue
-			}
+		// Discovery supports symlinked project directories, but do not follow
+		// a symlinked session file or queue a missing source for deletion.
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode().IsRegular() {
+			d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
 		}
-		d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
 		return
 	}
 }

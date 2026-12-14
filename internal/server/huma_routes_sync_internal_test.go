@@ -1617,6 +1617,8 @@ func (i *pendingRouteIngestion) RefreshSessionDuringStartupCatchup(_ context.Con
 	i.refreshedIDs = append(i.refreshedIDs, sessionID)
 }
 
+func (*pendingRouteIngestion) QueueRestoredSession(context.Context, string) {}
+
 func (i *pendingRouteIngestion) Pending() bool { return true }
 
 func (i *pendingRouteIngestion) FlushChanges(context.Context) (bool, error) {

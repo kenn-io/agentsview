@@ -20,12 +20,15 @@ import (
 func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		linked  bool
 		missing bool
-	}{{"changed", false}, {"missing", true}} {
+	}{{"regular", false, false}, {"symlinked", true, false}, {"missing", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			linked := t.TempDir()
-			require.NoError(t, os.Symlink(linked, filepath.Join(root, "project")))
+			if tc.linked {
+				linked := t.TempDir()
+				require.NoError(t, os.Symlink(linked, filepath.Join(root, "project")))
+			}
 			write := func(id string, prompts ...string) {
 				t.Helper()
 				b := testjsonl.NewSessionBuilder()
@@ -44,7 +47,12 @@ func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 			write("control", "first")
 			database := dbtest.OpenTestDB(t)
 			cfg := config.Config{Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, SyncInterval: time.Second}
-			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "local"})
+			for _, factory := range parser.ProviderFactories() {
+				if agent := factory.Definition().Type; agent != parser.AgentClaude {
+					cfg.DisabledAgents = append(cfg.DisabledAgents, agent)
+				}
+			}
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, DisabledAgents: cfg.DisabledAgents, Machine: "local", DisableFilesystemProjectDiscovery: true})
 			t.Cleanup(engine.Close)
 			engine.SyncAll(t.Context(), nil)
 			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
@@ -123,4 +131,22 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestQueueRestoredSessionIgnoresNonClaude(t *testing.T) {
+	root := t.TempDir()
+	container := filepath.Join(root, "state.db")
+	require.NoError(t, os.WriteFile(container, []byte("synthetic"), 0o600))
+	path := container + "#restored"
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	var batches []agentsync.WatchBatch
+	ingestion := newDaemonIngestionDeferred(t.Context(), config.Config{}, engine, database, nil, nil)
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) { batches = append(batches, batch) }}
+	dbtest.SeedSession(t, database, "hermes:restored", "project", func(s *db.Session) { s.FilePath = &path })
+	ingestion.QueueRestoredSession(t.Context(), "hermes:restored")
+	require.Empty(t, batches)
 }
