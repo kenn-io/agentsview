@@ -83,7 +83,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 	}
 }
 
-func TestReaderPoolRetainsConfiguredBurstConnections(t *testing.T) {
+func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
