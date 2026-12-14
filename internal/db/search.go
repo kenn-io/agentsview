@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
 )
 
@@ -19,6 +20,7 @@ const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
 	snippetTokenLength = 32
+	snippetMaxBytes    = 512
 )
 
 // recencySearchSessionLimit is a variable so tests can fill it with a few sessions.
@@ -518,7 +520,65 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	if cjk {
 		fingerprint = simpleFTSRuntimeConfig.fingerprint
 	}
-	return fmt.Sprintf("rank-v1|%s|%s|%s", id, token, fingerprint)
+	return fmt.Sprintf("rank-v2|%s|%s|%s", id, token, fingerprint)
+}
+
+// boundSnippet preserves the first highlight while bounding the complete markup.
+func boundSnippet(s string) string {
+	if len(s) <= snippetMaxBytes {
+		return s
+	}
+	const open, closeTag, ellipsis = "<mark>", "</mark>", "..."
+	start := 0
+	if mark := strings.Index(s, open); mark >= 0 {
+		start, _ = SnippetBounds(s, mark, mark+len(open), ContentSnippetRadius)
+		if start < len(ellipsis) {
+			start = 0
+		}
+	}
+	var out strings.Builder
+	if start > 0 {
+		out.WriteString(ellipsis)
+	}
+	// Reserve space for a closing tag and an omission marker.
+	budget := snippetMaxBytes - len(closeTag) - len(ellipsis)
+	inMark := false
+	remaining := s[start:]
+	for len(remaining) > 0 && out.Len() < budget {
+		if strings.HasPrefix(remaining, open) || strings.HasPrefix(remaining, closeTag) {
+			tag := open
+			if strings.HasPrefix(remaining, closeTag) {
+				tag = closeTag
+			}
+			if out.Len()+len(tag) > budget {
+				break
+			}
+			out.WriteString(tag)
+			inMark = tag == open
+			remaining = remaining[len(tag):]
+			continue
+		}
+		next := len(remaining)
+		for _, tag := range []string{open, closeTag} {
+			if i := strings.Index(remaining, tag); i >= 0 && i < next {
+				next = i
+			}
+		}
+		part := stringutil.SafeTruncate(remaining[:next], budget-out.Len())
+		out.WriteString(part)
+		remaining = remaining[len(part):]
+		if len(part) < next {
+			break
+		}
+	}
+	if inMark {
+		out.WriteString(closeTag)
+	}
+	if len(remaining) > 0 {
+		result := strings.TrimSuffix(out.String(), ellipsis)
+		return result + ellipsis
+	}
+	return out.String()
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
@@ -963,6 +1023,7 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
+		r.Snippet = boundSnippet(r.Snippet)
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
