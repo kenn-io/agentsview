@@ -18,18 +18,27 @@ import (
 )
 
 func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run(map[bool]string{false: "changed", true: "missing"}[missing], func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing bool
+	}{{"changed", false}, {"missing", true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			linked := t.TempDir()
+			require.NoError(t, os.Symlink(linked, filepath.Join(root, "project")))
 			write := func(id string, prompts ...string) {
 				t.Helper()
 				b := testjsonl.NewSessionBuilder()
 				for _, p := range prompts {
 					b.AddClaudeUser("2024-01-01T00:00:00Z", p)
 				}
-				path := filepath.Join(root, "project", id+".jsonl")
-				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
-				require.NoError(t, os.WriteFile(path, []byte(b.String()), 0644))
+				project := "project"
+				if id == "control" {
+					project = "control-project"
+				}
+				path := filepath.Join(root, project, id+".jsonl")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(b.String()), 0o644))
 			}
 			write("restored", "first")
 			write("control", "first")
@@ -66,14 +75,14 @@ func TestWatchRestoreRefreshesChangedSession(t *testing.T) {
 			require.Eventually(t, func() bool { return count("control") == 2 }, 20*time.Second, 100*time.Millisecond)
 			_, err := ingestion.FlushChanges(t.Context())
 			require.NoError(t, err)
-			if missing {
+			if tc.missing {
 				require.NoError(t, os.Remove(filepath.Join(root, "project", "restored.jsonl")))
 			}
 			request(http.MethodPost, "/api/v1/sessions/restored/restore")
 			_, err = ingestion.FlushChanges(t.Context())
 			require.NoError(t, err)
 			want := 2
-			if missing {
+			if tc.missing {
 				want = 1
 			}
 			require.Equal(t, want, count("restored"))
@@ -85,21 +94,33 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	external := filepath.Join(outside, "external.jsonl")
-	require.NoError(t, os.WriteFile(external, []byte("outside"), 0600))
-	link := filepath.Join(root, "link.jsonl")
-	paths := []string{external}
-	if os.Symlink(external, link) == nil {
-		paths = append(paths, link)
-	}
+	require.NoError(t, os.WriteFile(external, []byte("outside"), 0o600))
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	valid := filepath.Join(project, "valid.jsonl")
+	require.NoError(t, os.WriteFile(valid, []byte("valid"), 0o600))
+	link := filepath.Join(project, "link.jsonl")
+	require.NoError(t, os.Symlink(external, link))
 	database := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	var batches []agentsync.WatchBatch
 	ingestion := newDaemonIngestionDeferred(t.Context(), config.Config{}, engine, database, nil, nil)
 	ingestion.watchers = &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) { batches = append(batches, batch) }}
-	for _, path := range paths {
-		dbtest.SeedSession(t, database, "restored", "project", func(s *db.Session) { s.FilePath = &path })
-		ingestion.QueueRestoredSession(t.Context(), "restored")
-		require.Empty(t, batches)
+	for _, tc := range []struct {
+		name   string
+		path   string
+		queued bool
+	}{{"valid", valid, true}, {"outside", external, false}, {"file symlink", link, false}, {"unclean", project + string(filepath.Separator) + ".." + string(filepath.Separator) + "project" + string(filepath.Separator) + "valid.jsonl", false}, {"missing", filepath.Join(project, "missing.jsonl"), false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			batches = nil
+			dbtest.SeedSession(t, database, "restored", "project", func(s *db.Session) { s.FilePath = &tc.path })
+			ingestion.QueueRestoredSession(t.Context(), "restored")
+			if tc.queued {
+				require.Equal(t, []agentsync.WatchBatch{{Paths: []string{tc.path}}}, batches)
+			} else {
+				require.Empty(t, batches)
+			}
+		})
 	}
 }

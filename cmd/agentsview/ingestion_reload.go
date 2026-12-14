@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -267,23 +268,33 @@ func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
 		return
 	}
 	path := parser.ResolveSourceFilePath(d.database.GetSessionFilePath(ctx, id))
-	if !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) || (def.Type == parser.AgentClaude && path != filepath.Clean(path)) {
 		return
 	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return
-	}
+	// Claude discovery accepts symlinked project directories. Reject a
+	// symlinked session file itself, but keep the lexical path so the
+	// provider classifies it under its configured root.
 	for _, root := range d.engine.ReconciliationRootsForAgent(string(def.Type)) {
-		if !filepath.IsAbs(root) {
+		if !filepath.IsAbs(root) || !pathWithinRoot(filepath.Clean(path), filepath.Clean(root)) {
 			continue
 		}
-		resolvedRoot, err := filepath.EvalSymlinks(root)
-		if err == nil && pathWithinRoot(filepath.Clean(resolved), filepath.Clean(resolvedRoot)) &&
-			pathWithinRoot(filepath.Clean(path), filepath.Clean(root)) {
-			d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
-			return
+		if def.Type == parser.AgentClaude {
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				return
+			}
+		} else {
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return
+			}
+			resolvedRoot, err := filepath.EvalSymlinks(root)
+			if err != nil || !pathWithinRoot(filepath.Clean(resolved), filepath.Clean(resolvedRoot)) {
+				continue
+			}
 		}
+		d.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{path}})
+		return
 	}
 }
 
