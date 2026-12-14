@@ -337,6 +337,86 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
+func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
+	oldRare, oldBatch, oldLimit := termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit
+	termsRareHits, termsWalkFirstBatchSessions = 1, 1
+	t.Cleanup(func() {
+		termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit = oldRare, oldBatch, oldLimit
+	})
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 16 {
+		id := fmt.Sprintf("jump-%02d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-01T%02d:00:00Z", i))
+			s.UserMessageCount = 2
+			if i%2 == 0 {
+				s.RelationshipType = "subagent"
+				s.ParentSessionID = new("root")
+			}
+		})
+		body := "unrelated"
+		if i < 8 {
+			body = "needle"
+			if i < 4 {
+				body += " secondword"
+			}
+		}
+		insertMessages(t, d, userMsg(id, 0, body))
+		if i == 0 || i == 1 {
+			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
+			require.NoError(t, err)
+		} else if i == 2 || i == 3 {
+			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = '2026-05-01T02:00:00Z' WHERE id = ?`, id)
+			require.NoError(t, err)
+		}
+	}
+	// Reject the fallback's SUM(message_count) query to prove the jump fills a page.
+	conn, err := d.getReader().Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		return nil
+	}))
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 2}
+	terms := ParseContentSearchTerms(f.Pattern)
+	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+	require.NoError(t, err)
+	sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
+		if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+			return sqlite3.SQLITE_DENY
+		}
+		return sqlite3.SQLITE_OK
+	})
+	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+	sqlite.RegisterAuthorizer(nil)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	require.NoError(t, tx.Rollback())
+	for _, limit := range []int64{oldLimit, 2} {
+		substringMaterializeLimit = limit
+		for _, pattern := range []string{"needle", "needle secondword"} {
+			for _, scope := range []string{"all", "top", "subordinate"} {
+				for _, cursor := range []int{0, 1, 3} {
+					f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Limit: 2, Cursor: cursor}
+					snap, err := d.BeginMessageSnapshot(ctx)
+					require.NoError(t, err)
+					want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(pattern), nil)
+					require.NoError(t, err)
+					require.NoError(t, snap.Close())
+					got, err := d.SearchContent(ctx, f)
+					require.NoError(t, err)
+					assert.Equal(t, want, got, "limit=%d pattern=%s scope=%s cursor=%d", limit, pattern, scope, cursor)
+				}
+			}
+		}
+	}
+}
+
 func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
 	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
 	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 1, 1
@@ -419,8 +499,8 @@ func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
 	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 2)
-	// Each session listing and the fallback read message_count; the fallback path needs about 9 reads, a full walk about 19.
-	assert.LessOrEqual(t, messageCountReads.Load(), int64(12), "a first batch without matches should fall back to the full query")
+	// The jump relists candidate sessions before falling back; a full walk needs about 19 reads.
+	assert.LessOrEqual(t, messageCountReads.Load(), int64(17), "a first batch without matches should avoid a full walk")
 }
 
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
