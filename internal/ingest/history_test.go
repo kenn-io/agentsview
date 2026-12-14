@@ -683,3 +683,33 @@ func TestReconcileProviderHistoryClaudeIncompleteRewrite(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeIncompleteRewriteEqualCount(t *testing.T) {
+	user := db.Message{Role: "user", Content: "question", SourceUUID: "u1"}
+	old := db.Message{Role: "assistant", Content: "partial response", SourceUUID: "a2", ClaudeMessageID: "m1", TokenUsage: []byte(`{"output_tokens":20}`)}
+	partial := db.Message{Role: "assistant", Content: "partial", SourceUUID: "a1", ClaudeMessageID: "m1", TokenUsage: []byte(`{"output_tokens":10}`)}
+	session := db.Session{ID: "session", Agent: "claude"}
+	for _, tc := range []struct {
+		name      string
+		policy    config.ArchiveContent
+		messages  []db.Message
+		truncated bool
+		want      ingest.HistoryAction
+	}{
+		{"partial", config.ArchiveContentFull, []db.Message{user, partial}, true, ingest.HistoryPreserve},
+		{"usage only", config.ArchiveContentUsage, []db.Message{user, partial}, true, ingest.HistoryPreserve},
+		{"transcripts", config.ArchiveContentTranscripts, []db.Message{user, partial}, true, ingest.HistoryPreserve},
+		{"complete edit", config.ArchiveContentFull, []db.Message{user, partial}, false, ingest.HistoryReplace},
+		{"changed prefix", config.ArchiveContentFull, []db.Message{{Role: "user", Content: "changed", SourceUUID: "u1"}, partial}, true, ingest.HistoryReplace},
+		{"changed response", config.ArchiveContentFull, []db.Message{user, {Role: "assistant", Content: "different", SourceUUID: "a1", ClaudeMessageID: "m1"}}, true, ingest.HistoryReplace},
+		{"identical", config.ArchiveContentFull, []db.Message{user, old}, true, ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stored := db.ProjectSessionForStoragePolicy(session, []db.Message{user, old}, tc.policy)
+			candidate := ingest.Candidate{Session: session, Messages: tc.messages, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: tc.truncated}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: stored}, ingest.ContentOptions{ArchiveContent: tc.policy})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+		})
+	}
+}

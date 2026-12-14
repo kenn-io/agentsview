@@ -13211,7 +13211,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 		_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
 		if stored != nil && stored.FilePath != nil && candidate.Session.FilePath != nil &&
-			sameReconciliationSourcePath(*stored.FilePath, *candidate.Session.FilePath) && len(projected) < stored.MessageCount {
+			sameReconciliationSourcePath(*stored.FilePath, *candidate.Session.FilePath) && len(projected) <= stored.MessageCount {
 			prior = &ingest.PriorSession{Session: *stored, LoadMessages: func(ctx context.Context) ([]db.Message, error) {
 				return store.GetAllMessages(ctx, candidate.Session.ID)
 			}}

@@ -10,9 +10,13 @@ to handle a data-version change.
 
 When a Claude transcript has an incomplete final record, a shorter reparse of
 the same source that matches the archived prefix leaves the complete archived
-transcript in place. The archive keeps its previous source fingerprint so a
-later file change retries the import. Complete replacements and changed prefixes
-still import.
+transcript in place. It also preserves an equal-count reparse when its final
+merged Claude response is a prefix of the stored response with the same message
+ID. Usage-only archives have no text to compare, so they use different source
+record IDs for that final response as evidence of an incomplete merge. The
+archive keeps its previous source fingerprint so a later file change retries the
+import. Complete replacements and changed prefixes still import when text is
+retained.
 
 Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 

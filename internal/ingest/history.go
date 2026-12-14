@@ -94,8 +94,8 @@ func ReconcileProviderHistory(
 			return HistoryResult{}, err
 		}
 		prior.LoadMessages = nil
-		if len(projected) < len(prior.Messages) {
-			matches := true
+		if len(projected) <= len(prior.Messages) {
+			matches := len(projected) < len(prior.Messages)
 			for i, msg := range projected {
 				msg = sanitizedForArchiveCompare(msg)
 				old := prior.Messages[i]
@@ -103,6 +103,12 @@ func ReconcileProviderHistory(
 					continue
 				}
 				if i == len(projected)-1 && msg.Role == old.Role && msg.ClaudeMessageID != "" && msg.ClaudeMessageID == old.ClaudeMessageID && strings.HasPrefix(old.Content, msg.Content) {
+					if len(projected) == len(prior.Messages) {
+						// Usage-only archives have no content to compare. Distinct source
+						// records identify a partial merged response in that policy.
+						matches = len(msg.Content) < len(old.Content) ||
+							(options.ArchiveContent.UsageOnly() && msg.SourceUUID != "" && old.SourceUUID != "" && msg.SourceUUID != old.SourceUUID)
+					}
 					continue
 				}
 				matches = false
