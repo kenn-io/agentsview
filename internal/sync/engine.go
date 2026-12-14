@@ -13746,6 +13746,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			return true
 		}
 		agent := pw.sess.Agent
+		if agent == parser.AgentClaude && pw.sess.IsTruncated {
+			return true
+		}
 		if ingest.RestoresPersistedToolResults(agent, pw.sess.File.Path) &&
 			hasUnresolvedPersistedToolResult(pw.msgs) {
 			return true

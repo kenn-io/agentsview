@@ -725,6 +725,7 @@ func TestClaudeIncompleteRewriteRetainsEvidence(t *testing.T) {
 	missingResult := old
 	missingResult.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: old.ToolCalls[0].InputJSON}}
 	changed := partial
+	changed.Content = "Work\n[Task: delete]"
 	changed.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"delete"}`}}
 	newUsage := old
 	newUsage.SourceUUID = "a3"
@@ -751,6 +752,36 @@ func TestClaudeIncompleteRewriteRetainsEvidence(t *testing.T) {
 			session := db.Session{ID: "session", Agent: "claude", FileSize: &size}
 			candidate := ingest.Candidate{Session: session, Messages: []db.Message{user, tc.current}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: tc.truncated, File: parser.FileInfo{Size: tc.size}}}}
 			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: []db.Message{user, tc.prior}}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+		})
+	}
+}
+
+func TestClaudeIncompleteRewriteTranscriptToolPath(t *testing.T) {
+	oldSize := int64(1000)
+	session := db.Session{ID: "session", Agent: "claude", FileSize: &oldSize}
+	oldDialogue, partialDialogue, changedDialogue := "inspect the file", "inspect", "delete"
+	old := db.Message{Role: "assistant", Content: "inspect the file\n[Read]", DialogueText: &oldDialogue, SourceUUID: "a2", ClaudeMessageID: "m1", OutputTokens: 20, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Read", FilePath: "/synthetic/file.go"}}}
+	partial := db.Message{Role: "assistant", Content: "inspect\n[Read]", DialogueText: &partialDialogue, SourceUUID: "a1", ClaudeMessageID: "m1", OutputTokens: 10, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Read", FilePath: "/synthetic/file.go"}}}
+	changedPath := partial
+	changedPath.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Read", FilePath: "/synthetic/other.go"}}
+	changedText := partial
+	changedText.DialogueText = &changedDialogue
+	for _, tc := range []struct {
+		name      string
+		message   db.Message
+		truncated bool
+		want      ingest.HistoryAction
+	}{
+		{"partial", partial, true, ingest.HistoryPreserve},
+		{"changed path", changedPath, true, ingest.HistoryReplace},
+		{"changed dialogue", changedText, true, ingest.HistoryReplace},
+		{"complete", partial, false, ingest.HistoryReplace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := ingest.Candidate{Session: session, Messages: []db.Message{tc.message}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: tc.truncated, File: parser.FileInfo{Size: 500}}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: []db.Message{old}}, ingest.ContentOptions{ArchiveContent: config.ArchiveContentTranscripts})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, result.Action)
 		})

@@ -19202,13 +19202,15 @@ func TestIncrementalSync_ClaudeIncompleteMergedFinalMessage(t *testing.T) {
 		name     string
 		policy   config.ArchiveContent
 		lastText string
+		readTool bool
 	}{
-		{"full additive", config.ArchiveContentFull, " response"},
-		{"usage additive", config.ArchiveContentUsage, " response"},
-		{"transcripts additive", config.ArchiveContentTranscripts, " response"},
-		{"full equal text", config.ArchiveContentFull, "partial"},
-		{"usage equal text", config.ArchiveContentUsage, "partial"},
-		{"transcripts equal text", config.ArchiveContentTranscripts, "partial"},
+		{"transcripts read tool", config.ArchiveContentTranscripts, " response", true},
+		{"full additive", config.ArchiveContentFull, " response", false},
+		{"usage additive", config.ArchiveContentUsage, " response", false},
+		{"transcripts additive", config.ArchiveContentTranscripts, " response", false},
+		{"full equal text", config.ArchiveContentFull, "partial", false},
+		{"usage equal text", config.ArchiveContentUsage, "partial", false},
+		{"transcripts equal text", config.ArchiveContentTranscripts, "partial", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := tc.policy
@@ -19219,6 +19221,11 @@ func TestIncrementalSync_ClaudeIncompleteMergedFinalMessage(t *testing.T) {
 			part := `{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"partial"}],"usage":{"input_tokens":1,"output_tokens":10}}}`
 			last := `{"type":"assistant","timestamp":"2024-01-01T00:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":" response"}],"usage":{"input_tokens":1,"output_tokens":20}}}`
 			last = strings.Replace(last, `"text":" response"`, `"text":"`+tc.lastText+`"`, 1)
+			if tc.readTool {
+				tool := `,{"type":"tool_use","id":"tool1","name":"Read","input":{"file_path":"/synthetic/file.go"}}`
+				part = strings.Replace(part, `}],"usage"`, `}`+tool+`],"usage"`, 1)
+				last = strings.Replace(last, `}],"usage"`, `}`+tool+`],"usage"`, 1)
+			}
 			original := testjsonl.JoinJSONL(first, part, last)
 			path := env.writeClaudeSession(t, "proj", "merged-rewrite.jsonl", original)
 			require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)

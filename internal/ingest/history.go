@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -96,7 +97,7 @@ func ReconcileProviderHistory(
 			return HistoryResult{}, err
 		}
 		prior.LoadMessages = nil
-		if claudeIncompleteLosesHistory(projected, prior.Messages, candidate.Parsed.Session.File.Size, prior.Session.FileSize) {
+		if claudeIncompleteLosesHistory(ctx, projected, prior.Messages, candidate.Parsed.Session.File.Size, prior.Session.FileSize, options.ArchiveContent) {
 			result.Candidate.Session = prior.Session
 			result.Candidate.Messages = prior.Messages
 			result.Action = HistoryPreserve
@@ -199,20 +200,23 @@ func ReconcileProviderHistory(
 // claudeIncompleteLosesHistory compares the retained prefix before treating a
 // truncated parse as a replacement. A shorter source and stable tool identities
 // provide evidence when rendered tool input makes text prefixes incomparable.
-func claudeIncompleteLosesHistory(current, prior []db.Message, size int64, oldSize *int64) bool {
+func claudeIncompleteLosesHistory(ctx context.Context, current, prior []db.Message, size int64, oldSize *int64, policy config.ArchiveContent) bool {
 	if len(current) > len(prior) {
 		return false
 	}
 	shrunk := oldSize != nil && size < *oldSize
 	lost := len(current) < len(prior)
 	for i, raw := range current {
+		if ctx.Err() != nil {
+			return false
+		}
 		msg, old := sanitizedForArchiveCompare(raw), prior[i]
 		if msg.Role != old.Role {
 			return false
 		}
 		last := i == len(current)-1
 		if msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
-			if ((shrunk || oldSize == nil) && claudeMissingResults(msg, old)) || (shrunk && msg.OutputTokens < old.OutputTokens) {
+			if ((shrunk || oldSize == nil) && claudeMissingResults(ctx, msg, old)) || (shrunk && msg.OutputTokens < old.OutputTokens) {
 				lost = true
 			}
 			continue
@@ -221,13 +225,15 @@ func claudeIncompleteLosesHistory(current, prior []db.Message, size int64, oldSi
 			return false
 		}
 		prefix := strings.HasPrefix(old.Content, msg.Content)
-		if !prefix && shrunk {
-			prefix = claudeToolPrefix(msg, old)
+		if shrunk && policy == config.ArchiveContentTranscripts && len(msg.ToolCalls) > 0 && msg.DialogueText != nil && old.DialogueText != nil {
+			prefix = claudeToolPrefix(ctx, msg, old, policy)
+		} else if !prefix && shrunk {
+			prefix = claudeToolPrefix(ctx, msg, old, policy)
 		}
 		if !prefix {
 			return false
 		}
-		if len(msg.Content) < len(old.Content) || ((shrunk || oldSize == nil) && claudeMissingResults(msg, old)) {
+		if len(msg.Content) < len(old.Content) || ((shrunk || oldSize == nil) && claudeMissingResults(ctx, msg, old)) {
 			lost = true
 		}
 		if msg.SourceUUID != old.SourceUUID && msg.SourceUUID != "" && old.SourceUUID != "" {
@@ -242,29 +248,52 @@ func claudeIncompleteLosesHistory(current, prior []db.Message, size int64, oldSi
 	return lost
 }
 
-func claudeMissingResults(current, prior db.Message) bool {
-	for _, old := range prior.ToolCalls {
-		for _, call := range current.ToolCalls {
-			if old.ToolUseID != "" && old.ToolUseID == call.ToolUseID &&
-				(old.ResultContentLength > call.ResultContentLength || len(old.ResultEvents) > len(call.ResultEvents)) {
-				return true
+func claudeMissingResults(ctx context.Context, current, prior db.Message) bool {
+	calls := make(map[string]db.ToolCall, len(current.ToolCalls))
+	for _, call := range current.ToolCalls {
+		if ctx.Err() != nil {
+			return false
+		}
+		if call.ToolUseID != "" {
+			if prev, ok := calls[call.ToolUseID]; ok {
+				call.ResultContentLength = min(call.ResultContentLength, prev.ResultContentLength)
+				if len(prev.ResultEvents) < len(call.ResultEvents) {
+					call.ResultEvents = prev.ResultEvents
+				}
 			}
+			calls[call.ToolUseID] = call
+		}
+	}
+	for _, old := range prior.ToolCalls {
+		if ctx.Err() != nil {
+			return false
+		}
+		if call, ok := calls[old.ToolUseID]; ok &&
+			(old.ResultContentLength > call.ResultContentLength || len(old.ResultEvents) > len(call.ResultEvents)) {
+			return true
 		}
 	}
 	return false
 }
 
-func claudeToolPrefix(current, prior db.Message) bool {
+func claudeToolPrefix(ctx context.Context, current, prior db.Message, policy config.ArchiveContent) bool {
 	if len(current.ToolCalls) == 0 || len(current.ToolCalls) > len(prior.ToolCalls) {
 		return false
 	}
 	for i, call := range current.ToolCalls {
-		if call.ToolUseID == "" || call.ToolUseID != prior.ToolCalls[i].ToolUseID || !claudeInputPrefix(call.InputJSON, prior.ToolCalls[i].InputJSON) {
+		if ctx.Err() != nil {
+			return false
+		}
+		old := prior.ToolCalls[i]
+		if call.ToolUseID == "" || call.ToolUseID != old.ToolUseID || call.ToolName != old.ToolName ||
+			call.FilePath != old.FilePath || !claudeInputPrefix(call.InputJSON, old.InputJSON) {
 			return false
 		}
 	}
+	if policy == config.ArchiveContentTranscripts && current.DialogueText != nil && prior.DialogueText != nil {
+		return strings.HasPrefix(*prior.DialogueText, *current.DialogueText)
+	}
 	// Rendered tool input may change in the middle of a cumulative response.
-	// Compare the dialogue before the first rendering, not the rendered input.
 	name := current.ToolCalls[0].ToolName
 	if name == "" {
 		return false
