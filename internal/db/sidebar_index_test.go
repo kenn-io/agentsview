@@ -326,18 +326,20 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 		{4, []string{"new", "tie-b", "tie-a"}, false},
 		{5, []string{"new", "tie-b", "tie-a", "old"}, true},
 	} {
-		rows, err := d.getReader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), predicates.rootArgs...)
-		require.NoError(t, err)
-		var ids []string
-		for rows.Next() {
-			var id, activity string
-			var short bool
-			require.NoError(t, rows.Scan(&id, &activity, &short))
-			assert.Equal(t, tt.short, short)
-			ids = append(ids, id)
-		}
-		require.NoError(t, rows.Err())
-		require.NoError(t, rows.Close())
-		assert.Equal(t, tt.ids, ids)
+		func() {
+			rows, err := d.getReader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), predicates.rootArgs...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var ids []string
+			for rows.Next() {
+				var id, activity string
+				var short bool
+				require.NoError(t, rows.Scan(&id, &activity, &short))
+				assert.Equal(t, tt.short, short)
+				ids = append(ids, id)
+			}
+			require.NoError(t, rows.Err())
+			assert.Equal(t, tt.ids, ids)
+		}()
 	}
 }
