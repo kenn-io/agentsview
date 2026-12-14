@@ -90,10 +90,11 @@ func ambiguousProviderIDs(raw string, ids []string) []string {
 		return nil
 	}
 	groups := make(map[string]bool)
+	candidates := parser.SessionIDCandidates(raw)
 	var matches []string
 	for _, id := range ids {
-		for _, candidate := range parser.SessionIDCandidates(raw) {
-			_, unhosted := parser.StripHostPrefix(id)
+		_, unhosted := parser.StripHostPrefix(id)
+		for _, candidate := range candidates {
 			if id == candidate || unhosted == candidate || strings.HasPrefix(id, candidate+"~") || strings.HasPrefix(unhosted, candidate+"~") {
 				groups[candidate] = true
 				matches = append(matches, id)
@@ -131,9 +132,6 @@ func resolveServiceSessionID(
 			return "", err
 		}
 		if err == nil {
-			if slices.Contains(ids, id) {
-				return id, nil
-			}
 			if matches := ambiguousProviderIDs(id, ids); len(matches) > 1 {
 				return "", ambiguousSessionIDError(id, matches)
 			}

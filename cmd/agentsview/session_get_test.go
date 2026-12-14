@@ -133,7 +133,6 @@ func TestResolveServiceSessionID(t *testing.T) {
 		wantGets   []string
 	}{
 		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
-		{name: "exact wins", ids: []string{"codex:abc", "abc"}, want: "abc"},
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "trashed exact", rawErr: db.ErrSessionTrashed, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
@@ -186,6 +185,10 @@ func TestResolveServiceSessionIDAmbiguousProviders(t *testing.T) {
 	assert.Contains(t, ambiguousSessionIDError(raw, []string{"1", "2", "3", "4", "5", "6"}).Error(), ", 6")
 	assert.Nil(t, ambiguousProviderIDs(raw, []string{"codex:" + raw, "host~codex:" + raw}))
 	assert.Nil(t, ambiguousProviderIDs(raw, []string{raw, "pi:" + raw}))
+	svc = &stubGetService{rawIDs: []string{"pi:" + raw, raw}}
+	id, err = resolveServiceSessionID(t.Context(), svc, raw)
+	require.NoError(t, err)
+	assert.Equal(t, raw, id)
 	assert.Equal(t, []string{"host~" + raw, "codex:" + raw}, ambiguousProviderIDs(raw, []string{"host~" + raw, "codex:" + raw}))
 	assert.Equal(t, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}, ambiguousProviderIDs(raw, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}))
 }

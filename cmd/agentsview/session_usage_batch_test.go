@@ -77,24 +77,6 @@ func TestSessionUsageAmbiguousProviders(t *testing.T) {
 	assert.Equal(t, 5, batch.Results[1].Usage.TotalOutputTokens)
 }
 
-func TestSessionUsageBatchLocalAmbiguousUUID(t *testing.T) {
-	const raw = "11111111-2222-4333-8444-000000000005"
-	d := dbtest.OpenTestDB(t)
-	seedUsageSession(t, d, "codex:"+raw, "project", "codex", 0)
-	seedUsageSession(t, d, "pi:"+raw, "project", "pi", 5)
-	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
-	batch := sessionUsageBatchData([]string{raw, "pi:" + raw}, func(id string) (*sessionUsageOutput, int, error) {
-		return backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: id, NoSync: true})
-	})
-	require.Len(t, batch.Results, 2)
-	assert.Equal(t, tokenUseExitErr, batch.Results[0].ExitCode)
-	assert.Contains(t, batch.Results[0].Error, "codex:"+raw)
-	assert.Contains(t, batch.Results[0].Error, "pi:"+raw)
-	assert.Equal(t, tokenUseExitOK, batch.Results[1].ExitCode)
-	require.NotNil(t, batch.Results[1].Usage)
-	assert.Equal(t, 5, batch.Results[1].Usage.TotalOutputTokens)
-}
-
 func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/agentsview")

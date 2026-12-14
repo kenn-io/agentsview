@@ -54,10 +54,6 @@ func sessionUsageBatchDataForCommand(cmd *cobra.Command, ids []string) (*session
 		return nil, err
 	}
 	defer closeArchiveQueryBackend(cleanup)
-	return sessionUsageBatchData(ids, read), nil
-}
-
-func sessionUsageBatchData(ids []string, read func(string) (*sessionUsageOutput, int, error)) *sessionUsageBatchOutput {
 	out := &sessionUsageBatchOutput{Results: make([]sessionUsageBatchResult, 0, len(ids))}
 	for _, id := range ids {
 		usage, code, err := read(id)
@@ -69,7 +65,7 @@ func sessionUsageBatchData(ids []string, read func(string) (*sessionUsageOutput,
 		}
 		out.Results = append(out.Results, result)
 	}
-	return out
+	return out, nil
 }
 
 func renderSessionUsageBatch(w io.Writer, out *sessionUsageBatchOutput, format string) error {

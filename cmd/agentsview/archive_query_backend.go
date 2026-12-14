@@ -384,7 +384,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	if hosted {
 		agentDirs = nil
 	}
-	resolvedID, known, err := resolveRawSessionIDForUsage(
+	resolvedID, known, err := resolveRawSessionID(
 		ctx, b.database, agentDirs, query.SessionID,
 	)
 	if err != nil {

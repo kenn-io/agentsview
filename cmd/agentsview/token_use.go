@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,8 +19,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 )
-
-const tokenUseResolveMatchLimit = 2
 
 // resolveRawSessionID translates a user-supplied session ID into
 // the canonical form stored in sessions.id. Callers may pass
@@ -35,10 +34,9 @@ const tokenUseResolveMatchLimit = 2
 // part of a raw ID):
 //
 //  1. Host-prefixed input -> returned unchanged.
-//  2. DB lookup: exact row (if any) sorts ahead of suffix matches
-//     in SQL; suffix matches come back in most-recent order. If
-//     multiple suffix matches exist without an exact row, the
-//     most recent wins and an ambiguity warning is emitted.
+//  2. DB lookup: an exact row wins. A bare UUID matching multiple
+//     providers returns an error; other multiple matches use the most
+//     recent row with an ambiguity warning.
 //  3. Canonical provider probe: when input begins with a registered
 //     agent prefix, strip the prefix and ask that agent's source lookup
 //     so a truly canonical-but-unsynced ID still resolves.
@@ -54,25 +52,12 @@ func resolveRawSessionID(
 	database *db.DB,
 	agentDirs map[parser.AgentType][]string,
 	input string,
-) (resolved string, known bool) {
-	resolved, known, _ = resolveRawSessionIDWithPolicy(ctx, database, agentDirs, input, false)
-	return resolved, known
-}
-
-func resolveRawSessionIDForUsage(ctx context.Context, database *db.DB, agentDirs map[parser.AgentType][]string, input string) (string, bool, error) {
-	return resolveRawSessionIDWithPolicy(ctx, database, agentDirs, input, true)
-}
-
-func resolveRawSessionIDWithPolicy(ctx context.Context, database *db.DB, agentDirs map[parser.AgentType][]string, input string, rejectAmbiguity bool) (resolved string, known bool, resultErr error) {
+) (resolved string, known bool, resultErr error) {
 	if host, _ := parser.StripHostPrefix(input); host != "" {
 		return input, true, nil
 	}
-	limit := tokenUseResolveMatchLimit
-	if rejectAmbiguity {
-		limit = db.MaxSessionLimit
-	}
-	matches, err := database.FindSessionIDsByRawSuffix(ctx, input, limit)
-	if rejectAmbiguity && err == nil {
+	matches, err := database.FindSessionIDsByRawSuffix(ctx, input, db.MaxSessionLimit)
+	if err == nil {
 		if ids := ambiguousProviderIDs(input, matches); len(ids) > 1 {
 			return "", false, ambiguousSessionIDError(input, ids)
 		}
@@ -82,7 +67,7 @@ func resolveRawSessionIDWithPolicy(ctx context.Context, database *db.DB, agentDi
 			"warning: session id lookup failed: %v\n", err)
 	}
 	if len(matches) > 0 {
-		if matches[0] == input {
+		if slices.Contains(matches, input) {
 			return input, true, nil
 		}
 		if len(matches) > 1 {
