@@ -653,3 +653,33 @@ func openCodeHistoryCandidate(hash, content string) ingest.Candidate {
 		}},
 	}
 }
+
+func TestReconcileProviderHistoryClaudeIncompleteRewrite(t *testing.T) {
+	session := db.Session{ID: "session", Agent: "claude"}
+	user := db.Message{Role: "user", Content: "question", SourceUUID: "user-1"}
+	assistant := db.Message{Role: "assistant", Content: "partial response\n[Bash]\n$ echo secret", SourceUUID: "chunk-2", ClaudeMessageID: "message-1", ToolCalls: []db.ToolCall{{ToolName: "Bash", InputJSON: `{"command":"echo secret"}`, Rendering: "[Bash]\n$ echo secret"}}}
+	tail := db.Message{Role: "user", Content: "later", SourceUUID: "user-2"}
+	for _, tc := range []struct {
+		name      string
+		policy    config.ArchiveContent
+		messages  []db.Message
+		truncated bool
+		want      ingest.HistoryAction
+	}{
+		{"empty", config.ArchiveContentFull, nil, true, ingest.HistoryPreserve},
+		{"prefix", config.ArchiveContentFull, []db.Message{user}, true, ingest.HistoryPreserve},
+		{"split assistant", config.ArchiveContentFull, []db.Message{user, {Role: "assistant", Content: "partial", SourceUUID: "chunk-1", ClaudeMessageID: "message-1"}}, true, ingest.HistoryPreserve},
+		{"changed prefix", config.ArchiveContentFull, []db.Message{{Role: "user", Content: "changed", SourceUUID: "user-1"}}, true, ingest.HistoryReplace},
+		{"complete edit", config.ArchiveContentFull, []db.Message{user}, false, ingest.HistoryReplace},
+		{"usage", config.ArchiveContentUsage, []db.Message{user, assistant}, true, ingest.HistoryPreserve},
+		{"transcripts", config.ArchiveContentTranscripts, []db.Message{user, assistant}, true, ingest.HistoryPreserve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stored := db.ProjectSessionForStoragePolicy(session, []db.Message{user, assistant, tail}, tc.policy)
+			candidate := ingest.Candidate{Session: session, Messages: tc.messages, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: tc.truncated}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: stored}, ingest.ContentOptions{ArchiveContent: tc.policy})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+		})
+	}
+}

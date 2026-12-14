@@ -14089,10 +14089,13 @@ func TestIncrementalSync_ClaudeIncompleteRewritePreservesArchive(t *testing.T) {
 	t.Parallel()
 	for _, removeBeforeRestart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("removed=%t", removeBeforeRestart), func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			first := testjsonl.ClaudeUserJSON("first", tsZero)
 			assistant := func(id, text, timestamp string) string {
-				return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"id":%q,"model":"claude-sonnet-4-20250514","content":[{"type":"text","text":%q}],"usage":{"input_tokens":1,"output_tokens":10}}}`, timestamp, id, text)
+				return testjsonl.NewSessionBuilder().AddClaudeAssistantUsage(timestamp, text, testjsonl.ClaudeAssistantUsage{
+					MessageID: id, Model: "claude-sonnet-4-20250514", InputTokens: 1, OutputTokens: 10,
+				}).StringNoTrailingNewline()
 			}
 			second := assistant("a1", "answer", tsZeroS5)
 			third := testjsonl.ClaudeUserJSON("later", tsEarly)
@@ -14118,6 +14121,9 @@ func TestIncrementalSync_ClaudeIncompleteRewritePreservesArchive(t *testing.T) {
 			}
 			checkArchive()
 			require.NoError(t, os.WriteFile(path, []byte(original+third[:32]), 0o644))
+			env.engine.SyncPaths([]string{path})
+			checkArchive()
+			require.NoError(t, os.WriteFile(path, []byte(first[:32]), 0o644))
 			env.engine.SyncPaths([]string{path})
 			checkArchive()
 			incomplete := testjsonl.JoinJSONL(first, second) + third[:32]
@@ -19156,6 +19162,37 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 			assert.Nil(t, after.FirstMessage)
 			assert.True(t, after.LastWriteIncremental)
 			assert.Equal(t, 2, after.UserMessageCount)
+		})
+	}
+}
+
+func TestIncrementalSync_ClaudeIncompleteRewriteStoragePolicies(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentUsage, config.ArchiveContentTranscripts} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env.db.SetArchiveContent(policy)
+			env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ArchiveContent: policy})
+			first := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"question"}}`
+			tool := `{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"tool1","name":"Bash","input":{"command":"echo secret"}}],"usage":{"input_tokens":1,"output_tokens":10}}}`
+			last := testjsonl.ClaudeUserJSON("later", tsEarly)
+			answer := testjsonl.NewSessionBuilder().AddClaudeAssistantUsage(tsEarlyS5, "answer", testjsonl.ClaudeAssistantUsage{MessageID: "m2", Model: "claude-sonnet-4-20250514", OutputTokens: 10}).StringNoTrailingNewline()
+			path := env.writeClaudeSession(t, "proj", "policy-rewrite.jsonl", testjsonl.JoinJSONL(first, tool, last, answer))
+			env.engine.SyncAll(t.Context(), nil)
+			before := fetchMessages(t, env.db, "policy-rewrite")
+			require.Greater(t, len(before), 2)
+			usage, err := env.db.GetSessionUsage(t.Context(), "policy-rewrite", false)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 20, usage.TotalOutputTokens)
+			require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(first, tool)+last[:32]), 0o644))
+			env.engine.SyncPaths([]string{path})
+			assert.Equal(t, before, fetchMessages(t, env.db, "policy-rewrite"))
+			usage, err = env.db.GetSessionUsage(t.Context(), "policy-rewrite", false)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 20, usage.TotalOutputTokens)
 		})
 	}
 }

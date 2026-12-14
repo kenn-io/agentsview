@@ -13204,18 +13204,23 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	}
 	if agent == parser.AgentClaude && candidate.Parsed.Session.IsTruncated {
-		preserve, err := e.preserveIncompleteClaudeRewrite(ctx, candidate)
+		store := e.historyStore()
+		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
 			return ingest.HistoryResult{}, err
 		}
-		if preserve {
-			return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+		_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
+		if stored != nil && stored.FilePath != nil && candidate.Session.FilePath != nil &&
+			sameReconciliationSourcePath(*stored.FilePath, *candidate.Session.FilePath) && len(projected) < stored.MessageCount {
+			prior = &ingest.PriorSession{Session: *stored, LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+				return store.GetAllMessages(ctx, candidate.Session.ID)
+			}}
 		}
 	}
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
-		if (prior == nil || len(prior.Messages) == 0) &&
+		if (prior == nil || (prior.LoadMessages == nil && len(prior.Messages) == 0)) &&
 			hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) {
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
@@ -13349,9 +13354,18 @@ func (e *Engine) reconcileProviderHistoryContext(
 			}
 		}
 	}
+	// Tool-result restoration can use a prior from another source; the torn
+	// rewrite rule only applies to the same source member.
+	reconcileCandidate := candidate
+	if agent == parser.AgentClaude && candidate.Parsed.Session.IsTruncated && prior != nil &&
+		(prior.Session.FilePath == nil || candidate.Session.FilePath == nil ||
+			!sameReconciliationSourcePath(*prior.Session.FilePath, *candidate.Session.FilePath)) {
+		reconcileCandidate.Parsed.Session.IsTruncated = false
+	}
 	result, err := ingest.ReconcileProviderHistory(
-		ctx, candidate, prior, options,
+		ctx, reconcileCandidate, prior, options,
 	)
+	result.Candidate.Parsed.Session.IsTruncated = candidate.Parsed.Session.IsTruncated
 	if err != nil || prior == nil {
 		return result, err
 	}
@@ -13370,32 +13384,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 		)
 	}
 	return result, nil
-}
-
-// preserveIncompleteClaudeRewrite keeps a complete archived tail when a torn
-// rewrite of the same source still parses as an unchanged transcript prefix.
-func (e *Engine) preserveIncompleteClaudeRewrite(ctx context.Context, candidate ingest.Candidate) (bool, error) {
-	store := e.historyStore()
-	stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-	if err != nil || stored == nil {
-		return false, err
-	}
-	if stored.FilePath == nil || candidate.Session.FilePath == nil ||
-		!sameReconciliationSourcePath(*stored.FilePath, *candidate.Session.FilePath) ||
-		len(candidate.Messages) == 0 || len(candidate.Messages) >= stored.MessageCount {
-		return false, nil
-	}
-	messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
-	if err != nil || len(candidate.Messages) >= len(messages) {
-		return false, err
-	}
-	for i, msg := range candidate.Messages {
-		old := messages[i]
-		if msg.Role != old.Role || msg.Content != old.Content || msg.SourceUUID != old.SourceUUID {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 type visualStudioCopilotArchiveReconcile struct {

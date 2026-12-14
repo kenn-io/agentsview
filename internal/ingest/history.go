@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -90,6 +91,35 @@ func ReconcileProviderHistory(
 	// shared Claude transcript layout for its CLI path, so an icodemate
 	// candidate can match both predicates; the file path (not the agent
 	// alone) decides which family this candidate belongs to.
+	// A torn Claude rewrite must not discard a same-source archived tail.
+	if agent == parser.AgentClaude && candidate.Parsed.Session.IsTruncated {
+		_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		prior.LoadMessages = nil
+		if len(projected) < len(prior.Messages) {
+			matches := true
+			for i, msg := range projected {
+				old := prior.Messages[i]
+				if msg.Role == old.Role && msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
+					continue
+				}
+				if i == len(projected)-1 && msg.Role == old.Role && msg.ClaudeMessageID != "" && msg.ClaudeMessageID == old.ClaudeMessageID && strings.HasPrefix(old.Content, msg.Content) {
+					continue
+				}
+				matches = false
+				break
+			}
+			if matches {
+				result.Candidate.Session = prior.Session
+				result.Candidate.Messages = prior.Messages
+				result.Action = HistoryPreserve
+				result.PriorContributed = true
+				return result, ctx.Err()
+			}
+		}
+	}
 	if RestoresPersistedToolResults(agent, candidate.Parsed.Session.File.Path) {
 		return reconcileClaudePersistedToolResults(
 			ctx, candidate, *prior, options, result,

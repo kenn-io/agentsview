@@ -21,6 +21,7 @@ type providerHistoryReadSpy struct {
 	getSessionCalls int
 	getMessageCalls int
 	session         *db.Session
+	messages        []db.Message
 	err             error
 }
 
@@ -35,7 +36,7 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 	context.Context, string,
 ) ([]db.Message, error) {
 	s.getMessageCalls++
-	return nil, s.err
+	return s.messages, s.err
 }
 
 func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
@@ -160,4 +161,33 @@ func TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted(
 	require.Len(t, messages[1].ToolCalls, 1)
 	assert.Equal(t, "full persisted output\n",
 		messages[1].ToolCalls[0].ResultContent)
+}
+
+func TestClaudeIncompleteRewriteSourceScope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path string
+		unresolved bool
+		want       ingest.HistoryAction
+		reads      int
+	}{
+		{"same source", "/synthetic/a.jsonl", false, ingest.HistoryPreserve, 1},
+		{"different source", "/synthetic/b.jsonl", false, ingest.HistoryReplace, 0},
+		{"different source with unresolved tool result", "/synthetic/b.jsonl", true, ingest.HistoryReplace, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			storedPath := "/synthetic/a.jsonl"
+			archive := &providerHistoryReadSpy{session: &db.Session{FilePath: &storedPath, MessageCount: 2}, messages: []db.Message{{Role: "user", Content: "first"}, {Role: "assistant", Content: "later"}}}
+			engine := &Engine{db: openTestDB(t), archiveStore: archive}
+			candidate := ingest.Candidate{Session: db.Session{ID: "session", Agent: "claude", FilePath: &tc.path}, Messages: []db.Message{{Role: "user", Content: "first"}}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: true, File: parser.FileInfo{Path: tc.path}}}}
+			if tc.unresolved {
+				candidate.Parsed.Messages = []parser.ParsedMessage{{ToolResults: []parser.ParsedToolResult{{ToolUseID: "tool", Source: "tool_result", PersistedOutputUnresolved: true}}}}
+			}
+			result, err := engine.reconcileProviderHistoryContext(t.Context(), candidate)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+			assert.Equal(t, tc.reads, archive.getMessageCalls)
+		})
+	}
 }
