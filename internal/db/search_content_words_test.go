@@ -537,3 +537,126 @@ func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing
 		assert.Contains(t, page.Matches[0].Snippet, tc.wantSub)
 	}
 }
+
+func TestSearchContentRankedWordStream(t *testing.T) {
+	oldCap := wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordScopedIndexMaxMessages = oldCap })
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 12 {
+		id := fmt.Sprintf("stream-%02d", i)
+		project := "chosen"
+		if i >= 6 {
+			project = "other"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
+			s.Agent = "claude"
+			if i == 1 {
+				s.Agent = "codex"
+			}
+			s.UserMessageCount = 2
+			if i == 3 {
+				deleted := "2026-05-20T12:00:00Z"
+				s.DeletedAt = &deleted
+			}
+		})
+		messages := []Message{
+			{SessionID: id, Role: "assistant", Content: "alpha alpha", IsSystem: i == 2},
+			{SessionID: id, Ordinal: 1, Role: "user", Content: "alpha alpha"},
+			{SessionID: id, Ordinal: 2, Role: "assistant", Content: "alpha other padding"},
+		}
+		if i < 3 {
+			messages[2].Content = "rareword alpha padding"
+		}
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
+	}
+	for _, tc := range []struct {
+		name   string
+		filter ContentSearchFilter
+		cap    int64
+	}{
+		{"archive stream", ContentSearchFilter{}, 1},
+		{"project stream", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000},
+		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000},
+		{"agent", ContentSearchFilter{Agent: "codex"}, 1},
+		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1},
+		{"empty", ContentSearchFilter{Agent: "absent"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wordScopedIndexMaxMessages = tc.cap
+			if tc.filter.Pattern == "" {
+				tc.filter.Pattern = "alpha"
+			}
+			for _, mode := range []string{"fts", "hybrid"} {
+				f := tc.filter
+				f.Mode = mode
+				q, ok := contentWordsQuery(f.Pattern)
+				require.True(t, ok)
+				filter := lexicalMessageFilter(f)
+				if mode == "hybrid" {
+					filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
+					filter.where = "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
+				}
+				snapshot, err := d.BeginMessageSnapshot(t.Context())
+				require.NoError(t, err)
+				where, args := filter.fullWhere(q)
+				order := "f.rank, m.ordinal, m.id"
+				if mode == "hybrid" {
+					order = "f.rank, m.id"
+				}
+				query := `SELECT m.session_id, m.ordinal FROM messages_fts f JOIN messages m ON m.id = f.rowid JOIN sessions s ON s.id = m.session_id WHERE f.content MATCH ? AND ` + where + ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `) ORDER BY ` + order
+				queryArgs := append([]any{q.terms[0]}, args...)
+				queryArgs = append(queryArgs, filter.sessionsArgs...)
+				rows, err := snapshot.tx.QueryContext(t.Context(), query, queryArgs...)
+				require.NoError(t, err)
+				var expected []string
+				for rows.Next() {
+					var session string
+					var ordinal int
+					require.NoError(t, rows.Scan(&session, &ordinal))
+					expected = append(expected, fmt.Sprintf("%s:%d", session, ordinal))
+				}
+				require.NoError(t, rows.Err())
+				require.NoError(t, rows.Close())
+				var actual []string
+				for offset := 0; offset <= len(expected); offset += 2 {
+					matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, offset, 2)
+					require.NoError(t, err)
+					for _, m := range matches {
+						actual = append(actual, fmt.Sprintf("%s:%d", m.SessionID, m.Ordinal))
+					}
+				}
+				assert.Equal(t, expected, actual, mode)
+				require.NoError(t, snapshot.Close())
+				f.Limit = 2
+				f.Sources = []string{"messages"}
+				f.KeywordOnly = mode == "hybrid"
+				if mode == "fts" {
+					var paged []string
+					for {
+						page, err := d.SearchContent(t.Context(), f)
+						require.NoError(t, err)
+						for _, m := range page.Matches {
+							paged = append(paged, fmt.Sprintf("%s:%d", m.SessionID, m.Ordinal))
+						}
+						if page.NextCursor == 0 {
+							break
+						}
+						f.Cursor = page.NextCursor
+					}
+					assert.Equal(t, expected, paged)
+				} else {
+					page, err := d.SearchContent(t.Context(), f)
+					require.NoError(t, err)
+					if len(expected) == 0 {
+						assert.Empty(t, page.Matches)
+					} else {
+						require.NotEmpty(t, page.Matches)
+						assert.Equal(t, expected[0], fmt.Sprintf("%s:%d", page.Matches[0].SessionID, page.Matches[0].Ordinal))
+					}
+				}
+			}
+		})
+	}
+}

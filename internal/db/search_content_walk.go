@@ -109,7 +109,7 @@ func newContentSessions(ctx context.Context, q sessionExportQuerier, f ContentSe
 		}
 	}
 	if !wide {
-		s.items, err = listScopeSessions(ctx, q, where, args, f.SessionID)
+		s.items, _, err = listScopeSessions(ctx, q, where, args, f.SessionID, 0)
 		s.done = true
 	}
 	return s, err
@@ -233,29 +233,34 @@ func (s *contentSessions) rowsAtLeast(ctx context.Context, table string, require
 // listScopeSessions lists the sessions matching where, newest first, then by
 // ID.
 func listScopeSessions(
-	ctx context.Context, q messageRowsQuerier, where string, args []any, sessionID string,
-) ([]contentSession, error) {
+	ctx context.Context, q messageRowsQuerier, where string, args []any, sessionID string, capMessages int64,
+) ([]contentSession, bool, error) {
 	query, err := scopeSessionsSQL(ctx, q, where, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("listing search sessions: %w", err)
+		return nil, false, fmt.Errorf("listing search sessions: %w", err)
 	}
 	defer rows.Close()
 	var sessions []contentSession
+	var total int64
 	for rows.Next() {
 		var s contentSession
 		if err := rows.Scan(&s.id, &s.messages); err != nil {
-			return nil, fmt.Errorf("scanning search session: %w", err)
+			return nil, false, fmt.Errorf("scanning search session: %w", err)
 		}
 		sessions = append(sessions, s)
+		total += int64(max(s.messages, 0))
+		if capMessages > 0 && total > capMessages {
+			return sessions, false, nil
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("listing search sessions: %w", err)
+		return nil, false, fmt.Errorf("listing search sessions: %w", err)
 	}
-	return sessions, nil
+	return sessions, true, nil
 }
 
 // scopeSessionsSQL returns listScopeSessions' query. Unless one session is
