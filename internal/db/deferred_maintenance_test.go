@@ -33,6 +33,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 		conversationUsageKeyBackfillPendingKey,
 		"missing cursor index",
 		"missing cursor cache index",
+		"missing session activity index",
 		"missing message reporting hour index",
 		"missing tool reporting hour index",
 	} {
@@ -53,6 +54,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_cache_source`)
 			case "missing cursor index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time`)
+			case "missing session activity index":
+				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_sessions_activity`)
 			}
 			require.NoError(t, err)
 			require.NoError(t, d.Close())
