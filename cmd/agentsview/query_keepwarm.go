@@ -256,10 +256,16 @@ func (w *queryWarmer) run(ctx context.Context) error {
 		return current.lastTouch, true
 	})
 	w.mu.Lock()
-	if check.known && w.current == current && current.identity == identity && current.touches == touches {
-		current.checked = true
-		current.short = check.short
-		current.notOllama = check.notOllama
+	if check.known && w.current == current && current.identity == identity {
+		// Which server answers does not depend on embedding timing, so an
+		// embedding during the probe only invalidates a retention verdict.
+		if check.notOllama {
+			current.checked = true
+			current.notOllama = true
+		} else if current.touches == touches {
+			current.checked = true
+			current.short = check.short
+		}
 	}
 	w.mu.Unlock()
 	if !check.refreshed.IsZero() {

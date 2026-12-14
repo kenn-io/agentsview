@@ -316,6 +316,36 @@ func TestQueryKeepWarmStopsForOtherServers(t *testing.T) {
 	}
 }
 
+func TestQueryKeepWarmStopsForOtherServerAfterTouchDuringProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		started, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		var probes atomic.Int32
+		setWarmTransport(t, func(*http.Request) (*http.Response, error) {
+			if probes.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("404 page not found\n")), Header: make(http.Header)}, nil
+		})
+		warmer := newQueryWarmer(ctx)
+		defer func() { releaseOnce.Do(func() { close(release) }); cancel(); warmer.wait() }()
+		query := warmTestQuery(warmer, "http://127.0.0.1:1234/v1")
+		_, err := query(ctx, []string{"query"})
+		require.NoError(t, err)
+		<-started
+		observeEmbeddingTouch(ctx, "http://127.0.0.1:1234/v1", "model-a", time.Now())
+		releaseOnce.Do(func() { close(release) })
+		synctest.Wait()
+		for range 3 {
+			time.Sleep(queryKeepWarmInterval)
+			synctest.Wait()
+		}
+		assert.EqualValues(t, 1, probes.Load())
+	})
+}
+
 func TestQueryKeepWarmLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
