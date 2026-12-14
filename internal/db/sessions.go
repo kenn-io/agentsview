@@ -1069,6 +1069,8 @@ func sidebarRecentWhere(f SessionFilter) string {
 }
 
 // Exclude the boundary tie: unseen sessions may change its roots or their order.
+// Stale parent-index statistics can make SQLite scan all children once per
+// ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
 	activity := SQLiteQueryDialect().cursorActivityExpr
 	return fmt.Sprintf(`
@@ -1083,12 +1085,12 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 			SELECT src_id FROM recent
 			UNION
 			SELECT s.parent_session_id
-			FROM up JOIN sessions s ON s.id = up.node_id
+			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
 			WHERE s.parent_session_id IS NOT NULL AND %s
 		),
 		root_candidates(id) AS (
 			SELECT sessions.id
-			FROM up JOIN sessions ON sessions.id = up.node_id
+			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
 			WHERE %s AND %s
 		),
 		tree(root_id, id) AS (

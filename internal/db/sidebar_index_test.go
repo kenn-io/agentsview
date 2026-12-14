@@ -242,6 +242,31 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 }
 
+func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
+	d := testDB(t)
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)
+		INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at)
+		SELECT printf('session-%04d', n), 'project', 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z' FROM seq`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `ANALYZE`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `
+		UPDATE sessions SET parent_session_id = 'session-0001', relationship_type = 'subagent'
+		WHERE id = 'session-0002'`)
+	require.NoError(t, err)
+	for _, project := range []string{"", "project"} {
+		f := SessionFilter{Project: project, Limit: 20, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
+		predicates := buildSidebarPredicates(f)
+		plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, predicates, 84), predicates.rootArgs...)
+		_, ancestor, ok := strings.Cut(plan, "CO-ROUTINE up\n")
+		require.True(t, ok, "%s", plan)
+		_, ancestor, ok = strings.Cut(ancestor, "RECURSIVE STEP\n")
+		require.True(t, ok, "%s", plan)
+		assert.True(t, strings.HasPrefix(ancestor, "SCAN up\nSEARCH s USING INDEX sqlite_autoindex_sessions_1 (id=?)"), "%s", plan)
+	}
+}
+
 func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
