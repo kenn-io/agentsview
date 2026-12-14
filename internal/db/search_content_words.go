@@ -887,7 +887,7 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			group = group[:0]
 		}
 		group = append(group, c)
-		if mode == "hybrid" && len(group) >= want-len(picked) {
+		if mode == "hybrid" && len(group) >= max(want, 32) {
 			if err := consume(); err != nil {
 				return nil, err
 			}
