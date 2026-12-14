@@ -1733,11 +1733,9 @@ func (w *Watcher) loop() {
 		} else if dispatchedRetry {
 			retrySplitPending = false
 		}
-		if w.eventSink.PendingEmpty() {
-			firstPendingAt = time.Time{}
-			pendingDelay = w.batchDelay
-			immediatePending = false
-		}
+		firstPendingAt = time.Time{}
+		pendingDelay = w.batchDelay
+		immediatePending = false
 		callbackBusy = true
 		startCallback(batch, false, dispatchedRetry)
 		return true

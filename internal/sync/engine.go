@@ -5354,24 +5354,14 @@ func (e *Engine) tombstoneCompletedReconciliationScopesLocked(
 	}
 	slices.Sort(retryRoots)
 	retryRoots = slices.Compact(retryRoots)
-	retryCauses := incomplete.retryCauses
-	if len(withheld) > 0 && retryCauses == "" {
-		retryCauses = "live work interrupted missing-source checks"
-	}
 	return deleted, &incompleteReconciliationError{
-		failures: incomplete.failures,
-		deferred: incomplete.deferred,
-		roots:    retryRoots,
-		paths:    append([]string(nil), incomplete.paths...),
-		overflow: incomplete.overflow,
-		cause:    errors.Join(incomplete.cause, err),
-		yieldOnly: err == nil && len(withheld) > 0 &&
-			(incomplete.yieldOnly || (incomplete.failures == 0 && incomplete.deferred == 0 &&
-				len(incomplete.roots) == 0 && len(incomplete.paths) == 0 && !incomplete.overflow &&
-				incomplete.cause == nil && !incomplete.fileOnly && !incomplete.deferOnly)),
-		fileOnly:    incomplete.fileOnly && len(withheld) == 0 && err == nil,
-		deferOnly:   incomplete.deferOnly && len(withheld) == 0 && err == nil,
-		retryCauses: retryCauses,
+		failures:    incomplete.failures,
+		deferred:    incomplete.deferred,
+		roots:       retryRoots,
+		paths:       append([]string(nil), incomplete.paths...),
+		overflow:    incomplete.overflow,
+		cause:       errors.Join(incomplete, err),
+		retryCauses: incomplete.retryCauses,
 	}
 }
 
