@@ -824,6 +824,8 @@ func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, te
 	})
 }
 
+// The subordinate walk falls back to the full query once the matches found so
+// far project to fewer than the page needs within termsWalkMaxMessages.
 var (
 	termsWalkMaxMessages        = 163840
 	termsWalkFirstBatchSessions = 256
@@ -985,7 +987,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			if len(matches) >= need {
 				break
 			}
-			if scanned >= termsWalkMaxMessages {
+			if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
 				walkCapped = true
 				break
 			}

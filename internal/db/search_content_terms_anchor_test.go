@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"sync/atomic"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -367,6 +369,58 @@ func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
 	require.Len(t, page.Matches, 2)
 	assert.Equal(t, "cap-1", page.Matches[0].SessionID)
 	assert.Equal(t, "cap-0", page.Matches[1].SessionID)
+}
+
+func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
+	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
+	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 10000, 1
+	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = oldRare, oldMax, oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	bodies := []string{"needle older", "needle oldest"}
+	for range 22 {
+		bodies = append(bodies, "unrelated")
+	}
+	for i, body := range bodies {
+		id := fmt.Sprintf("sparse-%d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-01T%02d:00:00Z", i))
+			s.UserMessageCount = 2
+			s.RelationshipType = "subagent"
+			s.ParentSessionID = new("root")
+		})
+		insertMessages(t, d, userMsg(id, 0, body))
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
+		require.NoError(t, err)
+	}
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 2}
+	terms := ParseContentSearchTerms(f.Pattern)
+	conn, err := d.getReader().Conn(ctx)
+	require.NoError(t, err)
+	var sqlite *sqlite3.SQLiteConn
+	var messageCountReads atomic.Int64
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		return nil
+	}))
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer conn.Close()
+	defer tx.Rollback()
+	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+	require.NoError(t, err)
+	sqlite.RegisterAuthorizer(func(op int, table, column, _ string) int {
+		if op == sqlite3.SQLITE_READ && table == "sessions" && column == "message_count" {
+			messageCountReads.Add(1)
+		}
+		return sqlite3.SQLITE_OK
+	})
+	defer sqlite.RegisterAuthorizer(nil)
+	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	// Each session listing and the fallback read message_count; the fallback path needs about 9 reads, a full walk about 19.
+	assert.LessOrEqual(t, messageCountReads.Load(), int64(12), "a first batch without matches should fall back to the full query")
 }
 
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
