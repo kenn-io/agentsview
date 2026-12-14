@@ -1928,7 +1928,7 @@ func (db *DB) searchContentWords(
 }
 
 // substringMaterializeLimit bounds the candidate IDs cached per branch.
-const substringMaterializeLimit = 16384
+var substringMaterializeLimit int64 = 16384
 
 // exactContentRows reads up to Limit+1 substring matches after Cursor and the
 // number of substring matches it counted. It reads the scope's sessions in

@@ -667,6 +667,9 @@ type substringCandidateFilters struct {
 // a search's scope that the index may list before the branch scans instead.
 const substringIndexMaxShare = 4
 
+// Above this list size, reading a session batch costs less than probing the list.
+var substringCandidateBatchThreshold int64 = 1024
+
 // toolSubstringCandidateLimit bounds cached tool IDs independently of archive
 // size, with one extra ID to detect overflow.
 const toolSubstringCandidateLimit = 4_000_000
@@ -729,18 +732,16 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
-		if n > branchLimit && branchLimit < scopeMessages/substringIndexMaxShare {
+		if n <= branchLimit {
+			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
+		} else if branchLimit < scopeMessages/substringIndexMaxShare {
 			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
 			if err != nil {
 				return out, err
 			}
 			if selective {
-				*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+				*branch.filter = substringFilter{sql: " AND +m.id IN (SELECT rowid FROM " + branch.table + " WHERE " + branch.table + " MATCH ?)", args: []any{query}}
 			}
-			continue
-		}
-		if n <= branchLimit {
-			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
 		}
 	}
 	if hasToolSubstringIndex(ctx, tx) {
@@ -807,12 +808,7 @@ func (db *DB) substringCandidates(
 					break
 				}
 				if !growing {
-					prefix := ""
-					if n > limit {
-						// Read each session batch first when the candidate list is large.
-						prefix = "+"
-					}
-					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
+					*branch.filter = candidateFilter(branch.temp, branch.alias, n, limit)
 					break
 				}
 				if count.complete {
@@ -843,11 +839,12 @@ func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp
 	return res.RowsAffected()
 }
 
-func candidateFilter(table, temp, alias, query string, n, limit int64) substringFilter {
-	if n <= limit {
-		return substringFilter{sql: " AND " + alias + ".id IN (SELECT id FROM " + temp + ")"}
+func candidateFilter(temp, alias string, n, threshold int64) substringFilter {
+	prefix := ""
+	if n > threshold {
+		prefix = "+"
 	}
-	return substringFilter{sql: " AND " + alias + ".id IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?)", args: []any{query}}
+	return substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")"}
 }
 
 // substringIndexSelective reports whether table lists at most a

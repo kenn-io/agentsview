@@ -12,14 +12,17 @@ import (
 )
 
 // Substring, word, and regex search read sessions in batches, newest first.
-// Each session here claims 20,000 messages, so the walk reads session a
-// alone, then b and c, then d and e. Sessions a and b end at the same time,
-// so the first batch boundary falls between rows whose recency ties. Session
-// a holds exactly the first page's two matches, so the walk must read past it
+// With the first batch budget set to 16,384 and each session claiming 20,000
+// messages, the walk reads a alone, then b and c, then d and e. Sessions a and
+// b end at the same time, so the first batch boundary falls between rows whose
+// recency ties. Session a holds exactly the first page's two matches, so the walk must read past it
 // to find the row that shows another page follows. Paging two rows at a time
 // stops some walks early and runs others to the end, and every page must
 // continue the order of the one before.
 func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
+	oldBatch := substringWalkFirstBatch
+	substringWalkFirstBatch = 16384
+	t.Cleanup(func() { substringWalkFirstBatch = oldBatch })
 	d := testDB(t)
 	ctx := t.Context()
 	seed := func(id, endedAt string, msgs []Message) {

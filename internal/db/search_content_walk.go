@@ -7,10 +7,11 @@ import (
 )
 
 // substringWalkFirstBatch is how many messages the sessions of a substring
-// walk's first batch hold. Each later batch holds twice as many, so a search
-// whose matches sit in recent sessions reads little, and one that must read
-// every session runs only a few more statements than a single scan.
-const substringWalkFirstBatch = 16384
+// walk's first batch hold, including whole sessions. Each later batch holds
+// twice as many, so a search whose matches sit in recent sessions reads little,
+// and one that must read every session runs only a few more statements than a
+// single scan.
+var substringWalkFirstBatch = 2048
 
 // walkContentSessions calls visit with batches of the sessions in f's
 // lexical scope, newest first in substringOrder, until visit reports that it
