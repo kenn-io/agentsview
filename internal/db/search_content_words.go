@@ -1706,16 +1706,27 @@ func selectRankedWordPage(
 	}
 	// Higher tiers are complete here, so remaining eligible matches have one word.
 	if f.Mode == "hybrid" && topFloor == 1 && q.match == "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE content_word_rows SET sort_key = (
+			SELECT f.rank FROM messages_fts f WHERE f.content MATCH ? AND f.rowid = content_word_rows.id
+		)`, q.snippetTerm()); err != nil {
+			return nil, fmt.Errorf("ranking higher-tier word matches: %w", err)
+		}
 		streamWhere := where + ` AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND m.id NOT IN (SELECT id FROM content_word_rows)`
 		picked, err := streamRankedCandidates(ctx, tx, f.Mode, q.snippetTerm(), streamWhere, whereArgs, want-total)
 		if err != nil {
 			return nil, err
 		}
-		added, err := insertRankedWordRows(ctx, tx, picked)
+		stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal) VALUES (?, ?, ?, ?)`)
 		if err != nil {
 			return nil, err
 		}
-		return finishRankedTempRows(ctx, tx, f, q, total+added, offset, need)
+		defer stmt.Close()
+		for _, cand := range picked {
+			if _, err := stmt.ExecContext(ctx, cand.id, cand.n, cand.rank, cand.ordinal); err != nil {
+				return nil, err
+			}
+		}
+		return hydrateRankedTempRowsDirect(ctx, tx, f, q, offset, need)
 	}
 	if err := buildContentWordHits(ctx, tx, q); err != nil {
 		return nil, err

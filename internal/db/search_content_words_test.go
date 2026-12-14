@@ -689,6 +689,9 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			if i == 5 {
 				s.Agent = "codex"
 			}
+			if i == 1 {
+				s.ParentSessionID = Ptr("tier-12")
+			}
 			if i != 6 {
 				s.StartedAt = new("2026-05-20T12:00:00Z")
 				s.EndedAt = s.StartedAt
@@ -707,6 +710,8 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 		stream              bool
 	}{
 		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true},
+		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true},
+		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true},
 		{"filtered", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen", Agent: "claude", ExcludeSystem: true, ExcludeSessionIDs: []string{"tier-12"}, DateFrom: "2026-05-01"}, true},
 		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, true},
 		{"three common", "alpha bravo filler", "hybrid", ContentSearchFilter{}, false},
@@ -720,11 +725,11 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.True(t, ok)
 			filter := lexicalMessageFilter(f)
 			if f.Mode == "hybrid" {
-				hf := f
-				hf.ExcludeSystem = true
-				filter = lexicalMessageFilter(hf)
-				filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
-				filter.where += " AND m.role IN ('user','assistant')"
+				sessionsWhere, sessionsArgs := semanticContentScopeWhere(f)
+				filter = contentWordFilter{
+					sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
+					where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
+				}
 			}
 			snapshot, err := d.BeginMessageSnapshot(ctx)
 			require.NoError(t, err)
@@ -762,6 +767,15 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.NoError(t, rows.Err())
 			require.NoError(t, rows.Close())
 			require.NotEmpty(t, expected)
+			if tc.name == "two words" || tc.name == "top scope" || tc.name == "subordinate scope" {
+				hits, err := d.hybridWordHits(ctx, f, q, len(expected)+1)
+				require.NoError(t, err)
+				var actual []string
+				for _, hit := range hits {
+					actual = append(actual, fmt.Sprintf("%s:%d:%d", hit.sessionID, hit.ordinal, hit.matchedWords))
+				}
+				assert.Equal(t, expected, actual)
+			}
 			for _, size := range []int{2, 3} {
 				var actual []string
 				for offset := 0; offset <= len(expected); offset += size {
