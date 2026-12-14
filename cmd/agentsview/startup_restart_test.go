@@ -421,6 +421,8 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 			isolateServeTestHome(t)
 			var cfg config.Config
 			var opts serveOptions
+			releaseWatchers := func() {}
+			defer func() { releaseWatchers() }()
 			var targetEntered <-chan struct{}
 			var releaseTarget func()
 			if tc.firstImport {
@@ -459,6 +461,15 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 					liveEntered:     entered,
 					liveRelease:     release,
 				}}
+				// Keep the watcher from importing the fixture before startup does.
+				watchersRelease := make(chan struct{})
+				releaseWatchers = sync.OnceFunc(func() { close(watchersRelease) })
+				opts.configureIngestion = func(d *daemonIngestion) {
+					d.startWatchersFn = func(c config.Config) *ingestionWatchers {
+						<-watchersRelease
+						return d.startWatchers(c)
+					}
+				}
 			}
 			launched := make(chan struct{}, 1)
 			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
@@ -493,6 +504,7 @@ func TestServeResumesPendingStartupWithoutWorker(t *testing.T) {
 				}
 				require.NoError(t, scanner.Err())
 				assert.True(t, found, "in-process startup should emit sync progress")
+				releaseWatchers()
 			}
 			require.Eventually(t, func() bool {
 				return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
