@@ -347,7 +347,11 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	ctx := t.Context()
 	for i := range 16 {
 		id := fmt.Sprintf("jump-%02d", i)
-		insertSession(t, d, id, "project", func(s *Session) {
+		project := "project"
+		if i%4 < 2 {
+			project = "other"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
 			s.StartedAt = new(fmt.Sprintf("2026-05-01T%02d:00:00Z", i))
 			s.UserMessageCount = 2
 			if i%2 == 0 {
@@ -402,18 +406,84 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 		for _, pattern := range []string{"needle", "needle secondword"} {
 			for _, scope := range []string{"all", "top", "subordinate"} {
 				for _, cursor := range []int{0, 1, 3} {
-					f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Limit: 2, Cursor: cursor}
-					snap, err := d.BeginMessageSnapshot(ctx)
-					require.NoError(t, err)
-					want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(pattern), nil)
-					require.NoError(t, err)
-					require.NoError(t, snap.Close())
-					got, err := d.SearchContent(ctx, f)
-					require.NoError(t, err)
-					assert.Equal(t, want, got, "limit=%d pattern=%s scope=%s cursor=%d", limit, pattern, scope, cursor)
+					for _, project := range []string{"", "project"} {
+						f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Project: project, Limit: 2, Cursor: cursor}
+						snap, err := d.BeginMessageSnapshot(ctx)
+						require.NoError(t, err)
+						want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(pattern), nil)
+						require.NoError(t, err)
+						require.NoError(t, snap.Close())
+						got, err := d.SearchContent(ctx, f)
+						require.NoError(t, err)
+						assert.Equal(t, want, got, "limit=%d pattern=%s scope=%s cursor=%d project=%s", limit, pattern, scope, cursor, project)
+					}
 				}
 			}
 		}
+	}
+}
+
+func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
+	oldRare, oldBatch, oldMax := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages
+	termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = 1, 1, 1
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = oldRare, oldBatch, oldMax })
+	for _, tc := range []struct {
+		name   string
+		newest string
+		counts int64
+	}{
+		{"recent anchor skips jump", "needle", 1},
+		{"candidate walk caps", "unrelated", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			for i, body := range []string{"needle secondword", "needle secondword", "needle", tc.newest} {
+				id := fmt.Sprintf("fallback-%d", i)
+				insertSession(t, d, id, "project", func(s *Session) {
+					s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+					s.UserMessageCount = 2
+				})
+				insertMessages(t, d, userMsg(id, 0, body))
+			}
+			f := ContentSearchFilter{Pattern: "needle secondword", Mode: "terms", Scope: "top", Limit: 2}
+			terms := ParseContentSearchTerms(f.Pattern)
+			conn, err := d.getReader().Conn(ctx)
+			require.NoError(t, err)
+			defer conn.Close()
+			var sqlite *sqlite3.SQLiteConn
+			require.NoError(t, conn.Raw(func(raw any) error {
+				sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+				return nil
+			}))
+			tx, err := conn.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer tx.Rollback()
+			want, err := d.termsSearchPage(ctx, tx, f, terms, nil)
+			require.NoError(t, err)
+			indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+			require.NoError(t, err)
+			anchor, ok := termsAnchorTerm(terms, indexed)
+			require.True(t, ok)
+			require.Equal(t, "needle", anchor)
+			var counts, sums atomic.Int64
+			sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
+				if op == sqlite3.SQLITE_FUNCTION && name == "count" {
+					counts.Add(1)
+				}
+				if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+					sums.Add(1)
+				}
+				return sqlite3.SQLITE_OK
+			})
+			got, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+			sqlite.RegisterAuthorizer(nil)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			assert.Len(t, got.Matches, 2)
+			assert.Positive(t, sums.Load(), "full fallback must run")
+			assert.Equal(t, tc.counts, counts.Load(), "candidate count runs only on a jump")
+		})
 	}
 }
 

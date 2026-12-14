@@ -899,6 +899,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if misplaced != 0 {
 		return full()
 	}
+	var scannedIDs []string
 	walk := func(walkWhereArg string, walkArgs []any) ([]ContentMatch, bool, error) {
 		matches := make([]ContentMatch, 0)
 		scanned := 0
@@ -966,6 +967,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 				if len(ids) == 0 {
 					break
 				}
+				scannedIDs = append(scannedIDs, ids...)
 				scope, args, err := contentSessionScope(ids)
 				if err != nil {
 					return nil, false, err
@@ -1009,7 +1011,20 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
-	if walkCapped && len(matches) < need {
+	if walkCapped {
+		scope, args, err := contentSessionScope(scannedIDs)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		args = append(args, indexed[anchor].query)
+		var hasAnchor int
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages WHERE "+scope+" AND EXISTS (SELECT 1 FROM message_trigram_fts WHERE rowid = messages.id AND message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
+		if err != nil {
+			return ContentSearchPage{}, fmt.Errorf("checking scanned terms sessions: %w", err)
+		}
+		if hasAnchor != 0 {
+			return full()
+		}
 		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
 		if err != nil {
 			return ContentSearchPage{}, err
@@ -1041,7 +1056,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		}
 		// Every matching exchange contains an indexed anchor message. Walking
 		// its candidate sessions in the same order preserves pages and cursors.
-		args := append(append([]any(nil), scopeArgs...), string(encoded))
+		args = append(append([]any(nil), scopeArgs...), string(encoded))
 		matches, walkCapped, err = walk(walkWhere+" AND id IN (SELECT value FROM json_each(?))", args)
 		if err != nil {
 			return ContentSearchPage{}, err
