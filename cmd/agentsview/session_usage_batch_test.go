@@ -91,13 +91,15 @@ func TestSessionUsageWaitBecomesAmbiguous(t *testing.T) {
 
 func TestSessionUsageWaitStartupRechecksBareUUID(t *testing.T) {
 	for _, tc := range []struct {
-		name, id           string
-		startup, ambiguous bool
-		wantResolves       int
+		name, id                   string
+		startup, ambiguous, noWait bool
+		wantResolves               int
 	}{
 		{name: "startup collision", id: ambiguousUsageRaw, startup: true, ambiguous: true, wantResolves: 2},
+		{name: "collision before first status", id: ambiguousUsageRaw, ambiguous: true, wantResolves: 2},
 		{name: "exact ID", id: "codex:" + ambiguousUsageRaw, startup: true, wantResolves: 0},
-		{name: "already ready", id: ambiguousUsageRaw, wantResolves: 1},
+		{name: "already ready", id: ambiguousUsageRaw, wantResolves: 2},
+		{name: "no wait", id: ambiguousUsageRaw, noWait: true, wantResolves: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "codex:" + ambiguousUsageRaw})
@@ -122,7 +124,7 @@ func TestSessionUsageWaitStartupRechecksBareUUID(t *testing.T) {
 				handler.ServeHTTP(w, r)
 			}))
 			t.Cleanup(ts.Close)
-			_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: tc.id, Wait: true, NoSync: true})
+			_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: tc.id, Wait: !tc.noWait, NoSync: true})
 			if tc.ambiguous {
 				require.ErrorIs(t, err, errAmbiguousSessionID)
 				assert.Equal(t, tokenUseExitErr, code)
