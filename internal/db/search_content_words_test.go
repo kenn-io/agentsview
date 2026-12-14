@@ -803,22 +803,13 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.NoError(t, rows.Close())
 			require.NotEmpty(t, expected)
 			if tc.checkHybridHits {
-				hits, err := d.hybridWordHits(ctx, f, q, 0, len(expected))
+				hits, err := d.hybridWordHits(ctx, f, q, len(expected))
 				require.NoError(t, err)
 				var actual []string
 				for _, hit := range hits {
 					actual = append(actual, fmt.Sprintf("%s:%d:%d", hit.sessionID, hit.ordinal, hit.matchedWords))
 				}
 				assert.Equal(t, expected, actual)
-				for _, size := range []int{2, 3} {
-					var paged []hybridDisplay
-					for offset := 0; offset < len(expected); offset += size {
-						batch, err := d.hybridWordHits(ctx, f, q, offset, size)
-						require.NoError(t, err)
-						paged = append(paged, batch...)
-					}
-					assert.Equal(t, hits, paged)
-				}
 			}
 			for _, size := range []int{2, 3} {
 				var actual []string
