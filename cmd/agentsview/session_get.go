@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -78,6 +79,37 @@ func newSessionGetCommand() *cobra.Command {
 }
 
 var errSessionNotFound = errors.New("session not found")
+var errAmbiguousSessionID = errors.New("ambiguous session id")
+
+func ambiguousSessionIDError(raw string, ids []string) error {
+	shown := ids
+	if len(shown) > 5 {
+		shown = shown[:5]
+	}
+	return fmt.Errorf("%w %q: matches %d canonical sessions: %s. Re-run with one of the canonical IDs to disambiguate", errAmbiguousSessionID, raw, len(ids), strings.Join(shown, ", "))
+}
+
+func ambiguousProviderIDs(raw string, ids []string) []string {
+	if slices.Contains(ids, raw) {
+		return nil
+	}
+	var matches []string
+	for _, candidate := range parser.SessionIDCandidates(raw) {
+		var selected string
+		for _, id := range ids {
+			_, withoutHost := parser.StripHostPrefix(id)
+			if id == candidate || withoutHost == candidate || strings.HasPrefix(id, candidate+"~") || strings.HasPrefix(withoutHost, candidate+"~") {
+				if selected == "" || id == candidate {
+					selected = id
+				}
+			}
+		}
+		if selected != "" {
+			matches = append(matches, selected)
+		}
+	}
+	return matches
+}
 
 // resolveServiceSessionID returns the canonical session ID matching id,
 // accommodating bare UUIDs with a raw-suffix lookup, or prefix probes
@@ -101,6 +133,14 @@ func resolveServiceSessionID(
 		ids, err := svc.FindSessionIDsByRawSuffix(ctx, id, db.MaxSessionLimit)
 		if err != nil && !errors.Is(err, service.ErrRawLookupUnsupported) && !errors.Is(err, service.ErrRawLookupAmbiguousEmpty) && !errors.Is(err, db.ErrSessionTrashed) {
 			return "", err
+		}
+		if err == nil {
+			if slices.Contains(ids, id) {
+				return id, nil
+			}
+			if matches := ambiguousProviderIDs(id, ids); len(matches) > 1 {
+				return "", ambiguousSessionIDError(id, matches)
+			}
 		}
 		if err == nil && len(ids) < db.MaxSessionLimit && !slices.ContainsFunc(ids, func(match string) bool {
 			return match != id && !strings.HasSuffix(match, ":"+id) && !strings.HasSuffix(match, "~"+id)
@@ -132,14 +172,25 @@ func resolveServiceSessionID(
 	if canonical {
 		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 	}
+	var found []string
+	_, uuidErr := uuid.Parse(id)
 	for _, candidate := range candidates[1:] {
 		detail, err := svc.Get(ctx, candidate)
 		if err != nil {
 			return "", err
 		}
 		if detail != nil {
-			return candidate, nil
+			if uuidErr != nil {
+				return candidate, nil
+			}
+			found = append(found, candidate)
 		}
+	}
+	if len(found) > 1 {
+		return "", ambiguousSessionIDError(id, found)
+	}
+	if len(found) == 1 {
+		return found[0], nil
 	}
 	return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
 }
@@ -306,11 +357,7 @@ func resolveBareCodebuffID(
 	case 1:
 		return valid[0], nil
 	default:
-		return "", fmt.Errorf(
-			"ambiguous session id %q: matches %d canonical sessions: %s. "+
-				"Re-run with one of the canonical IDs to disambiguate",
-			rawID, len(valid), strings.Join(valid, ", "),
-		)
+		return "", ambiguousSessionIDError(rawID, valid)
 	}
 }
 

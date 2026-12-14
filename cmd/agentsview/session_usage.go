@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -316,7 +317,7 @@ func httpSessionUsageData(
 	}
 	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
 	missing := errors.Is(err, errSessionNotFound)
-	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
+	if err != nil && !missing && (!query.Wait || errors.Is(err, errAmbiguousSessionID)) && waitCtx.Err() == nil {
 		return nil, tokenUseExitErr, err
 	}
 	refresh := !query.OwnOnly && !query.NoSync
@@ -331,6 +332,9 @@ func httpSessionUsageData(
 		}
 		if errors.Is(waitErr, errSessionNotFound) {
 			return nil, tokenUseExitNotFound, nil
+		}
+		if errors.Is(waitErr, errAmbiguousSessionID) {
+			return nil, tokenUseExitErr, waitErr
 		}
 		if !query.Wait && waitErr != nil {
 			return nil, tokenUseExitErr, waitErr
@@ -382,7 +386,7 @@ func httpSessionUsageData(
 }
 
 func sessionUsageRetryError(wait bool, err error) error {
-	if !wait {
+	if !wait || errors.Is(err, errAmbiguousSessionID) {
 		return backoff.Permanent(err)
 	}
 	return err
@@ -547,14 +551,12 @@ func storeSessionUsageData(
 func resolveStoreSessionID(
 	ctx context.Context, store db.Store, sessionID string,
 ) (string, error) {
-	matches, err := store.FindSessionIDsByRawSuffix(
-		ctx, sessionID, tokenUseResolveMatchLimit,
-	)
+	matches, err := findAmbiguousStoreSessionID(ctx, store, sessionID)
 	if err != nil && !errors.Is(err, db.ErrSessionTrashed) {
 		return "", err
 	}
 	if len(matches) > 0 {
-		if matches[0] == sessionID {
+		if slices.Contains(matches, sessionID) {
 			return sessionID, nil
 		}
 		if len(matches) > 1 {
@@ -569,6 +571,16 @@ func resolveStoreSessionID(
 	return resolveServiceSessionID(
 		ctx, service.NewReadOnlyBackend(store), sessionID,
 	)
+}
+
+func findAmbiguousStoreSessionID(ctx context.Context, store db.Store, sessionID string) ([]string, error) {
+	matches, err := store.FindSessionIDsByRawSuffix(ctx, sessionID, db.MaxSessionLimit)
+	if err == nil {
+		if ids := ambiguousProviderIDs(sessionID, matches); len(ids) > 1 {
+			return nil, ambiguousSessionIDError(sessionID, ids)
+		}
+	}
+	return matches, err
 }
 
 // renderSessionUsageHuman writes a compact key/value summary. The

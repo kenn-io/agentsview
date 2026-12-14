@@ -4,16 +4,63 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
+
+func TestSessionUsageAmbiguousProviders(t *testing.T) {
+	const raw = "11111111-1111-4111-8111-111111111111"
+	d := dbtest.OpenTestDB(t)
+	seedUsageSession(t, d, "codex:"+raw, "project", "codex", 0)
+	seedUsageSession(t, d, "pi:"+raw, "project", "pi", 5)
+	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
+	out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: raw, NoSync: true})
+	assert.Nil(t, out)
+	assert.Equal(t, tokenUseExitErr, code)
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.ErrorIs(t, sessionUsageRetryError(true, err), backoff.ErrPermanent)
+	out, code, err = backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "pi:" + raw, NoSync: true})
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, 5, out.TotalOutputTokens)
+
+	handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "pi:" + raw, agent: "pi", outputTokens: 5})
+	var paths []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/api/v1/session-ids/resolve" {
+			writeJSONResponse(w, `{"ids":["codex:`+raw+`","pi:`+raw+`"],"raw_suffix":true}`)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	_, code, err = httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: raw, Wait: true, NoSync: true})
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.Equal(t, tokenUseExitErr, code)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve"}, paths)
+
+	newAgentDataDir(t)
+	cmd := sessionUsageCommand(t, "session", "usage-batch", raw, "--server", ts.URL, "--no-sync")
+	batch, err := sessionUsageBatchDataForCommand(cmd, []string{raw, "pi:" + raw})
+	require.NoError(t, err)
+	require.Len(t, batch.Results, 2)
+	assert.Equal(t, tokenUseExitErr, batch.Results[0].ExitCode)
+	assert.Contains(t, batch.Results[0].Error, "ambiguous session id")
+	assert.Equal(t, tokenUseExitOK, batch.Results[1].ExitCode)
+	require.NotNil(t, batch.Results[1].Usage)
+	assert.Equal(t, 5, batch.Results[1].Usage.TotalOutputTokens)
+}
 
 func TestSessionUsageBatchPGOrderedResults(t *testing.T) {
 	dataDir := newAgentDataDir(t)

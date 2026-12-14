@@ -374,6 +374,9 @@ func (b localArchiveQueryBackend) SessionUsage(
 	ctx context.Context,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
+	if _, err := findAmbiguousStoreSessionID(ctx, b.database, query.SessionID); errors.Is(err, errAmbiguousSessionID) {
+		return nil, tokenUseExitErr, err
+	}
 	hosted := b.cfg.HostedRawMode()
 	applyCustomPricing(b.database, b.cfg)
 	if !hosted {
