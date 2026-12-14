@@ -2326,17 +2326,12 @@ func (db *DB) hybridFTSLeg(
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
 	q, words := contentWordsQuery(f.Pattern)
 	words = words && !explicitFTSExpression(f.Pattern)
-	var ranked []hybridDisplay
-	if words {
-		var err error
-		if ranked, err = db.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
-			return hybridLeg{}, err
-		}
-	}
 	for batch := range maxHybridFTSBatches {
-		hits := ranked[min(batch*k, len(ranked)):min((batch+1)*k, len(ranked))]
+		var hits []hybridDisplay
 		var err error
-		if !words {
+		if words {
+			hits, err = db.hybridWordHits(ctx, f, q, batch*k, k)
+		} else {
 			hits, err = db.fetchHybridFTSBatch(ctx, f, k, batch*k)
 		}
 		if err != nil {
@@ -2352,11 +2347,10 @@ func (db *DB) hybridFTSLeg(
 	return leg, nil
 }
 
-// hybridWordHits lists up to limit embeddable messages by how many query
-// words they hold. It reads them all before the leg resolves units, which
-// queries outside the snapshot.
+// hybridWordHits reads a page of embeddable messages ordered by how many query
+// words they hold. Unit resolution happens after the snapshot closes.
 func (db *DB) hybridWordHits(
-	ctx context.Context, f ContentSearchFilter, q contentWords, limit int,
+	ctx context.Context, f ContentSearchFilter, q contentWords, offset, limit int,
 ) ([]hybridDisplay, error) {
 	snapshot, err := db.BeginMessageSnapshot(ctx)
 	if err != nil {
@@ -2368,7 +2362,7 @@ func (db *DB) hybridWordHits(
 		sessionsWhere: sessionsWhere, sessionsArgs: sessionsArgs,
 		where: "m.role IN ('user','assistant') AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role"),
 	}
-	matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, 0, limit)
+	matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, offset, limit)
 	if err != nil {
 		return nil, err
 	}

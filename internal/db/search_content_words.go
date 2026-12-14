@@ -764,7 +764,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 		return nil, nil
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
-	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && (len(q.terms) == 1 || (f.Mode == "hybrid" && len(q.terms) == 2))
+	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && len(q.terms) >= 1 && len(q.terms) <= 2
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
@@ -1895,9 +1895,13 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
+	body := "COALESCE(m.dialogue_text, m.content)"
+	if f.Mode == "hybrid" {
+		body = "''"
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT m.id, m.session_id, s.project, s.agent, s.transcript_revision,
-			m.role, m.ordinal, COALESCE(m.timestamp,''), COALESCE(m.dialogue_text, m.content)
+			m.role, m.ordinal, COALESCE(m.timestamp,''), `+body+`
 		FROM json_each(?) j
 		CROSS JOIN messages m ON m.id = j.value
 		CROSS JOIN sessions s ON s.id = m.session_id`,

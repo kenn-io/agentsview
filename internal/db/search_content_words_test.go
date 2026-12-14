@@ -709,7 +709,9 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, "stream", true, false},
 		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, "stream", false, true},
 		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, "full", false, false},
-		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, "full", false, false},
+		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, "stream", false, false},
+		{"keyword narrow project", "rare alpha", "fts", ContentSearchFilter{Project: "other"}, "scoped", true, false},
+		{"keyword majority project", "rare alpha", "fts", ContentSearchFilter{Project: "chosen"}, "stream", true, false},
 		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, "full", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -767,13 +769,22 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 			require.NoError(t, rows.Close())
 			require.NotEmpty(t, expected)
 			if tc.checkHybridHits {
-				hits, err := d.hybridWordHits(ctx, f, q, len(expected))
+				hits, err := d.hybridWordHits(ctx, f, q, 0, len(expected))
 				require.NoError(t, err)
 				var actual []string
 				for _, hit := range hits {
 					actual = append(actual, fmt.Sprintf("%s:%d:%d", hit.sessionID, hit.ordinal, hit.matchedWords))
 				}
 				assert.Equal(t, expected, actual)
+				for _, size := range []int{2, 3} {
+					var paged []hybridDisplay
+					for offset := 0; offset < len(expected); offset += size {
+						batch, err := d.hybridWordHits(ctx, f, q, offset, size)
+						require.NoError(t, err)
+						paged = append(paged, batch...)
+					}
+					assert.Equal(t, hits, paged)
+				}
 			}
 			for _, size := range []int{2, 3} {
 				var actual []string
