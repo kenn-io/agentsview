@@ -664,7 +664,7 @@ type substringFilter struct {
 type substringCandidateFilters struct {
 	message, thinking, toolInput, toolResult, toolEvent substringFilter
 	sessions                                            *contentSessions
-	narrow                                              func(context.Context, *sql.Tx, []string) ([]contentSession, error)
+	narrow                                              func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error)
 }
 
 // substringIndexMaxShare is the largest fraction, as 1/n, of source rows in
@@ -844,7 +844,7 @@ func candidateFilter(temp, alias, table string, n, threshold int64) substringFil
 }
 
 // sessionNarrower is available only when every searched branch has a bounded candidate set.
-func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, literals []string) func(context.Context, *sql.Tx, []string) ([]contentSession, error) {
+func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, literals []string) func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) {
 	var queries []string
 	var count int64
 	branches := []struct {
@@ -871,7 +871,7 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 		queries = append(queries, branch.filter.sessions)
 	}
 	images := hasSource(f, "tool_result") && f.imageTextBranches()
-	return func(ctx context.Context, tx *sql.Tx, visited []string) ([]contentSession, error) {
+	return func(ctx context.Context, tx *sql.Tx, visited []string) ([]contentSession, bool, error) {
 		parts := append([]string(nil), queries...)
 		var args []any
 		if images {
@@ -880,35 +880,40 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 				conditions = append(conditions, "instr(lower(c.text), lower(?)) > 0")
 				args = append(args, literal)
 			}
+			conditions = append(conditions, "EXISTS (SELECT 1 FROM sessions WHERE id = o.session_id AND ("+c.sessions.where+"))")
+			args = append(args, c.sessions.args...)
 			parts = append(parts, "SELECT o.session_id FROM image_text_cache c JOIN image_text_occurrences o ON o.image_hash = c.image_hash WHERE "+strings.Join(conditions, " AND "))
 		}
 		if len(parts) == 0 {
-			return nil, nil
+			return nil, true, nil
 		}
 		rows, err := tx.QueryContext(ctx, strings.Join(parts, " UNION ALL "), args...)
 		if err != nil {
-			return nil, fmt.Errorf("listing candidate sessions: %w", err)
+			return nil, false, fmt.Errorf("listing candidate sessions: %w", err)
 		}
 		defer rows.Close()
 		ids := make(map[string]struct{})
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				return nil, fmt.Errorf("scanning candidate session: %w", err)
+				return nil, false, fmt.Errorf("scanning candidate session: %w", err)
 			}
 			ids[id] = struct{}{}
+			if int64(len(ids)) > substringMaterializeLimit {
+				return nil, false, nil
+			}
 		}
 		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("listing candidate sessions: %w", err)
+			return nil, false, fmt.Errorf("listing candidate sessions: %w", err)
 		}
 		if err := rows.Close(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, id := range visited {
 			delete(ids, id)
 		}
 		if len(ids) == 0 {
-			return nil, nil
+			return nil, true, nil
 		}
 		candidateIDs := make([]string, 0, len(ids))
 		for id := range ids {
@@ -916,24 +921,24 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 		}
 		list, err := json.Marshal(candidateIDs)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		args = append([]any{string(list)}, c.sessions.args...)
 		query := "SELECT id, message_count FROM sessions WHERE id IN (SELECT value FROM json_each(?)) AND (" + c.sessions.where + ") ORDER BY " + contentSessionRecencyOrder
 		matched, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, fmt.Errorf("listing narrowed sessions: %w", err)
+			return nil, false, fmt.Errorf("listing narrowed sessions: %w", err)
 		}
 		defer matched.Close()
 		var kept []contentSession
 		for matched.Next() {
 			var session contentSession
 			if err := matched.Scan(&session.id, &session.messages); err != nil {
-				return nil, fmt.Errorf("scanning narrowed session: %w", err)
+				return nil, false, fmt.Errorf("scanning narrowed session: %w", err)
 			}
 			kept = append(kept, session)
 		}
-		return kept, matched.Err()
+		return kept, true, matched.Err()
 	}
 }
 

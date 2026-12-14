@@ -70,12 +70,14 @@ func walkContentSessions(
 		}
 		batches++
 		if batches == substringWalkNarrowBatches && candidates.narrow != nil && (!sessions.done || pos < len(sessions.items)) {
-			remaining, err := candidates.narrow(ctx, tx, visited)
+			remaining, narrowed, err := candidates.narrow(ctx, tx, visited)
 			if err != nil {
 				return err
 			}
-			sessions = &contentSessions{items: remaining, done: true}
-			pos = 0
+			if narrowed {
+				sessions = &contentSessions{items: remaining, done: true}
+				pos = 0
+			}
 		}
 		budget *= 2
 	}

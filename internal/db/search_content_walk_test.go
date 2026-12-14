@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/docbank/document/ocr"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -405,8 +406,9 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, candidates.narrow)
 	visitedIDs := []string{"s006", "s007", "s008", "s009", "s010"}
-	kept, err := candidates.narrow(ctx, snapshot.tx, visitedIDs)
+	kept, narrowed, err := candidates.narrow(ctx, snapshot.tx, visitedIDs)
 	require.NoError(t, err)
+	require.True(t, narrowed)
 	require.Len(t, kept, 1)
 	assert.Equal(t, "s011", kept[0].id)
 	for _, tc := range []struct {
@@ -418,8 +420,9 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		{[]string{strings.Repeat("x", 50001)}, false},
 	} {
 		narrow := candidates.sessionNarrower(f, tc.literals)
-		kept, err := narrow(ctx, snapshot.tx, visitedIDs)
+		kept, narrowed, err := narrow(ctx, snapshot.tx, visitedIDs)
 		require.NoError(t, err)
+		require.True(t, narrowed)
 		assert.Equal(t, tc.want, len(kept) == 1)
 	}
 	var visited int
@@ -434,7 +437,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 	wantErr := errors.New("narrow failed")
 	errorCandidates := substringCandidateFilters{
 		sessions: &contentSessions{items: []contentSession{{id: "a"}, {id: "b"}, {id: "c"}, {id: "d"}}, done: true},
-		narrow:   func(context.Context, *sql.Tx, []string) ([]contentSession, error) { return nil, wantErr },
+		narrow:   func(context.Context, *sql.Tx, []string) ([]contentSession, bool, error) { return nil, false, wantErr },
 	}
 	err = walkContentSessions(ctx, nil, errorCandidates, func(string, []any) (bool, error) { return false, nil })
 	require.ErrorIs(t, err, wantErr)
@@ -470,12 +473,10 @@ func TestRegexSearchCapsNarrowingLiterals(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	var pattern, body strings.Builder
-	for group := range 11 {
-		for i := range 100 {
-			word := fmt.Sprintf("word%02d%02d ", group, i)
-			pattern.WriteString(`\b` + word)
-			body.WriteString(word)
-		}
+	for i := range 240 {
+		word := fmt.Sprintf("word%04d ", i)
+		pattern.WriteString(`\b` + word)
+		body.WriteString(word)
 	}
 	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"}]`
 	for i := range 3 {
@@ -493,6 +494,9 @@ func TestRegexSearchCapsNarrowingLiterals(t *testing.T) {
 	identity, err := ocr.NewIdentity("test", "model", "revision")
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, body.String(), false))
+	var schemaCount int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&schemaCount))
+	forceReaderLimit(t, d, sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 200)
 	page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern.String(), Mode: "regex", Limit: 10, Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
@@ -524,20 +528,77 @@ func TestNarrowSessionScopeAndOrder(t *testing.T) {
 	require.NoError(t, err)
 	c := substringCandidateFilters{sessions: sessions, message: substringFilter{sessions: "SELECT session_id FROM messages"}}
 	narrow := c.sessionNarrower(f, nil)
-	got, err := narrow(ctx, snapshot.tx, []string{"a"})
+	got, narrowed, err := narrow(ctx, snapshot.tx, []string{"a"})
+	require.True(t, narrowed)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "b", got[0].id)
 	assert.Equal(t, "c", got[1].id)
-	got, err = narrow(ctx, snapshot.tx, []string{"a", "b", "c", "d"})
+	got, narrowed, err = narrow(ctx, snapshot.tx, []string{"a", "b", "c", "d"})
+	require.True(t, narrowed)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 	f.SessionID = "b"
 	c.sessions, err = newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	assert.True(t, c.sessions.done)
-	got, err = c.sessionNarrower(f, nil)(ctx, snapshot.tx, nil)
+	got, narrowed, err = c.sessionNarrower(f, nil)(ctx, snapshot.tx, nil)
+	require.True(t, narrowed)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "b", got[0].id)
+}
+
+func TestImageNarrowingScopeAndLimit(t *testing.T) {
+	oldBatch, oldNarrow, oldLimit := substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit
+	substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit = 1, 1, 3
+	t.Cleanup(func() {
+		substringWalkFirstBatch, substringWalkNarrowBatches, substringMaterializeLimit = oldBatch, oldNarrow, oldLimit
+	})
+	d := testDB(t)
+	ctx := t.Context()
+	images := `[{"type":"input_image","image_url":"data:image/png;base64,AwQF"}]`
+	for i := range 7 {
+		id := fmt.Sprintf("s%d", i)
+		project := "wanted"
+		if i >= 4 {
+			project = "other"
+		}
+		ended := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Minute).Format(time.RFC3339)
+		insertSession(t, d, id, project, func(s *Session) { s.StartedAt = &ended; s.EndedAt = &ended })
+		msg := Message{SessionID: id, Role: "assistant", Content: "ordinary", ToolCalls: []ToolCall{{ToolName: "tool", ToolUseID: id, ResultContent: images}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
+	}
+	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
+	identity, err := ocr.NewIdentity("test", "model", "revision")
+	require.NoError(t, err)
+	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[0].SHA256, identity, "needle image", false))
+
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, IncludeOneShot: true, IncludeAutomated: true, Limit: 20}
+	page, err := d.SearchContent(ctx, f)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 7)
+	for i, match := range page.Matches {
+		assert.Equal(t, fmt.Sprintf("s%d", i), match.SessionID)
+	}
+
+	f.Project = "wanted"
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"needle"}, substringMaterializeLimit, toolSubstringCandidateLimit, toolSubstringInitialLimit)
+	require.NoError(t, err)
+	require.NotNil(t, candidates.narrow)
+	// Four in-scope images exceed the limit, regardless of unrelated images.
+	_, narrowed, err := candidates.narrow(ctx, snapshot.tx, nil)
+	require.NoError(t, err)
+	assert.False(t, narrowed)
+	substringMaterializeLimit = 4
+	kept, narrowed, err := candidates.narrow(ctx, snapshot.tx, nil)
+	require.NoError(t, err)
+	require.True(t, narrowed)
+	require.Len(t, kept, 4)
+	for i, session := range kept {
+		assert.Equal(t, fmt.Sprintf("s%d", i), session.id)
+	}
 }
