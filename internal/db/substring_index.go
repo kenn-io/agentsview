@@ -660,7 +660,7 @@ type substringFilter struct {
 // substringCandidateFilters limit content search branches to indexed candidates.
 type substringCandidateFilters struct {
 	message, thinking, toolInput, toolResult, toolEvent substringFilter
-	sessions                                            []contentSession
+	sessions                                            *contentSessions
 }
 
 // substringIndexMaxShare is the largest fraction, as 1/n, of source rows in
@@ -688,7 +688,7 @@ func (db *DB) substringCandidates(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
 ) (substringCandidateFilters, error) {
 	var out substringCandidateFilters
-	sessions, err := listContentSessions(ctx, tx, f)
+	sessions, err := newContentSessions(ctx, tx, f)
 	if err != nil {
 		return out, err
 	}
@@ -700,17 +700,17 @@ func (db *DB) substringCandidates(
 	if !ok {
 		return out, nil
 	}
-	ids := make([]string, 0, len(sessions))
-	var scopeMessages int64
-	for _, session := range sessions {
-		ids = append(ids, session.id)
-		scopeMessages += int64(session.messages)
-	}
-	sessionScope, sessionArgs, err := contentSessionScope(ids)
-	if err != nil {
-		return out, err
-	}
 	messageIndex := (hasSource(f, "messages") || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
+	branchLimit := limit
+	if messageIndex {
+		scopeMessages, exact, err := sessions.messagesAtLeast(ctx, limit*substringIndexMaxShare)
+		if err != nil {
+			return out, err
+		}
+		if exact {
+			branchLimit = min(limit, scopeMessages/substringIndexMaxShare)
+		}
+	}
 	for _, branch := range []struct {
 		table  string
 		temp   string
@@ -723,7 +723,6 @@ func (db *DB) substringCandidates(
 		if !messageIndex || !hasSource(f, branch.source) {
 			continue
 		}
-		branchLimit := min(limit, scopeMessages/substringIndexMaxShare)
 		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
 		if err != nil {
 			return out, err
@@ -734,14 +733,6 @@ func (db *DB) substringCandidates(
 		}
 		if n <= branchLimit {
 			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
-		} else if branchLimit < scopeMessages/substringIndexMaxShare {
-			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
-			if err != nil {
-				return out, err
-			}
-			if selective {
-				*branch.filter = substringFilter{sql: " AND +m.id IN (SELECT rowid FROM " + branch.table + " WHERE " + branch.table + " MATCH ?)", args: []any{query}}
-			}
 		}
 	}
 	if hasToolSubstringIndex(ctx, tx) {
@@ -796,12 +787,10 @@ func (db *DB) substringCandidates(
 					}
 				}
 				if count.rows < required && !count.complete {
-					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE ` + sessionScope + ` LIMIT ?`
-					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, append(sessionArgs, required)...).Scan(&count.rows)
+					count.rows, count.complete, err = sessions.rowsAtLeast(ctx, branch.field.source, required)
 					if err != nil {
-						return out, fmt.Errorf("sizing tool substring scope: %w", err)
+						return out, err
 					}
-					count.complete = count.rows < required
 					counts[branch.field.source] = count
 				}
 				if count.rows < n*substringIndexMaxShare {

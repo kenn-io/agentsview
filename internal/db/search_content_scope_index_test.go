@@ -29,6 +29,17 @@ func TestContentScopeSessionsUseCoveringRecencyIndex(t *testing.T) {
 			assertCoveringRecencyPlan(t, d, where, args)
 		})
 	}
+	t.Run("paged", func(t *testing.T) {
+		sessions, err := newContentSessions(t.Context(), d.getReader(), ContentSearchFilter{})
+		require.NoError(t, err)
+		for _, undated := range []bool{false, true} {
+			sessions.undated, sessions.first, sessions.lastID, sessions.lastJD = undated, false, "x", 2460000
+			query, args := sessions.pageSQL()
+			plan := strings.Join(explainQueryPlan(t, d, query, args...), "\n")
+			assert.Contains(t, plan, "COVERING INDEX idx_sessions_search_recency")
+			assert.NotContains(t, plan, "TEMP B-TREE")
+		}
+	})
 	t.Run("hybrid", func(t *testing.T) {
 		where, args := semanticContentScopeWhere(ContentSearchFilter{Pattern: "x", Mode: "hybrid", Project: "p"})
 		assertCoveringRecencyPlan(t, d, where, args)
@@ -109,7 +120,8 @@ func listScopeIDs(t *testing.T, d *DB, f ContentSearchFilter) []string {
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
 	defer func() { _ = snapshot.Close() }()
-	sessions, err := listContentSessions(t.Context(), snapshot.tx, f)
+	where, args := contentScopeWhere(f)
+	sessions, err := listScopeSessions(t.Context(), snapshot.tx, where, args, f.SessionID)
 	require.NoError(t, err)
 	ids := make([]string, len(sessions))
 	for i, s := range sessions {
