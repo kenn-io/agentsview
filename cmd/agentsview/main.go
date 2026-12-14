@@ -536,12 +536,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		// a deferred foreground sync and shares its lock with
 		// later sync/resync database swaps.
 		go idleTracker.Do(func() {
-			err := engine.RunStartupMaintenance(ctx, func() error {
-				return database.BackfillSignals(
-					ctx,
-					engine.BackfillSignalComputer(),
-				)
-			})
+			err := engine.RunStartupSignalBackfill(ctx, database)
 			if err != nil && ctx.Err() == nil {
 				log.Printf("signals backfill: %v", err)
 			}

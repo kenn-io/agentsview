@@ -4013,6 +4013,13 @@ func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 func (e *Engine) RunStartupMaintenance(
 	ctx context.Context, work func() error,
 ) error {
+	if err := e.awaitStartupMaintenance(ctx); err != nil {
+		return err
+	}
+	return e.RunExclusive(work)
+}
+
+func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
 	if e.startupMaintenanceReady != nil {
 		select {
 		case <-ctx.Done():
@@ -4020,7 +4027,18 @@ func (e *Engine) RunStartupMaintenance(
 		case <-e.startupMaintenanceReady:
 		}
 	}
-	return e.RunExclusive(work)
+	return nil
+}
+
+// RunStartupSignalBackfill lets live syncs run between signal recomputations.
+func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *db.DB) error {
+	if err := e.awaitStartupMaintenance(ctx); err != nil {
+		return err
+	}
+	compute := e.BackfillSignalComputer()
+	return database.BackfillSignals(ctx, func(ctx context.Context, id string) error {
+		return e.RunExclusive(func() error { return compute(ctx, id) })
+	})
 }
 
 // RunStartupSyncFallback performs the local sync that a daemon-launching
