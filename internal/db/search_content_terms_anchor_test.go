@@ -211,10 +211,41 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 	})
 }
 
+func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
+	oldRare, oldBatch := termsRareHits, termsWalkFirstBatchSessions
+	termsRareHits, termsWalkFirstBatchSessions = 1, 2
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions = oldRare, oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 11 {
+		id := fmt.Sprintf("boundary-%02d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new("2026-05-01T00:00:00Z")
+			s.UserMessageCount = 2
+		})
+		insertMessages(t, d, userMsg(id, 0, "needle"))
+		if i >= 5 {
+			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
+			require.NoError(t, err)
+		}
+	}
+	for _, cursor := range []int{0, 1, 3, 5, 8} {
+		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 3, Cursor: cursor}
+		snap, err := d.BeginMessageSnapshot(ctx)
+		require.NoError(t, err)
+		want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
+		require.NoError(t, err)
+		require.NoError(t, snap.Close())
+		got, err := d.SearchContent(ctx, f)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "cursor=%d", cursor)
+	}
+}
+
 func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
-	oldRare, oldMax := termsRareHits, termsWalkMaxMessages
-	termsRareHits, termsWalkMaxMessages = 1, 1
-	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages = oldRare, oldMax })
+	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
+	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 1, 1
+	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = oldRare, oldMax, oldBatch })
 	d := testDB(t)
 	ctx := t.Context()
 	for i, body := range []string{"needle older", "needle oldest", "unrelated newest"} {

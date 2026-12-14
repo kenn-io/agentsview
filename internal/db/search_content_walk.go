@@ -27,7 +27,7 @@ const substringWalkFirstBatch = 16384
 // avoids checking older sessions.
 func walkContentSessions(
 	sessions []contentSession,
-	visit func(scope string, args []any, messages int) (bool, error),
+	visit func(scope string, args []any) (bool, error),
 ) error {
 	budget := substringWalkFirstBatch
 	for len(sessions) > 0 {
@@ -42,7 +42,7 @@ func walkContentSessions(
 		if err != nil {
 			return err
 		}
-		done, err := visit(scope, args, held)
+		done, err := visit(scope, args)
 		if err != nil || done {
 			return err
 		}

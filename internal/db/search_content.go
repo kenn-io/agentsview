@@ -824,7 +824,10 @@ func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, te
 	})
 }
 
-var termsWalkMaxMessages = 262144
+var (
+	termsWalkMaxMessages        = 163840
+	termsWalkFirstBatchSessions = 256
+)
 
 func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
 	if f.Cursor < 0 {
@@ -888,42 +891,108 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if misplaced != 0 {
 		return full()
 	}
-	sessions, err := listScopeSessions(ctx, tx, topWhere, scopeArgs, f.SessionID)
-	if err != nil {
-		return ContentSearchPage{}, err
-	}
 	matches := make([]ContentMatch, 0)
 	scanned := 0
 	walkCapped := false
-	// Top-level exchanges sort first, and the session recency and ID order
-	// matches the exchange order once the created_at precondition holds.
-	err = walkContentSessions(sessions, func(scope string, args []any, batchMessages int) (bool, error) {
-		batch := f
-		batch.Cursor, batch.Limit = 0, need-len(matches)-1
-		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
-		rows, err := tx.QueryContext(ctx, query, queryArgs...)
-		if err != nil {
-			return false, fmt.Errorf("terms search: %w", err)
+	// Top-level exchanges sort first, and session recency and ID match the
+	// exchange order once the created_at precondition holds.
+	batchLimit := termsWalkFirstBatchSessions
+	for _, dated := range []bool{true, false} {
+		var lastID string
+		var lastJD float64
+		first := true
+		for {
+			query := "SELECT id, message_count"
+			if dated {
+				query += ", julianday(COALESCE(ended_at, started_at))"
+			}
+			query += " FROM sessions WHERE " + topWhere
+			args := append([]any(nil), scopeArgs...)
+			if dated {
+				query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
+				if !first {
+					query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
+					args = append(args, lastJD, lastJD, lastID)
+				}
+				query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
+			} else {
+				query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
+				if !first {
+					query += " AND id > ?"
+					args = append(args, lastID)
+				}
+				query += " ORDER BY id ASC LIMIT ?"
+			}
+			args = append(args, batchLimit)
+			var ids []string
+			err := func() error {
+				rows, err := tx.QueryContext(ctx, query, args...)
+				if err != nil {
+					return fmt.Errorf("listing terms sessions: %w", err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					var messages int
+					if dated {
+						err = rows.Scan(&id, &messages, &lastJD)
+					} else {
+						err = rows.Scan(&id, &messages)
+					}
+					if err != nil {
+						return fmt.Errorf("scanning terms session: %w", err)
+					}
+					ids = append(ids, id)
+					lastID = id
+					scanned += max(messages, 1)
+				}
+				if err := rows.Err(); err != nil {
+					return fmt.Errorf("listing terms sessions: %w", err)
+				}
+				return nil
+			}()
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			if len(ids) == 0 {
+				break
+			}
+			scope, args, err := contentSessionScope(ids)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			batch := f
+			batch.Cursor, batch.Limit = 0, need-len(matches)-1
+			query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+			found, err := func() ([]ContentMatch, error) {
+				rows, err := tx.QueryContext(ctx, query, args...)
+				if err != nil {
+					return nil, fmt.Errorf("terms search: %w", err)
+				}
+				defer rows.Close()
+				var timestamp string
+				return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+			}()
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			matches = append(matches, found...)
+			if len(matches) >= need {
+				break
+			}
+			if scanned >= termsWalkMaxMessages {
+				walkCapped = true
+				break
+			}
+			if len(ids) < batchLimit {
+				break
+			}
+			first = false
+			batchLimit *= 2
 		}
-		defer rows.Close()
-		var timestamp string
-		found, err := scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
-		if err != nil {
-			return false, err
+		if len(matches) >= need || walkCapped {
+			break
 		}
-		matches = append(matches, found...)
-		scanned += batchMessages
-		if len(matches) >= need {
-			return true, nil
-		}
-		if scanned >= termsWalkMaxMessages {
-			walkCapped = true
-			return true, nil
-		}
-		return false, nil
-	})
-	if err != nil {
-		return ContentSearchPage{}, err
 	}
 	if len(matches) < need {
 		if walkCapped {
@@ -1016,7 +1085,7 @@ func (db *DB) regexSearchRows(
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any, _ int) (bool, error) {
+	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
