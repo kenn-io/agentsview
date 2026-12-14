@@ -228,13 +228,6 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						)
 					}
 					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && e.handoffLive(ctx) {
-						if ownedReplacementIndex != nil {
-							err := ownedReplacementIndex.CloseAndRemove(ctx)
-							ownedReplacementIndex = nil
-							if err != nil {
-								return deleted, withheldRoots, err
-							}
-						}
 						replacementIndex = nil
 					}
 					if len(page) == 0 {
@@ -346,14 +339,17 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						// UUID can exist as both a live dated copy and a flat
 						// archived copy sharing one discovery identity. Both resolve
 						// through a bounded per-source index lookup: the streamed
-						// pass's spool when it covers every configured root and
-						// has not yielded, else a fresh disk-backed index.
+						// pass's spool when it covers every configured root, or
+						// a fresh disk-backed index when there is no spool.
 						replacementIdentity := reconciliationReplacementIdentity(
 							agent, ownership.FilePath,
 						)
 						if replacementIdentity != "" && provider != nil {
 							if replacementIndex == nil {
-								if spool != nil && (state == nil || !state.yielded.Load()) {
+								if withholdIfYielded() {
+									continue
+								}
+								if spool != nil {
 									if !allProviderRootsCovered {
 										// A scoped pass cannot prove that a same-identity
 										// replacement does not exist under another configured root.

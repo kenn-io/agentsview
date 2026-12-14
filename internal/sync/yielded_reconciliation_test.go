@@ -63,49 +63,54 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	assert.True(t, state.yielded.Load())
 }
 
-func TestTombstoneOwnershipPagesRefreshReplacementAfterHandoff(t *testing.T) {
+func TestYieldedTombstoneDefersReplacementDiscovery(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
-	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
-	for i := range db.WatchReconcileSourcePageSize + 1 {
-		id := fmt.Sprintf("session-%04d", i)
-		path := filepath.Join(root, "old", id+".jsonl")
+	missing := filepath.Join(root, "old", "missing.jsonl")
+	oldReplacement := filepath.Join(root, "old", "replacement.jsonl")
+	writeClaudeProjectSession(t, root, "new", "replacement")
+	for id, path := range map[string]string{"missing": missing, "replacement": oldReplacement} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: id, Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
-		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
 	}
-	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", sources))
+	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", []db.SessionSourcePath{{Agent: "claude", FilePath: missing}, {Agent: "claude", FilePath: oldReplacement}}))
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	spool, err := engine.reconciliationSpoolFactory(t.Context(), database.Path())
+	factory := engine.reconciliationSpoolFactory
+	spool, err := factory(t.Context(), database.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
-	id := fmt.Sprintf("session-%04d", db.WatchReconcileSourcePageSize)
-	staged := writeClaudeProjectSession(t, t.TempDir(), "new", id)
-	replacement := filepath.Join(root, "new", id+".jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(replacement), 0o755))
-	done := make(chan error, 1)
-	engine.syncMu.Lock()
-	defer engine.syncMu.Unlock()
-	calls := 0
-	engine.lstat = func(path string) (os.FileInfo, error) {
-		calls++
-		if calls == 1 {
-			go func() {
-				engine.syncMu.LockLive()
-				defer engine.syncMu.Unlock()
-				done <- os.Rename(staged, replacement)
-			}()
-			require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
-		}
-		return os.Lstat(path)
+	builds := 0
+	engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		builds++
+		return factory(ctx, path)
 	}
+	scopes := []reconciliationProviderScope{{agent: parser.AgentClaude, roots: []string{root}, proofScopes: []parser.StoredSourceHintScope{{Path: root}}, coverageIdentities: []string{root}, requiredCoverageIdentities: []string{root}}}
 	ctx := withHandoffPass(t.Context())
 	handoffPassFrom(ctx).yielded.Store(true)
-	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	deleted, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
 	require.NoError(t, err)
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
-	session, err := database.GetSessionFull(t.Context(), id)
+	assert.Zero(t, builds)
+	assert.Zero(t, deleted)
+	assert.Equal(t, []string{root}, withheld)
+	for _, id := range []string{"missing", "replacement"} {
+		session, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Nil(t, session.SourceMissingAt)
+	}
+
+	handoffPassFrom(ctx).yielded.Store(false)
+	deleted, withheld, err = engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Empty(t, withheld)
+	session, err := database.GetSessionFull(t.Context(), "missing")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.NotNil(t, session.SourceMissingAt)
+	session, err = database.GetSessionFull(t.Context(), "replacement")
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	assert.Nil(t, session.SourceMissingAt)
