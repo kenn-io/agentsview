@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json/v2"
 	"testing"
 	"time"
@@ -127,57 +128,65 @@ func TestFrictionTools(t *testing.T) {
 	}
 }
 
+type recordingGroupStore struct {
+	*db.DB
+	limit int
+}
+
+func (s *recordingGroupStore) FrictionErrorGroups(ctx context.Context, id string, limit int) ([]db.FrictionErrorGroup, error) {
+	s.limit = limit
+	return s.DB.FrictionErrorGroups(ctx, id, limit)
+}
+
 func TestListFrictionErrorGroups(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
 	const unique = "11111111-1111-4111-8111-111111111111"
 	const ambiguous = "22222222-2222-4222-8222-222222222222"
 	dbtest.SeedSession(t, d, "host~codex:"+ambiguous, "project")
-	// Keyless failures each form a group. Put enough in the second
-	// session to distinguish the default, the maximum and no limit.
-	for id, count := range map[string]int{"codex:" + unique: 1, "codex:" + ambiguous: 101} {
-		calls := make([]db.ToolCall, count)
-		findings := make([]db.FrictionFinding, count)
-		for i := range count {
-			calls[i] = db.ToolCall{ToolName: "Bash", Category: "Bash"}
-			findings[i] = db.FrictionFinding{
-				Kind: "error", Detector: "error", ToolName: "Bash",
-				Title: "failed", MessageOrdinal: new(4), CallIndex: new(i), Seq: i,
-			}
-		}
-		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{toolCallMsg(id, 4, calls...)})
+	for _, id := range []string{"codex:" + unique, "codex:" + ambiguous} {
+		msg := toolCallMsg(id, 4, db.ToolCall{ToolName: "Bash", Category: "Bash"})
+		dbtest.SeedSessionWithMessages(t, d, id, "project", []db.Message{msg})
 		require.NoError(t, d.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
-			Friction: &db.SessionFrictionUpdate{RulesVersion: friction.RulesVersion, Findings: findings},
+			Friction: &db.SessionFrictionUpdate{
+				RulesVersion: friction.RulesVersion,
+				Findings: []db.FrictionFinding{{
+					Kind: "error", Detector: "error", ToolName: "Bash",
+					Title: "failed", MessageOrdinal: new(4), CallIndex: new(0),
+				}},
+			},
 		}))
 	}
-	svc := service.NewDirectBackend(d, nil)
+	store := &recordingGroupStore{DB: d}
+	svc := service.NewReadOnlyBackend(store)
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: svc}))
 	t.Cleanup(func() {
 		require.NoError(t, ct.Close())
 		require.NoError(t, st.Wait())
 	})
+	first := db.FrictionErrorGroup{
+		SessionID: "codex:" + unique, ToolName: "Bash",
+		Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1,
+	}
+	second := first
+	second.SessionID = "codex:" + ambiguous
 	for _, tt := range []struct {
 		name  string
 		args  map[string]any
-		count int
+		limit int
+		want  []db.FrictionErrorGroup
 	}{
-		{"default", map[string]any{}, 20},
-		{"scoped_at_max", map[string]any{"session_id": "codex:" + ambiguous, "limit": 100}, 100},
-		{"out_of_range", map[string]any{"limit": 101}, 20},
-		{"missing_session", map[string]any{"session_id": "missing"}, 0},
-		{"unique_uuid", map[string]any{"session_id": unique}, 1},
+		{"default", map[string]any{}, 20, []db.FrictionErrorGroup{first, second}},
+		{"scoped_at_max", map[string]any{"session_id": "codex:" + ambiguous, "limit": 100}, 100, []db.FrictionErrorGroup{second}},
+		{"out_of_range", map[string]any{"limit": 101}, 20, []db.FrictionErrorGroup{first, second}},
+		{"missing_session", map[string]any{"session_id": "missing"}, 20, []db.FrictionErrorGroup{}},
+		{"unique_uuid", map[string]any{"session_id": unique}, 20, []db.FrictionErrorGroup{first}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, tt.args))
 			require.NoError(t, err)
 			groups := decodeStructured[listFrictionErrorGroupsOut](t, res).Groups
-			require.NotNil(t, groups)
-			require.Len(t, groups, tt.count)
-			if tt.count == 1 {
-				assert.Equal(t, db.FrictionErrorGroup{
-					SessionID: "codex:" + unique, ToolName: "Bash",
-					Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1,
-				}, groups[0])
-			}
+			assert.Equal(t, tt.limit, store.limit)
+			assert.Equal(t, tt.want, groups)
 		})
 	}
 	res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, map[string]any{"session_id": ambiguous}))
