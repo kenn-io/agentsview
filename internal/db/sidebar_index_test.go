@@ -325,11 +325,9 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 					require.NoError(t, rows.Err())
 					return roots
 				}()
-				if sidebarUseRecentRoots(filter) {
-					fast, err := d.sidebarFirstRootPage(t.Context(), filter, cur, predicates, 100)
-					require.NoError(t, err)
-					assert.Equal(t, want, fast)
-				}
+				fast, err := d.sidebarFirstRootPage(t.Context(), filter, cur, predicates, 100)
+				require.NoError(t, err)
+				assert.Equal(t, want, fast)
 				got, err = d.GetSidebarSessionIndex(t.Context(), filter)
 				require.NoError(t, err)
 				full := filter
@@ -404,6 +402,9 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			for i := range 3 {
 				insertSession(t, d, fmt.Sprintf("selected-%d", i), "selected", func(s *Session) {
 					s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:0%dZ", i))
+					if i == 2 {
+						s.EndedAt = new("2026-01-01T00:00:00Z")
+					}
 				})
 			}
 			filter := SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
@@ -418,6 +419,15 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, got.NextCursor)
 			filter.Cursor = got.NextCursor
+			cur, err := d.DecodeCursor(filter.Cursor)
+			require.NoError(t, err)
+			roots, err = d.sidebarFirstRootPage(t.Context(), filter, cur, buildSidebarPredicates(filter), 4*(filter.Limit+1))
+			require.NoError(t, err)
+			if tt.fallback {
+				assert.Nil(t, roots)
+			} else {
+				require.Len(t, roots, 2)
+			}
 			second, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
 			require.Len(t, second.Sessions, 1)
