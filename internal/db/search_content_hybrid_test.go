@@ -34,9 +34,9 @@ func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
 		{"assistant", "alpha bravo"},
 		{"assistant", "alpha bravo"},
 	})
-	searcher := &deletingHybridSearcher{db: d, fakeVectorSearcher: fakeVectorSearcher{units: []UnitRef{{
+	searcher := &deletingHybridSearcher{db: d, units: []UnitRef{{
 		DocKey: "first", SessionID: "session", OrdinalStart: 0, OrdinalEnd: 1,
-	}}}}
+	}}}
 	leg, err := d.hybridFTSLeg(t.Context(), ContentSearchFilter{Pattern: "alpha bravo", Mode: "hybrid"}, searcher, 2)
 	require.NoError(t, err)
 	assert.True(t, searcher.deleted)
