@@ -32,9 +32,11 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 		}
 		msgs := []Message{
 			{SessionID: id, Ordinal: 0, Role: "user", Timestamp: prompt, Content: "task", SourceUUID: parent},
-			{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: stamp, Content: "reply", Model: "claude-sonnet-4-20250514",
+			{
+				SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: stamp, Content: "reply", Model: "claude-sonnet-4-20250514",
 				SourceUUID: uuid, SourceParentUUID: parent,
-				TokenUsage: []byte(fmt.Sprintf(`{"input_tokens":100,"output_tokens":%d}`, output))},
+				TokenUsage: []byte(fmt.Sprintf(`{"input_tokens":100,"output_tokens":%d}`, output)),
+			},
 			{SessionID: id, Ordinal: 2, Role: "user", Timestamp: stamp, Content: "without ID"},
 		}
 		if output == 0 {
