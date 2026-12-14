@@ -1237,6 +1237,7 @@ type ExtractCandidateQuery struct {
 	// query time; ExtractCandidates sets it, tests may leave it zero.
 	allowCandidateFindings bool
 	projects               extractProjectScope
+	noLocalModifiedIndex   bool
 }
 
 type extractProjectScope struct {
@@ -1347,10 +1348,16 @@ func extractCandidateSQL(q ExtractCandidateQuery) (string, []any, error) {
 
 	var sb strings.Builder
 	var args []any
+	discoverySessions := "sessions s"
+	if !q.ChangedSince.IsZero() && !q.noLocalModifiedIndex {
+		// The watermark is more selective than message_count on an archive;
+		// keep SQLite from scanning sessions to satisfy the UNION's ordering.
+		discoverySessions += " INDEXED BY idx_sessions_local_modified"
+	}
 	sb.WriteString(`
 		SELECT id FROM (
 		SELECT s.id AS id, s.ended_at AS ended_at
-		FROM sessions s
+		FROM ` + discoverySessions + `
 		WHERE ` + eligible + `
 			AND NOT EXISTS (
 				SELECT 1 FROM recall_extract_progress p
@@ -1453,6 +1460,16 @@ func (db *DB) ExtractCandidates(
 	}
 	q.allowCandidateFindings = db.ExtractCandidateFindingsAllowed()
 	q.projects = db.extractProjectScope()
+	if !q.ChangedSince.IsZero() {
+		// Daemon startup can defer building this index on older archives.
+		var hasIndex bool
+		if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_local_modified'
+		)`).Scan(&hasIndex); err != nil {
+			return nil, fmt.Errorf("checking extract candidate index: %w", err)
+		}
+		q.noLocalModifiedIndex = !hasIndex
+	}
 	query, args, err := extractCandidateSQL(q)
 	if err != nil {
 		return nil, err

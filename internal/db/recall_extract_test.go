@@ -2430,11 +2430,32 @@ func TestExtractCandidatesChangedSinceAvoidsSessionScan(t *testing.T) {
 		details = append(details, detail)
 	}
 	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(details, "\n"), "SEARCH s USING INDEX idx_sessions_local_modified",
+		"discovery must use the watermark to limit the session range")
 	for _, detail := range details {
 		assert.NotRegexp(t, `^SCAN s\b`, detail,
 			"a watermarked scan must not walk the whole sessions table; "+
 				"plan:\n%s", strings.Join(details, "\n"))
 	}
+}
+
+func TestExtractCandidatesChangedSinceBeforeIndexMaintenance(t *testing.T) {
+	d := testDB(t)
+	seedExtractCandidate(t, d, "sess-1", 2*time.Hour, nil)
+	_, err := d.getWriter().ExecContext(t.Context(), `
+		UPDATE sessions SET local_modified_at = NULL WHERE id = 'sess-1';
+		DROP INDEX idx_sessions_local_modified`)
+	require.NoError(t, err)
+
+	ids, err := d.ExtractCandidates(t.Context(), ExtractCandidateQuery{
+		Fingerprint:       "fp-a",
+		QuietCutoff:       time.Now().Add(-30 * time.Minute),
+		FailedRetryCutoff: time.Now().Add(-time.Hour),
+		ScanVersions:      []string{"rules-v1"},
+		ChangedSince:      time.Now().Add(-time.Hour),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"sess-1"}, ids)
 }
 
 func TestTranscriptMutationInvalidatesSecretScanFreshness(t *testing.T) {
