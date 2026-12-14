@@ -2315,15 +2315,20 @@ const maxHybridFTSBatches = 4
 // filter and the merge (classifyUnitlessHybridHits), so it is excluded and
 // penalized exactly like lexical mode classifies the same anchor.
 //
-// Collapse and scope filtering can discard most of a batch. Word searches
-// retry from the start in one snapshot when the first batch under-fills;
-// explicit FTS searches fetch batches with OFFSET continuation.
+// Rows are fetched in rank-ordered batches of k with OFFSET continuation:
+// collapse and scope filtering can discard most of a batch, so the leg keeps
+// fetching until it holds k entries, the stream is exhausted, or
+// maxHybridFTSBatches is hit. The display seen-check dedups across batches;
+// earlier batches rank better, so the best-ranked hit per unit always wins.
+// Word searches try one batch first and, when it under-fills, restart from
+// one snapshot of all batches.
 func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
 	q, words := contentWordsQuery(f.Pattern)
 	words = words && !explicitFTSExpression(f.Pattern)
+	var ranked []hybridDisplay
 	if words {
 		hits, err := db.hybridWordHits(ctx, f, q, k)
 		if err != nil {
@@ -2336,23 +2341,16 @@ func (db *DB) hybridFTSLeg(
 			return leg, nil
 		}
 		leg = hybridLeg{display: make(map[string]hybridDisplay, k)}
-		ranked, err := db.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches)
-		if err != nil {
+		if ranked, err = db.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
 			return hybridLeg{}, err
 		}
-		for start := 0; start < len(ranked); start += k {
-			hits := ranked[start:min(start+k, len(ranked))]
-			if err := db.appendHybridFTSHits(ctx, searcher, f.Scope, hits, &leg); err != nil {
-				return hybridLeg{}, err
-			}
-			if len(hits) < k || len(leg.ranked) >= k {
-				break
-			}
-		}
-		return leg, nil
 	}
 	for batch := range maxHybridFTSBatches {
-		hits, err := db.fetchHybridFTSBatch(ctx, f, k, batch*k)
+		hits := ranked[min(batch*k, len(ranked)):min((batch+1)*k, len(ranked))]
+		var err error
+		if !words {
+			hits, err = db.fetchHybridFTSBatch(ctx, f, k, batch*k)
+		}
 		if err != nil {
 			return hybridLeg{}, err
 		}
@@ -2366,8 +2364,9 @@ func (db *DB) hybridFTSLeg(
 	return leg, nil
 }
 
-// hybridWordHits reads embeddable messages ordered by how many query
-// words they hold. Unit resolution happens after the snapshot closes.
+// hybridWordHits lists up to limit embeddable messages by how many query
+// words they hold. It reads them all before the leg resolves units, which
+// queries outside the snapshot.
 func (db *DB) hybridWordHits(
 	ctx context.Context, f ContentSearchFilter, q contentWords, limit int,
 ) ([]hybridDisplay, error) {
