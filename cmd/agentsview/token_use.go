@@ -57,10 +57,7 @@ func resolveRawSessionID(
 	if host, _ := parser.StripHostPrefix(input); host != "" {
 		return input, true, nil
 	}
-	matches, err := findAmbiguousStoreSessionID(ctx, database, input)
-	if errors.Is(err, errAmbiguousSessionID) {
-		return "", false, err
-	}
+	matches, err := database.FindSessionIDsByRawSuffix(ctx, input, db.MaxSessionLimit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr,
 			"warning: session id lookup failed: %v\n", err)
@@ -72,7 +69,7 @@ func resolveRawSessionID(
 	// Stored non-UUID matches and lookups without source directories do not
 	// need disk probes. Archive-only databases must not inspect local sources.
 	if (len(matches) > 0 && !isUUID) || len(agentDirs) == 0 || database.RequireSourceSync(ctx) != nil {
-		return resolveStoredRawMatch(input, matches)
+		return resolveRawMatches(input, matches)
 	}
 
 	// Canonical disk probe: if the input starts with a known
@@ -89,7 +86,8 @@ func resolveRawSessionID(
 		}
 		bareID := strings.TrimPrefix(input, def.IDPrefix)
 		for _, dir := range agentDirs[def.Type] {
-			if findAgentSourceFile(ctx, def, dir, bareID) != "" {
+			if findAgentSourceFile(ctx, def, dir, bareID) != "" &&
+				!database.IsSessionExcluded(ctx, input) && !database.IsSessionTrashed(ctx, input) {
 				return input, true, nil
 			}
 		}
@@ -105,10 +103,19 @@ func resolveRawSessionID(
 		if !agentHasDiskSourceLookup(def) {
 			continue
 		}
+		// A provider may accept its own prefixed ID as a raw lookup. Do not
+		// rediscover a hidden canonical session under a doubled prefix.
+		if def.IDPrefix != "" && strings.HasPrefix(input, def.IDPrefix) &&
+			(database.IsSessionExcluded(ctx, input) || database.IsSessionTrashed(ctx, input)) {
+			continue
+		}
 		for _, dir := range agentDirs[def.Type] {
 			if findAgentSourceFile(ctx, def, dir, input) != "" {
 				id := def.IDPrefix + input
-				if !isUUID || id == input {
+				if database.IsSessionExcluded(ctx, id) || database.IsSessionTrashed(ctx, id) {
+					continue
+				}
+				if !isUUID {
 					return id, true, nil
 				}
 				if !slices.Contains(allMatches, id) {
@@ -118,10 +125,17 @@ func resolveRawSessionID(
 			}
 		}
 	}
-	if ids := ambiguousProviderIDs(input, allMatches); len(ids) > 1 {
+	return resolveRawMatches(input, allMatches)
+}
+
+func resolveRawMatches(input string, matches []string) (string, bool, error) {
+	if slices.Contains(matches, input) {
+		return input, true, nil
+	}
+	if ids := ambiguousProviderIDs(input, matches); len(ids) > 1 {
 		return "", false, ambiguousSessionIDError(input, ids)
 	}
-	return resolveStoredRawMatch(input, allMatches)
+	return resolveStoredRawMatch(input, matches)
 }
 
 // resolveStoredRawMatch preserves the archive's most-recent ordering.

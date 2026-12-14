@@ -194,7 +194,6 @@ func TestResolveSessionID_MixedArchiveAndDisk(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(pi, raw+".jsonl"), []byte("{}\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(codex, "rollout-2026-04-17T10-00-00-"+raw+".jsonl"), []byte("{}\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(claude, raw+".jsonl"), []byte("{}\n"), 0o600))
 	upsertSession(t, d, "codex:"+raw, "codex", "2026-04-17T10:00:00Z")
 	upsertSession(t, d, "host~codex:"+raw, "codex", "2026-04-16T10:00:00Z")
@@ -233,6 +232,68 @@ func TestResolveSessionID_MixedArchiveAndDisk(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "codex:"+raw, got)
 	assert.True(t, known)
+}
+
+func TestResolveSessionID_ArchiveAmbiguityWithExactDisk(t *testing.T) {
+	isolateAmbiguousUsageCLI(t)
+	d := newTestDB(t)
+	const raw = "44444444-4444-4444-8444-444444444444"
+	upsertSession(t, d, "codex:"+raw, "codex", "2026-04-17T10:00:00Z")
+	upsertSession(t, d, "pi:"+raw, "pi", "2026-04-16T10:00:00Z")
+	claude := filepath.Join(t.TempDir(), "project")
+	require.NoError(t, os.MkdirAll(claude, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(claude, raw+".jsonl"), []byte("{}\n"), 0o600))
+	dirs := map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(claude)}}
+	got, known, err := resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+	assert.True(t, known)
+
+	for _, sources := range []map[parser.AgentType][]string{nil, dirs} {
+		if sources != nil {
+			require.NoError(t, d.EnableArchiveOnly(t.Context()))
+		}
+		_, _, err = resolveRawSessionID(t.Context(), d, sources, raw)
+		require.ErrorIs(t, err, errAmbiguousSessionID)
+	}
+}
+
+func TestResolveSessionID_HiddenDiskCandidates(t *testing.T) {
+	for _, deletion := range []string{"trash", "permanent"} {
+		t.Run(deletion, func(t *testing.T) {
+			isolateAmbiguousUsageCLI(t)
+			d := newTestDB(t)
+			const raw = "55555555-5555-4555-8555-555555555555"
+			pi := filepath.Join(t.TempDir(), "pi")
+			require.NoError(t, os.MkdirAll(pi, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(pi, raw+".jsonl"), []byte("{}\n"), 0o600))
+			upsertSession(t, d, "codex:"+raw, "codex", "2026-04-17T10:00:00Z")
+			upsertSession(t, d, "pi:"+raw, "pi", "2026-04-16T10:00:00Z")
+			if deletion == "trash" {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), "pi:"+raw))
+			} else {
+				require.NoError(t, d.DeleteSession(t.Context(), "pi:"+raw))
+			}
+			claude := filepath.Join(t.TempDir(), "project")
+			require.NoError(t, os.MkdirAll(claude, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(claude, raw+".jsonl"), []byte("{}\n"), 0o600))
+			upsertSession(t, d, raw, "claude", "2026-04-15T10:00:00Z")
+			if deletion == "trash" {
+				require.NoError(t, d.SoftDeleteSession(t.Context(), raw))
+			} else {
+				require.NoError(t, d.DeleteSession(t.Context(), raw))
+			}
+			dirs := map[parser.AgentType][]string{parser.AgentPi: {pi}, parser.AgentClaude: {filepath.Dir(claude)}}
+			got, known, err := resolveRawSessionID(t.Context(), d, dirs, raw)
+			require.NoError(t, err)
+			assert.Equal(t, "codex:"+raw, got)
+			assert.True(t, known)
+			got, known, err = resolveRawSessionID(t.Context(), d, dirs, "pi:"+raw)
+			require.NoError(t, err)
+			assert.Equal(t, "pi:"+raw, got)
+			assert.False(t, known)
+		})
+	}
 }
 
 func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
