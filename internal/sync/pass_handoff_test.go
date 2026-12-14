@@ -229,6 +229,7 @@ func liveSyncDuringSyncAll(t *testing.T) {
 func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
+	otherRoot := t.TempDir()
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
@@ -236,7 +237,7 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	releaseLater := sync.OnceFunc(func() { close(later) })
 	started := make(chan string, 4)
 	var count atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, otherRoot}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
 	engine.workerCountOverride = 1
 	t.Cleanup(engine.Close)
 	t.Cleanup(releaseLater)
@@ -244,7 +245,7 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	livePath := filepath.Join(root, "project", "live.jsonl")
 	writeGroupedClaudeFixture(t, root, "missing")
 	missingPath := filepath.Join(root, "project", "missing.jsonl")
-	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
+	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root, otherRoot}}}
 	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
 	require.NoError(t, os.Remove(missingPath))
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
@@ -260,15 +261,24 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	releaseFirst()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
-	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+	err := requireReceiveWithin(t, done, 10*time.Second)
+	var incomplete *incompleteReconciliationError
+	require.ErrorAs(t, err, &incomplete)
+	assert.True(t, incomplete.ReconciliationRetryYieldOnly())
+	assert.Equal(t, []string{root}, incomplete.ReconciliationRetryRoots())
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.NotNil(t, session.SourceMissingAt)
+	assert.Nil(t, session.SourceMissingAt)
 	liveSession, err := archive.GetSessionFull(t.Context(), "live")
 	require.NoError(t, err)
 	require.NotNil(t, liveSession)
 	assert.Nil(t, liveSession.SourceMissingAt)
+	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
+	session, err = archive.GetSessionFull(t.Context(), "missing")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.NotNil(t, session.SourceMissingAt)
 }
 
 func TestHandoffKeepsPreferredKiroSession(t *testing.T) {

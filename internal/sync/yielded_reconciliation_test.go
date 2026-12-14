@@ -57,9 +57,11 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 		}
 		return nil, os.ErrNotExist
 	}
-	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
+	scopes := []reconciliationProviderScope{{agent: parser.AgentClaude, roots: []string{root}, proofScopes: []parser.StoredSourceHintScope{{Path: root}}, coverageIdentities: []string{root}, requiredCoverageIdentities: []string{root}}}
+	deleted, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize+1, deleted)
+	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, []string{root}, withheld)
 	assert.True(t, state.yielded.Load())
 }
 
