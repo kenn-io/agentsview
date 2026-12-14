@@ -1271,6 +1271,9 @@ func (db *DB) getSidebarSessionIndexPage(
 	if err := group.Wait(); err != nil {
 		return SidebarSessionIndex{}, err
 	}
+	if f.Cursor == "" && len(roots) <= f.Limit {
+		total = len(roots)
+	}
 
 	index := SidebarSessionIndex{
 		Sessions: []SidebarSessionIndexRow{},
