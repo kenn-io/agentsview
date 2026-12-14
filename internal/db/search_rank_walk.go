@@ -58,14 +58,8 @@ func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL 
 // searchRankWalkMaxSessions bounds the sessions a walk binds into the page
 // query, four parameters each, well under SQLite's 32,766-parameter limit.
 // Deeper pages rank every match inside the query instead.
-const searchRankWalkMaxSessions = 4096
-
-// searchRankWalkRowsPerSession bounds the matches a walk reads for each
-// session the page needs. It covers a 31-session page with about 2,400
-// identical messages. A walk without a floor sees at most the tier's 65,536
-// matches. Past the bound, the query ranks every match instead.
 // Serial tests may override this variable; they must not call t.Parallel().
-var searchRankWalkRowsPerSession = 256
+var searchRankWalkMaxSessions = 4096
 
 // searchBestMatch is a session's best message match: the lowest rank, then
 // the lowest ordinal, then the lowest FTS rowid.
@@ -101,7 +95,7 @@ type searchRankWalk struct {
 // the full ordering are among the walk's sessions. FTS5 sorts all matches
 // by rank before the first row, but joins each match to its message and
 // session only as the walk pulls it. The walk returns nil when it reaches
-// more sessions than the page query can bind or reads too many matches.
+// more sessions than the page query can bind.
 // A floor limits the walk to the first tier; it returns nil if that tier
 // cannot fill the page.
 func walkSearchRanks(
@@ -124,11 +118,7 @@ func walkSearchRanks(
 	walk := &searchRankWalk{complete: true}
 	index := make(map[string]int, need)
 	var boundary float64
-	maxRows := need * searchRankWalkRowsPerSession
-	for read := 0; rows.Next(); read++ {
-		if floor == math.MinInt64 && read == maxRows {
-			return nil, nil
-		}
+	for rows.Next() {
 		var m searchBestMatch
 		if err := rows.Scan(&m.sessionID, &m.rowid, &m.ordinal, &m.rank); err != nil {
 			return nil, fmt.Errorf("scanning ranked search match: %w", err)
