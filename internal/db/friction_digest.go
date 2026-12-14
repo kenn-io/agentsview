@@ -27,7 +27,7 @@ var ErrFrictionMembershipConflict = errors.New("friction subject belongs to anot
 // ErrFrictionSubjectsChanged requires reloading inputs after a concurrent push.
 var ErrFrictionSubjectsChanged = errors.New("friction subjects changed during the build")
 
-// FrictionSubject is one reviewable subject for a digest date.
+// FrictionSubject is one candidate subject for a digest date.
 type FrictionSubject struct {
 	SubjectID, SubjectKind, Machine, FilePath, Agent string
 	IsSubAgent                                       bool
@@ -150,23 +150,24 @@ const frictionSubjectsSQL = `
   SELECT s.id, '' AS digest_date
   FROM sessions s
   WHERE s.deleted_at IS NULL
-   AND COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, '')) >= ?2
-   AND COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, '')) < ?3
+   AND COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, '')) >= ?1
+   AND COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, '')) < ?2
    AND NOT EXISTS (SELECT 1 FROM friction_digest_sessions ds WHERE ds.subject_id = s.id)
   UNION ALL
-  SELECT subject_id, date FROM friction_digest_sessions WHERE ?4 = 1 AND date = ?5
+  SELECT subject_id, date FROM friction_digest_sessions WHERE ?3 = 1 AND date = ?4
  )
  SELECT s.id, s.machine, COALESCE(s.file_path, ''), s.agent,
   CASE WHEN s.parent_session_id IS NOT NULL AND s.relationship_type = 'subagent' THEN 1 ELSE 0 END,
   COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), ''), s.friction_rules_version,
   c.digest_date
  FROM candidates c JOIN sessions s ON s.id = c.id
- WHERE s.deleted_at IS NULL AND s.friction_rules_version <> ?1`
+ WHERE s.deleted_at IS NULL`
 
 // FrictionSubjectsForDate returns sessions whose last activity falls on the
 // local date and that are not yet in any digest; with includeDigested it
 // also returns the subjects already recorded for date (rebuild keeps
-// membership, spec §8.5). Trashed sessions are never subjects.
+// membership, spec §8.5). Trashed sessions are never subjects. Sessions over
+// budget are included so the runner can report them without recording membership.
 func (db *DB) FrictionSubjectsForDate(
 	ctx context.Context, date string, loc *time.Location, includeDigested bool,
 ) ([]FrictionSubject, error) {
@@ -183,7 +184,7 @@ func (db *DB) FrictionSubjectsForDate(
 	lo := from.Add(-24 * time.Hour).UTC().Format(time.RFC3339)
 	hi := to.Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	rows, err := db.getReader().QueryContext(ctx, frictionSubjectsSQL,
-		friction.SkippedRulesVersion, lo, hi, boolInt(includeDigested), date,
+		lo, hi, boolInt(includeDigested), date,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing friction subjects: %w", err)

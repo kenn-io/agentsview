@@ -3118,6 +3118,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "超出审查上限而跳过的会话：{count}",
   "friction_clean_title": "未发现摩擦",
   "friction_clean_hint": [
     {

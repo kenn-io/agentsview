@@ -3221,6 +3221,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Yoxlama limitini aşdığı üçün buraxılan sessiyalar: {count}",
   "friction_clean_title": "Sürtünmə tapılmadı",
   "friction_clean_hint": [
     {

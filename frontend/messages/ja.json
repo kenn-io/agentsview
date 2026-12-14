@@ -3194,6 +3194,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "レビュー上限を超えたためスキップしたセッション：{count}",
   "friction_clean_title": "フリクションは見つかりませんでした",
   "friction_clean_hint": [
     {

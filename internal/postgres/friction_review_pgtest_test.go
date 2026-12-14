@@ -203,6 +203,7 @@ func TestFrictionHubCatchesUpAfterLatePush(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, 4, got.SessionsScanned)
+	assert.Equal(t, []string{"excluded", "skipped-new", "skipped-old"}, reps[0].Snapshot.SessionsSkipped)
 	assert.Contains(t, string(got.Markdown), "late-old")
 	assert.Contains(t, string(got.Markdown), "late-new")
 	assert.NotContains(t, string(got.Markdown), "disabled")
