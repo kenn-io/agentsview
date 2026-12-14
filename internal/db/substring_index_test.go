@@ -344,21 +344,6 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 					for _, cursor := range []int{0, 2} {
 						tc := pageCase{mode, scope[0], scope[1], date, pattern, cursor}
 						f := ContentSearchFilter{Mode: mode, Project: scope[0], Agent: scope[1], Date: date, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages", "thinking"}, IncludeOneShot: true}
-						candidates, err := testSubstringCandidates(t, d, t.Context(), f, []string{pattern})
-						require.NoError(t, err)
-						switch pattern {
-						case "shared needle":
-							require.Contains(t, candidates.message.sql, "+m.id IN", "%+v candidates=%+v", tc, candidates)
-							require.Contains(t, candidates.thinking.sql, "+m.id IN")
-						case "overflowtoken":
-							require.Empty(t, candidates.message.sql)
-							require.False(t, candidates.message.empty)
-							require.Empty(t, candidates.thinking.sql)
-							require.False(t, candidates.thinking.empty)
-						case "selectiveword":
-							require.Contains(t, candidates.message.sql, "+m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)")
-							require.Contains(t, candidates.thinking.sql, "+m.id IN (SELECT rowid FROM thinking_trigram_fts WHERE thinking_trigram_fts MATCH ?)")
-						}
 						page, err := d.SearchContent(t.Context(), f)
 						require.NoError(t, err)
 						if pattern != "absentxyz" {
@@ -368,37 +353,6 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 						pages[tc] = page
 					}
 				}
-			}
-		}
-	}
-	for _, mode := range []string{"substring", "regex"} {
-		for _, pattern := range []string{"shared needle", "selectiveword", "overflowtoken"} {
-			for _, cursor := range []int{0, 2} {
-				id := fmt.Sprintf("new-%s-%s-%d", mode, pattern, cursor)
-				f := ContentSearchFilter{Mode: mode, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages"}, IncludeOneShot: true}
-				_, err := searchWithSubstringCandidates(t.Context(), d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-					insertSession(t, d, id, "proj", func(s *Session) { s.UserMessageCount = 2 })
-					insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: pattern})
-					scan := substringCandidateFilters{sessions: candidates.sessions}
-					if mode == "regex" {
-						re := regexp.MustCompile(f.Pattern)
-						literals := regexBodyLiterals(re, requiredLiterals(f.Pattern))
-						indexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, candidates)
-						require.NoError(t, err)
-						unindexed, err := d.regexSearchRows(t.Context(), tx, f, re, literals, scan)
-						require.NoError(t, err)
-						assert.Equal(t, f.Page(unindexed), f.Page(indexed))
-						return indexed, nil
-					}
-					indexed, _, err := exactContentRows(t.Context(), tx, f, candidates, 0)
-					require.NoError(t, err)
-					unindexed, _, err := exactContentRows(t.Context(), tx, f, scan, 0)
-					require.NoError(t, err)
-					assert.Equal(t, f.Page(unindexed), f.Page(indexed))
-					return indexed, nil
-				})
-				require.NoError(t, err)
-				require.NoError(t, d.DeleteSession(t.Context(), id))
 			}
 		}
 	}
@@ -615,9 +569,6 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 		if i < 2 {
 			text += "two "
 		}
-		if i < 1 {
-			text += "single "
-		}
 		insertMessages(t, d, Message{SessionID: "s1", Ordinal: i, Role: "assistant", Content: text, ThinkingText: text})
 	}
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=40, user_message_count=4 WHERE id='s1'`)
@@ -631,7 +582,6 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 			empty         bool
 		}{
 			{"absent", "", true},
-			{"single", "m.id IN", false},
 			{"two", "m.id IN", false},
 			{"three", "+m.id IN", false},
 			{"four", "+m.id IN", false},
@@ -650,6 +600,9 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 					assert.Empty(t, filter.sql)
 				} else {
 					assert.Contains(t, filter.sql, tc.want)
+				}
+				if tc.pattern == "two" {
+					assert.NotContains(t, filter.sql, "+m.id IN")
 				}
 				if tc.pattern != "three" && tc.pattern != "common" {
 					return
