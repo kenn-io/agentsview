@@ -491,8 +491,10 @@ func (ix *Index) upsertMirrorRow(
 		return false, evicted, err
 	}
 
-	args := []any{key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
-		u.Subordinate, offsets, u.Content, hash}
+	args := []any{
+		key, u.SessionID, u.SourceUUID, u.Ordinal, u.OrdinalEnd,
+		u.Subordinate, offsets, u.Content, hash,
+	}
 	// First sightings stay eligible. Only a content edit restarts the wait.
 	var edit string
 	if ix.spec.Name == "messages" && existingHash.Valid && !unchanged {
