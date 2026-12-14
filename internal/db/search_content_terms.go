@@ -16,10 +16,13 @@ const termsSnippetSeparator = " ... "
 
 // ParseContentSearchTerms returns de-duplicated whitespace-separated literal
 // terms in first-seen order. Spellings that differ only by case collapse into
-// one term, keeping the first spelling unless a later one is non-ASCII: SQLite
-// matches only non-ASCII spellings with Go's Unicode case rules, so the
-// surviving spelling must not depend on the order of the pattern.
+// one term, keeping the first spelling.
 func ParseContentSearchTerms(pattern string) []string {
+	return parseContentSearchTerms(pattern, false)
+}
+
+// SQLite prefers non-ASCII spellings to keep its matching order-independent.
+func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
 	fields := strings.Fields(pattern)
 	seen := make(map[string]int, len(fields))
 	terms := make([]string, 0, len(fields))
@@ -29,7 +32,7 @@ func ParseContentSearchTerms(pattern string) []string {
 		if !ok {
 			seen[key] = len(terms)
 			terms = append(terms, field)
-		} else if isASCIITerm(terms[i]) && !isASCIITerm(field) {
+		} else if preferNonASCII && isASCIITerm(terms[i]) && !isASCIITerm(field) {
 			terms[i] = field
 		}
 	}
@@ -64,7 +67,7 @@ var termsUnfoldedLower = sync.OnceValue(func() map[rune]bool {
 	unfolded := make(map[rune]bool)
 	for _, cr := range unicode.CaseRanges {
 		for r := rune(cr.Lo); r <= rune(cr.Hi); r++ {
-			if l := unicode.ToLower(r); !sqliteFoldsLikeGo(r) {
+			if l := unicode.ToLower(r); l != r && !sqliteFoldsLikeGo(r) {
 				unfolded[l] = true
 			}
 		}
@@ -77,7 +80,7 @@ var termsUnfoldedLower = sync.OnceValue(func() map[rune]bool {
 // miss a message Go matches.
 func termsTrigramSafe(r rune) bool {
 	l := unicode.ToLower(r)
-	return sqliteFoldsLikeGo(l) && !termsUnfoldedLower()[l]
+	return !termsUnfoldedLower()[l]
 }
 
 // termsIndexQuery returns the trigram query for a term. An ASCII term matches

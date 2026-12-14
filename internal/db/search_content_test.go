@@ -576,6 +576,8 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 		{SessionID: "unicode-terms", Ordinal: 11, Role: "assistant", Content: "third"},
 		{SessionID: "unicode-terms", Ordinal: 12, Role: "user", Content: "\u1C89\u1C89\u1C89"},
 		{SessionID: "unicode-terms", Ordinal: 13, Role: "assistant", Content: "fourth"},
+		{SessionID: "unicode-terms", Ordinal: 14, Role: "user", Content: "数据分析"},
+		{SessionID: "unicode-terms", Ordinal: 15, Role: "assistant", Content: "fifth"},
 	}))
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
@@ -599,10 +601,11 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 		{"item \u0130tem second", [2]int{8, 9}, false},
 		{"\u0130tem third", [2]int{10, 11}, false},
 		{"\u1C8A\u1C8A\u1C8A", [2]int{12, 13}, true},
+		{"数据分析", [2]int{14, 15}, false},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			f := ContentSearchFilter{Pattern: tc.pattern, Mode: "terms", Limit: 50, IncludeOneShot: true}
-			terms := ParseContentSearchTerms(tc.pattern)
+			terms := parseContentSearchTerms(tc.pattern, true)
 			indexed, err := d.termsIndexQueries(t.Context(), snapshot.tx, f, terms)
 			require.NoError(t, err)
 			_, ok := termsAnchorTerm(terms, indexed)
@@ -657,12 +660,17 @@ func TestTermsTrigramSafeMatchesSQLite(t *testing.T) {
 		}
 	}
 	assert.Empty(t, unfolded)
-	for _, r := range "aKkéЯя\u1ec7" {
+	for _, r := range "aKkéЯя\u1ec7数据" {
 		assert.True(t, termsTrigramSafe(r), string(r))
 	}
 	for _, r := range "iI\u0130\u1c89\u1c8a" {
 		assert.False(t, termsTrigramSafe(r), string(r))
 	}
+}
+
+func TestParseContentSearchTermsFirstSpelling(t *testing.T) {
+	assert.Equal(t, []string{"kelvin"}, ParseContentSearchTerms("kelvin Kelvin"))
+	assert.Equal(t, []string{"Kelvin"}, ParseContentSearchTerms("Kelvin kelvin"))
 }
 
 func TestSearchContentTermsAcrossExchange(t *testing.T) {

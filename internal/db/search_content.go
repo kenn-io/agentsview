@@ -791,7 +791,7 @@ func (db *DB) searchContentTerms(
 	if err := ValidateTermsFilter(f); err != nil {
 		return ContentSearchPage{}, err
 	}
-	terms := ParseContentSearchTerms(f.Pattern)
+	terms := parseContentSearchTerms(f.Pattern, true)
 	if len(terms) == 0 {
 		return ContentSearchPage{}, nil
 	}
