@@ -131,7 +131,7 @@ jobs:
           owner: "true"
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -203,7 +203,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -268,7 +268,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 npm ci
@@ -305,7 +305,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -390,7 +390,7 @@ jobs:
           group: test-${{ runner.os }}-${{ runner.arch }}
           owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -827,7 +827,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
           path-type: inherit
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Restore pricing snapshot
         shell: bash
@@ -1032,7 +1032,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1114,7 +1114,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -1192,7 +1192,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1362,7 +1362,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.67.0
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
