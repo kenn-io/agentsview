@@ -576,8 +576,9 @@ func searchNameSelect(
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
 // considers only that many of the newest sessions and asks for a retry when
-// they don't fill the page; 0 considers the whole archive. walked reports
-// that it read only the shortlisted sessions' messages.
+// they don't fill the page. A relevance attempt may read only the newest
+// tier and retry if it doesn't fill the page. A zero shortlist reads the whole
+// archive. walked reports that it read only the shortlisted sessions' messages.
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, shortlist int,
 ) (page SearchPage, retry, walked bool, err error) {
@@ -737,6 +738,7 @@ func (db *DB) searchAttempt(
 	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
 		warmPostings()
 	}
+	tierOnly := shortlist > 0 && walk == nil && floor != math.MinInt64
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
 	if floor != math.MinInt64 {
 		tier := fmt.Sprintf("CASE WHEN %%s >= %d THEN 0 ELSE 1 END", floor)
@@ -772,9 +774,14 @@ func (db *DB) searchAttempt(
 			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
+	case tierOnly:
+		bestRowsWhere += ` AND messages_fts.rowid >= ?`
 	}
 	args := recentPageArgs
 	args = append(args, ftsArgs...)
+	if tierOnly {
+		args = append(args, floor)
+	}
 	withSQL := `WITH ` + recentPageCTE + `best_rows AS MATERIALIZED (SELECT session_id, best_rowid, best_ordinal, best_rank
 				FROM (
 					SELECT m2.session_id,
@@ -794,7 +801,7 @@ func (db *DB) searchAttempt(
 	bestArgs := []any{plainQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
 	var ftsSessionsArgs []any
-	includeNames := true
+	includeNames := !tierOnly
 	if walk != nil {
 		withSQL, args = walk.bestRowsSQL()
 		// Name rows rank after every message and image match.
@@ -825,6 +832,10 @@ func (db *DB) searchAttempt(
 	imageArgs := append([]any{f.Query}, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
+	if tierOnly {
+		imageBranchSQL = ""
+		imageArgs = nil
+	}
 	// Sessions whose title or opening message can match, when the title index
 	// narrows them enough; empty reads every one.
 	nameQuery := ""
@@ -981,7 +992,7 @@ func (db *DB) searchAttempt(
 		return SearchPage{}, false, false, err
 	}
 
-	if len(recentIDs) > 0 && !exhausted && len(results) <= f.Limit {
+	if (tierOnly || len(recentIDs) > 0 && !exhausted) && len(results) <= f.Limit {
 		return SearchPage{}, true, walked, nil
 	}
 	page = SearchPage{Results: results}

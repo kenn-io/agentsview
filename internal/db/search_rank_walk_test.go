@@ -147,6 +147,41 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 
+	t.Run("fallback reads newest tier first", func(t *testing.T) {
+		origMaxSessions := searchRankWalkMaxSessions
+		searchRankWalkMaxSessions = 0
+		t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
+		for _, tc := range []struct {
+			name   string
+			filter SearchFilter
+			retry  bool
+		}{
+			{"tier fills one", SearchFilter{Query: "tiers", Limit: 1}, false},
+			{"tier fills two", SearchFilter{Query: "tiers", Limit: 2}, false},
+			{"image tier fills", SearchFilter{Query: "imageword", Limit: 1}, false},
+			{"image and older message", SearchFilter{Query: "imageword", Limit: 4}, true},
+			{"title match", SearchFilter{Query: "tiers", Limit: 8}, true},
+			{"only tier is read", SearchFilter{Query: "tiers", Limit: 4}, true},
+			{"third page", SearchFilter{Query: "tiers", Limit: 1, Cursor: 2}, false},
+			{"project", SearchFilter{Query: "tiers", Limit: 1, Project: "proj"}, false},
+			{"date", SearchFilter{Query: "tiers", Limit: 1, DateFrom: "2026-06-01", DateTo: "2026-06-30"}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				want, _, _, err := d.searchAttempt(ctx, tc.filter, false, 0)
+				require.NoError(t, err)
+				got, retry, _, err := d.searchAttempt(ctx, tc.filter, false, 1)
+				require.NoError(t, err)
+				assert.Equal(t, tc.retry, retry)
+				if !retry {
+					assert.Equal(t, want, got)
+				}
+				page, err := d.Search(ctx, tc.filter)
+				require.NoError(t, err)
+				assert.Equal(t, want, page)
+			})
+		}
+	})
+
 	t.Run("pages", func(t *testing.T) {
 		for _, limit := range []int{1, 2, 7} {
 			var results []SearchResult
