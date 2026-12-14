@@ -488,7 +488,7 @@ func TestMetadataAnswersSurviveIndexWidening(t *testing.T) {
 	}
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "session-8"))
 	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
-		CREATE INDEX idx_sessions_message_count ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count)`)
+		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
 	require.NoError(t, err)
 	type answers struct {
 		stats    Stats
@@ -516,5 +516,6 @@ func TestMetadataAnswersSurviveIndexWidening(t *testing.T) {
 			require.NoError(t, ensureIndexColumnsLocked(t.Context(), d.getWriter(), spec.name, spec.columns, spec.ddl))
 		}
 	}
+	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
 	assert.Equal(t, before, read())
 }
