@@ -653,3 +653,193 @@ func openCodeHistoryCandidate(hash, content string) ingest.Candidate {
 		}},
 	}
 }
+
+func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
+	t.Parallel()
+	const path = "/synthetic/project/session-1.jsonl"
+	msg := func(ord int, role, uuid, parentUUID, claudeMsgID, ts, text string, outTokens int) db.Message {
+		m := db.Message{
+			SessionID:        "session-1",
+			Ordinal:          ord,
+			Role:             role,
+			Content:          text,
+			ContentLength:    len(text),
+			Timestamp:        ts,
+			SourceUUID:       uuid,
+			SourceParentUUID: parentUUID,
+			ClaudeMessageID:  claudeMsgID,
+		}
+		if outTokens > 0 {
+			m.OutputTokens = outTokens
+			m.HasOutputTokens = true
+			m.Model = "claude-sonnet-4-20250514"
+		}
+		return m
+	}
+
+	u1 := msg(0, "user", "u1", "", "", "2026-01-01T00:00:00Z", "first", 0)
+	a1 := msg(1, "assistant", "a1", "u1", "m1", "2026-01-01T00:00:01Z", "answer", 10)
+	u2 := msg(2, "user", "u2", "a1", "", "2026-01-01T00:00:02Z", "second", 0)
+	a2 := msg(3, "assistant", "a2", "u2", "m2", "2026-01-01T00:00:03Z", "second reply", 10)
+	a1Part := msg(1, "assistant", "a1-part", "u1", "m1", "2026-01-01T00:00:01Z", "partial", 10)
+	a1Full := msg(1, "assistant", "a1-full", "a1-part", "m1", "2026-01-01T00:00:02Z", "partial", 20)
+	a1Longer := msg(1, "assistant", "a1-long", "a1-part", "m1", "2026-01-01T00:00:02Z", "partial and more", 20)
+
+	priorFour := &ingest.PriorSession{
+		Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 4},
+		Messages: []db.Message{u1, a1, u2, a2},
+	}
+
+	tests := []struct {
+		name       string
+		prior      *ingest.PriorSession
+		candidate  []db.Message
+		truncated  bool
+		options    ingest.ContentOptions
+		wantAction ingest.HistoryAction
+		wantPrior  bool
+	}{
+		{
+			name:       "preserves shorter unchanged prefix",
+			prior:      priorFour,
+			candidate:  []db.Message{u1, a1},
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name:       "preserves empty truncated parse over archived messages",
+			prior:      priorFour,
+			candidate:  nil,
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "preserves shorter prefix ending in earlier streaming chunk",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 4},
+				Messages: []db.Message{u1, a1Longer, u2, a2},
+			},
+			candidate:  []db.Message{u1, a1Part},
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "preserves equal count when tail chunk is strictly older with same text",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Messages: []db.Message{u1, a1Full},
+			},
+			candidate:  []db.Message{u1, a1Part},
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "accepts equal count when tail chunk is newer with same text",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Messages: []db.Message{u1, a1Part},
+			},
+			candidate:  []db.Message{u1, a1Full},
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name: "accepts equal count when tail message is identical",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Messages: []db.Message{u1, a1},
+			},
+			candidate:  []db.Message{u1, a1},
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name: "accepts truncated parse with more messages than archive",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Messages: []db.Message{u1, a1},
+			},
+			candidate:  []db.Message{u1, a1, u2},
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name:  "accepts truncated parse with diverged prefix",
+			prior: priorFour,
+			candidate: []db.Message{
+				u1, a1,
+				msg(2, "user", "u2-alt", "a1", "", "2026-01-01T00:00:02Z", "branched prompt", 0),
+			},
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name:       "accepts complete shorter edit",
+			prior:      priorFour,
+			candidate:  []db.Message{u1, a1},
+			truncated:  false,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name:       "preserves truncated prefix in usage-only archive",
+			prior:      priorFour,
+			candidate:  []db.Message{u1, a1},
+			truncated:  true,
+			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage},
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "accepts newer usage in usage-only archive",
+			prior: &ingest.PriorSession{
+				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Messages: []db.Message{u1, a1Part},
+			},
+			candidate:  []db.Message{u1, a1Full},
+			truncated:  true,
+			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage},
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := ingest.Candidate{
+				Session: db.Session{
+					ID:          "session-1",
+					Agent:       string(parser.AgentClaude),
+					IsTruncated: tc.truncated,
+				},
+				Messages: tc.candidate,
+				Parsed: parser.ParseResult{
+					Session: parser.ParsedSession{
+						ID:          "session-1",
+						Agent:       parser.AgentClaude,
+						IsTruncated: tc.truncated,
+						File:        parser.FileInfo{Path: path},
+					},
+				},
+			}
+			got, err := ingest.ReconcileProviderHistory(
+				t.Context(), candidate, tc.prior, tc.options,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAction, got.Action)
+			assert.Equal(t, tc.wantPrior, got.PriorContributed)
+			if tc.wantAction == ingest.HistoryPreserve {
+				assert.Equal(t, tc.prior.Messages, got.Candidate.Messages)
+			}
+		})
+	}
+}

@@ -3,10 +3,13 @@ package ingest
 import (
 	"context"
 	"slices"
+	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // HistoryAction describes how a candidate relates to its same-source prior
@@ -42,6 +45,7 @@ func (p *PriorSession) loadMessages(ctx context.Context) error {
 		return err
 	}
 	p.Messages = messages
+	p.LoadMessages = nil
 	return nil
 }
 
@@ -91,6 +95,22 @@ func ReconcileProviderHistory(
 	// candidate can match both predicates; the file path (not the agent
 	// alone) decides which family this candidate belongs to.
 	if RestoresPersistedToolResults(agent, candidate.Parsed.Session.File.Path) {
+		if IsClaudeFormatTranscript(agent, candidate.Parsed.Session.File.Path) &&
+			candidate.Parsed.Session.IsTruncated {
+			preserve, err := shouldPreserveTruncatedClaudeArchive(
+				ctx, candidate, prior, options,
+			)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			if preserve {
+				result.Candidate.Session = prior.Session
+				result.Candidate.Messages = prior.Messages
+				result.Action = HistoryPreserve
+				result.PriorContributed = true
+				return result, ctx.Err()
+			}
+		}
 		return reconcileClaudePersistedToolResults(
 			ctx, candidate, *prior, options, result,
 		)
@@ -365,4 +385,269 @@ func archivedToolResultEventsByIdentity(
 		}
 	}
 	return archived
+}
+
+// shouldPreserveTruncatedClaudeArchive reports whether a Claude-format parse
+// flagged IsTruncated (an incomplete trailing JSON record without a terminating
+// newline) would discard archived transcript content after an unchanged prefix.
+// Complete edits (IsTruncated == false), diverged prefixes / branch changes,
+// longer parses, and equal-length parses that advance the tail message are
+// always accepted.
+func shouldPreserveTruncatedClaudeArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (bool, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return false, err
+	}
+	if len(prior.Messages) == 0 {
+		return false, nil
+	}
+	cur := candidate.Messages
+	prev := prior.Messages
+	usageOnly := options.ArchiveContent.UsageOnly()
+	if usageOnly || options.ArchiveContent == config.ArchiveContentTranscripts {
+		agent := candidate.Parsed.Session.Agent
+		if agent == "" {
+			agent = parser.AgentType(candidate.Session.Agent)
+		}
+		policySession := db.Session{Agent: string(agent)}
+		_, cur = db.ProjectSessionForStoragePolicy(
+			policySession, cur, options.ArchiveContent,
+		)
+		_, prev = db.ProjectSessionForStoragePolicy(
+			policySession, prev, options.ArchiveContent,
+		)
+	}
+	if len(prev) == 0 || len(cur) > len(prev) {
+		return false, nil
+	}
+	if len(cur) == 0 {
+		return true, nil
+	}
+	last := len(cur) - 1
+	for i := range last {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if !claudePrefixMessageMatches(cur[i], prev[i], usageOnly) {
+			return false, nil
+		}
+	}
+	if len(cur) < len(prev) {
+		return claudePrefixMessageMatches(cur[last], prev[last], usageOnly) ||
+			claudeAssistantStrictlyLessComplete(cur[last], prev[last], usageOnly), nil
+	}
+	return claudeAssistantStrictlyLessComplete(cur[last], prev[last], usageOnly), nil
+}
+
+func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
+	if cur.Role != prev.Role ||
+		cur.IsSystem != prev.IsSystem ||
+		cur.SourceType != prev.SourceType ||
+		cur.SourceSubtype != prev.SourceSubtype ||
+		cur.Timestamp != prev.Timestamp ||
+		cur.ClaudeMessageID != prev.ClaudeMessageID ||
+		cur.SourceUUID != prev.SourceUUID {
+		return false
+	}
+	if !claudeMessageUsageEqual(cur, prev) {
+		return false
+	}
+	if !claudeToolCallIdentitiesEqual(cur.ToolCalls, prev.ToolCalls) {
+		return false
+	}
+	if usageOnly {
+		return true
+	}
+	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
+		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
+}
+
+// claudeAssistantStrictlyLessComplete reports whether cur is a strictly earlier
+// streaming snapshot of the same Claude assistant message as prev. Every
+// monotonic dimension (timestamp, causal parent link, token usage, tool calls,
+// dialogue/content, thinking) must show cur is no further along than prev, and
+// at least one must show prev is strictly further along so newer snapshots are
+// never discarded.
+func claudeAssistantStrictlyLessComplete(
+	cur, prev db.Message, usageOnly bool,
+) bool {
+	if cur.Role != string(parser.RoleAssistant) ||
+		prev.Role != string(parser.RoleAssistant) ||
+		cur.IsSystem != prev.IsSystem ||
+		cur.SourceType != prev.SourceType ||
+		cur.SourceSubtype != prev.SourceSubtype ||
+		cur.ClaudeMessageID == "" ||
+		cur.ClaudeMessageID != prev.ClaudeMessageID {
+		return false
+	}
+
+	strictlyLess := false
+
+	curTS, curTSOK := db.ParseStoredTimestamp(cur.Timestamp)
+	prevTS, prevTSOK := db.ParseStoredTimestamp(prev.Timestamp)
+	if curTSOK && prevTSOK {
+		if curTS.After(prevTS) {
+			return false
+		}
+		if curTS.Before(prevTS) {
+			strictlyLess = true
+		}
+	}
+
+	if cur.SourceParentUUID != "" && cur.SourceParentUUID == prev.SourceUUID {
+		return false
+	}
+	if prev.SourceParentUUID != "" && prev.SourceParentUUID == cur.SourceUUID {
+		strictlyLess = true
+	}
+
+	curHasCtx, curHasOut := cur.TokenPresence()
+	prevHasCtx, prevHasOut := prev.TokenPresence()
+	if curHasOut {
+		if !prevHasOut || cur.OutputTokens > prev.OutputTokens {
+			return false
+		}
+		if cur.OutputTokens < prev.OutputTokens {
+			strictlyLess = true
+		}
+	} else if prevHasOut {
+		strictlyLess = true
+	}
+	if curHasCtx {
+		if !prevHasCtx || cur.ContextTokens > prev.ContextTokens {
+			return false
+		}
+		if cur.ContextTokens < prev.ContextTokens {
+			strictlyLess = true
+		}
+	} else if prevHasCtx {
+		strictlyLess = true
+	}
+
+	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
+	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
+	if curUsage.InputTokens > prevUsage.InputTokens ||
+		curUsage.OutputTokens > prevUsage.OutputTokens ||
+		curUsage.ReasoningTokens > prevUsage.ReasoningTokens ||
+		curUsage.CacheCreationTokens > prevUsage.CacheCreationTokens ||
+		curUsage.CacheCreation1hTokens > prevUsage.CacheCreation1hTokens ||
+		curUsage.CacheReadTokens > prevUsage.CacheReadTokens ||
+		curUsage.WebSearchRequests > prevUsage.WebSearchRequests {
+		return false
+	}
+	if curUsage.InputTokens < prevUsage.InputTokens ||
+		curUsage.OutputTokens < prevUsage.OutputTokens ||
+		curUsage.ReasoningTokens < prevUsage.ReasoningTokens ||
+		curUsage.CacheCreationTokens < prevUsage.CacheCreationTokens ||
+		curUsage.CacheCreation1hTokens < prevUsage.CacheCreation1hTokens ||
+		curUsage.CacheReadTokens < prevUsage.CacheReadTokens ||
+		curUsage.WebSearchRequests < prevUsage.WebSearchRequests {
+		strictlyLess = true
+	}
+	if curUsage.RecordedCostMicrodollars != nil {
+		if prevUsage.RecordedCostMicrodollars == nil ||
+			*curUsage.RecordedCostMicrodollars > *prevUsage.RecordedCostMicrodollars {
+			return false
+		}
+		if *curUsage.RecordedCostMicrodollars < *prevUsage.RecordedCostMicrodollars {
+			strictlyLess = true
+		}
+	} else if prevUsage.RecordedCostMicrodollars != nil {
+		strictlyLess = true
+	}
+
+	if len(cur.ToolCalls) > len(prev.ToolCalls) {
+		return false
+	}
+	for i := range cur.ToolCalls {
+		if cur.ToolCalls[i].ToolUseID != prev.ToolCalls[i].ToolUseID ||
+			cur.ToolCalls[i].ToolName != prev.ToolCalls[i].ToolName {
+			return false
+		}
+	}
+	if len(cur.ToolCalls) < len(prev.ToolCalls) {
+		strictlyLess = true
+	}
+
+	if !usageOnly {
+		if cur.DialogueText != nil && prev.DialogueText != nil {
+			curDialogue := db.SanitizeUTF8(*cur.DialogueText)
+			prevDialogue := db.SanitizeUTF8(*prev.DialogueText)
+			if !strings.HasPrefix(prevDialogue, curDialogue) {
+				return false
+			}
+			if len(curDialogue) < len(prevDialogue) {
+				strictlyLess = true
+			}
+		} else {
+			curContent := db.SanitizeUTF8(cur.Content)
+			prevContent := db.SanitizeUTF8(prev.Content)
+			if !strings.HasPrefix(prevContent, curContent) {
+				return false
+			}
+			if len(curContent) < len(prevContent) {
+				strictlyLess = true
+			}
+		}
+		curThinking := db.SanitizeUTF8(cur.ThinkingText)
+		prevThinking := db.SanitizeUTF8(prev.ThinkingText)
+		if !strings.HasPrefix(prevThinking, curThinking) {
+			return false
+		}
+		if len(curThinking) < len(prevThinking) {
+			strictlyLess = true
+		}
+	}
+
+	return strictlyLess
+}
+
+func claudeToolCallIdentitiesEqual(cur, prev []db.ToolCall) bool {
+	if len(cur) != len(prev) {
+		return false
+	}
+	for i := range cur {
+		if cur[i].ToolUseID != prev[i].ToolUseID || cur[i].ToolName != prev[i].ToolName {
+			return false
+		}
+	}
+	return true
+}
+
+func claudeMessageUsageEqual(cur, prev db.Message) bool {
+	if db.SanitizeUTF8(cur.Model) != db.SanitizeUTF8(prev.Model) {
+		return false
+	}
+	curHasCtx, curHasOut := cur.TokenPresence()
+	prevHasCtx, prevHasOut := prev.TokenPresence()
+	if curHasOut != prevHasOut || curHasCtx != prevHasCtx {
+		return false
+	}
+	if curHasOut && cur.OutputTokens != prev.OutputTokens {
+		return false
+	}
+	if curHasCtx && cur.ContextTokens != prev.ContextTokens {
+		return false
+	}
+	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
+	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
+	return curUsage.InputTokens == prevUsage.InputTokens &&
+		curUsage.OutputTokens == prevUsage.OutputTokens &&
+		curUsage.ReasoningTokens == prevUsage.ReasoningTokens &&
+		curUsage.CacheCreationTokens == prevUsage.CacheCreationTokens &&
+		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
+		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
+		curUsage.WebSearchRequests == prevUsage.WebSearchRequests &&
+		equalInt64Ptr(curUsage.RecordedCostMicrodollars, prevUsage.RecordedCostMicrodollars)
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

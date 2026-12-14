@@ -1669,7 +1669,8 @@ func (e *Engine) processProviderFile(
 			}, true
 		}
 	} else if file.Agent == parser.AgentClaude &&
-		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
+		outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 &&
+		!admission.hasTruncated {
 		missingMembers, err = e.claudeSourceMissingSessionOwnershipsForCompleteResult(
 			ctx, file.Path, outcome.ExcludedSessionIDs, parsedResults,
 		)

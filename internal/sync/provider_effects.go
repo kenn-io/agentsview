@@ -89,6 +89,7 @@ type providerResultAdmission struct {
 	emitted                []parser.ParseResult
 	retries                []retryCause
 	firstHash              string
+	hasTruncated           bool
 	truncationVerifyFailed bool
 	validationErr          error
 }
@@ -109,6 +110,9 @@ func (a *providerResultAdmission) admit(r parser.ParseResultOutcome) error {
 	r = one[0]
 	if a.firstHash == "" {
 		a.firstHash = r.Result.Session.File.Hash
+	}
+	if r.Result.Session.IsTruncated {
+		a.hasTruncated = true
 	}
 	a.emitted = append(a.emitted, parser.ParseResult{Session: parser.ParsedSession{
 		ID:   r.Result.Session.ID,

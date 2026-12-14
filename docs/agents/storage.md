@@ -480,6 +480,29 @@ checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
 
+### Claude truncated rewrites
+
+When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
+trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
+preserves the archived session if the parsed messages form an unchanged prefix
+that would discard stored messages, or if the tail assistant message is a
+strictly earlier streaming snapshot of the stored one (same `claude_message_id`,
+no newer timestamp, usage, or content, and strictly behind on at least one
+monotonic signal). Complete edits (`IsTruncated` false), diverged prefixes,
+valid branch changes, longer parses, and equal-length parses that advance the
+tail message replace the archive as usual.
+
+Preserving a truncated rewrite marks the live archived session stale
+(`data_version` below current) and deletes its parser checkpoint without
+modifying its messages, search index, or usage totals. That forces the next sync
+to perform a full replacing parse even if the rewritten file later grows past
+the stored `file_size` on the same inode, preventing stale-offset appends from
+splicing two transcript versions together. Incremental appends also decline and
+force a full replacing parse whenever a stored session has `is_truncated` set,
+because a truncated full parse records the raw file size including its
+unfinished final line. While a Claude parse reports truncation, omitted fork
+branches are not tombstoned as source-missing.
+
 ### Codex deletion scope
 
 Before data version 131, deleting a Codex-format thread excluded all its rollout
@@ -1536,18 +1559,18 @@ Candidate selection and body checks share one snapshot. The message and thinking
 branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
 1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
 the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
-at most a quarter of scoped messages; otherwise the branch scans. Tool
-branches use lists with at most 4 million IDs and at most a quarter of their
-scoped source rows. A fill may include one extra ID to detect overflow. The
-index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
+at most a quarter of scoped messages; otherwise the branch scans. Tool branches
+use lists with at most 4 million IDs and at most a quarter of their scoped
+source rows. A fill may include one extra ID to detect overflow. The index only
+narrows candidates. A search intersects the listed IDs for the pattern's
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. Alternation branches keep
+scanning when no literal outside them is required. The tokenizer folds case for
+every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
