@@ -953,9 +953,7 @@ func TestSearchRecencyWalkSkipped(t *testing.T) {
 		filter SearchFilter
 	}{
 		{"rare word", 1024, SearchFilter{}},
-		{"date from", 0, SearchFilter{DateFrom: "2026-06-01"}},
-		{"date to", 0, SearchFilter{DateTo: "2026-06-30"}},
-		{"page 3", 0, SearchFilter{Cursor: 4, Limit: 1}},
+		{"deep page", 0, SearchFilter{Cursor: 6, Limit: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordRareProbeLimit, recencySearchSessionLimit = tc.probe, 6
@@ -967,6 +965,92 @@ func TestSearchRecencyWalkSkipped(t *testing.T) {
 			assert.Zero(t, recorder.reads.Load())
 		})
 	}
+}
+
+func TestSearchRecencyWalkFilteredPagesMatchArchive(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencySearchSessionLimit = 20
+	// These timestamps straddle UTC dates despite their local dates.
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET
+		started_at = '2026-06-15T23:30:00-02:00', ended_at = '2026-06-15T23:30:00-02:00'
+		WHERE id = 'image'`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		filter SearchFilter
+	}{
+		{"all", SearchFilter{}},
+		{"from", SearchFilter{DateFrom: "2026-06-15"}},
+		{"to", SearchFilter{DateTo: "2026-06-16"}},
+		{"range", SearchFilter{DateFrom: "2026-06-14", DateTo: "2026-06-16"}},
+		{"project and range", SearchFilter{Project: "project-a", DateFrom: "2026-06-14", DateTo: "2026-06-17"}},
+	} {
+		for _, cursor := range []int{0, 4} {
+			t.Run(fmt.Sprintf("%s/page-%d", tc.name, cursor/2+1), func(t *testing.T) {
+				f := tc.filter
+				f.Query, f.Sort, f.Limit, f.Cursor = "alpha", "recency", 2, cursor
+				want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+				require.NoError(t, err)
+				got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+				require.NoError(t, err)
+				assert.True(t, walked)
+				assert.False(t, retry)
+				assert.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+func TestSearchRecencyWalkFilteredBudgetFallback(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencySearchSessionLimit, recencyWalkSessions, recencyWalkMaxMessages = 6, 20, 7
+	f := SearchFilter{Query: "alpha", Sort: "recency", Project: "project-a", DateFrom: "2026-06-01", Cursor: 2, Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	_, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walked)
+	_, retry, walked, err = d.searchAttempt(t.Context(), f, false, recencyWalkSessions)
+	require.NoError(t, err)
+	assert.True(t, retry)
+	assert.True(t, walked)
+	got, err := d.search(t.Context(), f, false)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
+
+func TestSearchRecencyWalkFilteredSnapshot(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := recencyWalkFixture(t)
+	recencySearchSessionLimit = 20
+	f := SearchFilter{Query: "alpha", Sort: "recency", DateFrom: "2026-06-01", Cursor: 2, Limit: 2}
+	want, _, _, err := d.searchAttempt(t.Context(), f, false, 0)
+	require.NoError(t, err)
+	var writeErr error
+	writes := 0
+	recorder := &readinessConnector{dsn: makeDSN(d.Path(), true), match: func(q string, _ []driver.NamedValue) bool {
+		if strings.Contains(q, "page AS MATERIALIZED") && writes == 0 {
+			writes++
+			_, writeErr = d.getWriter().ExecContext(t.Context(), `UPDATE messages SET content = 'changed' WHERE session_id = 'tie-a'`)
+		}
+		return false
+	}}
+	reader := sql.OpenDB(recorder)
+	original := d.reader.Swap(reader)
+	t.Cleanup(func() {
+		d.reader.Store(original)
+		assert.NoError(t, reader.Close())
+	})
+	got, retry, walked, err := d.searchAttempt(t.Context(), f, false, recencySearchSessionLimit)
+	require.NoError(t, err)
+	require.NoError(t, writeErr)
+	assert.Equal(t, 1, writes)
+	assert.True(t, walked)
+	assert.False(t, retry)
+	assert.Equal(t, want, got)
 }
 
 // insertNameBoundSession adds a session ending on the given June 2026 day, or
