@@ -87,10 +87,6 @@ func ReconcileProviderHistory(
 	if agent == "" {
 		agent = parser.AgentType(candidate.Session.Agent)
 	}
-	// Icodemate uses OpenCode storage for its VSCode-extension path and the
-	// shared Claude transcript layout for its CLI path, so an icodemate
-	// candidate can match both predicates; the file path (not the agent
-	// alone) decides which family this candidate belongs to.
 	// A torn Claude rewrite must not discard a same-source archived tail.
 	if agent == parser.AgentClaude && candidate.Parsed.Session.IsTruncated {
 		_, projected := db.ProjectSessionForStoragePolicy(candidate.Session, candidate.Messages, options.ArchiveContent)
@@ -101,6 +97,7 @@ func ReconcileProviderHistory(
 		if len(projected) < len(prior.Messages) {
 			matches := true
 			for i, msg := range projected {
+				msg = sanitizedForArchiveCompare(msg)
 				old := prior.Messages[i]
 				if msg.Role == old.Role && msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
 					continue
@@ -120,6 +117,10 @@ func ReconcileProviderHistory(
 			}
 		}
 	}
+	// Icodemate uses OpenCode storage for its VSCode-extension path and the
+	// shared Claude transcript layout for its CLI path, so an icodemate
+	// candidate can match both predicates; the file path (not the agent
+	// alone) decides which family this candidate belongs to.
 	if RestoresPersistedToolResults(agent, candidate.Parsed.Session.File.Path) {
 		return reconcileClaudePersistedToolResults(
 			ctx, candidate, *prior, options, result,

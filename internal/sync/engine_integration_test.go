@@ -14091,7 +14091,7 @@ func TestIncrementalSync_ClaudeIncompleteRewritePreservesArchive(t *testing.T) {
 		t.Run(fmt.Sprintf("removed=%t", removeBeforeRestart), func(t *testing.T) {
 			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-			first := testjsonl.ClaudeUserJSON("first", tsZero)
+			first := testjsonl.ClaudeUserJSON("first\x00message", tsZero)
 			assistant := func(id, text, timestamp string) string {
 				return testjsonl.NewSessionBuilder().AddClaudeAssistantUsage(timestamp, text, testjsonl.ClaudeAssistantUsage{
 					MessageID: id, Model: "claude-sonnet-4-20250514", InputTokens: 1, OutputTokens: 10,

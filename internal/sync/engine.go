@@ -13374,8 +13374,8 @@ func (e *Engine) reconcileProviderHistoryContext(
 		// Replacement needs no history reconciliation notice.
 	case ingest.HistoryPreserve:
 		log.Printf(
-			"preserve %s %s: reparse looks incomplete relative to archived transcript (%d stored messages, %d parsed messages)",
-			agent, candidate.Session.ID, len(prior.Messages), len(candidate.Messages),
+			"preserve %s %s: reparse looks incomplete relative to archived transcript (%d parsed messages)",
+			agent, candidate.Session.ID, len(candidate.Messages),
 		)
 	case ingest.HistoryMerge:
 		log.Printf(
