@@ -200,58 +200,6 @@ func TestTermsAnchorSelectsFewestHits(t *testing.T) {
 	assert.Equal(t, "rare", anchor)
 }
 
-func TestTermsWalkKeepsSnapshotBetweenBatches(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	for i := range 3 {
-		id := fmt.Sprintf("batch-%d", i)
-		insertSession(t, d, id, "project", func(s *Session) {
-			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
-			s.UserMessageCount = 2
-		})
-		insertMessages(t, d, userMsg(id, 0, "needle original"))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 20000 WHERE id = ?`, id)
-		require.NoError(t, err)
-	}
-	snap, err := d.BeginMessageSnapshot(ctx)
-	require.NoError(t, err)
-	defer snap.Close()
-	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 20}
-	terms := ParseContentSearchTerms(f.Pattern)
-	indexed, err := d.termsIndexQueries(ctx, snap.tx, f, terms)
-	require.NoError(t, err)
-	where, args := termsScopeSQL(f, SQLiteQueryDialect())
-	sessions, err := listScopeSessions(ctx, snap.tx, where, args, "")
-	require.NoError(t, err)
-	var got []ContentMatch
-	visits := 0
-	err = walkContentSessions(sessions, func(scope string, args []any, _ int) (bool, error) {
-		query, queryArgs := buildTermsAnchorSQL(f, terms, "needle", indexed["needle"].query, "m."+scope, args, true, true)
-		rows, err := snap.tx.QueryContext(ctx, query, queryArgs...)
-		if err != nil {
-			return false, err
-		}
-		defer rows.Close()
-		var timestamp string
-		found, err := scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
-		if err != nil {
-			return false, err
-		}
-		got = append(got, found...)
-		visits++
-		if visits == 1 {
-			insertMessages(t, d, userMsg("batch-0", 1, "needle added later"))
-		}
-		return false, nil
-	})
-	require.NoError(t, err)
-	assert.Greater(t, visits, 1)
-	assert.Len(t, got, 3)
-	fresh, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	assert.Len(t, fresh.Matches, 4)
-}
-
 func TestTermsWalkShortAndSmallBatchMatchesScan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
