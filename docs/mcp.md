@@ -178,7 +178,6 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-
 With Docbank and all optional tools, the full tool list is about 102.8 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 102.9 KB.
 
