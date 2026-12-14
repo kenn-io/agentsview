@@ -564,6 +564,8 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		}
 		if i < 3 {
 			messages[2].Content = "rareword alpha padding"
+		} else if i >= 6 {
+			messages[2].Content = "otheronly alpha padding"
 		}
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 	}
@@ -580,13 +582,15 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		{"archive incomplete stream", ContentSearchFilter{}, 1, 12000, true, true},
 		{"archive complete stream", ContentSearchFilter{}, 1000, 12000, true, true},
 		{"project sparse stream at limit", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, 3, true, false},
+		{"small project with matches elsewhere", ContentSearchFilter{Project: "chosen", Pattern: "otheronly"}, 1000, 15, false, false},
 		{"project sparse scoped above limit", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, 2, false, false},
 		{"project no matches", ContentSearchFilter{Project: "chosen", Pattern: "absentword"}, 1000, 3, true, false},
 		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000, 0, false, false},
-		{"project matches across archive", ContentSearchFilter{Project: "chosen"}, 1000, 36, true, false},
-		{"agent", ContentSearchFilter{Agent: "codex"}, 1, 12000, true, true},
+		{"project matches across archive", ContentSearchFilter{Project: "chosen"}, 1000, 36, false, false},
+		{"small majority scope", ContentSearchFilter{Agent: "claude"}, 1000, 36, false, true},
+		{"agent", ContentSearchFilter{Agent: "codex"}, 1, 12000, false, true},
 		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, 12000, true, true},
-		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, 12000, true, true},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, 12000, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordScopedIndexMaxMessages = tc.cap
