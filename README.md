@@ -778,6 +778,7 @@ Requires Go 1.27.4+ (CGO), Node.js 24.22.1+.
 make dev            # Go server (dev mode)
 make frontend-dev   # Vite+ dev server (run alongside make dev)
 make build          # build binary with embedded frontend
+make build-go       # build Go binary without rebuilding frontend
 make install        # install to ~/.local/bin
 ```
 
