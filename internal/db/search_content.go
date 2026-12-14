@@ -803,53 +803,228 @@ func (db *DB) searchContentTerms(
 		}
 		defer release()
 	}
-	return searchWithTermsIndex(ctx, db, f, terms,
-		func(indexed map[string]string) (ContentSearchPage, error) {
-			return db.termsSearchPage(ctx, f, terms, indexed)
-		})
-}
-
-// searchWithTermsIndex chooses the terms the substring index prefilters and
-// runs search with them, rerunning it once when an archive import dropped
-// the index in between (see searchWithSubstringCandidates).
-func searchWithTermsIndex(
-	ctx context.Context, db *DB, f ContentSearchFilter, terms []string,
-	search func(indexed map[string]string) (ContentSearchPage, error),
-) (ContentSearchPage, error) {
-	return retryWhenSubstringIndexDropped(func() (ContentSearchPage, error) {
-		indexed, err := db.termsIndexQueries(ctx, f, terms)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		return search(indexed)
+	return searchWithTermsIndex(ctx, db, f, terms, func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+		return db.termsSearchPage(ctx, tx, f, terms, indexed)
 	})
 }
 
-// termsSearchPage runs the terms query. When the substring index lists one
-// of the terms, the query starts from the messages it lists; otherwise it
-// groups every message of the sessions that hold each term.
-func (db *DB) termsSearchPage(
-	ctx context.Context, f ContentSearchFilter, terms []string, indexed map[string]string,
-) (ContentSearchPage, error) {
-	var query string
-	var args []any
-	if anchor, ok := termsAnchorTerm(terms, indexed); ok {
-		query, args = buildTermsAnchorSQL(f, terms, anchor, indexed[anchor])
-	} else {
-		var err error
-		query, args, err = buildTermsSearchSQL(f, terms, SQLiteQueryDialect(), indexed)
+// searchWithTermsIndex retries with a fresh snapshot if an import drops the index.
+func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, terms []string, search func(*sql.Tx, map[string]termsIndexEntry) (ContentSearchPage, error)) (ContentSearchPage, error) {
+	return retryWhenSubstringIndexDropped(func() (ContentSearchPage, error) {
+		snapshot, err := db.BeginMessageSnapshot(ctx)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
+		defer snapshot.Close()
+		indexed, err := db.termsIndexQueries(ctx, snapshot.tx, f, terms)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		return search(snapshot.tx, indexed)
+	})
+}
+
+var (
+	termsWalkMaxMessages        = 163840
+	termsWalkFirstBatchSessions = 256
+)
+
+func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+	if f.Cursor < 0 {
+		f.Cursor = 0
 	}
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
+	anchor, ok := termsAnchorTerm(terms, indexed)
+	scan := func() (ContentSearchPage, error) {
+		query, args, err := buildTermsSearchSQL(f, terms, SQLiteQueryDialect())
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		}
+		defer rows.Close()
+		var timestamp string
+		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+	}
+	if !ok {
+		return scan()
+	}
+	where, scopeArgs := termsScopeSQL(f, SQLiteQueryDialect())
+	full := func() (ContentSearchPage, error) {
+		if indexed[anchor].hits > termsRareHits {
+			var scopeMessages int64
+			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(message_count), 0) FROM sessions WHERE "+where, scopeArgs...).Scan(&scopeMessages); err != nil {
+				return ContentSearchPage{}, fmt.Errorf("counting terms scope: %w", err)
+			}
+			selective, err := db.substringIndexSelective(ctx, tx, "message_trigram_fts", indexed[anchor].query, scopeMessages)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			if !selective {
+				return scan()
+			}
+		}
+		condition := "EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND " + where + ")"
+		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false)
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		}
+		defer rows.Close()
+		var timestamp string
+		return ScanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+	}
+	if indexed[anchor].hits <= termsRareHits || f.Scope == "subordinate" {
+		return full()
+	}
+	need := f.Cursor + f.Limit + 1
+	if need <= f.Cursor {
+		return full()
+	}
+	topWhere := where + " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
+	var misplaced int
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sessions WHERE "+topWhere+" AND ended_at IS NULL AND started_at IS NULL AND julianday(created_at) IS NOT NULL)", scopeArgs...).Scan(&misplaced)
 	if err != nil {
-		return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
+		return ContentSearchPage{}, fmt.Errorf("checking terms session order: %w", err)
 	}
-	defer rows.Close()
-	var timestamp string
-	return ScanTermsMatches(rows, f, terms, &timestamp,
-		func() string { return timestamp })
+	if misplaced != 0 {
+		return full()
+	}
+	matches := make([]ContentMatch, 0)
+	scanned := 0
+	walkCapped := false
+	// Top-level exchanges sort first, and session recency and ID match the
+	// exchange order once the created_at precondition holds.
+	batchLimit := termsWalkFirstBatchSessions
+	for _, dated := range []bool{true, false} {
+		var lastID string
+		var lastJD float64
+		first := true
+		for {
+			query := "SELECT id, message_count"
+			if dated {
+				query += ", julianday(COALESCE(ended_at, started_at))"
+			}
+			query += " FROM sessions WHERE " + topWhere
+			args := append([]any(nil), scopeArgs...)
+			if dated {
+				query += " AND julianday(COALESCE(ended_at, started_at)) IS NOT NULL"
+				if !first {
+					query += " AND julianday(COALESCE(ended_at, started_at)) <= ? AND (julianday(COALESCE(ended_at, started_at)) < ? OR id > ?)"
+					args = append(args, lastJD, lastJD, lastID)
+				}
+				query += " ORDER BY julianday(COALESCE(ended_at, started_at)) DESC, id ASC LIMIT ?"
+			} else {
+				query += " AND julianday(COALESCE(ended_at, started_at)) IS NULL"
+				if !first {
+					query += " AND id > ?"
+					args = append(args, lastID)
+				}
+				query += " ORDER BY id ASC LIMIT ?"
+			}
+			args = append(args, batchLimit)
+			var ids []string
+			err := func() error {
+				rows, err := tx.QueryContext(ctx, query, args...)
+				if err != nil {
+					return fmt.Errorf("listing terms sessions: %w", err)
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					var messages int
+					if dated {
+						err = rows.Scan(&id, &messages, &lastJD)
+					} else {
+						err = rows.Scan(&id, &messages)
+					}
+					if err != nil {
+						return fmt.Errorf("scanning terms session: %w", err)
+					}
+					ids = append(ids, id)
+					lastID = id
+					scanned += max(messages, 1)
+				}
+				if err := rows.Err(); err != nil {
+					return fmt.Errorf("listing terms sessions: %w", err)
+				}
+				return nil
+			}()
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			if len(ids) == 0 {
+				break
+			}
+			scope, args, err := contentSessionScope(ids)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			batch := f
+			batch.Cursor, batch.Limit = 0, need-len(matches)-1
+			query, args = buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
+			found, err := func() ([]ContentMatch, error) {
+				rows, err := tx.QueryContext(ctx, query, args...)
+				if err != nil {
+					return nil, fmt.Errorf("terms search: %w", err)
+				}
+				defer rows.Close()
+				var timestamp string
+				return scanTermsMatches(rows, f, terms, &timestamp, func() string { return timestamp })
+			}()
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			matches = append(matches, found...)
+			if len(matches) >= need {
+				break
+			}
+			if scanned >= termsWalkMaxMessages {
+				walkCapped = true
+				break
+			}
+			if len(ids) < batchLimit {
+				break
+			}
+			first = false
+			batchLimit *= 2
+		}
+		if len(matches) >= need || walkCapped {
+			break
+		}
+	}
+	if len(matches) < need {
+		if walkCapped {
+			return full()
+		}
+		if f.Scope != "top" {
+			sub := f
+			sub.Scope = "subordinate"
+			if len(matches) < f.Cursor {
+				sub.Cursor = f.Cursor - len(matches)
+			} else {
+				sub.Cursor = 0
+				sub.Limit = f.Limit - (len(matches) - f.Cursor)
+			}
+			// A zero-sized page cannot signal a next cursor, so fetch its probe row.
+			if sub.Limit == 0 {
+				sub.Limit = 1
+			}
+			page, err := db.termsSearchPage(ctx, tx, sub, terms, indexed)
+			if err != nil {
+				return ContentSearchPage{}, err
+			}
+			result := f.Page(append(matches[min(f.Cursor, len(matches)):], page.Matches...))
+			if page.NextCursor != 0 {
+				result.NextCursor = f.Cursor + f.Limit
+			}
+			return result, nil
+		}
+		return f.Page(matches[min(f.Cursor, len(matches)):]), nil
+	}
+	// need exceeds Cursor, so a full probe always contains the cursor.
+	return f.Page(matches[f.Cursor:]), nil
 }
 
 // LegacyThinkingDedupe suppresses legacy thinking already matched as a message.
