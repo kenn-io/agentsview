@@ -114,7 +114,7 @@ func BuildActivityReportSelection(
 		Preset: req.Preset, Date: req.Date, From: req.From, To: req.To, Timezone: tz,
 	}
 	if input.Date == "" && input.From == "" {
-		input.Date = now.In(loc).Format(time.DateOnly)
+		input.Date = timeutil.ReportDate(now, loc).String()
 	}
 	q, err := activity.ResolveQuery(input, now)
 	if err != nil {

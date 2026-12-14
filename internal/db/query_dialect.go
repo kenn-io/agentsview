@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type placeholderStyle int
@@ -432,7 +434,7 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 	if err != nil {
 		loc = time.UTC
 	}
-	boundary, err := time.ParseInLocation(time.DateOnly, date, loc)
+	start, end, err := timeutil.DateBounds(date, loc)
 	if err != nil {
 		// Dates are likewise validated at public boundaries. Returning the
 		// original value preserves the historical behavior for invalid
@@ -440,9 +442,9 @@ func sessionDateBoundary(date, timezone string, nextDay bool) string {
 		return date
 	}
 	if nextDay {
-		boundary = boundary.AddDate(0, 0, 1)
+		return end.UTC().Format(time.RFC3339)
 	}
-	return boundary.UTC().Format(time.RFC3339)
+	return start.UTC().Format(time.RFC3339)
 }
 
 // QueryBuilder allocates dialect placeholders and collects bind parameters.
@@ -970,13 +972,14 @@ func sessionFilterPredicates(
 			inPredicate(q("agent"), splitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
-		preds = append(preds, "("+b.dateEndGTEPredicate(q, sessionDateBoundary(
-			f.Date, f.Timezone, false,
-		))+" AND "+
-			b.dialect.dateStartExpr(q)+" < "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				f.Date, f.Timezone, true,
-			)))+")")
+		start, end := sessionDateBoundary(f.Date, f.Timezone, false), sessionDateBoundary(f.Date, f.Timezone, true)
+		if start == end {
+			// A session spanning a skipped date still cannot overlap that empty interval.
+			preds = append(preds, b.dialect.FalseLiteral())
+		} else {
+			preds = append(preds, "("+b.dateEndGTEPredicate(q, start)+" AND "+
+				b.dialect.dateStartExpr(q)+" < "+b.dialect.dateParam(b.Add(end))+")")
+		}
 	}
 	preds = append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, q)...)
 	if f.ActiveSince != "" {
@@ -1513,17 +1516,22 @@ func (b *QueryBuilder) terminationParam(t time.Time) string {
 // SessionDateRangePredicates matches sessions whose activity overlaps the inclusive
 // calendar-date range. Empty bounds add no restriction, as in session listing.
 func (b *QueryBuilder) SessionDateRangePredicates(dateFrom, dateTo, timezone string, q func(string) string) []string {
-	var preds []string
+	var start, end string
 	if dateFrom != "" {
-		preds = append(preds, b.dateEndGTEPredicate(q, sessionDateBoundary(
-			dateFrom, timezone, false,
-		)))
+		start = sessionDateBoundary(dateFrom, timezone, false)
 	}
 	if dateTo != "" {
-		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+
-			b.dialect.dateParam(b.Add(sessionDateBoundary(
-				dateTo, timezone, true,
-			))))
+		end = sessionDateBoundary(dateTo, timezone, true)
+	}
+	if start != "" && start == end {
+		return []string{b.dialect.FalseLiteral()}
+	}
+	var preds []string
+	if start != "" {
+		preds = append(preds, b.dateEndGTEPredicate(q, start))
+	}
+	if end != "" {
+		preds = append(preds, b.dialect.dateStartExpr(q)+" < "+b.dialect.dateParam(b.Add(end)))
 	}
 	return preds
 }

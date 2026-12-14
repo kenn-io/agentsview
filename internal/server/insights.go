@@ -630,15 +630,15 @@ func cannedCoachUTCDateBounds(
 	from, to string,
 	loc *time.Location,
 ) (string, string) {
-	start, err := time.ParseInLocation("2006-01-02", from, loc)
+	start, _, err := timeutil.DateBounds(from, loc)
 	if err != nil {
 		return from, to
 	}
-	end, err := time.ParseInLocation("2006-01-02", to, loc)
+	_, end, err := timeutil.DateBounds(to, loc)
 	if err != nil {
 		return from, to
 	}
-	end = end.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	end = end.Add(-time.Nanosecond)
 	return start.UTC().Format("2006-01-02"),
 		end.UTC().Format("2006-01-02")
 }
@@ -676,7 +676,7 @@ func cannedCoachSessionLocalDate(
 		}
 		return ""
 	}
-	return t.Format("2006-01-02")
+	return timeutil.ReportDate(t, loc).String()
 }
 
 func cannedCoachLocalTime(

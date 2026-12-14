@@ -1526,6 +1526,11 @@ agentsview report usage daily [flags]
 | `--server`            |               | Remote daemon URL                                                        |
 | `--server-token-file` |               | File containing bearer token for explicit `--server` requests            |
 
+Report dates start at the first instant of the selected day in the requested
+timezone, even when the clock skips midnight. A day that never occurred has no
+sessions. If the clock rolls back across midnight, the repeated part of the
+previous evening counts toward the day that already began.
+
 When the window includes Codex Cloud sessions that have only plan usage, the
 report leaves them out of the totals and prints "note: N sessions billed as plan
 usage, not priced, are left out of these totals." Sessions whose turns were

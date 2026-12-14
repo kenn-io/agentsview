@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // ActivityReportConfig holds the flags for `agentsview activity report`.
@@ -590,7 +591,7 @@ func todayIn(tz string) string {
 	if err != nil {
 		loc = time.Local //nolint:forbidigo // Format the CLI report date in the local zone when no valid zone is supplied.
 	}
-	return activityReportNow().In(loc).Format("2006-01-02")
+	return timeutil.ReportDate(activityReportNow(), loc).String()
 }
 
 // printActivityReport renders the human-readable report: a header, totals,

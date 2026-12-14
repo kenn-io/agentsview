@@ -136,14 +136,14 @@ func resolveUsageWindow(
 func resolveUsageWindowPoint(
 	raw string, anchor time.Time, loc *time.Location,
 ) (time.Time, string, error) {
-	if t, err := time.ParseInLocation("2006-01-02", raw, loc); err == nil {
+	if t, _, err := timeutil.DateBounds(raw, loc); err == nil {
 		return t, raw, nil
 	}
 	t, err := db.ParseWindowPoint(raw, anchor)
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	return t, t.In(loc).Format("2006-01-02"), nil
+	return t, timeutil.ReportDate(t, loc).String(), nil
 }
 
 func runUsageDaily(ctx context.Context, cfg UsageDailyConfig) error {
@@ -322,7 +322,7 @@ func usageDateForTimezone(now time.Time, timezone string) string {
 	if err != nil {
 		loc = time.UTC
 	}
-	return now.In(loc).Format("2006-01-02")
+	return timeutil.ReportDate(now, loc).String()
 }
 
 func runUsageStatusline(ctx context.Context, cfg UsageStatuslineConfig) error {
