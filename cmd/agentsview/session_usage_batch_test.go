@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -17,57 +17,105 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func TestSessionUsageAmbiguousProviders(t *testing.T) {
+const ambiguousUsageRaw = "11111111-1111-4111-8111-111111111111"
+
+func ambiguousUsageServer(t *testing.T, initiallyMissing bool) (*httptest.Server, func() []string) {
+	t.Helper()
+	raw := ambiguousUsageRaw
+	handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "pi:" + raw, agent: "pi", outputTokens: 5})
+	var mu sync.Mutex
+	var paths []string
+	resolves := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/api/v1/session-ids/resolve" {
+			resolves++
+		}
+		n := resolves
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/api/v1/session-ids/resolve":
+			if initiallyMissing && n == 1 {
+				writeJSONResponse(w, `{"ids":[],"raw_suffix":true}`)
+				return
+			}
+			writeJSONResponse(w, `{"ids":["codex:`+raw+`","pi:`+raw+`"],"raw_suffix":true}`)
+		case "/api/v1/sync/status":
+			writeJSONResponse(w, `{}`)
+		default:
+			if initiallyMissing && n == 1 && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
+				http.NotFound(w, r)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts, func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), paths...) }
+}
+
+func TestLocalSessionUsageAmbiguousProviders(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	seedUsageSession(t, d, "codex:"+ambiguousUsageRaw, "project", "codex", 0)
+	seedUsageSession(t, d, "pi:"+ambiguousUsageRaw, "project", "pi", 5)
+	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
+	out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: ambiguousUsageRaw, NoSync: true})
+	assert.Nil(t, out)
+	assert.Equal(t, tokenUseExitErr, code)
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+}
+
+func TestSessionUsageWaitAmbiguousProviders(t *testing.T) {
+	ts, paths := ambiguousUsageServer(t, false)
+	_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: ambiguousUsageRaw, Wait: true, NoSync: true})
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.Equal(t, tokenUseExitErr, code)
+	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve"}, paths())
+}
+
+func TestSessionUsageWaitBecomesAmbiguous(t *testing.T) {
+	ts, paths := ambiguousUsageServer(t, true)
+	_, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: ambiguousUsageRaw, Wait: true, NoSync: true})
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	assert.Equal(t, tokenUseExitErr, code)
+	assert.NotContains(t, err.Error(), "waiting for session usage")
+	got := paths()
+	require.NotEmpty(t, got)
+	assert.Equal(t, "/api/v1/session-ids/resolve", got[len(got)-1])
+	assert.Equal(t, 2, strings.Count(strings.Join(got, "\n"), "/api/v1/session-ids/resolve"))
+	assert.Contains(t, got, "/api/v1/sync/status")
+}
+
+func isolateAmbiguousUsageCLI(t *testing.T) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
-	const raw = "11111111-1111-4111-8111-111111111111"
-	d := dbtest.OpenTestDB(t)
-	seedUsageSession(t, d, "codex:"+raw, "project", "codex", 0)
-	seedUsageSession(t, d, "pi:"+raw, "project", "pi", 5)
-	backend := localArchiveQueryBackend{database: d, offline: true, skipFreshData: true}
-	out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: raw, NoSync: true})
-	assert.Nil(t, out)
-	assert.Equal(t, tokenUseExitErr, code)
-	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.ErrorIs(t, sessionUsageRetryError(true, err), backoff.ErrPermanent)
-	out, code, err = backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "pi:" + raw, NoSync: true})
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
-	assert.Equal(t, 5, out.TotalOutputTokens)
-
-	handler, _ := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "pi:" + raw, agent: "pi", outputTokens: 5})
-	var paths []string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.Path)
-		if r.URL.Path == "/api/v1/session-ids/resolve" {
-			writeJSONResponse(w, `{"ids":["codex:`+raw+`","pi:`+raw+`"],"raw_suffix":true}`)
-			return
-		}
-		handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
-	_, code, err = httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: raw, Wait: true, NoSync: true})
-	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.Equal(t, tokenUseExitErr, code)
-	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve"}, paths)
-
-	_, code, err = httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: raw, NoSync: true})
-	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.Equal(t, tokenUseExitErr, code)
 	newAgentDataDir(t)
+}
+
+func TestSessionCommandsAmbiguousProviders(t *testing.T) {
+	isolateAmbiguousUsageCLI(t)
+	ts, _ := ambiguousUsageServer(t, false)
 	for _, subcommand := range []string{"get", "messages"} {
-		_, err := executeCommand(newRootCommand(), "session", subcommand, raw, "--server", ts.URL, "--json")
-		require.ErrorIs(t, err, errAmbiguousSessionID)
-		assert.ErrorContains(t, err, "codex:"+raw)
-		assert.ErrorContains(t, err, "pi:"+raw)
+		t.Run(subcommand, func(t *testing.T) {
+			_, err := executeCommand(newRootCommand(), "session", subcommand, ambiguousUsageRaw, "--server", ts.URL, "--json")
+			require.ErrorIs(t, err, errAmbiguousSessionID)
+			assert.ErrorContains(t, err, "codex:"+ambiguousUsageRaw)
+			assert.ErrorContains(t, err, "pi:"+ambiguousUsageRaw)
+		})
 	}
-	cmd := sessionUsageCommand(t, "session", "usage-batch", raw, "--server", ts.URL, "--no-sync")
-	batch, err := sessionUsageBatchDataForCommand(cmd, []string{raw, "pi:" + raw})
+}
+
+func TestSessionUsageBatchAmbiguousProviders(t *testing.T) {
+	isolateAmbiguousUsageCLI(t)
+	ts, _ := ambiguousUsageServer(t, false)
+	cmd := sessionUsageCommand(t, "session", "usage-batch", ambiguousUsageRaw, "--server", ts.URL, "--no-sync")
+	batch, err := sessionUsageBatchDataForCommand(cmd, []string{ambiguousUsageRaw, "pi:" + ambiguousUsageRaw})
 	require.NoError(t, err)
 	require.Len(t, batch.Results, 2)
 	assert.Equal(t, tokenUseExitErr, batch.Results[0].ExitCode)

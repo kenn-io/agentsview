@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -15,9 +14,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func resolveRawSessionIDTest(t *testing.T, ctx context.Context, database *db.DB, dirs map[parser.AgentType][]string, input string) (string, bool) {
+func resolveRawSessionIDTest(t *testing.T, database *db.DB, dirs map[parser.AgentType][]string, input string) (string, bool) {
 	t.Helper()
-	id, known, err := resolveRawSessionID(ctx, database, dirs, input)
+	id, known, err := resolveRawSessionID(t.Context(), database, dirs, input)
 	require.NoError(t, err)
 	return id, known
 }
@@ -48,7 +47,6 @@ func upsertSession(
 
 func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// A prefixed input with no DB row and no disk evidence is
 	// returned unchanged so downstream lookup/error messages
@@ -56,53 +54,49 @@ func TestResolveSessionID_PrefixedInput_NoEvidence_UnchangedNotKnown(t *testing.
 	// skips the on-demand sync that would only warn about a
 	// missing source file.
 	input := "codex:019d5490-fe31-7e62-838c-8ba4193f245d"
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, input)
+	got, known := resolveRawSessionIDTest(t, d, nil, input)
 	assert.Equal(t, input, got)
 	assert.False(t, known, "known should be false (no evidence)")
 }
 
 func TestResolveSessionID_HostPrefixedInput_ReturnedUnchanged(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Host-prefixed IDs are unambiguously canonical remote IDs;
 	// resolution short-circuits without touching DB or disk.
 	input := "other-host~codex:abc-123"
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, input)
+	got, known := resolveRawSessionIDTest(t, d, nil, input)
 	assert.Equal(t, input, got)
 	assert.True(t, known, "known should be true (host-prefixed)")
 }
 
 func TestResolveSessionID_BareClaudeUUID_ExactMatch(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Claude sessions have no prefix; the bare UUID is the
 	// canonical ID stored in sessions.id.
 	id := "11111111-1111-1111-1111-111111111111"
 	upsertSession(t, d, id, "claude", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, id)
+	got, known := resolveRawSessionIDTest(t, d, nil, id)
 	assert.Equal(t, id, got)
 	assert.True(t, known, "known should be true (DB match)")
 }
 
 func TestResolveSessionID_BareCodexUUID_ResolvesToPrefixed(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	bare := "019d5490-fe31-7e62-838c-8ba4193f245d"
 	stored := "codex:" + bare
 	upsertSession(t, d, stored, "codex", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, bare)
+	got, known := resolveRawSessionIDTest(t, d, nil, bare)
 	assert.Equal(t, stored, got)
 	assert.True(t, known, "known should be true (DB match)")
 }
 
 func TestResolveSessionID_Ambiguous_Rejects(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	bare := "22222222-2222-2222-2222-222222222222"
 	// Older codex session.
@@ -110,7 +104,7 @@ func TestResolveSessionID_Ambiguous_Rejects(t *testing.T) {
 	// Newer amp session with same raw UUID.
 	upsertSession(t, d, "amp:"+bare, "amp", "2026-04-17T10:00:00Z")
 
-	got, known, err := resolveRawSessionID(ctx, d, nil, bare)
+	got, known, err := resolveRawSessionID(t.Context(), d, nil, bare)
 	assert.Empty(t, got)
 	assert.False(t, known)
 	require.ErrorIs(t, err, errAmbiguousSessionID)
@@ -118,9 +112,20 @@ func TestResolveSessionID_Ambiguous_Rejects(t *testing.T) {
 	assert.ErrorContains(t, err, "amp:"+bare)
 }
 
+func TestResolveSessionID_AmbiguousNonUUIDMostRecentWins(t *testing.T) {
+	d := newTestDB(t)
+	upsertSession(t, d, "codex:example", "codex", "2026-04-16T10:00:00Z")
+	upsertSession(t, d, "amp:example", "amp", "2026-04-17T10:00:00Z")
+	stderr := captureStderr(t, func() {
+		got, known := resolveRawSessionIDTest(t, d, nil, "example")
+		assert.Equal(t, "amp:example", got)
+		assert.True(t, known)
+	})
+	assert.Contains(t, stderr, "using most recent (amp:example)")
+}
+
 func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Create a codex session file on disk: the probe path
 	// should resolve a bare raw UUID to the prefixed form.
@@ -135,7 +140,7 @@ func TestResolveSessionID_NotInDB_FoundOnDisk(t *testing.T) {
 	agentDirs := map[parser.AgentType][]string{
 		parser.AgentCodex: {codexDir},
 	}
-	got, known := resolveRawSessionIDTest(t, ctx, d, agentDirs, bare)
+	got, known := resolveRawSessionIDTest(t, d, agentDirs, bare)
 	assert.Equal(t, "codex:"+bare, got, "disk probe")
 	assert.True(t, known, "disk probe found match")
 }
@@ -152,35 +157,33 @@ func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 
 	// The real provider can locate the receiving host's source before the
 	// archive-only boundary applies, including its in-file session ID check.
-	got, known := resolveRawSessionIDTest(t, t.Context(), d, dirs, bare)
+	got, known := resolveRawSessionIDTest(t, d, dirs, bare)
 	require.True(t, known)
 	require.Equal(t, "gemini:"+bare, got)
 	require.NoError(t, d.EnableArchiveOnly(t.Context()))
 	for _, input := range []string{bare, "gemini:" + bare} {
-		got, known = resolveRawSessionIDTest(t, t.Context(), d, dirs, input)
+		got, known = resolveRawSessionIDTest(t, d, dirs, input)
 		assert.Equal(t, input, got)
 		assert.False(t, known, "local files must not resolve %s", input)
 	}
 
 	upsertSession(t, d, "gemini:"+bare, "gemini", "2026-04-17T10:00:00Z")
-	got, known = resolveRawSessionIDTest(t, t.Context(), d, dirs, bare)
+	got, known = resolveRawSessionIDTest(t, d, dirs, bare)
 	assert.Equal(t, "gemini:"+bare, got)
 	assert.True(t, known, "stored sessions still resolve")
 }
 
 func TestResolveSessionID_NotFoundAnywhere_PassThrough(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	bare := "44444444-4444-4444-4444-444444444444"
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, bare)
+	got, known := resolveRawSessionIDTest(t, d, nil, bare)
 	assert.Equal(t, bare, got, "pass-through")
 	assert.False(t, known, "known should be false (nothing found)")
 }
 
 func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Edge: a bare Claude UUID that ALSO exists as a prefixed
 	// session (e.g. codex:<same-uuid>). The Claude row is an
@@ -189,14 +192,13 @@ func TestResolveSessionID_BareClaudeAndPrefixedSameUUID_ClaudeExactWins(t *testi
 	upsertSession(t, d, bare, "claude", "2026-04-16T10:00:00Z")
 	upsertSession(t, d, "codex:"+bare, "codex", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, bare)
+	got, known := resolveRawSessionIDTest(t, d, nil, bare)
 	assert.Equal(t, bare, got, "exact claude match")
 	assert.True(t, known)
 }
 
 func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Bare Claude session is the exact match but older than
 	// multiple prefixed sessions sharing the same suffix. The
@@ -209,7 +211,7 @@ func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 	upsertSession(t, d, "amp:"+bare, "amp",
 		"2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, bare)
+	got, known := resolveRawSessionIDTest(t, d, nil, bare)
 	assert.Equal(t, bare, got,
 		"exact match must beat newer suffix collisions")
 	assert.True(t, known)
@@ -217,7 +219,6 @@ func TestResolveSessionID_ExactMatchWinsOverNewerCollisions(t *testing.T) {
 
 func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Kimi raw IDs have the shape "<project-hash>:<session-uuid>".
 	// The stored canonical form prepends "kimi:".
@@ -225,28 +226,26 @@ func TestResolveSessionID_KimiRawID_ResolvesToPrefixed(t *testing.T) {
 	stored := "kimi:" + raw
 	upsertSession(t, d, stored, "kimi", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, raw)
+	got, known := resolveRawSessionIDTest(t, d, nil, raw)
 	assert.Equal(t, stored, got, "kimi raw ID resolves")
 	assert.True(t, known)
 }
 
 func TestResolveSessionID_OpenClawRawID_ResolvesToPrefixed(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// OpenClaw raw IDs have the shape "<agentId>:<sessionId>".
 	raw := "main:abc-123"
 	stored := "openclaw:" + raw
 	upsertSession(t, d, stored, "openclaw", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, raw)
+	got, known := resolveRawSessionIDTest(t, d, nil, raw)
 	assert.Equal(t, stored, got, "openclaw raw ID resolves")
 	assert.True(t, known)
 }
 
 func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// A canonical Kimi ID already in the DB resolves via the
 	// exact-match branch. A canonical ID with no DB row and no
@@ -255,14 +254,13 @@ func TestResolveSessionID_CanonicalKimiID_ResolvesWhenInDB(t *testing.T) {
 	input := "kimi:proj-abc:77777777-7777-7777-7777-777777777777"
 	upsertSession(t, d, input, "kimi", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, input)
+	got, known := resolveRawSessionIDTest(t, d, nil, input)
 	assert.Equal(t, input, got, "exact DB match")
 	assert.True(t, known, "exact DB match")
 }
 
 func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Canonical "codex:<uuid>" not yet synced but present on
 	// disk must resolve via the canonical disk probe, which strips
@@ -280,14 +278,13 @@ func TestResolveSessionID_CanonicalCodexID_OnDiskNotInDB(t *testing.T) {
 		parser.AgentCodex: {codexDir},
 	}
 	input := "codex:" + uuid
-	got, known := resolveRawSessionIDTest(t, ctx, d, agentDirs, input)
+	got, known := resolveRawSessionIDTest(t, d, agentDirs, input)
 	assert.Equal(t, input, got, "canonical on disk")
 	assert.True(t, known, "canonical disk probe")
 }
 
 func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	cursorDir := t.TempDir()
 	rawID := "provider-cursor"
@@ -307,12 +304,12 @@ func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T)
 	agentDirs := map[parser.AgentType][]string{
 		parser.AgentCursor: {cursorDir},
 	}
-	got, known := resolveRawSessionIDTest(t, ctx, d, agentDirs, rawID)
+	got, known := resolveRawSessionIDTest(t, d, agentDirs, rawID)
 	assert.Equal(t, "cursor:"+rawID, got,
 		"provider FindSource should resolve unsynced raw cursor IDs")
 	assert.True(t, known, "provider disk probe")
 
-	got, known = resolveRawSessionIDTest(t, ctx, d, agentDirs, "cursor:"+rawID)
+	got, known = resolveRawSessionIDTest(t, d, agentDirs, "cursor:"+rawID)
 	assert.Equal(t, "cursor:"+rawID, got,
 		"canonical provider ID should resolve via provider FindSource")
 	assert.True(t, known, "canonical provider disk probe")
@@ -320,7 +317,6 @@ func TestResolveSessionID_ProviderAuthoritativeCursorOnDiskNotInDB(t *testing.T)
 
 func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	root := t.TempDir()
 	cliDir := filepath.Join(root, "cli")
@@ -330,7 +326,7 @@ func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
 	devinDB, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, devinDB.Close()) })
-	_, err = devinDB.ExecContext(ctx, `
+	_, err = devinDB.ExecContext(t.Context(), `
 		CREATE TABLE sessions (
 			id TEXT PRIMARY KEY,
 			title TEXT,
@@ -356,7 +352,7 @@ func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
 	agentDirs := map[parser.AgentType][]string{
 		parser.AgentDevin: {root},
 	}
-	got, known := resolveRawSessionIDTest(t, ctx, d, agentDirs, "devin:session-123")
+	got, known := resolveRawSessionIDTest(t, d, agentDirs, "devin:session-123")
 	assert.Equal(t, "devin:session-123", got)
 	assert.True(t, known,
 		"provider-backed Devin IDs should resolve via FindSource even though FileBased is false")
@@ -364,7 +360,6 @@ func TestResolveSessionID_DevinCanonicalID_OnDiskNotInDB(t *testing.T) {
 
 func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "data", "sessions")
@@ -373,7 +368,7 @@ func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 	gooseDB, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, gooseDB.Close()) })
-	_, err = gooseDB.ExecContext(ctx, `
+	_, err = gooseDB.ExecContext(t.Context(), `
 		CREATE TABLE sessions (
 			id TEXT PRIMARY KEY,
 			working_dir TEXT NOT NULL,
@@ -399,12 +394,12 @@ func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 	agentDirs := map[parser.AgentType][]string{
 		parser.AgentGoose: {root},
 	}
-	got, known := resolveRawSessionIDTest(t, ctx, d, agentDirs, "session-123")
+	got, known := resolveRawSessionIDTest(t, d, agentDirs, "session-123")
 	assert.Equal(t, "goose:session-123", got)
 	assert.True(t, known,
 		"provider-backed Goose raw IDs should resolve before archive sync")
 
-	got, known = resolveRawSessionIDTest(t, ctx, d, agentDirs, "goose:session-123")
+	got, known = resolveRawSessionIDTest(t, d, agentDirs, "goose:session-123")
 	assert.Equal(t, "goose:session-123", got)
 	assert.True(t, known,
 		"provider-backed Goose canonical IDs should resolve before archive sync")
@@ -412,7 +407,6 @@ func TestResolveSessionID_GooseOnDiskNotInDB(t *testing.T) {
 
 func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// OpenClaw permits arbitrary alphanumeric-dash-underscore
 	// agent IDs, so a user may have one literally named "codex".
@@ -425,7 +419,7 @@ func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 	upsertSession(t, d, stored, "openclaw",
 		"2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, raw)
+	got, known := resolveRawSessionIDTest(t, d, nil, raw)
 	assert.Equal(t, stored, got,
 		"raw openclaw must beat canonical-prefix short-circuit")
 	assert.True(t, known)
@@ -433,7 +427,6 @@ func TestResolveSessionID_RawOpenClawCollidesWithCodexPrefix(t *testing.T) {
 
 func TestResolveSessionID_UnderscoreID_NoFalseMatch(t *testing.T) {
 	d := newTestDB(t)
-	ctx := t.Context()
 
 	// Underscore is a LIKE wildcard in SQLite. If the query
 	// uses LIKE naively, a raw id "20260403_aaa" would match
@@ -447,7 +440,7 @@ func TestResolveSessionID_UnderscoreID_NoFalseMatch(t *testing.T) {
 	upsertSession(t, d, decoy, "codex", "2026-04-16T10:00:00Z")
 	upsertSession(t, d, actualID, "codex", "2026-04-17T10:00:00Z")
 
-	got, known := resolveRawSessionIDTest(t, ctx, d, nil, raw)
+	got, known := resolveRawSessionIDTest(t, d, nil, raw)
 	assert.Equal(t, actualID, got, "underscore is literal")
 	assert.True(t, known)
 }

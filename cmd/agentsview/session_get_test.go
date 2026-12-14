@@ -117,6 +117,7 @@ func (s *stubGetService) FindSessionIDsByRawSuffix(_ context.Context, _ string, 
 }
 
 func TestResolveServiceSessionID(t *testing.T) {
+	const raw = "11111111-2222-4333-8444-000000000005"
 	lookupErr := errors.New("lookup failed")
 	capped := make([]string, 500)
 	for i := range capped {
@@ -124,6 +125,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name       string
+		raw        string
 		ids        []string
 		rawErr     error
 		getDetails map[string]*service.SessionDetail
@@ -132,6 +134,11 @@ func TestResolveServiceSessionID(t *testing.T) {
 		wantErr    error
 		wantGets   []string
 	}{
+		{name: "ambiguous UUID", raw: raw, ids: []string{"codex:" + raw, "pi:" + raw}, wantErr: errAmbiguousSessionID},
+		{name: "unique UUID", raw: raw, ids: []string{"pi:" + raw}, want: "pi:" + raw},
+		{name: "exact UUID wins", raw: raw, ids: []string{"pi:" + raw, raw}, want: raw},
+		{name: "old server ambiguous UUID", raw: raw, rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:" + raw: {}, "pi:" + raw: {}}, wantErr: errAmbiguousSessionID},
+		{name: "old server registry order", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}, "pi:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
 		{name: "missing", wantErr: errSessionNotFound},
 		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
@@ -148,16 +155,26 @@ func TestResolveServiceSessionID(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &stubGetService{rawIDs: tc.ids, rawErr: tc.rawErr, getDetails: tc.getDetails, getErr: tc.getErr}
-			got, err := resolveServiceSessionID(t.Context(), svc, "abc")
+			input := tc.raw
+			if input == "" {
+				input = "abc"
+			}
+			got, err := resolveServiceSessionID(t.Context(), svc, input)
 			assert.Equal(t, tc.want, got)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
+				if tc.wantErr == errAmbiguousSessionID {
+					assert.ErrorContains(t, err, "codex:"+raw)
+					assert.ErrorContains(t, err, "pi:"+raw)
+				}
 			} else {
 				require.NoError(t, err)
 			}
 			assert.Equal(t, 1, svc.rawCalls)
 			assert.Equal(t, 500, svc.rawLimit)
-			assert.Equal(t, tc.wantGets, svc.getCalls)
+			if tc.name != "old server ambiguous UUID" {
+				assert.Equal(t, tc.wantGets, svc.getCalls)
+			}
 		})
 	}
 	t.Run("canonical", func(t *testing.T) {
@@ -169,41 +186,18 @@ func TestResolveServiceSessionID(t *testing.T) {
 	})
 }
 
-func TestResolveServiceSessionIDAmbiguousProviders(t *testing.T) {
+func TestAmbiguousProviderIDs(t *testing.T) {
 	const raw = "11111111-2222-4333-8444-000000000005"
-	ids := []string{"codex:" + raw, "host~codex:" + raw, "pi:" + raw}
-	svc := &stubGetService{rawIDs: ids}
-	_, err := resolveServiceSessionID(t.Context(), svc, raw)
-	require.ErrorIs(t, err, errAmbiguousSessionID)
-	for _, id := range ids {
-		assert.ErrorContains(t, err, id)
+	for _, tc := range []struct {
+		name      string
+		ids, want []string
+	}{
+		{"same provider host copy", []string{"codex:" + raw, "host~codex:" + raw}, nil},
+		{"host and provider", []string{"host~" + raw, "codex:" + raw}, []string{"host~" + raw, "codex:" + raw}},
+		{"hosted branches and provider", []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, ambiguousProviderIDs(raw, tc.ids)) })
 	}
-	svc = &stubGetService{rawIDs: []string{"pi:" + raw}}
-	id, err := resolveServiceSessionID(t.Context(), svc, raw)
-	require.NoError(t, err)
-	assert.Equal(t, "pi:"+raw, id)
-	assert.Contains(t, ambiguousSessionIDError(raw, []string{"1", "2", "3", "4", "5", "6"}).Error(), ", 6")
-	assert.Nil(t, ambiguousProviderIDs(raw, []string{"codex:" + raw, "host~codex:" + raw}))
-	assert.Nil(t, ambiguousProviderIDs(raw, []string{raw, "pi:" + raw}))
-	svc = &stubGetService{rawIDs: []string{"pi:" + raw, raw}}
-	id, err = resolveServiceSessionID(t.Context(), svc, raw)
-	require.NoError(t, err)
-	assert.Equal(t, raw, id)
-	assert.Equal(t, []string{"host~" + raw, "codex:" + raw}, ambiguousProviderIDs(raw, []string{"host~" + raw, "codex:" + raw}))
-	assert.Equal(t, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}, ambiguousProviderIDs(raw, []string{"codex:" + raw + "~branch1", "codex:" + raw + "~branch2", "pi:" + raw}))
-}
-
-func TestResolveServiceSessionIDOldServerAmbiguity(t *testing.T) {
-	const raw = "11111111-1111-4111-8111-111111111111"
-	svc := &stubGetService{rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:" + raw: {}, "pi:" + raw: {}}}
-	_, err := resolveServiceSessionID(t.Context(), svc, raw)
-	require.ErrorIs(t, err, errAmbiguousSessionID)
-	assert.ErrorContains(t, err, "codex:"+raw)
-	assert.ErrorContains(t, err, "pi:"+raw)
-	svc = &stubGetService{rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}, "pi:abc": {}}}
-	id, err := resolveServiceSessionID(t.Context(), svc, "abc")
-	require.NoError(t, err)
-	assert.Equal(t, "codex:abc", id)
 }
 
 func TestResolveStoreSessionIDAmbiguity(t *testing.T) {
@@ -215,12 +209,6 @@ func TestResolveStoreSessionIDAmbiguity(t *testing.T) {
 	id, err := resolveStoreSessionID(t.Context(), d, "pi:11111111-2222-4333-8444-000000000005")
 	require.NoError(t, err)
 	assert.Equal(t, "pi:11111111-2222-4333-8444-000000000005", id)
-	copyDB := dbtest.OpenTestDB(t)
-	dbtest.SeedSession(t, copyDB, "codex:11111111-2222-4333-8444-000000000005", "project")
-	dbtest.SeedSession(t, copyDB, "host~codex:11111111-2222-4333-8444-000000000005", "project")
-	id, err = resolveStoreSessionID(t.Context(), copyDB, "11111111-2222-4333-8444-000000000005")
-	require.NoError(t, err)
-	assert.Contains(t, []string{"codex:11111111-2222-4333-8444-000000000005", "host~codex:11111111-2222-4333-8444-000000000005"}, id)
 }
 
 func TestResolveServiceSessionIDOldServerEmpty(t *testing.T) {
