@@ -680,8 +680,7 @@ const toolSubstringGrowthFactor = 16
 
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
-// literal is too short, candidates exceed a quarter of its scoped rows, or a
-// candidate list exceeds its cache limit.
+// literal is too short, or candidates exceed a quarter of its scoped rows.
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
@@ -733,7 +732,15 @@ func (db *DB) substringCandidates(
 			continue
 		}
 		if n <= branchLimit {
-			*branch.filter = candidateFilter(branch.temp, "m", n)
+			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
+		} else if branchLimit < scopeMessages/substringIndexMaxShare {
+			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
+			if err != nil {
+				return out, err
+			}
+			if selective {
+				*branch.filter = substringFilter{sql: " AND +m.id IN (SELECT rowid FROM " + branch.table + " WHERE " + branch.table + " MATCH ?)", args: []any{query}}
+			}
 		}
 	}
 	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
@@ -800,12 +807,7 @@ func (db *DB) substringCandidates(
 					break
 				}
 				if !growing {
-					prefix := ""
-					if n > limit {
-						// Read each session batch first when the candidate list is large.
-						prefix = "+"
-					}
-					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
+					*branch.filter = candidateFilter(branch.temp, branch.alias, n, limit)
 					break
 				}
 				if count.complete {
@@ -836,9 +838,9 @@ func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp
 	return res.RowsAffected()
 }
 
-func candidateFilter(temp, alias string, n int64) substringFilter {
+func candidateFilter(temp, alias string, n, threshold int64) substringFilter {
 	prefix := ""
-	if n > substringCandidateBatchThreshold {
+	if n > threshold {
 		prefix = "+"
 	}
 	return substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")"}

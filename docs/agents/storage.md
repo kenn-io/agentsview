@@ -1533,9 +1533,10 @@ indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
 Candidate selection and body checks share one snapshot. The message and thinking
-branches keep candidate lists of up to 16,384 IDs in temporary tables and scan
-when the list exceeds that limit. Above 1,024 IDs, `+m.id IN` directs SQLite to
-read each session batch before testing the candidate list. Tool
+branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
+1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
+the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
+at most a quarter of scoped messages; otherwise the branch scans. Tool
 branches use lists with at most 4 million IDs and at most a quarter of their
 scoped source rows. A fill may include one extra ID to detect overflow. The
 index only narrows candidates. A search intersects the listed IDs for the

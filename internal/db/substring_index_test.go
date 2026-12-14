@@ -317,14 +317,20 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 				s.EndedAt = new("2026-05-20T12:00:00Z")
 			}
 		})
-		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: "shared needle overflowtoken", ThinkingText: "shared needle overflowtoken"})
+		text := "shared needle overflowtoken"
+		if id == "s2" {
+			text += " selectiveword"
+		}
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: text, ThinkingText: text})
 	}
 	// Overflow the cache limit while keeping the quarter-of-scope limit higher.
 	_, err := d.getWriter().ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
  INSERT INTO messages(session_id, ordinal, role, content, thinking_text)
- SELECT 's2', i, 'user', 'overflowtoken', 'overflowtoken' FROM n`, substringMaterializeLimit)
+ SELECT 's2', i, 'user', 'overflowtoken selectiveword', 'overflowtoken selectiveword' FROM n`, substringMaterializeLimit)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 100 WHERE id IN ('s2','s3','s4','s5','s6','s7')`)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 8 WHERE id IN ('s2','s3','s4','s5','s6','s7')`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 6 WHERE id = 's1'`)
 	require.NoError(t, err)
 	type pageCase struct {
 		mode, project, agent, date, pattern string
@@ -333,7 +339,7 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 	pages := make(map[pageCase]ContentSearchPage)
 	for _, mode := range []string{"substring", "regex"} {
 		for _, scope := range [][2]string{{"", ""}, {"proj", ""}, {"", "claude"}} {
-			for _, pattern := range []string{"shared needle", "overflowtoken", "absentxyz"} {
+			for _, pattern := range []string{"shared needle", "selectiveword", "overflowtoken", "absentxyz"} {
 				for _, date := range []string{"", "2026-05-20"} {
 					for _, cursor := range []int{0, 2} {
 						tc := pageCase{mode, scope[0], scope[1], date, pattern, cursor}
@@ -349,6 +355,9 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 							require.False(t, candidates.message.empty)
 							require.Empty(t, candidates.thinking.sql)
 							require.False(t, candidates.thinking.empty)
+						case "selectiveword":
+							require.Contains(t, candidates.message.sql, "+m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)")
+							require.Contains(t, candidates.thinking.sql, "+m.id IN (SELECT rowid FROM thinking_trigram_fts WHERE thinking_trigram_fts MATCH ?)")
 						}
 						page, err := d.SearchContent(t.Context(), f)
 						require.NoError(t, err)
@@ -363,12 +372,12 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 		}
 	}
 	for _, mode := range []string{"substring", "regex"} {
-		for _, pattern := range []string{"shared needle", "overflowtoken"} {
+		for _, pattern := range []string{"shared needle", "selectiveword", "overflowtoken"} {
 			for _, cursor := range []int{0, 2} {
 				id := fmt.Sprintf("new-%s-%s-%d", mode, pattern, cursor)
 				f := ContentSearchFilter{Mode: mode, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages"}, IncludeOneShot: true}
 				_, err := searchWithSubstringCandidates(t.Context(), d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-					if pattern == "shared needle" {
+					if pattern == "shared needle" || pattern == "selectiveword" {
 						require.Contains(t, candidates.message.sql, "+m.id IN")
 					} else {
 						require.Empty(t, candidates.message.sql)
@@ -635,7 +644,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 			{"two", "m.id IN", false},
 			{"three", "+m.id IN", false},
 			{"four", "+m.id IN", false},
-			{"common", "", false},
+			{"common", "+m.id IN (SELECT rowid FROM", false},
 		} {
 			t.Run(source+"/"+tc.pattern, func(t *testing.T) {
 				f := ContentSearchFilter{Pattern: tc.pattern, Sources: []string{source}}
