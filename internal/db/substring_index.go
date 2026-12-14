@@ -880,10 +880,8 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, litera
 	}
 	images := hasSource(f, "tool_result") && f.imageTextBranches()
 	return func(ctx context.Context, tx *sql.Tx, visited []string) ([]contentSession, bool, error) {
-		if readAhead != nil {
-			for _, query := range idQueries {
-				readAhead(ctx, tx, query)
-			}
+		for _, query := range idQueries {
+			readAhead(ctx, tx, query)
 		}
 		parts := append([]string(nil), queries...)
 		var args []any

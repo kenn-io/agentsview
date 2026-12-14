@@ -1340,22 +1340,14 @@ func (r *readerHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 	return pool.Conn(ctx)
 }
 
-// tryConn skips read-ahead during a swap or when the pool is busy.
+// tryConn returns nil during a swap instead of waiting for it to end.
 func (r *readerHandle) tryConn(ctx context.Context) (*sql.Conn, error) {
 	r.owner.connMu.RLock()
 	defer r.owner.connMu.RUnlock()
 	if r.owner.readPause.Load() != nil {
 		return nil, nil
 	}
-	pool := r.current()
-	if pool.Stats().InUse >= readerMaxOpenConns {
-		return nil, nil
-	}
-	// A competing quick read can take the last connection after Stats.
-	// Bound the wait so a swap can still pause readers and drain the search.
-	leaseCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	return pool.Conn(leaseCtx)
+	return r.current().Conn(ctx)
 }
 
 func (w *writerHandle) current() (*sql.DB, error) {

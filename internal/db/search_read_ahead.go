@@ -15,7 +15,6 @@ var readAheadMinRowCost = 150 * time.Microsecond
 var (
 	readAheadStarted  func()
 	readAheadFinished func(int64)
-	readAheadCalled   func()
 )
 
 const (
@@ -25,9 +24,6 @@ const (
 
 // readAhead warms message and session pages without affecting search results.
 func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string, args ...any) {
-	if readAheadCalled != nil {
-		readAheadCalled()
-	}
 	firstRelease, ok := db.readAheads.tryAcquire(readAheadSlots)
 	if !ok {
 		return

@@ -27,7 +27,7 @@ func observeReadAhead(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	var rows atomic.Int64
 	readAheadFinished = func(n int64) { rows.Add(n) }
-	t.Cleanup(func() { readAheadFinished, readAheadStarted, readAheadCalled = nil, nil, nil })
+	t.Cleanup(func() { readAheadFinished, readAheadStarted = nil, nil })
 	return &rows
 }
 
@@ -230,10 +230,10 @@ func TestReadAheadSearchCancellation(t *testing.T) {
 }
 
 func TestReadAheadFilteredRelevanceFallbackWarmsOnce(t *testing.T) {
-	observeReadAhead(t)
-	oldTier, oldMax := searchTierMatches, searchRankWalkMaxSessions
-	searchTierMatches, searchRankWalkMaxSessions = 40, 0
-	t.Cleanup(func() { searchTierMatches, searchRankWalkMaxSessions = oldTier, oldMax })
+	rowsRead := observeReadAhead(t)
+	oldCost, oldTier, oldMax := readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions
+	readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions = 0, 40, 0
+	t.Cleanup(func() { readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldTier, oldMax })
 	d := testDB(t)
 	for i := range 60 {
 		id := fmt.Sprintf("fallback-%03d", i)
@@ -244,10 +244,8 @@ func TestReadAheadFilteredRelevanceFallbackWarmsOnce(t *testing.T) {
 		insertSession(t, d, id, project)
 		insertMessages(t, d, userMsg(id, 0, "needle"))
 	}
-	calls := 0
-	readAheadCalled = func() { calls++ }
 	page, _, _, err := d.searchAttempt(t.Context(), SearchFilter{Query: "needle", Sort: "relevance", Project: "eligible", Limit: 5, Cursor: 5}, false, 0)
 	require.NoError(t, err)
 	assert.Len(t, page.Results, 5)
-	assert.Equal(t, 1, calls)
+	assert.EqualValues(t, searchTierMatches+1, rowsRead.Load())
 }

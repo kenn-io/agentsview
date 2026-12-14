@@ -421,7 +421,7 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		{[]string{"needle", "missing"}, false},
 		{[]string{strings.Repeat("x", 50001)}, false},
 	} {
-		narrow := candidates.sessionNarrower(f, tc.literals, nil)
+		narrow := candidates.sessionNarrower(f, tc.literals, d.readAhead)
 		kept, narrowed, err := narrow(ctx, snapshot.tx, visitedIDs)
 		require.NoError(t, err)
 		require.True(t, narrowed)
