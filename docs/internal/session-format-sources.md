@@ -3997,6 +3997,15 @@ schemas keep their existing ordering behavior.
   [skill documentation](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/docs/skills.md)
   and
   [skill loader](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/coding-agent/src/core/skills.ts).
+- **Message identity (2026-12-14):** In
+  [pi-coding-agent 1.10.0](https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.10.0.tgz),
+  `generateId` in `dist/core/session-manager.js` checks eight-hex-digit IDs
+  against the current session. `appendMessage` records the entry timestamp.
+  Both `createBranchedSession` and `forkFrom` copy the ID and timestamp.
+  AgentsView uses `id@timestamp` so forks share usage and unrelated replies
+  with the same ID at different times count separately. Data version 229
+  updates stored Pi messages and reparses available Pi files. V1 and pre-52
+  rows without stored IDs stay unscoped unless a reparse supplies an ID.
 - **Usage and cost:** Assistant messages persist input and output tokens plus
   cache-read and cache-write/creation values in nested or historical flat
   shapes. Model IDs are present. Agentsview catalog-prices the tokens. Data

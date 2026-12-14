@@ -807,9 +807,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (227: verify checkout roots recorded through symlinks.)
 // (228: add an Edit call per file a Codex code-mode script patches; reparse
 // the Codex parser's providers in place.)
+// (229: scope Pi message IDs by entry timestamp. Reparse Pi in place.
+// V1 and pre-52 rows without stored IDs cannot be scoped from the archive.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 228
+	dataVersion                         = 229
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4225,6 +4227,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+		return err
+	}
+	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
 
