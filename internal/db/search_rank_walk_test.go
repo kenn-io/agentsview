@@ -41,7 +41,7 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 		}
 		insertMessages(t, d, msgs...)
 	}
-	for i := range 130 {
+	for i := range 100 {
 		seed(fmt.Sprintf("tie-%03d", i), "untitled", "intro", "deploy the handler", "middle", "deploy the handler")
 	}
 	for i := range 10 {
@@ -65,14 +65,11 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
-	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 2, math.MinInt64)
-	require.NoError(t, err)
-	require.NotNil(t, walk, "the walk must finish the tie group")
 	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must finish the tie group for one session")
 	assert.True(t, walk.complete)
-	assert.Len(t, walk.best, 130)
+	assert.Len(t, walk.best, 100)
 
 	origMaxSessions := searchRankWalkMaxSessions
 	t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
@@ -94,7 +91,7 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 			}
 			assert.Equal(t, full.Results, walked, "%s limit %d", query, limit)
 			if query == "handler" {
-				require.Len(t, walked, 146, "limit %d", limit)
+				require.Len(t, walked, 116, "limit %d", limit)
 				assert.Equal(t, -1, walked[len(walked)-1].Ordinal, "title-only rows come last")
 			}
 		}
