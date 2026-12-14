@@ -613,6 +613,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				queryArgs = append(queryArgs, filter.sessionsArgs...)
 				rows, err := snapshot.tx.QueryContext(t.Context(), query, queryArgs...)
 				require.NoError(t, err)
+				defer rows.Close()
 				var expected []string
 				for rows.Next() {
 					var session string
