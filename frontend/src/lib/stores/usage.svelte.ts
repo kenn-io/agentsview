@@ -16,6 +16,13 @@ import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { moneyFromMicrodollars, type Money } from "../money.js";
 import { rollingRange, today } from "../utils/dates.js";
 import { ALL_TOKEN_TYPES, canonicalTokenTypes, type UsageTokenType } from "./usageTokenTypes.js";
+import {
+  BRANCH_LIST_SEP,
+  branchFilterToken,
+  branchFilterValue,
+  branchLabel,
+  branchNameList,
+} from "../branchFilters.js";
 import type { TreemapScale } from "../components/usage/treemapScale.js";
 import {
   loadToggles,
@@ -100,10 +107,15 @@ class UsageStore {
   selectedTokenTypes: UsageTokenType[] = $state([...ALL_TOKEN_TYPES]);
   selectedTimeRange: { from: string; to: string } | null = $state(null);
 
-  // Picker exclusions persist across tab switches.
+  // Picker exclusions and the included branch names persist across tab
+  // switches. Branch selection is include-based: an exclusion complement
+  // would grow with the branch catalog instead of with the user's selection.
+  // selectedGitBranch holds branch names only; a name matches that branch in
+  // every project in scope.
   excludedProjects: string = $state("");
   excludedProjectKeys: string = $state("");
   excludedAgents: string = $state("");
+  selectedGitBranch: string = $state("");
   excludedModels: string = $state("");
   knownProjects: UsageProjectFilterItem[] = $state([]);
   knownAgents: Array<{ name: string; count?: number }> = $state([]);
@@ -113,6 +125,7 @@ class UsageStore {
     this.excludedProjects = saved.excludedProjects;
     this.excludedProjectKeys = saved.excludedProjectKeys ?? "";
     this.excludedAgents = saved.excludedAgents;
+    this.selectedGitBranch = branchNameList(saved.selectedGitBranch);
     this.excludedModels = saved.excludedModels;
   }
 
@@ -120,6 +133,11 @@ class UsageStore {
   attributionSummary = $state<UsageSummaryResponse | null>(null);
   selectedProjectKey = $state("");
   selectedModel = $state("");
+  // The one (project, branch) pair focused by clicking its row in the
+  // attribution panel. Like selectedProjectKey and selectedModel it narrows
+  // the page until cleared and is never saved, so its opaque project key
+  // stays out of URLs and storage.
+  focusedBranch = $state<{ token: string; projectKey: string; label: string } | null>(null);
   // The selected-dimension-free summary over the full unbrushed window.
   referenceSummary = $state<UsageSummaryResponse | null>(null);
   private timeSeriesContextSummary = $state<UsageSummaryResponse | null>(null);
@@ -132,6 +150,10 @@ class UsageStore {
     return this.catchingUpScope !== null;
   }
   pairwiseComparison = $state<ServiceUsagePairwiseComparisonResponse | null>(null);
+  // Whether the summary on screen will have branch breakdowns once pending
+  // requests land. Requests ask for them only while Branch is the grouping,
+  // so choosing Branch reloads when this is false.
+  private summaryHasBranchBreakdowns = false;
   pairwiseSelection = $state<UsagePairwiseSelection>(emptyPairwiseSelection());
   private zoomed = $state(false);
 
@@ -279,7 +301,7 @@ class UsageStore {
       const data = await panelReads.run(
         () =>
           UsageService.getApiV1UsageSummary(
-            { ...other, breakdowns: false, session_counts: false },
+            { ...other, breakdowns: false, branch_breakdowns: false, session_counts: false },
             { signal },
           ),
         signal,
@@ -334,6 +356,10 @@ class UsageStore {
       timezone: this.timezone,
       project: sessionFilters.project || undefined,
       machine: sessionFilters.machine || undefined,
+      git_branch: sessionFilters.branch || undefined,
+      // Rows offered for focus already pass the name filter, so the focused
+      // pair alone is the narrower of the two.
+      selected_git_branch: this.focusedBranch?.token ?? (this.selectedGitBranch || undefined),
       agent: sessionFilters.agent || undefined,
       termination: sessionFilters.termination || undefined,
       min_user_messages:
@@ -343,12 +369,9 @@ class UsageStore {
       active_since: sessionFilters.recentlyActive
         ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
         : undefined,
+      branch_breakdowns: this.toggles.attribution.groupBy === "branch" ? true : undefined,
     };
-    if (sessionFilters.hideUnknownProject && sessionFilters.project !== "unknown") {
-      p.exclude_project = joinCsvParts(this.excludedProjects, "unknown");
-    } else if (this.excludedProjects) {
-      p.exclude_project = this.excludedProjects;
-    }
+    p.exclude_project = this.excludedProjectNames() || undefined;
     if (this.excludedProjectKeys) {
       p.exclude_project_key = this.excludedProjectKeys;
     }
@@ -363,12 +386,39 @@ class UsageStore {
     return p;
   }
 
+  // Project names the page leaves out, as a comma-separated list.
+  private excludedProjectNames(): string {
+    const filters = sessions.filters;
+    return filters.hideUnknownProject && filters.project !== "unknown"
+      ? joinCsvParts(this.excludedProjects, "unknown")
+      : this.excludedProjects;
+  }
+
+  /** The project scope the page's requests apply, for the branch search. */
+  get branchSearchScope(): {
+    projects: string[];
+    projectKey: string;
+    excludeProjects: string[];
+    excludeProjectKey: string;
+  } {
+    const excluded = this.excludedProjectNames();
+    return {
+      projects: sessions.filters.project ? [sessions.filters.project] : [],
+      projectKey: this.selectedProjectKey,
+      excludeProjects: excluded ? excluded.split(",") : [],
+      excludeProjectKey: this.excludedProjectKeys,
+    };
+  }
+
   private attributionParams(): UsageParams | undefined {
     const by = this.toggles.attribution.groupBy;
     if (!this.hasSelection(by)) return undefined;
     const params = this.baseParams();
     if (by === "project") delete params.project_key;
     else if (by === "model") delete params.model;
+    // Only the focus is lifted, so sibling rows stay listed. The branch
+    // picker's names and the sidebar branch filter still scope the panel.
+    else if (by === "branch") params.selected_git_branch = this.selectedGitBranch || undefined;
     else delete params.agent;
     return params;
   }
@@ -515,13 +565,16 @@ class UsageStore {
   clearTimeRange(refresh = true) {
     if (this.selectedTimeRange === null) return;
     this.selectedTimeRange = null;
-    if (this.timeSeriesContextSummary) {
-      this.summary = this.timeSeriesContextSummary;
-      this.timeSeriesContextSummary = null;
-    }
+    this.restoreTimeSeriesContext();
     if (this.referenceSummary) this.attributionSummary = this.referenceSummary;
     this.isTimeRangeSummaryProvisional = false;
     if (refresh) void this.fetchAll();
+  }
+
+  private restoreTimeSeriesContext(): void {
+    if (!this.timeSeriesContextSummary) return;
+    this.summary = this.timeSeriesContextSummary;
+    this.timeSeriesContextSummary = null;
   }
 
   setPairwiseSide(side: UsagePairwiseSide, updates: Partial<UsagePairwiseSideSelection>): void {
@@ -557,6 +610,7 @@ class UsageStore {
   }
 
   isSelected(by: GroupBy, id: string): boolean {
+    if (by === "branch") return this.focusedBranch?.token === id;
     return by === "agent"
       ? sessions.isAgentSelected(id)
       : (by === "project"
@@ -565,6 +619,7 @@ class UsageStore {
   }
 
   hasSelection(by: GroupBy): boolean {
+    if (by === "branch") return this.focusedBranch !== null;
     return (
       (by === "agent"
         ? sessions.filters.agent
@@ -579,7 +634,8 @@ class UsageStore {
       sessions.filters.agent = "";
       return;
     }
-    if (by === "project") {
+    if (by === "branch") this.focusedBranch = null;
+    else if (by === "project") {
       this.selectedProjectKey = "";
       this.backToProjects();
     } else this.selectedModel = "";
@@ -588,6 +644,11 @@ class UsageStore {
 
   toggleSelection(by: GroupBy, id: string): void {
     const clear = this.isSelected(by, id);
+    if (by === "branch") {
+      this.focusedBranch = clear ? null : this.branchFocusFor(id);
+      void this.fetchAll({ preserveTimeRange: true });
+      return;
+    }
     if (by === "agent") {
       sessions.filters.agent = clear
         ? sessions.filters.agent
@@ -613,6 +674,8 @@ class UsageStore {
       this.selectedProjectKey = "";
       this.backToProjects();
     }
+    if (this.focusedBranch && this.isProjectKeyExcluded(this.focusedBranch.projectKey))
+      this.focusedBranch = null;
     if (
       this.selectedModel &&
       (this.isModelExcluded(this.selectedModel) ||
@@ -675,6 +738,39 @@ class UsageStore {
       this.excludedModels = previous;
       void this.fetchAll({ preserveTimeRange: true });
     });
+  }
+
+  // The row a click focused, found in whichever loaded summary lists it. A
+  // row left over from before the picker's names changed is outside them and
+  // cannot be focused: the focus is sent in place of the names.
+  private branchFocusFor(
+    token: string,
+  ): { token: string; projectKey: string; label: string } | null {
+    const names = this.selectedGitBranch ? this.selectedGitBranch.split(BRANCH_LIST_SEP) : [];
+    for (const summary of [this.attributionSummary, this.summary, this.referenceSummary]) {
+      const row = summary?.branchTotals.find(
+        (total) => branchFilterToken(total.project_key, total.branch) === token,
+      );
+      if (row && names.length > 0 && !names.includes(branchFilterValue(row.branch))) return null;
+      if (row)
+        return {
+          token,
+          projectKey: row.project_key,
+          label: branchLabel(
+            row.project || m.insights_page_unassigned_project(),
+            row.branch,
+            m.shared_no_branch(),
+          ),
+        };
+    }
+    return null;
+  }
+
+  /** Replaces the branch picker's names. Editing the names drops the focus. */
+  setBranchNames(names: string[]): void {
+    this.selectedGitBranch = branchNameList(names.join(BRANCH_LIST_SEP));
+    this.focusedBranch = null;
+    void this.fetchAll();
   }
 
   private toggleCsv(csv: string, name: string): string {
@@ -748,10 +844,12 @@ class UsageStore {
   clearFilters(refresh = true): void {
     this.selectedProjectKey = "";
     this.selectedModel = "";
+    this.focusedBranch = null;
     this.backToProjects();
     this.excludedProjects = "";
     this.excludedProjectKeys = "";
     this.excludedAgents = "";
+    this.selectedGitBranch = "";
     this.excludedModels = "";
     if (refresh) void this.fetchAll();
   }
@@ -760,9 +858,11 @@ class UsageStore {
     return (
       this.selectedProjectKey !== "" ||
       this.selectedModel !== "" ||
+      this.focusedBranch !== null ||
       this.excludedProjects !== "" ||
       this.excludedProjectKeys !== "" ||
       this.excludedAgents !== "" ||
+      this.selectedGitBranch !== "" ||
       this.excludedModels !== ""
     );
   }
@@ -831,6 +931,8 @@ class UsageStore {
     this.backToProjects();
     if (this.hasSelection(previous) || this.hasSelection(g))
       void this.fetchAll({ preserveTimeRange: true });
+    else if (g === "branch" && !this.summaryHasBranchBreakdowns)
+      void this.fetchAll({ preserveTimeRange: true });
   }
 
   setAttributionView(v: AttributionView) {
@@ -873,10 +975,7 @@ class UsageStore {
     const hadSelectedRange = this.selectedTimeRange !== null;
     if (!options.preserveTimeRange && this.selectedTimeRange !== null) {
       this.selectedTimeRange = null;
-      if (this.timeSeriesContextSummary) {
-        this.summary = this.timeSeriesContextSummary;
-        this.timeSeriesContextSummary = null;
-      }
+      this.restoreTimeSeriesContext();
       this.isTimeRangeSummaryProvisional = false;
     }
     const fetchVersion = ++this.fetchAllVersion;
@@ -1049,6 +1148,9 @@ class UsageStore {
         : undefined;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     const params = options.params ?? this.baseParams();
+    // A request without breakdowns will replace a summary that has them, so
+    // choosing Branch while it is pending must still reload.
+    if (params.branch_breakdowns !== true) this.summaryHasBranchBreakdowns = false;
     const scope = refreshScopeKey(params);
     const heldParams: UsageParams = { ...params, from: this.from, to: this.to };
     const heldScope = refreshScopeKey(heldParams);
@@ -1094,6 +1196,7 @@ class UsageStore {
       }
       if (this.versions.summary === v) {
         this.summary = data;
+        this.summaryHasBranchBreakdowns = params.branch_breakdowns === true;
         this.heldScope = heldScope;
         this.catchingUpScope = null;
         if (contextData !== null || this.selectedTimeRange === null) this.fullWindowPending = false;
@@ -1157,10 +1260,14 @@ class UsageStore {
       if (
         recoverProjectScope &&
         this.versions.summary === v &&
-        (this.excludedProjectKeys !== "" || this.selectedProjectKey !== "") &&
+        (this.excludedProjectKeys !== "" ||
+          this.selectedProjectKey !== "" ||
+          this.focusedBranch !== null) &&
         isUnknownProjectKeyError(e)
       ) {
+        // The API does not say which opaque key failed, so every one goes.
         this.excludedProjectKeys = "";
+        this.focusedBranch = null;
         if (this.selectedProjectKey) {
           this.selectedProjectKey = "";
           this.backToProjects();
@@ -1199,9 +1306,8 @@ class UsageStore {
           this.timeSeriesContextSummary !== null
         ) {
           this.invalidatePanel("pairwise");
-          this.summary = this.timeSeriesContextSummary;
+          this.restoreTimeSeriesContext();
           this.selectedTimeRange = null;
-          this.timeSeriesContextSummary = null;
           this.isTimeRangeSummaryProvisional = false;
           this.errors.summary = e instanceof Error ? e.message : m.shared_failed_to_load();
           this.attributionSummary = this.referenceSummary;

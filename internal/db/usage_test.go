@@ -1021,9 +1021,10 @@ func TestGetDailyUsageIncludesCursorUsageEvents(t *testing.T) {
 	}}), "InsertCursorUsageEvents")
 
 	result, err := d.GetDailyUsage(ctx, UsageFilter{
-		From:       "2026-05-14",
-		To:         "2026-05-14",
-		Breakdowns: true,
+		From:             "2026-05-14",
+		To:               "2026-05-14",
+		Breakdowns:       true,
+		BranchBreakdowns: true,
 	})
 	require.NoError(t, err, "GetDailyUsage cursor")
 	require.Len(t, result.Daily, 1, "daily len =")
@@ -1039,6 +1040,7 @@ func TestGetDailyUsageIncludesCursorUsageEvents(t *testing.T) {
 	require.Len(t, day.AgentBreakdowns, 1)
 	assert.Equal(t, "cursor", day.AgentBreakdowns[0].Agent)
 	assert.Equal(t, money.MustParseDollars("0.1566"), day.AgentBreakdowns[0].Cost)
+	assert.Empty(t, day.BranchBreakdowns, "cursor-only usage has no branch attribution")
 	assert.Empty(t, result.Projects, "cursor-only usage should not emit project identities")
 	assert.NotContains(t, result.Projects, "")
 	assert.Equal(t, 0, result.SessionCounts.Total, "cursor rows should not count as sessions")
@@ -5072,6 +5074,20 @@ func TestCopilotReportedCostSuppressesSessionEstimates(t *testing.T) {
 		"authoritative reported cost must surface in pricing provenance")
 	assert.Equal(t, export.CostSourceComputed,
 		daily.Pricing.Models["claude-opus-4-6"].CostSource)
+
+	branchOnly, err := d.GetDailyUsage(ctx, UsageFilter{
+		From: "2026-05-20", To: "2026-05-21", Timezone: "UTC",
+		BranchBreakdowns: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, branchOnly.Daily, 2)
+	for _, day := range branchOnly.Daily {
+		assert.Empty(t, day.AgentBreakdowns,
+			"branch-only requests do not populate agent breakdowns")
+		assert.NotEmpty(t, day.BranchBreakdowns)
+	}
+	assert.InDelta(t, 4.5, branchOnly.Totals.CopilotAICredits, 1e-9,
+		"branch-only credits derive from the agent-keyed usage accumulator")
 
 	earlyDay, err := d.GetDailyUsage(ctx, UsageFilter{
 		From: "2026-05-20", To: "2026-05-20", Timezone: "UTC",

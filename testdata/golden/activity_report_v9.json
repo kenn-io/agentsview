@@ -334,6 +334,50 @@
       }
     }
   ],
+  "by_branch": [
+    {
+      "project_key": "pl1:sha256:a998e358fa5132eaf9ac2cb16ee752c99400d52800c8e5c43eb8905909a05106",
+      "project": "path-project",
+      "branch": "",
+      "agent_minutes": 3,
+      "cost": {
+        "microdollars": 12500
+      },
+      "automated_agent_minutes": 0,
+      "interactive_agent_minutes": 3,
+      "subagent_agent_minutes": 0,
+      "automated_cost": {
+        "microdollars": 0
+      },
+      "interactive_cost": {
+        "microdollars": 12500
+      },
+      "subagent_cost": {
+        "microdollars": 0
+      }
+    },
+    {
+      "project_key": "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753",
+      "project": "remote_project",
+      "branch": "feature/golden",
+      "agent_minutes": 3,
+      "cost": {
+        "microdollars": 4760
+      },
+      "automated_agent_minutes": 0,
+      "interactive_agent_minutes": 3,
+      "subagent_agent_minutes": 0,
+      "automated_cost": {
+        "microdollars": 0
+      },
+      "interactive_cost": {
+        "microdollars": 4760
+      },
+      "subagent_cost": {
+        "microdollars": 0
+      }
+    }
+  ],
   "by_session": [
     {
       "session_id": "path-current",
