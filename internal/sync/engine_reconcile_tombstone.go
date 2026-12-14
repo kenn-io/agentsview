@@ -146,10 +146,10 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 		providerWithheld := false
 		var provider parser.Provider
 		var replacementIndex reconciliationSpoolStore
-		ownsReplacementIndex := false
+		var ownedReplacementIndex reconciliationSpoolStore
 		defer func() {
-			if ownsReplacementIndex {
-				retErr = errors.Join(retErr, replacementIndex.CloseAndRemove(ctx))
+			if ownedReplacementIndex != nil {
+				retErr = errors.Join(retErr, ownedReplacementIndex.CloseAndRemove(ctx))
 			}
 		}()
 		hasNonAuthoritativeScopes := false
@@ -228,9 +228,9 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						)
 					}
 					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && e.handoffLive(ctx) {
-						if ownsReplacementIndex {
-							err := replacementIndex.CloseAndRemove(ctx)
-							ownsReplacementIndex = false
+						if ownedReplacementIndex != nil {
+							err := ownedReplacementIndex.CloseAndRemove(ctx)
+							ownedReplacementIndex = nil
 							if err != nil {
 								return deleted, withheldRoots, err
 							}
@@ -377,7 +377,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 										reconciliationRuntimeMetricsFor(ctx).
 											codexReplacementIndexBuild()
 									}
-									ownsReplacementIndex = true
+									ownedReplacementIndex = replacementIndex
 								}
 							}
 							replacement, found, lookupErr := replacementIndex.Candidate(
