@@ -313,6 +313,42 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond)
 }
 
+func TestReplicaPushEmbedSettleAfter(t *testing.T) {
+	ctx := t.Context()
+	endpoint := newEmbeddingsStubServer(t, 4)
+	t.Cleanup(endpoint.Close)
+	cfg := deploymentRecipeConfig()
+	cfg.DataDir = t.TempDir()
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
+	cfg.Vector.Embed.SettleAfter = time.Hour
+	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
+		[]db.Message{dbtest.UserMsg("s1", 0, "initial")},
+		func(s *db.Session) { s.EndedAt = new("2026-01-01T00:00:00Z") })
+	replica := &embedPushReplica{gens: []storage.VectorGenerationInfo{publishedRecipe()}}
+	prepare := func() *replicaEmbedder {
+		t.Helper()
+		e, err := newReplicaEmbedder(cfg, replica, embedTarget(), archive)
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, e.Close()) })
+		e.buildOnPrepare = true
+		require.NoError(t, e.PrepareExport(ctx))
+		return e
+	}
+	first := prepare()
+	export, ok, err := first.BeginExport(ctx, nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, export.Close())
+	require.NoError(t, first.Close())
+
+	require.NoError(t, archive.ReplaceSessionMessages(ctx, "s1",
+		[]db.Message{dbtest.UserMsg("s1", 0, "edited")}))
+	_, _, err = prepare().BeginExport(ctx, nil)
+	require.ErrorIs(t, err, storage.ErrVectorSourceNotReady)
+}
+
 func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	endpoint := newEmbeddingsStubServer(t, 4)
 	t.Cleanup(endpoint.Close)
@@ -321,6 +357,7 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
 	cfg.DeploymentEmbeddings.Endpoint = endpoint.URL + "/v1"
 	cfg.Vector.Embed.BackstopInterval = "1s"
+	cfg.Vector.Embed.SettleAfter = time.Hour
 	archive := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	dbtest.SeedSessionWithMessages(t, archive, "s1", "project",
 		[]db.Message{dbtest.UserMsg("s1", 0, "watched content")},
@@ -360,6 +397,16 @@ func TestReplicaWatchEmbedAdoptsPublishedRecipe(t *testing.T) {
 	assert.Nil(t, replica.pushed[0].Params)
 	assert.Equal(t, []bool{true, true, false}, replica.skipped)
 	assert.Equal(t, 2, replica.opens, "failed resolution retries, then stays pinned")
+
+	require.NoError(t, archive.ReplaceSessionMessages(t.Context(), "s1",
+		[]db.Message{dbtest.UserMsg("s1", 0, "edited content")}))
+	require.Eventually(t, func() bool {
+		manager := embedder.serving.manager
+		gens, err := manager.Generations(t.Context())
+		status := manager.Status()
+		return err == nil && len(gens) == 1 && gens[0].Missing == 1 &&
+			!status.Running && status.LastError == "" && status.Total == 0
+	}, 10*time.Second, 10*time.Millisecond)
 }
 
 func TestReplicaWatchEmbedSpacesRecipeLookups(t *testing.T) {

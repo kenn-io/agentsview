@@ -527,6 +527,8 @@ type VectorEmbedConfig struct {
 	// Recall explicitly permits automatic Recall embedding. It defaults to
 	// false because Recall entries may contain distilled private content.
 	Recall bool `toml:"recall" json:"recall"`
+	// SettleAfter delays re-embedding edited message documents.
+	SettleAfter time.Duration `toml:"settle_after,omitempty" json:"settle_after,omitzero"`
 	// BackstopInterval is how often a periodic full rescan runs, read via
 	// ParseBackstopInterval. Default "24h"; "off" disables it.
 	BackstopInterval string `toml:"backstop_interval" json:"backstop_interval"`
@@ -592,6 +594,9 @@ func (c VectorConfig) Validate() error {
 	}
 	if err := c.Embeddings.validateServers(); err != nil {
 		return err
+	}
+	if c.Embed.SettleAfter < 0 {
+		return errors.New("[vector.embed] settle_after must not be negative")
 	}
 	if _, err := ParseBackstopInterval(c.Embed.BackstopInterval); err != nil {
 		return fmt.Errorf("[vector.embed] invalid backstop_interval %q: %w", c.Embed.BackstopInterval, err)
@@ -2575,6 +2580,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if meta.IsDefined("vector", "embed", "recall") {
 		c.Vector.Embed.Recall = file.Vector.Embed.Recall
+	}
+	if meta.IsDefined("vector", "embed", "settle_after") {
+		c.Vector.Embed.SettleAfter = file.Vector.Embed.SettleAfter
 	}
 	if file.Vector.Embed.BackstopInterval != "" {
 		c.Vector.Embed.BackstopInterval = file.Vector.Embed.BackstopInterval
