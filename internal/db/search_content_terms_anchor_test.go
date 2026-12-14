@@ -282,8 +282,12 @@ func TestTermsWalkShortAndSmallBatchMatchesScan(t *testing.T) {
 	for _, f := range []ContentSearchFilter{
 		{Pattern: "needle", Mode: "terms", Limit: 10},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 4},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 3},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 2},
 		{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 10},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 10, Project: "small"},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40},
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40, Project: "absent"},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: math.MaxInt},
 	} {
 		snap, err := d.BeginMessageSnapshot(ctx)
@@ -294,5 +298,9 @@ func TestTermsWalkShortAndSmallBatchMatchesScan(t *testing.T) {
 		got, err := d.SearchContent(ctx, f)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, "%+v", f)
+		if f.Cursor >= 1<<40 {
+			assert.Empty(t, got.Matches)
+			assert.Zero(t, got.NextCursor)
+		}
 	}
 }

@@ -244,7 +244,7 @@ func ScanTermsMatches(
 }
 
 func scanTermsMatches(rows *sql.Rows, f ContentSearchFilter, terms []string, timestampDest any, timestamp func() string) ([]ContentMatch, error) {
-	matches := make([]ContentMatch, 0, f.Limit+1)
+	matches := make([]ContentMatch, 0, min(f.Limit, 255)+1)
 	for rows.Next() {
 		var match ContentMatch
 		var body string

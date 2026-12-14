@@ -916,12 +916,26 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if len(matches) < need {
 		if f.Scope != "top" {
 			sub := f
-			sub.Scope, sub.Cursor, sub.Limit = "subordinate", 0, need-len(matches)
+			sub.Scope = "subordinate"
+			if len(matches) < f.Cursor {
+				sub.Cursor = f.Cursor - len(matches)
+			} else {
+				sub.Cursor = 0
+				sub.Limit = f.Limit - (len(matches) - f.Cursor)
+			}
+			// A zero-sized page cannot signal a next cursor, so fetch its probe row.
+			if sub.Limit == 0 {
+				sub.Limit = 1
+			}
 			page, err := db.termsSearchPage(ctx, tx, sub, terms, indexed)
 			if err != nil {
 				return ContentSearchPage{}, err
 			}
-			matches = append(matches, page.Matches...)
+			result := f.Page(append(matches[min(f.Cursor, len(matches)):], page.Matches...))
+			if page.NextCursor != 0 {
+				result.NextCursor = f.Cursor + f.Limit
+			}
+			return result, nil
 		}
 		return f.Page(matches[min(f.Cursor, len(matches)):]), nil
 	}
