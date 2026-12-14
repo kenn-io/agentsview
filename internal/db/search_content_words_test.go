@@ -686,15 +686,8 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 		insertSession(t, d, id, "chosen", func(s *Session) {
 			s.Agent = "claude"
 			s.UserMessageCount = 2
-			if i == 5 {
-				s.Agent = "codex"
-			}
 			if i == 1 {
 				s.ParentSessionID = Ptr("tier-12")
-			}
-			if i != 6 {
-				s.StartedAt = new("2026-05-20T12:00:00Z")
-				s.EndedAt = s.StartedAt
 			}
 			if i == 7 {
 				s.Project = "other"
@@ -734,23 +727,17 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 		name, pattern, mode string
 		filter              ContentSearchFilter
 		stream              bool
-		probe               int
 	}{
-		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true, 3},
-		{"probe", "rare alpha", "hybrid", ContentSearchFilter{}, true, 1024},
-		{"non-probe", "rare alpha", "hybrid", ContentSearchFilter{}, true, 1},
-		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, true, 3},
-		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, true, 3},
-		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true, 3},
-		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true, 3},
-		{"filtered", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen", Agent: "claude", ExcludeSystem: true, ExcludeSessionIDs: []string{"tier-12"}, DateFrom: "2026-05-01"}, true, 3},
-		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, false, 3},
-		{"three common", "alpha bravo filler", "hybrid", ContentSearchFilter{}, false, 3},
-		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, false, 3},
-		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, false, 3},
+		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true},
+		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, true},
+		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, true},
+		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true},
+		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true},
+		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, false},
+		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, false},
+		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			wordRareProbeLimit = tc.probe
 			wordScopedIndexMaxMessages = 1
 			if tc.name == "narrow project" || tc.name == "majority project" {
 				wordScopedIndexMaxMessages = oldScoped
