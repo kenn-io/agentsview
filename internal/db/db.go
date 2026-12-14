@@ -5440,6 +5440,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		return true, nil
 	}
 	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
 	return !wide, err
 }
 

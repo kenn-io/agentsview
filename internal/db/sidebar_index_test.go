@@ -172,6 +172,50 @@ func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
 	assert.NotContains(t, output.String(), sidebarParentIndexRebuildLog)
 }
 
+func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "root", "project")
+	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
+		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
+	require.NoError(t, err)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	output := captureLog(t)
+	d, err = OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_sessions_message_count")
+}
+
+func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
+	d := testDB(t)
+	for i := range 100 {
+		insertSession(t, d, fmt.Sprintf("root-%03d", i), "project", func(s *Session) {
+			s.UserMessageCount = 2
+		})
+	}
+	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name   string
+		filter SessionFilter
+	}{
+		{"default", SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}},
+		{"include automated", SessionFilter{AutomatedScope: "all", IncludeOrphans: true}},
+		{"exclude one shot", SessionFilter{ExcludeAutomated: true, ExcludeOneShot: true, IncludeOrphans: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := buildSidebarPredicates(tt.filter)
+			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere + " AND " + p.canonicalRootWhere
+			assert.Contains(t, queryPlanOf(t, d, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
+			where, args := buildSessionFilter(tt.filter)
+			query = "SELECT COUNT(*) FROM sessions WHERE " + where
+			assert.Contains(t, queryPlanOf(t, d, query, args...), "USING COVERING INDEX idx_sessions_message_count")
+		})
+	}
+}
+
 func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 	d := testDB(t)
 	for _, item := range []struct {
