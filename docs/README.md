@@ -172,32 +172,18 @@ bash docs/assets/update-static-assets-branch.sh --push
 
 ## Publishing
 
-The `agentsview.io` Vercel project uses `docs/` as its root, and `vercel.json`
-supplies these settings:
+Production deploys of <https://agentsview.io> run only through the shared docs
+deploy workflow. Run it for `kenn-io/agentsview` with the full 40-character
+commit SHA to publish. It installs the docs toolchain, hydrates assets from the
+tips of the `docs-assets` and `docs-generated-assets` branches, runs
+`make docs-build` and `make docs-check`, and deploys `docs/` to the
+`agentsview.io` Vercel project. Push accepted screenshots and static assets to
+their branches before you run it.
+
+Vercel then builds `docs/` with the settings in `vercel.json`:
 
 | Setting          | Value                                    |
 | ---------------- | ---------------------------------------- |
 | Install command  | `uv sync --frozen --no-dev`              |
 | Build command    | `uv run --frozen bash ./vercel-build.sh` |
 | Output directory | `site`                                   |
-
-Link `docs/` once (add `--scope <team>` if you belong to several teams):
-
-```bash
-(cd docs && vercel link --project agentsview.io)
-```
-
-Deploy committed docs changes with:
-
-```bash
-scripts/update-docs.sh --source /managed/attempts/request-1-attempt-1/run-1/capture/assets
-```
-
-Create a Vercel preview/staging deployment before production with:
-
-```bash
-make docs-deploy-staging
-```
-
-Use `make docs-deploy` directly only when the asset branches and local build
-state are already correct.
