@@ -143,6 +143,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 	}
 	for _, agent := range agents {
 		agentScopes := scopesByAgent[agent]
+		providerWithheld := false
 		var provider parser.Provider
 		var replacementIndex reconciliationSpoolStore
 		ownsReplacementIndex := false
@@ -169,13 +170,12 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 			continue
 		}
 		for _, scope := range agentScopes {
-			scopeWithheld := false
 			withhold := func() {
-				if !scopeWithheld {
+				if !providerWithheld {
 					for _, agentScope := range agentScopes {
 						withheldRoots = append(withheldRoots, agentScope.roots...)
 					}
-					scopeWithheld = true
+					providerWithheld = true
 				}
 			}
 			withholdIfYielded := func() bool {
@@ -222,7 +222,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							"list %s watch source ownership: %w", agent, err,
 						)
 					}
-					if state != nil {
+					if state != nil && state.turnLeft() <= 0 {
 						e.handoffLive(ctx)
 					}
 					if len(page) == 0 {

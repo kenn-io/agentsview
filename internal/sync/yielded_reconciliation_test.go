@@ -54,6 +54,9 @@ func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
 			t.Cleanup(engine.Close)
 			require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root, otherRoot}, false))
 			require.NoError(t, os.Remove(old))
+			if !tc.live {
+				require.NoError(t, os.Remove(filepath.Join(otherRoot, "project", "other-root-session.jsonl")))
+			}
 			factory := engine.reconciliationSpoolFactory
 			engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
 				spool, err := factory(ctx, path)
@@ -88,6 +91,29 @@ func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
 				assert.True(t, incomplete.ReconciliationRetryYieldOnly())
 				retryRoots = incomplete.ReconciliationRetryRoots()
 				assert.ElementsMatch(t, []string{root, otherRoot}, retryRoots)
+				plans, _ := engine.resolveReconciliationPlans(t.Context(), "", retryRoots, false, false)
+				var scopes []reconciliationProviderScope
+				for _, plan := range plans {
+					require.NoError(t, plan.err)
+					for _, scope := range plan.plan.Scopes {
+						scopes = append(scopes, reconciliationProviderScope{
+							agent: plan.agent, roots: scope.RetryRoots,
+							proofScopes:                scope.PhysicalProofScopes,
+							coverageIdentities:         scope.CoverageIdentities,
+							requiredCoverageIdentities: plan.plan.RequiredCoverageIdentities,
+						})
+					}
+				}
+				spool, err := factory(t.Context(), database.Path())
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
+				ctx := withHandoffPass(t.Context())
+				handoffPassFrom(ctx).yielded.Store(true)
+				engine.syncMu.Lock()
+				_, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
+				engine.syncMu.Unlock()
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{root, otherRoot}, withheld)
 			}
 			session, err := database.GetSessionFull(t.Context(), "moved-session")
 			require.NoError(t, err)
@@ -105,6 +131,54 @@ func TestYieldedReconciliationWithholdsReplacementProof(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
+	database := openTestDB(t)
+	root := t.TempDir()
+	sources := make([]db.SessionSourcePath, 0, 2*db.WatchReconcileSourcePageSize+1)
+	for i := range 2*db.WatchReconcileSourcePageSize + 1 {
+		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("session-%04d", i), Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
+		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
+	}
+	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", sources))
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	spool, err := engine.reconciliationSpoolFactory(t.Context(), database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	ctx := withHandoffPass(t.Context())
+	state := handoffPassFrom(ctx)
+	state.startTurn(time.Hour)
+	live := lockLiveOnce(engine)
+	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	calls := 0
+	engine.lstat = func(path string) (os.FileInfo, error) {
+		calls++
+		if calls == db.WatchReconcileSourcePageSize+1 {
+			select {
+			case <-live:
+				t.Error("live work ran during the pass turn")
+			default:
+			}
+			state.startTurn(-time.Second)
+		}
+		if calls == 2*db.WatchReconcileSourcePageSize+1 {
+			select {
+			case <-live:
+			default:
+				t.Error("live work did not run after the pass turn")
+			}
+		}
+		return nil, os.ErrNotExist
+	}
+	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
+	require.NoError(t, err)
+	assert.Equal(t, 2*db.WatchReconcileSourcePageSize, deleted)
+	assert.True(t, state.yielded.Load())
 }
 
 func TestTombstoneOwnershipPagesHandOffLiveWork(t *testing.T) {
