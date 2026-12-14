@@ -560,3 +560,32 @@ func TestClaudeTruncatedRewriteCutInsideLaterWebSearchPreservesSearchCount(t *te
 
 	assertSearchArchiveIntact("after rewrite cut inside second WebSearch result")
 }
+
+func TestClaudeTruncatedRewriteStartingWithUsagePreservesArchive(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	t.Cleanup(env.engine.Close)
+
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "/usage", "2026-01-01T00:00:00Z", "u1", ""),
+		testjsonl.ClaudeEntryJSON("user", "real prompt after usage", "2026-01-01T00:00:01Z", "u2", "u1"),
+		claudeUsageAssistantJSON("a1", "u2", "m1", "2026-01-01T00:00:02Z", "real reply", 10),
+	}
+	path := env.writeClaudeSession(t, "proj", "usage-prefix.jsonl", testjsonl.JoinJSONL(lines...))
+	env.engine.SyncAll(t.Context(), nil)
+	assertMessageContent(t, env.db, "usage-prefix", "/usage", "real prompt after usage", "real reply")
+
+	// Rewrite stops inside the second prompt: must not exclude/delete the
+	// archived session as a /usage-only probe.
+	torn := testjsonl.JoinJSONL(lines[0]) + lines[1][:24]
+	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.db, "usage-prefix", "/usage", "real prompt after usage", "real reply")
+
+	// A complete rewrite containing only /usage still excludes the session.
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0])), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	sess, err := env.db.GetSessionFull(t.Context(), "usage-prefix")
+	require.NoError(t, err)
+	assert.Nil(t, sess)
+}
