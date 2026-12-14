@@ -3167,7 +3167,10 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 	if !d.HasFTS(t.Context()) {
 		t.Skip("FTS not available")
 	}
-	seedFTSSession(t, d, "long-snippet", "project", "quartzmark "+strings.Repeat("x", 100000)+" tailmarker", "2024-06-15T10:00:00Z")
+	seedFTSSession(t, d, "long-snippet", "project", "Find the marker", "2024-06-15T10:00:00Z")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		dbtest.UserMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
+	}))
 	srv := newServer(ServeOptions{Service: service.NewDirectBackend(d, nil), Now: func() time.Time { return fixedNow }})
 	st, ct := newInMemoryPair(t, srv)
 	for _, query := range []string{"quartzmark", "tailmarker"} {
@@ -3188,7 +3191,7 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 				hit := out.Results[0]
 				assert.LessOrEqual(t, len(hit.Snippet), 512)
 				assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
-				assert.Zero(t, hit.MatchOrdinal)
+				assert.Equal(t, 1, hit.MatchOrdinal)
 			}
 		})
 	}

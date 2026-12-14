@@ -6635,8 +6635,8 @@ func TestFrictionEnableCapability(t *testing.T) {
 func TestSearchLongTokenSnippet(t *testing.T) {
 	te := setup(t)
 	te.requireFTS(t)
-	te.seedSession(t, "long-snippet", "project", 4)
-	te.seedMessages(t, "long-snippet", 4, func(i int, m *db.Message) {
+	te.seedSession(t, "long-snippet", "project", 2)
+	te.seedMessages(t, "long-snippet", 2, func(i int, m *db.Message) {
 		if i == 1 {
 			m.Content = "quartzmark " + strings.Repeat("x", 100000) + " tailmarker"
 			m.ContentLength = len(m.Content)
