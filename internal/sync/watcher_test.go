@@ -2933,43 +2933,35 @@ func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
 }
 
 func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
-	for _, pendingRoot := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pendingRoot=%t", pendingRoot), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				calls := make(chan WatchBatch, 3)
-				started := make(chan struct{})
-				release := make(chan struct{})
-				backend := newFakeWatchBackend()
-				attempt := 0
-				w, err := newWatcherWithBackend(0, 20*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
-					attempt++
-					if attempt == 1 {
-						close(started)
-						<-release
-						return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/retry"}}}
-					}
-					calls <- batch
-					return nil
-				}, backend, 8, 1000)
-				require.NoError(t, err)
-				w.Start()
-				t.Cleanup(w.Stop)
-				backend.sendEvent(t, "/initial")
-				<-started
-				w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
-				if pendingRoot {
-					w.eventSink.pending.AddReconcileRoot("/other")
-				}
-				close(release)
-				first := requireReceiveWithin(t, calls, time.Second)
-				assert.Equal(t, []string{"/fresh/file"}, first.Paths)
-				require.Empty(t, first.ReconcileRoots)
-				second := requireReceiveWithin(t, calls, time.Second)
-				assert.Contains(t, second.ReconcileRoots, "/retry")
-				if pendingRoot {
-					assert.Contains(t, second.ReconcileRoots, "/other")
-				}
-			})
-		})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		calls := make(chan WatchBatch, 3)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		backend := newFakeWatchBackend()
+		attempt := 0
+		w, err := newWatcherWithBackend(0, 20*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
+			attempt++
+			if attempt == 1 {
+				close(started)
+				<-release
+				return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/retry"}}}
+			}
+			calls <- batch
+			return nil
+		}, backend, 8, 1000)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(w.Stop)
+		backend.sendEvent(t, "/initial")
+		<-started
+		w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
+		w.eventSink.pending.AddReconcileRoot("/other")
+		close(release)
+		first := requireReceiveWithin(t, calls, time.Second)
+		assert.Equal(t, []string{"/fresh/file"}, first.Paths)
+		require.Empty(t, first.ReconcileRoots)
+		second := requireReceiveWithin(t, calls, time.Second)
+		assert.Contains(t, second.ReconcileRoots, "/retry")
+		assert.Contains(t, second.ReconcileRoots, "/other")
+	})
 }

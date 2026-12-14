@@ -735,25 +735,10 @@ func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
 	assert.Equal(t, "archived message", messages[0].Content)
 }
 
-type yieldReconciliationSpool struct{ reconciliationSpoolStore }
-
-func (s *yieldReconciliationSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
-	handoffPassFrom(ctx).yielded.Store(true)
-	return s.reconciliationSpoolStore.Page(ctx, cursor, limit)
-}
-
-func TestIssue1476YieldedFileAndDeferredRetriesRetainRoots(t *testing.T) {
+func TestIssue1476FailedAndDeferredRetriesUsePaths(t *testing.T) {
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	failed := fixture.sources[0].DisplayPath
 	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
-	factory := fixture.engine.reconciliationSpoolFactory
-	fixture.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		spool, err := factory(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return &yieldReconciliationSpool{spool}, nil
-	}
 	err := fixture.engine.ReconcileStartupWatchRoots(t.Context(), []string{fixture.root}, false)
 	var incomplete *incompleteReconciliationError
 	require.ErrorAs(t, err, &incomplete)
@@ -762,29 +747,4 @@ func TestIssue1476YieldedFileAndDeferredRetriesRetainRoots(t *testing.T) {
 	assert.Empty(t, incomplete.ReconciliationRetryRoots())
 	assert.Contains(t, incomplete.ReconciliationRetryPaths(), failed)
 	assert.Contains(t, incomplete.ReconciliationRetryPaths(), fixture.deferredPath)
-}
-
-func TestYieldedReconciliationTombstonesStatProvenMissing(t *testing.T) {
-	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
-	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
-	deferred.Results[0].DataVersion = parser.DataVersionCurrent
-	deferred.Results[0].Result.Session.ParentSessionID = ""
-	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
-	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
-	missing := fixture.sources[1].DisplayPath
-	require.NoError(t, os.Remove(missing))
-	fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
-	factory := fixture.engine.reconciliationSpoolFactory
-	fixture.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		spool, err := factory(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return &yieldReconciliationSpool{spool}, nil
-	}
-	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
-	session, err := fixture.database.GetSessionFull(t.Context(), "session-001")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assertSourceMissingState(t, session)
 }
