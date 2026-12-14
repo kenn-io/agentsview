@@ -90,26 +90,33 @@ func TestBuildSettleAfter(t *testing.T) {
 func TestBuildSettleAfterSkipsDeferredPage(t *testing.T) {
 	ctx := t.Context()
 	ix := openTestIndex(t)
-	src := &fakeUnitSource{}
-	// Fill scans 128 keys per page. The first page contains only edits.
-	for i := range 128 {
-		src.rows = append(src.rows, fakeUnit{unit: userDoc("s", fmt.Sprintf("a%03d", i), i, "old")})
-	}
+	src := twoDocSource()
 	gen := fakeGeneration("pages")
-	opts := BuildOptions{SettleAfter: time.Hour, Backstop: true}
-	_, err := ix.Build(ctx, src, fakeBuildEncoder(), gen, opts)
+	fp := gen.Fingerprint()
+	_, err := ix.Build(ctx, &fakeUnitSource{rows: src.rows[:1]}, fakeBuildEncoder(), gen, BuildOptions{})
 	require.NoError(t, err)
-	for i := range src.rows {
-		src.rows[i].unit.Content = "edited"
+
+	// The first page contains just the edit. The new document follows it.
+	src.rows[0].unit.Content = "edited"
+	_, err = ix.Refresh(ctx, src, true, false, nil)
+	require.NoError(t, err)
+	_, deferred, err := ix.scanPending(ctx, fp, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	ordinal, err := ix.ordinalForFingerprint(ctx, fp)
+	require.NoError(t, err)
+	fillStore := &repairQueueCompletingStore{Store: ix.store, db: ix.db, spec: ix.spec}
+	store := &reuseCompletingStore{
+		repairQueueCompletingStore: fillStore, ix: ix, ordinal: ordinal, deferred: deferred,
 	}
-	src.rows = append(src.rows, fakeUnit{unit: userDoc("s", "z", 128, "new")})
 	var inputs []string
-	_, err = ix.Build(ctx, src, recordingEncoder(&inputs), gen, opts)
+	_, err = kitvec.Fill[string, string](ctx, store, fp, recordingEncoder(&inputs),
+		kitvec.WithFillScanBatch[string](1), kitvec.WithFillSplit[string](ix.split))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"new"}, inputs)
-	missing, err := ix.MissingEmbeddedDocs(ctx, gen.Fingerprint(), nil)
+	assert.Equal(t, []string{"world"}, inputs)
+	pending, err := ix.store.PendingForGeneration(ctx, fp, nil, 2)
 	require.NoError(t, err)
-	assert.EqualValues(t, 128, missing)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "edited", pending[0].Content)
 }
 
 func TestBuildChunkReuse(t *testing.T) {
