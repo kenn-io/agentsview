@@ -127,6 +127,7 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 	insertMessages(t, d, userMsg("child", 0, "needle child"))
 	insertMessages(t, d, Message{SessionID: "walk-29", Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
 	for _, f := range []ContentSearchFilter{
+		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: -1},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: 8},
 		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 40},
@@ -224,7 +225,7 @@ func TestTermsWalkKeepsSnapshotBetweenBatches(t *testing.T) {
 	require.NoError(t, err)
 	var got []ContentMatch
 	visits := 0
-	err = walkContentSessions(sessions, func(scope string, args []any) (bool, error) {
+	err = walkContentSessions(sessions, func(scope string, args []any, _ int) (bool, error) {
 		query, queryArgs := buildTermsAnchorSQL(f, terms, "needle", indexed["needle"].query, "m."+scope, args, true, true)
 		rows, err := snap.tx.QueryContext(ctx, query, queryArgs...)
 		if err != nil {

@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"regexp"
@@ -826,6 +825,9 @@ func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, te
 }
 
 func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+	if f.Cursor < 0 {
+		f.Cursor = 0
+	}
 	anchor, ok := termsAnchorTerm(terms, indexed)
 	scan := func() (ContentSearchPage, error) {
 		query, args, err := buildTermsSearchSQL(f, terms, SQLiteQueryDialect())
@@ -888,24 +890,12 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
-	counts := make(map[string]int, len(sessions))
-	for _, session := range sessions {
-		counts[session.id] = session.messages
-	}
 	matches := make([]ContentMatch, 0)
 	// Top-level exchanges sort first, and the session recency and ID order
 	// matches the exchange order once the created_at precondition holds.
-	err = walkContentSessions(sessions, func(scope string, args []any) (bool, error) {
+	err = walkContentSessions(sessions, func(scope string, args []any, batchMessages int) (bool, error) {
 		batch := f
 		batch.Cursor, batch.Limit = 0, need-len(matches)-1
-		var ids []string
-		if err := json.Unmarshal([]byte(args[0].(string)), &ids); err != nil {
-			return false, err
-		}
-		batchMessages := 0
-		for _, id := range ids {
-			batchMessages += counts[id]
-		}
 		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true, batchMessages > termsRareHits)
 		rows, err := tx.QueryContext(ctx, query, queryArgs...)
 		if err != nil {
@@ -997,7 +987,7 @@ func (db *DB) regexSearchRows(
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(candidates.sessions, func(scope string, scopeArgs []any, _ int) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err

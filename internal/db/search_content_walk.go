@@ -15,7 +15,8 @@ const substringWalkFirstBatch = 16384
 // walkContentSessions calls visit with batches of the sessions in f's
 // lexical scope, newest first in substringOrder, until visit reports that it
 // has every row it needs. Each batch is a "session_id IN (...)" condition and
-// its argument, in the form sessionScopeSubquery returns.
+// its argument, in the form sessionScopeSubquery returns, and its message
+// count for budgeting (at least one per session).
 //
 // substringOrder sorts by session recency, then session ID, then position in
 // the session, so the rows of one session are contiguous and every row of an
@@ -26,7 +27,7 @@ const substringWalkFirstBatch = 16384
 // avoids checking older sessions.
 func walkContentSessions(
 	sessions []contentSession,
-	visit func(scope string, args []any) (bool, error),
+	visit func(scope string, args []any, messages int) (bool, error),
 ) error {
 	budget := substringWalkFirstBatch
 	for len(sessions) > 0 {
@@ -41,7 +42,7 @@ func walkContentSessions(
 		if err != nil {
 			return err
 		}
-		done, err := visit(scope, args)
+		done, err := visit(scope, args, held)
 		if err != nil || done {
 			return err
 		}
