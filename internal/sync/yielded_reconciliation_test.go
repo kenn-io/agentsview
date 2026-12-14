@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,8 +18,8 @@ import (
 func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
-	sources := make([]db.SessionSourcePath, 0, 2*db.WatchReconcileSourcePageSize+1)
-	for i := range 2*db.WatchReconcileSourcePageSize + 1 {
+	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize+1)
+	for i := range db.WatchReconcileSourcePageSize + 1 {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("session-%04d", i), Agent: "claude", Project: "project", Machine: "local", FilePath: &path}))
 		sources = append(sources, db.SessionSourcePath{Agent: "claude", FilePath: path})
@@ -39,26 +40,26 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	calls := 0
 	engine.lstat = func(path string) (os.FileInfo, error) {
 		calls++
-		if calls == db.WatchReconcileSourcePageSize+1 {
+		if calls == 1 {
 			select {
 			case <-live:
-				t.Error("live work ran during the pass turn")
+				assert.Fail(t, "live work ran during the pass turn")
 			default:
 			}
 			state.startTurn(-time.Second)
 		}
-		if calls == 2*db.WatchReconcileSourcePageSize+1 {
+		if calls == db.WatchReconcileSourcePageSize+1 {
 			select {
 			case <-live:
 			default:
-				t.Error("live work did not run after the pass turn")
+				assert.Fail(t, "live work did not run after the pass turn")
 			}
 		}
 		return nil, os.ErrNotExist
 	}
 	deleted, err := engine.tombstoneMissingWatchSourcesLocked(ctx, []string{root}, spool)
 	require.NoError(t, err)
-	assert.Equal(t, 2*db.WatchReconcileSourcePageSize+1, deleted)
+	assert.Equal(t, db.WatchReconcileSourcePageSize+1, deleted)
 	assert.True(t, state.yielded.Load())
 }
 
@@ -132,7 +133,7 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 		checked = true
 		select {
 		case <-live:
-			t.Error("live work ran inside the drained missing-path check")
+			assert.Fail(t, "live work ran inside the drained missing-path check")
 		default:
 		}
 		return os.Lstat(path)
@@ -141,4 +142,50 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 	require.True(t, checked, "the drained batch must check the missing source")
 	requireReceiveWithin(t, live, 10*time.Second)
+}
+
+func TestYieldedTombstoneWithholdsMissingAggregateMember(t *testing.T) {
+	root := t.TempDir()
+	stateDB := writeHermesArchiveStateDB(t, root)
+	database := openTestDB(t)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hermes:child", Agent: "hermes", Project: "project", Machine: "local", FilePath: &stateDB}))
+	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", []db.SessionSourcePath{{Agent: "hermes", FilePath: stateDB}}))
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(t.Context(), "DELETE FROM sessions WHERE id = 'child'")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	_, err = os.Stat(stateDB)
+	require.NoError(t, err)
+
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	spool, err := engine.reconciliationSpoolFactory(t.Context(), database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })
+	scopes := []reconciliationProviderScope{{agent: parser.AgentHermes, roots: []string{root}, proofScopes: []parser.StoredSourceHintScope{{Path: stateDB, IncludeVirtualMembers: true}}, coverageIdentities: []string{root}, requiredCoverageIdentities: []string{root}}}
+	ctx := withHandoffPass(t.Context())
+	state := handoffPassFrom(ctx)
+	state.yielded.Store(true)
+	engine.syncMu.Lock()
+	defer engine.syncMu.Unlock()
+	deleted, withheld, err := engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
+	require.NoError(t, err)
+	assert.Zero(t, deleted)
+	assert.Equal(t, []string{root}, withheld)
+	session, err := database.GetSessionFull(t.Context(), "hermes:child")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt)
+
+	state.yielded.Store(false)
+	deleted, withheld, err = engine.tombstoneMissingWatchSourceScopesLocked(ctx, scopes, spool)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Empty(t, withheld)
+	session, err = database.GetSessionFull(t.Context(), "hermes:child")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.NotNil(t, session.SourceMissingAt)
 }
