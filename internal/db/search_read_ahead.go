@@ -9,7 +9,10 @@ import (
 )
 
 // Serial tests can override the gate to exercise either path.
-var readAheadMinRowCost = 150 * time.Microsecond
+var (
+	readAheadMinRowCost = 150 * time.Microsecond
+	readAheadSamples    = 32
+)
 
 // Serial tests install these hooks before starting a search.
 var (
@@ -17,10 +20,7 @@ var (
 	readAheadFinished func(int64)
 )
 
-const (
-	readAheadSamples = 32
-	readAheadRowSQL  = `SELECT m.role, s.deleted_at FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?`
-)
+const readAheadRowSQL = `SELECT m.role, s.deleted_at FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.id = ?`
 
 // readAhead warms message and session pages without affecting search results.
 func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string, args ...any) {
@@ -45,20 +45,21 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 		}
 		return ids, rows.Err()
 	}()
-	if err != nil || len(ids) <= readAheadSamples {
+	samples := readAheadSamples
+	if err != nil || len(ids) <= samples {
 		return
 	}
-	var durations [readAheadSamples]time.Duration
-	for i := range readAheadSamples {
+	durations := make([]time.Duration, samples)
+	for i := range samples {
 		start := time.Now()
-		err := scanReadAheadRow(q.QueryContext(ctx, readAheadRowSQL, ids[i*len(ids)/readAheadSamples]))
+		err := scanReadAheadRow(q.QueryContext(ctx, readAheadRowSQL, ids[i*len(ids)/samples]))
 		durations[i] = time.Since(start)
 		if err != nil {
 			return
 		}
 	}
-	slices.Sort(durations[:])
-	if durations[readAheadSamples/2] < readAheadMinRowCost {
+	slices.Sort(durations)
+	if durations[samples/2] < readAheadMinRowCost {
 		return
 	}
 
@@ -67,7 +68,7 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 		release func()
 	}
 	var workers []worker
-	for i := range min(readAheadSlots, len(ids)/readAheadSamples) {
+	for i := range min(readAheadSlots, len(ids)/samples) {
 		var release func()
 		if i > 0 {
 			var ok bool

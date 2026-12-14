@@ -33,11 +33,13 @@ func observeReadAhead(t *testing.T) *atomic.Int64 {
 
 func TestReadAheadSearchPages(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost, oldTier, oldMax := readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions
-	readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions = 0, 40, 0
-	t.Cleanup(func() { readAheadMinRowCost, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldTier, oldMax })
+	oldCost, oldSamples, oldTier, oldMax := readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions
+	readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions = 0, 4, 12, 0
+	t.Cleanup(func() {
+		readAheadMinRowCost, readAheadSamples, searchTierMatches, searchRankWalkMaxSessions = oldCost, oldSamples, oldTier, oldMax
+	})
 	d := testDB(t)
-	for i := range 60 {
+	for i := range 22 {
 		id := fmt.Sprintf("search-%03d", i)
 		project := "other"
 		if i < 10 {
@@ -69,12 +71,12 @@ func TestReadAheadSearchPages(t *testing.T) {
 
 func TestReadAheadLaneAndPause(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost := readAheadMinRowCost
-	readAheadMinRowCost = 0
-	t.Cleanup(func() { readAheadMinRowCost = oldCost })
+	oldCost, oldSamples := readAheadMinRowCost, readAheadSamples
+	readAheadMinRowCost, readAheadSamples = 0, 4
+	t.Cleanup(func() { readAheadMinRowCost, readAheadSamples = oldCost, oldSamples })
 	d := testDB(t)
 	insertSession(t, d, "session", "project")
-	msgs := make([]Message, 64)
+	msgs := make([]Message, 8)
 	for i := range msgs {
 		msgs[i] = userMsg("session", i, "needle")
 	}
@@ -144,13 +146,13 @@ func TestReadAheadLaneAndPause(t *testing.T) {
 
 func TestReadAheadContentPages(t *testing.T) {
 	rowsRead := observeReadAhead(t)
-	oldCost, oldBatch, oldNarrow := readAheadMinRowCost, substringWalkFirstBatch, substringWalkNarrowBatches
-	substringWalkFirstBatch, substringWalkNarrowBatches = 1, 1
+	oldCost, oldSamples, oldBatch, oldNarrow := readAheadMinRowCost, readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches
+	readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = 4, 1, 1
 	t.Cleanup(func() {
-		readAheadMinRowCost, substringWalkFirstBatch, substringWalkNarrowBatches = oldCost, oldBatch, oldNarrow
+		readAheadMinRowCost, readAheadSamples, substringWalkFirstBatch, substringWalkNarrowBatches = oldCost, oldSamples, oldBatch, oldNarrow
 	})
 	d := testDB(t)
-	for i := range 64 {
+	for i := range 12 {
 		id := fmt.Sprintf("content-%03d", i)
 		ended := "2026-01-01T00:00:00Z"
 		if i < 4 {
