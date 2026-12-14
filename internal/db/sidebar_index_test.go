@@ -172,6 +172,84 @@ func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
 	assert.NotContains(t, output.String(), sidebarParentIndexRebuildLog)
 }
 
+func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "root", "project")
+	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
+		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
+	require.NoError(t, err)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	output := captureLog(t)
+	d, err = OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_sessions_message_count")
+}
+
+func TestSidebarMessageCountIndexFreshArchiveIsQuiet(t *testing.T) {
+	output := captureLog(t)
+	d, err := OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	assert.NotContains(t, output.String(), "rebuilding stale SQLite index idx_sessions_message_count")
+}
+
+func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
+	d := testDB(t)
+	for i := range 100 {
+		insertSession(t, d, fmt.Sprintf("root-%03d", i), "project", func(s *Session) {
+			s.UserMessageCount = 2
+		})
+	}
+	for _, item := range []struct{ id, parent, relation string }{
+		{"child", "root-000", "subagent"},
+		{"continuation", "root-000", "continuation"},
+		{"orphan", "missing", "subagent"},
+		{"deleted-parent-child", "deleted-parent", "continuation"},
+	} {
+		insertSession(t, d, item.id, "project", func(s *Session) {
+			s.ParentSessionID = new(item.parent)
+			s.RelationshipType = item.relation
+			s.UserMessageCount = 2
+		})
+	}
+	insertSession(t, d, "deleted-parent", "project")
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "deleted-parent"))
+	insertSession(t, d, "one-shot", "project", func(s *Session) { s.UserMessageCount = 1 })
+	insertSession(t, d, "automated", "project", func(s *Session) {
+		s.UserMessageCount = 2
+		s.FirstMessage = new("You are a code reviewer. Review the code.")
+	})
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET is_automated = 1 WHERE id = 'automated'; ANALYZE`)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name          string
+		filter        SessionFilter
+		sidebar, list int
+	}{
+		{"default", SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}, 102, 103},
+		{"include automated", SessionFilter{AutomatedScope: "all", IncludeOrphans: true}, 103, 104},
+		{"exclude one shot", SessionFilter{ExcludeAutomated: true, ExcludeOneShot: true, IncludeOrphans: true}, 101, 102},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := buildSidebarPredicates(tt.filter)
+			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere + " AND " + p.canonicalRootWhere
+			assert.Contains(t, queryPlanOf(t, d, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
+			var count int
+			require.NoError(t, d.getReader().QueryRowContext(t.Context(), query, p.rootArgs...).Scan(&count))
+			assert.Equal(t, tt.sidebar, count)
+			where, args := buildSessionFilter(tt.filter)
+			query = "SELECT COUNT(*) FROM sessions WHERE " + where
+			assert.Contains(t, queryPlanOf(t, d, query, args...), "USING COVERING INDEX idx_sessions_message_count")
+			require.NoError(t, d.getReader().QueryRowContext(t.Context(), query, args...).Scan(&count))
+			assert.Equal(t, tt.list, count)
+		})
+	}
+}
+
 func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 	d := testDB(t)
 	for _, item := range []struct {

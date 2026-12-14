@@ -199,12 +199,23 @@ var widenedArchiveIndexSpecs = []struct {
 		             parent_session_id, deleted_at, started_at, ended_at, created_at)`,
 	},
 	{
+		"idx_sessions_message_count",
+		sessionMessageCountIndexColumns,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_message_count
+		 ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count)`,
+	},
+	{
 		"idx_sessions_parent",
 		[]string{"parent_session_id", "is_automated"},
 		`CREATE INDEX IF NOT EXISTS idx_sessions_parent
 		 ON sessions(parent_session_id, is_automated)
 		 WHERE parent_session_id IS NOT NULL`,
 	},
+}
+
+// sessionMessageCountIndexColumns covers sidebar and Sessions-list root counts.
+var sessionMessageCountIndexColumns = []string{
+	"message_count", "is_automated", "deleted_at", "relationship_type", "parent_session_id", "user_message_count",
 }
 
 // searchRecencyIndexColumns lists the named columns of the wide
