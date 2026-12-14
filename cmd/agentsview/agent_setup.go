@@ -138,7 +138,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 	if !withMCP {
 		return []agentsetup.Item{skill, hooks}, nil
 	}
-	mcp := withReplaceAdvice(setupMCP(agent), agent, withMCP)
+	mcp := setupMCP(agent)
 	checkMCP := mcp.Check
 	mcp.Check = func(ctx context.Context) (agentsetup.Status, error) {
 		status, err := checkMCP(ctx)
@@ -159,6 +159,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 		}
 		return status, nil
 	}
+	mcp = withReplaceAdvice(mcp, agent, withMCP)
 	installMCP := mcp.Install
 	mcp.Install = func(ctx context.Context) error {
 		if force {
