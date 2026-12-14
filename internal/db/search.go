@@ -524,67 +524,39 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 }
 
 // Private FTS delimiters have the same byte lengths as their rendered tags.
-const snippetOpen, snippetClose = "\x01OPEN\x02", "\x01CLOSE\x02"
+const snippetOpen, snippetClose = "\xffmark>", "\xff/mark>"
+
+var snippetMarkup = strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>")
 
 // boundSnippet preserves the first generated highlight while bounding the complete markup.
 func boundSnippet(s string) string {
-	render := func(s string) string {
-		return strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>").Replace(s)
-	}
+	rendered := snippetMarkup.Replace(s)
 	if len(s) <= snippetMaxBytes {
-		return render(s)
+		return rendered
 	}
-	const open, closeTag, ellipsis = snippetOpen, snippetClose, "..."
-	start := 0
-	if mark := strings.Index(s, open); mark >= 0 {
-		start, _ = SnippetBounds(s, mark, mark+len(open), ContentSnippetRadius)
-		if start < len(ellipsis) {
-			start = 0
-		}
+	start, head := 0, ""
+	if mark := strings.Index(s, snippetOpen); mark >= 0 {
+		start, _ = SnippetBounds(rendered, mark, mark, ContentSnippetRadius)
 	}
-	var out strings.Builder
-	if start > 0 {
-		out.WriteString(ellipsis)
+	if start >= len("...") {
+		head = "..."
+	} else {
+		start = 0
 	}
-	// Reserve space for a closing tag and an omission marker.
-	budget := snippetMaxBytes - len(closeTag) - len(ellipsis)
-	inMark := false
-	remaining := s[start:]
-	for len(remaining) > 0 && out.Len() < budget {
-		if strings.HasPrefix(remaining, open) || strings.HasPrefix(remaining, closeTag) {
-			tag := open
-			if strings.HasPrefix(remaining, closeTag) {
-				tag = closeTag
-			}
-			if out.Len()+len(tag) > budget {
-				break
-			}
-			out.WriteString(tag)
-			inMark = tag == open
-			remaining = remaining[len(tag):]
-			continue
-		}
-		next := len(remaining)
-		for _, tag := range []string{open, closeTag} {
-			if i := strings.Index(remaining, tag); i >= 0 && i < next {
-				next = i
-			}
-		}
-		part := stringutil.SafeTruncate(remaining[:next], budget-out.Len())
-		out.WriteString(part)
-		remaining = remaining[len(part):]
-		if len(part) < next {
-			break
-		}
+	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
+	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	w := s[start : start+cut]
+	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
+		w = w[:i]
 	}
-	if inMark {
-		out.WriteString(closeTag)
+	dropped := len(w) < len(s)-start
+	if strings.Count(w, snippetOpen) > strings.Count(w, snippetClose) {
+		w += snippetClose
 	}
-	if len(remaining) > 0 {
-		result := strings.TrimSuffix(out.String(), ellipsis)
-		return render(result + ellipsis)
+	if dropped {
+		w = strings.TrimSuffix(w, "...") + "..."
 	}
-	return render(out.String())
+	return snippetMarkup.Replace(head + w)
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
@@ -989,8 +961,8 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, char(1)||'OPEN'||char(2), char(1)||'CLOSE'||char(2), '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, char(1)||'OPEN'||char(2), char(1)||'CLOSE'||char(2), '...', %d)
+			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
+				SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s
 			) END AS snippet,
@@ -1029,6 +1001,7 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
+		// Name matches have no highlight to center a window around.
 		if r.Ordinal != -1 {
 			r.Snippet = boundSnippet(r.Snippet)
 		}

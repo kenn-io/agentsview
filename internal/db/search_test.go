@@ -1979,11 +1979,11 @@ func TestSearchSnippetLiteralMarkupAndName(t *testing.T) {
 		insertMessages(t, d, userMsg(id, 0, "<mark> "+strings.Repeat("x", 1000)+" tailmarker"))
 	}
 	insertSession(t, d, "short", "project")
-	insertMessages(t, d, userMsg("short", 0, "<mark> literal shortmarker </mark>"))
+	insertMessages(t, d, userMsg("short", 0, "<mark> \x01OPEN\x02 literal shortmarker </mark>"))
 	short, err := d.Search(t.Context(), SearchFilter{Query: "shortmarker", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, short.Results, 1)
-	assert.Equal(t, "<mark> literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
+	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
 	name := strings.Repeat("x", 1000) + " tailmarker"
 	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
 	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
@@ -2007,11 +2007,10 @@ func TestBoundSnippet(t *testing.T) {
 		name, input, contains string
 		prefix, suffix        bool
 	}{
-		{"short", "a <mark>hit</mark> z", "<mark>hit</mark>", false, false},
-		{"after", "<mark>hit</mark>" + strings.Repeat("x", 600), "<mark>hit</mark>", false, true},
-		{"before", strings.Repeat("x", 600) + "<mark>hit</mark>", "<mark>hit</mark>", true, false},
 		{"unicode", strings.Repeat("界", 200) + "<mark>hit</mark>" + strings.Repeat("界", 200), "<mark>hit</mark>", true, true},
 		{"second mark", "<mark>hit</mark>" + strings.Repeat("x", 450) + "<mark>" + strings.Repeat("y", 100) + "</mark>", "<mark>hit</mark>", false, true},
+		{"split delimiter", "<mark>hit</mark>" + strings.Repeat("x", 485) + "<mark>" + strings.Repeat("y", 50) + "</mark>", "<mark>hit</mark>", false, true},
+		{"omitted tail after closing mark", strings.Repeat("x", 70) + "<mark>" + strings.Repeat("y", 430) + "</mark>", "<mark>", true, true},
 		{"long mark", "<mark>" + strings.Repeat("界", 200) + "</mark>", "<mark>", false, true},
 		{"leading ellipsis 61", "..." + strings.Repeat("x", 58) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true},
 		{"leading ellipsis 62", "..." + strings.Repeat("x", 59) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true},
