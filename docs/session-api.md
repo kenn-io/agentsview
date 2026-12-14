@@ -779,9 +779,11 @@ variable or substitution is not indexed.
 ]
 ```
 
-AgentsView keeps one link per pull request. When a link comes from a prompt, it
-tells you only that the prompt mentioned the pull request, not that the session
-worked on it. Claude Code also includes `pr-link` entries in its transcripts.
+AgentsView keeps one link per pull request. In a prompt, GitHub URLs ending in
+`/pull/123.diff` or `/pull/123.patch` count as links to `/pull/123`. A prompt
+link means the session mentioned the pull request, not that it worked on it.
+
+Claude Code also includes `pr-link` entries in its transcripts.
 Because Claude Code records these links for the whole transcript, every session
 split from that transcript, such as a rewind's fork, carries them like its name
 and git branch.

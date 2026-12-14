@@ -39,6 +39,21 @@ func TestPromptPRLinksStoredMessages(t *testing.T) {
 	assert.Equal(t, "https://github.com/o/r/pull/13", got.PRLinks[3].URL)
 }
 
+func TestPromptPRLinksGitHubDiffAndPatchFilter(t *testing.T) {
+	d := testDB(t)
+	for _, tt := range []struct{ id, suffix string }{
+		{"plain", ""}, {"files", "/files"}, {"diff", ".diff"}, {"patch", ".patch"}, {"invalid", "a"},
+	} {
+		insertSession(t, d, tt.id, "project")
+		msg := userMsg(tt.id, 0, "Review https://github.com/owner/repo/pull/42"+tt.suffix)
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), tt.id, []Message{msg}))
+	}
+
+	pr, err := ParsePRFilter("owner/repo#42")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"plain", "files", "diff", "patch"}, listSortedIDs(t, d, SessionFilter{PR: pr}))
+}
+
 func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 	t.Run("missing column", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "archive.db")
