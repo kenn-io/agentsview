@@ -117,7 +117,7 @@ func buildTermsAnchorSQL(
 				s.relationship_type AS relationship_type,
 				COALESCE(s.parent_session_id,'') AS parent_session_id,
 				` + frag.sessionSort + ` AS sort_ts,
-				CASE WHEN ` + LexicalAnchorScopeSQL(ContentSearchFilter{Scope: "subordinate"}, "s", "st", dialect) + `
+				CASE WHEN st.is_sidechain = ` + dialect.trueLiteral + ` OR ` + SubordinateSessionSQL("s") + `
 					THEN ` + dialect.trueLiteral + ` ELSE ` + dialect.falseLiteral + ` END AS subordinate
 			FROM started st
 			JOIN sessions s ON s.id = st.session_id

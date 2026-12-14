@@ -577,7 +577,7 @@ func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
 	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 2)
-	// The jump relists candidate sessions before falling back; a full walk needs about 19 reads.
+	// The jump relists the candidate sessions; a full walk needs about 19 reads.
 	assert.LessOrEqual(t, messageCountReads.Load(), int64(17), "a first batch without matches should avoid a full walk")
 }
 
