@@ -898,7 +898,6 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if misplaced != 0 {
 		return full()
 	}
-	var scannedIDs []string
 	walk := func(walkWhereArg string, walkArgs []any) ([]ContentMatch, bool, error) {
 		matches := make([]ContentMatch, 0)
 		scanned := 0
@@ -966,7 +965,6 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 				if len(ids) == 0 {
 					break
 				}
-				scannedIDs = append(scannedIDs, ids...)
 				scope, args, err := contentSessionScope(ids)
 				if err != nil {
 					return nil, false, err
@@ -990,11 +988,11 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 				if len(matches) >= need {
 					break
 				}
-				if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
-					walkCapped = true
+				if len(ids) < batchLimit {
 					break
 				}
-				if len(ids) < batchLimit {
+				if scanned >= termsWalkMaxMessages || len(matches)*termsWalkMaxMessages < need*scanned {
+					walkCapped = true
 					break
 				}
 				first = false
@@ -1010,29 +1008,12 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
-	if walkCapped {
+	if walkCapped && len(terms) == 1 && len(matches) == 0 {
 		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
 		if int64(hits) > substringMaterializeLimit {
-			return full()
-		}
-		scope, args, err := contentSessionScope(scannedIDs)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		args = append(args, indexed[anchor].query)
-		probeFilter := f
-		if probeFilter.Scope != "subordinate" {
-			probeFilter.Scope = "top"
-		}
-		var hasAnchor int
-		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages JOIN sessions s ON s.id = messages.session_id WHERE messages."+scope+" AND "+termsAnchorMemberSQL("messages")+" AND "+LexicalAnchorScopeSQL(probeFilter, "s", "messages", SQLiteQueryDialect())+" AND messages.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
-		if err != nil {
-			return ContentSearchPage{}, fmt.Errorf("checking scanned terms sessions: %w", err)
-		}
-		if hasAnchor != 0 {
 			return full()
 		}
 		var ids []string
@@ -1063,7 +1044,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		}
 		// Every matching exchange contains an indexed anchor message. Walking
 		// its candidate sessions in the same order preserves pages and cursors.
-		args = append(append([]any(nil), scopeArgs...), candidateArgs...)
+		args := append(append([]any(nil), scopeArgs...), candidateArgs...)
 		matches, walkCapped, err = walk(walkWhere+" AND "+strings.Replace(scope, "session_id", "id", 1), args)
 		if err != nil {
 			return ContentSearchPage{}, err

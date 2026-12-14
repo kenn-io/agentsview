@@ -427,7 +427,7 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	}
 }
 
-func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
+func TestTermsWalkFallback(t *testing.T) {
 	oldRare, oldBatch, oldMax, oldLimit := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages, substringMaterializeLimit
 	termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = 1, 1, 1
 	t.Cleanup(func() {
@@ -438,8 +438,8 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 		limit        int64
 		rowidReads   int64
 	}{
-		{"recent anchor skips jump", "needle", oldLimit, 1},
-		{"candidate walk caps", "unrelated", oldLimit, 2},
+		{"recent match skips jump", "needle", oldLimit, 0},
+		{"candidate walk caps", "unrelated", oldLimit, 1},
 		{"too many candidates", "unrelated", 2, 0},
 	} {
 		for _, scope := range []string{"all", "top", "subordinate"} {
@@ -474,9 +474,6 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 					require.NoError(t, err)
 					indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
 					require.NoError(t, err)
-					anchor, ok := termsAnchorTerm(terms, indexed)
-					require.True(t, ok)
-					require.Equal(t, "needle", anchor)
 					var sums, ftsRows atomic.Int64
 					sqlite.RegisterAuthorizer(func(op int, table, name, _ string) int {
 						if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
@@ -493,7 +490,11 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 					assert.Equal(t, want, got)
 					assert.Len(t, got.Matches, 2)
 					assert.Positive(t, sums.Load(), "full fallback must run")
-					assert.Equal(t, tc.rowidReads, ftsRows.Load(), "index rowid reads before fallback")
+					wantReads := tc.rowidReads
+					if pattern != "needle" {
+						wantReads = 0
+					}
+					assert.Equal(t, wantReads, ftsRows.Load(), "index rowid reads before fallback")
 				})
 			}
 		}
@@ -598,4 +599,92 @@ func TestTermsAnchorSelectsFewestHits(t *testing.T) {
 	})
 	require.True(t, ok)
 	assert.Equal(t, "rare", anchor)
+}
+
+func TestTermsWalkExhaustedCandidatesAvoidFallback(t *testing.T) {
+	oldRare, oldBatch, oldMax := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages
+	termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = 1, 4, 10
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = oldRare, oldBatch, oldMax })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 6 {
+		id := fmt.Sprintf("exhausted-%d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+			s.UserMessageCount = 2
+		})
+		body := "unrelated"
+		if i < 2 {
+			body = "needle"
+		}
+		insertMessages(t, d, userMsg(id, 0, body))
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 100 WHERE id = ?`, id)
+		require.NoError(t, err)
+	}
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 5}
+	terms := ParseContentSearchTerms(f.Pattern)
+	conn, err := d.getReader().Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+	require.NoError(t, err)
+	sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
+		if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+			return sqlite3.SQLITE_DENY
+		}
+		return sqlite3.SQLITE_OK
+	})
+	defer sqlite.RegisterAuthorizer(nil)
+	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+}
+
+func TestTermsWalkTwoWordsSkipCandidateJump(t *testing.T) {
+	oldRare, oldBatch, oldMax := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages
+	termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = 1, 1, 1
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = oldRare, oldBatch, oldMax })
+	d := testDB(t)
+	ctx := t.Context()
+	for i, body := range []string{"needle secondword", "needle secondword", "unrelated"} {
+		id := fmt.Sprintf("two-words-%d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+			s.UserMessageCount = 2
+		})
+		insertMessages(t, d, userMsg(id, 0, body))
+	}
+	f := ContentSearchFilter{Pattern: "needle secondword", Mode: "terms", Scope: "all", Limit: 2}
+	terms := ParseContentSearchTerms(f.Pattern)
+	conn, err := d.getReader().Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+	tx, err := conn.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+	require.NoError(t, err)
+	var sums, ftsRows atomic.Int64
+	sqlite.RegisterAuthorizer(func(op int, table, name, _ string) int {
+		if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+			sums.Add(1)
+		}
+		if op == sqlite3.SQLITE_READ && table == "message_trigram_fts" && name == "ROWID" && sums.Load() == 0 {
+			ftsRows.Add(1)
+		}
+		return sqlite3.SQLITE_OK
+	})
+	defer sqlite.RegisterAuthorizer(nil)
+	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 2)
+	assert.Positive(t, sums.Load())
+	assert.Zero(t, ftsRows.Load(), "two-word search must go directly to fallback")
 }

@@ -2,11 +2,6 @@ package db
 
 import "strings"
 
-func termsAnchorMemberSQL(alias string) string {
-	return alias + ".role IN ('user','assistant') AND " + alias + ".is_system = 0 AND " +
-		termsSQLByDialect["sqlite"].systemPrefix(alias+".content", alias+".role")
-}
-
 // termsAnchorTerm chooses the indexed term with the fewest hits.
 func termsAnchorTerm(terms []string, indexed map[string]termsIndexEntry) (string, bool) {
 	var anchor string
@@ -45,7 +40,10 @@ func buildTermsAnchorSQL(
 	}
 	// member and turn test role first, so rows of other roles are rejected
 	// before SQLite reads the columns stored after the message body.
-	member := termsAnchorMemberSQL
+	member := func(alias string) string {
+		return alias + ".role IN ('user','assistant') AND " + alias + ".is_system = 0 AND " +
+			frag.systemPrefix(alias+".content", alias+".role")
+	}
 	turn := func(alias string) string {
 		return alias + ".role = 'user' AND " + alias + ".is_system = 0 AND " +
 			frag.systemPrefix(alias+".content", alias+".role")
