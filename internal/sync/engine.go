@@ -5263,13 +5263,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil && len(stats.vanishedSources) == 0 &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
+	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
 		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
 		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
 			len(retryPaths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(retryPaths) > reconciliationRetryPathByteLimit
@@ -5277,7 +5275,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retryPaths = nil
 		}
 		retryRoots := append([]string(nil), failedRoots...)
-		if yielded || retErr != nil || overflow {
+		if retErr != nil || overflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5290,15 +5288,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
-			fileOnly:    !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
+			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
-			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
-			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted,
+			deferOnly:   failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
-		}
-		if yielded && incomplete.retryCauses == "" {
-			incomplete.retryCauses = "live work interrupted missing-source checks"
 		}
 		if retErr == nil {
 			retErr = incomplete
@@ -5324,10 +5318,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.mu.Unlock()
 	}
 	op.setPhase("deletion_check")
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
-		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
+	if retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+		var withheld []string
+		tombstoned, withheld, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
+		if retErr == nil && len(withheld) > 0 {
+			slices.Sort(withheld)
+			retErr = &incompleteReconciliationError{roots: slices.Compact(withheld), yieldOnly: true, retryCauses: "live work interrupted missing-source checks"}
+		}
 	} else if canTombstoneCompletedScopes && ctx.Err() == nil {
 		incomplete, hasIncomplete := errors.AsType[*incompleteReconciliationError](retErr)
 		if hasIncomplete && len(incomplete.completed) > 0 {
@@ -5359,15 +5358,17 @@ func (e *Engine) tombstoneCompletedReconciliationScopesLocked(
 	spool reconciliationSpoolStore,
 	incomplete *incompleteReconciliationError,
 ) (deleted int, retErr error) {
-	deleted, err := e.tombstoneMissingWatchSourceScopesLocked(
+	deleted, withheld, err := e.tombstoneMissingWatchSourceScopesLocked(
 		ctx, incomplete.completed, spool,
 	)
-	if err == nil {
+	if err == nil && len(withheld) == 0 {
 		return deleted, nil
 	}
-	retryRoots := append([]string(nil), incomplete.roots...)
-	for _, completed := range incomplete.completed {
-		retryRoots = append(retryRoots, completed.roots...)
+	retryRoots := append(append([]string(nil), incomplete.roots...), withheld...)
+	if err != nil {
+		for _, completed := range incomplete.completed {
+			retryRoots = append(retryRoots, completed.roots...)
+		}
 	}
 	slices.Sort(retryRoots)
 	retryRoots = slices.Compact(retryRoots)

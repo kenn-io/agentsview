@@ -768,6 +768,12 @@ func (s *watchEventSink) RetryEmpty() bool {
 	return s.retry.Empty()
 }
 
+func (s *watchEventSink) RetryNeedsReconciliation() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retry.fullSync || len(s.retry.roots) > 0
+}
+
 // Take drains fresh work together with any retained retry.
 func (s *watchEventSink) Take(
 	agentsForRoot func(string) []string,
@@ -1584,6 +1590,7 @@ func (w *Watcher) loop() {
 	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
+	retrySplitPending := false
 	immediatePending := false
 	var flush chan error
 	var flushDrainDone <-chan error
@@ -1704,17 +1711,28 @@ func (w *Watcher) loop() {
 		// Urgent work carries any retained retry with it, as before the split.
 		includeRetry := !time.Now().Before(retryDueAt) ||
 			w.eventSink.immediatePending()
-		take := w.eventSink.TakePending
-		if includeRetry {
-			take = w.eventSink.Take
-		}
 		retryWaiting := !w.eventSink.RetryEmpty()
-		batch, ok := take(w.agentsForRoot)
+		var batch WatchBatch
+		var ok bool
+		// Let one fresh batch go first, then give the retry a turn even under steady writes.
+		pathsOnly := includeRetry && retryWaiting && w.eventSink.RetryNeedsReconciliation() && !retrySplitPending && !immediatePending && !w.eventSink.immediatePending() && w.eventSink.PathsOnlyPending()
+		if pathsOnly {
+			batch, ok = w.eventSink.TakePathsOnly()
+		} else if includeRetry {
+			batch, ok = w.eventSink.Take(w.agentsForRoot)
+		} else {
+			batch, ok = w.eventSink.TakePending(w.agentsForRoot)
+		}
 		if !ok {
 			schedule()
 			return true
 		}
-		dispatchedRetry := includeRetry && retryWaiting
+		dispatchedRetry := includeRetry && retryWaiting && !pathsOnly
+		if pathsOnly {
+			retrySplitPending = true
+		} else if dispatchedRetry {
+			retrySplitPending = false
+		}
 		firstPendingAt = time.Time{}
 		pendingDelay = w.batchDelay
 		immediatePending = false
@@ -1782,6 +1800,7 @@ func (w *Watcher) loop() {
 			flushRetry = request.includeRetry && !w.eventSink.RetryEmpty()
 			if flushRetry {
 				take = w.eventSink.Take
+				retrySplitPending = false
 			}
 			flushBatch, flushHasBatch = take(w.agentsForRoot)
 			if flushHasBatch && !flushRetry && w.livePathHandoffs && callbackBusy {

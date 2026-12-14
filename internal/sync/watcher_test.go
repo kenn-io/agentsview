@@ -1596,18 +1596,18 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 				})
 			}
 			ms := time.Millisecond
-			// The retry backs off 20, 40, 80ms; fresh events run alone on the 20ms floor.
+			// A fresh batch precedes each due retry, which runs at the next interval.
 			retry := []string{root}
 			none := []string{}
 			assert.Equal(t, []observed{
 				{at: 0, retained: true, roots: none},
-				{at: 20 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 40 * ms, fresh: true, roots: none},
-				{at: 60 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 80 * ms, fresh: true, roots: none},
-				{at: 100 * ms, fresh: true, roots: none},
+				{at: 20 * ms, fresh: true},
+				{at: 40 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 60 * ms, fresh: true, roots: none},
+				{at: 80 * ms, fresh: true},
+				{at: 100 * ms, retained: true, fresh: true, lost: true, roots: retry},
 				{at: 120 * ms, fresh: true, roots: none},
-				{at: 140 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 140 * ms, fresh: true, roots: none},
 			}, got)
 		})
 	})
@@ -2930,4 +2930,38 @@ func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
 	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
 	assert.Equal(t, []string{"/project/changed"}, batch.Paths)
 	assert.Equal(t, []string{"/project"}, batch.ReconcileRoots)
+}
+
+func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := make(chan WatchBatch, 3)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		backend := newFakeWatchBackend()
+		attempt := 0
+		w, err := newWatcherWithBackend(0, 20*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
+			attempt++
+			if attempt == 1 {
+				close(started)
+				<-release
+				return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/retry"}}}
+			}
+			calls <- batch
+			return nil
+		}, backend, 8, 1000)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(w.Stop)
+		backend.sendEvent(t, "/initial")
+		<-started
+		w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
+		w.eventSink.pending.AddReconcileRoot("/other")
+		close(release)
+		first := requireReceiveWithin(t, calls, time.Second)
+		assert.Equal(t, []string{"/fresh/file"}, first.Paths)
+		require.Empty(t, first.ReconcileRoots)
+		second := requireReceiveWithin(t, calls, time.Second)
+		assert.Contains(t, second.ReconcileRoots, "/retry")
+		assert.Contains(t, second.ReconcileRoots, "/other")
+	})
 }
