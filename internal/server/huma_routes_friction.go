@@ -95,6 +95,7 @@ type frictionDigestResponse struct {
 	BuiltAt         time.Time         `json:"built_at"`
 	Revision        int               `json:"revision"`
 	SessionsScanned int               `json:"sessions_scanned"`
+	SessionsSkipped []string          `json:"sessions_skipped,omitempty"`
 	MarkdownSHA256  string            `json:"markdown_sha256"`
 	WebURL          string            `json:"web_url,omitempty" doc:"Friction Log page for this digest when public_url is set"`
 	Summary         frictionSummary   `json:"summary"`
@@ -127,6 +128,7 @@ type frictionSummary struct {
 	Date            string              `json:"date"`
 	SchemaVersion   int                 `json:"schema_version"`
 	SessionsScanned int                 `json:"sessions_scanned"`
+	SessionsSkipped int                 `json:"sessions_skipped,omitzero"`
 	Corrections     int                 `json:"corrections"`
 	Errors          int                 `json:"errors"`
 	Workarounds     int                 `json:"workarounds"`
@@ -322,18 +324,21 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 	return out
 }
 
-// frictionSessions looks up every session a digest's findings and P0 alerts
-// name. Diagnostic subjects are producer identities, not sessions.
+// frictionSessions looks up sessions named by findings, P0 alerts, and skips.
+// Diagnostic subjects are producer identities, not sessions.
 func (s *Server) frictionSessions(
-	ctx context.Context, sigs []friction.Signal, alerts map[string][]string,
+	ctx context.Context, snap friction.DigestSnapshot,
 ) (map[string]frictionSession, error) {
 	ids := make(map[string]struct{})
-	for _, sig := range sigs {
+	for _, id := range snap.SessionsSkipped {
+		ids[id] = struct{}{}
+	}
+	for _, sig := range snap.Signals {
 		if cmp.Or(sig.SubjectKind, friction.SubjectSession) == friction.SubjectSession {
 			ids[sig.SubjectID] = struct{}{}
 		}
 	}
-	for _, subjects := range alerts {
+	for _, subjects := range snap.P0Alerts {
 		for _, id := range subjects {
 			ids[id] = struct{}{}
 		}
@@ -487,13 +492,14 @@ func (s *Server) humaGetFrictionDigest(
 	resp := frictionDigestResponse{
 		Date: d.Date, Timezone: d.Timezone, RulesVersion: d.RulesVersion,
 		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: d.SessionsScanned,
-		MarkdownSHA256: d.MarkdownSHA256, Summary: summary,
+		SessionsSkipped: snap.SessionsSkipped,
+		MarkdownSHA256:  d.MarkdownSHA256, Summary: summary,
 		Signals:     frictionSignalItems(snap.Signals, s.frictionPublicURL()),
 		P0Alerts:    frictionP0AlertItems(snap.P0Alerts),
 		Patterns:    frictionPatternItems(patterns),
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
 	}
-	resp.Sessions, err = s.frictionSessions(ctx, snap.Signals, snap.P0Alerts)
+	resp.Sessions, err = s.frictionSessions(ctx, snap.DigestSnapshot)
 	if err != nil {
 		return nil, frictionStoreError("friction digest sessions", err)
 	}

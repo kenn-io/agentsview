@@ -3232,6 +3232,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Skipped (over review budget): {count}",
   "friction_clean_title": "No friction found",
   "friction_clean_hint": [
     {

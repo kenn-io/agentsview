@@ -285,7 +285,11 @@ func TestBuildDate(t *testing.T) {
 			rep, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
 			require.NoError(t, err)
 			assert.Equal(t, 0, rep.Snapshot.SessionsScanned)
+			assert.Equal(t, []string{"x"}, rep.Snapshot.SessionsSkipped)
 			assert.Equal(t, 0, rowCount(t, d, "friction_digest_sessions"))
+			again, err := r.BuildDate(t.Context(), day, review.BuildOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"x"}, again.Snapshot.SessionsSkipped)
 		}},
 		{name: "stale_rules_wait_regardless_of_age", run: func(t *testing.T, d *db.DB, r *review.Runner) {
 			t.Helper()

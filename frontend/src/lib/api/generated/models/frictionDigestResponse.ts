@@ -19,6 +19,7 @@ export interface FrictionDigestResponse {
   rules_version: string;
   sessions: FrictionDigestResponseSessions;
   sessions_scanned: number;
+  sessions_skipped?: string[];
   signals: FrictionSignal[];
   summary: FrictionSummary;
   timezone: string;
