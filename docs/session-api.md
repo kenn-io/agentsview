@@ -782,6 +782,8 @@ variable or substitution is not indexed.
 AgentsView keeps one link per pull request. In a prompt, GitHub URLs ending in
 `/pull/123.diff` or `/pull/123.patch` count as links to `/pull/123`. A prompt
 link means the session mentioned the pull request, not that it worked on it.
+After upgrading, the daemon refreshes these links in the background from
+retained text, even if the original transcript files are no longer available.
 
 Claude Code also includes `pr-link` entries in its transcripts.
 Because Claude Code records these links for the whole transcript, every session

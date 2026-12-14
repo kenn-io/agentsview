@@ -122,6 +122,147 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []PRLink{first, second}, structured)
 	})
+	t.Run("GitHub diff and patch links with missing source", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			archiveOnly bool
+		}{{"source-backed", false}, {"archive-only", true}} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				root := t.TempDir()
+				path := filepath.Join(root, "archive.db")
+				missing := filepath.Join(root, "missing.jsonl")
+				d, err := OpenIsolated(ctx, path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, d.Close()) })
+
+				const id = "stored-session"
+				const promptID = "stored-prompt-only"
+				const pr = "https://github.com/owner/repo/pull/"
+				structured, ok := parser.NewPRLink(pr+"1", "owner/repo", 1)
+				require.True(t, ok)
+				bash, ok := parser.NewPRLink(pr+"2", "owner/repo", 2)
+				require.True(t, ok)
+				push, ok := parser.NewPRLink(pr+"3", "owner/repo", 3)
+				require.True(t, ok)
+				require.NoError(t, d.UpsertSession(ctx, Session{
+					ID: id, Project: "project", Machine: "local", Agent: "claude", FilePath: &missing,
+					MessageCount: 2, UserMessageCount: 1,
+					PRLinks: []PRLink{structured},
+				}))
+				require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{
+					userMsg(id, 0, "Review "+pr+"4.diff and "+pr+"5.patch"),
+					{SessionID: id, Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{
+						{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"gh pr view 2 -R owner/repo"}`},
+						{ToolName: "Task", Category: "Task", InputJSON: `{"prompt":"Review https://github.com/owner/repo/pull/6.patch"}`},
+					}},
+				}))
+				require.NoError(t, d.UpsertSession(ctx, Session{
+					ID: promptID, Project: "project", Machine: "local", Agent: "claude", FilePath: &missing,
+					MessageCount: 1, UserMessageCount: 1,
+				}))
+				require.NoError(t, d.ReplaceSessionMessages(ctx, promptID, []Message{
+					userMsg(promptID, 0, "Also review "+pr+"5.patch"),
+				}))
+				if tc.archiveOnly {
+					require.NoError(t, d.EnableArchiveOnly(ctx))
+				}
+
+				// Model the previous writer: a current schema, retained messages
+				// and tool inputs, but no derivation marker or diff/patch links.
+				legacyLinks := []PRLink{structured, bash, push}
+				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+					if _, err := tx.ExecContext(ctx, `UPDATE sessions SET pr_links=? WHERE id=?`, EncodePRLinks(legacyLinks), id); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `UPDATE sessions SET pr_links='' WHERE id=?`, promptID); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `INSERT INTO branch_pushes(session_id, repo, branch, call_at, pr_links)
+						VALUES (?, 'owner/repo', 'feature', '2026-01-01T00:00:00Z', ?)`, id, EncodePRLinks([]PRLink{push})); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, prLinksDerivationVersionKey); err != nil {
+						return err
+					}
+					// The older tool-only cursor already passed this session.
+					if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES (?, ?)`,
+						prLinksBackfillStateKey, formatPRLinksBackfillState(prLinksBackfillScopeTools, "zz"),
+					); err != nil {
+						return err
+					}
+					return writeUserVersion(ctx, tx, dataVersion)
+				}))
+
+				existingFilter, err := ParsePRFilter("owner/repo#2")
+				require.NoError(t, err)
+				require.Equal(t, []string{id}, listSortedIDs(t, d, SessionFilter{PR: existingFilter}))
+				filter, err := ParsePRFilter("owner/repo#5")
+				require.NoError(t, err)
+				require.Empty(t, listSortedIDs(t, d, SessionFilter{PR: filter}))
+				require.NoFileExists(t, missing)
+
+				reopen := func() {
+					t.Helper()
+					require.NoError(t, d.Close())
+					d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+					require.NoError(t, err)
+					assert.False(t, d.NeedsResync())
+					version, archiveOnly, err := readUserVersion(ctx, d.getReader())
+					require.NoError(t, err)
+					assert.Equal(t, dataVersion, version)
+					assert.Equal(t, tc.archiveOnly, archiveOnly)
+				}
+				cursor := func() string {
+					t.Helper()
+					var value string
+					require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&value))
+					return value
+				}
+				reopen()
+				assert.True(t, d.prLinksBackfillPending.Load())
+				require.Equal(t, formatPRLinksBackfillState(prLinksBackfillScopeAll, ""), cursor())
+				stored, err := d.GetSession(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, legacyLinks, stored.PRLinks, "daemon open should only queue recomputation")
+
+				// An interrupted new run resumes its existing cursor, rather than
+				// requeueing on every open or restoring the old tool-only cursor.
+				resume := formatPRLinksBackfillState(prLinksBackfillScopeAll, "resume-before-session")
+				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `UPDATE stats SET value=? WHERE key=?`, resume, prLinksBackfillStateKey)
+					return err
+				}))
+				reopen()
+				assert.Equal(t, resume, cursor())
+				require.NoError(t, d.BackfillPRLinks(ctx))
+				assert.False(t, d.prLinksBackfillPending.Load())
+
+				reopen()
+				assert.False(t, d.prLinksBackfillPending.Load())
+				stored, err = d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []string{pr + "1", pr + "2", pr + "3", pr + "4", pr + "5", pr + "6"}, prLinkURLs(stored.PRLinks))
+				assert.Equal(t, &missing, stored.FilePath)
+				links, err := d.GetSessionStructuredPRLinks(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, []PRLink{structured}, links)
+				links, err = d.SessionBranchPushPRLinks(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, []PRLink{push}, links)
+				for number := 4; number <= 6; number++ {
+					filter, err := ParsePRFilter(fmt.Sprintf("owner/repo#%d", number))
+					require.NoError(t, err)
+					want := []string{id}
+					if number == 5 {
+						want = append(want, promptID)
+					}
+					assert.ElementsMatch(t, want, listSortedIDs(t, d, SessionFilter{PR: filter}))
+				}
+				assert.NoFileExists(t, missing)
+			})
+		}
+	})
 }
 
 func TestPromptPRLinksUsagePolicyWithRetainedHistory(t *testing.T) {
