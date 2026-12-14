@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
@@ -1067,12 +1068,16 @@ func sidebarRecentWhere(f SessionFilter) string {
 	return where
 }
 
+// Exclude the boundary tie: unseen sessions may change its roots or their order.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
 	activity := SQLiteQueryDialect().cursorActivityExpr
 	return fmt.Sprintf(`
-		WITH RECURSIVE recent(src_id, src_activity) AS (
+		WITH RECURSIVE recent(src_id, src_activity) AS MATERIALIZED (
 			SELECT id, %s FROM sessions WHERE %s
 			ORDER BY %s DESC, id DESC LIMIT %d
+		),
+		boundary(activity) AS (
+			SELECT CASE WHEN COUNT(*) < %d THEN NULL ELSE MIN(src_activity) END FROM recent
 		),
 		up(src_activity, node_id) AS (
 			SELECT src_activity, src_id FROM recent
@@ -1080,50 +1085,46 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 			SELECT up.src_activity, s.parent_session_id
 			FROM up JOIN sessions s ON s.id = up.node_id
 			WHERE s.parent_session_id IS NOT NULL AND %s
+		),
+		root_activity(id, activity) AS (
+			SELECT sessions.id, MAX(up.src_activity)
+			FROM up JOIN sessions ON sessions.id = up.node_id
+			WHERE %s AND %s
+			GROUP BY sessions.id
 		)
-		SELECT sessions.id, MAX(up.src_activity) AS activity
-		FROM up JOIN sessions ON sessions.id = up.node_id
-		WHERE %s AND %s
-		GROUP BY sessions.id
-		ORDER BY activity DESC, sessions.id DESC`, activity, sidebarRecentWhere(f), activity, window,
+		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
+		FROM boundary LEFT JOIN root_activity ON boundary.activity IS NULL OR root_activity.activity > boundary.activity
+		ORDER BY root_activity.activity DESC, root_activity.id DESC`, activity, sidebarRecentWhere(f), activity, window, window,
 		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere)
 }
 
+// A nil result asks the caller to use the full root query after two probes.
 func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
-	activity := SQLiteQueryDialect().cursorActivityExpr
-	for {
-		boundaryQuery := fmt.Sprintf(`SELECT %s FROM sessions WHERE %s ORDER BY %s DESC, id DESC LIMIT 1 OFFSET %d`,
-			activity, sidebarRecentWhere(f), activity, window-1)
-		var boundary string
-		err := db.getReader().QueryRowContext(ctx, boundaryQuery).Scan(&boundary)
-		short := errors.Is(err, sql.ErrNoRows)
-		if err != nil && !short {
-			return nil, fmt.Errorf("querying sidebar activity boundary: %w", err)
-		}
-		roots, err := func() ([]sidebarRootRow, error) {
+	for range 2 {
+		roots, short, err := func() ([]sidebarRootRow, bool, error) {
 			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), predicates.rootArgs...)
 			if err != nil {
-				return nil, fmt.Errorf("querying recent sidebar roots: %w", err)
+				return nil, false, fmt.Errorf("querying recent sidebar roots: %w", err)
 			}
 			defer rows.Close()
 			roots := []sidebarRootRow{}
+			var short bool
 			for rows.Next() {
-				var row sidebarRootRow
-				if err := rows.Scan(&row.id, &row.activity); err != nil {
-					return nil, fmt.Errorf("scanning recent sidebar roots: %w", err)
+				var id, activity sql.NullString
+				if err := rows.Scan(&id, &activity, &short); err != nil {
+					return nil, false, fmt.Errorf("scanning recent sidebar roots: %w", err)
 				}
-				// Ties at the boundary may have unseen members or roots with larger IDs.
-				if short || row.activity > boundary {
-					roots = append(roots, row)
+				if id.Valid {
+					roots = append(roots, sidebarRootRow{id: id.String, activity: activity.String})
 					if len(roots) == f.Limit+1 {
 						break
 					}
 				}
 			}
 			if err := rows.Err(); err != nil {
-				return nil, fmt.Errorf("iterating recent sidebar roots: %w", err)
+				return nil, false, fmt.Errorf("iterating recent sidebar roots: %w", err)
 			}
-			return roots, nil
+			return roots, short, nil
 		}()
 		if err != nil {
 			return nil, err
@@ -1133,6 +1134,7 @@ func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, predica
 		}
 		window *= 4
 	}
+	return nil, nil
 }
 
 func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
@@ -1226,51 +1228,48 @@ func (db *DB) getSidebarSessionIndexPage(
 		}
 		total = cur.Total
 	}
-	if total <= 0 {
-		if f.Starred {
-			countQuery := sidebarStarredRootCountQuery(predicates)
-			if err := db.getReader().QueryRowContext(
-				ctx, countQuery, predicates.rootArgs...,
-			).Scan(&total); err != nil {
-				return SidebarSessionIndex{},
-					fmt.Errorf("counting sidebar roots: %w", err)
-			}
-		} else {
-			countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-				predicates.rootWhere + " AND " + predicates.canonicalRootWhere
-			if err := db.getReader().QueryRowContext(
-				ctx, countQuery, predicates.rootArgs...,
-			).Scan(&total); err != nil {
-				return SidebarSessionIndex{},
-					fmt.Errorf("counting sidebar roots: %w", err)
-			}
-		}
-	}
-
 	var roots []sidebarRootRow
-	if f.Cursor == "" && !f.Starred {
-		var err error
-		roots, err = db.sidebarFirstRootPage(ctx, f, predicates, 4*(f.Limit+1))
-		if err != nil {
-			return SidebarSessionIndex{}, err
+	group, groupCtx := errgroup.WithContext(ctx)
+	if total <= 0 {
+		group.Go(func() error {
+			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+			if f.Starred {
+				countQuery = sidebarStarredRootCountQuery(predicates)
+			}
+			if err := db.getReader().QueryRowContext(groupCtx, countQuery, predicates.rootArgs...).Scan(&total); err != nil {
+				return fmt.Errorf("counting sidebar roots: %w", err)
+			}
+			return nil
+		})
+	}
+	group.Go(func() error {
+		if f.Cursor == "" && !f.Starred {
+			var err error
+			roots, err = db.sidebarFirstRootPage(groupCtx, f, predicates, 4*(f.Limit+1))
+			if err != nil || roots != nil {
+				return err
+			}
 		}
-	} else {
 		rootQuery, rootQueryArgs := sidebarRootPageQuery(f, cur, predicates)
-		rows, err := db.getReader().QueryContext(ctx, rootQuery, rootQueryArgs...)
+		rows, err := db.getReader().QueryContext(groupCtx, rootQuery, rootQueryArgs...)
 		if err != nil {
-			return SidebarSessionIndex{}, fmt.Errorf("querying sidebar root page: %w", err)
+			return fmt.Errorf("querying sidebar root page: %w", err)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var row sidebarRootRow
 			if err := rows.Scan(&row.id, &row.activity); err != nil {
-				return SidebarSessionIndex{}, fmt.Errorf("scanning sidebar root page: %w", err)
+				return fmt.Errorf("scanning sidebar root page: %w", err)
 			}
 			roots = append(roots, row)
 		}
 		if err := rows.Err(); err != nil {
-			return SidebarSessionIndex{}, fmt.Errorf("iterating sidebar root page: %w", err)
+			return fmt.Errorf("iterating sidebar root page: %w", err)
 		}
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		return SidebarSessionIndex{}, err
 	}
 
 	index := SidebarSessionIndex{

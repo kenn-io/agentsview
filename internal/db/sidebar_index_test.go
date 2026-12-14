@@ -200,7 +200,9 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 			for _, window := range []int{1, 4 * (limit + 1), 100} {
 				got, err := d.sidebarFirstRootPage(t.Context(), filter, predicates, window)
 				require.NoError(t, err)
-				assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
+				if got != nil {
+					assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
+				}
 			}
 			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
@@ -231,9 +233,9 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	f := SessionFilter{Limit: 1, IncludeOrphans: true}
 	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
 	assert.Contains(t, plan, "USING INDEX idx_sessions_activity")
-	_, recent, ok := strings.Cut(plan, "CO-ROUTINE recent\n")
+	_, recent, ok := strings.Cut(plan, "MATERIALIZE recent\n")
 	require.True(t, ok, "%s", plan)
-	first, _, _ := strings.Cut(recent, "RECURSIVE STEP")
+	first, _, _ := strings.Cut(recent, "SCAN recent")
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 }
 
@@ -252,4 +254,90 @@ func TestSidebarFirstPageBeforeActivityIndexIsBuilt(t *testing.T) {
 	got, err := d.GetSidebarSessionIndex(t.Context(), f)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		otherCount int
+		fallback   bool
+	}{
+		{"widened", 10, false},
+		{"fallback", 40, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			for i := range tt.otherCount {
+				insertSession(t, d, fmt.Sprintf("other-%02d", i), "other", func(s *Session) {
+					s.EndedAt = new(fmt.Sprintf("2025-01-01T00:00:%02dZ", i))
+				})
+			}
+			for i := range 3 {
+				insertSession(t, d, fmt.Sprintf("selected-%d", i), "selected", func(s *Session) {
+					s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:0%dZ", i))
+				})
+			}
+			filter := SessionFilter{Project: "selected", Limit: 1, IncludeOrphans: true, SidebarTree: true}
+			roots, err := d.sidebarFirstRootPage(t.Context(), filter, buildSidebarPredicates(filter), 4*(filter.Limit+1))
+			require.NoError(t, err)
+			if tt.fallback {
+				assert.Nil(t, roots)
+			} else {
+				require.Len(t, roots, 2)
+			}
+			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
+			require.NoError(t, err)
+			legacy := filter
+			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: got.Total})
+			want, err := d.GetSidebarSessionIndex(t.Context(), legacy)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			require.NotEmpty(t, got.NextCursor)
+			filter.Cursor = got.NextCursor
+			legacy.Cursor = want.NextCursor
+			second, err := d.GetSidebarSessionIndex(t.Context(), filter)
+			require.NoError(t, err)
+			wantSecond, err := d.GetSidebarSessionIndex(t.Context(), legacy)
+			require.NoError(t, err)
+			assert.Equal(t, wantSecond, second)
+			require.Len(t, second.Sessions, 1)
+			assert.Equal(t, "selected-1", second.Sessions[0].ID)
+		})
+	}
+}
+
+func TestSidebarRecentRootsBoundary(t *testing.T) {
+	d := testDB(t)
+	for _, item := range []struct{ id, date string }{
+		{"new", "03"}, {"tie-a", "02"}, {"tie-b", "02"}, {"old", "01"},
+	} {
+		insertSession(t, d, item.id, "project", func(s *Session) {
+			s.EndedAt = new("2024-01-" + item.date + "T00:00:00Z")
+		})
+	}
+	f := SessionFilter{Limit: 10, IncludeOrphans: true}
+	predicates := buildSidebarPredicates(f)
+	for _, tt := range []struct {
+		window int
+		ids    []string
+		short  bool
+	}{
+		{2, []string{"new"}, false},
+		{4, []string{"new", "tie-b", "tie-a"}, false},
+		{5, []string{"new", "tie-b", "tie-a", "old"}, true},
+	} {
+		rows, err := d.getReader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), predicates.rootArgs...)
+		require.NoError(t, err)
+		var ids []string
+		for rows.Next() {
+			var id, activity string
+			var short bool
+			require.NoError(t, rows.Scan(&id, &activity, &short))
+			assert.Equal(t, tt.short, short)
+			ids = append(ids, id)
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		assert.Equal(t, tt.ids, ids)
+	}
 }
