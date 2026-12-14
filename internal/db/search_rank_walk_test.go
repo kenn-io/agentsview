@@ -3,11 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"math"
 	"strings"
 	"testing"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,12 +62,12 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 		insertMessages(t, d, userMsg(id, 2, "handler"))
 	}
 
-	walk, err := walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, 2, math.MinInt64)
+	walk, _, err := walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"handler"`}, 2, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
-	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
+	walk, _, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
 	require.NoError(t, err)
 	require.NotNil(t, walk, "the walk must finish the tie group for one session")
 	assert.True(t, walk.complete)
@@ -147,38 +149,36 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit())
 
-	t.Run("fallback reads newest tier first", func(t *testing.T) {
+	t.Run("too few newest sessions", func(t *testing.T) {
+		d.readOnly = true // Bypass the search cache while changing the walk limit.
+		t.Cleanup(func() { d.readOnly = false })
 		origMaxSessions := searchRankWalkMaxSessions
-		searchRankWalkMaxSessions = 0
 		t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
-		for _, tc := range []struct {
-			name   string
-			filter SearchFilter
-			retry  bool
-		}{
-			{"tier fills one", SearchFilter{Query: "tiers", Limit: 1}, false},
-			{"tier fills two", SearchFilter{Query: "tiers", Limit: 2}, false},
-			{"image tier fills", SearchFilter{Query: "imageword", Limit: 1}, false},
-			{"image and older message", SearchFilter{Query: "imageword", Limit: 4}, true},
-			{"title match", SearchFilter{Query: "tiers", Limit: 8}, true},
-			{"only tier is read", SearchFilter{Query: "tiers", Limit: 4}, true},
-			{"third page", SearchFilter{Query: "tiers", Limit: 1, Cursor: 2}, false},
-			{"project", SearchFilter{Query: "tiers", Limit: 1, Project: "proj"}, false},
-			{"date", SearchFilter{Query: "tiers", Limit: 1, DateFrom: "2026-06-01", DateTo: "2026-06-30"}, false},
+		for _, filter := range []SearchFilter{
+			{Query: "imageword", Limit: 4},
+			{Query: "tiers", Limit: 8},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				want, _, _, err := d.searchAttempt(ctx, tc.filter, false, 0)
-				require.NoError(t, err)
-				got, retry, _, err := d.searchAttempt(ctx, tc.filter, false, 1)
-				require.NoError(t, err)
-				assert.Equal(t, tc.retry, retry)
-				if !retry {
-					assert.Equal(t, want, got)
-				}
-				page, err := d.Search(ctx, tc.filter)
-				require.NoError(t, err)
-				assert.Equal(t, want, page)
-			})
+			searchRankWalkMaxSessions = 0
+			want, err := d.Search(ctx, filter)
+			require.NoError(t, err)
+			searchRankWalkMaxSessions = 10
+			got, retry, _, err := d.searchAttempt(ctx, filter, false, 1)
+			require.NoError(t, err)
+			assert.False(t, retry)
+			assert.Equal(t, want, got)
+			page, err := d.Search(ctx, filter)
+			require.NoError(t, err)
+			assert.Equal(t, want, page)
+			ids := make([]string, 0, len(page.Results))
+			for _, result := range page.Results {
+				ids = append(ids, result.SessionID)
+			}
+			if filter.Query == "imageword" {
+				assert.Contains(t, ids, "image")
+				assert.Contains(t, ids, "message-0")
+			} else {
+				assert.Contains(t, ids, "title")
+			}
 		}
 	})
 
@@ -346,4 +346,92 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		}
 		assert.Equal(t, []string{"message-1", "message-2", "image", "message-0"}, ids)
 	})
+}
+
+// Record the page query so its SQLite plan can be checked without production hooks.
+type rankPageConnector struct {
+	base  driver.Driver
+	dsn   string
+	query string
+	args  []any
+}
+
+func (c *rankPageConnector) Driver() driver.Driver { return c.base }
+func (c *rankPageConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.base.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &rankPageConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
+}
+
+type rankPageConn struct {
+	*sqlite3.SQLiteConn
+	recorder *rankPageConnector
+}
+
+func (c *rankPageConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.Contains(query, "page AS MATERIALIZED") {
+		c.recorder.query = query
+		c.recorder.args = nil
+		for _, arg := range args {
+			c.recorder.args = append(c.recorder.args, arg.Value)
+		}
+	}
+	return c.SQLiteConn.QueryContext(ctx, query, args)
+}
+
+func TestSearchRankWalkTierOverflow(t *testing.T) {
+	oldTier, oldMax := searchTierMatches, searchRankWalkMaxSessions
+	searchTierMatches = 8
+	t.Cleanup(func() { searchTierMatches, searchRankWalkMaxSessions = oldTier, oldMax })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 12 {
+		id := fmt.Sprintf("overflow-%02d", i)
+		insertSession(t, d, id, "proj", func(s *Session) {
+			s.StartedAt = new("2026-06-15T00:00:00Z")
+			s.EndedAt = new("2026-06-15T01:00:00Z")
+		})
+		insertMessages(t, d, userMsg(id, 0, "overflowword same text"))
+	}
+	d.readOnly = true // Bypass the search cache while changing the walk limit.
+	t.Cleanup(func() { d.readOnly = false })
+	original := d.rawReader()
+	recorder := &rankPageConnector{base: original.Driver(), dsn: makeDSN(d.Path(), true)}
+	reader := sql.OpenDB(recorder)
+	reader.SetMaxOpenConns(1)
+	d.reader.Store(reader)
+	t.Cleanup(func() { d.reader.Store(original); assert.NoError(t, reader.Close()) })
+	for _, tc := range []struct {
+		name   string
+		filter SearchFilter
+		max    int
+	}{
+		{"first page", SearchFilter{Query: "overflowword", Limit: 1}, 2},
+		{"third page", SearchFilter{Query: "overflowword", Limit: 1, Cursor: 2}, 4},
+		{"project", SearchFilter{Query: "overflowword", Limit: 1, Project: "proj"}, 2},
+		{"date", SearchFilter{Query: "overflowword", Limit: 1, DateFrom: "2026-06-01", DateTo: "2026-06-30"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			searchRankWalkMaxSessions = 0
+			want, err := d.Search(ctx, tc.filter)
+			require.NoError(t, err)
+			searchRankWalkMaxSessions = tc.max
+			recorder.query = ""
+			got, err := d.Search(ctx, tc.filter)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			require.NotEmpty(t, recorder.query, "overflow must use the page query")
+			rows, err := reader.QueryContext(ctx, "EXPLAIN QUERY PLAN "+recorder.query, recorder.args...)
+			require.NoError(t, err)
+			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			require.NoError(t, rows.Close())
+			// FTS5's > constraint seeks to the lower rowid bound.
+			assert.Contains(t, plan, "SCAN messages_fts VIRTUAL TABLE INDEX 0:M1>")
+			var floor int64
+			require.NoError(t, reader.QueryRowContext(ctx, `SELECT id + 1 FROM messages WHERE content LIKE '%overflowword%' ORDER BY id DESC LIMIT 1 OFFSET ?`, searchTierMatches).Scan(&floor))
+			assert.Contains(t, recorder.args, floor)
+		})
+	}
 }

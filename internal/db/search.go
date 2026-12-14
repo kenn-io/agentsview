@@ -576,9 +576,8 @@ func searchNameSelect(
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
 // considers only that many of the newest sessions and asks for a retry when
-// they don't fill the page. A relevance attempt may read only the newest
-// tier and retry if it doesn't fill the page. A zero shortlist reads the whole
-// archive. walked reports that it read only the shortlisted sessions' messages.
+// they don't fill the page. A zero shortlist reads the whole archive.
+// walked reports that it read only the shortlisted sessions' messages.
 func (db *DB) searchAttempt(
 	ctx context.Context, f SearchFilter, cjk bool, shortlist int,
 ) (page SearchPage, retry, walked bool, err error) {
@@ -724,13 +723,14 @@ func (db *DB) searchAttempt(
 		db.readAhead(ctx, tx, query, f.Query, searchTierMatches+1)
 	}
 	var walk *searchRankWalk
+	var tierOverflow bool
 	floor := int64(math.MinInt64)
 	if f.Sort != "recency" {
 		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
-		walk, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
+		walk, tierOverflow, err = walkSearchRanks(ctx, tx, ftsQuery.table, innerWhereSQL, ftsArgs, f.Cursor+f.Limit+1, floor)
 		if err != nil {
 			return SearchPage{}, false, false, err
 		}
@@ -738,7 +738,7 @@ func (db *DB) searchAttempt(
 	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
 		warmPostings()
 	}
-	tierOnly := shortlist > 0 && walk == nil && floor != math.MinInt64
+	tierOnly := tierOverflow && floor != math.MinInt64
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
 	if floor != math.MinInt64 {
 		tier := fmt.Sprintf("CASE WHEN %%s >= %d THEN 0 ELSE 1 END", floor)
@@ -992,7 +992,7 @@ func (db *DB) searchAttempt(
 		return SearchPage{}, false, false, err
 	}
 
-	if (tierOnly || len(recentIDs) > 0 && !exhausted) && len(results) <= f.Limit {
+	if len(recentIDs) > 0 && !exhausted && len(results) <= f.Limit {
 		return SearchPage{}, true, walked, nil
 	}
 	page = SearchPage{Results: results}

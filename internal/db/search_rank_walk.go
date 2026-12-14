@@ -100,12 +100,12 @@ type searchRankWalk struct {
 // session only as the walk pulls it. The walk returns nil when it reaches
 // more sessions than the page query can bind.
 // A floor limits the walk to the first tier; it returns nil if that tier
-// cannot fill the page.
+// cannot fill the page. The second return value reports overflow within a tier.
 func walkSearchRanks(
 	ctx context.Context, q messageRowsQuerier, table, innerWhereSQL string, ftsArgs []any, need int, floor int64,
-) (*searchRankWalk, error) {
+) (*searchRankWalk, bool, error) {
 	if need > searchRankWalkMaxSessions {
-		return nil, nil
+		return nil, false, nil
 	}
 	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank
 		FROM messages_fts
@@ -115,7 +115,7 @@ func walkSearchRanks(
 		ORDER BY rank`, "messages_fts", table)
 	rows, err := q.QueryContext(ctx, query, append(append([]any{}, ftsArgs...), floor)...)
 	if err != nil {
-		return nil, fmt.Errorf("ranking search matches: %w", err)
+		return nil, false, fmt.Errorf("ranking search matches: %w", err)
 	}
 	defer rows.Close()
 	walk := &searchRankWalk{complete: true}
@@ -124,7 +124,7 @@ func walkSearchRanks(
 	for rows.Next() {
 		var m searchBestMatch
 		if err := rows.Scan(&m.sessionID, &m.rowid, &m.ordinal, &m.rank); err != nil {
-			return nil, fmt.Errorf("scanning ranked search match: %w", err)
+			return nil, false, fmt.Errorf("scanning ranked search match: %w", err)
 		}
 		if len(walk.best) >= need && m.rank > boundary {
 			walk.complete = false
@@ -133,7 +133,7 @@ func walkSearchRanks(
 		i, ok := index[m.sessionID]
 		if !ok {
 			if len(walk.best) == searchRankWalkMaxSessions {
-				return nil, nil
+				return nil, floor != math.MinInt64, nil
 			}
 			index[m.sessionID] = len(walk.best)
 			walk.best = append(walk.best, m)
@@ -147,15 +147,15 @@ func walkSearchRanks(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading ranked search matches: %w", err)
+		return nil, false, fmt.Errorf("reading ranked search matches: %w", err)
 	}
 	if floor != math.MinInt64 {
 		if len(walk.best) < need {
-			return nil, nil
+			return nil, false, nil
 		}
 		walk.complete = false
 	}
-	return walk, nil
+	return walk, false, nil
 }
 
 // bestRowsSQL renders the walk's best matches as the best_rows CTE, opening
