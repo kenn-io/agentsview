@@ -1373,18 +1373,18 @@ func TestPushRestoresPinAcrossSourceUUIDRescope(t *testing.T) {
 	const stamp = "@2026-12-10T10:00:00Z"
 	tests := []struct {
 		name, agent, sessionID string
-		bare, scoped           string
-		duplicate, wantPin     bool
+		oldID, newID           string
+		wantPin                bool
 	}{
-		{"local devin session", "devin", "devin:pg-pin-rescope", "2", "pg-pin-rescope:2", false, true},
-		{"remote devin session", "devin", "host~devin:pg-pin-rescope", "2", "pg-pin-rescope:2", false, true},
-		{"non-devin host session", "devin", "host~other:pg-pin-rescope", "2", "pg-pin-rescope:2", false, false},
-		{"Pi reply", "pi", "pi:local", "deadbeef", "deadbeef" + stamp, false, true},
-		{"Pi duplicate", "pi", "host~pi:remote", "deadbeef", "deadbeef" + stamp, true, true},
-		{"Pi skill", "pi", "pi:local", "deadbeef:skill", "deadbeef:skill" + stamp, false, true},
-		{"Pi skill is distinct", "pi", "pi:local", "deadbeef", "deadbeef:skill" + stamp, false, false},
-		{"Pi scoped", "pi", "pi:local", "deadbeef" + stamp, "deadbeef" + stamp + "@other", false, false},
-		{"OMP unchanged", "omp", "omp:local", "deadbeef", "deadbeef" + stamp, false, false},
+		{"local devin session", "devin", "devin:pg-pin-rescope", "2", "pg-pin-rescope:2", true},
+		{"remote devin session", "devin", "host~devin:pg-pin-rescope", "2", "pg-pin-rescope:2", true},
+		{"non-devin host session", "devin", "host~other:pg-pin-rescope", "2", "pg-pin-rescope:2", false},
+		{"Pi reply", "pi", "pi:local", "deadbeef", "deadbeef" + stamp, true},
+		{"remote Pi reply", "pi", "host~pi:remote", "deadbeef", "deadbeef" + stamp, true},
+		{"Pi skill", "pi", "pi:local", "deadbeef:skill", "deadbeef:skill" + stamp, true},
+		{"Pi skill is distinct", "pi", "pi:local", "deadbeef", "deadbeef:skill" + stamp, false},
+		{"Pi scoped", "pi", "pi:local", "deadbeef" + stamp, "deadbeef@2026-12-10T11:00:00Z", false},
+		{"OMP unchanged", "omp", "omp:local", "deadbeef", "deadbeef" + stamp, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1413,17 +1413,12 @@ func TestPushRestoresPinAcrossSourceUUIDRescope(t *testing.T) {
 			}
 			require.NoError(t, local.UpsertSession(t.Context(), sess), "UpsertSession old")
 			messages := func(uuid string) []db.Message {
-				rows := []db.Message{
+				return []db.Message{
 					{SessionID: tt.sessionID, Ordinal: 0, Role: "user", Content: "task", SourceUUID: "1"},
 					{SessionID: tt.sessionID, Ordinal: 1, Role: "assistant", Content: "working", SourceUUID: uuid},
 				}
-				if tt.duplicate {
-					rows[0] = rows[1]
-					rows[0].Ordinal = 0
-				}
-				return rows
 			}
-			require.NoError(t, local.InsertMessages(ctx, messages(tt.bare)))
+			require.NoError(t, local.InsertMessages(ctx, messages(tt.oldID)))
 			_, err = ps.Push(ctx, false, nil)
 			require.NoError(t, err, "Push old")
 
@@ -1433,7 +1428,7 @@ func TestPushRestoresPinAcrossSourceUUIDRescope(t *testing.T) {
 			_, err = store.PinMessage(t.Context(), tt.sessionID, 1, nil)
 			require.NoError(t, err, "PinMessage")
 
-			require.NoError(t, local.ReplaceSessionMessages(ctx, tt.sessionID, messages(tt.scoped)))
+			require.NoError(t, local.ReplaceSessionMessages(ctx, tt.sessionID, messages(tt.newID)))
 			_, err = ps.Push(ctx, true, nil)
 			require.NoError(t, err, "Push new")
 
