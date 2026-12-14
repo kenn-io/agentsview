@@ -2,11 +2,13 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -564,6 +566,16 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 		{SessionID: "unicode-terms", Ordinal: 3, Role: "assistant", Content: "done"},
 		{SessionID: "unicode-terms", Ordinal: 4, Role: "user", Content: "olé%_"},
 		{SessionID: "unicode-terms", Ordinal: 5, Role: "assistant", Content: "answer"},
+		// Kelvin sign, dotted I with a plain-i twin, and a Cyrillic capital
+		// that only recent Unicode versions pair with its small letter.
+		{SessionID: "unicode-terms", Ordinal: 6, Role: "user", Content: "\u212Aelvin"},
+		{SessionID: "unicode-terms", Ordinal: 7, Role: "assistant", Content: "first"},
+		{SessionID: "unicode-terms", Ordinal: 8, Role: "user", Content: "\u0130tem"},
+		{SessionID: "unicode-terms", Ordinal: 9, Role: "assistant", Content: "second"},
+		{SessionID: "unicode-terms", Ordinal: 10, Role: "user", Content: "item"},
+		{SessionID: "unicode-terms", Ordinal: 11, Role: "assistant", Content: "third"},
+		{SessionID: "unicode-terms", Ordinal: 12, Role: "user", Content: "\u1C89\u1C89\u1C89"},
+		{SessionID: "unicode-terms", Ordinal: 13, Role: "assistant", Content: "fourth"},
 	}))
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
@@ -571,14 +583,22 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
 		want    [2]int
+		// scan marks patterns whose terms the index cannot list safely.
+		scan bool
 	}{
-		{"café CAFÉ", [2]int{0, 1}},
-		{"CAFÉ café", [2]int{0, 1}},
-		{"CAFÉ ready", [2]int{0, 1}},
-		{"ready CAFÉ", [2]int{0, 1}},
-		{"привет ПРИВЕТ", [2]int{2, 3}},
-		{"ПРИВЕТ привет", [2]int{2, 3}},
-		{"OLÉ%_ answer", [2]int{4, 5}},
+		{"café CAFÉ", [2]int{0, 1}, false},
+		{"CAFÉ café", [2]int{0, 1}, false},
+		{"CAFÉ ready", [2]int{0, 1}, false},
+		{"ready CAFÉ", [2]int{0, 1}, false},
+		{"привет ПРИВЕТ", [2]int{2, 3}, false},
+		{"ПРИВЕТ привет", [2]int{2, 3}, false},
+		{"OLÉ%_ answer", [2]int{4, 5}, false},
+		{"\u212Aelvin kelvin", [2]int{6, 7}, false},
+		{"kelvin \u212Aelvin", [2]int{6, 7}, false},
+		{"\u0130tem item second", [2]int{8, 9}, false},
+		{"item \u0130tem second", [2]int{8, 9}, false},
+		{"\u0130tem third", [2]int{10, 11}, false},
+		{"\u1C8A\u1C8A\u1C8A", [2]int{12, 13}, true},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
 			f := ContentSearchFilter{Pattern: tc.pattern, Mode: "terms", Limit: 50, IncludeOneShot: true}
@@ -586,13 +606,17 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 			indexed, err := d.termsIndexQueries(t.Context(), snapshot.tx, f, terms)
 			require.NoError(t, err)
 			_, ok := termsAnchorTerm(terms, indexed)
-			require.True(t, ok)
+			require.Equal(t, !tc.scan, ok)
 			for _, index := range []map[string]termsIndexEntry{nil, indexed} {
 				page, err := d.termsSearchPage(t.Context(), snapshot.tx, f, terms, index)
 				require.NoError(t, err)
 				require.Len(t, page.Matches, 1)
 				assert.Equal(t, tc.want, page.Matches[0].OrdinalRange)
 			}
+			page, err := d.SearchContent(t.Context(), f)
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Equal(t, tc.want, page.Matches[0].OrdinalRange)
 		})
 	}
 	indexed, err := d.termsIndexQueries(t.Context(), snapshot.tx, ContentSearchFilter{}, []string{"fix", "kind", "like", "think", "ticket", "привет"})
@@ -604,6 +628,40 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 			ParseContentSearchTerms(pattern), nil)
 		require.NoError(t, err)
 		assert.Empty(t, page.Matches, pattern)
+	}
+}
+
+// TestTermsTrigramSafeMatchesSQLite proves termsTrigramSafe against the bundled
+// SQLite over every rune: a safe rune folds to the same trigram token as the
+// rune Go lower-cases it to.
+func TestTermsTrigramSafeMatchesSQLite(t *testing.T) {
+	probe, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, probe.Close()) })
+	probe.SetMaxOpenConns(1)
+	_, err = probe.ExecContext(t.Context(), `CREATE VIRTUAL TABLE fold USING fts5(x, tokenize='trigram')`)
+	require.NoError(t, err)
+	var unfolded []string
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		lower := unicode.ToLower(r)
+		if lower == r || !utf8.ValidRune(r) || !termsTrigramSafe(r) {
+			continue
+		}
+		_, err = probe.ExecContext(t.Context(), `INSERT OR REPLACE INTO fold(rowid, x) VALUES (1, ?)`, strings.Repeat(string(r), 3))
+		require.NoError(t, err)
+		var found int
+		require.NoError(t, probe.QueryRowContext(t.Context(),
+			`SELECT count(*) FROM fold WHERE fold MATCH ?`, `"`+strings.Repeat(string(lower), 3)+`"`).Scan(&found))
+		if found == 0 {
+			unfolded = append(unfolded, fmt.Sprintf("U+%04X", r))
+		}
+	}
+	assert.Empty(t, unfolded)
+	for _, r := range "aKkéЯя\u1ec7" {
+		assert.True(t, termsTrigramSafe(r), string(r))
+	}
+	for _, r := range "iI\u0130\u1c89\u1c8a" {
+		assert.False(t, termsTrigramSafe(r), string(r))
 	}
 }
 

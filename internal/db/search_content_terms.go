@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"unicode"
 )
 
 // termsSnippetSeparator joins the per-term windows of a terms snippet when
@@ -13,30 +15,81 @@ import (
 const termsSnippetSeparator = " ... "
 
 // ParseContentSearchTerms returns de-duplicated whitespace-separated literal
-// terms while preserving first-seen spelling and order.
+// terms in first-seen order. Spellings that differ only by case collapse into
+// one term, keeping the first spelling unless a later one is non-ASCII: SQLite
+// matches only non-ASCII spellings with Go's Unicode case rules, so the
+// surviving spelling must not depend on the order of the pattern.
 func ParseContentSearchTerms(pattern string) []string {
 	fields := strings.Fields(pattern)
-	seen := make(map[string]struct{}, len(fields))
+	seen := make(map[string]int, len(fields))
 	terms := make([]string, 0, len(fields))
 	for _, field := range fields {
 		key := strings.ToLower(field)
-		if _, ok := seen[key]; ok {
-			continue
+		i, ok := seen[key]
+		if !ok {
+			seen[key] = len(terms)
+			terms = append(terms, field)
+		} else if isASCIITerm(terms[i]) && !isASCIITerm(field) {
+			terms[i] = field
 		}
-		seen[key] = struct{}{}
-		terms = append(terms, field)
 	}
 	return terms
 }
 
+func isASCIITerm(term string) bool {
+	return strings.IndexFunc(term, func(r rune) bool { return r > unicode.MaxASCII }) < 0
+}
+
 // termsContainsPredicate keeps SQLite's native LIKE path for ASCII terms.
 func termsContainsPredicate(b *QueryBuilder, col, term string) string {
-	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
-		return r > 127
-	}) >= 0 {
+	if b.dialect.name == "sqlite" && !isASCIITerm(term) {
 		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
 	}
 	return b.ContainsPredicate(col, term)
+}
+
+// sqliteFoldsLikeGo reports whether SQLite's trigram tokenizer folds r to the
+// token of its Go lower-case form. SQLite's fold table is older than Go's: it
+// leaves the pairs from U+0528 and U+037F on unfolded and keeps dotted I,
+// which Go lowers to i, distinct from i. TestTermsTrigramSafeMatchesSQLite
+// checks this against the bundled SQLite.
+func sqliteFoldsLikeGo(r rune) bool {
+	return r < 0x528 && r != 0x130 && r != 0x37f ||
+		r >= 0x1e00 && r < 0x1f00 || r >= 0x2126 && r <= 0x212b
+}
+
+// termsUnfoldedLower holds the lower-case runes that some case variant SQLite
+// does not fold to them.
+var termsUnfoldedLower = sync.OnceValue(func() map[rune]bool {
+	unfolded := make(map[rune]bool)
+	for _, cr := range unicode.CaseRanges {
+		for r := rune(cr.Lo); r <= rune(cr.Hi); r++ {
+			if l := unicode.ToLower(r); !sqliteFoldsLikeGo(r) {
+				unfolded[l] = true
+			}
+		}
+	}
+	return unfolded
+})
+
+// termsTrigramSafe reports whether every rune that Go lower-casing equates
+// with r folds to one SQLite trigram token, so an index lookup on r cannot
+// miss a message Go matches.
+func termsTrigramSafe(r rune) bool {
+	l := unicode.ToLower(r)
+	return sqliteFoldsLikeGo(l) && !termsUnfoldedLower()[l]
+}
+
+// termsIndexQuery returns the trigram query for a term. An ASCII term matches
+// by LIKE, which SQLite's folding covers, so every trigram can be used; any
+// other term is matched by Go, so only runs of safely folded runes can be.
+func termsIndexQuery(term string) (string, bool) {
+	if isASCIITerm(term) {
+		return substringIndexQuery(term)
+	}
+	return substringIndexQuery(strings.FieldsFunc(term, func(r rune) bool {
+		return !termsTrigramSafe(r)
+	})...)
 }
 
 // ValidateTermsFilter validates the message-only, scope-aware terms mode.
