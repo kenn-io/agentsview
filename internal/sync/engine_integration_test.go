@@ -19198,14 +19198,27 @@ func TestIncrementalSync_ClaudeIncompleteRewriteStoragePolicies(t *testing.T) {
 }
 
 func TestIncrementalSync_ClaudeIncompleteMergedFinalMessage(t *testing.T) {
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage, config.ArchiveContentTranscripts} {
-		t.Run(string(policy), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		policy   config.ArchiveContent
+		lastText string
+	}{
+		{"full additive", config.ArchiveContentFull, " response"},
+		{"usage additive", config.ArchiveContentUsage, " response"},
+		{"transcripts additive", config.ArchiveContentTranscripts, " response"},
+		{"full equal text", config.ArchiveContentFull, "partial"},
+		{"usage equal text", config.ArchiveContentUsage, "partial"},
+		{"transcripts equal text", config.ArchiveContentTranscripts, "partial"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.policy
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			env.db.SetArchiveContent(policy)
 			env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ArchiveContent: policy})
 			first := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"question"}}`
 			part := `{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"partial"}],"usage":{"input_tokens":1,"output_tokens":10}}}`
 			last := `{"type":"assistant","timestamp":"2024-01-01T00:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":" response"}],"usage":{"input_tokens":1,"output_tokens":20}}}`
+			last = strings.Replace(last, `"text":" response"`, `"text":"`+tc.lastText+`"`, 1)
 			original := testjsonl.JoinJSONL(first, part, last)
 			path := env.writeClaudeSession(t, "proj", "merged-rewrite.jsonl", original)
 			require.Zero(t, env.engine.SyncAll(t.Context(), nil).Failed)

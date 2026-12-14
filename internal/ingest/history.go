@@ -104,10 +104,10 @@ func ReconcileProviderHistory(
 				}
 				if i == len(projected)-1 && msg.Role == old.Role && msg.ClaudeMessageID != "" && msg.ClaudeMessageID == old.ClaudeMessageID && strings.HasPrefix(old.Content, msg.Content) {
 					if len(projected) == len(prior.Messages) {
-						// Usage-only archives have no content to compare. Distinct source
-						// records identify a partial merged response in that policy.
+						// A later source record can carry usage even when its text
+						// duplicates an earlier snapshot of the same response.
 						matches = len(msg.Content) < len(old.Content) ||
-							(options.ArchiveContent.UsageOnly() && msg.SourceUUID != "" && old.SourceUUID != "" && msg.SourceUUID != old.SourceUUID)
+							(msg.SourceUUID != "" && old.SourceUUID != "" && msg.SourceUUID != old.SourceUUID)
 					}
 					continue
 				}
