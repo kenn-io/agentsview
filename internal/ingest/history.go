@@ -141,7 +141,7 @@ func ReconcileProviderHistory(
 		if candidate.Parsed.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
 			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
 		}
-		if grokMessagesHaveCompactBoundary(candidate.Messages) {
+		if slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary }) {
 			return reconcileGrokAgentHostCompactionArchive(ctx, candidate, *prior, options, result)
 		}
 		return result, ctx.Err()
@@ -196,15 +196,6 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
-}
-
-func grokMessagesHaveCompactBoundary(messages []db.Message) bool {
-	for i := range messages {
-		if messages[i].IsCompactBoundary {
-			return true
-		}
-	}
-	return false
 }
 
 // reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x
@@ -276,93 +267,92 @@ func reconcileGrokAgentHostCompactionArchive(
 		return result, ctx.Err()
 	}
 
-	firstBoundaryIdx := -1
-	for i := range candidate.Messages {
-		if candidate.Messages[i].IsCompactBoundary {
-			firstBoundaryIdx = i
-			break
+	// A previous import may start at a later summary. Replace the tail
+	// from the first shared summary, including anything newly recovered
+	// before it. Without a shared summary only the first segment overlaps.
+	fresh := candidate.Messages
+	boundaries := make(map[string]int)
+	cut := len(fresh)
+	for i, m := range fresh {
+		if m.IsCompactBoundary {
+			cut = min(cut, i)
+			boundaries[m.SourceUUID] = i
 		}
 	}
-	if firstBoundaryIdx < 0 {
-		return result, ctx.Err()
-	}
-	boundary := candidate.Messages[firstBoundaryIdx]
-
-	// Locate the same compaction boundary in prior when refreshing an already-
-	// compacted session so the post-boundary suffix is replaced idempotently.
-	priorBoundaryIdx := -1
-	for i := range prior.Messages {
-		pm := prior.Messages[i]
-		if !pm.IsCompactBoundary {
-			continue
-		}
-		if boundary.SourceUUID != "" && pm.SourceUUID != "" {
-			if pm.SourceUUID == boundary.SourceUUID {
-				priorBoundaryIdx = i
-				break
-			}
-			continue
-		}
-		if pm.Content == boundary.Content {
-			priorBoundaryIdx = i
-			break
-		}
-	}
-
 	prefix := prior.Messages
-	suffix := candidate.Messages
-	if priorBoundaryIdx >= 0 {
-		prefix = prior.Messages[:priorBoundaryIdx]
-		suffix = candidate.Messages[firstBoundaryIdx:]
+	for i, m := range prefix {
+		if at, ok := boundaries[m.SourceUUID]; m.IsCompactBoundary && ok {
+			prefix, cut = prefix[:i], at
+			break
+		}
 	}
 	if len(prefix) == 0 {
 		return result, ctx.Err()
 	}
 
-	prefixAllUUIDCounts := make(map[string]int, len(prefix))
-	prefixUserUUIDCounts := make(map[string]int, len(prefix))
-	replyCounts := make(map[string]int)
-	for i := range prefix {
-		uuid := prefix[i].SourceUUID
-		if uuid == "" {
+	// Prefer fresh rows (including completed tools) at each overlap.
+	// Legacy rows lack blob IDs. Match their stored text in order, once
+	// per occurrence, retaining any archive-only rows between matches.
+	byID := make(map[string]int, cut)
+	type textKey struct{ role, content string }
+	byText := make(map[textKey][]int)
+	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, func(m db.Message) bool { return m.SourceUUID == "" })
+	for i, m := range fresh[:cut] {
+		byID[m.SourceUUID] = i
+		if legacy {
+			key := textKey{m.Role, db.SanitizeUTF8(m.Content)}
+			byText[key] = append(byText[key], i)
+		}
+	}
+	merged := make([]db.Message, 0, len(fresh))
+	next := 0
+	for _, old := range prefix {
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			if options.ArchiveContent.UsageOnly() && cut > 0 {
+				continue // 1.x usage rows have neither text nor identity.
+			}
+			key := textKey{old.Role, old.Content}
+			positions := byText[key]
+			for len(positions) > 0 && positions[0] < next {
+				positions = positions[1:]
+			}
+			byText[key] = positions
+			found = len(positions) > 0
+			if found {
+				at = positions[0]
+			}
+		}
+		if found && at >= next {
+			merged = append(merged, fresh[next:at+1]...)
+			next = at + 1
+		} else {
+			merged = append(merged, old)
+		}
+	}
+	merged = append(merged, fresh[next:cut]...)
+
+	// A shortened snapshot can replay an old prompt after the summary.
+	// Identical replies are separate occurrences, including across a join.
+	prompts := make(map[string]bool)
+	replies := make(map[string]int)
+	for _, m := range merged {
+		if m.Role == "user" && !m.IsSystem {
+			prompts[m.SourceUUID] = true
+		} else if m.Role == "assistant" {
+			base, _, _ := strings.Cut(m.SourceUUID, "#")
+			replies[base]++
+		}
+	}
+	for _, m := range fresh[cut:] {
+		if m.Role == "user" && !m.IsSystem && prompts[m.SourceUUID] {
 			continue
 		}
-		prefixAllUUIDCounts[uuid]++
-		if prefix[i].Role == "user" && !prefix[i].IsSystem {
-			prefixUserUUIDCounts[uuid]++
-		} else if prefix[i].Role == "assistant" {
-			base, _, _ := strings.Cut(uuid, "#")
-			replyCounts[base]++
-		}
-	}
-
-	// After a boundary only user prompts are replayed. Keep identical
-	// replies and continue the parser's occurrence numbering across the
-	// archive join so a pin on the original reply remains unambiguous.
-	boundaryOffset := 0
-	if priorBoundaryIdx < 0 {
-		boundaryOffset = firstBoundaryIdx
-	}
-	merged := make([]db.Message, 0, len(prefix)+len(suffix))
-	merged = append(merged, prefix...)
-	for i := range suffix {
-		m := suffix[i]
-		if m.SourceUUID != "" {
-			if i < boundaryOffset {
-				if prefixAllUUIDCounts[m.SourceUUID] > 0 {
-					prefixAllUUIDCounts[m.SourceUUID]--
-					continue
-				}
-			} else if m.Role == "user" && !m.IsSystem && prefixUserUUIDCounts[m.SourceUUID] > 0 {
-				prefixUserUUIDCounts[m.SourceUUID]--
-				continue
-			}
-			if m.Role == "assistant" {
-				base, _, _ := strings.Cut(m.SourceUUID, "#")
-				replyCounts[base]++
-				if n := replyCounts[base]; n > 1 {
-					m.SourceUUID = base + "#" + strconv.Itoa(n)
-				}
+		if m.Role == "assistant" && m.SourceUUID != "" {
+			base, _, _ := strings.Cut(m.SourceUUID, "#")
+			replies[base]++
+			if n := replies[base]; n > 1 {
+				m.SourceUUID = base + "#" + strconv.Itoa(n)
 			}
 		}
 		merged = append(merged, m)

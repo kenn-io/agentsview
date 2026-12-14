@@ -1,15 +1,18 @@
 package parser
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +30,7 @@ const (
 )
 
 type grokAgentHostMeta struct {
+	Origin         string   `json:"origin"`
 	CreatedAtMs    int64    `json:"createdAtMs"`
 	UpdatedAtMs    int64    `json:"updatedAtMs"`
 	Title          string   `json:"title"`
@@ -103,6 +107,7 @@ func ParseGrokAgentHostSession(
 		return ParseResult{}, err
 	}
 
+	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
 			filepath.Join(legacy, "usage.json"), sessionID, startedAt, endedAt,
@@ -112,12 +117,22 @@ func ParseGrokAgentHostSession(
 		}
 		// Older 1.x builds recorded turn usage in updates.jsonl.
 		if len(previous) == 0 {
-			previous, err = parseGrokUsageEvents(ctx, filepath.Join(legacy, "updates.jsonl"), sessionID, "", startedAt, endedAt)
+			summary, err := os.ReadFile(filepath.Join(legacy, "summary.json"))
+			if err != nil {
+				return ParseResult{}, err
+			}
+			previous, err = parseGrokUsageEvents(
+				ctx, filepath.Join(legacy, "updates.jsonl"), sessionID,
+				decodeGrokSummary(summary).ModelID, startedAt, endedAt,
+			)
 			if err != nil {
 				return ParseResult{}, err
 			}
 		}
+		keepLegacyUsage = len(previous) == 0
+		turns := make(map[string]struct{})
 		for i := range previous {
+			turns[strings.TrimSuffix(previous[i].DedupKey, ":"+previous[i].Model)] = struct{}{}
 			// The unified store starts its turn numbering over at one.
 			previous[i].DedupKey = "legacy:" + previous[i].DedupKey
 			if ts := grokParseTime(previous[i].OccurredAt); !ts.IsZero() && (startedAt.IsZero() || ts.Before(startedAt)) {
@@ -125,7 +140,7 @@ func ParseGrokAgentHostSession(
 			}
 		}
 		usageEvents = append(previous, usageEvents...)
-		usageMeta.TurnCount += oldMeta.TurnCount
+		usageMeta.TurnCount += max(oldMeta.TurnCount, len(turns))
 	}
 
 	messages, hasCompaction, err := parseGrokAgentHostSQLite(
@@ -144,9 +159,17 @@ func ParseGrokAgentHostSession(
 			endedAt = candidate
 		}
 	}
+	var firstPrompt string
+	userMessageCount := 0
 	for _, msg := range messages {
 		if msg.Timestamp.After(endedAt) {
 			endedAt = msg.Timestamp
+		}
+		if msg.Role == RoleUser && !msg.IsSystem && strings.TrimSpace(msg.Content) != "" {
+			userMessageCount++
+			if firstPrompt == "" {
+				firstPrompt = strings.TrimSpace(msg.Content)
+			}
 		}
 	}
 
@@ -166,40 +189,15 @@ func ParseGrokAgentHostSession(
 	}
 
 	sessionName := strings.TrimSpace(meta.Title)
-	firstPrompt := ""
-	for _, msg := range messages {
-		if msg.Role == RoleUser && !msg.IsSystem &&
-			strings.TrimSpace(msg.Content) != "" {
-			firstPrompt = strings.TrimSpace(msg.Content)
-			break
-		}
-	}
-	if firstPrompt == "" {
-		firstPrompt = sessionName
-	}
-
-	userMessageCount := 0
-	messageCount := 0
-	countsAuthoritative := false
+	firstPrompt = cmp.Or(firstPrompt, sessionName)
+	messageCount := len(messages)
+	countsAuthoritative := messageCount == 0
 	transcriptFidelity := TranscriptFidelityFull
 	sourceVersion := "grok-agent-host-v1"
-	// Compaction replaces the root's message list with a summary plus retained
-	// prompts; avoid replacing stored pre-compaction history when a compaction
-	// boundary is present.
-	replacesStored := len(messages) > 0 && !hasCompaction
-
-	if len(messages) > 0 {
-		for _, msg := range messages {
-			messageCount++
-			if msg.Role == RoleUser && !msg.IsSystem &&
-				strings.TrimSpace(msg.Content) != "" {
-				userMessageCount++
-			}
-		}
-	} else {
+	replacesStored := messageCount > 0 && !hasCompaction
+	if countsAuthoritative {
 		transcriptFidelity = TranscriptFidelitySummary
 		sourceVersion = "grok-agent-host-summary-v1"
-		countsAuthoritative = true
 		switch {
 		case usageMeta.TurnCount > 0:
 			userMessageCount = usageMeta.TurnCount
@@ -235,6 +233,7 @@ func ParseGrokAgentHostSession(
 			MessageCount:        messageCount,
 			UserMessageCount:    userMessageCount,
 			CountsAuthoritative: countsAuthoritative,
+			KeepGrokLegacyUsage: keepLegacyUsage,
 			File: FileInfo{
 				Path:  metaPath,
 				Size:  info.Size(),
@@ -268,7 +267,7 @@ func parseGrokAgentHostUsageFile(
 	if err != nil {
 		return nil, grokAgentHostUsageMeta{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, grokAgentHostUsageMeta{}, nil
 	}
 	if !gjson.ValidBytes(data) {
@@ -285,86 +284,40 @@ func parseGrokAgentHostUsageFile(
 	if fallbackTime == "" {
 		fallbackTime = timeString(startedAt, time.Time{})
 	}
-
-	turns := root.Get("turns")
-	if !turns.IsArray() {
-		return nil, meta, nil
+	turns := root.Get("turns").Array()
+	if meta.TurnCount == 0 {
+		meta.TurnCount = len(turns)
 	}
-
 	var events []ParsedUsageEvent
-	var parseErr error
-	turnIdx := 0
-	turns.ForEach(func(_, turn gjson.Result) bool {
-		turnIdx++
-		if !turn.IsObject() {
-			return true
-		}
+	for i, turn := range turns {
 		ended := grokParseTime(turn.Get("endedAt").Str)
 		if ended.After(meta.LatestTurnAt) {
 			meta.LatestTurnAt = ended
 		}
-
-		modelUsage := turn.Get("modelUsage")
-		if !modelUsage.IsObject() {
-			return true
-		}
-
-		// Sort model keys for deterministic event ordering.
-		var models []string
-		modelUsage.ForEach(func(model, modelData gjson.Result) bool {
-			if strings.TrimSpace(model.Str) != "" && modelData.IsObject() {
-				models = append(models, model.Str)
-			}
-			return true
-		})
-		if len(models) == 0 {
-			return true
-		}
-		sort.Strings(models)
-
 		turnNum := int(turn.Get("turnNumber").Int())
 		if turnNum <= 0 {
-			turnNum = turnIdx
+			turnNum = i + 1
 		}
 		turnKey := fmt.Sprintf("turn-%d", turnNum)
-
-		occurredAt := timeString(ended, time.Time{})
-		if occurredAt == "" {
-			occurredAt = fallbackTime
-		}
-
-		for _, model := range models {
-			modelData := modelUsage.Get(gjson.Escape(model))
-			ev, err := grokAgentHostUsageEvent(sessionID, model, turnKey, modelData, occurredAt)
+		occurredAt := cmp.Or(timeString(ended, time.Time{}), fallbackTime)
+		models := turn.Get("modelUsage").Map()
+		for _, model := range slices.Sorted(maps.Keys(models)) {
+			usage := models[model]
+			if strings.TrimSpace(model) == "" || !usage.IsObject() {
+				continue
+			}
+			ev, err := grokUsageEvent(sessionID, model, turnKey, usage, occurredAt)
 			if err != nil {
-				parseErr = err
-				return false
+				return nil, grokAgentHostUsageMeta{}, err
+			}
+			if creation := int(usage.Get("cacheCreationTokens").Int()); creation > 0 {
+				ev.CacheCreationInputTokens = creation
+				ev.InputTokens = max(ev.InputTokens-creation, 0)
 			}
 			events = append(events, ev)
 		}
-		return true
-	})
-	if parseErr != nil {
-		return nil, grokAgentHostUsageMeta{}, parseErr
-	}
-	if meta.TurnCount == 0 && turnIdx > 0 {
-		meta.TurnCount = turnIdx
 	}
 	return events, meta, nil
-}
-
-func grokAgentHostUsageEvent(
-	sessionID, model, turnKey string, usage gjson.Result, occurredAt string,
-) (ParsedUsageEvent, error) {
-	ev, err := grokUsageEvent(sessionID, model, turnKey, usage, occurredAt)
-	if err != nil {
-		return ParsedUsageEvent{}, err
-	}
-	if cacheCreation := int(usage.Get("cacheCreationTokens").Int()); cacheCreation > 0 {
-		ev.CacheCreationInputTokens = cacheCreation
-		ev.InputTokens = max(ev.InputTokens-cacheCreation, 0)
-	}
-	return ev, nil
 }
 
 func parseGrokAgentHostSQLite(
@@ -428,21 +381,9 @@ func parseGrokAgentHostSQLite(
 		return nil, false, fmt.Errorf("decode root blob %s from %s: %w", rootHex, sqlitePath, err)
 	}
 
-	var msgIDs []string
-	var turnIDs, compactionIDs []string
-	for _, f := range rootFields {
-		if f.Wire != pbWireBytes || len(f.Bytes) != 32 {
-			continue
-		}
-		switch f.Number {
-		case grokAgentHostRootMessagesField:
-			msgIDs = append(msgIDs, hex.EncodeToString(f.Bytes))
-		case grokAgentHostRootTurnsField:
-			turnIDs = append(turnIDs, hex.EncodeToString(f.Bytes))
-		case grokAgentHostRootCompactionsField:
-			compactionIDs = append(compactionIDs, hex.EncodeToString(f.Bytes))
-		}
-	}
+	msgIDs := grokBlobIDs(rootFields, grokAgentHostRootMessagesField)
+	turnIDs := grokBlobIDs(rootFields, grokAgentHostRootTurnsField)
+	compactionIDs := grokBlobIDs(rootFields, grokAgentHostRootCompactionsField)
 	if len(msgIDs) == 0 {
 		return nil, false, nil
 	}
@@ -460,23 +401,13 @@ func parseGrokAgentHostSQLite(
 			if err != nil {
 				return nil, false, fmt.Errorf("decode compaction %s: %w", id, err)
 			}
-			var summary string
-			for _, f := range fields {
-				if f.Wire != pbWireBytes || len(f.Bytes) != 32 {
-					continue
-				}
-				switch f.Number {
-				case 1:
-					prefix = append(prefix, hex.EncodeToString(f.Bytes))
-				case 4:
-					summary = hex.EncodeToString(f.Bytes)
-				}
-			}
-			if summary == "" {
+			prefix = append(prefix, grokBlobIDs(fields, 1)...)
+			summary := grokBlobIDs(fields, 4)
+			if len(summary) == 0 {
 				return nil, false, fmt.Errorf("missing Grok compaction summary in %s", id)
 			}
 			if i < len(compactionIDs)-1 {
-				prefix = append(prefix, summary)
+				prefix = append(prefix, summary[0])
 			}
 		}
 		msgIDs = append(prefix, msgIDs...)
@@ -516,6 +447,16 @@ func readGrokAgentHostItemJSON(
 		return gjson.Result{}, nil
 	}
 	return gjson.ParseBytes(raw), nil
+}
+
+func grokBlobIDs(fields []agProtoField, number int) []string {
+	var ids []string
+	for _, f := range fields {
+		if f.Number == number && len(f.Bytes) == 32 {
+			ids = append(ids, hex.EncodeToString(f.Bytes))
+		}
+	}
+	return ids
 }
 
 func readGrokAgentHostBlobs(
@@ -593,9 +534,17 @@ func loadGrokAgentHostTiming(
 	var parts []grokAgentHostTurnPart
 	var innerIDs []string
 	for _, turnID := range turnIDs {
-		part, ok := decodeGrokAgentHostTurnPart(turnBlobs[turnID])
-		if !ok {
+		fields, err := agProtoParse(turnBlobs[turnID])
+		if err != nil {
 			continue
+		}
+		turn, _ := agProtoFind(fields, 1)
+		part := grokAgentHostTurnPart{
+			requestID:   agProtoNestedString(turn, 3),
+			stepBlobIDs: grokBlobIDs(turn.Nested, 2),
+		}
+		if ids := grokBlobIDs(turn.Nested, 1); len(ids) > 0 {
+			part.promptBlobID = ids[0]
 		}
 		parts = append(parts, part)
 		if part.promptBlobID != "" {
@@ -612,8 +561,8 @@ func loadGrokAgentHostTiming(
 	textCounts := make(map[string]int)
 	for _, part := range parts {
 		if part.promptBlobID != "" && part.requestID != "" {
-			if ts := decodeGrokAgentHostPromptMs(innerBlobs[part.promptBlobID]); ts > 0 {
-				timing.Prompts[part.requestID] = ts
+			if prompt, err := agProtoParse(innerBlobs[part.promptBlobID]); err == nil {
+				timing.Prompts[part.requestID] = grokProtoMillis(prompt, 25, 26)
 			}
 		}
 
@@ -642,23 +591,28 @@ func applyGrokAgentHostStep(
 		return
 	}
 
-	if thought, ok := decodeGrokAgentHostThoughtStep(stepFields); ok {
-		*pending = append(*pending, thought)
+	thought, _ := agProtoFind(stepFields, 3)
+	if text := strings.TrimSpace(agProtoNestedString(thought, 1)); text != "" {
+		*pending = append(*pending, grokAgentHostStepThought{Text: text, StartedMs: grokProtoMillis(thought.Nested, 3)})
 		return
 	}
 
 	stepKey := ""
-	if said, tsMs, ok := decodeGrokAgentHostAssistantStep(stepFields); ok {
+	if said, ts, ok := decodeCursorStoreAssistantMessage(stepFields); ok {
 		baseKey := requestID + "\n" + said
-		occ := textCounts[baseKey]
-		textCounts[baseKey] = occ + 1
-		stepKey = fmt.Sprintf("text:%d:%s", occ, said)
-		if tsMs > 0 {
-			timing.Texts[requestID+"\n"+stepKey] = tsMs
+		stepKey = fmt.Sprintf("text:%d:%s", textCounts[baseKey], said)
+		textCounts[baseKey]++
+		if !ts.IsZero() {
+			timing.Texts[requestID+"\n"+stepKey] = ts.UnixMilli()
 		}
-	} else if callID, ct, ok := decodeGrokAgentHostToolStep(stepFields); ok {
-		timing.Calls[callID] = ct
-		stepKey = "call:" + callID
+	} else if tool, ok := agProtoFind(stepFields, 2); ok {
+		if callID := agProtoNestedString(tool, 57); callID != "" {
+			timing.Calls[callID] = grokAgentHostCallTiming{
+				StartedMs:   grokProtoMillis(tool.Nested, 59),
+				CompletedMs: grokProtoMillis(tool.Nested, 60),
+			}
+			stepKey = "call:" + callID
+		}
 	}
 
 	if stepKey != "" && len(*pending) > 0 {
@@ -668,159 +622,14 @@ func applyGrokAgentHostStep(
 	}
 }
 
-func decodeGrokAgentHostThoughtStep(fields []agProtoField) (grokAgentHostStepThought, bool) {
-	thoughtField, ok := agProtoFind(fields, 3)
-	if !ok {
-		return grokAgentHostStepThought{}, false
-	}
-	inner, ok := grokAgentHostNestedFields(thoughtField)
-	if !ok {
-		return grokAgentHostStepThought{}, false
-	}
-	textField, ok := agProtoFind(inner, 1)
-	if !ok {
-		return grokAgentHostStepThought{}, false
-	}
-	said, ok := agProtoString(textField)
-	if !ok || strings.TrimSpace(said) == "" {
-		return grokAgentHostStepThought{}, false
-	}
-	var startedMs int64
-	if tsField, ok := agProtoFind(inner, 3); ok {
-		if ts, ok := cursorStoreTimeMS(tsField.Varint); ok {
-			startedMs = ts.UnixMilli()
-		}
-	}
-	return grokAgentHostStepThought{Text: said, StartedMs: startedMs}, true
-}
-
-func decodeGrokAgentHostAssistantStep(fields []agProtoField) (string, int64, bool) {
-	assistField, ok := agProtoFind(fields, 1)
-	if !ok {
-		return "", 0, false
-	}
-	inner, ok := grokAgentHostNestedFields(assistField)
-	if !ok {
-		return "", 0, false
-	}
-	said := ""
-	if textField, ok := agProtoFind(inner, 1); ok {
-		if s, ok := agProtoString(textField); ok {
-			said = s
-		}
-	}
-	var tsMs int64
-	if tsField, ok := agProtoFind(inner, 2); ok {
-		if ts, ok := cursorStoreTimeMS(tsField.Varint); ok {
-			tsMs = ts.UnixMilli()
-		}
-	}
-	return said, tsMs, true
-}
-
-func decodeGrokAgentHostToolStep(fields []agProtoField) (string, grokAgentHostCallTiming, bool) {
-	toolField, ok := agProtoFind(fields, 2)
-	if !ok {
-		return "", grokAgentHostCallTiming{}, false
-	}
-	inner, ok := grokAgentHostNestedFields(toolField)
-	if !ok {
-		return "", grokAgentHostCallTiming{}, false
-	}
-	idField, ok := agProtoFind(inner, 57)
-	if !ok {
-		return "", grokAgentHostCallTiming{}, false
-	}
-	callID, ok := agProtoString(idField)
-	if !ok || strings.TrimSpace(callID) == "" {
-		return "", grokAgentHostCallTiming{}, false
-	}
-	var ct grokAgentHostCallTiming
-	if startedField, ok := agProtoFind(inner, 59); ok {
-		if ts, ok := cursorStoreTimeMS(startedField.Varint); ok {
-			ct.StartedMs = ts.UnixMilli()
-		}
-	}
-	if doneField, ok := agProtoFind(inner, 60); ok {
-		if ts, ok := cursorStoreTimeMS(doneField.Varint); ok {
-			ct.CompletedMs = ts.UnixMilli()
-		}
-	}
-	return callID, ct, true
-}
-
-func decodeGrokAgentHostPromptMs(blob []byte) int64 {
-	if len(blob) == 0 {
-		return 0
-	}
-	fields, err := agProtoParse(blob)
-	if err != nil {
-		return 0
-	}
-	for _, fieldNum := range []int{25, 26} {
-		if f, ok := agProtoFind(fields, fieldNum); ok {
-			if ts, ok := cursorStoreTimeMS(f.Varint); ok {
-				return ts.UnixMilli()
-			}
+func grokProtoMillis(fields []agProtoField, numbers ...int) int64 {
+	for _, number := range numbers {
+		field, _ := agProtoFind(fields, number)
+		if ts, ok := cursorStoreTimeMS(field.Varint); ok {
+			return ts.UnixMilli()
 		}
 	}
 	return 0
-}
-
-func decodeGrokAgentHostTurnPart(blob []byte) (grokAgentHostTurnPart, bool) {
-	if len(blob) == 0 {
-		return grokAgentHostTurnPart{}, false
-	}
-	fields, err := agProtoParse(blob)
-	if err != nil {
-		return grokAgentHostTurnPart{}, false
-	}
-	agentTurn, ok := agProtoFind(fields, 1)
-	if !ok {
-		return grokAgentHostTurnPart{}, false
-	}
-	turnFields, ok := grokAgentHostNestedFields(agentTurn)
-	if !ok {
-		return grokAgentHostTurnPart{}, false
-	}
-	var part grokAgentHostTurnPart
-	for _, f := range turnFields {
-		switch f.Number {
-		case 1:
-			if f.Wire == pbWireBytes && len(f.Bytes) == 32 && part.promptBlobID == "" {
-				part.promptBlobID = hex.EncodeToString(f.Bytes)
-			}
-		case 2:
-			if f.Wire == pbWireBytes && len(f.Bytes) == 32 {
-				part.stepBlobIDs = append(part.stepBlobIDs, hex.EncodeToString(f.Bytes))
-			}
-		case 3:
-			if s, ok := agProtoString(f); ok && strings.TrimSpace(s) != "" {
-				part.requestID = s
-			}
-		}
-	}
-	if part.promptBlobID == "" && len(part.stepBlobIDs) == 0 && part.requestID == "" {
-		return grokAgentHostTurnPart{}, false
-	}
-	return part, true
-}
-
-func grokAgentHostNestedFields(f agProtoField) ([]agProtoField, bool) {
-	if f.Wire != pbWireBytes {
-		return nil, false
-	}
-	if f.Nested != nil {
-		return f.Nested, true
-	}
-	if len(f.Bytes) == 0 {
-		return nil, false
-	}
-	fields, err := agProtoParse(f.Bytes)
-	if err != nil {
-		return nil, false
-	}
-	return fields, true
 }
 
 func buildGrokAgentHostMessages(
@@ -832,7 +641,6 @@ func buildGrokAgentHostMessages(
 	startedAt time.Time,
 ) ([]ParsedMessage, bool) {
 	var (
-		ordinal        int
 		currentRequest string
 		prevTimestamp  = startedAt
 	)
@@ -878,17 +686,15 @@ func buildGrokAgentHostMessages(
 				currentRequest = reqID
 				ts = grokAgentHostTimeFromMs(timing.Prompts[reqID])
 			}
-			rawContent := root.Get("content")
-			if summary, ok := grokAgentHostCompactionSummary(rawContent); ok {
+			content, summary := grokAgentHostUserContent(root.Get("content"))
+			if summary {
 				segment++
-				boundary := grokCompactBoundary(summary, clampTime(ts))
-				boundary.Ordinal = ordinal
+				boundary := grokCompactBoundary(content, clampTime(ts))
+				boundary.Ordinal = len(messages)
 				boundary.SourceUUID = blobSourceUUID(id)
 				messages = append(messages, boundary)
-				ordinal++
 				continue
 			}
-			content := grokAgentHostUserContent(rawContent)
 			if content == "" {
 				continue
 			}
@@ -899,14 +705,13 @@ func buildGrokAgentHostMessages(
 			}
 			userSegments[id] = segment
 			messages = append(messages, ParsedMessage{
-				Ordinal:       ordinal,
+				Ordinal:       len(messages),
 				Role:          RoleUser,
 				Content:       content,
 				ContentLength: len(content),
 				Timestamp:     clampTime(ts),
 				SourceUUID:    blobSourceUUID(id),
 			})
-			ordinal++
 
 		case "assistant":
 			msg, ok := buildGrokAgentHostAssistantMessage(
@@ -915,7 +720,7 @@ func buildGrokAgentHostMessages(
 			if !ok {
 				continue
 			}
-			msg.Ordinal = ordinal
+			msg.Ordinal = len(messages)
 			msg.SourceUUID = blobSourceUUID(id)
 			msgIdx := len(messages)
 			for ci := range msg.ToolCalls {
@@ -924,7 +729,6 @@ func buildGrokAgentHostMessages(
 				}
 			}
 			messages = append(messages, msg)
-			ordinal++
 
 		case "tool":
 			results := buildGrokAgentHostToolResults(root, timing, clampTime)
@@ -940,13 +744,12 @@ func buildGrokAgentHostMessages(
 					})
 				}
 				messages = append(messages, ParsedMessage{
-					Ordinal:       ordinal,
+					Ordinal:       len(messages),
 					Role:          RoleUser,
 					ContentLength: tr.result.ContentLength,
 					Timestamp:     tr.timestamp,
 					ToolResults:   []ParsedToolResult{tr.result},
 				})
-				ordinal++
 			}
 		}
 	}
@@ -1020,7 +823,7 @@ func buildGrokAgentHostAssistantMessage(
 			case "tool-call":
 				name := strings.TrimSpace(part.Get("toolName").Str)
 				callID := strings.TrimSpace(part.Get("toolCallId").Str)
-				inputJSON := grokAgentHostToolArgsJSON(part.Get("args"))
+				inputJSON := grokRawInputJSON(part.Get("args"))
 				call := ParsedToolCall{
 					ToolUseID: callID,
 					ToolName:  name,
@@ -1161,63 +964,23 @@ func grokAgentHostToolResultFailed(root, part gjson.Result) bool {
 	return false
 }
 
-func grokAgentHostToolArgsJSON(args gjson.Result) string {
-	if !args.Exists() || args.Type == gjson.Null {
-		return ""
-	}
-	if args.Type == gjson.String {
-		return args.Str
-	}
-	return args.Raw
-}
-
-func grokAgentHostCompactionSummary(content gjson.Result) (string, bool) {
-	check := func(text string) (string, bool) {
+// Grok wraps typed prompts in user_query and injects context as other
+// text parts. A summary is a separate system boundary, never a prompt.
+func grokAgentHostUserContent(content gjson.Result) (string, bool) {
+	var queries []string
+	for _, part := range content.Array() {
+		text := part.Str
+		if part.Get("type").Str == "text" {
+			text = part.Get("text").Str
+		}
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(text), grokAgentHostCompactionPrefix); ok {
 			return strings.TrimSpace(rest), true
 		}
-		return "", false
+		if q, ok := grokAgentHostUserQuery(text); ok && q != "" {
+			queries = append(queries, q)
+		}
 	}
-	if content.Type == gjson.String {
-		return check(content.Str)
-	}
-	if content.IsArray() {
-		var found string
-		var ok bool
-		content.ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").Str == "text" {
-				if summary, matched := check(part.Get("text").Str); matched {
-					found = summary
-					ok = true
-					return false
-				}
-			}
-			return true
-		})
-		return found, ok
-	}
-	return "", false
-}
-
-func grokAgentHostUserContent(content gjson.Result) string {
-	switch {
-	case content.Type == gjson.String:
-		q, _ := grokAgentHostUserQuery(content.Str)
-		return q
-	case content.IsArray():
-		var queries []string
-		content.ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").Str == "text" {
-				if q, ok := grokAgentHostUserQuery(part.Get("text").Str); ok && q != "" {
-					queries = append(queries, q)
-				}
-			}
-			return true
-		})
-		return strings.Join(queries, "\n")
-	default:
-		return ""
-	}
+	return strings.Join(queries, "\n"), false
 }
 
 func grokAgentHostUserQuery(text string) (string, bool) {

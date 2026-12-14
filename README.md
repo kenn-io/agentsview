@@ -421,17 +421,10 @@ local Amp thread JSON files.
 | Zed                   | `~/Library/Application Support/Zed/` (macOS)                                                                                                                                                                                                         |
 | Zencoder              | `~/.zencoder/sessions/`                                                                                                                                                                                                                              |
 
-Grok CLI 2.x sessions under `~/.grok/agent-host/sessions/` are read from
-`meta.json` (title, timestamps, workspace), `usage.json` (per-turn token usage
-and models), and `session.sqlite` when present for the full transcript (falling
-back to summary-only mode when `session.sqlite` is absent). Legacy Grok 1.x
-sessions under `~/.grok/sessions/` remain supported from `summary.json`,
-optional `signals.json`, `chat_history.jsonl`, and `updates.jsonl` (rebuilding
-pre-compaction turns and marking compactions). When the same session UUID exists
-in both stores, AgentsView uses the 2.x transcript and includes pre-migration
-usage from the 1.x directory. Keep both directories configured to include those
-turns. Set `GROK_HOME` to re-root both defaults, or `GROK_DIR` /
-`agents.grok.dirs` to override the sessions directory.
+AgentsView imports Grok CLI 2.x transcripts and usage alongside legacy 1.x
+sessions. Keep both directories configured to import usage from before a
+migration. Set `GROK_HOME` to relocate both defaults, or `GROK_DIR` /
+`agents.grok.dirs` to select session directories.
 
 Goose sessions are read from its shared SQLite `sessions.db`, including
 transcript content, thinking, tool calls and results, session relationships,

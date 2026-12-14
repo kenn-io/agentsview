@@ -30,17 +30,13 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	dir1 := filepath.Join(root, idUsageOnly)
 	require.NoError(t, os.MkdirAll(dir1, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir1, "meta.json"), []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000001001",
 		"origin": "cli",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764680400000,
 		"title": "Usage only Grok 2.x",
-		"isArchived": false,
 		"workspacePaths": ["/workspace/project-alpha"]
 	}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir1, "usage.json"), []byte(`{
-		"sessionId": "00000000-0000-4000-8000-000000001001",
 		"updatedAt": "2026-12-02T13:00:00.000Z",
 		"session": {"turnCount": 3, "primaryModelId": "grok-example"},
 		"turns": [
@@ -64,13 +60,10 @@ func TestGrokAgentHostSyncUsageAndTranscript(t *testing.T) {
 	dir2 := filepath.Join(root, idFull)
 	require.NoError(t, os.MkdirAll(dir2, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir2, "meta.json"), []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000001002",
 		"origin": "host-native",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764594000000,
 		"title": "Transcript Grok 2.x",
-		"isArchived": false,
 		"workspacePaths": ["/workspace/project-beta"]
 	}`), 0o644))
 	store := grokfixture.Open(t, filepath.Join(dir2, "session.sqlite"), false)
@@ -165,22 +158,8 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 	walPath := sqlitePath + "-wal"
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 
-	require.NoError(t, os.WriteFile(metaPath, []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000002001",
-		"origin": "cli",
-		"createdAtMs": 1764590400000,
-		"updatedAtMs": 1764590500000,
-		"title": "Incremental Grok 2.x",
-		"workspacePaths": ["/workspace/inc-app"]
-	}`), 0o644))
-	require.NoError(t, os.WriteFile(usagePath, []byte(`{
-		"sessionId": "00000000-0000-4000-8000-000000002001",
-		"turns": [{
-			"turnNumber": 1, "endedAt": "2026-12-01T12:01:00Z",
-			"modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 20, "cachedReadTokens": 100}}
-		}]
-	}`), 0o644))
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{"title":"Incremental Grok 2.x"}`), 0o644))
+	require.NoError(t, os.WriteFile(usagePath, []byte(`{"turns":[]}`), 0o644))
 	writer := grokfixture.Open(t, sqlitePath, true)
 	writer.WriteSnapshot("grok-example", 1764590400000, []string{
 		`{"role":"user","content":"<user_query>First prompt</user_query>"}`,
@@ -279,8 +258,6 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	sharedMeta := filepath.Join(agentHostRoot, sharedID, "meta.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sharedMeta), 0o755))
 	require.NoError(t, os.WriteFile(sharedMeta, []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000003001",
 		"origin": "migrated-from-renderer-cas",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764594000000,
@@ -288,7 +265,6 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 		"workspacePaths": ["/workspace/shared-app"]
 	}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(agentHostRoot, sharedID, "usage.json"), []byte(`{
-		"sessionId": "00000000-0000-4000-8000-000000003001",
 		"turns": [{
 			"turnNumber": 1, "endedAt": "2026-12-01T12:15:00Z",
 			"modelUsage": {"grok-example": {"inputTokens": 900, "outputTokens": 45, "cachedReadTokens": 100}}
@@ -304,8 +280,6 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	unifiedMeta := filepath.Join(agentHostRoot, unifiedOnlyID, "meta.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(unifiedMeta), 0o755))
 	require.NoError(t, os.WriteFile(unifiedMeta, []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000003003",
 		"origin": "cli",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764590500000,
@@ -394,6 +368,15 @@ func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {
 	require.NotNil(t, unifiedOnly)
 	assert.Equal(t, "unified_app", unifiedOnly.Project)
 
+	// Pruning the original files must not delete archived billing records.
+	require.NoError(t, os.Remove(legacyUsage))
+	require.NoError(t, os.Remove(updates))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{legacyUsage}))
+	refreshed, err := database.GetSessionFull(t.Context(), "grok:"+sharedID)
+	require.NoError(t, err)
+	require.NotNil(t, refreshed)
+	assert.Equal(t, 57, refreshed.TotalOutputTokens)
+
 	// Removing the 2.x directory while the older 1.x directory remains must not
 	// let the 1.x copy overwrite the archived 2.x transcript or usage.
 	require.NoError(t, os.RemoveAll(filepath.Dir(sharedMeta)))
@@ -438,8 +421,6 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	writeMeta := func(title string) {
 		t.Helper()
 		require.NoError(t, os.WriteFile(metaPath, []byte(`{
-			"schemaVersion": 1,
-			"sessionId": "`+sessionID+`",
 			"createdAtMs": 1764590400000,
 			"updatedAtMs": 1764590900000,
 			"title": "`+title+`",
@@ -449,7 +430,6 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 
 	writeMeta("Initial full session")
 	require.NoError(t, os.WriteFile(usagePath, []byte(`{
-		"sessionId": "`+sessionID+`",
 		"turns": [{"turnNumber": 1, "endedAt": "2026-12-01T12:01:00Z", "modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 25, "cachedReadTokens": 100}}}]
 	}`), 0o644))
 	store := grokfixture.Open(t, sqlitePath, false)
@@ -478,7 +458,6 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 	// forced reparses must preserve archived messages, signals, and findings.
 	require.NoError(t, os.Remove(sqlitePath))
 	require.NoError(t, os.WriteFile(usagePath, []byte(`{
-		"sessionId": "`+sessionID+`",
 		"turns": [
 			{"turnNumber": 1, "endedAt": "2026-12-01T12:01:00Z", "modelUsage": {"grok-example": {"inputTokens": 500, "outputTokens": 25, "cachedReadTokens": 100}}},
 			{"turnNumber": 2, "endedAt": "2026-12-01T12:05:00Z", "modelUsage": {"grok-example": {"inputTokens": 700, "outputTokens": 40, "cachedReadTokens": 200}}}
@@ -543,12 +522,14 @@ func TestGrokAgentHostSummaryFallbackPreservesArchive(t *testing.T) {
 }
 
 func TestGrokAgentHostCompactionMergesArchivedHistory(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) { checkGrokCompaction(t, policy) })
 	}
 }
 
 func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
+	t.Helper()
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
@@ -562,14 +543,7 @@ func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 	sqlitePath := filepath.Join(sessionDir, "session.sqlite")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
 
-	require.NoError(t, os.WriteFile(metaPath, []byte(`{
-		"schemaVersion": 1,
-		"sessionId": "`+sessionID+`",
-		"createdAtMs": 1764590400000,
-		"updatedAtMs": 1764590500000,
-		"title": "Compacted live session",
-		"workspacePaths": ["/workspace/compact-live"]
-	}`), 0o644))
+	require.NoError(t, os.WriteFile(metaPath, []byte(`{"title":"Compacted live session"}`), 0o644))
 
 	// Initial full import: 6 messages (ordinals 0..5).
 	store := grokfixture.Open(t, sqlitePath, false)

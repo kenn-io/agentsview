@@ -242,7 +242,7 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 
 func conversationArchiveFilter(usageOnly bool) string {
 	if usageOnly {
-		return `NOT (role='user' AND content='' AND source_uuid='' AND COALESCE(model,'')='' AND (source_type='usage_reply_boundary' OR COALESCE(timestamp,'')=''))`
+		return `NOT (role='user' AND content='' AND COALESCE(model,'')='' AND (source_type='usage_reply_boundary' OR (source_uuid='' AND COALESCE(timestamp,'')='')))`
 	}
 	return "1=1"
 }

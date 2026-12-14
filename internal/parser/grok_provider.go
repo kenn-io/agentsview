@@ -64,7 +64,7 @@ func (s grokSourceSet) DiscoverEach(
 				return nil
 			}
 			rawID := grokRawIDFromSourcePath(match.Path)
-			if grokIsAgentHostSourcePath(match.Path) {
+			if IsGrokAgentHostSourcePath(match.Path) {
 				if grokHasAgentHostSession(s.roots[:i], rawID) {
 					return nil
 				}
@@ -88,10 +88,13 @@ func (s grokSourceSet) SourcesForChangedPath(
 	}
 	kept := sources[:0]
 	for _, src := range sources {
-		if !grokIsAgentHostSourcePath(src.DisplayPath) {
+		if !IsGrokAgentHostSourcePath(src.DisplayPath) {
 			root, match, found := grokFindAgentHostAcrossRoots(s.roots, grokRawIDFromSourcePath(src.DisplayPath))
 			if found {
-				if filepath.Base(req.Path) == "usage.json" || filepath.Base(req.Path) == "updates.jsonl" {
+				name := filepath.Base(req.Path)
+				if name == "usage.json" || name == "updates.jsonl" ||
+					(name == "summary.json" && IsRegularFile(filepath.Join(filepath.Dir(req.Path), "updates.jsonl")) &&
+						!IsRegularFile(filepath.Join(filepath.Dir(req.Path), "usage.json"))) {
 					kept = append(kept, s.sourceRef(root, match))
 				}
 				continue
@@ -120,7 +123,7 @@ func (s grokSourceSet) FindSource(
 	if err != nil || !ok {
 		return ref, ok, err
 	}
-	if !grokIsAgentHostSourcePath(ref.DisplayPath) {
+	if !IsGrokAgentHostSourcePath(ref.DisplayPath) {
 		if ahRoot, ahMatch, found := grokFindAgentHostAcrossRoots(
 			s.roots, grokRawIDFromSourcePath(ref.DisplayPath),
 		); found {
@@ -133,10 +136,6 @@ func (s grokSourceSet) FindSource(
 // IsGrokAgentHostSourcePath reports whether path is a Grok CLI 2.x agent-host
 // session source (anchored by meta.json) rather than a legacy 1.x summary.json.
 func IsGrokAgentHostSourcePath(path string) bool {
-	return grokIsAgentHostSourcePath(path)
-}
-
-func grokIsAgentHostSourcePath(path string) bool {
 	return filepath.Base(path) == "meta.json"
 }
 
@@ -178,9 +177,7 @@ func grokDiscoverEach(
 
 		// Grok CLI 2.x sessions root: <root>/<session-uuid>/meta.json.
 		if IsValidSessionID(name) {
-			if match, ok := grokStrictAgentHostMatch(
-				root, filepath.Join(entryPath, "meta.json"),
-			); ok {
+			if match, ok := grokFindAgentHostFile(root, name); ok {
 				return yield(match)
 			}
 		}
@@ -254,7 +251,7 @@ func grokClassifyPath(
 		if allowMissing {
 			return singleFileMatch{Path: metaPath}, true
 		}
-		return grokStrictAgentHostMatch(root, metaPath)
+		return grokFindAgentHostFile(root, parts[0])
 	}
 
 	// Grok CLI 1.x subagent meta: <cwd>/<parent>/subagents/<child>/meta.json.
@@ -288,7 +285,8 @@ func grokFindAgentHostFile(root, rawID string) (singleFileMatch, bool) {
 	if !IsValidSessionID(rawID) {
 		return singleFileMatch{}, false
 	}
-	return grokStrictAgentHostMatch(root, filepath.Join(root, rawID, "meta.json"))
+	path := filepath.Join(root, rawID, "meta.json")
+	return singleFileMatch{Path: path}, IsRegularFile(path)
 }
 
 func grokFindLegacyFile(root, rawID string) (singleFileMatch, bool) {
@@ -307,25 +305,6 @@ func grokFindLegacyFile(root, rawID string) (singleFileMatch, bool) {
 		if match, ok := grokStrictMatch(root, summaryPath); ok {
 			return match, true
 		}
-	}
-	return singleFileMatch{}, false
-}
-
-func grokStrictAgentHostMatch(root, path string) (singleFileMatch, bool) {
-	root = filepath.Clean(root)
-	path = filepath.Clean(path)
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return singleFileMatch{}, false
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." || rel == ".." ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return singleFileMatch{}, false
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) == 2 && parts[1] == "meta.json" && IsValidSessionID(parts[0]) {
-		return singleFileMatch{Path: path}, true
 	}
 	return singleFileMatch{}, false
 }
@@ -437,7 +416,7 @@ func grokMigratedDir(ctx context.Context, roots []string, rawID string, meta []b
 
 func grokFingerprintSource(ctx context.Context, src singleFileSource, roots []string) (SourceFingerprint, error) {
 	dir := filepath.Dir(src.Path)
-	if grokIsAgentHostSourcePath(src.Path) {
+	if IsGrokAgentHostSourcePath(src.Path) {
 		companions := []grokCompanionSpec{
 			{label: "session_sqlite", path: filepath.Join(dir, "session.sqlite"), statOnly: true},
 			{label: "session_sqlite_wal", path: filepath.Join(dir, "session.sqlite-wal"), statOnly: true, requireWALFrames: true},
@@ -449,6 +428,7 @@ func grokFingerprintSource(ctx context.Context, src singleFileSource, roots []st
 		}
 		if legacy := grokMigratedDir(ctx, roots, filepath.Base(dir), meta); legacy != "" {
 			companions = append(companions,
+				grokCompanionSpec{label: "legacy_summary", path: filepath.Join(legacy, "summary.json")},
 				grokCompanionSpec{label: "legacy_usage", path: filepath.Join(legacy, "usage.json")},
 				grokCompanionSpec{label: "legacy_updates", path: filepath.Join(legacy, "updates.jsonl")},
 			)
@@ -538,7 +518,7 @@ func grokParseFile(
 		result ParseResult
 		err    error
 	)
-	if grokIsAgentHostSourcePath(src.Path) {
+	if IsGrokAgentHostSourcePath(src.Path) {
 		result, err = ParseGrokAgentHostSession(ctx, src.Path, req.Machine, roots...)
 	} else {
 		result, err = ParseGrokSummary(ctx, src.Path, req.Source.ProjectHint, req.Machine)

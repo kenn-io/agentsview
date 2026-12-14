@@ -40,33 +40,13 @@ func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
 
 func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) {
 	t.Parallel()
-	metaPath := "/synthetic/grok/agent-host/sessions/00000000-0000-4000-8000-000000000001/meta.json"
-	summaryPath := "/synthetic/grok/sessions/proj/00000000-0000-4000-8000-000000000001/summary.json"
 	prior := &ingest.PriorSession{
-		Session: db.Session{
-			ID:       "grok:00000000-0000-4000-8000-000000000001",
-			Agent:    string(parser.AgentGrok),
-			FilePath: &metaPath,
-		},
-		Messages: []db.Message{{
-			SessionID: "grok:00000000-0000-4000-8000-000000000001",
-			Ordinal:   0, Role: "assistant",
-			Content: "newer 2.x reply", ContentLength: len("newer 2.x reply"),
-		}},
+		Session:  db.Session{FilePath: new("/example/session/meta.json")},
+		Messages: []db.Message{{Role: "assistant", Content: "newer 2.x reply"}},
 	}
-
-	legacyCandidate := ingest.Candidate{
-		Session: db.Session{
-			ID:       "grok:00000000-0000-4000-8000-000000000001",
-			Agent:    string(parser.AgentGrok),
-			FilePath: &summaryPath,
-		},
-		Parsed: parser.ParseResult{Session: parser.ParsedSession{
-			ID:    "grok:00000000-0000-4000-8000-000000000001",
-			Agent: parser.AgentGrok,
-			File:  parser.FileInfo{Path: summaryPath},
-		}},
-	}
+	legacyCandidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+		Agent: parser.AgentGrok, File: parser.FileInfo{Path: "/example/workspace/session/summary.json"},
+	}}}
 	res, err := ingest.ReconcileProviderHistory(t.Context(), legacyCandidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, ingest.HistoryPreserve, res.Action)
@@ -74,18 +54,8 @@ func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) 
 	require.Len(t, res.Candidate.Messages, 1)
 	assert.Equal(t, "newer 2.x reply", res.Candidate.Messages[0].Content)
 
-	unifiedCandidate := ingest.Candidate{
-		Session: db.Session{
-			ID:       "grok:00000000-0000-4000-8000-000000000001",
-			Agent:    string(parser.AgentGrok),
-			FilePath: &metaPath,
-		},
-		Parsed: parser.ParseResult{Session: parser.ParsedSession{
-			ID:    "grok:00000000-0000-4000-8000-000000000001",
-			Agent: parser.AgentGrok,
-			File:  parser.FileInfo{Path: metaPath},
-		}},
-	}
+	unifiedCandidate := legacyCandidate
+	unifiedCandidate.Parsed.Session.File.Path = *prior.Session.FilePath
 	resUnified, err := ingest.ReconcileProviderHistory(t.Context(), unifiedCandidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, ingest.HistoryReplace, resUnified.Action)
@@ -249,6 +219,45 @@ func TestReconcileProviderHistoryGrokAgentHostMerge(t *testing.T) {
 		assert.Equal(t, "blob-u2", res2.Candidate.Messages[5].SourceUUID)
 		assert.Equal(t, 5, res2.Candidate.Messages[5].Ordinal)
 	})
+}
+
+func TestGrokRecoveredHistory(t *testing.T) {
+	t.Parallel()
+	prompt := db.Message{Role: "user", Content: "g\x00o", SourceUUID: "u1"}
+	call := db.Message{Role: "assistant", Content: "read", SourceUUID: "a1", ToolCalls: []db.ToolCall{{
+		ToolUseID: "read", ResultContent: "denied", ResultEvents: []db.ToolResultEvent{{Status: "errored", Timestamp: "2026-12-01T10:00:00Z"}},
+	}}}
+	first := db.Message{Role: "assistant", IsCompactBoundary: true, IsSystem: true, SourceUUID: "s1"}
+	second := db.Message{Role: "assistant", IsCompactBoundary: true, IsSystem: true, SourceUUID: "s2"}
+	reply := db.Message{Role: "assistant", Content: "done", SourceUUID: "a2"}
+	repeat := db.Message{Role: "user", Content: "go", SourceUUID: "u2"}
+	pending := db.Message{Role: "assistant", Content: "read", SourceUUID: "a1", ToolCalls: []db.ToolCall{{ToolUseID: "read"}}}
+	for _, tc := range []struct {
+		name  string
+		prior []db.Message
+		want  []string
+	}{
+		{"legacy", []db.Message{{Role: "user", Content: "earlier"}, {Role: "user", Content: "go"}, {Role: "assistant", Content: "read"}, {Role: "user", Content: "go"}}, []string{"", "u1", "a1", "u2", "s1", "s2", "a2"}},
+		{"unfinished", []db.Message{prompt, pending}, []string{"u1", "a1", "u2", "s1", "s2", "a2"}},
+		{"refresh", []db.Message{prompt, pending, first}, []string{"u1", "a1", "u2", "s1", "s2", "a2"}},
+		{"tail", []db.Message{second, reply}, []string{"u1", "a1", "u2", "s1", "s2", "a2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+				Agent: parser.AgentGrok, File: parser.FileInfo{Path: "/example/meta.json"},
+			}}, Messages: []db.Message{prompt, call, repeat, first, second, reply}}
+			got, err := ingest.ReconcileProviderHistory(t.Context(), c, &ingest.PriorSession{Messages: tc.prior}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, got.Candidate.Messages, len(tc.want))
+			for i, m := range got.Candidate.Messages {
+				assert.Equal(t, tc.want[i], m.SourceUUID)
+				if m.SourceUUID == "a1" {
+					assert.Equal(t, call.ToolCalls, m.ToolCalls)
+				}
+			}
+		})
+	}
 }
 
 func TestReconcileProviderHistoryHermesGroupKey(t *testing.T) {

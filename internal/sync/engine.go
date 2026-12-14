@@ -12959,6 +12959,19 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
+	if candidate.Parsed.Session.KeepGrokLegacyUsage {
+		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		for _, event := range events {
+			if strings.HasPrefix(event.DedupKey, "legacy:") {
+				prepared.UsageEvents = append(prepared.UsageEvents, event)
+				prepared.Session.TotalOutputTokens += event.OutputTokens
+				prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
+			}
+		}
+	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
 		if err := e.keepCodexCloudUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -13014,6 +13027,16 @@ func hasUnresolvedPersistedToolResult(messages []parser.ParsedMessage) bool {
 	return false
 }
 
+func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.UsageEvent, error) {
+	reader, ok := e.historyStore().(interface {
+		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
+	}
+	return reader.GetUsageEvents(ctx, id)
+}
+
 // keepCodexCloudUsage copies onto prepared the token counts and plan usage
 // its mirror file lost; see ingest.CarryCodexCloudUsage.
 func (e *Engine) keepCodexCloudUsage(
@@ -13024,13 +13047,7 @@ func (e *Engine) keepCodexCloudUsage(
 	if err != nil || stored == nil {
 		return err
 	}
-	reader, ok := store.(interface {
-		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
-	})
-	if !ok {
-		return fmt.Errorf("keep token counts of %s: the archive cannot read usage events", prepared.Session.ID)
-	}
-	events, err := reader.GetUsageEvents(ctx, prepared.Session.ID)
+	events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 	if err != nil {
 		return err
 	}
@@ -13113,36 +13130,24 @@ func (e *Engine) reconcileProviderHistoryContext(
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentGrok:
-			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
-				if candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary &&
-					!grokDBMessagesHaveCompactBoundary(candidate.Messages) {
-					break
-				}
-				store := e.historyStore()
-				stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-				if err != nil {
-					return ingest.HistoryResult{}, err
-				}
-				if stored != nil {
-					prior = &ingest.PriorSession{
-						Session: *stored,
-						LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-							return store.GetAllMessages(ctx, candidate.Session.ID)
-						},
-					}
-				}
+			// A complete uncompressed 2.x snapshot replaces the whole transcript.
+			if parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) &&
+				candidate.Parsed.Session.TranscriptFidelity != parser.TranscriptFidelitySummary &&
+				!slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary }) {
 				break
 			}
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
 				return ingest.HistoryResult{}, err
 			}
-			if stored != nil && stored.FilePath != nil &&
-				parser.IsGrokAgentHostSourcePath(*stored.FilePath) {
-				// A legacy 1.x summary.json must never overwrite an archived
-				// Grok 2.x agent-host session with the same UUID, even after
-				// the 2.x directory is removed from disk.
-				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			if stored != nil {
+				prior = &ingest.PriorSession{
+					Session: *stored,
+					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+						return store.GetAllMessages(ctx, candidate.Session.ID)
+					},
+				}
 			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
@@ -13640,7 +13645,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
 			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				grokParsedMessagesHaveCompactBoundary(pw.msgs)) {
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
 			return true
 		}
 		return false
@@ -13882,24 +13887,6 @@ func shouldReplaceFullParseMessages(
 		// transcripts and renamed summary stubs replace stored rows cleanly.
 		(pw.sess.Agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
-}
-
-func grokDBMessagesHaveCompactBoundary(messages []db.Message) bool {
-	for i := range messages {
-		if messages[i].IsCompactBoundary {
-			return true
-		}
-	}
-	return false
-}
-
-func grokParsedMessagesHaveCompactBoundary(messages []parser.ParsedMessage) bool {
-	for i := range messages {
-		if messages[i].IsCompactBoundary {
-			return true
-		}
-	}
-	return false
 }
 
 // writeSessionFull upserts a session and does a full

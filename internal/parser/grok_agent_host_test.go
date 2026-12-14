@@ -25,86 +25,29 @@ func TestGrokAgentHostParseUsageOnlySession(t *testing.T) {
 	metaPath := filepath.Join(sessionDir, "meta.json")
 
 	writeGrokFixtureFile(t, metaPath, `{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000000001",
 		"origin": "cli",
 		"createdAtMs": 1764590400000,
 		"updatedAtMs": 1764594000000,
 		"title": "Example Grok 2.x session",
-		"isArchived": false,
 		"workspacePaths": ["/workspace/example-app"]
 	}`)
 	writeGrokFixtureFile(t, filepath.Join(sessionDir, "usage.json"), `{
-		"sessionId": "00000000-0000-4000-8000-000000000001",
 		"updatedAt": "2026-12-01T13:00:00.000Z",
-		"session": {
-			"inputTokens": 2500,
-			"outputTokens": 70,
-			"cachedReadTokens": 1500,
-			"cacheCreationTokens": 200,
-			"reasoningTokens": 15,
-			"totalTokens": 2570,
-			"modelCalls": 6,
-			"turnCount": 4,
-			"primaryModelId": "grok-example"
-		},
+		"session": {"turnCount": 4},
 		"turns": [
-			{
-				"turnNumber": 1,
-				"endedAt": "2026-12-01T12:10:00.000Z",
-				"turnId": "t1",
-				"modelUsage": {
-					"grok-example": {
-						"inputTokens": 1000,
-						"outputTokens": 20,
-						"cachedReadTokens": 800,
-						"cacheCreationTokens": 0,
-						"reasoningTokens": 6,
-						"costUsdTicks": 500000000
-					}
-				}
-			},
-			{
-				"turnNumber": 2,
-				"endedAt": "2026-12-01T12:20:00.000Z",
-				"turnId": "t-empty",
-				"modelUsage": {}
-			},
-			{
-				"turnNumber": 3,
-				"endedAt": "2026-12-01T12:50:00.000Z",
-				"turnId": "t2",
-				"modelUsage": {
-					"grok-example": {
-						"inputTokens": 500,
-						"outputTokens": 10,
-						"cachedReadTokens": 400,
-						"cacheCreationTokens": 0,
-						"reasoningTokens": 4
-					},
-					"claude-example": {
-						"inputTokens": 1000,
-						"outputTokens": 40,
-						"cachedReadTokens": 300,
-						"cacheCreationTokens": 200,
-						"reasoningTokens": 5
-					}
-				}
-			},
-			{
-				"turnNumber": 4,
-				"endedAt": "2026-12-01T12:55:00.000Z",
-				"turnId": "usage:sub-1",
-				"modelUsage": {
-					"grok-example": {
-						"inputTokens": 250,
-						"outputTokens": 12,
-						"cachedReadTokens": 100,
-						"cacheCreationTokens": 0,
-						"reasoningTokens": 3
-					}
-				}
-			}
+			{"turnNumber":1,"endedAt":"2026-12-01T12:10:00Z","modelUsage":{
+				"grok-example":{"inputTokens":1000,"cachedReadTokens":800,"outputTokens":20,
+					"reasoningTokens":6,"costUsdTicks":500000000}
+			}},
+			{"turnNumber":2,"endedAt":"2026-12-01T12:20:00Z","modelUsage":{}},
+			{"turnNumber":3,"endedAt":"2026-12-01T12:50:00Z","modelUsage":{
+				"grok-example":{"inputTokens":500,"cachedReadTokens":400,"outputTokens":10,"reasoningTokens":4},
+				"claude-example":{"inputTokens":1000,"cachedReadTokens":300,"cacheCreationTokens":200,
+					"outputTokens":40,"reasoningTokens":5}
+			}},
+			{"turnNumber":4,"endedAt":"2026-12-01T12:55:00Z","turnId":"usage:sub-1","modelUsage":{
+				"grok-example":{"inputTokens":250,"cachedReadTokens":100,"outputTokens":12,"reasoningTokens":3}
+			}}
 		]
 	}`)
 
@@ -130,61 +73,31 @@ func TestGrokAgentHostParseUsageOnlySession(t *testing.T) {
 	assert.Equal(t, 82, sess.TotalOutputTokens)
 	assert.False(t, result.replacesStored)
 
-	require.Len(t, result.UsageEvents, 4)
-
-	assert.Equal(t, ParsedUsageEvent{
-		SessionID:                "grok:" + sessionID,
-		Source:                   "session",
-		Model:                    "grok-example",
-		InputTokens:              200,
-		OutputTokens:             20,
-		CacheCreationInputTokens: 0,
-		CacheReadInputTokens:     800,
-		ReasoningTokens:          6,
-		Cost:                     &money.Money{Microdollars: 50_000},
-		OccurredAt:               "2026-12-01T12:10:00Z",
-		DedupKey:                 "session:grok:" + sessionID + ":turn-1:grok-example",
-	}, result.UsageEvents[0])
-
-	// Turn 3 (sorted alphabetically by model): claude-example subtracts both cache read and cache creation.
-	assert.Equal(t, ParsedUsageEvent{
-		SessionID:                "grok:" + sessionID,
-		Source:                   "session",
-		Model:                    "claude-example",
-		InputTokens:              500,
-		OutputTokens:             40,
-		CacheCreationInputTokens: 200,
-		CacheReadInputTokens:     300,
-		ReasoningTokens:          5,
-		OccurredAt:               "2026-12-01T12:50:00Z",
-		DedupKey:                 "session:grok:" + sessionID + ":turn-3:claude-example",
-	}, result.UsageEvents[1])
-
-	assert.Equal(t, ParsedUsageEvent{
-		SessionID:                "grok:" + sessionID,
-		Source:                   "session",
-		Model:                    "grok-example",
-		InputTokens:              100,
-		OutputTokens:             10,
-		CacheCreationInputTokens: 0,
-		CacheReadInputTokens:     400,
-		ReasoningTokens:          4,
-		OccurredAt:               "2026-12-01T12:50:00Z",
-		DedupKey:                 "session:grok:" + sessionID + ":turn-3:grok-example",
-	}, result.UsageEvents[2])
-
-	assert.Equal(t, ParsedUsageEvent{
-		SessionID:                "grok:" + sessionID,
-		Source:                   "session",
-		Model:                    "grok-example",
-		InputTokens:              150,
-		OutputTokens:             12,
-		CacheCreationInputTokens: 0,
-		CacheReadInputTokens:     100,
-		ReasoningTokens:          3,
-		OccurredAt:               "2026-12-01T12:55:00Z",
-		DedupKey:                 "session:grok:" + sessionID + ":turn-4:grok-example",
-	}, result.UsageEvents[3])
+	// Multiple models in one turn are sorted by name and share the turn time.
+	want := []ParsedUsageEvent{
+		{
+			Model: "grok-example", InputTokens: 200, OutputTokens: 20, CacheReadInputTokens: 800, ReasoningTokens: 6,
+			Cost: &money.Money{Microdollars: 50_000}, OccurredAt: "2026-12-01T12:10:00Z", DedupKey: "turn-1:grok-example",
+		},
+		{
+			Model: "claude-example", InputTokens: 500, OutputTokens: 40, CacheReadInputTokens: 300, CacheCreationInputTokens: 200,
+			ReasoningTokens: 5, OccurredAt: "2026-12-01T12:50:00Z", DedupKey: "turn-3:claude-example",
+		},
+		{
+			Model: "grok-example", InputTokens: 100, OutputTokens: 10, CacheReadInputTokens: 400, ReasoningTokens: 4,
+			OccurredAt: "2026-12-01T12:50:00Z", DedupKey: "turn-3:grok-example",
+		},
+		{
+			Model: "grok-example", InputTokens: 150, OutputTokens: 12, CacheReadInputTokens: 100, ReasoningTokens: 3,
+			OccurredAt: "2026-12-01T12:55:00Z", DedupKey: "turn-4:grok-example",
+		},
+	}
+	for i := range want {
+		want[i].Source = "session"
+		want[i].SessionID = "grok:" + sessionID
+		want[i].DedupKey = "session:grok:" + sessionID + ":" + want[i].DedupKey
+	}
+	assert.Equal(t, want, result.UsageEvents)
 }
 
 func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
@@ -282,13 +195,10 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	)
 
 	writeGrokFixtureFile(t, metaPath, fmt.Sprintf(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000000010",
 		"origin": "host-native",
 		"createdAtMs": %d,
 		"updatedAtMs": %d,
 		"title": "Inspect parser.go",
-		"isArchived": false,
 		"workspacePaths": ["/workspace/sqlite-project"]
 	}`, promptTime, finalTextTime))
 
@@ -372,52 +282,20 @@ func TestGrokAgentHostParseSQLiteCompaction(t *testing.T) {
 	store := grokfixture.Open(t, sqlitePath, false)
 	t0 := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC).UnixMilli()
 
-	// Realistic compaction shape: earlier prompt retained before boundary,
-	// compaction summary replaces prior replies/tool calls, replayed prompt
-	// blob after the boundary is consumed once, while distinct post-compaction
-	// turns with identical text (different requestId / blob ID) are preserved.
-	sysBlob := store.PutJSON(map[string]any{"role": "system", "content": "System instructions."})
-	earlyPrompt := store.PutJSON(map[string]any{
-		"role":            "user",
-		"content":         "<user_query>Continue</user_query>",
-		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-1"}},
+	// Replaying a prompt reuses the blob. Typing the same text again
+	// creates a new request and must count as a separate prompt.
+	prompt := func(id string) string {
+		return `{"role":"user","content":"<user_query>Continue</user_query>","providerOptions":{"cursor":{"requestId":"` + id + `"}}}`
+	}
+	store.WriteSnapshot("grok-4.7-build", t0, []string{
+		prompt("req-1"),
+		`{"role":"user","content":"[Previous conversation summary]: Investigated parser layout."}`,
+		prompt("req-1"), prompt("req-2"),
+		`{"role":"assistant","content":"Running tests now."}`,
+		prompt("req-3"),
+		`{"role":"assistant","content":"Tests finished."}`,
 	})
-	summaryBlob := store.PutJSON(map[string]any{
-		"role": "user", "content": "[Previous conversation summary]: Investigated parser layout.",
-	})
-	newPrompt1 := store.PutJSON(map[string]any{
-		"role":            "user",
-		"content":         "<user_query>Continue</user_query>",
-		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-2"}},
-	})
-	newReply1 := store.PutJSON(map[string]any{
-		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Running tests now."}},
-	})
-	newPrompt2 := store.PutJSON(map[string]any{
-		"role":            "user",
-		"content":         "<user_query>Continue</user_query>",
-		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-3"}},
-	})
-	newReply2 := store.PutJSON(map[string]any{
-		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Tests finished."}},
-	})
-
-	store.WriteRoot(
-		[][32]byte{
-			sysBlob, earlyPrompt, summaryBlob, earlyPrompt,
-			newPrompt1, newReply1, newPrompt2, newReply2,
-		},
-		nil, "grok-4.7-build", t0,
-	)
-	writeGrokFixtureFile(t, metaPath, fmt.Sprintf(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000000013",
-		"origin": "cli",
-		"createdAtMs": %d,
-		"updatedAtMs": %d,
-		"title": "Compacted Grok 2.x",
-		"workspacePaths": ["/workspace/compact-app"]
-	}`, t0, t0+100_000))
+	writeGrokFixtureFile(t, metaPath, `{}`)
 
 	result, err := ParseGrokAgentHostSession(t.Context(), metaPath, "test-machine")
 	require.NoError(t, err)
@@ -454,30 +332,11 @@ func TestGrokAgentHostParseSQLiteRepeatedReplies(t *testing.T) {
 	secondReplyTime := time.Date(2026, 12, 1, 13, 0, 22, 0, time.UTC).UnixMilli()
 	thirdReplyTime := time.Date(2026, 12, 1, 13, 0, 30, 0, time.UTC).UnixMilli()
 
-	userBlob := store.PutJSON(map[string]any{
-		"role":            "user",
-		"content":         "<user_query>Run two checks</user_query>",
-		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-repeat"}},
-	})
-	replyBlob := store.PutJSON(map[string]any{
-		"role":    "assistant",
-		"content": []any{map[string]any{"type": "text", "text": "Checking status."}},
-	})
-	toolCallBlob := store.PutJSON(map[string]any{
-		"role": "assistant",
-		"content": []any{
-			map[string]any{"type": "tool-call", "toolCallId": "call-check-1", "toolName": "run_command", "args": map[string]any{"command": "echo ok"}},
-		},
-	})
-	toolResultBlob := store.PutJSON(map[string]any{
-		"role": "tool",
-		"content": []any{
-			map[string]any{"type": "tool-result", "toolCallId": "call-check-1", "toolName": "run_command", "result": "ok"},
-		},
-	})
-	plainReplyBlob := store.PutJSON(map[string]any{
-		"role": "assistant", "content": "Checking status.",
-	})
+	userBlob := store.PutBlob([]byte(`{"role":"user","content":"<user_query>Run two checks</user_query>","providerOptions":{"cursor":{"requestId":"req-repeat"}}}`))
+	replyBlob := store.PutBlob([]byte(`{"role":"assistant","content":[{"type":"text","text":"Checking status."}]}`))
+	toolCallBlob := store.PutBlob([]byte(`{"role":"assistant","content":[{"type":"tool-call","toolCallId":"call-check-1","toolName":"run_command","args":{"command":"echo ok"}}]}`))
+	toolResultBlob := store.PutBlob([]byte(`{"role":"tool","content":[{"type":"tool-result","toolCallId":"call-check-1","result":"ok"}]}`))
+	plainReplyBlob := store.PutBlob([]byte(`{"role":"assistant","content":"Checking status."}`))
 
 	turnBlob := store.PutTurn("req-repeat", "Run two checks", promptTime, [][32]byte{
 		store.PutThoughtStep("Initial reasoning before tool call.", firstThoughtTime),
@@ -492,15 +351,7 @@ func TestGrokAgentHostParseSQLiteRepeatedReplies(t *testing.T) {
 		[][32]byte{turnBlob},
 		"", promptTime,
 	)
-	writeGrokFixtureFile(t, metaPath, fmt.Sprintf(`{
-		"schemaVersion": 1,
-		"sessionId": "00000000-0000-4000-8000-000000000012",
-		"origin": "cli",
-		"createdAtMs": %d,
-		"updatedAtMs": %d,
-		"title": "Repeated replies",
-		"workspacePaths": ["/workspace/repeat-app"]
-	}`, promptTime, thirdReplyTime))
+	writeGrokFixtureFile(t, metaPath, `{}`)
 
 	result, err := ParseGrokAgentHostSession(t.Context(), metaPath, "test-machine")
 	require.NoError(t, err)
@@ -533,15 +384,12 @@ func TestGrokAgentHostEmptyAndCorruptRoot(t *testing.T) {
 			"origin":              "cli",
 		})
 		writeGrokFixtureFile(t, metaPath, `{
-			"schemaVersion": 1,
-			"sessionId": "00000000-0000-4000-8000-000000000011",
 			"createdAtMs": 1764590400000,
 			"updatedAtMs": 1764590500000,
 			"title": "Empty root with usage",
 			"workspacePaths": ["/workspace/empty-root"]
 		}`)
 		writeGrokFixtureFile(t, filepath.Join(sessionDir, "usage.json"), `{
-			"sessionId": "00000000-0000-4000-8000-000000000011",
 			"turns": [{
 				"turnNumber": 1,
 				"endedAt": "2026-12-01T12:01:00Z",
@@ -572,7 +420,6 @@ func TestGrokAgentHostEmptyAndCorruptRoot(t *testing.T) {
 			"latestRootBlobIdHex": hex.EncodeToString(badRoot[:]),
 		})
 		writeGrokFixtureFile(t, metaPath, `{
-			"schemaVersion": 1,
 			"createdAtMs": 1764590400000,
 			"updatedAtMs": 1764590500000,
 			"title": "Corrupt root",
@@ -778,4 +625,26 @@ func TestGrokAgentHostFirstImportAfterTwoCompactions(t *testing.T) {
 	assert.Equal(t, "Repeat", got.Messages[5].Content)
 	assert.Equal(t, "oak", got.Messages[6].Content)
 	assert.Equal(t, "Second.", got.Messages[7].Content)
+}
+
+func TestGrokAgentHostMigratedUpdateCounts(t *testing.T) {
+	t.Parallel()
+	const id = "00000000-0000-4000-8000-000000000034"
+	root := t.TempDir()
+	meta := filepath.Join(root, id, "meta.json")
+	writeGrokFixtureFile(t, meta, `{"origin":"migrated-from-renderer-cas"}`)
+	writeGrokFixtureFile(t, filepath.Join(root, id, "usage.json"), `{"turns":[{"turnNumber":1,"modelUsage":{"new":{"outputTokens":5}}}]}`)
+	old := filepath.Join(root, "workspace", id)
+	writeGrokFixtureFile(t, filepath.Join(old, "summary.json"), `{"current_model_id":"old"}`)
+	writeGrokFixtureFile(t, filepath.Join(old, "updates.jsonl"), `{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":3}}}}
+{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
+{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":4}}}}
+`)
+	got, err := ParseGrokAgentHostSession(t.Context(), meta, "local", root)
+	require.NoError(t, err)
+	require.Len(t, got.UsageEvents, 4)
+	assert.Equal(t, "old", got.UsageEvents[0].Model)
+	assert.Equal(t, 3, got.Session.UserMessageCount)
+	assert.Equal(t, 6, got.Session.MessageCount)
+	assert.Equal(t, 12, got.Session.TotalOutputTokens)
 }

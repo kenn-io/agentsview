@@ -349,6 +349,8 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 			d.SetArchiveContent(config.ArchiveContentUsage)
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "compact", Project: "sample", Machine: "local", Agent: "grok"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "compact", Role: "user", SourceUUID: "prompt-blob"}}))
 			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
 			for _, change := range before.Changes {

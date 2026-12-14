@@ -1673,6 +1673,8 @@ type ParsedSession struct {
 	ForkedFromSessionID string
 	GroupKey            string `json:"group_key,omitempty"`
 	KeepStoredGroupKey  bool   `json:"keep_stored_group_key,omitempty"`
+	// A migrated Grok session can outlive the directory containing its 1.x usage.
+	KeepGrokLegacyUsage bool `json:"keep_grok_legacy_usage,omitempty"`
 	// TranscriptFidelity classifies how complete a stored transcript is
 	// relative to the agent's full session data: "full" when the
 	// high-resolution source was used, "summary" for a degraded/fallback

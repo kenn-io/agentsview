@@ -1046,9 +1046,10 @@ remain supported from `summary.json`, optional `signals.json`,
 `chat_history.jsonl`, and `updates.jsonl` (rebuilding pre-compaction turns and
 marking compactions). For migrated sessions, AgentsView uses the 2.x
 transcript and includes pre-migration usage from the matching 1.x directory.
-Keep both directories configured to include those turns. Set `GROK_HOME` to
-re-root both defaults, or `GROK_DIR` / `agents.grok.dirs` to override the
-sessions directory.
+Keep both directories configured for the initial import. If Grok later removes
+the 1.x usage files, refreshing the session retains the archived usage. Set
+`GROK_HOME` to relocate both defaults, or `GROK_DIR` / `agents.grok.dirs` to
+select session directories.
 
 **Goose default directories.**
 
