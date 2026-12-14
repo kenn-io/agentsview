@@ -4031,16 +4031,16 @@ func resolvePinnedMessageTarget(
 		return 0, "", false, nil
 	}
 	if pin.sourceUUID != "" {
-		// The stored uuid is matched alongside its session-scoped
-		// form so a pin saved against a bare Devin node/step id
-		// re-attaches after the re-parse restamps rows. Passing the
-		// raw value twice when no scoped form applies keeps the
-		// query shape static. Every uniqueness and multiplicity
-		// count below measures the COMBINED {bare, scoped}
-		// candidate set, not just the form one candidate row
-		// carries: if a bare and a scoped row ever coexist, each
-		// per-row count would look unique and the pin would attach
-		// to whichever row the scan returned first.
+		// Measure uniqueness and occurrence rank across bare and scoped
+		// IDs together. A legacy Pi pin lacks the entry timestamp, so
+		// match its ID up to the @ delimiter (id and id:skill differ).
+		_, rawID := parser.StripHostPrefix(sessionID)
+		barePi := strings.HasPrefix(rawID, "pi:") && !strings.Contains(pin.sourceUUID, "@")
+		const candidates = `WITH candidates AS (
+			SELECT ordinal, source_uuid, role, content FROM messages
+			WHERE session_id = $1 AND (source_uuid IN ($2, $3)
+				OR ($4 AND left(source_uuid, length($2)+1) = $2 || '@'))
+		) `
 		scopedUUID := pin.sourceUUID
 		if scoped, ok := legacyDevinScopedSourceUUID(
 			sessionID, pin.sourceUUID,
@@ -4049,18 +4049,10 @@ func resolvePinnedMessageTarget(
 		}
 		if pin.sourceUUIDCount == 1 {
 			target, sourceUUID, ok, err := scanPinnedMessageTarget(
-				tx.QueryRowContext(ctx, `
-					SELECT m.ordinal, m.source_uuid
-					FROM messages m
-					WHERE m.session_id = $1
-						AND m.source_uuid IN ($2, $3)
-						AND (
-							SELECT COUNT(*)
-							FROM messages same_uuid
-							WHERE same_uuid.session_id = m.session_id
-								AND same_uuid.source_uuid IN ($2, $3)
-						) = 1`,
-					sessionID, pin.sourceUUID, scopedUUID,
+				tx.QueryRowContext(ctx, candidates+`
+					SELECT ordinal, source_uuid FROM candidates
+					WHERE (SELECT COUNT(*) FROM candidates) = 1`,
+					sessionID, pin.sourceUUID, scopedUUID, barePi,
 				),
 			)
 			if err != nil {
@@ -4086,31 +4078,22 @@ func resolvePinnedMessageTarget(
 		// multiplicity, so the pin drops instead of attaching to an
 		// arbitrary row.
 		target, sourceUUID, ok, err := scanPinnedMessageTarget(
-			tx.QueryRowContext(ctx, `
+			tx.QueryRowContext(ctx, candidates+`
 				SELECT m.ordinal, m.source_uuid
-				FROM messages m
-				WHERE m.session_id = $1
-					AND m.source_uuid IN ($2, $3)
-					AND m.role = $4
-					AND m.content = $5
+				FROM candidates m
+				WHERE m.role = $5 AND m.content = $6
 					AND (
-						SELECT COUNT(*)
-						FROM messages same_identity
-						WHERE same_identity.session_id = m.session_id
-							AND same_identity.source_uuid IN ($2, $3)
-							AND same_identity.role = m.role
+						SELECT COUNT(*) FROM candidates same_identity
+						WHERE same_identity.role = m.role
 							AND same_identity.content = m.content
-					) = $6
+					) = $7
 					AND (
-						SELECT COUNT(*)
-						FROM messages identity_rank
-						WHERE identity_rank.session_id = m.session_id
-							AND identity_rank.source_uuid IN ($2, $3)
-							AND identity_rank.role = m.role
+						SELECT COUNT(*) FROM candidates identity_rank
+						WHERE identity_rank.role = m.role
 							AND identity_rank.content = m.content
 							AND identity_rank.ordinal <= m.ordinal
-					) = $7`,
-				sessionID, pin.sourceUUID, scopedUUID,
+					) = $8`,
+				sessionID, pin.sourceUUID, scopedUUID, barePi,
 				pin.role, pin.content,
 				pin.sourceIdentityCount, pin.sourceIdentityRank,
 			),
