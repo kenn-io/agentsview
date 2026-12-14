@@ -327,6 +327,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			for i := range tt.otherCount {
 				insertSession(t, d, fmt.Sprintf("other-%02d", i), "other", func(s *Session) {
 					s.EndedAt = new(fmt.Sprintf("2025-01-01T00:00:%02dZ", i))
+					s.IsAutomated = true
 				})
 			}
 			for i := range 3 {
@@ -334,7 +335,7 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 					s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:0%dZ", i))
 				})
 			}
-			filter := SessionFilter{Project: "selected", Limit: 1, IncludeOrphans: true, SidebarTree: true}
+			filter := SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
 			roots, err := d.sidebarFirstRootPage(t.Context(), filter, buildSidebarPredicates(filter), 4*(filter.Limit+1))
 			require.NoError(t, err)
 			if tt.fallback {
