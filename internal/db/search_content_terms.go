@@ -29,6 +29,17 @@ func ParseContentSearchTerms(pattern string) []string {
 	return terms
 }
 
+// termsContainsPredicate keeps SQLite's fast LIKE path when its ASCII case
+// folding agrees with the Unicode lower-case matching used for snippets.
+func termsContainsPredicate(b *QueryBuilder, col, term string) string {
+	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
+		return r > 127 || r == 'i' || r == 'I' || r == 'k' || r == 'K'
+	}) >= 0 {
+		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
+	}
+	return b.ContainsPredicate(col, term)
+}
+
 // ValidateTermsFilter validates the message-only, scope-aware terms mode.
 func ValidateTermsFilter(f ContentSearchFilter) error {
 	for _, source := range f.Sources {
@@ -122,7 +133,7 @@ func buildTermsSearchSQL(
 	hitTests := make([]string, len(terms))
 	for i, term := range terms {
 		hitFlags[i] = fmt.Sprintf(",\n\t\t\t\tCASE WHEN %s THEN 1 ELSE 0 END AS hit_%d",
-			b.ContainsPredicate(frag.messageText, term), i)
+			termsContainsPredicate(b, frag.messageText, term), i)
 		exchangeHits[i] = fmt.Sprintf(",\n\t\t\t\tMAX(hit_%d) OVER exchange AS exchange_hit_%d", i, i)
 		hitTests[i] = fmt.Sprintf("h.exchange_hit_%d = 1", i)
 	}
@@ -132,11 +143,11 @@ func buildTermsSearchSQL(
 			  AND m.session_id IN (
 				SELECT session_id FROM messages
 				WHERE session_id IN (SELECT id FROM scoped)
-				  AND ` + b.ContainsPredicate(frag.prefilterText, term) + ")")
+				  AND ` + termsContainsPredicate(b, frag.prefilterText, term) + ")")
 	}
 	predicates := make([]string, 0, len(terms)+1)
 	for _, term := range terms {
-		predicates = append(predicates, b.ContainsPredicate("body", term))
+		predicates = append(predicates, termsContainsPredicate(b, "body", term))
 	}
 	switch f.Scope {
 	case "top":

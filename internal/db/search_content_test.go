@@ -554,6 +554,57 @@ func TestSearchContentFTSContentColumnFilter(t *testing.T) {
 	}
 }
 
+func TestSearchContentTermsUnicodeCase(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "unicode-terms", "proj", func(s *Session) { s.UserMessageCount = 3 })
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "unicode-terms", []Message{
+		{SessionID: "unicode-terms", Ordinal: 0, Role: "user", Content: "café"},
+		{SessionID: "unicode-terms", Ordinal: 1, Role: "assistant", Content: "ready"},
+		{SessionID: "unicode-terms", Ordinal: 2, Role: "user", Content: "привет"},
+		{SessionID: "unicode-terms", Ordinal: 3, Role: "assistant", Content: "done"},
+		{SessionID: "unicode-terms", Ordinal: 4, Role: "user", Content: "Kelvin İtem olé%_"},
+		{SessionID: "unicode-terms", Ordinal: 5, Role: "assistant", Content: "answer"},
+	}))
+	snapshot, err := d.BeginMessageSnapshot(t.Context())
+	require.NoError(t, err)
+	defer snapshot.Close()
+	for _, tc := range []struct {
+		pattern string
+		want    [2]int
+	}{
+		{"café CAFÉ", [2]int{0, 1}}, {"CAFÉ café", [2]int{0, 1}},
+		{"CAFÉ ready", [2]int{0, 1}}, {"ready CAFÉ", [2]int{0, 1}},
+		{"привет ПРИВЕТ", [2]int{2, 3}}, {"ПРИВЕТ привет", [2]int{2, 3}},
+		{"kelvin answer", [2]int{4, 5}}, {"item answer", [2]int{4, 5}},
+		{"kelvin", [2]int{4, 5}}, {"item", [2]int{4, 5}},
+		{"OLÉ%_ answer", [2]int{4, 5}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			f := ContentSearchFilter{Pattern: tc.pattern, Mode: "terms", Limit: 50, IncludeOneShot: true}
+			terms := ParseContentSearchTerms(tc.pattern)
+			indexed, err := d.termsIndexQueries(t.Context(), snapshot.tx, f, terms)
+			require.NoError(t, err)
+			if tc.pattern == "ready CAFÉ" {
+				_, ok := termsAnchorTerm(terms, indexed)
+				require.True(t, ok)
+			}
+			for _, index := range []map[string]termsIndexEntry{nil, indexed} {
+				page, err := d.termsSearchPage(t.Context(), snapshot.tx, f, terms, index)
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, tc.want, page.Matches[0].OrdinalRange)
+			}
+		})
+	}
+	for _, pattern := range []string{"CAFÉ done", "OLÉ%X answer"} {
+		page, err := d.termsSearchPage(t.Context(), snapshot.tx,
+			ContentSearchFilter{Pattern: pattern, Mode: "terms", Limit: 50, IncludeOneShot: true},
+			ParseContentSearchTerms(pattern), nil)
+		require.NoError(t, err)
+		assert.Empty(t, page.Matches, pattern)
+	}
+}
+
 func TestSearchContentTermsAcrossExchange(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "terms-main", "proj", func(s *Session) {

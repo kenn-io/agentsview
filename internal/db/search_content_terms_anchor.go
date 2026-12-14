@@ -67,7 +67,7 @@ func buildTermsAnchorSQL(
 			FROM messages m
 			WHERE ` + indexCondition + sessionCondition + `
 			  AND ` + member("m") + `
-			  AND ` + b.ContainsPredicate(text("m"), anchor)
+			  AND ` + termsContainsPredicate(b, text("m"), anchor)
 	predicates := make([]string, 0, len(terms))
 	for _, term := range terms {
 		if term == anchor {
@@ -75,7 +75,7 @@ func buildTermsAnchorSQL(
 		}
 		predicates = append(predicates, "EXISTS (SELECT 1 FROM messages x WHERE "+
 			within("x", "c")+" AND "+member("x")+" AND "+
-			b.ContainsPredicate(text("x"), term)+")")
+			termsContainsPredicate(b, text("x"), term)+")")
 	}
 	if batch && f.Scope != "top" && f.Scope != "subordinate" {
 		predicates = append(predicates, "c.subordinate = "+dialect.falseLiteral)
