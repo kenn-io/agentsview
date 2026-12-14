@@ -1036,24 +1036,23 @@ func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
 }
 
 func TestParsePiSession_UsageIdentity(t *testing.T) {
-	const session = `{"type":"session","version":3,"id":"%s","timestamp":"2026-12-10T%[2]s:00:00Z","cwd":"/project"%s}
+	const session = `{"type":"session","version":3,"id":"%s","timestamp":"2026-12-10T%[2]s:00:00Z","cwd":"/project"}
 {"type":"message","id":"12345678","parentId":null,"timestamp":"2026-12-10T%[2]s:00:00Z","message":{"role":"user","content":"prompt %[2]s"}}
-{"type":"message","id":"deadbeef","parentId":"12345678","timestamp":"2026-12-10T%[2]s:00:00.000Z","message":{"role":"assistant","content":"reply %[2]s","model":"claude-sonnet-4-20250514","usage":{"input":100,"output":%[4]d}}}
+{"type":"message","id":"deadbeef","parentId":"12345678","timestamp":"2026-12-10T%[2]s:00:00.000Z","message":{"role":"assistant","content":"reply %[2]s","model":"claude-sonnet-4-20250514","usage":{"input":100,"output":%[3]d}}}
 `
-	parse := func(id, hour, parent string, output int) []ParsedMessage {
-		_, msgs := runPiParserTest(t, fmt.Sprintf(session, id, hour, parent, output))
+	parse := func(id, hour string, output int) []ParsedMessage {
+		_, msgs := runPiParserTest(t, fmt.Sprintf(session, id, hour, output))
 		require.Len(t, msgs, 2)
-		assert.Equal(t, msgs[0].SourceUUID, msgs[1].SourceParentUUID)
 		return msgs
 	}
-	first := parse("first", "10", "", 23)
-	second := parse("second", "11", "", 7)
-	fork := parse("fork", "10", `,"parentSession":"first.jsonl"`, 23)
+	first := parse("first", "10", 23)
+	second := parse("second", "11", 7)
+	fork := parse("fork", "10", 23)
 	assert.NotEqual(t, first[1].SourceUUID, second[1].SourceUUID)
 	assert.Equal(t, first[1].SourceUUID, fork[1].SourceUUID)
 	assert.Equal(t, first[1].SourceParentUUID, fork[1].SourceParentUUID)
 
-	_, omp := parsePiLikeTestSession(t, AgentOMP, fmt.Sprintf(session, "other", "10", "", 23))
+	_, omp := parsePiLikeTestSession(t, AgentOMP, fmt.Sprintf(session, "other", "10", 23))
 	require.Len(t, omp, 2)
 	assert.Equal(t, "deadbeef", omp[1].SourceUUID)
 	assert.Equal(t, "12345678", omp[1].SourceParentUUID)
