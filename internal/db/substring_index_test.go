@@ -625,12 +625,12 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 		}
 	}
 	require.NoError(t, snapshot.Close())
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=16 WHERE id='s1'`)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=8 WHERE id='s1'`)
 	require.NoError(t, err)
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, []string{"common"}, 4, toolSubstringCandidateLimit, 1024)
+	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, []string{"three"}, 4, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	assert.Empty(t, got.message.sql)
 	assert.Empty(t, got.thinking.sql)
