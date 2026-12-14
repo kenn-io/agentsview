@@ -220,6 +220,7 @@ type EncoderSet struct {
 // build pass. Resolving it per pass lets a long-lived manager follow a source
 // corpus whose own active generation can change at runtime.
 type BuildTarget struct {
+	SettleAfter time.Duration
 	// Agents limits message scans to these agent IDs; an empty list includes all.
 	Agents []string
 	// Roles limits message scans to these roles; an empty list includes both.
@@ -585,6 +586,7 @@ func (m *Manager) runBuild(
 		IncludeAutomated:   req.IncludeAutomated,
 		Agents:             target.Agents,
 		Roles:              target.Roles,
+		SettleAfter:        target.SettleAfter,
 		BatchSize:          me.Settings.BatchSize,
 		ModelContextTokens: me.Settings.ModelContextTokens,
 		MaxBatchTokens:     me.Settings.MaxBatchTokens,

@@ -943,7 +943,8 @@ func embeddingManager(
 		gen := vectorGeneration(cfg.Vector.Embeddings)
 		target := vector.BuildTarget{
 			Source: database, Generation: gen, Agents: cfg.Vector.Agents, Roles: cfg.Vector.Roles,
-			Space: vectorSpace(cfg.Vector.Embeddings, gen),
+			SettleAfter: cfg.Vector.Embed.SettleAfter,
+			Space:       vectorSpace(cfg.Vector.Embeddings, gen),
 		}
 		return vector.NewResolvingManager(
 			ix, encoders, gen,

@@ -39,6 +39,8 @@ const completedCorpusRevisionMetaKey = "completed_corpus_revision:"
 
 // BuildOptions configures one Build pass.
 type BuildOptions struct {
+	// SettleAfter leaves recently edited message documents pending.
+	SettleAfter time.Duration
 	// FullRebuild forces every document to be re-embedded under the target
 	// generation's fingerprint, even if it is already the active one.
 	FullRebuild bool
@@ -262,7 +264,19 @@ func (ix *Index) Build(
 		}
 	}
 
-	total, err := ix.countPending(ctx, target)
+	// Keep explicit full rebuilds and retries of interrupted in-place
+	// rebuilds complete, even when the last refresh saw an edit.
+	var cutoff time.Time
+	if ix.spec.Name == "messages" && o.SettleAfter > 0 && !o.FullRebuild {
+		rebuilding, err := ix.ActiveFullRebuildPending(ctx, target)
+		if err != nil {
+			return result, err
+		}
+		if !rebuilding {
+			cutoff = time.Now().Add(-o.SettleAfter)
+		}
+	}
+	total, deferred, err := ix.scanPending(ctx, target, cutoff)
 	if err != nil {
 		return result, err
 	}
@@ -276,7 +290,9 @@ func (ix *Index) Build(
 		db:    ix.db,
 		spec:  ix.spec,
 	}
-	reuseStore := &reuseCompletingStore{repairQueueCompletingStore: fillStore, ix: ix, ordinal: ordinal}
+	reuseStore := &reuseCompletingStore{
+		repairQueueCompletingStore: fillStore, ix: ix, ordinal: ordinal, deferred: deferred,
+	}
 	fillStats, fillErr := kitvec.Fill[string, string](ctx, reuseStore, target, wrapped,
 		kitvec.WithFillSplit[string](ix.split),
 		kitvec.WithFillBatch[string](o.EncodeBatchOptions()...),
@@ -667,40 +683,43 @@ func (ix *Index) generationExists(ctx context.Context, fp string) (bool, error) 
 	}), nil
 }
 
-// countPending returns the total number of chunks the documents not yet
-// stamped at their current content_hash (for fp's generation) would produce
-// under the index's split configuration — the denominator BuildProgress.Total
-// reports. It counts chunks rather than documents so the denominator stays
-// in the same unit as BuildProgress.Done (chunks encoded so far); see
-// BuildProgress's doc comment for why a per-document count isn't reachable
-// from the encoder wrapper. It applies the same s.revision = d.content_hash
-// freshness rule kit's Coverage applies to Missing, so a document
-// whose content changed since it was last stamped (a stale revision) counts
-// as pending rather than complete — kit's Fill treats it as pending re-embed
-// for the same reason.
-func (ix *Index) countPending(ctx context.Context, fp string) (int64, error) {
+// scanPending counts chunks for progress and fixes the set of deferred
+// keys for the entire fill, even if a document settles midway through it.
+func (ix *Index) scanPending(ctx context.Context, fp string, cutoff time.Time) (int64, map[string]bool, error) {
 	ordinal, err := ix.ordinalForFingerprint(ctx, fp)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	rows, err := ix.db.QueryContext(ctx, ix.pendingContentQuery(), ordinal)
+	settling := !cutoff.IsZero()
+	rows, err := ix.db.QueryContext(ctx, ix.pendingContentQuery(settling), ordinal)
 	if err != nil {
-		return 0, fmt.Errorf("count pending documents: %w", err)
+		return 0, nil, fmt.Errorf("count pending documents: %w", err)
 	}
 	defer rows.Close()
 
 	var total int64
+	var deferred map[string]bool
+	var content, key string
+	var edited sql.NullInt64
+	dest := []any{&content}
+	if settling {
+		dest = append(dest, &key, &edited)
+		deferred = make(map[string]bool)
+	}
 	for rows.Next() {
-		var content string
-		if err := rows.Scan(&content); err != nil {
-			return 0, fmt.Errorf("scanning pending document content: %w", err)
+		if err := rows.Scan(dest...); err != nil {
+			return 0, nil, fmt.Errorf("scanning pending document content: %w", err)
+		}
+		if edited.Valid && edited.Int64 > cutoff.UnixNano() {
+			deferred[key] = true
+			continue
 		}
 		total += int64(len(kitvec.Split(content, ix.split)))
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterating pending documents: %w", err)
+		return 0, nil, fmt.Errorf("iterating pending documents: %w", err)
 	}
-	return total, nil
+	return total, deferred, nil
 }
 
 // pendingContentQuery returns the content of every document not stamped at
@@ -712,7 +731,11 @@ func (ix *Index) countPending(ctx context.Context, fp string) (int64, error) {
 // into one statement, SQLite reads every mirror row's content just to
 // discard the already-stamped ones, so an after-sync refresh with nothing
 // pending still paid for the whole corpus.
-func (ix *Index) pendingContentQuery() string {
+func (ix *Index) pendingContentQuery(settling bool) string {
+	columns := "d.content"
+	if settling {
+		columns += ", d.doc_key, d.edited_at_ns"
+	}
 	return `
 WITH pending AS MATERIALIZED (
     SELECT d.doc_key FROM ` + ix.spec.DocsTable + ` d WHERE NOT EXISTS (
@@ -720,7 +743,7 @@ WITH pending AS MATERIALIZED (
          WHERE s.ordinal = ? AND s.doc_key = d.doc_key
            AND s.revision = d.content_hash)
 )
-SELECT d.content FROM pending p
+SELECT ` + columns + ` FROM pending p
   JOIN ` + ix.spec.DocsTable + ` d ON d.doc_key = p.doc_key`
 }
 

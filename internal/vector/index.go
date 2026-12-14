@@ -28,7 +28,7 @@ var registerVecOnce sync.Once
 // them (see mirror.go) is still valid.
 //
 // The (doc_key, content_hash) index covers the stamp anti-join that
-// countPending runs, so SQLite can answer "which documents are not stamped at
+// scanPending runs, so SQLite can answer "which documents are not stamped at
 // their current revision" from the index alone instead of reading every
 // mirror row's content. The (doc_key, content_hash, embed_gen) index does the
 // same for kit's sqlitevec Coverage, whose freshness rule also reads
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS vector_messages (
     offsets      TEXT NOT NULL DEFAULT '[]',
     content      TEXT NOT NULL,
     content_hash TEXT NOT NULL,
+    edited_at_ns INTEGER,
     embed_gen    TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vector_messages_session_ordinal
@@ -437,6 +438,20 @@ func prepareMirrorSchema(ctx context.Context, db *sql.DB, spec IndexSpec, readOn
 	}
 	if _, err := db.ExecContext(ctx, spec.MirrorDDL); err != nil {
 		return false, fmt.Errorf("creating vectors.db schema: %w", err)
+	}
+	// Add edit tracking in place so existing vectors and stamps survive.
+	if spec.Name == "messages" {
+		var exists bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM pragma_table_info('vector_messages') WHERE name = 'edited_at_ns'
+		)`).Scan(&exists); err != nil {
+			return false, fmt.Errorf("checking message edit timestamp: %w", err)
+		}
+		if !exists {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE vector_messages ADD COLUMN edited_at_ns INTEGER`); err != nil {
+				return false, fmt.Errorf("adding message edit timestamp: %w", err)
+			}
+		}
 	}
 	if err := stampMirrorSchemaVersion(ctx, db, spec); err != nil {
 		return false, err

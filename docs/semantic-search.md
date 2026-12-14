@@ -111,6 +111,7 @@ max_retries = 3                   # attempts on 408/5xx/network errors; other 4x
 [vector.embed]
 run_after_sync = true             # build within ~30s of the first sync on AC
                                    # when no other build runs (default true)
+settle_after = "0s"               # delay re-embedding edited messages (default zero)
 recall = false                    # default; set true to permit automatic Recall embedding
 backstop_interval = "24h"         # periodic full reconciliation scan; "off" disables (default "24h")
 ```
@@ -124,6 +125,18 @@ embedding builds are controlled separately by `[vector.embed] recall` (default
 `false`); while `recall = true`, daemon startup and Recall entry changes still
 queue builds. Manual runs with `agentsview index embeddings build` (and
 `--store recall`) remain available.
+
+To reduce repeated charges while a reply grows, set `settle_after = "10m"`.
+AgentsView embeds a new message document immediately, even if the agent is still
+writing. Each time a build sees its text change, the ten-minute wait starts
+again. Until the next build after that wait, the document counts as missing and
+does not appear in semantic results. Other documents in the session stay
+eligible.
+
+The wait survives restarts. It does not schedule a build. If no further sync
+triggers one, wait for the backstop or run `agentsview index embeddings build`.
+Omit the setting or use zero for immediate updates. Full rebuilds, invalid
+vector repairs, and Recall builds ignore this delay.
 
 For English and code sessions, the 4,000-character cap usually fits inside
 `nomic-embed-text`'s 2,048-token window in Ollama. If your sessions contain

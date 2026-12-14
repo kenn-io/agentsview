@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,91 @@ func TestRecallBuildDoesNotUseChunkReuse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = ix.Build(ctx, twoDocSource(), fakeBuildEncoder(), gen, BuildOptions{FullRebuild: true})
 	require.NoError(t, err)
+}
+
+func TestBuildSettleAfter(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "vectors.db")
+	open := func() *Index {
+		ix := openSpecT(t, path, MessageIndexSpec(), false)
+		ix.split = kitvec.SplitOptions{MaxRunes: 10, Overlap: 2}
+		return ix
+	}
+	ix := open()
+	src := twoDocSource()
+	src.rows = src.rows[:1]
+	src.rows[0].unit.Content = "abcdefghijklmnopqrstuv"
+	gen := fakeGeneration("settle")
+	opts := BuildOptions{SettleAfter: time.Hour, Backstop: true}
+	build := func(missing, chunks int64, want ...string) {
+		t.Helper()
+		var inputs []string
+		enc := func(ctx context.Context, texts []string) ([][]float32, error) {
+			inputs = append(inputs, texts...)
+			return fakeBuildEncoder()(ctx, texts)
+		}
+		var progress BuildProgress
+		opts.Progress = func(p BuildProgress) { progress = p }
+		_, err := ix.Build(ctx, src, enc, gen, opts)
+		require.NoError(t, err)
+		assert.Equal(t, want, inputs)
+		assert.Equal(t, chunks, progress.Total)
+		assert.Equal(t, chunks, progress.Done)
+		got, err := ix.MissingEmbeddedDocs(ctx, gen.Fingerprint(), nil)
+		require.NoError(t, err)
+		assert.Equal(t, missing, got)
+	}
+	backdate := func() {
+		t.Helper()
+		_, err := ix.db.ExecContext(ctx, "UPDATE vector_messages SET edited_at_ns = ?", time.Now().Add(-2*time.Hour).UnixNano())
+		require.NoError(t, err)
+	}
+	build(0, 3, "abcdefghij", "ijklmnopqr", "qrstuv")
+	src.rows[0].unit.Content += "wx"
+	build(1, 0)
+	backdate()
+	src.rows[0].unit.Content += "yz"
+	build(1, 0) // The second edit restarts the wait.
+	require.NoError(t, ix.Close())
+	ix = open()
+	build(1, 0)
+	backdate()
+	src.rows[0].unit.Ordinal++
+	src.rows[0].unit.OrdinalEnd++
+	build(0, 3, "qrstuvwxyz") // Moving the document preserves its edit time.
+	build(0, 0)
+	src.rows[0].unit.Content += "A"
+	opts.SettleAfter = 0
+	build(0, 4, "yzA")
+}
+
+func TestBuildSettleAfterSkipsDeferredPage(t *testing.T) {
+	ctx := t.Context()
+	ix := openTestIndex(t)
+	src := &fakeUnitSource{}
+	// Fill scans 128 keys per page. The first page contains only edits.
+	for i := range 128 {
+		src.rows = append(src.rows, fakeUnit{unit: userDoc("s", fmt.Sprintf("a%03d", i), i, "old")})
+	}
+	gen := fakeGeneration("pages")
+	opts := BuildOptions{SettleAfter: time.Hour, Backstop: true}
+	_, err := ix.Build(ctx, src, fakeBuildEncoder(), gen, opts)
+	require.NoError(t, err)
+	for i := range src.rows {
+		src.rows[i].unit.Content = "edited"
+	}
+	src.rows = append(src.rows, fakeUnit{unit: userDoc("s", "z", 128, "new")})
+	var inputs []string
+	enc := func(ctx context.Context, texts []string) ([][]float32, error) {
+		inputs = append(inputs, texts...)
+		return fakeBuildEncoder()(ctx, texts)
+	}
+	_, err = ix.Build(ctx, src, enc, gen, opts)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new"}, inputs)
+	missing, err := ix.MissingEmbeddedDocs(ctx, gen.Fingerprint(), nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 128, missing)
 }
 
 func TestBuildChunkReuse(t *testing.T) {
@@ -72,7 +158,8 @@ func TestBuildChunkReuse(t *testing.T) {
 				assert.Positive(t, count)
 			}
 			if mode == "full rebuild" {
-				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true})
+				opts.SettleAfter = time.Hour
+				_, err = ix.Build(ctx, src, fail, gen, BuildOptions{FullRebuild: true, SettleAfter: time.Hour})
 				require.Error(t, err)
 			}
 			if mode == "grows twice" || mode == "mismatched chunks" {
@@ -179,6 +266,8 @@ func TestBuildReusesChunksEmbeddedBeforeUpgrade(t *testing.T) {
 	src.rows[0].unit.Content = "abcdefghijklmnopqrstuv"
 	gen := fakeGeneration("old-index")
 	_, err = ix.Build(ctx, src, fakeBuildEncoder(), gen, BuildOptions{})
+	require.NoError(t, err)
+	_, err = ix.db.ExecContext(ctx, `ALTER TABLE vector_messages DROP COLUMN edited_at_ns`)
 	require.NoError(t, err)
 	_, err = ix.db.ExecContext(ctx, `DROP TABLE message_vectors_reuse`)
 	require.NoError(t, err)
