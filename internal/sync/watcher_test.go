@@ -133,43 +133,44 @@ func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
 // retry) machinery, and a full-sync batch queues the authoritative marker.
 func TestWatcherQueueRetryBatchDispatchesQueuedRoots(t *testing.T) {
 	t.Parallel()
-	backend := newFakeWatchBackend()
-	calls := make(chan WatchBatch, 1)
-	w, err := newWatcherWithBackend(
-		0, 0,
-		func(_ context.Context, batch WatchBatch) error {
-			calls <- batch
-			return nil
-		},
-		backend, 8, 1_000,
-	)
-	require.NoError(t, err)
-	w.StartCollecting()
-	t.Cleanup(w.Stop)
+	// The backend and callback are in-memory: settle the handoff instead of
+	// making its correctness depend on the host scheduling it within a second.
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 1)
+		w, err := newWatcherWithBackend(
+			0, 0,
+			func(_ context.Context, batch WatchBatch) error {
+				calls <- batch
+				return nil
+			},
+			backend, 8, 1_000,
+		)
+		require.NoError(t, err)
+		w.StartCollecting()
+		defer w.Stop()
 
-	w.QueueRetryBatch(WatchBatch{ReconcileRoots: []string{"/gap-root"}})
-	assert.Never(t, func() bool {
-		select {
-		case <-calls:
-			return true
-		default:
-			return false
-		}
-	}, 50*time.Millisecond, 5*time.Millisecond,
-		"collecting must not invoke the callback")
+		w.QueueRetryBatch(WatchBatch{ReconcileRoots: []string{"/gap-root"}})
+		synctest.Wait()
+		require.Empty(t, calls, "collecting must not invoke the callback")
 
-	w.OpenDispatch()
-	batch := requireReceiveWithin(t, calls, time.Second)
-	assert.Equal(t, []string{"/gap-root"}, batch.ReconcileRoots)
-	assert.False(t, batch.FullSync)
-	assert.False(t, batch.LostEvents)
+		w.OpenDispatch()
+		synctest.Wait()
+		require.Len(t, calls, 1, "opening dispatch must deliver the queued roots")
+		batch := <-calls
+		assert.Equal(t, []string{"/gap-root"}, batch.ReconcileRoots)
+		assert.False(t, batch.FullSync)
+		assert.False(t, batch.LostEvents)
 
-	w.QueueRetryBatch(WatchBatch{FullSync: true})
-	batch = requireReceiveWithin(t, calls, time.Second)
-	assert.True(t, batch.FullSync)
-	assert.False(t, batch.LostEvents,
-		"a queued ordinary full sync must not clear freshness caches like a "+
-			"watcher-overflow full sync")
+		w.QueueRetryBatch(WatchBatch{FullSync: true})
+		synctest.Wait()
+		require.Len(t, calls, 1, "a queued full sync must dispatch without another event")
+		batch = <-calls
+		assert.True(t, batch.FullSync)
+		assert.False(t, batch.LostEvents,
+			"a queued ordinary full sync must not clear freshness caches like a "+
+				"watcher-overflow full sync")
+	})
 }
 
 func TestWatcherLifecycleDispatchingDeliversNewEvents(t *testing.T) {
