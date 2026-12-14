@@ -1482,7 +1482,10 @@ func ProviderFactoryByType(t AgentType) (ProviderFactory, bool) {
 // git branch metadata directly from its source format.
 func ProviderSupportsGitBranch(t AgentType) bool {
 	factory, ok := ProviderFactoryByType(t)
-	return ok && factory.Capabilities().Content.GitBranch == CapabilitySupported
+	if !ok || factory == nil {
+		return false
+	}
+	return factory.Capabilities().Content.GitBranch == CapabilitySupported
 }
 
 // NewProvider constructs a config-bound provider for an agent type.

@@ -116,11 +116,11 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 
 		got, err := d.GetSession(ctx, "codex-det")
 		require.NoError(t, err)
-		assert.Equal(t, "", got.GitBranch)
+		assert.Empty(t, got.GitBranch)
 		snaps, err := d.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"codex-det"})
 		require.NoError(t, err)
 		assert.Equal(t, export.CheckoutDetached, snaps["codex-det"].CheckoutState)
-		assert.Equal(t, "", snaps["codex-det"].GitBranch)
+		assert.Empty(t, snaps["codex-det"].GitBranch)
 	})
 
 	t.Run("resolved CheckoutUnknown snapshot adopts newly discovered branch and keeps it", func(t *testing.T) {
@@ -177,7 +177,7 @@ func TestSessionGitBranchResolutionFromCheckoutIdentity(t *testing.T) {
 		require.NoError(t, err)
 		nosnap, err := d.GetSession(ctx, "agy-nosnap")
 		require.NoError(t, err)
-		assert.Equal(t, "", nosnap.GitBranch)
+		assert.Empty(t, nosnap.GitBranch)
 	})
 
 	t.Run("standalone snapshot upsert heals blank git_branch and advances local_modified_at", func(t *testing.T) {
@@ -239,7 +239,7 @@ func TestBackfillSessionGitBranchFromSnapshotsOnOpenAndDeferredMaintenance(t *te
 		assert.Equal(t, "feat/claude", claude.GitBranch)
 		det, err := d.GetSession(ctx, "codex-detached")
 		require.NoError(t, err)
-		assert.Equal(t, "", det.GitBranch)
+		assert.Empty(t, det.GitBranch)
 
 		var syncMarker string
 		var usageRev int64
