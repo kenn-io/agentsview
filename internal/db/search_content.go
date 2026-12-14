@@ -883,7 +883,9 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		return full()
 	}
 	walkWhere := where
-	if f.Scope != "subordinate" {
+	if f.Scope == "subordinate" {
+		walkWhere += " AND (" + SubordinateSessionSQL("sessions") + " OR EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id AND is_sidechain = 1))"
+	} else {
 		walkWhere += " AND NOT (" + SubordinateSessionSQL("sessions") + ")"
 	}
 	var misplaced int

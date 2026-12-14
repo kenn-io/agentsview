@@ -168,6 +168,44 @@ func TestTermsWalkSubordinateMatchesScanAcrossBatches(t *testing.T) {
 	}
 }
 
+func TestTermsWalkSubordinateRareChildrenAndSidechains(t *testing.T) {
+	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
+	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 3, 1
+	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = oldRare, oldMax, oldBatch })
+	d := testDB(t)
+	ctx := t.Context()
+	for i := range 20 {
+		id := fmt.Sprintf("top-%02d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-06-%02dT12:00:00Z", i+1))
+			s.UserMessageCount = 2
+		})
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: "needle top", IsSidechain: i == 0})
+	}
+	insertSession(t, d, "child", "project", func(s *Session) {
+		s.StartedAt = new("2026-05-02T12:00:00Z")
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("top-00")
+		s.UserMessageCount = 1
+	})
+	insertMessages(t, d, userMsg("child", 0, "needle child"))
+
+	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 10}
+	snap, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snap.Close()
+	terms := ParseContentSearchTerms(f.Pattern)
+	indexed, err := d.termsIndexQueries(ctx, snap.tx, f, terms)
+	require.NoError(t, err)
+	want, err := d.termsSearchPage(ctx, snap.tx, f, terms, nil)
+	require.NoError(t, err)
+	got, err := d.termsSearchPage(ctx, snap.tx, f, terms, indexed)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	require.Len(t, got.Matches, 2)
+	assert.ElementsMatch(t, []string{"child", "top-00"}, []string{got.Matches[0].SessionID, got.Matches[1].SessionID})
+}
+
 func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 	t.Run("large", func(t *testing.T) {
 		d := testDB(t)
