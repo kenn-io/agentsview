@@ -698,13 +698,12 @@ func (ix *Index) scanPending(ctx context.Context, fp string, cutoff time.Time) (
 	defer rows.Close()
 
 	var total int64
-	var deferred map[string]bool
+	deferred := make(map[string]bool)
 	var content, key string
 	var edited sql.NullInt64
 	dest := []any{&content}
 	if settling {
 		dest = append(dest, &key, &edited)
-		deferred = make(map[string]bool)
 	}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
