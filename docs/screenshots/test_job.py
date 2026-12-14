@@ -173,23 +173,23 @@ class ComparisonTest(unittest.TestCase):
                 ["screenshots/b-diff.png", "screenshots/c-diff.png"],
             )
             diffs = output / "logs/diffs"
-            self.assertFalse((diffs / "run-1/screenshots/a-same.png").exists())
-            self.assertFalse((diffs / "run-1/screenshots/d-diff.png").exists())
+            self.assertFalse((diffs / "run-1" / "screenshots/a-same.png").exists())
+            self.assertFalse((diffs / "run-1" / "screenshots/d-diff.png").exists())
             self.assertFalse((output / "logs/escape.png").exists())
             self.assertEqual(
-                (diffs / "run-1/screenshots/b-diff.png").read_bytes(),
+                (diffs / "run-1" / "screenshots/b-diff.png").read_bytes(),
                 b"run1-b",
             )
             self.assertEqual(
-                (diffs / "run-2/screenshots/b-diff.png").read_bytes(),
+                (diffs / "run-2" / "screenshots/b-diff.png").read_bytes(),
                 b"run2-b",
             )
             self.assertEqual(
-                (diffs / "run-1/screenshots/c-diff.png").read_bytes(),
+                (diffs / "run-1" / "screenshots/c-diff.png").read_bytes(),
                 b"run1-c",
             )
             self.assertEqual(
-                (diffs / "run-2/screenshots/c-diff.png").read_bytes(),
+                (diffs / "run-2" / "screenshots/c-diff.png").read_bytes(),
                 b"run2-c",
             )
 
@@ -200,7 +200,7 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(retain_differing_images(same, copy.deepcopy(same), output), [])
             self.assertFalse((output / "logs/diffs").exists())
 
-            only_run1 = output / "run-1/capture/assets/screenshots/only-one.png"
+            only_run1 = output / "run-1/capture/assets" / "screenshots/only-one.png"
             only_run1.parent.mkdir(parents=True, exist_ok=True)
             only_run1.write_bytes(b"only-1")
             retained = retain_differing_images(
@@ -210,10 +210,10 @@ class ComparisonTest(unittest.TestCase):
             )
             self.assertEqual(retained, ["screenshots/only-one.png"])
             self.assertEqual(
-                (output / "logs/diffs/run-1/screenshots/only-one.png").read_bytes(),
+                (output / "logs/diffs/run-1" / "screenshots/only-one.png").read_bytes(),
                 b"only-1",
             )
-            self.assertFalse((output / "logs/diffs/run-2/screenshots/only-one.png").exists())
+            self.assertFalse((output / "logs/diffs/run-2" / "screenshots/only-one.png").exists())
 
     def test_attempts_retains_differing_images_on_compare_failure(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -271,14 +271,14 @@ class ComparisonTest(unittest.TestCase):
             self.assertFalse((output / "receipt.json").exists())
             diffs = output / "logs/diffs"
             self.assertEqual(
-                (diffs / "run-1/screenshots/theme-dark.png").read_bytes(),
+                (diffs / "run-1" / "screenshots/theme-dark.png").read_bytes(),
                 b"\x89PNG\r\n\x1a\nrun-1",
             )
             self.assertEqual(
-                (diffs / "run-2/screenshots/theme-dark.png").read_bytes(),
+                (diffs / "run-2" / "screenshots/theme-dark.png").read_bytes(),
                 b"\x89PNG\r\n\x1a\nrun-2",
             )
-            self.assertFalse((diffs / "run-1/screenshots/message-viewer.png").exists())
+            self.assertFalse((diffs / "run-1" / "screenshots/message-viewer.png").exists())
 
 
 if __name__ == "__main__":
