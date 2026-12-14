@@ -23,8 +23,7 @@ func (q *tierQueryCounter) QueryContext(ctx context.Context, query string, args 
 }
 
 // The rank walk must return the pages that ranking every match returns.
-// A page larger than the fixture ranks every match. Compare it with pages
-// served by the walk: sessions that tie on
+// Compare the fallback ranking with pages served by the walk: sessions that tie on
 // rank with each other and between their own messages, sessions with
 // distinct ranks, enough ties to pass the walk's row bound, and title-only
 // matches that follow every message match.
@@ -43,7 +42,7 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 		}
 		insertMessages(t, d, msgs...)
 	}
-	for i := range 100 {
+	for i := range 130 {
 		seed(fmt.Sprintf("tie-%03d", i), "untitled", "intro", "deploy the handler", "middle", "deploy the handler")
 	}
 	for i := range 10 {
@@ -67,8 +66,19 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
+	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 2, math.MinInt64)
+	require.NoError(t, err)
+	require.NotNil(t, walk, "the walk must finish the tie group")
+	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
+	require.NoError(t, err)
+	require.Nil(t, walk, "the walk must give up past its row bound")
+
+	origRowsPerSession := searchRankWalkRowsPerSession
+	t.Cleanup(func() { searchRankWalkRowsPerSession = origRowsPerSession })
 	for _, query := range []string{"handler", "deploy"} {
+		searchRankWalkRowsPerSession = 0
 		full, err := d.Search(ctx, SearchFilter{Query: query, Limit: 500})
+		searchRankWalkRowsPerSession = origRowsPerSession
 		require.NoError(t, err)
 		for _, limit := range []int{1, 2, 7, 50} {
 			var walked []SearchResult
@@ -82,7 +92,7 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 			}
 			assert.Equal(t, full.Results, walked, "%s limit %d", query, limit)
 			if query == "handler" {
-				require.Len(t, walked, 116, "limit %d", limit)
+				require.Len(t, walked, 146, "limit %d", limit)
 				assert.Equal(t, -1, walked[len(walked)-1].Ordinal, "title-only rows come last")
 			}
 		}

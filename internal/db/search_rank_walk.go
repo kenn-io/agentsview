@@ -61,11 +61,11 @@ func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL 
 const searchRankWalkMaxSessions = 4096
 
 // searchRankWalkRowsPerSession bounds the matches a walk reads for each
-// session the page needs. A 25-session page of a common word measured about
-// 35 rows. Matches that tie on rank across many sessions, such as identical
-// short messages, would make it read nearly every match; past the bound it
-// hands the page to the query that ranks every match.
-const searchRankWalkRowsPerSession = 64
+// session the page needs. It covers a 31-session page with about 2,400
+// identical messages. A walk without a floor sees at most the tier's 65,536
+// matches. Past the bound, the query ranks every match instead.
+// Serial tests may override this variable; they must not call t.Parallel().
+var searchRankWalkRowsPerSession = 256
 
 // searchBestMatch is a session's best message match: the lowest rank, then
 // the lowest ordinal, then the lowest FTS rowid.
