@@ -8,6 +8,12 @@ archive resync, or storage queries.
 SQLite is the persistent archive. Never delete, drop, truncate, or recreate it
 to handle a data-version change.
 
+When a Claude transcript has an incomplete final record, a shorter reparse of
+the same source that matches the archived prefix leaves the complete archived
+transcript in place. The archive keeps its previous source fingerprint so a
+later file change retries the import. Complete replacements and changed prefixes
+still import.
+
 Use non-destructive schema migrations such as `ALTER TABLE` and `UPDATE`.
 
 Dashboard analytics and report scans, change stream reads, and other
@@ -1536,18 +1542,18 @@ Candidate selection and body checks share one snapshot. The message and thinking
 branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
 1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
 the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
-at most a quarter of scoped messages; otherwise the branch scans. Tool
-branches use lists with at most 4 million IDs and at most a quarter of their
-scoped source rows. A fill may include one extra ID to detect overflow. The
-index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
+at most a quarter of scoped messages; otherwise the branch scans. Tool branches
+use lists with at most 4 million IDs and at most a quarter of their scoped
+source rows. A fill may include one extra ID to detect overflow. The index only
+narrows candidates. A search intersects the listed IDs for the pattern's
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. Alternation branches keep
+scanning when no literal outside them is required. The tokenizer folds case for
+every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
