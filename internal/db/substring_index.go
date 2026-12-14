@@ -733,7 +733,6 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
-		// Above the limit, walk unfiltered without counting the whole scope.
 		if n <= branchLimit {
 			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
 		}
