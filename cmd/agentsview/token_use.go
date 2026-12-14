@@ -35,9 +35,9 @@ import (
 // part of a raw ID):
 //
 //  1. Host-prefixed input -> returned unchanged.
-//  2. DB lookup: an exact row wins. A bare UUID matching multiple
-//     providers returns an error; other multiple matches use the most
-//     recent row with an ambiguity warning.
+//  2. DB lookup: an exact row wins. Bare UUID matches are combined
+//     with source matches when source access is available. Other multiple
+//     matches use the most recent row with an ambiguity warning.
 //  3. Canonical provider probe: when input begins with a registered
 //     agent prefix, strip the prefix and ask that agent's source lookup
 //     so a truly canonical-but-unsynced ID still resolves.
@@ -65,24 +65,14 @@ func resolveRawSessionID(
 		fmt.Fprintf(os.Stderr,
 			"warning: session id lookup failed: %v\n", err)
 	}
-	if len(matches) > 0 {
-		if slices.Contains(matches, input) {
-			return input, true, nil
-		}
-		if len(matches) > 1 {
-			fmt.Fprintf(os.Stderr,
-				"warning: ambiguous session id %q matches "+
-					"multiple sessions, using most recent (%s)\n",
-				input, matches[0],
-			)
-		}
-		return matches[0], true, nil
+	isUUID := uuid.Validate(input) == nil
+	if slices.Contains(matches, input) {
+		return input, true, nil
 	}
-
-	// An archive-only database resolves IDs from its stored history. A mode
-	// lookup failure also leaves receiving-host sources untouched.
-	if err := database.RequireSourceSync(ctx); err != nil {
-		return input, false, nil //nolint:nilerr // A source mode failure intentionally skips disk probes.
+	// Stored non-UUID matches and lookups without source directories do not
+	// need disk probes. Archive-only databases must not inspect local sources.
+	if (len(matches) > 0 && !isUUID) || len(agentDirs) == 0 || database.RequireSourceSync(ctx) != nil {
+		return resolveStoredRawMatch(input, matches)
 	}
 
 	// Canonical disk probe: if the input starts with a known
@@ -110,8 +100,7 @@ func resolveRawSessionID(
 	// the input via IsValidSessionID; agents that accept
 	// colon-bearing raw IDs (Kimi, OpenClaw, Kiro IDE) may
 	// match.
-	var diskMatches []string
-	isUUID := uuid.Validate(input) == nil
+	allMatches := slices.Clone(matches)
 	for _, def := range parser.Registry {
 		if !agentHasDiskSourceLookup(def) {
 			continue
@@ -122,19 +111,31 @@ func resolveRawSessionID(
 				if !isUUID || id == input {
 					return id, true, nil
 				}
-				diskMatches = append(diskMatches, id)
+				if !slices.Contains(allMatches, id) {
+					allMatches = append(allMatches, id)
+				}
 				break
 			}
 		}
 	}
-	if len(diskMatches) > 1 {
-		return "", false, ambiguousSessionIDError(input, diskMatches)
+	if ids := ambiguousProviderIDs(input, allMatches); len(ids) > 1 {
+		return "", false, ambiguousSessionIDError(input, ids)
 	}
-	if len(diskMatches) == 1 {
-		return diskMatches[0], true, nil
-	}
+	return resolveStoredRawMatch(input, allMatches)
+}
 
-	return input, false, nil
+// resolveStoredRawMatch preserves the archive's most-recent ordering.
+func resolveStoredRawMatch(input string, matches []string) (string, bool, error) {
+	if len(matches) == 0 {
+		return input, false, nil
+	}
+	if len(matches) > 1 {
+		fmt.Fprintf(os.Stderr,
+			"warning: ambiguous session id %q matches multiple sessions, using most recent (%s)\n",
+			input, matches[0],
+		)
+	}
+	return matches[0], true, nil
 }
 
 // agentHasDiskSourceLookup reports whether a provider-authoritative session

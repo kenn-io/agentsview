@@ -182,6 +182,59 @@ func TestResolveSessionID_DiskProviderAmbiguity(t *testing.T) {
 	assert.True(t, known)
 }
 
+func TestResolveSessionID_MixedArchiveAndDisk(t *testing.T) {
+	isolateAmbiguousUsageCLI(t)
+	d := newTestDB(t)
+	const raw = "33333333-3333-4333-8333-333333333333"
+	root := t.TempDir()
+	pi := filepath.Join(root, "pi")
+	codex := filepath.Join(root, "codex", "2026", "04", "17")
+	claude := filepath.Join(root, "claude", "project")
+	for _, dir := range []string{pi, codex, claude} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(pi, raw+".jsonl"), []byte("{}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(codex, "rollout-2026-04-17T10-00-00-"+raw+".jsonl"), []byte("{}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(claude, raw+".jsonl"), []byte("{}\n"), 0o600))
+	upsertSession(t, d, "codex:"+raw, "codex", "2026-04-17T10:00:00Z")
+	upsertSession(t, d, "host~codex:"+raw, "codex", "2026-04-16T10:00:00Z")
+
+	dirs := map[parser.AgentType][]string{parser.AgentCodex: {filepath.Join(root, "codex")}, parser.AgentPi: {pi}}
+	got, known, err := resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.ErrorIs(t, err, errAmbiguousSessionID)
+	require.ErrorContains(t, err, "codex:"+raw)
+	require.ErrorContains(t, err, "pi:"+raw)
+	assert.Empty(t, got)
+	assert.False(t, known)
+
+	delete(dirs, parser.AgentPi)
+	got, known, err = resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, "codex:"+raw, got)
+	assert.True(t, known)
+
+	dirs[parser.AgentClaude] = []string{filepath.Dir(claude)}
+	got, known, err = resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+	assert.True(t, known)
+
+	upsertSession(t, d, raw, "claude", "2026-04-15T10:00:00Z")
+	dirs[parser.AgentPi] = []string{pi}
+	got, known, err = resolveRawSessionID(t.Context(), d, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, raw, got)
+	assert.True(t, known)
+
+	archive := newTestDB(t)
+	upsertSession(t, archive, "codex:"+raw, "codex", "2026-04-17T10:00:00Z")
+	require.NoError(t, archive.EnableArchiveOnly(t.Context()))
+	got, known, err = resolveRawSessionID(t.Context(), archive, dirs, raw)
+	require.NoError(t, err)
+	assert.Equal(t, "codex:"+raw, got)
+	assert.True(t, known)
+}
+
 func TestResolveSessionID_ArchiveOnlyUsesDatabase(t *testing.T) {
 	d := newTestDB(t)
 	root := t.TempDir()
