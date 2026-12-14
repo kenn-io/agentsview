@@ -77,7 +77,7 @@ func buildTermsAnchorSQL(
 			within("x", "c")+" AND "+member("x")+" AND "+
 			b.ContainsPredicate(text("x"), term)+")")
 	}
-	if batch && f.Scope != "top" {
+	if batch && f.Scope != "top" && f.Scope != "subordinate" {
 		predicates = append(predicates, "c.subordinate = "+dialect.falseLiteral)
 	}
 	switch f.Scope {
