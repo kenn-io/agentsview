@@ -588,8 +588,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 	}
 }
 
-// Terms search prefilters sessions through the index only for terms it
-// lists selectively, and returns the same exchanges as the scan.
+// Terms search matches the scan for case folding, wildcard escaping, and non-ASCII text.
 func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -630,34 +629,6 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	for pattern := range patterns {
 		assert.Equal(t, before[pattern], substringHits(t, d, filter(pattern)), pattern)
 	}
-}
-
-// A snapshot keeps the index visible when an import drops it after the probes.
-func TestTermsSearchSnapshotSurvivesIndexDrop(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "where is the rare-token"},
-		{"assistant", "nothing to see"},
-	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	f := ContentSearchFilter{Pattern: "rare-token", Mode: "terms", Scope: "all", Limit: 50}
-	terms := ParseContentSearchTerms(f.Pattern)
-
-	var usedIndex []bool
-	page, err := searchWithTermsIndex(ctx, d, f, terms,
-		func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
-			usedIndex = append(usedIndex, len(indexed) > 0)
-			if len(usedIndex) == 1 {
-				require.NoError(t, d.DropFTS(ctx))
-			}
-			return d.termsSearchPage(ctx, tx, f, terms, indexed)
-		})
-	require.NoError(t, err)
-	assert.Equal(t, []bool{true}, usedIndex)
-	require.Len(t, page.Matches, 1)
-	assert.Equal(t, "message", page.Matches[0].Location)
-	assert.Equal(t, 0, page.Matches[0].Ordinal)
 }
 
 func TestDaemonOpenDefersSubstringIndexRepair(t *testing.T) {

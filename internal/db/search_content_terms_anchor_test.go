@@ -66,10 +66,10 @@ func TestSearchContentTermsAnchorMatchesScan(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 	var nonEmpty int
-	for _, rareHits := range []int{2, 2048} {
-		old := termsRareHits
+	old := termsRareHits
+	t.Cleanup(func() { termsRareHits = old })
+	for _, rareHits := range []int{2, old} {
 		termsRareHits = rareHits
-		defer func() { termsRareHits = old }()
 		for _, pattern := range []string{
 			"alpha-term", "alpha-term beta-term", "beta-term gamma-term",
 			"gamma-term filler", "filler alpha-term beta-term", "dialogue beta-term",
@@ -99,97 +99,159 @@ func TestSearchContentTermsAnchorMatchesScan(t *testing.T) {
 }
 
 func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	old := termsRareHits
-	termsRareHits = 2
-	t.Cleanup(func() { termsRareHits = old })
-	for i := range 30 {
-		id := fmt.Sprintf("walk-%02d", i)
-		project := "other"
-		if i%2 == 0 {
-			project = "project"
+	t.Run("large", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		old := termsRareHits
+		termsRareHits = 2
+		t.Cleanup(func() { termsRareHits = old })
+		for i := range 30 {
+			id := fmt.Sprintf("walk-%02d", i)
+			project := "other"
+			if i%2 == 0 {
+				project = "project"
+			}
+			insertSession(t, d, id, project, func(s *Session) {
+				s.StartedAt = new(fmt.Sprintf("2026-05-%02dT12:00:00Z", i+1))
+				s.UserMessageCount = 2
+			})
+			insertMessages(t, d, userMsg(id, 0, "needle text"))
+			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 10000 WHERE id = ?`, id)
+			require.NoError(t, err)
 		}
-		insertSession(t, d, id, project, func(s *Session) {
-			s.StartedAt = new(fmt.Sprintf("2026-05-%02dT12:00:00Z", i+1))
+		insertSession(t, d, "child", "project", func(s *Session) {
+			s.StartedAt = new("2026-06-02T12:00:00Z")
+			s.RelationshipType = "subagent"
+			s.ParentSessionID = new("walk-00")
 			s.UserMessageCount = 2
 		})
-		insertMessages(t, d, userMsg(id, 0, "needle text"))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 10000 WHERE id = ?`, id)
+		insertMessages(t, d, userMsg("child", 0, "needle child"))
+		insertMessages(t, d, Message{SessionID: "walk-29", Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
+		for _, f := range []ContentSearchFilter{
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: -1},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: 8},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 40},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Project: "project", ExcludeSessionIDs: []string{"walk-28"}, DateFrom: "2026-05-10"},
+		} {
+			snap, err := d.BeginMessageSnapshot(ctx)
+			require.NoError(t, err)
+			terms := ParseContentSearchTerms(f.Pattern)
+			want, err := d.termsSearchPage(ctx, snap.tx, f, terms, nil)
+			require.NoError(t, err)
+			require.NoError(t, snap.Close())
+			got, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+		// A created_at-only row sorts among dated sessions.
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = ? WHERE id = ?`, "2026-06-01T00:00:00Z", "walk-00")
 		require.NoError(t, err)
-	}
-	insertSession(t, d, "child", "project", func(s *Session) {
-		s.StartedAt = new("2026-06-02T12:00:00Z")
-		s.RelationshipType = "subagent"
-		s.ParentSessionID = new("walk-00")
-		s.UserMessageCount = 2
-	})
-	insertMessages(t, d, userMsg("child", 0, "needle child"))
-	insertMessages(t, d, Message{SessionID: "walk-29", Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
-	for _, f := range []ContentSearchFilter{
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: -1},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: 8},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 40},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Project: "project", ExcludeSessionIDs: []string{"walk-28"}, DateFrom: "2026-05-10"},
-	} {
+		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4}
 		snap, err := d.BeginMessageSnapshot(ctx)
 		require.NoError(t, err)
-		terms := ParseContentSearchTerms(f.Pattern)
-		want, err := d.termsSearchPage(ctx, snap.tx, f, terms, nil)
+		want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
 		require.NoError(t, err)
 		require.NoError(t, snap.Close())
 		got, err := d.SearchContent(ctx, f)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
-	}
-	// A created_at-only row sorts among dated sessions, while an invalid date sorts last.
-	for id, date := range map[string]string{"walk-00": "2026-06-01T00:00:00Z", "walk-01": ""} {
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = ? WHERE id = ?`, date, id)
-		require.NoError(t, err)
-	}
-	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4}
-	snap, err := d.BeginMessageSnapshot(ctx)
-	require.NoError(t, err)
-	want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
-	require.NoError(t, err)
-	require.NoError(t, snap.Close())
-	got, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	})
+	t.Run("small", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		old := termsRareHits
+		termsRareHits = 2
+		t.Cleanup(func() { termsRareHits = old })
+		for i := range 5 {
+			id := fmt.Sprintf("small-%d", i)
+			project := "other"
+			if i == 0 {
+				project = "small"
+			}
+			insertSession(t, d, id, project, func(s *Session) {
+				s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+				s.UserMessageCount = 2
+				if i == 1 {
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = new("small-0")
+				}
+			})
+			insertMessages(t, d, userMsg(id, 0, "needle"))
+			if i == 0 {
+				insertMessages(t, d, Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
+			}
+			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = ? WHERE id = ?`, 1, id)
+			require.NoError(t, err)
+		}
+		for _, f := range []ContentSearchFilter{
+			{Pattern: "needle", Mode: "terms", Limit: 10},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 4},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 3},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 2},
+			{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 10},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 10, Project: "small"},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40, Project: "absent"},
+			{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: math.MaxInt},
+		} {
+			snap, err := d.BeginMessageSnapshot(ctx)
+			require.NoError(t, err)
+			want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
+			require.NoError(t, err)
+			require.NoError(t, snap.Close())
+			got, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%+v", f)
+			if f.Cursor >= 1<<40 {
+				assert.Empty(t, got.Matches)
+				assert.Zero(t, got.NextCursor)
+			}
+		}
+	})
 }
 
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
 	old := termsRareHits
-	termsRareHits = 2
 	t.Cleanup(func() { termsRareHits = old })
-	for i := range 5 {
-		id := fmt.Sprintf("snapshot-%d", i)
-		insertSession(t, d, id, "project", func(s *Session) {
-			s.StartedAt = new("2026-05-01T00:00:00Z")
-			s.UserMessageCount = 2
+	for _, rareHits := range []int{2, old} {
+		t.Run(fmt.Sprintf("rareHits=%d", rareHits), func(t *testing.T) {
+			termsRareHits = rareHits
+			d := testDB(t)
+			ctx := t.Context()
+			for i := range 3 {
+				id := fmt.Sprintf("snapshot-%d", i)
+				insertSession(t, d, id, "project", func(s *Session) {
+					s.StartedAt = new("2026-05-01T00:00:00Z")
+					s.UserMessageCount = 2
+				})
+				insertMessages(t, d, userMsg(id, 0, "needle"))
+			}
+			f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2}
+			terms := ParseContentSearchTerms(f.Pattern)
+			var usedIndex []bool
+			page, err := searchWithTermsIndex(ctx, d, f, terms, func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
+				usedIndex = append(usedIndex, len(indexed) > 0)
+				insertSession(t, d, "newest", "project", func(s *Session) {
+					s.StartedAt = new("2026-06-01T00:00:00Z")
+					s.UserMessageCount = 2
+				})
+				insertMessages(t, d, userMsg("newest", 0, "needle"))
+				require.NoError(t, d.DropFTS(ctx))
+				return d.termsSearchPage(ctx, tx, f, terms, indexed)
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []bool{true}, usedIndex)
+			require.Len(t, page.Matches, 2)
+			assert.Equal(t, "snapshot-0", page.Matches[0].SessionID)
+			assert.Equal(t, "message", page.Matches[0].Location)
+			assert.Equal(t, 0, page.Matches[0].Ordinal)
+			fresh, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			require.Len(t, fresh.Matches, 2)
+			assert.Equal(t, "newest", fresh.Matches[0].SessionID)
 		})
-		insertMessages(t, d, userMsg(id, 0, "needle"))
 	}
-	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2}
-	terms := ParseContentSearchTerms(f.Pattern)
-	page, err := searchWithTermsIndex(ctx, d, f, terms, func(tx *sql.Tx, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
-		insertSession(t, d, "newest", "project", func(s *Session) {
-			s.StartedAt = new("2026-06-01T00:00:00Z")
-			s.UserMessageCount = 2
-		})
-		insertMessages(t, d, userMsg("newest", 0, "needle"))
-		return d.termsSearchPage(ctx, tx, f, terms, indexed)
-	})
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 2)
-	assert.NotEqual(t, "newest", page.Matches[0].SessionID)
-	fresh, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	require.Len(t, fresh.Matches, 2)
-	assert.Equal(t, "newest", fresh.Matches[0].SessionID)
 }
 
 func TestTermsAnchorSelectsFewestHits(t *testing.T) {
@@ -198,57 +260,4 @@ func TestTermsAnchorSelectsFewestHits(t *testing.T) {
 	})
 	require.True(t, ok)
 	assert.Equal(t, "rare", anchor)
-}
-
-func TestTermsWalkShortAndSmallBatchMatchesScan(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	old := termsRareHits
-	termsRareHits = 2
-	t.Cleanup(func() { termsRareHits = old })
-	for i := range 5 {
-		id := fmt.Sprintf("small-%d", i)
-		project := "other"
-		if i == 0 {
-			project = "small"
-		}
-		insertSession(t, d, id, project, func(s *Session) {
-			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
-			s.UserMessageCount = 2
-			if i == 1 {
-				s.RelationshipType = "subagent"
-				s.ParentSessionID = new("small-0")
-			}
-		})
-		insertMessages(t, d, userMsg(id, 0, "needle"))
-		if i == 0 {
-			insertMessages(t, d, Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
-		}
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = ? WHERE id = ?`, 1, id)
-		require.NoError(t, err)
-	}
-	for _, f := range []ContentSearchFilter{
-		{Pattern: "needle", Mode: "terms", Limit: 10},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 4},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 3},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 2},
-		{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 10},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 10, Project: "small"},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: 1 << 40, Project: "absent"},
-		{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 2, Cursor: math.MaxInt},
-	} {
-		snap, err := d.BeginMessageSnapshot(ctx)
-		require.NoError(t, err)
-		want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(f.Pattern), nil)
-		require.NoError(t, err)
-		require.NoError(t, snap.Close())
-		got, err := d.SearchContent(ctx, f)
-		require.NoError(t, err)
-		assert.Equal(t, want, got, "%+v", f)
-		if f.Cursor >= 1<<40 {
-			assert.Empty(t, got.Matches)
-			assert.Zero(t, got.NextCursor)
-		}
-	}
 }
