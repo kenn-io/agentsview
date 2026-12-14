@@ -891,6 +891,13 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Completed patch events (checked 2026-12-13):** Codex records completed
+  `FileChange` items with an ID, status, and a path-keyed change map; legacy
+  `patch_apply_end` events carry the call ID, success, and the same map.
+  The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
+  and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
+  describe their fields and statuses. Data version 227 reparses affected sessions.
+
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling
   `tools.exec_command({...})`, `tools.apply_patch(...)`, and

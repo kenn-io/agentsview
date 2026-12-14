@@ -243,7 +243,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 7 stops calls without retained input from counting as retries.
 // Version 8 skips token-drop compaction heuristics on stateless direct-api
 // sessions and adds 2026 model context windows.
-const CurrentQualitySignalVersion = 8
+// Version 9 excludes Codex patch presentation rows from compaction windows.
+const CurrentQualitySignalVersion = 9
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -3750,6 +3751,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			 WHERE m.session_id = s.id
 			   AND m.role = 'assistant'
 			   AND m.is_system = 0
+			   AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
 			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
@@ -3758,7 +3760,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			(SELECT ordinal FROM (
 			 SELECT m.ordinal, m.has_thinking, m.has_tool_use, m.token_usage
 			 FROM messages m
-			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0
+			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0 AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC LIMIT 1
 			) WHERE has_thinking = 1 AND has_tool_use = 0

@@ -188,6 +188,9 @@ The latest release is
 
 **Bug fixes**
 
+- Codex code-mode calls show the commands they ran and the text they printed,
+  and each file their patches change gets an Edit row and a Recent Edits entry.
+
 - Sync no longer reports a failure for every legacy Trae workspace that lists
   draft chats with no messages, so `agentsview source sync` exits cleanly. The
   drafts are skipped and the chats stored next to them are still imported.

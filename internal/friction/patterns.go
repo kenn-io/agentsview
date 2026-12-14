@@ -48,7 +48,7 @@ func DetectPatterns(
 			fmt.Sprintf("`%s` x%d identical arguments%s", tool, r.Count, rng),
 			new(r.First.MessageOrdinal), at)
 	}
-	if first, last, n, ok := signals.RunawayToolLoopSpan(in.Calls); ok {
+	if first, last, n, ok := signals.RunawayToolLoopSpan(signals.ProviderCalls(in.Calls)); ok {
 		rng, at := span(first, last)
 		add(PatternRunawayLoop,
 			fmt.Sprintf("runaway tool loop: %d tool calls with repeated failures", n),

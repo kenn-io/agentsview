@@ -4598,6 +4598,10 @@ components:
           type: integer
         category:
           type: string
+        commands:
+          items:
+            type: string
+          type: array
         input_json:
           type: string
         result_content:

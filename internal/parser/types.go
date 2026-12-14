@@ -1580,6 +1580,9 @@ const (
 // tool output can recognize them.
 const SourceSubtypeToolResult = "tool_result"
 
+// SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
+const SourceSubtypeCodexPatchEvent = "codex_patch_event"
+
 // SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
 // accepts a plan with the context cleared. It stays on the stored message so
 // the session keeps its provider-owned session kind.

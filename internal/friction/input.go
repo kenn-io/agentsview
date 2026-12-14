@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -88,6 +89,14 @@ func (c RawToolCall) row() signals.ToolCallRow {
 	}
 }
 
+func (c RawToolCall) rowFor(patchEvents map[int]bool) signals.ToolCallRow {
+	r := c.row()
+	if patchEvents[c.MessageOrdinal] {
+		r.SourceSubtype = parser.SourceSubtypeCodexPatchEvent
+	}
+	return r
+}
+
 // NoiseToolName is the name the expected-noise allowlist matches
 // (spec §6.3): "bash" for any Bash-category call, otherwise the
 // lowercased tool name.
@@ -109,7 +118,11 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 	})
 
 	msgTime := make(map[int]time.Time, len(msgs))
+	patchEvents := make(map[int]bool)
 	for _, m := range msgs {
+		if m.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			patchEvents[m.Ordinal] = true
+		}
 		if _, ok := msgTime[m.Ordinal]; !ok {
 			msgTime[m.Ordinal] = m.Timestamp
 		}
@@ -184,18 +197,32 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		emitCall(calls[j])
 	}
 
-	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
-		in.Patterns.Calls = append(in.Patterns.Calls, c.row())
+		in.Patterns.Calls = append(in.Patterns.Calls, c.rowFor(patchEvents))
 		in.Patterns.CallTimes = append(in.Patterns.CallTimes, callTime(c))
-		ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
+		if patchEvents[c.MessageOrdinal] {
+			if in.Patterns.IterationExcluded == nil {
+				in.Patterns.IterationExcluded = make(map[int]bool)
+			}
+			in.Patterns.IterationExcluded[len(in.Patterns.Calls)-1] = true
+		}
 	}
-	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, ordinals)
+	in.Patterns.MidTaskCompactions = signals.CountMidTaskCompactions(in.Patterns.CompactBoundaries, compactionCallOrdinals(calls, patchEvents))
 	in.Patterns.PressureMax = opts.PressureMax
 	if opts.PressureMax != nil {
 		in.Patterns.PressureAt = peakContextTime(msgs)
 	}
 	return in
+}
+
+func compactionCallOrdinals(calls []RawToolCall, patchEvents map[int]bool) []signals.ToolCallOrdinal {
+	ordinals := make([]signals.ToolCallOrdinal, 0, len(calls))
+	for _, c := range calls {
+		if !patchEvents[c.MessageOrdinal] {
+			ordinals = append(ordinals, signals.ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
+		}
+	}
+	return ordinals
 }
 
 // peakContextTime returns the first assistant timestamp at the maximum

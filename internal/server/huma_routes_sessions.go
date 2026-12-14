@@ -556,7 +556,7 @@ func collectSessionToolSequences(ctx context.Context, store db.Store, id string)
 	if err != nil || session == nil {
 		return nil, err
 	}
-	response := buildSessionToolSequences(session, ingest.ExtractToolCallRows(messages))
+	response := buildSessionToolSequences(session, signals.ProviderCalls(ingest.ExtractToolCallRows(messages)))
 	// The checked read guarantees a revision; returning it lets the client tell these sequences from the transcript it shows.
 	response.TranscriptRevision = *session.TranscriptRevision
 	return &response, nil

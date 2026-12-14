@@ -805,9 +805,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (225: reparse all available sources to recover exact project paths.)
 // (226: verify Grok worktree repositories.)
 // (227: verify checkout roots recorded through symlinks.)
+// (228: add an Edit call per file a Codex code-mode script patches; reparse
+// the Codex parser's providers in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 227
+	dataVersion                         = 228
 )
 
 const archiveOnlyVersionBase = 1 << 20
