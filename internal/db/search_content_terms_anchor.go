@@ -2,6 +2,11 @@ package db
 
 import "strings"
 
+func termsAnchorMemberSQL(alias string) string {
+	return alias + ".role IN ('user','assistant') AND " + alias + ".is_system = 0 AND " +
+		termsSQLByDialect["sqlite"].systemPrefix(alias+".content", alias+".role")
+}
+
 // termsAnchorTerm chooses the indexed term with the fewest hits.
 func termsAnchorTerm(terms []string, indexed map[string]termsIndexEntry) (string, bool) {
 	var anchor string
@@ -40,10 +45,7 @@ func buildTermsAnchorSQL(
 	}
 	// member and turn test role first, so rows of other roles are rejected
 	// before SQLite reads the columns stored after the message body.
-	member := func(alias string) string {
-		return alias + ".role IN ('user','assistant') AND " + alias + ".is_system = 0 AND " +
-			frag.systemPrefix(alias+".content", alias+".role")
-	}
+	member := termsAnchorMemberSQL
 	turn := func(alias string) string {
 		return alias + ".role = 'user' AND " + alias + ".is_system = 0 AND " +
 			frag.systemPrefix(alias+".content", alias+".role")
@@ -115,7 +117,7 @@ func buildTermsAnchorSQL(
 				s.relationship_type AS relationship_type,
 				COALESCE(s.parent_session_id,'') AS parent_session_id,
 				` + frag.sessionSort + ` AS sort_ts,
-				CASE WHEN st.is_sidechain = ` + dialect.trueLiteral + ` OR ` + SubordinateSessionSQL("s") + `
+				CASE WHEN ` + LexicalAnchorScopeSQL(ContentSearchFilter{Scope: "subordinate"}, "s", "st", dialect) + `
 					THEN ` + dialect.trueLiteral + ` ELSE ` + dialect.falseLiteral + ` END AS subordinate
 			FROM started st
 			JOIN sessions s ON s.id = st.session_id

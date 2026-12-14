@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -1017,8 +1016,12 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			return ContentSearchPage{}, err
 		}
 		args = append(args, indexed[anchor].query)
+		probeFilter := f
+		if probeFilter.Scope != "subordinate" {
+			probeFilter.Scope = "top"
+		}
 		var hasAnchor int
-		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages WHERE "+scope+" AND EXISTS (SELECT 1 FROM message_trigram_fts WHERE rowid = messages.id AND message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages JOIN sessions s ON s.id = messages.session_id WHERE messages."+scope+" AND "+termsAnchorMemberSQL("messages")+" AND "+LexicalAnchorScopeSQL(probeFilter, "s", "messages", SQLiteQueryDialect())+" AND EXISTS (SELECT 1 FROM message_trigram_fts WHERE rowid = messages.id AND message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
 		if err != nil {
 			return ContentSearchPage{}, fmt.Errorf("checking scanned terms sessions: %w", err)
 		}
@@ -1050,14 +1053,14 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		if err != nil {
 			return ContentSearchPage{}, fmt.Errorf("listing terms candidate sessions: %w", err)
 		}
-		encoded, err := json.Marshal(ids)
+		scope, candidateArgs, err := contentSessionScope(ids)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}
 		// Every matching exchange contains an indexed anchor message. Walking
 		// its candidate sessions in the same order preserves pages and cursors.
-		args = append(append([]any(nil), scopeArgs...), string(encoded))
-		matches, walkCapped, err = walk(walkWhere+" AND id IN (SELECT value FROM json_each(?))", args)
+		args = append(append([]any(nil), scopeArgs...), candidateArgs...)
+		matches, walkCapped, err = walk(walkWhere+" AND "+strings.Replace(scope, "session_id", "id", 1), args)
 		if err != nil {
 			return ContentSearchPage{}, err
 		}

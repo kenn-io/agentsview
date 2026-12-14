@@ -339,7 +339,7 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 
 func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	oldRare, oldBatch, oldLimit := termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit
-	termsRareHits, termsWalkFirstBatchSessions = 1, 1
+	termsRareHits, termsWalkFirstBatchSessions = 1, 4
 	t.Cleanup(func() {
 		termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit = oldRare, oldBatch, oldLimit
 	})
@@ -367,6 +367,12 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 			}
 		}
 		insertMessages(t, d, userMsg(id, 0, body))
+		if i == 15 {
+			insertMessages(t, d,
+				Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true},
+				Message{SessionID: id, Ordinal: 2, Role: "user", Content: "needle system", IsSystem: true},
+			)
+		}
 		if i == 0 || i == 1 {
 			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
 			require.NoError(t, err)
@@ -375,7 +381,8 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	// Reject the fallback's SUM(message_count) query to prove the jump fills a page.
+	// The newest session has excluded anchor hits. Reject the fallback's
+	// SUM(message_count) query to prove the jump still fills a top-level page.
 	conn, err := d.getReader().Conn(ctx)
 	require.NoError(t, err)
 	defer conn.Close()
@@ -386,6 +393,7 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	}))
 	tx, err := conn.BeginTx(ctx, nil)
 	require.NoError(t, err)
+	defer tx.Rollback()
 	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "top", Limit: 2}
 	terms := ParseContentSearchTerms(f.Pattern)
 	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
