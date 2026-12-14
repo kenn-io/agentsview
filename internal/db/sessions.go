@@ -6539,6 +6539,24 @@ func (db *DB) GetProjects(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]ProjectInfo, error) {
+	rows, err := db.getReader().QueryContext(ctx, projectsSQL(excludeOneShot, excludeAutomated))
+	if err != nil {
+		return nil, fmt.Errorf("querying projects: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []ProjectInfo
+	for rows.Next() {
+		var p ProjectInfo
+		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
+			return nil, fmt.Errorf("scanning project: %w", err)
+		}
+		projects = append(projects, p)
+	}
+	return projects, rows.Err()
+}
+
+func projectsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT project, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0
@@ -6554,22 +6572,8 @@ func (db *DB) GetProjects(
 	if excludeAutomated {
 		q += " AND is_automated = 0"
 	}
-	q += " GROUP BY project ORDER BY project"
-	rows, err := db.getReader().QueryContext(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("querying projects: %w", err)
-	}
-	defer rows.Close()
-
-	var projects []ProjectInfo
-	for rows.Next() {
-		var p ProjectInfo
-		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning project: %w", err)
-		}
-		projects = append(projects, p)
-	}
-	return projects, rows.Err()
+	// The project index avoids sorting but requires a table read for every row.
+	return q + " GROUP BY +project ORDER BY +project"
 }
 
 // GetActiveProjectLabels returns every project attached to a non-deleted
@@ -6608,6 +6612,24 @@ func (db *DB) GetAgents(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
 ) ([]AgentInfo, error) {
+	rows, err := db.getReader().QueryContext(ctx, agentsSQL(excludeOneShot, excludeAutomated))
+	if err != nil {
+		return nil, fmt.Errorf("querying agents: %w", err)
+	}
+	defer rows.Close()
+
+	agents := []AgentInfo{}
+	for rows.Next() {
+		var a AgentInfo
+		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
+			return nil, fmt.Errorf("scanning agent: %w", err)
+		}
+		agents = append(agents, a)
+	}
+	return agents, rows.Err()
+}
+
+func agentsSQL(excludeOneShot, excludeAutomated bool) string {
 	q := `SELECT agent, COUNT(*) as session_count
 		FROM sessions
 		WHERE message_count > 0 AND agent <> ''
@@ -6623,22 +6645,8 @@ func (db *DB) GetAgents(
 	if excludeAutomated {
 		q += " AND is_automated = 0"
 	}
-	q += " GROUP BY agent ORDER BY agent"
-	rows, err := db.getReader().QueryContext(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("querying agents: %w", err)
-	}
-	defer rows.Close()
-
-	agents := []AgentInfo{}
-	for rows.Next() {
-		var a AgentInfo
-		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning agent: %w", err)
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
+	// The agent index avoids sorting but requires a table read for every row.
+	return q + " GROUP BY +agent ORDER BY +agent"
 }
 
 // AgentInfo holds an agent name and its session count.

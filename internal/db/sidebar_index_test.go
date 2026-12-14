@@ -436,3 +436,108 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 		}()
 	}
 }
+
+func metadataTopLevelPlan(t *testing.T, d *DB, query string, args ...any) string {
+	t.Helper()
+	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var details []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		if parent == 0 {
+			details = append(details, detail)
+		}
+	}
+	require.NoError(t, rows.Err())
+	return strings.Join(details, "\n")
+}
+
+func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
+	d := testDB(t)
+	for i := range 100 {
+		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))
+	}
+	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	require.NoError(t, err)
+	for _, oneShot := range []bool{false, true} {
+		for _, automated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("oneShot=%t/automated=%t", oneShot, automated), func(t *testing.T) {
+				query, args := statsSQL(oneShot, automated, "NULL")
+				for _, plan := range []string{
+					metadataTopLevelPlan(t, d, query, args...),
+					metadataTopLevelPlan(t, d, projectsSQL(oneShot, automated)),
+					metadataTopLevelPlan(t, d, agentsSQL(oneShot, automated)),
+				} {
+					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_message_count")
+				}
+			})
+		}
+	}
+}
+
+func TestMetadataAnswersSurviveIndexWidening(t *testing.T) {
+	d := testDB(t)
+	for i, item := range []struct {
+		project, agent, machine, parent, relation string
+		messages, userMessages                    int
+		automated                                 bool
+	}{
+		{"alpha", "agent-a", "one", "", "", 4, 2, false},
+		{"beta", "agent-b", "two", "session-0", "subagent", 3, 2, false},
+		{"beta", "agent-b", "one", "session-0", "fork", 3, 2, false},
+		{"alpha", "agent-a", "one", "missing", "subagent", 2, 2, false},
+		{"beta", "agent-b", "two", "", "", 0, 0, false},
+		{"beta", "agent-b", "two", "", "", 2, 1, false},
+		{"alpha", "agent-a", "two", "", "", 2, 1, true},
+		{"beta", "", "one", "", "", 2, 2, false},
+		{"alpha", "agent-a", "one", "", "", 2, 2, false},
+	} {
+		insertSession(t, d, fmt.Sprintf("session-%d", i), item.project, func(s *Session) {
+			s.Agent, s.Machine = item.agent, item.machine
+			s.MessageCount, s.UserMessageCount, s.IsAutomated = item.messages, item.userMessages, item.automated
+			if item.parent != "" {
+				s.ParentSessionID = new(item.parent)
+				s.RelationshipType = item.relation
+			}
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "session-8"))
+	_, err := d.getWriter().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
+		CREATE INDEX idx_sessions_message_count ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count)`)
+	require.NoError(t, err)
+	type answers struct {
+		stats    Stats
+		projects []ProjectInfo
+		agents   []AgentInfo
+	}
+	read := func(oneShot, automated bool) answers {
+		stats, err := d.GetStats(t.Context(), oneShot, automated)
+		require.NoError(t, err)
+		projects, err := d.GetProjects(t.Context(), oneShot, automated)
+		require.NoError(t, err)
+		agents, err := d.GetAgents(t.Context(), oneShot, automated)
+		require.NoError(t, err)
+		return answers{stats, projects, agents}
+	}
+	var before []answers
+	for _, oneShot := range []bool{false, true} {
+		for _, automated := range []bool{false, true} {
+			before = append(before, read(oneShot, automated))
+		}
+	}
+	for _, spec := range widenedArchiveIndexSpecs {
+		if spec.name == "idx_sessions_message_count" {
+			require.NoError(t, ensureIndexColumnsLocked(t.Context(), d.getWriter(), spec.name, spec.columns, spec.ddl))
+		}
+	}
+	var after []answers
+	for _, oneShot := range []bool{false, true} {
+		for _, automated := range []bool{false, true} {
+			after = append(after, read(oneShot, automated))
+		}
+	}
+	assert.Equal(t, before, after)
+}
