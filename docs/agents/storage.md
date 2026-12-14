@@ -493,15 +493,14 @@ valid branch changes, longer parses, and equal-length parses that advance the
 tail message replace the archive as usual.
 
 Preserving a truncated rewrite marks the live archived session stale
-(`data_version` below current) and deletes its parser checkpoint without
-modifying its messages, search index, or usage totals. That forces the next sync
-to perform a full replacing parse even if the rewritten file later grows past
-the stored `file_size` on the same inode, preventing stale-offset appends from
-splicing two transcript versions together. Incremental appends also decline and
-force a full replacing parse whenever a stored session has `is_truncated` set,
-because a truncated full parse records the raw file size including its
-unfinished final line. While a Claude parse reports truncation, omitted fork
-branches are not tombstoned as source-missing.
+(`data_version` below current) without modifying its messages, search index, or
+usage totals. That forces the next sync to perform a full replacing parse even
+if the rewritten file later grows past the stored `file_size` on the same inode,
+preventing stale-offset appends from splicing two transcript versions together.
+Incremental appends also decline and force a full replacing parse whenever a
+stored session has `is_truncated` set, because a truncated full parse records
+the raw file size including its unfinished final line. While a Claude parse
+reports truncation, omitted fork branches are not tombstoned as source-missing.
 
 ### Codex deletion scope
 

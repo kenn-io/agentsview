@@ -104,12 +104,6 @@ func (e *Engine) codexCheckpointFingerprint(
 	if !ok {
 		return res, nil
 	}
-	if inc.IsTruncated {
-		// The stored file_size includes unfinished trailing bytes from a
-		// truncated full parse; never resume incrementally from that offset.
-		res.decision = codexCheckpointInvalid
-		return res, nil
-	}
 	cp, _, err := e.db.GetParserCheckpoint(ctx, inc.ID)
 	if err != nil {
 		return res, fmt.Errorf("loading checkpoint %s: %w", inc.ID, err)

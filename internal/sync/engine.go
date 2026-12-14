@@ -12311,9 +12311,9 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 }
 
 // markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
-// stale and removes its parser checkpoint so the next sync performs a full
-// replacing parse instead of incrementally appending from the old file_size
-// offset after an in-place rewrite grows past the original file length.
+// stale so the next sync performs a full replacing parse instead of
+// incrementally appending from the old file_size offset after an in-place
+// rewrite grows past the original file length.
 func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
 	ctx context.Context, sessionID string,
 ) error {
@@ -12327,12 +12327,6 @@ func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
 				"mark preserved claude session %s stale: %w", sessionID, err,
 			)
 		}
-	}
-	if err := e.db.DeleteParserCheckpoint(ctx, sessionID); err != nil {
-		return fmt.Errorf(
-			"delete parser checkpoint for preserved claude session %s: %w",
-			sessionID, err,
-		)
 	}
 	return nil
 }

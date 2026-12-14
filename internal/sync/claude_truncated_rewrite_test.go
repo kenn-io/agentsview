@@ -23,19 +23,6 @@ func claudeUsageAssistantJSON(
 	)
 }
 
-func claudeUUIDUserJSON(uuid, parentUUID, ts, text string) string {
-	if parentUUID == "" {
-		return fmt.Sprintf(
-			`{"type":"user","timestamp":%q,"uuid":%q,"message":{"content":%q}}`,
-			ts, uuid, text,
-		)
-	}
-	return fmt.Sprintf(
-		`{"type":"user","timestamp":%q,"uuid":%q,"parentUuid":%q,"message":{"content":%q}}`,
-		ts, uuid, parentUUID, text,
-	)
-}
-
 func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *testing.T) {
 	t.Parallel()
 	claudeDir := t.TempDir()
@@ -59,11 +46,11 @@ func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *test
 	t.Cleanup(engine.Close)
 
 	lines := []string{
-		claudeUUIDUserJSON("u1", "", "2026-01-01T00:00:00Z", "first prompt"),
+		testjsonl.ClaudeEntryJSON("user", "first prompt", "2026-01-01T00:00:00Z", "u1", ""),
 		claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "first reply", 10),
-		claudeUUIDUserJSON("u2", "a1", "2026-01-01T00:00:02Z", "second prompt"),
+		testjsonl.ClaudeEntryJSON("user", "second prompt", "2026-01-01T00:00:02Z", "u2", "a1"),
 		claudeUsageAssistantJSON("a2", "u2", "m2", "2026-01-01T00:00:03Z", "second reply", 10),
-		claudeUUIDUserJSON("u3", "a2", "2026-01-01T00:00:04Z", "third prompt"),
+		testjsonl.ClaudeEntryJSON("user", "third prompt", "2026-01-01T00:00:04Z", "u3", "a2"),
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "answer with finaleproof", 10),
 	}
 	projDir := filepath.Join(claudeDir, "proj")
@@ -137,9 +124,9 @@ func TestClaudeTruncatedRewriteRetriesWhenFileCompletes(t *testing.T) {
 	t.Cleanup(env.engine.Close)
 
 	lines := []string{
-		claudeUUIDUserJSON("u1", "", "2026-01-01T00:00:00Z", "first"),
+		testjsonl.ClaudeEntryJSON("user", "first", "2026-01-01T00:00:00Z", "u1", ""),
 		claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "answer one", 10),
-		claudeUUIDUserJSON("u2", "a1", "2026-01-01T00:00:02Z", "second"),
+		testjsonl.ClaudeEntryJSON("user", "second", "2026-01-01T00:00:02Z", "u2", "a1"),
 		claudeUsageAssistantJSON("a2", "u2", "m2", "2026-01-01T00:00:03Z", "answer two", 10),
 	}
 	path := env.writeClaudeSession(t, "proj", "retry-complete.jsonl", testjsonl.JoinJSONL(lines...))
@@ -153,7 +140,7 @@ func TestClaudeTruncatedRewriteRetriesWhenFileCompletes(t *testing.T) {
 
 	// Completing the rewrite with additional turns updates the archive.
 	completed := append(append([]string(nil), lines...),
-		claudeUUIDUserJSON("u3", "a2", "2026-01-01T00:00:04Z", "third"),
+		testjsonl.ClaudeEntryJSON("user", "third", "2026-01-01T00:00:04Z", "u3", "a2"),
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "answer three", 10),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(completed...)), 0o644))
@@ -289,10 +276,10 @@ func TestClaudeTruncatedFullParseAcceptsNewerStreamingUsage(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	t.Cleanup(env.engine.Close)
 
-	first := claudeUUIDUserJSON("u1", "", "2026-01-01T00:00:00Z", "question")
+	first := testjsonl.ClaudeEntryJSON("user", "question", "2026-01-01T00:00:00Z", "u1", "")
 	part := claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "partial", 10)
 	last := claudeUsageAssistantJSON("a2", "a1", "m1", "2026-01-01T00:00:02Z", "partial", 20)
-	nextUser := claudeUUIDUserJSON("u2", "a2", "2026-01-01T00:00:03Z", "later")
+	nextUser := testjsonl.ClaudeEntryJSON("user", "later", "2026-01-01T00:00:03Z", "u2", "a2")
 	nextReply := claudeUsageAssistantJSON("a3", "u2", "m2", "2026-01-01T00:00:04Z", "reply", 15)
 
 	path := env.writeClaudeSession(t, "proj", "newer-chunk.jsonl", testjsonl.JoinJSONL(first, part))
@@ -328,11 +315,11 @@ func TestClaudeTruncatedRewriteAcceptsCompleteEditsAndBranchChanges(t *testing.T
 	t.Cleanup(env.engine.Close)
 
 	orig := []string{
-		claudeUUIDUserJSON("u1", "", "2026-01-01T00:00:00Z", "first"),
+		testjsonl.ClaudeEntryJSON("user", "first", "2026-01-01T00:00:00Z", "u1", ""),
 		claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "answer one", 10),
-		claudeUUIDUserJSON("u2", "a1", "2026-01-01T00:00:02Z", "second"),
+		testjsonl.ClaudeEntryJSON("user", "second", "2026-01-01T00:00:02Z", "u2", "a1"),
 		claudeUsageAssistantJSON("a2", "u2", "m2", "2026-01-01T00:00:03Z", "answer two", 10),
-		claudeUUIDUserJSON("u3", "a2", "2026-01-01T00:00:04Z", "third"),
+		testjsonl.ClaudeEntryJSON("user", "third", "2026-01-01T00:00:04Z", "u3", "a2"),
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "answer three", 10),
 	}
 	path := env.writeClaudeSession(t, "proj", "edit-branch.jsonl", testjsonl.JoinJSONL(orig...))
@@ -349,7 +336,7 @@ func TestClaudeTruncatedRewriteAcceptsCompleteEditsAndBranchChanges(t *testing.T
 	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
 	assertSessionMessageCount(t, env.db, "edit-branch", 6)
 
-	branchUser := claudeUUIDUserJSON("u2-alt", "a1", "2026-01-01T00:00:06Z", "branch prompt")
+	branchUser := testjsonl.ClaudeEntryJSON("user", "branch prompt", "2026-01-01T00:00:06Z", "u2-alt", "a1")
 	branchReply := claudeUsageAssistantJSON("a2-alt", "u2-alt", "m2-alt", "2026-01-01T00:00:07Z", "branch answer", 12)
 	// Even while a4 is half-written, the diverged branch prompt is not an
 	// unchanged prefix of the old transcript, so it is accepted.
@@ -399,17 +386,17 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	// Build a large-gap DAG fork (> forkThreshold turns on the first branch) so
 	// Claude emits both the main session and a separate fork session.
 	lines := []string{
-		claudeUUIDUserJSON("u1", "", "2026-01-01T00:00:00Z", "root prompt"),
+		testjsonl.ClaudeEntryJSON("user", "root prompt", "2026-01-01T00:00:00Z", "u1", ""),
 		claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "root reply", 10),
-		claudeUUIDUserJSON("u2", "a1", "2026-01-01T00:00:02Z", "main two"),
+		testjsonl.ClaudeEntryJSON("user", "main two", "2026-01-01T00:00:02Z", "u2", "a1"),
 		claudeUsageAssistantJSON("a2", "u2", "m2", "2026-01-01T00:00:03Z", "main two reply", 10),
-		claudeUUIDUserJSON("u3", "a2", "2026-01-01T00:00:04Z", "main three"),
+		testjsonl.ClaudeEntryJSON("user", "main three", "2026-01-01T00:00:04Z", "u3", "a2"),
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "main three reply", 10),
-		claudeUUIDUserJSON("u4", "a3", "2026-01-01T00:00:06Z", "main four"),
+		testjsonl.ClaudeEntryJSON("user", "main four", "2026-01-01T00:00:06Z", "u4", "a3"),
 		claudeUsageAssistantJSON("a4", "u4", "m4", "2026-01-01T00:00:07Z", "main four reply", 10),
-		claudeUUIDUserJSON("u5", "a4", "2026-01-01T00:00:08Z", "main five"),
+		testjsonl.ClaudeEntryJSON("user", "main five", "2026-01-01T00:00:08Z", "u5", "a4"),
 		claudeUsageAssistantJSON("a5", "u5", "m5", "2026-01-01T00:00:09Z", "main five reply", 10),
-		claudeUUIDUserJSON("f1", "a1", "2026-01-01T00:01:00Z", "fork prompt"),
+		testjsonl.ClaudeEntryJSON("user", "fork prompt", "2026-01-01T00:01:00Z", "f1", "a1"),
 		claudeUsageAssistantJSON("fa1", "f1", "mf1", "2026-01-01T00:01:01Z", "fork reply", 10),
 	}
 	path := env.writeClaudeSession(t, "proj", "forked.jsonl", testjsonl.JoinJSONL(lines...))

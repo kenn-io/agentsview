@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -98,7 +97,7 @@ func ReconcileProviderHistory(
 		if IsClaudeFormatTranscript(agent, candidate.Parsed.Session.File.Path) &&
 			candidate.Parsed.Session.IsTruncated {
 			preserve, err := shouldPreserveTruncatedClaudeArchive(
-				ctx, candidate, prior, options,
+				ctx, agent, candidate, prior, options,
 			)
 			if err != nil {
 				return HistoryResult{}, err
@@ -395,6 +394,7 @@ func archivedToolResultEventsByIdentity(
 // always accepted.
 func shouldPreserveTruncatedClaudeArchive(
 	ctx context.Context,
+	agent parser.AgentType,
 	candidate Candidate,
 	prior *PriorSession,
 	options ContentOptions,
@@ -408,11 +408,7 @@ func shouldPreserveTruncatedClaudeArchive(
 	cur := candidate.Messages
 	prev := prior.Messages
 	usageOnly := options.ArchiveContent.UsageOnly()
-	if usageOnly || options.ArchiveContent == config.ArchiveContentTranscripts {
-		agent := candidate.Parsed.Session.Agent
-		if agent == "" {
-			agent = parser.AgentType(candidate.Session.Agent)
-		}
+	if usageOnly {
 		policySession := db.Session{Agent: string(agent)}
 		_, cur = db.ProjectSessionForStoragePolicy(
 			policySession, cur, options.ArchiveContent,
@@ -443,6 +439,10 @@ func shouldPreserveTruncatedClaudeArchive(
 	return claudeAssistantStrictlyLessComplete(cur[last], prev[last], usageOnly), nil
 }
 
+func claudeToolCallSameIdentity(a, b db.ToolCall) bool {
+	return a.ToolUseID == b.ToolUseID && a.ToolName == b.ToolName
+}
+
 func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if cur.Role != prev.Role ||
 		cur.IsSystem != prev.IsSystem ||
@@ -456,7 +456,7 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if !claudeMessageUsageEqual(cur, prev) {
 		return false
 	}
-	if !claudeToolCallIdentitiesEqual(cur.ToolCalls, prev.ToolCalls) {
+	if !slices.EqualFunc(cur.ToolCalls, prev.ToolCalls, claudeToolCallSameIdentity) {
 		return false
 	}
 	if usageOnly {
@@ -531,8 +531,6 @@ func claudeAssistantStrictlyLessComplete(
 	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
 	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
 	if curUsage.InputTokens > prevUsage.InputTokens ||
-		curUsage.OutputTokens > prevUsage.OutputTokens ||
-		curUsage.ReasoningTokens > prevUsage.ReasoningTokens ||
 		curUsage.CacheCreationTokens > prevUsage.CacheCreationTokens ||
 		curUsage.CacheCreation1hTokens > prevUsage.CacheCreation1hTokens ||
 		curUsage.CacheReadTokens > prevUsage.CacheReadTokens ||
@@ -540,82 +538,46 @@ func claudeAssistantStrictlyLessComplete(
 		return false
 	}
 	if curUsage.InputTokens < prevUsage.InputTokens ||
-		curUsage.OutputTokens < prevUsage.OutputTokens ||
-		curUsage.ReasoningTokens < prevUsage.ReasoningTokens ||
 		curUsage.CacheCreationTokens < prevUsage.CacheCreationTokens ||
 		curUsage.CacheCreation1hTokens < prevUsage.CacheCreation1hTokens ||
 		curUsage.CacheReadTokens < prevUsage.CacheReadTokens ||
 		curUsage.WebSearchRequests < prevUsage.WebSearchRequests {
 		strictlyLess = true
 	}
-	if curUsage.RecordedCostMicrodollars != nil {
-		if prevUsage.RecordedCostMicrodollars == nil ||
-			*curUsage.RecordedCostMicrodollars > *prevUsage.RecordedCostMicrodollars {
-			return false
-		}
-		if *curUsage.RecordedCostMicrodollars < *prevUsage.RecordedCostMicrodollars {
-			strictlyLess = true
-		}
-	} else if prevUsage.RecordedCostMicrodollars != nil {
-		strictlyLess = true
-	}
 
-	if len(cur.ToolCalls) > len(prev.ToolCalls) {
+	if len(cur.ToolCalls) > len(prev.ToolCalls) ||
+		!slices.EqualFunc(
+			cur.ToolCalls,
+			prev.ToolCalls[:len(cur.ToolCalls)],
+			claudeToolCallSameIdentity,
+		) {
 		return false
-	}
-	for i := range cur.ToolCalls {
-		if cur.ToolCalls[i].ToolUseID != prev.ToolCalls[i].ToolUseID ||
-			cur.ToolCalls[i].ToolName != prev.ToolCalls[i].ToolName {
-			return false
-		}
 	}
 	if len(cur.ToolCalls) < len(prev.ToolCalls) {
 		strictlyLess = true
 	}
 
 	if !usageOnly {
+		curText, prevText := cur.Content, prev.Content
 		if cur.DialogueText != nil && prev.DialogueText != nil {
-			curDialogue := db.SanitizeUTF8(*cur.DialogueText)
-			prevDialogue := db.SanitizeUTF8(*prev.DialogueText)
-			if !strings.HasPrefix(prevDialogue, curDialogue) {
+			curText, prevText = *cur.DialogueText, *prev.DialogueText
+		}
+		for _, pair := range [2][2]string{
+			{curText, prevText},
+			{cur.ThinkingText, prev.ThinkingText},
+		} {
+			curStr := db.SanitizeUTF8(pair[0])
+			prevStr := db.SanitizeUTF8(pair[1])
+			if !strings.HasPrefix(prevStr, curStr) {
 				return false
 			}
-			if len(curDialogue) < len(prevDialogue) {
+			if len(curStr) < len(prevStr) {
 				strictlyLess = true
 			}
-		} else {
-			curContent := db.SanitizeUTF8(cur.Content)
-			prevContent := db.SanitizeUTF8(prev.Content)
-			if !strings.HasPrefix(prevContent, curContent) {
-				return false
-			}
-			if len(curContent) < len(prevContent) {
-				strictlyLess = true
-			}
-		}
-		curThinking := db.SanitizeUTF8(cur.ThinkingText)
-		prevThinking := db.SanitizeUTF8(prev.ThinkingText)
-		if !strings.HasPrefix(prevThinking, curThinking) {
-			return false
-		}
-		if len(curThinking) < len(prevThinking) {
-			strictlyLess = true
 		}
 	}
 
 	return strictlyLess
-}
-
-func claudeToolCallIdentitiesEqual(cur, prev []db.ToolCall) bool {
-	if len(cur) != len(prev) {
-		return false
-	}
-	for i := range cur {
-		if cur[i].ToolUseID != prev[i].ToolUseID || cur[i].ToolName != prev[i].ToolName {
-			return false
-		}
-	}
-	return true
 }
 
 func claudeMessageUsageEqual(cur, prev db.Message) bool {
@@ -636,18 +598,8 @@ func claudeMessageUsageEqual(cur, prev db.Message) bool {
 	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
 	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
 	return curUsage.InputTokens == prevUsage.InputTokens &&
-		curUsage.OutputTokens == prevUsage.OutputTokens &&
-		curUsage.ReasoningTokens == prevUsage.ReasoningTokens &&
 		curUsage.CacheCreationTokens == prevUsage.CacheCreationTokens &&
 		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
 		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
-		curUsage.WebSearchRequests == prevUsage.WebSearchRequests &&
-		equalInt64Ptr(curUsage.RecordedCostMicrodollars, prevUsage.RecordedCostMicrodollars)
-}
-
-func equalInt64Ptr(a, b *int64) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
+		curUsage.WebSearchRequests == prevUsage.WebSearchRequests
 }
