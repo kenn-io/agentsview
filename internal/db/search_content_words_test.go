@@ -677,9 +677,9 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 	requireFTS(t, d)
 	ctx := t.Context()
 	contents := []string{
-		"rare alpha bravo", "alpha filler filler", "bravo filler filler", "alpha bravo filler",
+		"rare alpha bravo " + strings.Repeat("filler ", 1000), "alpha", "bravo filler filler", "alpha bravo filler",
 		"alpha filler filler", "bravo filler filler", "alpha bravo filler", "alpha filler filler",
-		"bravo filler filler", "alpha bravo filler", "rare alpha filler", "alpha bravo filler",
+		"rare", "alpha bravo filler", "rare rare alpha", "alpha bravo filler",
 	}
 	for i, content := range contents {
 		id := fmt.Sprintf("tier-%02d", len(contents)-i)
@@ -704,21 +704,57 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 	}
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'tier-09'`)
 	require.NoError(t, err)
+	ranks := func(match string) map[int64]float64 {
+		rows, err := d.getWriter().QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ?`, match)
+		require.NoError(t, err)
+		defer rows.Close()
+		result := make(map[int64]float64)
+		for rows.Next() {
+			var id int64
+			var rank float64
+			require.NoError(t, rows.Scan(&id, &rank))
+			result[id] = rank
+		}
+		require.NoError(t, rows.Err())
+		return result
+	}
+	andRanks, orRanks := ranks("rare AND alpha"), ranks("rare OR alpha")
+	require.GreaterOrEqual(t, len(andRanks), 2)
+	for id, rank := range andRanks {
+		assert.Equal(t, rank, orRanks[id])
+	}
+	var longID, shortID, repeatedID int64
+	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[0]).Scan(&longID))
+	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[8]).Scan(&shortID))
+	require.NoError(t, d.getWriter().QueryRowContext(ctx, `SELECT id FROM messages WHERE content = ?`, contents[10]).Scan(&repeatedID))
+	assert.Less(t, orRanks[shortID], orRanks[longID])
+	assert.Less(t, orRanks[repeatedID], orRanks[longID])
+	assert.Greater(t, repeatedID, longID)
 	for _, tc := range []struct {
 		name, pattern, mode string
 		filter              ContentSearchFilter
 		stream              bool
+		probe               int
 	}{
-		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true},
-		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true},
-		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true},
-		{"filtered", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen", Agent: "claude", ExcludeSystem: true, ExcludeSessionIDs: []string{"tier-12"}, DateFrom: "2026-05-01"}, true},
-		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, true},
-		{"three common", "alpha bravo filler", "hybrid", ContentSearchFilter{}, false},
-		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, false},
-		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, false},
+		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, true, 3},
+		{"probe", "rare alpha", "hybrid", ContentSearchFilter{}, true, 1024},
+		{"non-probe", "rare alpha", "hybrid", ContentSearchFilter{}, true, 1},
+		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, true, 3},
+		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, true, 3},
+		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, true, 3},
+		{"subordinate scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "subordinate"}, true, 3},
+		{"filtered", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen", Agent: "claude", ExcludeSystem: true, ExcludeSessionIDs: []string{"tier-12"}, DateFrom: "2026-05-01"}, true, 3},
+		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, false, 3},
+		{"three common", "alpha bravo filler", "hybrid", ContentSearchFilter{}, false, 3},
+		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, false, 3},
+		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			wordRareProbeLimit = tc.probe
+			wordScopedIndexMaxMessages = 1
+			if tc.name == "narrow project" || tc.name == "majority project" {
+				wordScopedIndexMaxMessages = oldScoped
+			}
 			f := tc.filter
 			f.Pattern, f.Mode = tc.pattern, tc.mode
 			q, ok := contentWordsQuery(f.Pattern)
@@ -781,6 +817,8 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 				for offset := 0; offset <= len(expected); offset += size {
 					_, err := snapshot.tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.content_word_hits`)
 					require.NoError(t, err)
+					_, err = snapshot.tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.content_word_batch`)
+					require.NoError(t, err)
 					matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, offset, size)
 					require.NoError(t, err)
 					for _, m := range matches {
@@ -790,6 +828,10 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 						var tables int
 						require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_hits'`).Scan(&tables))
 						assert.Equal(t, !tc.stream, tables == 1)
+						if tc.name == "narrow project" || tc.name == "majority project" {
+							require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_batch'`).Scan(&tables))
+							assert.Equal(t, tc.name == "narrow project", tables == 1)
+						}
 					}
 				}
 				assert.Equal(t, expected, actual)

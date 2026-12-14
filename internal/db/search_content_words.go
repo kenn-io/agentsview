@@ -1705,11 +1705,16 @@ func selectRankedWordPage(
 		topFloor = c
 	}
 	// Higher tiers are complete here, so remaining eligible matches have one word.
-	if f.Mode == "hybrid" && topFloor == 1 && q.match == "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE content_word_rows SET sort_key = (
-			SELECT f.rank FROM messages_fts f WHERE f.content MATCH ? AND f.rowid = content_word_rows.id
-		)`, q.snippetTerm()); err != nil {
-			return nil, fmt.Errorf("ranking higher-tier word matches: %w", err)
+	if f.Mode == "hybrid" && len(q.terms) == 2 && topFloor == 1 && q.match == "" {
+		if !allHasRank && total > 0 {
+			if _, err := tx.ExecContext(ctx, `WITH ranks AS MATERIALIZED (
+				SELECT f.rowid AS id, f.rank AS rank FROM messages_fts f
+				WHERE f.content MATCH ?
+			)
+			UPDATE content_word_rows SET sort_key = ranks.rank FROM ranks
+			WHERE content_word_rows.id = ranks.id`, allMatch); err != nil {
+				return nil, fmt.Errorf("ranking higher-tier word matches: %w", err)
+			}
 		}
 		streamWhere := where + ` AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND m.id NOT IN (SELECT id FROM content_word_rows)`
 		picked, err := streamRankedCandidates(ctx, tx, f.Mode, q.snippetTerm(), streamWhere, whereArgs, want-total)
