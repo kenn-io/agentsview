@@ -7,19 +7,19 @@ ignore node_modules
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/asg017/sqlite-vec-go-bindings v0.1.6
-	github.com/aws/aws-sdk-go-v2 v1.48.0
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.0
-	github.com/aws/smithy-go v1.28.9
-	github.com/ccoveille/go-safecast/v2 v2.0.1
+	github.com/aws/aws-sdk-go-v2 v1.49.0
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
+	github.com/aws/smithy-go v1.28.13
+	github.com/ccoveille/go-safecast/v2 v2.1.1
 	github.com/cenkalti/backoff/v7 v7.0.3
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/danielgtaylor/huma/v2 v2.41.0
-	github.com/dlclark/regexp2/v2 v2.12.0
+	github.com/dlclark/regexp2/v2 v2.14.0
 	github.com/dmarkham/enumer v1.7.2
-	github.com/doordash-oss/oapi-codegen-dd/v3 v3.76.5
+	github.com/doordash-oss/oapi-codegen-dd/v3 v3.77.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/gofrs/flock v0.13.2
@@ -32,19 +32,19 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/mattn/go-runewidth v0.0.31
 	github.com/mattn/go-sqlite3 v1.14.53
-	github.com/moby/moby/api v1.56.1
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/moby/moby/api v1.57.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
-	github.com/shirou/gopsutil/v4 v4.26.10
+	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tdewolff/parse/v2 v2.25.0
-	github.com/testcontainers/testcontainers-go v0.44.0
-	github.com/testcontainers/testcontainers-go/modules/postgres v0.44.0
-	github.com/thlib/go-timezone-local v0.0.9
-	github.com/tidwall/gjson v1.20.0
+	github.com/testcontainers/testcontainers-go v0.45.0
+	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
+	github.com/thlib/go-timezone-local v0.1.0
+	github.com/tidwall/gjson v1.21.3
 	github.com/yuin/goldmark/v2 v2.1.16
 	go.kenn.io/docbank v0.20.0
 	go.kenn.io/kata v0.26.0
@@ -55,14 +55,14 @@ require (
 	golang.org/x/net v0.64.0
 	golang.org/x/perf v0.0.0-20261117185222-4febdb082b2c
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.48.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
-	hegel.dev/go/hegel v0.9.31
-	modernc.org/libc v1.80.1
-	modernc.org/sqlite v1.63.0
-	mvdan.cc/sh/v3 v3.14.1
+	hegel.dev/go/hegel v0.10.4
+	modernc.org/libc v1.83.0
+	modernc.org/sqlite v1.64.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
