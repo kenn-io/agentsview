@@ -55,12 +55,15 @@ func (db *DB) UnstarSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// ListStarredSessionIDs returns all starred session IDs.
+// ListStarredSessionIDs omits sessions in Trash without removing their stars.
 func (db *DB) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
 	rows, err := db.getReader().QueryContext(ctx,
-		"SELECT session_id FROM starred_sessions ORDER BY created_at DESC",
+		`SELECT ss.session_id FROM starred_sessions ss
+		 JOIN sessions s ON s.id = ss.session_id
+		 WHERE s.deleted_at IS NULL
+		 ORDER BY ss.created_at DESC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("listing starred sessions: %w", err)
