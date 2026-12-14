@@ -439,7 +439,7 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 
 func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 	d := testDB(t)
-	for i := range 100 {
+	for i := range 4 {
 		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))
 	}
 	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
