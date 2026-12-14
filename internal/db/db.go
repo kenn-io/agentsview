@@ -804,9 +804,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // the session awaiting_user; reparse Claude in place.)
 // (225: reparse all available sources to recover exact project paths.)
 // (226: verify Grok worktree repositories.)
+// (227: verify checkout roots recorded through symlinks.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 226
+	dataVersion                         = 227
 )
 
 const archiveOnlyVersionBase = 1 << 20

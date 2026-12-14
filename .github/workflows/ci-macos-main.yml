@@ -124,14 +124,14 @@ jobs:
         timeout-minutes: 24
         run: CGO_ENABLED=1 go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync ./internal/db ./cmd/agentsview" -- -tags "fts5" -count=1 -timeout=20m
 
-      # Pull requests run only the watcher tests that scripts/macos-watcher-tests.sh
-      # selects. The Linux Sync job runs the whole internal/sync package, and
-      # pushes to main run it here on macOS.
+      # Pull requests also run project identity tests that depend on macOS
+      # temporary path symlinks. Pushes to main run the full packages.
       - name: Run focused macOS FSEvents tests for pull requests
         if: github.event_name == 'pull_request'
         timeout-minutes: 10
         run: |
           pattern=$(GOFLAGS="$GOFLAGS -tags=fts5" scripts/macos-watcher-tests.sh ./internal/fsevents ./internal/sync)
+          pattern="$pattern|^(TestProjectIdentityObservationKeepsTrailingSpaceInFolderName|TestCodexIncrementalAppendKeepsRecordedRepository|TestSourcePathEvidenceThroughSymlink|TestCodexSymlinkCheckoutUpgrade|TestGrokSymlinkCheckoutUpgrade)$"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync" -- -tags "fts5" -run "$pattern" -count=1 -timeout=5m
         env:
           CGO_ENABLED: "1"

@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,5 +37,29 @@ func TestPendingContentPathEvidence(t *testing.T) {
 		var exact bool
 		require.NoError(t, archive.Reader().QueryRow(t.Context(), `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, tc.id).Scan(&exact))
 		require.Equal(t, tc.want, exact, tc.id)
+	}
+}
+
+func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, "nested"), 0o755))
+	alias := filepath.Join(t.TempDir(), "checkout")
+	require.NoError(t, os.Symlink(checkout, alias))
+	for _, agent := range []string{"claude", "codex", "grok"} {
+		for _, nested := range []bool{false, true} {
+			cwd := alias
+			if nested {
+				cwd = filepath.Join(alias, "nested")
+			}
+			e := &Engine{machine: "local"}
+			s := db.Session{ID: agent, Project: "project", Machine: "local", Agent: agent, Cwd: cwd}
+			pw := pendingWrite{sess: parser.ParsedSession{Cwd: cwd, SourceRootPath: alias}}
+			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+			require.True(t, ok)
+			require.Equal(t, checkout, obs.RootPath)
+			require.Equal(t, agent == "grok" || !nested, obs.PathExact, "%s nested=%v", agent, nested)
+		}
 	}
 }
