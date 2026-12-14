@@ -509,7 +509,10 @@ describe("ToolBlock input source and copy", () => {
     searchState.active = true;
     searchState.current = "7:tool-input:0";
     searchState.query = "final command";
-    const result = JSON.stringify([{ type: "input_text", text: "printed output" }]);
+    const result = JSON.stringify([
+      { type: "input_text", text: "Script completed\nWall time 0.1 seconds\nOutput:\n" },
+      { type: "input_text", text: "printed output" },
+    ]);
     await render({
       toolCall: call(
         "exec",
