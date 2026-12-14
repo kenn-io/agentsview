@@ -23,11 +23,9 @@ func (q *tierQueryCounter) QueryContext(ctx context.Context, query string, args 
 }
 
 // The rank walk must return the pages that ranking every match returns.
-// A page larger than the fixture ranks every match. Compare it with pages
-// served by the walk: sessions that tie on
-// rank with each other and between their own messages, sessions with
-// distinct ranks, enough ties to pass the walk's row bound, and title-only
-// matches that follow every message match.
+// Compare fallback ranking with pages served by the walk for sessions with
+// tied and distinct ranks, many tied matches, and title-only matches that
+// follow every message match.
 func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -67,8 +65,19 @@ func TestSearchRankWalkMatchesFullRanking(t *testing.T) {
 	require.NotNil(t, walk, "the walk must serve a page with distinct ranks")
 	assert.False(t, walk.complete)
 
+	walk, err = walkSearchRanks(ctx, d.getReader(), "messages_fts", "messages_fts.rendered MATCH ?", []any{`"deploy"`}, 1, math.MinInt64)
+	require.NoError(t, err)
+	require.NotNil(t, walk, "the walk must finish the tie group for one session")
+	assert.True(t, walk.complete)
+	assert.Len(t, walk.best, 100)
+
+	origMaxSessions := searchRankWalkMaxSessions
+	t.Cleanup(func() { searchRankWalkMaxSessions = origMaxSessions })
 	for _, query := range []string{"handler", "deploy"} {
+		// Force the fallback query to rank every match.
+		searchRankWalkMaxSessions = 0
 		full, err := d.Search(ctx, SearchFilter{Query: query, Limit: 500})
+		searchRankWalkMaxSessions = origMaxSessions
 		require.NoError(t, err)
 		for _, limit := range []int{1, 2, 7, 50} {
 			var walked []SearchResult
