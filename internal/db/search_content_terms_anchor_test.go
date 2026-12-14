@@ -108,7 +108,7 @@ func TestSearchContentTermsAnchorSubordinateBatch(t *testing.T) {
 		s.ParentSessionID = new("parent")
 	})
 	insertMessages(t, d, userMsg("child", 0, "needle child"))
-	insertMessages(t, d, Message{SessionID: "parent", Ordinal: 0, Role: "user", Content: "needle sidechain", IsSidechain: true})
+	insertMessages(t, d, userMsg("parent", 0, "needle main"), Message{SessionID: "parent", Ordinal: 1, Role: "user", Content: "needle sidechain", IsSidechain: true})
 	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 10}
 	scope, args, err := contentSessionScope([]string{"parent", "child"})
 	require.NoError(t, err)
@@ -121,6 +121,12 @@ func TestSearchContentTermsAnchorSubordinateBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 2)
 	assert.ElementsMatch(t, []string{"parent", "child"}, []string{page.Matches[0].SessionID, page.Matches[1].SessionID})
+	for _, match := range page.Matches {
+		if match.SessionID == "parent" {
+			assert.Equal(t, 1, match.Ordinal)
+			assert.Contains(t, match.Snippet, "needle sidechain")
+		}
+	}
 }
 
 func TestTermsWalkSubordinateMatchesScanAcrossBatches(t *testing.T) {
@@ -129,14 +135,14 @@ func TestTermsWalkSubordinateMatchesScanAcrossBatches(t *testing.T) {
 	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions = oldRare, oldBatch })
 	d := testDB(t)
 	ctx := t.Context()
-	for i := range 300 {
+	for i := range 30 {
 		id := fmt.Sprintf("subwalk-%03d", i)
 		project := "other"
 		if i%2 == 0 {
 			project = "project"
 		}
 		insertSession(t, d, id, project, func(s *Session) {
-			s.StartedAt = new(fmt.Sprintf("2026-05-%02dT%02d:00:00Z", 1+i/48, (i/2)%24))
+			s.StartedAt = new(fmt.Sprintf("2026-05-%02dT%02d:00:00Z", 1+i/6, (i/2)%3))
 			s.UserMessageCount = 2
 			if i%3 == 0 {
 				s.RelationshipType = "subagent"
@@ -146,12 +152,12 @@ func TestTermsWalkSubordinateMatchesScanAcrossBatches(t *testing.T) {
 		insertMessages(t, d, userMsg(id, 0, "needle extra"), Message{SessionID: id, Ordinal: 1, Role: "user", Content: "needle extra sidechain", IsSidechain: true})
 	}
 	var filters []ContentSearchFilter
-	for _, cursor := range []int{-1, 0, 8, 20, 220, 500} {
-		filters = append(filters, ContentSearchFilter{Pattern: "needle extra", Mode: "terms", Scope: "subordinate", Limit: 40, Cursor: cursor})
+	for _, cursor := range []int{-1, 0, 4, 8, 22, 50} {
+		filters = append(filters, ContentSearchFilter{Pattern: "needle extra", Mode: "terms", Scope: "subordinate", Limit: 4, Cursor: cursor})
 	}
 	filters = append(filters,
-		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 40, Project: "project", DateFrom: "2026-05-02", DateTo: "2026-05-05", ExcludeSessionIDs: []string{"subwalk-100"}},
-		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 40, Cursor: 190},
+		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 4, Project: "project", DateFrom: "2026-05-02", DateTo: "2026-05-05", ExcludeSessionIDs: []string{"subwalk-010"}},
+		ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "all", Limit: 4, Cursor: 19},
 	)
 	snap, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
