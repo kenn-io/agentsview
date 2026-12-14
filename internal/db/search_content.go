@@ -1035,23 +1035,27 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		if hasAnchor != 0 {
 			return full()
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)`, indexed[anchor].query)
-		if err != nil {
-			return ContentSearchPage{}, fmt.Errorf("listing terms candidate sessions: %w", err)
-		}
 		var ids []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return ContentSearchPage{}, fmt.Errorf("scanning terms candidate session: %w", err)
+		err = func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)`, indexed[anchor].query)
+			if err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
 			}
-			ids = append(ids, id)
-		}
-		err = rows.Err()
-		rows.Close()
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scanning terms candidate session: %w", err)
+				}
+				ids = append(ids, id)
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("listing terms candidate sessions: %w", err)
+			}
+			return nil
+		}()
 		if err != nil {
-			return ContentSearchPage{}, fmt.Errorf("listing terms candidate sessions: %w", err)
+			return ContentSearchPage{}, err
 		}
 		scope, candidateArgs, err := contentSessionScope(ids)
 		if err != nil {

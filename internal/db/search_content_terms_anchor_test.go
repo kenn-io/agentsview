@@ -371,10 +371,11 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 				Message{SessionID: id, Ordinal: 2, Role: "user", Content: "needle system", IsSystem: true},
 			)
 		}
-		if i == 0 || i == 1 {
+		switch i {
+		case 0, 1:
 			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = NULL, ended_at = NULL, created_at = '' WHERE id = ?`, id)
 			require.NoError(t, err)
-		} else if i == 2 || i == 3 {
+		case 2, 3:
 			_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET started_at = '2026-05-01T02:00:00Z' WHERE id = ?`, id)
 			require.NoError(t, err)
 		}
