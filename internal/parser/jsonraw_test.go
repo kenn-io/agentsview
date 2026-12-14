@@ -49,7 +49,8 @@ func TestDecodeJSONStringLiterals(t *testing.T) {
 		{"unicode escapes", `"\u0041\u00e9\u4e2d\u0000"`, "A\u00e9\u4e2d\x00"},
 		{"surrogate pair", `"x\uD83D\uDE00y"`, "x\U0001F600y"},
 		{"lone surrogate", `"x\uD83Dy"`, "x\uFFFDy"},
-		{"surrogate then other escape", `"\uD83D\u0041"`, "\uFFFD"},
+		{"surrogate then other escape", `"\uD83D\u0041"`, "\uFFFDA"},
+		{"reversed surrogates", `"\uDE00\uD83D"`, "\uFFFD\uFFFD"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
