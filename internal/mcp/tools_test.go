@@ -3186,7 +3186,6 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 			for _, out := range []searchSessionsOut{structured, plain} {
 				require.Len(t, out.Results, 1)
 				hit := out.Results[0]
-				t.Logf("MCP snippet bytes: %d; text bytes: %d", len(hit.Snippet), len(content.Text))
 				assert.LessOrEqual(t, len(hit.Snippet), 512)
 				assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
 				assert.Zero(t, hit.MatchOrdinal)

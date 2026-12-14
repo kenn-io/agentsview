@@ -523,12 +523,18 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	return fmt.Sprintf("rank-v2|%s|%s|%s", id, token, fingerprint)
 }
 
-// boundSnippet preserves the first highlight while bounding the complete markup.
+// Private FTS delimiters have the same byte lengths as their rendered tags.
+const snippetOpen, snippetClose = "\x01OPEN\x02", "\x01CLOSE\x02"
+
+// boundSnippet preserves the first generated highlight while bounding the complete markup.
 func boundSnippet(s string) string {
-	if len(s) <= snippetMaxBytes {
-		return s
+	render := func(s string) string {
+		return strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>").Replace(s)
 	}
-	const open, closeTag, ellipsis = "<mark>", "</mark>", "..."
+	if len(s) <= snippetMaxBytes {
+		return render(s)
+	}
+	const open, closeTag, ellipsis = snippetOpen, snippetClose, "..."
 	start := 0
 	if mark := strings.Index(s, open); mark >= 0 {
 		start, _ = SnippetBounds(s, mark, mark+len(open), ContentSnippetRadius)
@@ -576,9 +582,9 @@ func boundSnippet(s string) string {
 	}
 	if len(remaining) > 0 {
 		result := strings.TrimSuffix(out.String(), ellipsis)
-		return result + ellipsis
+		return render(result + ellipsis)
 	}
-	return out.String()
+	return render(out.String())
 }
 
 func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage, error) {
@@ -983,8 +989,8 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, '<mark>', '</mark>', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, '<mark>', '</mark>', '...', %d)
+			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, char(1)||'OPEN'||char(2), char(1)||'CLOSE'||char(2), '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
+				SELECT snippet(messages_fts, -1, char(1)||'OPEN'||char(2), char(1)||'CLOSE'||char(2), '...', %d)
 				FROM messages_fts
 				WHERE messages_fts.rowid = page.best_rowid AND %s
 			) END AS snippet,
@@ -1023,7 +1029,9 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
-		r.Snippet = boundSnippet(r.Snippet)
+		if r.Ordinal != -1 {
+			r.Snippet = boundSnippet(r.Snippet)
+		}
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {

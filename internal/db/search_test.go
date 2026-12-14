@@ -1971,6 +1971,37 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 	}
 }
 
+func TestSearchSnippetLiteralMarkupAndName(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "project")
+		insertMessages(t, d, userMsg(id, 0, "<mark> "+strings.Repeat("x", 1000)+" tailmarker"))
+	}
+	insertSession(t, d, "short", "project")
+	insertMessages(t, d, userMsg("short", 0, "<mark> literal shortmarker </mark>"))
+	short, err := d.Search(t.Context(), SearchFilter{Query: "shortmarker", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, short.Results, 1)
+	assert.Equal(t, "<mark> literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
+	name := strings.Repeat("x", 1000) + " tailmarker"
+	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
+	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
+	for cursor := 0; cursor < 3; cursor++ {
+		page, err := d.Search(t.Context(), SearchFilter{Query: "tailmarker", Limit: 1, Cursor: cursor})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		hit := page.Results[0]
+		if hit.Ordinal == -1 {
+			assert.Equal(t, name, hit.Snippet)
+		} else {
+			assert.LessOrEqual(t, len(hit.Snippet), 512)
+			assert.Contains(t, hit.Snippet, "<mark>tailmarker</mark>")
+			assert.Equal(t, strings.Count(hit.Snippet, "<mark>"), strings.Count(hit.Snippet, "</mark>"))
+		}
+	}
+}
+
 func TestBoundSnippet(t *testing.T) {
 	cases := []struct {
 		name, input, contains string
@@ -1984,11 +2015,11 @@ func TestBoundSnippet(t *testing.T) {
 		{"long mark", "<mark>" + strings.Repeat("界", 200) + "</mark>", "<mark>", false, true},
 		{"leading ellipsis 61", "..." + strings.Repeat("x", 58) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true},
 		{"leading ellipsis 62", "..." + strings.Repeat("x", 59) + "<mark>hit</mark>" + strings.Repeat("y", 600), "<mark>hit</mark>", true, true},
-		{"name", strings.Repeat("界", 200), "界", false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := boundSnippet(tc.input)
+			input := strings.NewReplacer("<mark>", snippetOpen, "</mark>", snippetClose).Replace(tc.input)
+			got := boundSnippet(input)
 			assert.LessOrEqual(t, len(got), 512)
 			assert.True(t, utf8.ValidString(got))
 			assert.Contains(t, got, tc.contains)

@@ -6649,7 +6649,6 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 			resp := decode[searchResponse](t, w)
 			require.Len(t, resp.Results, 1)
 			hit := resp.Results[0]
-			t.Logf("HTTP snippet bytes: %d", len(hit.Snippet))
 			assert.LessOrEqual(t, len(hit.Snippet), 512)
 			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
 			assert.Equal(t, 1, hit.Ordinal)
