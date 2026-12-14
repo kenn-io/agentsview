@@ -173,8 +173,9 @@ bash docs/assets/update-static-assets-branch.sh --push
 ## Publishing
 
 Production deploys of <https://agentsview.io> run only through the shared docs
-deploy workflow. Run it for `kenn-io/agentsview` with the full 40-character
-commit SHA to publish. It installs the docs toolchain, hydrates assets from the
+deploy workflow, titled `Deploy docs`, which maintainers with deploy access run
+by hand. Set its `repository` input to `kenn-io/agentsview` and its `ref` input
+to the full 40-character commit SHA to publish. It installs the docs toolchain, hydrates assets from the
 tips of the `docs-assets` and `docs-generated-assets` branches, runs
 `make docs-build` and `make docs-check`, and deploys `docs/` to the
 `agentsview.io` Vercel project. Push accepted screenshots and static assets to
