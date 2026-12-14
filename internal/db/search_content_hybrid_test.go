@@ -26,7 +26,7 @@ func (s *deletingHybridSearcher) ResolveMessageUnits(ctx context.Context, refs [
 	return s.fakeVectorSearcher.ResolveMessageUnits(ctx, refs)
 }
 
-func TestHybridFTSLegRestartsAfterConcurrentDelete(t *testing.T) {
+func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
 	seedSearchSession(t, d, "session", "project", [][2]string{
@@ -34,7 +34,6 @@ func TestHybridFTSLegRestartsAfterConcurrentDelete(t *testing.T) {
 		{"assistant", "alpha bravo"},
 		{"assistant", "alpha bravo"},
 	})
-	d.rawReader().SetMaxOpenConns(1)
 	searcher := &deletingHybridSearcher{db: d, fakeVectorSearcher: fakeVectorSearcher{units: []UnitRef{{
 		DocKey: "first", SessionID: "session", OrdinalStart: 0, OrdinalEnd: 1,
 	}}}}

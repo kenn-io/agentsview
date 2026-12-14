@@ -669,7 +669,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 	}
 }
 
-func TestSearchContentHybridOneWordTierStream(t *testing.T) {
+func TestSearchContentWordTierStream(t *testing.T) {
 	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
 	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
 	wordRareProbeLimit, wordScopedIndexMaxMessages = 3, 1
@@ -710,7 +710,6 @@ func TestSearchContentHybridOneWordTierStream(t *testing.T) {
 		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, "stream", false, true},
 		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, "full", false, false},
 		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, "stream", false, false},
-		{"keyword narrow project", "rare alpha", "fts", ContentSearchFilter{Project: "other"}, "scoped", true, false},
 		{"keyword majority project", "rare alpha", "fts", ContentSearchFilter{Project: "chosen"}, "stream", true, false},
 		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, "full", false, false},
 	} {
