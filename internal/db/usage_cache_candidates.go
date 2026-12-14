@@ -314,13 +314,13 @@ func usageCandidateBoundsForFilter(filter UsageFilter) usageBounds {
 	location := filter.Location()
 	var bounds usageBounds
 	if filter.From != "" {
-		if day, err := time.ParseInLocation("2006-01-02", filter.From, location); err == nil {
-			bounds.from = day.UTC().Add(-14 * time.Hour).Format(time.RFC3339)
+		if start, _, err := FrictionDayBounds(filter.From, location); err == nil {
+			bounds.from = start.UTC().Add(-14 * time.Hour).Format(time.RFC3339)
 		}
 	}
 	if filter.To != "" {
-		if day, err := time.ParseInLocation("2006-01-02", filter.To, location); err == nil {
-			bounds.to = day.AddDate(0, 0, 1).UTC().Add(14*time.Hour - time.Nanosecond).
+		if _, end, err := FrictionDayBounds(filter.To, location); err == nil {
+			bounds.to = end.UTC().Add(14*time.Hour - time.Nanosecond).
 				Format(time.RFC3339Nano)
 		}
 	}
