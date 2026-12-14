@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -94,33 +96,12 @@ func ReconcileProviderHistory(
 			return HistoryResult{}, err
 		}
 		prior.LoadMessages = nil
-		if len(projected) <= len(prior.Messages) {
-			matches := len(projected) < len(prior.Messages)
-			for i, msg := range projected {
-				msg = sanitizedForArchiveCompare(msg)
-				old := prior.Messages[i]
-				if msg.Role == old.Role && msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
-					continue
-				}
-				if i == len(projected)-1 && msg.Role == old.Role && msg.ClaudeMessageID != "" && msg.ClaudeMessageID == old.ClaudeMessageID && strings.HasPrefix(old.Content, msg.Content) {
-					if len(projected) == len(prior.Messages) {
-						// A later source record can carry usage even when its text
-						// duplicates an earlier snapshot of the same response.
-						matches = len(msg.Content) < len(old.Content) ||
-							(msg.SourceUUID != "" && old.SourceUUID != "" && msg.SourceUUID != old.SourceUUID)
-					}
-					continue
-				}
-				matches = false
-				break
-			}
-			if matches {
-				result.Candidate.Session = prior.Session
-				result.Candidate.Messages = prior.Messages
-				result.Action = HistoryPreserve
-				result.PriorContributed = true
-				return result, ctx.Err()
-			}
+		if claudeIncompleteLosesHistory(projected, prior.Messages, candidate.Parsed.Session.File.Size, prior.Session.FileSize) {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
+			return result, ctx.Err()
 		}
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
@@ -212,6 +193,118 @@ func ReconcileProviderHistory(
 		return result, ctx.Err()
 	default:
 		return result, ctx.Err()
+	}
+}
+
+// claudeIncompleteLosesHistory compares the retained prefix before treating a
+// truncated parse as a replacement. A shorter source and stable tool identities
+// provide evidence when rendered tool input makes text prefixes incomparable.
+func claudeIncompleteLosesHistory(current, prior []db.Message, size int64, oldSize *int64) bool {
+	if len(current) > len(prior) {
+		return false
+	}
+	shrunk := oldSize != nil && size < *oldSize
+	lost := len(current) < len(prior)
+	for i, raw := range current {
+		msg, old := sanitizedForArchiveCompare(raw), prior[i]
+		if msg.Role != old.Role {
+			return false
+		}
+		last := i == len(current)-1
+		if msg.Content == old.Content && msg.SourceUUID == old.SourceUUID {
+			if ((shrunk || oldSize == nil) && claudeMissingResults(msg, old)) || (shrunk && msg.OutputTokens < old.OutputTokens) {
+				lost = true
+			}
+			continue
+		}
+		if !last || msg.ClaudeMessageID == "" || msg.ClaudeMessageID != old.ClaudeMessageID {
+			return false
+		}
+		prefix := strings.HasPrefix(old.Content, msg.Content)
+		if !prefix && shrunk {
+			prefix = claudeToolPrefix(msg, old)
+		}
+		if !prefix {
+			return false
+		}
+		if len(msg.Content) < len(old.Content) || ((shrunk || oldSize == nil) && claudeMissingResults(msg, old)) {
+			lost = true
+		}
+		if msg.SourceUUID != old.SourceUUID && msg.SourceUUID != "" && old.SourceUUID != "" {
+			// Usage distinguishes an advancing append from an earlier snapshot.
+			if msg.OutputTokens < old.OutputTokens {
+				lost = true
+			} else if msg.OutputTokens == old.OutputTokens && (shrunk || oldSize == nil) {
+				lost = true
+			}
+		}
+	}
+	return lost
+}
+
+func claudeMissingResults(current, prior db.Message) bool {
+	for _, old := range prior.ToolCalls {
+		for _, call := range current.ToolCalls {
+			if old.ToolUseID != "" && old.ToolUseID == call.ToolUseID &&
+				(old.ResultContentLength > call.ResultContentLength || len(old.ResultEvents) > len(call.ResultEvents)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func claudeToolPrefix(current, prior db.Message) bool {
+	if len(current.ToolCalls) == 0 || len(current.ToolCalls) > len(prior.ToolCalls) {
+		return false
+	}
+	for i, call := range current.ToolCalls {
+		if call.ToolUseID == "" || call.ToolUseID != prior.ToolCalls[i].ToolUseID || !claudeInputPrefix(call.InputJSON, prior.ToolCalls[i].InputJSON) {
+			return false
+		}
+	}
+	// Rendered tool input may change in the middle of a cumulative response.
+	// Compare the dialogue before the first rendering, not the rendered input.
+	name := current.ToolCalls[0].ToolName
+	if name == "" {
+		return false
+	}
+	a := strings.Index(current.Content, parser.ToolUseRendering(name, current.ToolCalls[0].InputJSON))
+	b := strings.Index(prior.Content, parser.ToolUseRendering(name, prior.ToolCalls[0].InputJSON))
+	return a >= 0 && b >= 0 && strings.HasPrefix(strings.TrimSpace(prior.Content[:b]), strings.TrimSpace(current.Content[:a]))
+}
+
+// Streaming tool inputs add fields and extend strings across snapshots.
+func claudeInputPrefix(current, prior string) bool {
+	if current == "" || prior == "" {
+		return current == prior
+	}
+	var a, b any
+	if json.Unmarshal([]byte(current), &a) != nil || json.Unmarshal([]byte(prior), &b) != nil {
+		return false
+	}
+	return claudeValuePrefix(a, b)
+}
+
+func claudeValuePrefix(current, prior any) bool {
+	switch a := current.(type) {
+	case string:
+		b, ok := prior.(string)
+		return ok && strings.HasPrefix(b, a)
+	case map[string]any:
+		b, ok := prior.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range a {
+			other, exists := b[key]
+			if !exists || !claudeValuePrefix(value, other) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(current, prior)
 	}
 }
 

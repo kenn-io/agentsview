@@ -713,3 +713,62 @@ func TestClaudeIncompleteRewriteEqualCount(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeIncompleteRewriteRetainsEvidence(t *testing.T) {
+	user := db.Message{Role: "user", Content: "question", SourceUUID: "u1"}
+	old := db.Message{Role: "assistant", Content: "Working on it\n[Task: inspect schema]", SourceUUID: "a2", ClaudeMessageID: "m1", OutputTokens: 20, HasOutputTokens: true, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"inspect schema"}`, ResultContent: "complete output", ResultContentLength: 15, ResultEvents: []db.ToolResultEvent{{ToolUseID: "tool1", Content: "complete output", ContentLength: 15}}}}}
+	partial := old
+	partial.Content = "Work\n[Task: insp]"
+	partial.SourceUUID = "a1"
+	partial.OutputTokens = 10
+	partial.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"insp"}`}}
+	missingResult := old
+	missingResult.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: old.ToolCalls[0].InputJSON}}
+	changed := partial
+	changed.ToolCalls = []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"delete"}`}}
+	newUsage := old
+	newUsage.SourceUUID = "a3"
+	newUsage.OutputTokens = 30
+	size := int64(1000)
+	for _, tc := range []struct {
+		name           string
+		prior, current db.Message
+		size           int64
+		truncated      bool
+		want           ingest.HistoryAction
+	}{
+		{"missing result", old, missingResult, 500, true, ingest.HistoryPreserve},
+		{"complete missing result", old, missingResult, 500, false, ingest.HistoryReplace},
+		{"growing file missing result", old, missingResult, 1500, true, ingest.HistoryReplace},
+		{"progressive tool input", old, partial, 500, true, ingest.HistoryPreserve},
+		{"progressive growth", partial, old, 1500, true, ingest.HistoryReplace},
+		{"changed tool input", old, changed, 500, true, ingest.HistoryReplace},
+		{"usage growth", old, newUsage, 1500, true, ingest.HistoryReplace},
+		{"usage rollback", newUsage, old, 500, true, ingest.HistoryPreserve},
+		{"same record usage rollback", old, func() db.Message { m := old; m.OutputTokens = 10; return m }(), 500, true, ingest.HistoryPreserve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := db.Session{ID: "session", Agent: "claude", FileSize: &size}
+			candidate := ingest.Candidate{Session: session, Messages: []db.Message{user, tc.current}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: tc.truncated, File: parser.FileInfo{Size: tc.size}}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: []db.Message{user, tc.prior}}, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Action)
+		})
+	}
+}
+
+func TestClaudeIncompleteRewriteStoragePolicies(t *testing.T) {
+	oldSize := int64(1000)
+	session := db.Session{ID: "session", Agent: "claude", FileSize: &oldSize}
+	old := db.Message{Role: "assistant", Content: "Working on it\n[Task: inspect schema]", SourceUUID: "a2", ClaudeMessageID: "m1", OutputTokens: 20, HasOutputTokens: true, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"inspect schema"}`, Rendering: "[Task: inspect schema]"}}}
+	partial := db.Message{Role: "assistant", Content: "Work\n[Task: insp]", SourceUUID: "a1", ClaudeMessageID: "m1", OutputTokens: 10, HasOutputTokens: true, ToolCalls: []db.ToolCall{{ToolUseID: "tool1", ToolName: "Agent", InputJSON: `{"description":"insp"}`, Rendering: "[Task: insp]"}}}
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			_, stored := db.ProjectSessionForStoragePolicy(session, []db.Message{old}, policy)
+			candidate := ingest.Candidate{Session: session, Messages: []db.Message{partial}, Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentClaude, IsTruncated: true, File: parser.FileInfo{Size: 500}}}}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Session: session, Messages: stored}, ingest.ContentOptions{ArchiveContent: policy})
+			require.NoError(t, err)
+			assert.Equal(t, ingest.HistoryPreserve, result.Action)
+		})
+	}
+}
