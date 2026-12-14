@@ -713,7 +713,12 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
+	warmed := false
 	warmPostings := func() {
+		if warmed {
+			return
+		}
+		warmed = true
 		query := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` ORDER BY rowid DESC LIMIT ?`, "messages_fts", ftsQuery.table)
 		db.readAhead(ctx, tx, query, f.Query, searchTierMatches+1)
 	}

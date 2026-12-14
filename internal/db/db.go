@@ -1177,12 +1177,10 @@ type DB struct {
 
 	cjkFTSUnavailableLog sync.Once
 
-	bulkReads        readerLane
-	ftsSearches      readerLane
-	contentScans     readerLane
-	readAheads       readerLane
-	readAheadRows    atomic.Int64
-	readAheadStarted func()
+	bulkReads    readerLane
+	ftsSearches  readerLane
+	contentScans readerLane
+	readAheads   readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers

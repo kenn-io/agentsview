@@ -3,12 +3,20 @@ package db
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"sync"
 	"time"
 )
 
 // Serial tests can override the gate to exercise either path.
 var readAheadMinRowCost = 150 * time.Microsecond
+
+// Serial tests install these hooks before starting a search.
+var (
+	readAheadStarted  func()
+	readAheadFinished func(int64)
+	readAheadCalled   func()
+)
 
 const (
 	readAheadSamples = 32
@@ -17,6 +25,9 @@ const (
 
 // readAhead warms message and session pages without affecting search results.
 func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string, args ...any) {
+	if readAheadCalled != nil {
+		readAheadCalled()
+	}
 	ids, err := func() ([]int64, error) {
 		rows, err := q.QueryContext(ctx, idsSQL, args...)
 		if err != nil {
@@ -36,28 +47,17 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 	if err != nil || len(ids) <= readAheadSamples {
 		return
 	}
-	start := time.Now()
+	var durations [readAheadSamples]time.Duration
 	for i := range readAheadSamples {
-		err := func() error {
-			rows, err := q.QueryContext(ctx, readAheadRowSQL, ids[i*len(ids)/readAheadSamples])
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var role string
-				var deleted sql.NullString
-				if err := rows.Scan(&role, &deleted); err != nil {
-					return err
-				}
-			}
-			return rows.Err()
-		}()
+		start := time.Now()
+		err := scanReadAheadRow(q.QueryContext(ctx, readAheadRowSQL, ids[i*len(ids)/readAheadSamples]))
+		durations[i] = time.Since(start)
 		if err != nil {
 			return
 		}
 	}
-	if time.Since(start)/readAheadSamples < readAheadMinRowCost {
+	slices.Sort(durations[:])
+	if durations[readAheadSamples/2] < readAheadMinRowCost {
 		return
 	}
 
@@ -66,7 +66,7 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 		release func()
 	}
 	var workers []worker
-	for range readAheadSlots {
+	for range min(readAheadSlots, len(ids)/readAheadSamples) {
 		release, ok := db.readAheads.tryAcquire(readAheadSlots)
 		if !ok {
 			break
@@ -84,22 +84,24 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 			defer w.release()
 			defer w.conn.Close()
 			var read int64
-			defer func() { db.readAheadRows.Add(read) }()
+			defer func() {
+				if readAheadFinished != nil {
+					readAheadFinished(read)
+				}
+			}()
 			stmt, err := w.conn.PrepareContext(ctx, readAheadRowSQL)
 			if err != nil {
 				return
 			}
 			defer stmt.Close()
-			if db.readAheadStarted != nil {
-				db.readAheadStarted()
+			if readAheadStarted != nil {
+				readAheadStarted()
 			}
 			for j := i; j < len(ids); j += len(workers) {
 				if ctx.Err() != nil || db.readPause.Load() != nil {
 					return
 				}
-				var role string
-				var deleted sql.NullString
-				if err := stmt.QueryRowContext(ctx, ids[j]).Scan(&role, &deleted); err != nil {
+				if err := scanReadAheadRow(stmt.QueryContext(ctx, ids[j])); err != nil {
 					return
 				}
 				read++
@@ -107,4 +109,19 @@ func (db *DB) readAhead(ctx context.Context, q messageRowsQuerier, idsSQL string
 		})
 	}
 	wg.Wait()
+}
+
+func scanReadAheadRow(rows *sql.Rows, err error) error {
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var role string
+		var deleted sql.NullString
+		if err := rows.Scan(&role, &deleted); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
