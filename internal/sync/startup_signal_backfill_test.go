@@ -90,6 +90,45 @@ func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestStartupSignalBackfillDuringWriterHandoff(t *testing.T) {
+	ctx := t.Context()
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	for _, id := range []string{"a", "b", "c"} {
+		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Project: "p", Machine: "m", Agent: "claude", MessageCount: 1}))
+		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{SessionID: id, Role: "user", Content: "hello"}}))
+	}
+
+	engine.syncMu.Lock()
+	locked := true
+	t.Cleanup(func() {
+		if database.WriterClosed() {
+			assert.NoError(t, database.ReopenWriter())
+		}
+		if locked {
+			engine.syncMu.Unlock()
+		}
+	})
+	require.NoError(t, database.CloseWriter())
+	done := make(chan error, 1)
+	go func() { done <- engine.RunStartupSignalBackfill(ctx, database) }()
+	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 || len(done) > 0 }, 10*time.Second, time.Millisecond)
+	require.NoError(t, database.ReopenWriter())
+	engine.syncMu.Unlock()
+	locked = false
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
+
+	reader, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	var stale, marker int
+	require.NoError(t, reader.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE quality_signal_version < ?`, db.CurrentQualitySignalVersion).Scan(&stale))
+	require.NoError(t, reader.QueryRowContext(ctx, `SELECT value FROM stats WHERE key = 'session_quality_signals_v1'`).Scan(&marker))
+	assert.Zero(t, stale)
+	assert.Equal(t, 1, marker)
+}
+
 func TestStartupSignalBackfillMatchesDirectBackfill(t *testing.T) {
 	ctx := t.Context()
 	var results [][]string
