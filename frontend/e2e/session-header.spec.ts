@@ -301,9 +301,9 @@ test("the View trigger shows its full label and keeps its width across layouts a
 });
 
 for (const width of [600, 760]) {
-  // On phones the transcript controls move into the top bar beside its
-  // actions.
-  test(`every top bar control stays on screen with a session open at ${width}px`, async ({
+  // The transcript controls sit in the session header, leaving the top bar
+  // the same with or without a session.
+  test(`every header control stays on screen with a session open at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 800 });
@@ -311,24 +311,30 @@ for (const width of [600, 760]) {
     const id = (await listed.json()).sessions[0].id;
     await page.goto(`/sessions/${id}`);
     await expect(page.locator(".virtual-row").first()).toBeVisible();
-    const header = page.locator(".kit-top-bar");
+    const header = page.locator(".session-breadcrumb");
     await expect(header.locator(".view-trigger")).toBeVisible();
     const offscreen = await header.evaluate((element) => {
       const pane = element.getBoundingClientRect();
       const right = Math.min(pane.right, window.innerWidth);
-      return [...element.querySelectorAll<HTMLElement>("button, summary, a[href]")]
-        .filter((control) => {
-          const r = control.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && getComputedStyle(control).visibility !== "hidden";
-        })
-        .filter((control) => {
-          const r = control.getBoundingClientRect();
-          return r.left < pane.left - 0.5 || r.right > right + 0.5;
-        })
-        .map(
-          (control) =>
-            control.getAttribute("aria-label") ?? control.textContent?.trim() ?? control.className,
-        );
+      return (
+        [...element.querySelectorAll<HTMLElement>("button, summary, a[href]")]
+          .filter((control) => {
+            const r = control.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && getComputedStyle(control).visibility !== "hidden";
+          })
+          // The phone metadata strip scrolls sideways.
+          .filter((control) => window.innerWidth > 640 || !control.closest(".meta-groups"))
+          .filter((control) => {
+            const r = control.getBoundingClientRect();
+            return r.left < pane.left - 0.5 || r.right > right + 0.5;
+          })
+          .map(
+            (control) =>
+              control.getAttribute("aria-label") ??
+              control.textContent?.trim() ??
+              control.className,
+          )
+      );
     });
     expect(offscreen).toEqual([]);
   });
@@ -389,6 +395,57 @@ for (const width of [320, 360, 400]) {
 
 const PHONE_SESSION = "test-session-duration-showcase";
 const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
+
+for (const width of [320, 390]) {
+  test(`phone-width header keeps transcript warnings reachable at ${width}px`, async ({ page }) => {
+    await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          agent: "antigravity-cli",
+          transcript_fidelity: "summary",
+          parser_malformed_lines: 12,
+          decode_confidence: "low",
+          health_grade: "A",
+          total_output_tokens: 1234567,
+          has_total_output_tokens: true,
+          peak_context_tokens: 765432,
+          has_peak_context_tokens: true,
+        },
+      });
+    });
+    // The session list's agent wins over the session details.
+    await trackRoute(page, "**/api/v1/sessions/sidebar-index**", async (route) => {
+      const response = await route.fetch();
+      const index = await response.json();
+      for (const row of index.sessions ?? []) {
+        if (row.id === PHONE_SESSION) row.agent = "antigravity-cli";
+      }
+      await route.fulfill({ response, json: index });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/sessions/${PHONE_SESSION}`);
+
+    for (const selector of [".summary-badge", ".malformed-badge", ".decode-badge"]) {
+      const badge = page.locator(selector);
+      await expect(badge).toBeVisible();
+      await expect(async () => {
+        const reachable = await badge.evaluate((el) => {
+          el.scrollIntoView({ inline: "nearest", block: "nearest" });
+          const box = el.getBoundingClientRect();
+          const y = box.top + box.height / 2;
+          return [box.left + 2, box.right - 2].every((x) =>
+            el.contains(document.elementFromPoint(x, y)),
+          );
+        });
+        expect(reachable, selector).toBe(true);
+      }).toPass({ timeout: 5_000 });
+    }
+  });
+}
 
 test("usage figures stay clear of the health grade on a phone", async ({ page }) => {
   await trackRoute(page, `**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
@@ -687,6 +744,10 @@ test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   });
   await page.mouse.click(point.x, point.y);
   await expect(page.locator(".plan-usage-headline")).toBeVisible();
+  // At this width the actions sit under the metadata row, where the popup
+  // opens, so close it before using them.
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator(".plan-usage-headline")).toBeHidden();
   await page.locator(".session-breadcrumb .actions-btn").click();
   const menu = page.locator(".session-breadcrumb .actions-menu");
   await expect(menu).toBeVisible();

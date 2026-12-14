@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -104,6 +105,24 @@ func TestHandleToolSequences_Example(t *testing.T) {
 	assert.InDelta(t, float64(16), call["result_bytes"], 0)
 	assert.Contains(t, call, "result_omitted_bytes")
 	assert.InDelta(t, float64(0), call["result_omitted_bytes"], 0)
+}
+
+func TestHandleToolSequences_IgnoresPatchPresentation(t *testing.T) {
+	te := setup(t)
+	const id = "patch-presentation"
+	seedSequenceSession(t, te.db, id, new("clean"), nil)
+	msgs := []db.Message{
+		{SessionID: id, Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Grep", Category: "Grep", ToolUseID: "search", ResultContent: "No matches found", ResultContentLength: 16}}},
+		{SessionID: id, Ordinal: 2, Role: "assistant", SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", ToolUseID: "patch", InputJSON: "presentation"}}},
+		{SessionID: id, Ordinal: 3, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ToolUseID: "read", ResultContent: "contents", ResultContentLength: 8}}},
+	}
+	require.NoError(t, te.db.ReplaceSessionMessages(t.Context(), id, msgs))
+	got := fetchSessionToolSequences(t, te, id)
+	assert.Equal(t, 2, got.TotalToolCalls)
+	require.Len(t, got.Sequences, 1)
+	require.Len(t, got.Sequences[0].Calls, 2)
+	assert.Equal(t, "search", got.Sequences[0].Calls[0].ToolUseID)
+	assert.Equal(t, "read", got.Sequences[0].Calls[1].ToolUseID)
 }
 
 func TestHandleToolSequences_RepeatedCallStartsRecovery(t *testing.T) {

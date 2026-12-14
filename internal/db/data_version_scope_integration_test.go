@@ -1023,14 +1023,14 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 		{name: "another session remains ambiguous", resolution: export.ProjectResolutionAmbiguous, wantNormalized: recorded, otherUnresolved: true},
 		{name: "full rebuild retains another ambiguous session", resolution: export.ProjectResolutionAmbiguous, wantNormalized: recorded, fullRebuild: true, otherUnresolved: true},
 		{
-			name: "full rebuild retains checkout remote", resolution: export.ProjectResolutionResolved,
+			name: "full rebuild repairs checkout remote", resolution: export.ProjectResolutionResolved,
 			remote: "https://example.com/team/other.git", remoteName: "origin",
-			wantNormalized: "example.com/team/other", fullRebuild: true,
+			wantNormalized: recorded, fullRebuild: true,
 		},
 		{
 			name: "resolved checkout remote", resolution: export.ProjectResolutionResolved,
 			remote: "https://example.com/team/other.git", remoteName: "origin",
-			wantNormalized: "example.com/team/other",
+			wantNormalized: recorded,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1069,6 +1069,15 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, priorSnapshots, 1)
 			oldRoot := priorSnapshots[0].RootPath
+			if tc.nested {
+				// Older parsers recorded the discovered checkout as the root of a
+				// session that ran in one of its folders.
+				oldRoot = checkout
+				priorSnapshots[0].RootPath = checkout
+				priorSnapshots[0].RepositoryPath = checkout
+				priorSnapshots[0].WorktreeRootPath = checkout
+				priorSnapshots[0].WorktreeRelationship = export.WorktreeMain
+			}
 			// Older parsers discarded the URL and kept checkout-derived evidence.
 			version := 137
 			if tc.fullRebuild {
@@ -1083,10 +1092,10 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 				for _, table := range []string{"session_project_identity_snapshots", "project_identity_observations"} {
 					_, err := tx.ExecContext(ctx, `
-					UPDATE `+table+` SET git_remote=?, git_remote_name=?,
+					UPDATE `+table+` SET root_path=?, git_remote=?, git_remote_name=?,
 					    normalized_remote=?, key=?, key_source=?, remote_resolution=?,
 					    remote_candidate_count=0`,
-						tc.remote, tc.remoteName, oldIdentity.NormalizedRemote,
+						oldRoot, tc.remote, tc.remoteName, oldIdentity.NormalizedRemote,
 						oldIdentity.Key, oldIdentity.KeySource, tc.resolution)
 					if err != nil {
 						return err
@@ -1171,7 +1180,7 @@ func TestCodexRepositoryUpgradeRepairsExistingIdentity(t *testing.T) {
 			projects, err := database.BuildProjectIdentityMap(ctx, []string{after.Project})
 			require.NoError(t, err)
 			wantResolution := export.ProjectResolutionResolved
-			if (tc.otherUnresolved && !tc.otherAssigned && (!tc.otherRootOnly || tc.nested)) || tc.remote != "" {
+			if tc.otherUnresolved && !tc.otherAssigned && (!tc.otherRootOnly || tc.nested) {
 				wantResolution = export.ProjectResolutionAmbiguous
 			}
 			assert.Equal(t, wantResolution, projects[after.Project].Resolution)
@@ -3316,8 +3325,8 @@ func TestAcceptedPlanUpgradeReparsesInPlace(t *testing.T) {
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(ctx, nil)
 			require.Zero(t, stats.Failed)
-			assert.Equal(t, 2, stats.Synced)
-			assert.Equal(t, 2, stats.Skipped)
+			assert.Equal(t, 4, stats.Synced)
+			assert.Equal(t, 0, stats.Skipped)
 			fixRequest, err := database.GetSession(ctx, "fix-request")
 			require.NoError(t, err)
 			require.NotNil(t, fixRequest)
@@ -3380,4 +3389,68 @@ func TestSyntheticStopUpgradeReparsesInPlace(t *testing.T) {
 	require.NotNil(t, stopped)
 	require.NotNil(t, stopped.TerminationStatus)
 	assert.Equal(t, "awaiting_user", *stopped.TerminationStatus)
+}
+
+func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const patched = "eeeeeeee-1111-4111-8111-111111111111"
+	const plain = "eeeeeeee-2222-4222-8222-222222222222"
+	const splitItem = "eeeeeeee-3333-4333-8333-333333333333"
+	const splitLegacy = "eeeeeeee-4444-4444-8444-444444444444"
+	script := `const patch = "*** Begin Patch\n*** Update File: a.go\n@@\n-old\n+new\n*** Add File: b.go\n+package b\n*** End Patch"; await tools.exec_command({cmd: "go test ./..."}); await tools.apply_patch(patch);`
+	splitScript := `await tools["apply" + "_patch"](patch);`
+	for id, fixture := range map[string]struct{ input, event string }{
+		patched:     {script, `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch1","status":"completed","stdout":"applied","changes":{"a.go":{"type":"update","unified_diff":"@@"},"b.go":{"type":"add","content":"package b"}}}}}`},
+		plain:       {`await tools.exec_command({cmd: "ls"});`, ""},
+		splitItem:   {splitScript, `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch2","status":"completed","changes":{"c.go":{"type":"add","content":"package c"}}}}}`},
+		splitLegacy: {splitScript, `{"type":"event_msg","payload":{"type":"patch_apply_end","call_id":"patch3","success":true,"changes":{"d.go":{"type":"add","content":"package d"}}}}`},
+	} {
+		encoded, err := json.Marshal(fixture.input)
+		require.NoError(t, err)
+		dbtest.WriteTestFile(t, filepath.Join(root, "rollout-2026-12-01T10-00-00-"+id+".jsonl"), []byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-12-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "test and patch", "2026-12-01T10:00:01Z"),
+			`{"timestamp":"2026-12-01T10:00:02Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_exec","name":"exec","input":`+string(encoded)+`}}`,
+			fixture.event,
+		)))
+	}
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 4, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	// Put the archive back in the state the version 227 parser left.
+	previous := 227
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE category = 'Edit'`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE source_subtype = 'codex_patch_event'`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", previous, previous))
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, 3, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+
+	edits, err := database.RecentEdits(ctx, db.RecentEditsParams{})
+	require.NoError(t, err)
+	files := make(map[string]string)
+	for _, file := range edits.Files {
+		require.NotEmpty(t, file.Edits)
+		files[file.FilePath] = file.Edits[0].SessionID
+	}
+	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }

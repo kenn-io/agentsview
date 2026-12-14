@@ -360,7 +360,10 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
         {#if showText}
           <div class="text-content markdown" {@attach searchBlock(searchKey)}
             use:highlightCodeFences={{ content: segment.content }} use:loadAssetImages={segment.content}>
-            {@html renderMarkdown(segment.content, { renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted })}
+            {@html renderMarkdown(segment.content, {
+              renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+              fileLinksAsText: true,
+            })}
           </div>
         {/if}
       {/if}
@@ -476,6 +479,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-inset);
     border: 1px solid var(--border-muted); border-radius: 4px; padding: 0.15em 0.4em;
   }
+  .markdown :global(code.file-link-target) { color: var(--text-muted); }
   .markdown :global(pre:not(.unknown-xml-block)) {
     background: var(--code-bg); color: var(--code-text); border-radius: var(--radius-md); padding: 12px 16px; overflow-x: auto; margin: 0.5em 0;
     border: var(--role-code-frame-width) var(--role-code-frame-style) var(--role-code-accent);

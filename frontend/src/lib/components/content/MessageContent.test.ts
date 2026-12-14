@@ -4,6 +4,8 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
+import { collectSearchBlocks } from "../../search/block-text.js";
+import { domText } from "../../search/dom-text.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -174,6 +176,14 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  it("searches the text a file link is shown as", async () => {
+    const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
+    await render(source);
+    const shown = domText(document.querySelector(".text-content")!);
+    expect(shown).toContain("tip.py /home/me/app/tip.py:12");
+    expect(collectSearchBlocks(source)[0]!.text).toBe(shown);
+  });
+
   it("copies a message link without the current session filters", async () => {
     router.navigate("sessions", { project: "project-a", agent: "claude", desktop: "on" });
     try {

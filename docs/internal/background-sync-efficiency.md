@@ -14,6 +14,7 @@ to 4 GiB and can be set with `GOMEMLIMIT`; SQLite allocations through cgo sit
 outside that limit. Rebuilds and scoped upgrades retain the separate worker
 path, which returns its memory to the operating system on exit. If the scoped
 upgrade worker cannot start, the daemon falls back to an in-process sync.
+Startup signal backfill holds the sync lock for one session at a time.
 
 ## Watcher runtime contract
 

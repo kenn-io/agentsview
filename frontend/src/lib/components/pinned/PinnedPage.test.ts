@@ -87,3 +87,31 @@ it("shows an unpin failure for the clicked card", async () => {
     document.body.replaceChildren();
   }
 });
+
+it("shows a file link in an expanded pin as code", async () => {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      content: `Read [the guide](docs/guide.md). ${"x".repeat(300)}`,
+      role: "assistant",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+    await tick();
+    const body = document.querySelector(".pin-content-full")!;
+    expect(body.querySelector("a")).toBeNull();
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});

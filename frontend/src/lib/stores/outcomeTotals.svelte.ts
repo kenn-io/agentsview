@@ -1,6 +1,8 @@
 import { MetadataService } from "../api/generated/index.js";
 import type { DbStatsOutcomeStats } from "../api/generated/index.js";
+import { failureCode, type FailureCode } from "../api/runtime.js";
 import { LatestRead } from "../utils/latest-read.js";
+import { panelReads } from "../utils/limit.js";
 
 /** The window the totals are read for. */
 export interface OutcomeWindow {
@@ -31,6 +33,8 @@ export class OutcomeTotalsStore {
   stats = $state<DbStatsOutcomeStats | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
+  /** The code of that failure; read only where error is set. */
+  errorCode = $state<FailureCode>(null);
   includePullRequests = $state(false);
   pullRequestLookupFailed = $derived(
     this.includePullRequests &&
@@ -81,21 +85,25 @@ export class OutcomeTotalsStore {
     this.loading = true;
     this.includePullRequests = withPullRequests;
     try {
-      const response = await this.fetchStats(
-        {
-          since: window.since,
-          until: window.until,
-          timezone: window.timezone,
-          agent: window.agent,
-          include_project: window.includeProject,
-          exclude_project: window.excludeProject,
-          include_one_shot: window.includeOneShot,
-          include_automated: window.includeAutomated,
-          outcomes_only: true,
-          include_git_outcomes: true,
-          include_github_outcomes: withPullRequests,
-        },
-        { signal },
+      const response = await panelReads.run(
+        () =>
+          this.fetchStats(
+            {
+              since: window.since,
+              until: window.until,
+              timezone: window.timezone,
+              agent: window.agent,
+              include_project: window.includeProject,
+              exclude_project: window.excludeProject,
+              include_one_shot: window.includeOneShot,
+              include_automated: window.includeAutomated,
+              outcomes_only: true,
+              include_git_outcomes: true,
+              include_github_outcomes: withPullRequests,
+            },
+            { signal },
+          ),
+        signal,
       );
       if (!this.latest.isCurrent(signal)) return;
       // An absent block means the window had no repository to read, which is
@@ -106,6 +114,7 @@ export class OutcomeTotalsStore {
       if (!this.latest.isCurrent(signal)) return;
       this.stats = null;
       this.error = cause instanceof Error ? cause.message : String(cause);
+      this.errorCode = failureCode(cause);
     } finally {
       if (this.latest.finish(signal)) this.loading = false;
     }

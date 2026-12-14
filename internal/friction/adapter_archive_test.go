@@ -122,6 +122,42 @@ func detectors(sigs []friction.Signal) []string {
 	return out
 }
 
+func TestCodexPatchEventsPreserveChurnWithoutRunaway(t *testing.T) {
+	var rows []db.Message
+	for i := range 50 {
+		ordinal := i * 3
+		rows = append(rows, db.Message{SessionID: sid, Ordinal: ordinal, Role: "assistant", Timestamp: ts(i), ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf("script %d", i)}}})
+		for j, path := range []string{"src/a.go", "src/b.go"} {
+			rows = append(rows, db.Message{SessionID: sid, Ordinal: ordinal + j + 1, Role: "assistant", Timestamp: ts(i), SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: path}}})
+		}
+	}
+	check := func(t *testing.T, messages []db.Message) {
+		t.Helper()
+		u, err := ingest.ComputeSessionFriction(db.Session{ID: sid, Agent: "codex"}, messages, nil, ingest.FrictionOptions{})
+		require.NoError(t, err)
+		var churn []string
+		for _, finding := range u.Findings {
+			assert.NotEqual(t, friction.PatternDetector(friction.PatternIterationRunaway), finding.Detector)
+			if finding.Detector == friction.PatternDetector(friction.PatternEditChurn) {
+				churn = append(churn, finding.Text)
+			}
+		}
+		require.Len(t, churn, 2)
+		assert.Contains(t, churn[0]+churn[1], "a.go")
+		assert.Contains(t, churn[0]+churn[1], "b.go")
+	}
+	t.Run("ingest", func(t *testing.T) { check(t, rows) })
+	t.Run("archive", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		dbtest.SeedSession(t, d, sid, "app", dbtest.WithMessageCount(len(rows)))
+		dbtest.SeedMessages(t, d, rows...)
+		stored, ok, err := d.GetFrictionMessages(t.Context(), sid)
+		require.NoError(t, err)
+		require.True(t, ok)
+		check(t, stored)
+	})
+}
+
 func TestArchivedClaudeSession(t *testing.T) {
 	text := func(s string) string { return `[{"type":"text","text":"` + s + `"}]` }
 

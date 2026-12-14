@@ -14,6 +14,14 @@
   } from "../../utils/agents.js";
   import type { GroupMode } from "../sidebar/session-list-utils.js";
   import { CheckIcon, FunnelIcon } from "../../icons.js";
+  import BranchPicker from "../shared/BranchPicker.svelte";
+  import { searchBranches } from "../../api/client.js";
+  import {
+    branchPickerValues,
+    branchTokenLabel,
+    reconcileBranchFilterValues,
+    splitBranchFilterToken,
+  } from "../../branchFilters.js";
 
   interface Props {
     groupMode?: GroupMode;
@@ -162,6 +170,42 @@
   function toggleStarredOnly() {
     starred.filterOnly = !starred.filterOnly;
     sessions.load();
+  }
+
+  const branchProjects = $derived(
+    sessions.filters.project ? [sessions.filters.project] : [],
+  );
+  const selectedBranchNames = $derived(
+    branchPickerValues(sessions.selectedBranches),
+  );
+
+  // A filter of one project's branch, which only a link can set, names that
+  // project; "main" alone would read as main in every project.
+  const selectedBranchLabel = $derived.by(() => {
+    const [only, ...rest] = sessions.selectedBranches;
+    return only && rest.length === 0 && splitBranchFilterToken(only).project
+      ? branchTokenLabel(only, m.shared_no_branch())
+      : undefined;
+  });
+
+  function updateBranches(values: string[]) {
+    sessions.setBranchFilters(reconcileBranchFilterValues(
+      sessions.selectedBranches,
+      values,
+    ));
+  }
+
+  function searchSessionBranches(params: {
+    projects?: string[];
+    search: string;
+    limit: number;
+  }) {
+    return searchBranches({
+      ...params,
+      includeOneShot: sessions.filters.includeOneShot,
+      includeAutomated: sessions.filters.includeAutomated,
+      scope: "roots",
+    });
   }
 </script>
 
@@ -416,6 +460,25 @@
         </div>
       </div>
     {/if}
+    <div class="filter-section">
+      <div class="filter-section-label">{m.sidebar_filters_branch()}</div>
+      <BranchPicker
+        mode="multi"
+        selected={selectedBranchNames}
+        projects={branchProjects}
+        search={searchSessionBranches}
+        label={m.sidebar_filters_branch()}
+        allLabel={m.activity_all_branches()}
+        selectedLabel={selectedBranchLabel}
+        placeholder={m.sidebar_filters_search_branches()}
+        clearSearchLabel={m.shared_branch_clear_search()}
+        loadingLabel={m.shared_branch_loading()}
+        emptyLabel={m.shared_branch_no_match()}
+        refineLabel={m.shared_branch_refine()}
+        noBranchLabel={m.shared_no_branch()}
+        onChange={updateBranches}
+      />
+    </div>
     {#if showLabelFilters}
       <div class="filter-section">
         <div class="filter-section-label">{m.sidebar_filters_labels()}</div>

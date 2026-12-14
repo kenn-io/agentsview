@@ -98,7 +98,7 @@ var termsSQLByDialect = map[string]termsSQLFragments{
 func BuildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
 ) (string, []any, error) {
-	return buildTermsSearchSQL(f, terms, dialect, nil)
+	return buildTermsSearchSQL(f, terms, dialect)
 }
 
 // termsScopeSQL renders the sessions WHERE clause that scopes a terms search,
@@ -118,12 +118,9 @@ func termsScopeSQL(f ContentSearchFilter, dialect QueryDialect) (string, []any) 
 	return where, append(scopeArgs, b.Args()...)
 }
 
-// buildTermsSearchSQL renders the terms query. indexed holds the SQLite
-// substring index query for each term the index should prefilter; the
-// session prefilter then reads only the messages the index lists.
+// buildTermsSearchSQL renders the terms query.
 func buildTermsSearchSQL(
 	f ContentSearchFilter, terms []string, dialect QueryDialect,
-	indexed map[string]string,
 ) (string, []any, error) {
 	frag, ok := termsSQLByDialect[dialect.name]
 	if !ok {
@@ -146,15 +143,10 @@ func buildTermsSearchSQL(
 	}
 	var prefilter strings.Builder
 	for _, term := range terms {
-		listed := ""
-		if query, ok := indexed[term]; ok {
-			listed = "id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH " +
-				b.Add(query) + ")\n\t\t\t\t  AND "
-		}
 		prefilter.WriteString(`
 			  AND m.session_id IN (
 				SELECT session_id FROM messages
-				WHERE ` + listed + `session_id IN (SELECT id FROM scoped)
+				WHERE session_id IN (SELECT id FROM scoped)
 				  AND ` + b.ContainsPredicate(frag.prefilterText, term) + ")")
 	}
 	predicates := make([]string, 0, len(terms)+1)
@@ -244,7 +236,15 @@ func ScanTermsMatches(
 	rows *sql.Rows, f ContentSearchFilter, terms []string,
 	timestampDest any, timestamp func() string,
 ) (ContentSearchPage, error) {
-	matches := make([]ContentMatch, 0, f.Limit+1)
+	matches, err := scanTermsMatches(rows, f, terms, timestampDest, timestamp)
+	if err != nil {
+		return ContentSearchPage{}, err
+	}
+	return f.Page(matches), nil
+}
+
+func scanTermsMatches(rows *sql.Rows, f ContentSearchFilter, terms []string, timestampDest any, timestamp func() string) ([]ContentMatch, error) {
+	matches := make([]ContentMatch, 0, min(f.Limit, 255)+1)
 	for rows.Next() {
 		var match ContentMatch
 		var body string
@@ -256,7 +256,7 @@ func ScanTermsMatches(
 			&match.Relationship, &match.ParentSessionID, &match.Sidechain,
 			&match.Subordinate, &match.Machine, &match.DisplayName,
 		); err != nil {
-			return ContentSearchPage{}, fmt.Errorf("scan terms match: %w", err)
+			return nil, fmt.Errorf("scan terms match: %w", err)
 		}
 		match.Timestamp = timestamp()
 		match.OrdinalRange = [2]int{match.Ordinal, endOrdinal}
@@ -264,9 +264,9 @@ func ScanTermsMatches(
 		matches = append(matches, match)
 	}
 	if err := rows.Err(); err != nil {
-		return ContentSearchPage{}, fmt.Errorf("iterate terms matches: %w", err)
+		return nil, fmt.Errorf("iterate terms matches: %w", err)
 	}
-	return f.Page(matches), nil
+	return matches, nil
 }
 
 // TermsSnippet returns redacted context around the first occurrence of every

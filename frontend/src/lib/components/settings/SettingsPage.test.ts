@@ -314,15 +314,10 @@ describe("SettingsPage", () => {
     const providers = dataGroup.findIndex((label) => label?.startsWith("Session providers"));
     expect(dataGroup[providers + 1]).toMatch(/^Sync/);
 
-    // Every destination carries an icon so the list scans by shape.
-    const navItems = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item"));
-    expect(navItems).toHaveLength(9);
-    for (const item of navItems) {
-      expect(
-        item.querySelector(".kit-settings__nav-icon svg"),
-        item.textContent ?? "",
-      ).not.toBeNull();
-    }
+    // Categories are plain names, and panel cards carry a title only.
+    expect(nav!.querySelectorAll(".kit-settings__nav-item")).toHaveLength(9);
+    expect(nav!.querySelector(".kit-settings__nav-icon, .kit-settings__nav-summary")).toBeNull();
+    expect(document.body.querySelector(".kit-settings-section__description")).toBeNull();
 
     const visiblePanel = () =>
       document.body.querySelector<HTMLElement>(".settings-panel:not([hidden])");
@@ -711,7 +706,7 @@ describe("SettingsPage", () => {
 
     const nav = document.body.querySelector('nav[aria-label="Paramètres"]')!;
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("Langue");
+    expect(nav.textContent).toContain("Général");
 
     unmount(component);
   });

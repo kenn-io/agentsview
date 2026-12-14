@@ -12,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"go.kenn.io/kit/safefileio"
 )
 
 const replayApplicationID = 0x41565347
@@ -30,13 +31,9 @@ type Replay struct {
 // InitReplay creates new state exclusively. Recovery must rotate all accepted
 // keys before initializing a new file; it cannot overwrite existing state.
 func InitReplay(ctx context.Context, path string) error {
-	f, err := createPrivateFile(path)
+	f, err := safefileio.CreatePrivateFile(path)
 	if err != nil {
 		return errors.New("creating signing replay state failed; existing state must be retained")
-	}
-	if err = ensurePrivateFile(f); err != nil {
-		_ = f.Close()
-		return errors.New("signing files must be private regular files")
 	}
 	if err = f.Close(); err != nil {
 		return err
@@ -79,9 +76,9 @@ func OpenReplay(ctx context.Context, path string) (*Replay, error) {
 	if err != nil {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
 	}
-	private := isPrivateRegularFile(file)
+	err = safefileio.ValidatePrivateCurrentUserFile(file)
 	_ = file.Close()
-	if !private {
+	if err != nil {
 		return nil, errors.New("signing replay state is missing or not private; initialize explicitly")
 	}
 	// Check identity without write pragmas first. A mistaken archive path must

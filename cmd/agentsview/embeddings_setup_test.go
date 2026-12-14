@@ -1226,18 +1226,8 @@ func TestLiveEmbeddingsSetupDisclosesVerifiedDownloadSize(t *testing.T) {
 	require.Positive(t, initial.MissingBytes)
 	require.NoError(t, owner.Setup(initial.MissingBytes))
 	<-owner.done
-	assert.False(t, approved.Load())
-	retry, err := owner.SetupStatus(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "built-in", retry.Provider)
-	assert.Equal(t, "turn-on", retry.Action)
-	assert.Contains(t, retry.Error, "declined")
-	assert.Greater(t, retry.MissingBytes, initial.MissingBytes)
-	assert.Equal(t, requiredBytes.Load(), retry.MissingBytes)
-	require.NoError(t, owner.Setup(retry.MissingBytes))
-	<-owner.done
-	assert.Equal(t, retry.MissingBytes, requiredBytes.Load())
-	assert.True(t, approved.Load(), "Retry must approve the verified download size")
+	assert.Equal(t, initial.MissingBytes, requiredBytes.Load(), "the shown size must be the size the install asks to approve")
+	assert.True(t, approved.Load(), "approving the shown size must start the download on the first try")
 }
 
 func TestCLIEmbeddingsSetup(t *testing.T) {

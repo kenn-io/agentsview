@@ -1331,14 +1331,34 @@ overwritten without reconciling its pins, image text, and commit links. The last
 batch also checks that no exclusion applies to any of the sessions' tombstone
 IDs, as the sequential path does after its upsert.
 
-Sessions PostgreSQL already has, sessions an exclusion may apply to, and
-usage-only archives keep the sequential path. If any batched statement fails, or
-a session's upsert does not create its row, the transaction rolls back and is
-rewritten one statement at a time, which applies the usual per-session error
-handling; a session that fails this way is retried alone, batched and then
-sequentially. The batch's writers report zero affected rows for every statement,
-which is the true count only because nothing exists to delete for a new session;
-do not queue writes for sessions PostgreSQL already has.
+Sessions with changed transcripts or usage events, sessions an exclusion or
+ownership conflict may apply to, explicit transcript rewrites (`--full`), and
+usage-only archives keep the sequential path. Existing owned sessions whose
+transcripts and usage events already match PostgreSQL use `existingSessionBatch`
+(`internal/postgres/push_existing_session_batch.go`): batch preload queries
+pipeline over pgx (`runPGBatchQueries`), child tables are compared in Go against
+preloaded PostgreSQL rows rather than relying on `RowsAffected`, and only the
+session upsert plus differing child-table writes are queued. `finish` verifies
+the trailing batch exclusion check and re-checks ownership for any zero-affected
+upsert before commit. If any batched statement or verification fails, the
+transaction rolls back and is rewritten one statement at a time, which applies
+the usual per-session error handling; a session that fails this way is retried
+alone, batched and then sequentially. The batch's writers report zero affected
+rows for every queued statement, so `newSessionBatch` queues only new sessions
+and `existingSessionBatch` derives child-table changes from preloaded state
+rather than affected-row counts.
+
+Incremental pushes checkpoint committed session fingerprint hashes every 15
+seconds and on early exit (`pg_incremental_push_progress_v1`, pinned to
+`database_id` and scoped per target and project filter) so an interrupted
+multi-batch pass resumes from persisted progress rather than restarting from
+zero, and clears the checkpoint atomically in `savePushState`. `pushBatch`
+retries transient dropped-connection errors (`57P01`, `57P02`, `57P03`, `53300`,
+Class `08`, `pgconn.ErrConnClosed`, `pgconn.Timeout`, PG-read `EOF`,
+`ECONNRESET`, `driver.ErrBadConn`) with exponential backoff up to 90 seconds
+while `ctx` stays active instead of failing the run or splitting into
+single-session retries. Local SQLite read errors and JSON decode errors are
+never classified as transient PG connection errors.
 
 ### PostgreSQL upgrade backfills
 
@@ -1513,7 +1533,10 @@ indexed text. Each field gets its own table because a `detail='none'` table
 cannot filter by column; `detail='column'` measured nearly three times larger.
 
 Candidate selection and body checks share one snapshot. The message and thinking
-branches keep candidate lists of up to 16,384 IDs in temporary tables. Tool
+branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
+1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
+the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
+at most a quarter of scoped messages; otherwise the branch scans. Tool
 branches use lists with at most 4 million IDs and at most a quarter of their
 scoped source rows. A fill may include one extra ID to detect overflow. The
 index only narrows candidates. A search intersects the listed IDs for the
@@ -1528,14 +1551,13 @@ three characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
-call result, and result-event text in separate contentless-delete
-trigram tables. Each field scans when its global candidate count exceeds 4
-million or a quarter of the source rows in scope. Regex search continues to scan
-tool text.
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
-next-page row. The first batch holds sessions totaling 16,384 messages and each
+next-page row. The first batch holds sessions totaling 2,048 messages and each
 later batch doubles that. Results sort by session recency, then session ID, then
 position, so a session's rows never split across batches and the batches
 together return the same rows in the same order as one query. A walk that

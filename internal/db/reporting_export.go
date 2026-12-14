@@ -496,7 +496,7 @@ func reportingHoursFromMachineSource(
 	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
 		if export.IsTouchReportingSchema(schemaVersion) {
-			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.repoRootKeys, source.replies, source.archiveScope, source.localProjectKeys)
+			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.replies, source.archiveScope, source.localProjectKeys)
 		} else {
 			projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
 		}

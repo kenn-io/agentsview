@@ -12,14 +12,17 @@ import (
 )
 
 // Substring, word, and regex search read sessions in batches, newest first.
-// Each session here claims 20,000 messages, so the walk reads session a
-// alone, then b and c, then d and e. Sessions a and b end at the same time,
-// so the first batch boundary falls between rows whose recency ties. Session
-// a holds exactly the first page's two matches, so the walk must read past it
+// With the first batch budget set to 16,384 and each session claiming 20,000
+// messages, the walk reads a alone, then b and c, then d and e. Sessions a and
+// b end at the same time, so the first batch boundary falls between rows whose
+// recency ties. Session a holds exactly the first page's two matches, so the walk must read past it
 // to find the row that shows another page follows. Paging two rows at a time
 // stops some walks early and runs others to the end, and every page must
 // continue the order of the one before.
 func TestSearchContentWalksSessionBatchesInOrder(t *testing.T) {
+	oldBatch, oldPage := substringWalkFirstBatch, contentSessionPage
+	substringWalkFirstBatch, contentSessionPage = 16384, 1
+	t.Cleanup(func() { substringWalkFirstBatch, contentSessionPage = oldBatch, oldPage })
 	d := testDB(t)
 	ctx := t.Context()
 	seed := func(id, endedAt string, msgs []Message) {
@@ -224,4 +227,105 @@ func TestSubstringBatchRowsSkipsSentinelBody(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 	assert.Equal(t, 5, total)
+}
+
+func TestContentSessionsLazyOrderAndSnapshot(t *testing.T) {
+	oldPage := contentSessionPage
+	t.Cleanup(func() { contentSessionPage = oldPage })
+	for _, narrow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("narrow=%t", narrow), func(t *testing.T) {
+			d := testDB(t)
+			seedRecencyOrderSessions(t, d)
+			if narrow {
+				narrowSearchRecencyIndex(t, d)
+				snapshot, err := d.BeginMessageSnapshot(t.Context())
+				require.NoError(t, err)
+				defer snapshot.Close()
+				sessions, err := newContentSessions(t.Context(), snapshot.tx, ContentSearchFilter{IncludeOneShot: true})
+				require.NoError(t, err)
+				assert.True(t, sessions.done)
+				return
+			}
+			for _, page := range []int{1, 2, 3} {
+				contentSessionPage = page
+				for _, f := range []ContentSearchFilter{
+					{IncludeOneShot: true},
+					{Project: "p", Agent: "claude", ExcludeSessionIDs: []string{"tie-a"}, IncludeOneShot: true},
+					{Project: "missing", IncludeOneShot: true},
+				} {
+					want := listScopeIDs(t, d, f)
+					snapshot, err := d.BeginMessageSnapshot(t.Context())
+					require.NoError(t, err)
+					sessions, err := newContentSessions(t.Context(), snapshot.tx, f)
+					require.NoError(t, err)
+					got := make([]string, 0)
+					for i := 0; ; i++ {
+						item, ok, err := sessions.at(t.Context(), i)
+						require.NoError(t, err)
+						if !ok {
+							break
+						}
+						got = append(got, item.id)
+					}
+					assert.Equal(t, want, got)
+					require.NoError(t, snapshot.Close())
+				}
+			}
+		})
+	}
+	t.Run("snapshot", func(t *testing.T) {
+		contentSessionPage = 1
+		d := testDB(t)
+		seedRecencyOrderSessions(t, d)
+		snapshot, err := d.BeginMessageSnapshot(t.Context())
+		require.NoError(t, err)
+		defer snapshot.Close()
+		sessions, err := newContentSessions(t.Context(), snapshot.tx, ContentSearchFilter{IncludeOneShot: true})
+		require.NoError(t, err)
+		_, ok, err := sessions.at(t.Context(), 0)
+		require.NoError(t, err)
+		require.True(t, ok)
+		day := "2024-03-01T10:00:00Z"
+		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "new", Project: "p", Agent: "claude", StartedAt: &day, MessageCount: 2, UserMessageCount: 2}))
+		for i := 0; ; i++ {
+			_, ok, err := sessions.at(t.Context(), i)
+			require.NoError(t, err)
+			if !ok {
+				break
+			}
+		}
+		assert.Len(t, sessions.items, 6)
+	})
+}
+
+func TestContentSessionsStopsEarly(t *testing.T) {
+	oldPage, oldBatch := contentSessionPage, substringWalkFirstBatch
+	contentSessionPage, substringWalkFirstBatch = 2, 1
+	t.Cleanup(func() { contentSessionPage, substringWalkFirstBatch = oldPage, oldBatch })
+	d := testDB(t)
+	for i := range 10 {
+		seedSearchSession(t, d, fmt.Sprintf("s%02d", i), "p", [][2]string{{"user", "needle first"}, {"user", "needle second"}})
+	}
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count = 2`)
+	require.NoError(t, err)
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	f := ContentSearchFilter{Pattern: "needle", Sources: []string{"messages"}, IncludeOneShot: true}
+	sessions, err := newContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
+	rows, _, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: sessions}, 1)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	assert.LessOrEqual(t, len(sessions.items), 2)
+	total, exact, err := sessions.messagesAtLeast(ctx, 1)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, total, int64(1))
+	assert.False(t, exact)
+	assert.LessOrEqual(t, len(sessions.items), 2)
+	total, exact, err = sessions.messagesAtLeast(ctx, 1000)
+	require.NoError(t, err)
+	assert.True(t, exact)
+	assert.Equal(t, int64(20), total)
 }

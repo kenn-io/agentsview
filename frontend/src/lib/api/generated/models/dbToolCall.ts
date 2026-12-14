@@ -6,6 +6,7 @@ import type { DbToolResultEvent } from "./dbToolResultEvent.ts";
 export interface DbToolCall {
   call_index: number;
   category: string;
+  commands?: string[];
   input_json?: string;
   result_content?: string;
   result_content_length?: number;

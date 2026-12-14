@@ -476,6 +476,19 @@ func TestSearchContentWordsRareCommonAndBatchBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("multiple common terms plus a rare term stay session scoped", func(t *testing.T) {
+		page, err := d.SearchContent(ctx, ContentSearchFilter{
+			Pattern: "ask opus quartz", Mode: "fts", Project: "chosen",
+			ExcludeSessionIDs: []string{"s02"}, Limit: 20,
+		})
+		require.NoError(t, err)
+		got := make([]string, len(page.Matches))
+		for i, m := range page.Matches {
+			got[i] = m.SessionID
+		}
+		assert.ElementsMatch(t, []string{"s00", "s01", "s03", "s05", "s06", "s07", "s08", "s09", "s10", "s11"}, got)
+	})
+
 	t.Run("fts and hybrid unscoped and scoped parity", func(t *testing.T) {
 		for _, mode := range []string{"fts", "hybrid"} {
 			for _, project := range []string{"chosen", ""} {
@@ -522,5 +535,268 @@ func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing
 		require.Len(t, page.Matches, 1, tc.pattern)
 		assert.Equal(t, tc.wantSession, page.Matches[0].SessionID)
 		assert.Contains(t, page.Matches[0].Snippet, tc.wantSub)
+	}
+}
+
+func TestSearchContentRankedWordStream(t *testing.T) {
+	oldCap := wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordScopedIndexMaxMessages = oldCap })
+	d := testDB(t)
+	requireFTS(t, d)
+	for i := range 12 {
+		id := fmt.Sprintf("stream-%02d", i)
+		project := "chosen"
+		if i >= 6 {
+			project = "other"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
+			s.Agent = "claude"
+			s.MessageCount = 3
+			if i == 1 {
+				s.Agent = "codex"
+			}
+			s.UserMessageCount = 2
+		})
+		messages := []Message{
+			{SessionID: id, Role: "assistant", Content: "alpha alpha", IsSystem: i == 2},
+			{SessionID: id, Ordinal: 1, Role: "user", Content: "alpha alpha"},
+			{SessionID: id, Ordinal: 2, Role: "assistant", Content: "alpha other padding"},
+		}
+		if i < 3 {
+			messages[2].Content = "rareword alpha padding"
+		}
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
+	}
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'stream-03'`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		filter ContentSearchFilter
+		cap    int64
+		stream bool
+	}{
+		{"archive incomplete stream", ContentSearchFilter{}, 1, true},
+		{"archive complete stream", ContentSearchFilter{}, 1000, true},
+		{"project sparse scoped", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, false},
+		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000, false},
+		{"agent", ContentSearchFilter{Agent: "codex"}, 1, true},
+		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, true},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wordScopedIndexMaxMessages = tc.cap
+			if tc.filter.Pattern == "" {
+				tc.filter.Pattern = "alpha"
+			}
+			for _, mode := range []string{"fts", "hybrid"} {
+				f := tc.filter
+				f.Mode = mode
+				q, ok := contentWordsQuery(f.Pattern)
+				require.True(t, ok)
+				filter := lexicalMessageFilter(f)
+				if mode == "hybrid" {
+					hybridFilter := f
+					hybridFilter.ExcludeSystem = true
+					filter = lexicalMessageFilter(hybridFilter)
+					filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
+					filter.where += " AND m.role IN ('user','assistant')"
+				}
+				snapshot, err := d.BeginMessageSnapshot(t.Context())
+				require.NoError(t, err)
+				where, args := filter.fullWhere(q)
+				order := "f.rank, m.ordinal, m.id"
+				if mode == "hybrid" {
+					order = "f.rank, m.id"
+				}
+				query := `SELECT m.session_id, m.ordinal FROM messages_fts f JOIN messages m ON m.id = f.rowid JOIN sessions s ON s.id = m.session_id WHERE f.content MATCH ? AND ` + where + ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `) ORDER BY ` + order
+				queryArgs := append([]any{q.terms[0]}, args...)
+				queryArgs = append(queryArgs, filter.sessionsArgs...)
+				rows, err := snapshot.tx.QueryContext(t.Context(), query, queryArgs...)
+				require.NoError(t, err)
+				defer rows.Close()
+				var expected []string
+				for rows.Next() {
+					var session string
+					var ordinal int
+					require.NoError(t, rows.Scan(&session, &ordinal))
+					expected = append(expected, fmt.Sprintf("%s:%d", session, ordinal))
+				}
+				require.NoError(t, rows.Err())
+				require.NoError(t, rows.Close())
+				var actual []string
+				for offset := 0; offset <= len(expected); offset += 2 {
+					_, err := snapshot.tx.ExecContext(t.Context(), `DROP TABLE IF EXISTS temp.content_word_rows`)
+					require.NoError(t, err)
+					matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, offset, 2)
+					require.NoError(t, err)
+					var scopedRows int
+					require.NoError(t, snapshot.tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'content_word_rows'`).Scan(&scopedRows))
+					assert.Equal(t, !tc.stream, scopedRows == 1, mode)
+					if tc.stream {
+						sessions, scopeMessages, _, err := listWordScopeSessions(t.Context(), snapshot.tx, filter, f.SessionID, 0)
+						require.NoError(t, err)
+						ranks := make(map[string]int, len(sessions))
+						for i, s := range sessions {
+							ranks[s.id] = i
+						}
+						baseline, err := selectRankedWordPage(t.Context(), snapshot.tx, f, q, sessions, ranks, scopeMessages, where, args, offset, 2)
+						require.NoError(t, err)
+						assert.Equal(t, baseline, matches, mode)
+					}
+					for _, m := range matches {
+						actual = append(actual, fmt.Sprintf("%s:%d", m.SessionID, m.Ordinal))
+					}
+				}
+				assert.Equal(t, expected, actual, mode)
+				switch tc.name {
+				case "agent":
+					assert.ElementsMatch(t, []string{"stream-01:0", "stream-01:1", "stream-01:2"}, actual, mode)
+				case "exclude system":
+					assert.NotContains(t, actual, "stream-02:0", mode)
+					assert.Contains(t, actual, "stream-02:1", mode)
+				case "excluded session":
+					assert.NotContains(t, actual, "stream-00:0", mode)
+					assert.NotContains(t, actual, "stream-00:1", mode)
+					assert.NotContains(t, actual, "stream-00:2", mode)
+					assert.Contains(t, actual, "stream-01:1", mode)
+				}
+				assert.NotContains(t, actual, "stream-03:0", mode)
+				assert.NotContains(t, actual, "stream-03:1", mode)
+				assert.NotContains(t, actual, "stream-03:2", mode)
+				require.NoError(t, snapshot.Close())
+			}
+		})
+	}
+}
+
+func TestSearchContentHybridOneWordTierStream(t *testing.T) {
+	oldProbe, oldScoped := wordRareProbeLimit, wordScopedIndexMaxMessages
+	t.Cleanup(func() { wordRareProbeLimit, wordScopedIndexMaxMessages = oldProbe, oldScoped })
+	wordRareProbeLimit, wordScopedIndexMaxMessages = 3, 1
+	d := testDB(t)
+	requireFTS(t, d)
+	ctx := t.Context()
+	contents := []string{
+		"rare alpha bravo " + strings.Repeat("filler ", 1000), "alpha", "bravo filler filler", "alpha bravo filler",
+		"alpha filler filler", "bravo filler filler", "alpha bravo filler", "alpha filler filler",
+		"rare", "alpha bravo filler", "rare rare alpha", "alpha bravo filler",
+	}
+	for i, content := range contents {
+		id := fmt.Sprintf("tier-%02d", len(contents)-i)
+		insertSession(t, d, id, "chosen", func(s *Session) {
+			s.Agent = "claude"
+			s.UserMessageCount = 2
+			if i == 1 {
+				s.ParentSessionID = Ptr("tier-12")
+			}
+			if i >= 5 && i <= 7 {
+				s.Project = "other"
+			}
+		})
+		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{{SessionID: id, Role: "assistant", Content: content, IsSystem: i == 4}}))
+	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'tier-09'`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, pattern, mode string
+		filter              ContentSearchFilter
+		path                string
+		useDefaultCap       bool
+		checkHybridHits     bool
+	}{
+		{"two words", "rare alpha", "hybrid", ContentSearchFilter{}, "stream", false, false},
+		{"narrow project", "rare alpha", "hybrid", ContentSearchFilter{Project: "other"}, "scoped", true, false},
+		{"majority project", "rare alpha", "hybrid", ContentSearchFilter{Project: "chosen"}, "stream", true, false},
+		{"top scope", "rare alpha", "hybrid", ContentSearchFilter{Scope: "top"}, "stream", false, true},
+		{"three words", "rare alpha bravo", "hybrid", ContentSearchFilter{}, "full", false, false},
+		{"keyword", "rare alpha", "fts", ContentSearchFilter{}, "full", false, false},
+		{"phrase", `"alpha bravo" filler`, "hybrid", ContentSearchFilter{}, "full", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wordScopedIndexMaxMessages = 1
+			if tc.useDefaultCap {
+				wordScopedIndexMaxMessages = oldScoped
+			}
+			f := tc.filter
+			f.Pattern, f.Mode = tc.pattern, tc.mode
+			q, ok := contentWordsQuery(f.Pattern)
+			require.True(t, ok)
+			filter := lexicalMessageFilter(f)
+			if f.Mode == "hybrid" {
+				hybridFilter := f
+				hybridFilter.ExcludeSystem = true
+				hybridFilter.Scope = ""
+				filter = lexicalMessageFilter(hybridFilter)
+				filter.sessionsWhere, filter.sessionsArgs = semanticContentScopeWhere(f)
+				filter.where += " AND m.role IN ('user','assistant')"
+			}
+			snapshot, err := d.BeginMessageSnapshot(ctx)
+			require.NoError(t, err)
+			defer snapshot.Close()
+			where, args := filter.fullWhere(q)
+			count := make([]string, len(q.terms))
+			queryArgs := []any{}
+			for i, term := range q.terms {
+				count[i] = `(m.id IN (SELECT rowid FROM messages_fts WHERE content MATCH ?))`
+				queryArgs = append(queryArgs, term)
+			}
+			queryArgs = append(queryArgs, q.snippetTerm())
+			queryArgs = append(queryArgs, args...)
+			queryArgs = append(queryArgs, filter.sessionsArgs...)
+			phrase := ""
+			if q.match != "" {
+				phrase = ` AND m.id IN (SELECT rowid FROM messages_fts WHERE content MATCH ?)`
+				queryArgs = append(queryArgs, q.match)
+			}
+			order := "n DESC, f.rank, m.id"
+			if f.Mode == "fts" {
+				order = "n DESC, f.rank, m.ordinal, m.id"
+			}
+			query := `SELECT m.session_id, m.ordinal, ` + strings.Join(count, " + ") + ` AS n FROM messages_fts f JOIN messages m ON m.id = f.rowid JOIN sessions s ON s.id = m.session_id WHERE f.content MATCH ? AND ` + where + ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `)` + phrase + ` ORDER BY ` + order
+			rows, err := snapshot.tx.QueryContext(ctx, query, queryArgs...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var expected []string
+			for rows.Next() {
+				var session string
+				var ordinal, n int
+				require.NoError(t, rows.Scan(&session, &ordinal, &n))
+				expected = append(expected, fmt.Sprintf("%s:%d:%d", session, ordinal, n))
+			}
+			require.NoError(t, rows.Err())
+			require.NoError(t, rows.Close())
+			require.NotEmpty(t, expected)
+			if tc.checkHybridHits {
+				hits, err := d.hybridWordHits(ctx, f, q, len(expected))
+				require.NoError(t, err)
+				var actual []string
+				for _, hit := range hits {
+					actual = append(actual, fmt.Sprintf("%s:%d:%d", hit.sessionID, hit.ordinal, hit.matchedWords))
+				}
+				assert.Equal(t, expected, actual)
+			}
+			for _, size := range []int{2, 3} {
+				var actual []string
+				for offset := 0; offset <= len(expected); offset += size {
+					_, err := snapshot.tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.content_word_hits`)
+					require.NoError(t, err)
+					_, err = snapshot.tx.ExecContext(ctx, `DROP TABLE IF EXISTS temp.content_word_batch`)
+					require.NoError(t, err)
+					matches, err := selectContentWordPage(ctx, snapshot.tx, f, q, filter, offset, size)
+					require.NoError(t, err)
+					for _, m := range matches {
+						actual = append(actual, fmt.Sprintf("%s:%d:%d", m.SessionID, m.Ordinal, m.MatchedWords))
+					}
+					if offset+size > len(expected) {
+						var tables int
+						require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_hits'`).Scan(&tables))
+						assert.Equal(t, tc.path == "full", tables == 1)
+						require.NoError(t, snapshot.tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_temp_master WHERE name = 'content_word_batch'`).Scan(&tables))
+						assert.Equal(t, tc.path == "scoped", tables == 1)
+					}
+				}
+				assert.Equal(t, expected, actual)
+			}
+		})
 	}
 }

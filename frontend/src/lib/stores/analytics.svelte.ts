@@ -19,10 +19,18 @@ import {
   type DbHeatmapResponse,
   type DbTopSessionsResponse,
 } from "../api/generated/index";
-import { ApiError, isAbortError, responseTimingOf } from "../api/runtime.js";
+import {
+  ApiError,
+  failureCode,
+  type FailureCode,
+  isAbortError,
+  responseTimingOf,
+} from "../api/runtime.js";
 import { sessions } from "./sessions.svelte.js";
 import { perf, type PerfEntryStatus } from "./perf.svelte.js";
 import { rollingRange, today } from "../utils/dates.js";
+import { panelReads } from "../utils/limit.js";
+import { BRANCH_LIST_SEP } from "../branchFilters.js";
 
 export const ANALYTICS_DEFAULT_WINDOW_DAYS = 365;
 
@@ -78,6 +86,7 @@ class AnalyticsStore {
   selectedActivityRange: { from: string; to: string } | null = $state(null);
   project: string = $state("");
   machine: string = $state("");
+  branch: string = $state("");
   agent: string = $state("");
   model: string = $state("");
   termination: string = $state("");
@@ -168,6 +177,23 @@ class AnalyticsStore {
     signals: null,
   });
 
+  /** The code of each panel's failure; read only where errors[panel] is set. */
+  errorCodes = $state<Partial<Record<Panel, FailureCode>>>({});
+
+  /** Every panel failed the way the summary did and none has data to show. */
+  get allPanelsFailed(): boolean {
+    const error = this.errors.summary;
+    return (
+      error !== null &&
+      PANEL_ORDER.every(
+        (panel) =>
+          this.errors[panel] === error &&
+          this.errorCodes[panel] === this.errorCodes.summary &&
+          this[panel] === null,
+      )
+    );
+  }
+
   private versions: Record<Panel, number> = {
     summary: 0,
     activity: 0,
@@ -200,6 +226,7 @@ class AnalyticsStore {
       this.selectedActivityRange !== null ||
       this.project !== "" ||
       this.machine !== "" ||
+      this.branch !== "" ||
       this.agent !== "" ||
       this.model !== "" ||
       this.termination !== "" ||
@@ -237,6 +264,7 @@ class AnalyticsStore {
     this.selectedActivityRange = null;
     this.project = "";
     this.machine = "";
+    this.branch = "";
     this.agent = "";
     this.model = "";
     this.termination = "";
@@ -249,6 +277,7 @@ class AnalyticsStore {
     this.selectedHour = null;
     sessions.filters.project = "";
     sessions.setSelectedMachines([]);
+    sessions.filters.branch = "";
     sessions.filters.agent = "";
     sessions.filters.termination = "";
     sessions.filters.minUserMessages = 0;
@@ -386,6 +415,15 @@ class AnalyticsStore {
     void this.fetchAll();
   }
 
+  removeBranch(token: string) {
+    const current = this.branch ? this.branch.split(BRANCH_LIST_SEP) : [];
+    this.branch = current.filter((t) => t !== token).join(BRANCH_LIST_SEP);
+    sessions.filters.branch = this.branch;
+    sessions.activeSessionId = null;
+    void sessions.load();
+    void this.fetchAll();
+  }
+
   clearTermination() {
     this.termination = "";
     sessions.filters.termination = "";
@@ -440,6 +478,7 @@ class AnalyticsStore {
       p.project = this.project;
     }
     if (this.machine) p.machine = this.machine;
+    if (this.branch) p.git_branch = this.branch;
     if (this.agent) p.agent = this.agent;
     if (includeModel && this.model) p.model = this.model;
     if (this.termination) p.termination = this.termination;
@@ -506,10 +545,13 @@ class AnalyticsStore {
     this.loading[panel] = !hasExistingData();
     const started = performance.now();
     const liveQuery = this.currentLiveQuery;
-    const liveStep = liveQuery.start(panel, started);
+    let liveStep = 0;
     let status: Extract<PerfEntryStatus, "ok" | "error" | "aborted"> = "ok";
     try {
-      const data = await fetchRequest({ signal });
+      const data = await panelReads.run(() => {
+        liveStep = liveQuery.start(panel, performance.now());
+        return fetchRequest({ signal });
+      }, signal);
       if (this.versions[panel] === v) {
         onSuccess(data);
         this.errors[panel] = null;
@@ -537,6 +579,7 @@ class AnalyticsStore {
           this.signals = null;
         }
         this.errors[panel] = e instanceof Error ? e.message : m.shared_failed_to_load();
+        this.errorCodes[panel] = failureCode(e);
       }
       return "error";
     } finally {

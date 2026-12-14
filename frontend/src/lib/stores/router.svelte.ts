@@ -42,7 +42,7 @@ export function getBasePath(): string {
   return href.replace(/\/+$/, "");
 }
 
-function decodePathSegment(segment: string): string {
+export function decodePathSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {

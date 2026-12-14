@@ -43,7 +43,7 @@ func (s *Sync) replaceSessionUsageTotal(
 	}
 	t, err := s.local.GetSessionUsageTotal(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("reading local session total for %s: %w", sessionID, err)
+		return false, fmt.Errorf("%w: reading local session total for %s: %w", errLocalPushRead, sessionID, err)
 	}
 	if t == nil {
 		return deleted > 0, nil

@@ -145,6 +145,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	); err != nil {
 		return err
 	}
+	if err := conn.RegisterFunc("agentsview_stored_root_within", storedRootWithin, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc(
 		"agentsview_usage_output_tokens",
 		sqliteUsageOutputTokens,

@@ -45,7 +45,6 @@ type reportingExportSource struct {
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
 	references          map[string]export.ProjectReference
-	repoRootKeys        map[string]string
 	localProjectKeys    map[string]string
 	// startedInFolder holds the sessions whose saved start folder was
 	// requested; nil when no folder was.
@@ -84,7 +83,6 @@ type reportingDaySource struct {
 	createdAt          map[string]time.Time
 	projects           map[string]export.ProjectMapEntry
 	references         map[string]export.ProjectReference
-	repoRootKeys       map[string]string
 	localProjectKeys   map[string]string
 
 	// codexCloudAccounts maps each Codex cloud session ID to the account
@@ -336,9 +334,8 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 	var references map[string]export.ProjectReference
-	var repoRootKeys map[string]string
 	if export.IsJointReportingSchema(schemaVersion) {
-		references, repoRootKeys, err = db.reportingSessionReferences(ctx, tx, allSessions, archiveScope)
+		references, err = db.reportingSessionReferences(ctx, tx, allSessions, archiveScope)
 		if err != nil {
 			return source, err
 		}
@@ -398,7 +395,6 @@ func (db *DB) loadReportingExportSource(
 	source.projectObservations = observations
 	source.archiveScope = archiveScope
 	source.references = references
-	source.repoRootKeys = repoRootKeys
 	source.loadStats = reportingSourceLoadStats{
 		ActivitySessions:    len(activitySessions),
 		ActivityHistoryRows: len(events),
@@ -474,13 +470,9 @@ func (src reportingExportSource) forDate(
 		labels, observations, src.archiveScope,
 	)
 	references := make(map[string]export.ProjectReference, len(allSessions))
-	repoRootKeys := make(map[string]string)
 	for _, session := range allSessions {
 		if reference, ok := src.references[session.SessionID]; ok {
 			references[session.SessionID] = reference
-		}
-		if rootKey, ok := src.repoRootKeys[session.SessionID]; ok {
-			repoRootKeys[session.SessionID] = rootKey
 		}
 	}
 	createdAt := make(map[string]time.Time, len(activityIDs))
@@ -512,7 +504,6 @@ func (src reportingExportSource) forDate(
 		createdAt:          createdAt,
 		projects:           projects,
 		references:         references,
-		repoRootKeys:       repoRootKeys,
 		localProjectKeys:   src.localProjectKeys,
 
 		codexCloudAccounts: src.codexCloudAccounts,

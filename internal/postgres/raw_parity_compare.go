@@ -303,6 +303,7 @@ var (
 		"MessageID":         true,
 		"SessionID":         true,
 		"Rendering":         true, // transient, never persisted
+		"Commands":          true, // read from InputJSON when encoded
 		"RepositoryTouches": true, // local export attribution, not stored in PG tool_calls
 		"ResultEvents":      true, // compared explicitly
 		"SubagentSessionID": true, // compared via resolved relationships

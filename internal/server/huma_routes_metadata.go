@@ -21,6 +21,7 @@ func (s *Server) registerMetadataRoutes() {
 	s.get(group, "/projects", "List projects", s.humaListProjects)
 	s.get(group, "/machines", "List machines", s.humaListMachines)
 	s.get(group, "/branches", "List branches", s.humaListBranches)
+	s.get(group, "/branch-names", "Search branch names", s.humaSearchBranchNames)
 	s.get(group, "/agents", "List agents", s.humaListAgents)
 	s.get(group, "/stats", "Get stats", s.humaGetStats)
 	s.getLong(group, "/session-stats", "Get session stats", s.humaGetSessionStats)
@@ -77,6 +78,8 @@ func (s *Server) machineAliases(ctx context.Context) (map[string]string, error) 
 type branchesResponse struct {
 	Branches []db.BranchInfo `json:"branches"`
 }
+
+type branchNamesResponse = db.BranchResult
 
 type agentsResponse struct {
 	Agents []db.AgentInfo `json:"agents"`
@@ -179,6 +182,21 @@ func (s *Server) humaListMachines(
 	return &jsonOutput[machinesResponse]{Body: machinesResponse{Machines: machines, ResolvedMachines: resolved, MachineLabels: labels, MachineAliases: aliases}}, nil
 }
 
+type branchScopeParam string
+
+type branchNamesInput struct {
+	BoolIncludeInput
+	Scope    branchScopeParam `query:"scope" enum:"roots,all" doc:"Session scope: roots (default) counts only root sessions; all also counts subagent and fork sessions, matching the activity and usage rollups"`
+	Projects []string         `query:"projects,explode" doc:"Restrict to these projects before deduplicating branch names"`
+	// The usage page scopes projects by opaque key and by exclusion, so the
+	// search takes both forms and resolves keys here, where labels are known.
+	ProjectKey        string   `query:"project_key" doc:"Restrict to this opaque project key; combined with projects, only projects named by both remain"`
+	ExcludeProjects   []string `query:"exclude_projects,explode" doc:"Leave these projects out before deduplicating branch names"`
+	ExcludeProjectKey string   `query:"exclude_project_key" doc:"Comma-separated opaque project keys to leave out"`
+	Search            string   `query:"search" doc:"Case-insensitive branch name substring"`
+	Limit             int      `query:"limit" minimum:"1" maximum:"100" default:"100" doc:"Maximum number of branch names"`
+}
+
 func (s *Server) humaListBranches(
 	ctx context.Context,
 	in *statsInput,
@@ -188,6 +206,43 @@ func (s *Server) humaListBranches(
 		return nil, serverError(err)
 	}
 	return &jsonOutput[branchesResponse]{Body: branchesResponse{Branches: branches}}, nil
+}
+
+func (s *Server) humaSearchBranchNames(
+	ctx context.Context,
+	in *branchNamesInput,
+) (*jsonOutput[branchNamesResponse], error) {
+	scope := db.BranchScopeRoots
+	if in.Scope == "all" {
+		scope = db.BranchScopeAll
+	}
+	// The usage resolver owns key lookup and the rule that a key naming none
+	// of the listed projects matches nothing.
+	scoped, err := service.ResolveUsageProjectKeys(ctx, s.db, service.UsageRequest{
+		ProjectLabels:        in.Projects,
+		ProjectKey:           in.ProjectKey,
+		ExcludeProjectLabels: in.ExcludeProjects,
+		ExcludeProjectKey:    in.ExcludeProjectKey,
+	})
+	if err != nil {
+		if ue, ok := errors.AsType[*service.UsageInputError](err); ok {
+			return nil, usageInputAPIError(ue)
+		}
+		return nil, serverError(err)
+	}
+	branches, err := s.db.SearchBranchNames(ctx, db.BranchQuery{
+		Projects:         scoped.ProjectLabels,
+		ExcludeProjects:  scoped.ExcludeProjectLabels,
+		Search:           in.Search,
+		Limit:            in.Limit,
+		Scope:            scope,
+		ExcludeOneShot:   !in.IncludeOneShot,
+		ExcludeAutomated: !in.IncludeAutomated,
+	})
+	if err != nil {
+		return nil, serverError(err)
+	}
+	return &jsonOutput[branchNamesResponse]{Body: branches}, nil
 }
 
 func (s *Server) humaListAgents(

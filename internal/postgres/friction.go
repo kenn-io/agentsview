@@ -78,7 +78,7 @@ func (s *Sync) pushFrictionFindings(
 	}
 	findings, err := s.local.SessionFrictionFindings(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("reading local friction_findings for %s: %w", sessionID, err)
+		return false, fmt.Errorf("%w: reading local friction_findings for %s: %w", errLocalPushRead, sessionID, err)
 	}
 	if len(findings) == 0 {
 		return deleted > 0, nil

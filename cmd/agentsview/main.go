@@ -401,7 +401,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
-		var queueRebuildRetry func(sync.WatchBatch)
+		var queueRebuildRetry func(sync.WatchBatch) bool
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
 			AgentDirs:         cfg.AgentDirs,
 			ProviderFactories: opts.providerFactories,
@@ -425,7 +425,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
 			},
-			OnRebuildDeferred: func(batch sync.WatchBatch) { queueRebuildRetry(batch) },
+			OnRebuildDeferred: func(batch sync.WatchBatch) bool { return queueRebuildRetry(batch) },
 		})
 		defer engine.Close()
 		if frictionReviews != nil {
@@ -502,6 +502,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 					return
 				}
 				workerStartupResult, _ := startupWorkerOutcome(result, err)
+				workerStats := statsFromWorkerResult(workerStartupResult)
+				if !queueWorkerRetries(ctx, engine, database, workerStartupResult, &workerStats, err, true) {
+					workerStats.Aborted = true
+				}
 				if err != nil {
 					log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
 					if emitter != nil {
@@ -512,7 +516,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 				completeWorkerStartupReconciliation(
 					ctx,
 					reconcileRootPaths(ingestion.Config()),
-					statsFromWorkerResult(workerStartupResult),
+					workerStats,
 					engine.RetainSubagentLinkRetry,
 					engine,
 					ingestion.QueueWatchRetry,
@@ -532,12 +536,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		// a deferred foreground sync and shares its lock with
 		// later sync/resync database swaps.
 		go idleTracker.Do(func() {
-			err := engine.RunStartupMaintenance(ctx, func() error {
-				return database.BackfillSignals(
-					ctx,
-					engine.BackfillSignalComputer(),
-				)
-			})
+			err := engine.RunStartupSignalBackfill(ctx, database)
 			if err != nil && ctx.Err() == nil {
 				log.Printf("signals backfill: %v", err)
 			}
@@ -1286,6 +1285,8 @@ func startupWorkerOutcome(result workerResult, err error) (workerResult, bool) {
 		return result, true
 	case errors.Is(err, errWorkerSpawn):
 		return workerResult{}, false
+	case workerRetryableResult(result, err):
+		return result, true
 	default:
 		if result.Status == "" {
 			result.Status = "aborted"
@@ -1324,6 +1325,7 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	if r.Stats != nil {
 		stats := *r.Stats
 		stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
+		stats.SetFileRetryBatch(r.FileRetry)
 		if r.Tombstoned > stats.Tombstoned {
 			stats.Tombstoned = r.Tombstoned
 		}
@@ -1339,6 +1341,8 @@ func statsFromWorkerResult(r workerResult) sync.SyncStats {
 		Aborted:    !r.DiscoveryComplete,
 	}
 	stats.SetPlaceholdersDeleted(r.PlaceholdersDeleted)
+	stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
+	stats.SetFileRetryBatch(r.FileRetry)
 	return stats
 }
 
@@ -2909,7 +2913,10 @@ type fileWatcher struct {
 }
 
 // newFileWatcher is replaced by tests that check the watcher's settings.
-var newFileWatcher = sync.NewWatcherWithCallback
+var (
+	newFileWatcher             = sync.NewWatcherWithCallback
+	startFileWatcherCollection = (*sync.Watcher).StartCollecting
+)
 
 // startFileWatcher watches cfg's session roots and delivers change batches
 // whose starts are at least minInterval apart.
@@ -2948,7 +2955,7 @@ func startFileWatcher(
 		)
 		return fileWatcher{
 			stop: func() {}, openDispatch: func() {}, pauseDispatch: func() {},
-			queueRetry:    func(sync.WatchBatch) {},
+			queueRetry:    nil,
 			flushPending:  func(context.Context) error { return nil },
 			flushRetry:    func(context.Context) error { return nil },
 			unwatchedDirs: []string{"all"},
@@ -3018,19 +3025,21 @@ func startFileWatcher(
 	}
 	collecting := false
 	flushPending := startWatcherCollection(func() error {
-		err := watcher.StartCollecting()
+		err := startFileWatcherCollection(watcher)
 		collecting = err == nil
 		return err
 	}, watcher.FlushPending)
 	flushRetry := watcher.FlushPendingAndRetry
+	queueRetry := watcher.QueueRetryBatch
 	if !collecting {
 		flushRetry = flushPending
+		queueRetry = nil
 	}
 	return fileWatcher{
 		stop:          watcher.Stop,
 		openDispatch:  watcher.OpenDispatch,
 		pauseDispatch: watcher.PauseDispatch,
-		queueRetry:    watcher.QueueRetryBatch,
+		queueRetry:    queueRetry,
 		flushPending:  flushPending,
 		flushRetry:    flushRetry,
 		unwatchedDirs: unwatchedDirs,
@@ -3808,17 +3817,31 @@ func startArchiveAudit(
 	if startupReady != nil {
 		first = 0
 	}
+	firstWait := true
 	runArchiveAuditLoop(
 		ctx,
 		first,
 		func(ctx context.Context, delay time.Duration) bool {
-			timer := time.NewTimer(delay)
+			step := delay
+			if firstWait && delay == archiveAuditInterval && !cfg.NoSync {
+				step = archiveAuditRetryInitial
+			}
+			firstWait = false
+			timer := time.NewTimer(step)
 			defer timer.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return false
 				case <-timer.C:
+					if step == archiveAuditRetryInitial && delay == archiveAuditInterval {
+						step = 0
+						pending, err := database.ScopedUpgradePending(ctx)
+						if err == nil && engine.StartupReconciled() && !pending {
+							timer.Reset(archiveAuditInterval - archiveAuditRetryInitial)
+							continue
+						}
+					}
 					if ingestion != nil && !ingestion.Active() {
 						timer.Reset(batteryRecheckInterval)
 						continue
@@ -3936,13 +3959,57 @@ func runArchiveAudit(
 	if cfg.NoSync {
 		return nil
 	}
-	result, err := runWorkerWritePass(
-		ctx, ctx, cfg, engine, database, lock, "audit", nil,
-	)
-	if workerResultHasSessionChanges(result) && emitter != nil {
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return err
+	}
+	var pendingErr error
+	var auditResult workerResult
+	var auditErr error
+	audit := func(locked bool) error {
+		if locked {
+			auditResult, auditErr = workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, "audit", func(line workerLine) {
+				if line.Progress != nil {
+					engine.UpdateProgress(*line.Progress)
+				}
+			})
+		} else {
+			auditResult, auditErr = runWorkerWritePass(ctx, ctx, cfg, engine, database, lock, "audit", nil)
+		}
+		stats := statsFromWorkerResult(auditResult)
+		if queueWorkerRetries(ctx, engine, database, auditResult, &stats, auditErr, false) {
+			auditErr = nil
+			return nil
+		}
+		if auditErr == nil {
+			auditErr = errors.New("archive audit did not complete")
+		}
+		return auditErr
+	}
+	audited := false
+	if !engine.StartupReconciled() || pending {
+		_, _, syncErr := runWorkerSyncPassExclusive(ctx, ctx, cfg, engine, database, lock, !engine.StartupReconciled() && !pending, nil, engine.RunExclusive, func() error {
+			audited = true
+			return audit(true)
+		})
+		pending, err = database.ScopedUpgradePending(ctx)
+		if err != nil {
+			return err
+		}
+		if !engine.StartupReconciled() || pending {
+			pendingErr = syncErr
+			if pendingErr == nil {
+				pendingErr = errors.New("startup or upgrade reconciliation remains pending")
+			}
+		}
+	}
+	if !audited {
+		_ = audit(false)
+	}
+	if workerResultHasSessionChanges(auditResult) && emitter != nil {
 		emitter.Emit("sessions")
 	}
-	return err
+	return errors.Join(pendingErr, auditErr)
 }
 
 // workerResultHasSessionChanges reports whether a worker pass changed rows

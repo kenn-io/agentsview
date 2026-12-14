@@ -1754,7 +1754,7 @@ func missingParentReconciliationFixture(t *testing.T, agent parser.AgentType, so
 			}}, ResultSetComplete: true,
 		}
 	}
-	deferredPath := sources[deferredFixtureIndex].Key
+	deferredPath := sources[min(deferredFixtureIndex, len(sources)-1)].Key
 	deferred := outcomes[deferredPath]
 	deferred.Results[0].Result.Session.ID = "forked-child"
 	deferred.Results[0].Result.Session.ParentSessionID = "codex:missing-parent"
@@ -2718,8 +2718,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
-	require.Error(t, err)
-	require.ErrorContains(t, err, "failed")
+	require.ErrorContains(t, err, "watch root reconciliation could not read session files")
 	result := engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)
@@ -5732,7 +5731,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 	}
 }
 
-func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
+func TestProjectIdentityWriteBatchKeepsLocalGitCheckout(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -5746,17 +5745,24 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 		filepath.Join(root, ".git", "HEAD"),
 		[]byte("ref: refs/heads/feature/export\n"), 0o644,
 	))
-	cwd := filepath.Join(root, "subdir")
-	require.NoError(t, os.Mkdir(cwd, 0o755))
+	cwd := root
 
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
+	observed, ok := e.projectIdentityObservation(db.Session{ID: "identity-local", Project: "repo", Machine: "laptop", Agent: "gemini", Cwd: cwd})
+	require.True(t, ok)
+	expectedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	assert.Equal(t, "origin", observed.GitRemoteName)
+	assert.Equal(t, "git@github.com:Org/Repo.git", observed.GitRemote)
+	assert.Equal(t, export.WorktreeMain, observed.WorktreeRelationship)
 	written, _, failed, _ := e.writeBatch([]pendingWrite{{
 		sess: parser.ParsedSession{
 			ID:        "identity-local",
 			Project:   "repo",
 			Machine:   "laptop",
-			Agent:     parser.AgentCodex,
+			Agent:     parser.AgentClaude,
 			Cwd:       cwd,
+			StartCwd:  cwd,
 			StartedAt: time.Now(),
 		},
 	}}, syncWriteDefault, true)
@@ -5768,18 +5774,38 @@ func TestProjectIdentityWriteBatchDiscoversLocalGitRemote(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
-	expectedRoot, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
 	assert.Equal(t, expectedRoot, observations[0].RootPath)
-	assert.Equal(t, "origin", observations[0].GitRemoteName)
-	assert.Equal(t, "github.com:Org/Repo.git", observations[0].GitRemote)
-	assert.Equal(t, "github.com/Org/Repo", observations[0].NormalizedRemote)
-	assert.Equal(t, "git_remote", observations[0].KeySource)
 	assert.Equal(t, expectedRoot, observations[0].RepositoryPath)
 	assert.Equal(t, expectedRoot, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeMain, observations[0].WorktreeRelationship)
 	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
 	assert.Equal(t, "feature/export", observations[0].GitBranch)
+
+	linked := filepath.Join(t.TempDir(), "feature")
+	linkedGit := filepath.Join(root, ".git", "worktrees", "feature")
+	require.NoError(t, os.MkdirAll(linkedGit, 0o755))
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: "+linkedGit+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGit, "HEAD"), []byte("ref: refs/heads/feature/linked\n"), 0o644))
+	linkedObs, ok := e.projectIdentityObservation(db.Session{ID: "linked", Project: "repo", Machine: "laptop", Agent: "gemini", Cwd: linked})
+	require.True(t, ok)
+	expectedLinked, err := filepath.EvalSymlinks(linked)
+	require.NoError(t, err)
+	assert.Equal(t, export.WorktreeLinked, linkedObs.WorktreeRelationship)
+	assert.Equal(t, "git@github.com:Org/Repo.git", linkedObs.GitRemote)
+	written, _, failed, _ = e.writeBatch([]pendingWrite{{sess: parser.ParsedSession{
+		ID: "linked", Project: "linked-repo", Machine: "laptop", Agent: parser.AgentGemini,
+		Cwd: linked, StartCwd: linked, StartedAt: time.Now(),
+	}}}, syncWriteDefault, true)
+	require.Equal(t, 1, written)
+	require.Zero(t, failed)
+	linkedObservations, err := database.ListProjectIdentityObservations(t.Context(), []string{"linked-repo"})
+	require.NoError(t, err)
+	require.Len(t, linkedObservations, 1)
+	assert.Equal(t, expectedRoot, linkedObservations[0].RepositoryPath)
+	assert.Equal(t, expectedLinked, linkedObservations[0].WorktreeRootPath)
+	assert.Equal(t, export.CheckoutBranch, linkedObservations[0].CheckoutState)
+	assert.Equal(t, "feature/linked", linkedObservations[0].GitBranch)
 }
 
 func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
@@ -5827,7 +5853,7 @@ func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
 	require.NoError(t, err, "ListProjectIdentityObservations")
 	require.Len(t, observations, 1)
 	assert.Equal(t, "canonical_app", observations[0].Project)
-	assert.Equal(t, filepath.ToSlash(cwd), observations[0].RootPath)
+	assert.Equal(t, cwd, observations[0].RootPath)
 
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(
 		t.Context(),
@@ -5836,7 +5862,7 @@ func TestProjectIdentityBulkWriteMappingPreservesParserProjectSnapshot(
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "mapped-bulk-identity", snapshots[0].SessionID)
 	assert.Equal(t, "feature_login", snapshots[0].Project)
-	assert.Equal(t, filepath.ToSlash(cwd), snapshots[0].RootPath)
+	assert.Equal(t, cwd, snapshots[0].RootPath)
 }
 
 func TestProjectIdentityFullSessionWriteMappingPreservesParserProjectSnapshot(
@@ -5883,7 +5909,7 @@ func TestProjectIdentityFullSessionWriteMappingPreservesParserProjectSnapshot(
 	require.NoError(t, err, "ListProjectIdentityObservations")
 	require.Len(t, observations, 1)
 	assert.Equal(t, "canonical_app", observations[0].Project)
-	assert.Equal(t, filepath.ToSlash(cwd), observations[0].RootPath)
+	assert.Equal(t, cwd, observations[0].RootPath)
 
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(
 		t.Context(),
@@ -5892,7 +5918,7 @@ func TestProjectIdentityFullSessionWriteMappingPreservesParserProjectSnapshot(
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "mapped-full-identity", snapshots[0].SessionID)
 	assert.Equal(t, "feature_login", snapshots[0].Project)
-	assert.Equal(t, filepath.ToSlash(cwd), snapshots[0].RootPath)
+	assert.Equal(t, cwd, snapshots[0].RootPath)
 }
 
 func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
@@ -5949,7 +5975,7 @@ func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
 			require.NoError(t, err, "ListProjectIdentityObservations")
 			require.Len(t, observations, 1)
 			assert.Equal(t, "canonical_app", observations[0].Project)
-			assert.Equal(t, filepath.ToSlash(cwd), observations[0].RootPath)
+			assert.Equal(t, cwd, observations[0].RootPath)
 
 			snapshots, err := database.ListSessionProjectIdentitySnapshots(
 				t.Context(),
@@ -6043,7 +6069,7 @@ func TestProjectIdentityEmptySourceReparsePreservesExistingSnapshot(
 			require.NoError(t, err, "ListProjectIdentityObservations")
 			require.Len(t, observations, 1)
 			assert.Equal(t, "canonical_app", observations[0].Project)
-			assert.Equal(t, filepath.ToSlash(cwd), observations[0].RootPath)
+			assert.Equal(t, cwd, observations[0].RootPath)
 
 			snapshots, err := database.ListSessionProjectIdentitySnapshots(
 				t.Context(),
@@ -6052,7 +6078,7 @@ func TestProjectIdentityEmptySourceReparsePreservesExistingSnapshot(
 			require.Len(t, snapshots, 1)
 			assert.Equal(t, "mapped-reparse-"+tt.name, snapshots[0].SessionID)
 			assert.Equal(t, tt.sourceProject, snapshots[0].Project)
-			assert.Equal(t, filepath.ToSlash(cwd), snapshots[0].RootPath)
+			assert.Equal(t, cwd, snapshots[0].RootPath)
 		})
 	}
 }
@@ -6113,7 +6139,7 @@ func TestProjectIdentityExplicitEmptyDeleteReinsertClearsNewFallback(
 	require.NoError(t, err, "ListProjectIdentityObservations")
 	require.Len(t, observations, 1)
 	assert.Equal(t, "canonical_app", observations[0].Project)
-	assert.Equal(t, filepath.ToSlash(cwd), observations[0].RootPath)
+	assert.Equal(t, cwd, observations[0].RootPath)
 
 	snapshots, err := database.ListSessionProjectIdentitySnapshots(
 		t.Context(),
@@ -6146,54 +6172,6 @@ func TestSessionWithoutIdentityStillUsesOrdinaryUpsert(t *testing.T) {
 	assert.Empty(t, stored.Project)
 }
 
-func TestProjectIdentityDiscoversLinkedWorktreeRepositoryContext(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	mainRoot := filepath.Join(t.TempDir(), "main")
-	linkedRoot := filepath.Join(t.TempDir(), "feature")
-	gitDir := filepath.Join(mainRoot, ".git")
-	linkedGitDir := filepath.Join(gitDir, "worktrees", "feature")
-	require.NoError(t, os.MkdirAll(linkedGitDir, 0o755))
-	require.NoError(t, os.MkdirAll(linkedRoot, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(gitDir, "config"), []byte(
-		"[remote \"origin\"]\n\turl = https://github.com/acme/app.git\n",
-	), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedRoot, ".git"), []byte(
-		"gitdir: "+linkedGitDir+"\n",
-	), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "commondir"),
-		[]byte("../..\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "HEAD"),
-		[]byte("ref: refs/heads/feature/receipts\n"), 0o644))
-
-	e := NewEngine(t.Context(), database, EngineConfig{Machine: "laptop"})
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: parser.ParsedSession{
-			ID: "linked-identity", Project: "app", Machine: "laptop",
-			Agent: parser.AgentCodex, Cwd: linkedRoot, StartedAt: time.Now(),
-		},
-	}}, syncWriteDefault, true)
-	require.Equal(t, 1, written)
-	require.Equal(t, 0, failed)
-
-	observations, err := database.ListProjectIdentityObservations(
-		t.Context(), []string{"app"},
-	)
-	require.NoError(t, err)
-	require.Len(t, observations, 1)
-	expectedMainRoot, err := filepath.EvalSymlinks(mainRoot)
-	require.NoError(t, err)
-	expectedLinkedRoot, err := filepath.EvalSymlinks(linkedRoot)
-	require.NoError(t, err)
-	assert.Equal(t, expectedMainRoot, observations[0].RepositoryPath)
-	assert.Equal(t, expectedLinkedRoot, observations[0].WorktreeRootPath)
-	assert.Equal(t, export.WorktreeLinked,
-		observations[0].WorktreeRelationship)
-	assert.Equal(t, export.CheckoutBranch, observations[0].CheckoutState)
-	assert.Equal(t, "feature/receipts", observations[0].GitBranch)
-	assert.Equal(t, "github.com/acme/app", observations[0].NormalizedRemote)
-}
-
 func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
@@ -6221,6 +6199,24 @@ func TestProjectIdentityObservationWriteDeduplicatesSameEngine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observations, 1)
 	assert.Equal(t, firstObservedAt, observations[0].ObservedAt)
+}
+
+func TestProjectIdentityObservationKeepsTrailingSpaceInFolderName(t *testing.T) {
+	t.Parallel()
+	spaced := filepath.Join(t.TempDir(), "repo ")
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Mkdir(spaced, 0o755))
+		var err error
+		spaced, err = filepath.EvalSymlinks(spaced)
+		require.NoError(t, err)
+	}
+	// Windows normalizes trailing spaces on disk, so exercise source spelling
+	// without probing the filesystem there.
+	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "laptop", DisableFilesystemProjectDiscovery: runtime.GOOS == "windows"})
+	t.Cleanup(e.Close)
+	obs, ok := e.projectIdentityObservation(db.Session{ID: "spaced", Project: "spaced", Machine: "laptop", Agent: "codex", Cwd: spaced})
+	require.True(t, ok)
+	assert.Equal(t, spaced, obs.RootPath)
 }
 
 func TestProjectIdentityObservationCachesLocalGitDiscovery(t *testing.T) {
@@ -12729,6 +12725,39 @@ func TestChunkHasRealUserPromptCodex(t *testing.T) {
 	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
 }
 
+func TestInlineStartupQueuesFailedFileRetry(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%t", deferred), func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			if !deferred {
+				outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+				outcome.Results[0].DataVersion = parser.DataVersionCurrent
+				fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			}
+			failedPath := fixture.sources[7].Key
+			fixture.provider.faults = map[string]*streamingFault{failedPath: {action: "fail"}}
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return true
+			}
+
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			require.Len(t, batches, 1)
+			assert.Contains(t, batches[0].Paths, failedPath)
+			if deferred {
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			}
+			assert.True(t, fixture.engine.startupReconciledStats.fileRetryScheduled)
+		})
+	}
+}
+
 func TestStartupFallbackRecovery(t *testing.T) {
 	t.Parallel()
 	for _, fault := range []string{"none", "missing source mark", "recovery page", "recovered deferred", "second vanish"} {
@@ -12739,7 +12768,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 			outcome := provider.parseOutcomes[deferredPath]
 			var retry WatchBatch
 			if fault == "none" {
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 			} else if fault != "recovered deferred" {
 				outcome.Results[0].DataVersion = parser.DataVersionCurrent
 			}
@@ -12768,7 +12797,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
-				engine.onRebuildDeferred = func(batch WatchBatch) { retry = batch }
+				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
 				_, err := os.Stat(sources[9].Key)
@@ -12830,4 +12859,105 @@ func TestClearRecoveredDeferredKeepsOtherSources(t *testing.T) {
 	clearRecoveredDeferred(&stats, parser.AgentCodex, []string{root}, all)
 	assert.Equal(t, 1, stats.Deferred)
 	assert.Equal(t, []string{other}, stats.DeferredRetryBatch().Paths)
+}
+
+func TestGrokWorktreeResolverSkipsProtectedPaths(t *testing.T) {
+	home := t.TempDir()
+	original := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = original })
+	for _, tc := range []struct {
+		root, repo string
+		linked     bool
+	}{
+		{filepath.Join(home, "work"), filepath.Join(home, "repo"), true},
+		{filepath.Join(home, "work"), filepath.Join(home, "Documents", "repo"), false},
+		{filepath.Join(home, "Documents", "work"), filepath.Join(home, "repo"), false},
+	} {
+		var probed []string
+		evalSymlinks = func(path string) (string, error) {
+			probed = append(probed, path)
+			return path, nil
+		}
+		e := &Engine{goos: "darwin", homeDir: home, projectIdentityCache: map[string]projectIdentityCacheEntry{
+			"local\x00" + tc.root: {rootPath: tc.root, repositoryPath: tc.repo, worktreeRootPath: tc.root, worktreeKind: export.WorktreeLinked, expiresAt: time.Now().Add(time.Hour)},
+		}}
+		s := db.Session{ID: "grok:test", Project: "test", Machine: "local", Agent: "grok", Cwd: tc.root}
+		pw := pendingWrite{sess: parser.ParsedSession{Cwd: tc.root, SourceRootPath: tc.root, SourceRepositoryPath: tc.repo}}
+		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+		require.True(t, ok)
+		if tc.linked {
+			assert.Equal(t, export.WorktreeLinked, obs.WorktreeRelationship)
+			assert.ElementsMatch(t, []string{tc.root, tc.repo}, probed)
+		} else {
+			assert.Equal(t, export.WorktreeUnknown, obs.WorktreeRelationship)
+			assert.Empty(t, probed)
+		}
+	}
+}
+
+func TestInlineStartupQueueRejectionKeepsPending(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		watcher bool
+		accept  bool
+		pending bool
+	}{
+		{name: "rejected", watcher: true, pending: true},
+		{name: "accepted", watcher: true, accept: true},
+		{name: "no watcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
+			outcome.Results[0].DataVersion = parser.DataVersionCurrent
+			fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
+			fixture.provider.faults = map[string]*streamingFault{fixture.sources[7].Key: {action: "fail"}}
+			if tc.watcher {
+				fixture.engine.onRebuildDeferred = func(WatchBatch) bool { return tc.accept }
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.True(t, stats.OnlyFileFailures())
+			assert.Equal(t, !tc.pending, fixture.engine.StartupReconciled())
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.pending, pending)
+		})
+	}
+}
+
+func TestInlineStartupDeferredScopedUpgrade(t *testing.T) {
+	for _, accept := range []bool{true, false} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
+			var batches []WatchBatch
+			fixture.engine.onRebuildDeferred = func(batch WatchBatch) bool {
+				batches = append(batches, batch)
+				return accept
+			}
+			require.NoError(t, fixture.database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			stats, ran, err := fixture.engine.RunStartupSyncFallback(t.Context(), nil)
+			require.NoError(t, err)
+			require.True(t, ran)
+			require.Positive(t, stats.Deferred)
+			require.Zero(t, stats.Failed)
+			pending, err := fixture.database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, !accept, pending)
+			if accept {
+				require.Len(t, batches, 1)
+				assert.Contains(t, batches[0].Paths, fixture.deferredPath)
+			} else {
+				require.NotEmpty(t, batches)
+			}
+		})
+	}
 }

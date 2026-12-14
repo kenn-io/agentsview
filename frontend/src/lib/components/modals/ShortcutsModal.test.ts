@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
 import ShortcutsModal from "./ShortcutsModal.svelte";
+import { m, setLocale } from "../../i18n/index.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -19,13 +20,11 @@ async function render(): Promise<void> {
 
 function groupsByLabel(): Map<string, string[]> {
   const result = new Map<string, string[]>();
-  for (const group of document.querySelectorAll<HTMLElement>('[role="group"]')) {
-    const labelId = group.getAttribute("aria-labelledby");
-    const label = labelId ? document.getElementById(labelId)?.textContent?.trim() : undefined;
-    const actions = [...group.querySelectorAll(".shortcut-action")].map(
+  for (const group of document.querySelectorAll<HTMLElement>("section[aria-label]")) {
+    const actions = [...group.querySelectorAll(".kit-shortcut-sheet__row > span:first-child")].map(
       (el) => el.textContent?.trim() ?? "",
     );
-    result.set(label ?? "", actions);
+    result.set(group.getAttribute("aria-label")!, actions);
   }
   return result;
 }
@@ -46,5 +45,13 @@ describe("ShortcutsModal", () => {
     ]);
     expect(groups.get("Sessions")).toEqual(["Next session", "Previous session"]);
     expect(groups.get("Actions")).toContain("Show this modal");
+  });
+
+  it("names the search box in the app's language", async () => {
+    onTestFinished(() => setLocale("en"));
+    setLocale("fr");
+    await render();
+
+    expect(document.querySelector("input")?.placeholder).toBe(m.shortcuts_search());
   });
 });

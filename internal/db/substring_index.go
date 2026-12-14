@@ -134,17 +134,24 @@ func dropToolSubstringSQL() []string {
 	return stmts
 }
 
-func hasToolSubstringIndex(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-},
-) bool {
-	var ready bool
-	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", toolSubstringStateKey, toolSubstringReady).Scan(&ready); err != nil || !ready {
+func hasToolSubstringIndex(ctx context.Context, q recallQueryRower) bool {
+	return hasBuiltIndex(ctx, q, toolSubstringStateKey, toolSubstringReady,
+		"tool_input_trigram_fts", "tool_result_trigram_fts", "tool_event_trigram_fts")
+}
+
+// hasBuiltIndex reports whether stateKey holds ready and every table can be read.
+func hasBuiltIndex(ctx context.Context, q recallQueryRower, stateKey, ready string, tables ...string) bool {
+	var built bool
+	if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS TEXT)=?)", stateKey, ready).Scan(&built); err != nil || !built {
 		return false
 	}
-	var input, result, event sql.NullInt64
-	err := q.QueryRowContext(ctx, "SELECT (SELECT 1 FROM tool_input_trigram_fts LIMIT 1), (SELECT 1 FROM tool_result_trigram_fts LIMIT 1), (SELECT 1 FROM tool_event_trigram_fts LIMIT 1)").Scan(&input, &result, &event)
-	return err == nil
+	reads := make([]string, len(tables))
+	rows := make([]any, len(tables))
+	for i, table := range tables {
+		reads[i] = "(SELECT 1 FROM " + table + " LIMIT 1)"
+		rows[i] = new(sql.NullInt64)
+	}
+	return q.QueryRowContext(ctx, "SELECT "+strings.Join(reads, ", ")).Scan(rows...) == nil
 }
 
 // prepareToolSubstringIndex creates missing tables and resumes incomplete builds.
@@ -180,16 +187,22 @@ func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 	if pending {
 		return false, nil
 	}
+	// Prepared before the tool version check, so a tool index from a newer
+	// build cannot skip the title index.
+	namesPending, err := prepareSessionNameIndexTx(ctx, tx)
+	if err != nil {
+		return false, err
+	}
 	var count int
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
 		return false, err
 	}
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
-		return false, nil
+		return namesPending, nil
 	}
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
-		return false, nil
+		return namesPending, nil
 	}
 	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
@@ -240,6 +253,7 @@ type toolSubstringCursor struct {
 }
 
 // buildToolSubstringBatch bounds each transaction by source rows and bytes.
+// The session title index builds first, one batch per call.
 // The builder carries packing scratch space and FTS5 config state across the
 // batches of one build.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *toolSubstringBuilder) (bool, error) {
@@ -253,9 +267,18 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
 		return false, err
 	}
+	if built, err := buildSessionNameBatchTx(ctx, tx); err != nil {
+		return false, err
+	} else if built {
+		return false, tx.Commit()
+	}
 	var state sql.NullString
 	if err := tx.QueryRowContext(ctx, "SELECT (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)", toolSubstringStateKey).Scan(&state); err != nil {
 		return false, err
+	}
+	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
+		// A newer build's tool index leaves nothing here to build.
+		return true, tx.Commit()
 	}
 	if !strings.HasPrefix(state.String, toolSubstringVersion+":") {
 		return false, fmt.Errorf("unknown tool substring index version %q", state.String)
@@ -637,12 +660,15 @@ type substringFilter struct {
 // substringCandidateFilters limit content search branches to indexed candidates.
 type substringCandidateFilters struct {
 	message, thinking, toolInput, toolResult, toolEvent substringFilter
-	sessions                                            []contentSession
+	sessions                                            *contentSessions
 }
 
 // substringIndexMaxShare is the largest fraction, as 1/n, of source rows in
 // a search's scope that the index may list before the branch scans instead.
 const substringIndexMaxShare = 4
+
+// Above this list size, reading a session batch costs less than probing the list.
+var substringCandidateBatchThreshold int64 = 1024
 
 // toolSubstringCandidateLimit bounds cached tool IDs independently of archive
 // size, with one extra ID to detect overflow.
@@ -656,13 +682,15 @@ const toolSubstringGrowthFactor = 16
 // literals, ignoring case. A branch scans when its index is unavailable, the
 // literal is too short, candidates exceed a quarter of its scoped rows, or a
 // tool candidate list exceeds toolLimit (4 million in production).
+// Message candidates above limit are walked unfiltered even if they are under
+// a quarter of the scope, avoiding a count of the whole scope.
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
 	ctx context.Context, tx *sql.Tx, f ContentSearchFilter, literals []string, limit, toolLimit, initialToolLimit int64,
 ) (substringCandidateFilters, error) {
 	var out substringCandidateFilters
-	sessions, err := listContentSessions(ctx, tx, f)
+	sessions, err := newContentSessions(ctx, tx, f)
 	if err != nil {
 		return out, err
 	}
@@ -674,17 +702,17 @@ func (db *DB) substringCandidates(
 	if !ok {
 		return out, nil
 	}
-	ids := make([]string, 0, len(sessions))
-	var scopeMessages int64
-	for _, session := range sessions {
-		ids = append(ids, session.id)
-		scopeMessages += int64(session.messages)
-	}
-	sessionScope, sessionArgs, err := contentSessionScope(ids)
-	if err != nil {
-		return out, err
-	}
 	messageIndex := (hasSource(f, "messages") || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
+	branchLimit := limit
+	if messageIndex {
+		scopeMessages, exact, err := sessions.messagesAtLeast(ctx, limit*substringIndexMaxShare)
+		if err != nil {
+			return out, err
+		}
+		if exact {
+			branchLimit = min(limit, scopeMessages/substringIndexMaxShare)
+		}
+	}
 	for _, branch := range []struct {
 		table  string
 		temp   string
@@ -697,7 +725,6 @@ func (db *DB) substringCandidates(
 		if !messageIndex || !hasSource(f, branch.source) {
 			continue
 		}
-		branchLimit := min(limit, scopeMessages/substringIndexMaxShare)
 		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
 		if err != nil {
 			return out, err
@@ -706,21 +733,11 @@ func (db *DB) substringCandidates(
 			branch.filter.empty = true
 			continue
 		}
-		if n > branchLimit && branchLimit < scopeMessages/substringIndexMaxShare {
-			selective, err := db.substringIndexSelective(ctx, tx, branch.table, query, scopeMessages)
-			if err != nil {
-				return out, err
-			}
-			if selective {
-				*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
-			}
-			continue
-		}
 		if n <= branchLimit {
-			*branch.filter = candidateFilter(branch.table, branch.temp, "m", query, n, branchLimit)
+			*branch.filter = candidateFilter(branch.temp, "m", n, substringCandidateBatchThreshold)
 		}
 	}
-	if f.Mode != "regex" && hasToolSubstringIndex(ctx, tx) {
+	if hasToolSubstringIndex(ctx, tx) {
 		initialLimit := min(initialToolLimit, toolLimit)
 		branches := []struct {
 			field               toolSubstringField
@@ -772,24 +789,17 @@ func (db *DB) substringCandidates(
 					}
 				}
 				if count.rows < required && !count.complete {
-					scope := `SELECT 1 FROM ` + branch.field.source + ` WHERE ` + sessionScope + ` LIMIT ?`
-					err = tx.QueryRowContext(ctx, `SELECT count(*) FROM (`+scope+`)`, append(sessionArgs, required)...).Scan(&count.rows)
+					count.rows, count.complete, err = sessions.rowsAtLeast(ctx, branch.field.source, required)
 					if err != nil {
-						return out, fmt.Errorf("sizing tool substring scope: %w", err)
+						return out, err
 					}
-					count.complete = count.rows < required
 					counts[branch.field.source] = count
 				}
 				if count.rows < n*substringIndexMaxShare {
 					break
 				}
 				if !growing {
-					prefix := ""
-					if n > limit {
-						// Read each session batch first when the candidate list is large.
-						prefix = "+"
-					}
-					*branch.filter = substringFilter{sql: " AND " + prefix + branch.alias + ".id IN (SELECT id FROM " + branch.temp + ")"}
+					*branch.filter = candidateFilter(branch.temp, branch.alias, n, limit)
 					break
 				}
 				if count.complete {
@@ -820,23 +830,12 @@ func materializeSubstringCandidates(ctx context.Context, tx *sql.Tx, table, temp
 	return res.RowsAffected()
 }
 
-func candidateFilter(table, temp, alias, query string, n, limit int64) substringFilter {
-	if n <= limit {
-		return substringFilter{sql: " AND " + alias + ".id IN (SELECT id FROM " + temp + ")"}
+func candidateFilter(temp, alias string, n, threshold int64) substringFilter {
+	prefix := ""
+	if n > threshold {
+		prefix = "+"
 	}
-	return substringFilter{sql: " AND " + alias + ".id IN (SELECT rowid FROM " + table + " WHERE " + table + " MATCH ?)", args: []any{query}}
-}
-
-// substringScopeMessages sums message_count over the sessions that from,
-// a FROM clause with its WHERE, selects.
-func (db *DB) substringScopeMessages(ctx context.Context, q recallQueryRower, from string, args []any) (int64, error) {
-	var scopeMessages int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(message_count), 0) FROM `+from, args...,
-	).Scan(&scopeMessages); err != nil {
-		return 0, fmt.Errorf("sizing substring search scope: %w", err)
-	}
-	return scopeMessages, nil
+	return substringFilter{sql: " AND " + prefix + alias + ".id IN (SELECT id FROM " + temp + ")"}
 }
 
 // substringIndexSelective reports whether table lists at most a
@@ -846,44 +845,47 @@ func (db *DB) substringIndexSelective(
 	ctx context.Context, q recallQueryRower, table, query string, scopeRows int64,
 ) (bool, error) {
 	limit := scopeRows / substringIndexMaxShare
-	var listed int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`,
-		query, limit+1,
-	).Scan(&listed); err != nil {
-		return false, fmt.Errorf("counting substring candidates: %w", err)
+	listed, err := substringIndexHits(ctx, q, table, query, int(limit)+1)
+	if err != nil {
+		return false, err
 	}
-	return listed <= limit, nil
+	return int64(listed) <= limit, nil
 }
 
-// termsIndexQueries returns the substring index query for each term the
-// index lists selectively within a terms search's scope. Terms it cannot
-// look up, or lists for more than a quarter of the scope's messages, keep
-// the session prefilter's scan.
-func (db *DB) termsIndexQueries(
-	ctx context.Context, f ContentSearchFilter, terms []string,
-) (map[string]string, error) {
-	if f.SessionID != "" || !db.hasSubstringIndex(ctx, db.getReader()) {
+// termsRareHits bounds the index count used to select the search path.
+var termsRareHits = 2048
+
+type termsIndexEntry struct {
+	query string
+	hits  int
+}
+
+// substringIndexHits counts index entries up to cap.
+func substringIndexHits(ctx context.Context, q recallQueryRower, table, query string, limit int) (int, error) {
+	var hits int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+table+` WHERE `+table+` MATCH ? LIMIT ?)`, query, limit).Scan(&hits)
+	if err != nil {
+		return 0, fmt.Errorf("counting substring candidates: %w", err)
+	}
+	return hits, nil
+}
+
+// termsIndexQueries counts each indexable term within a capped index probe.
+func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f ContentSearchFilter, terms []string) (map[string]termsIndexEntry, error) {
+	if f.SessionID != "" || !db.hasSubstringIndex(ctx, q) {
 		return nil, nil
 	}
-	where, args := termsScopeSQL(f, SQLiteQueryDialect())
-	scopeMessages, err := db.substringScopeMessages(ctx, db.getReader(), "sessions WHERE "+where, args)
-	if err != nil {
-		return nil, err
-	}
-	indexed := make(map[string]string, len(terms))
+	indexed := make(map[string]termsIndexEntry, len(terms))
 	for _, term := range terms {
 		query, ok := substringIndexQuery(term)
 		if !ok {
 			continue
 		}
-		selective, err := db.substringIndexSelective(ctx, db.getReader(), "message_trigram_fts", query, scopeMessages)
+		hits, err := substringIndexHits(ctx, q, "message_trigram_fts", query, termsRareHits+1)
 		if err != nil {
 			return nil, err
 		}
-		if selective {
-			indexed[term] = query
-		}
+		indexed[term] = termsIndexEntry{query: query, hits: hits}
 	}
 	return indexed, nil
 }

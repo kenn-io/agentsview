@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
@@ -22,8 +24,11 @@ func TestReplayRejectsUnrelatedDatabaseWithoutChangingIt(t *testing.T) {
 	require.NoError(t, err)
 	_, err = database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL; CREATE TABLE archive (content TEXT); INSERT INTO archive VALUES ('retained')")
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(path, 0o600))
 	require.NoError(t, database.Close())
+	// Rewrite as a private file so only the replay-database check can reject it.
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	testutil.WritePrivateFile(t, path, string(data))
 	_, err = OpenReplay(t.Context(), path)
 	require.Error(t, err)
 	database, err = sql.Open("sqlite3", path)
@@ -112,7 +117,7 @@ func TestReplayMissingCorruptCapacityAndRollbackFailClosed(t *testing.T) {
 	store.limit = 1
 	require.ErrorIs(t, store.Admit(t.Context(), "key", replayNonce(t), now, now+30, time.Now()), ErrReplay)
 	corrupt := filepath.Join(t.TempDir(), "corrupt.db")
-	require.NoError(t, os.WriteFile(corrupt, []byte("corrupt"), 0o600))
+	testutil.WritePrivateFile(t, corrupt, "corrupt")
 	_, err = OpenReplay(t.Context(), corrupt)
 	require.Error(t, err)
 }
@@ -143,4 +148,19 @@ func TestReplayChecksFreshnessAtReceiptAndRetainsNonceThroughGrace(t *testing.T)
 	require.ErrorIs(t,
 		store.Admit(t.Context(), "key", replayNonce(t), stale.Unix()-10, stale.Unix()+20, stale),
 		ErrInvalid)
+}
+
+func TestReplayOpensInGroupWritableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("folder permissions are Unix mode bits")
+	}
+	dir := testutil.PrivateTempDir(t)
+	path := filepath.Join(dir, "replay.db")
+	require.NoError(t, InitReplay(t.Context(), path))
+	require.NoError(t, os.Chmod(dir, 0o775))
+	store, err := OpenReplay(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
+	unix := time.Now().Unix()
+	require.NoError(t, store.Admit(t.Context(), "key", replayNonce(t), unix, unix+30, time.Now()))
 }
