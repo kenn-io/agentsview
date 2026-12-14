@@ -437,24 +437,6 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 	}
 }
 
-func metadataTopLevelPlan(t *testing.T, d *DB, query string, args ...any) string {
-	t.Helper()
-	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	var details []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-		if parent == 0 {
-			details = append(details, detail)
-		}
-	}
-	require.NoError(t, rows.Err())
-	return strings.Join(details, "\n")
-}
-
 func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 	d := testDB(t)
 	for i := range 100 {
@@ -467,9 +449,9 @@ func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 			t.Run(fmt.Sprintf("oneShot=%t/automated=%t", oneShot, automated), func(t *testing.T) {
 				query, args := statsSQL(oneShot, automated, "NULL")
 				for _, plan := range []string{
-					metadataTopLevelPlan(t, d, query, args...),
-					metadataTopLevelPlan(t, d, projectsSQL(oneShot, automated)),
-					metadataTopLevelPlan(t, d, agentsSQL(oneShot, automated)),
+					queryPlanDetails(t, d, true, query, args...),
+					queryPlanDetails(t, d, true, projectsSQL(oneShot, automated)),
+					queryPlanDetails(t, d, true, agentsSQL(oneShot, automated)),
 				} {
 					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_message_count")
 				}
