@@ -17,22 +17,27 @@ var searchTierMatches = 1 << 16
 func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any) (int64, error) {
 	// The posting count bounds eligible matches before applying filters.
 	postingQuery := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
-	rows, err := q.QueryContext(ctx, postingQuery, matchArg, searchTierMatches)
+	more, err := func() (bool, error) {
+		rows, err := q.QueryContext(ctx, postingQuery, matchArg, searchTierMatches)
+		if err != nil {
+			return false, fmt.Errorf("finding search postings: %w", err)
+		}
+		defer rows.Close()
+		more := rows.Next()
+		if err := rows.Err(); err != nil {
+			return false, fmt.Errorf("reading search postings: %w", err)
+		}
+		return more, nil
+	}()
 	if err != nil {
-		return 0, fmt.Errorf("finding search postings: %w", err)
-	}
-	more := rows.Next()
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return 0, fmt.Errorf("reading search postings: %w", err)
+		return 0, err
 	}
 	if !more {
 		return math.MinInt64, nil
 	}
 
 	query := strings.ReplaceAll(`SELECT messages_fts.rowid FROM messages_fts JOIN messages m2 ON messages_fts.rowid = m2.id JOIN sessions s2 ON m2.session_id = s2.id WHERE `+innerWhereSQL+` ORDER BY messages_fts.rowid DESC LIMIT 1 OFFSET ?`, "messages_fts", table)
-	rows, err = q.QueryContext(ctx, query, append(append([]any{}, args...), searchTierMatches)...)
+	rows, err := q.QueryContext(ctx, query, append(append([]any{}, args...), searchTierMatches)...)
 	if err != nil {
 		return 0, fmt.Errorf("finding search tier: %w", err)
 	}
