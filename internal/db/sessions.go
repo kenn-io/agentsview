@@ -3621,6 +3621,7 @@ type IncrementalInfo struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
+	IsTruncated          bool
 	// PendingUsageOrdinal is the newest usage-less non-reasoning assistant in the current turn.
 	// Reasoning can take usage only while it is the newest assistant; see CodexCollectingSink.
 	PendingUsageOrdinal *int
@@ -3745,7 +3746,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			message_count, user_message_count,
 			first_message,
 			total_output_tokens, peak_context_tokens,
-			has_total_output_tokens, has_peak_context_tokens, s.data_version,
+			has_total_output_tokens, has_peak_context_tokens, s.is_truncated, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
 			 WHERE m.session_id = s.id
@@ -3783,7 +3784,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&info.MsgCount, &info.UserMsgCount,
 		&firstMsg,
 		&info.TotalOutputTokens, &info.PeakContextTokens,
-		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &storedDataVersion,
+		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &info.IsTruncated, &storedDataVersion,
 		&pendingUsageOrdinal, &reasoningOrdinal,
 	)
 	if err != nil {

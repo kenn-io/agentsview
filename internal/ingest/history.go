@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // HistoryAction describes how a candidate relates to its same-source prior
@@ -42,6 +43,7 @@ func (p *PriorSession) loadMessages(ctx context.Context) error {
 		return err
 	}
 	p.Messages = messages
+	p.LoadMessages = nil
 	return nil
 }
 
@@ -91,6 +93,22 @@ func ReconcileProviderHistory(
 	// candidate can match both predicates; the file path (not the agent
 	// alone) decides which family this candidate belongs to.
 	if RestoresPersistedToolResults(agent, candidate.Parsed.Session.File.Path) {
+		if IsClaudeFormatTranscript(agent, candidate.Parsed.Session.File.Path) &&
+			candidate.Parsed.Session.IsTruncated {
+			preserve, err := shouldPreserveTruncatedClaudeArchive(
+				ctx, agent, candidate, prior, options,
+			)
+			if err != nil {
+				return HistoryResult{}, err
+			}
+			if preserve {
+				result.Candidate.Session = prior.Session
+				result.Candidate.Messages = prior.Messages
+				result.Action = HistoryPreserve
+				result.PriorContributed = true
+				return result, ctx.Err()
+			}
+		}
 		return reconcileClaudePersistedToolResults(
 			ctx, candidate, *prior, options, result,
 		)
@@ -365,4 +383,136 @@ func archivedToolResultEventsByIdentity(
 		}
 	}
 	return archived
+}
+
+// shouldPreserveTruncatedClaudeArchive reports whether a Claude-format parse
+// flagged IsTruncated (an incomplete trailing JSON record without a terminating
+// newline) would discard archived transcript content after an unchanged prefix.
+// Complete edits (IsTruncated == false), diverged prefixes / branch changes,
+// longer parses, and equal-length parses whose file grew are always accepted.
+func shouldPreserveTruncatedClaudeArchive(
+	ctx context.Context,
+	agent parser.AgentType,
+	candidate Candidate,
+	prior *PriorSession,
+	options ContentOptions,
+) (bool, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return false, err
+	}
+	if len(prior.Messages) == 0 {
+		return false, nil
+	}
+	cur := candidate.Messages
+	prev := prior.Messages
+	usageOnly := options.ArchiveContent.UsageOnly()
+	if options.ArchiveContent.OmitsToolContent() {
+		policySession := db.Session{Agent: string(agent)}
+		_, cur = db.ProjectSessionForStoragePolicy(
+			policySession, cur, options.ArchiveContent,
+		)
+		_, prev = db.ProjectSessionForStoragePolicy(
+			policySession, prev, options.ArchiveContent,
+		)
+	}
+	if len(prev) == 0 || len(cur) > len(prev) {
+		return false, nil
+	}
+	if len(cur) == 0 {
+		return true, nil
+	}
+	last := len(cur) - 1
+	for i := range last {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if !claudePrefixMessageMatches(cur[i], prev[i], usageOnly) {
+			return false, nil
+		}
+	}
+	curSize := claudeCandidateFileSize(candidate)
+	prevSize := derefInt64(prior.Session.FileSize)
+	shorterFile := curSize > 0 && prevSize > 0 && curSize < prevSize
+	tailMatch := claudePrefixMessageMatches(cur[last], prev[last], usageOnly)
+	if len(cur) < len(prev) {
+		return tailMatch || (shorterFile && claudeSameAssistantResponse(cur[last], prev[last])), nil
+	}
+	return shorterFile && (tailMatch || claudeSameAssistantResponse(cur[last], prev[last])), nil
+}
+
+func claudeCandidateFileSize(candidate Candidate) int64 {
+	if candidate.Parsed.Session.File.Size > 0 {
+		return candidate.Parsed.Session.File.Size
+	}
+	return derefInt64(candidate.Session.FileSize)
+}
+
+func claudeToolCallSameIdentity(a, b db.ToolCall) bool {
+	return a.ToolUseID == b.ToolUseID && a.ToolName == b.ToolName
+}
+
+func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
+	if cur.Role != prev.Role ||
+		cur.IsSystem != prev.IsSystem ||
+		cur.SourceType != prev.SourceType ||
+		cur.SourceSubtype != prev.SourceSubtype ||
+		cur.Timestamp != prev.Timestamp ||
+		cur.ClaudeMessageID != prev.ClaudeMessageID ||
+		cur.SourceUUID != prev.SourceUUID {
+		return false
+	}
+	if !claudePrefixUsageMatches(cur, prev) {
+		return false
+	}
+	if !slices.EqualFunc(cur.ToolCalls, prev.ToolCalls, claudeToolCallSameIdentity) {
+		return false
+	}
+	if usageOnly {
+		return true
+	}
+	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
+		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
+}
+
+// claudeSameAssistantResponse reports whether cur and prev belong to the same
+// Claude assistant response (matching non-empty message.id and envelope).
+// Paired with curSize < prevSize, this recognizes a shorter truncated rewrite
+// that stopped inside the archived tail response.
+func claudeSameAssistantResponse(cur, prev db.Message) bool {
+	return cur.Role == string(parser.RoleAssistant) &&
+		prev.Role == string(parser.RoleAssistant) &&
+		cur.IsSystem == prev.IsSystem &&
+		cur.SourceType == prev.SourceType &&
+		cur.SourceSubtype == prev.SourceSubtype &&
+		cur.ClaudeMessageID != "" &&
+		cur.ClaudeMessageID == prev.ClaudeMessageID
+}
+
+// claudePrefixUsageMatches reports whether cur's token usage matches prev's.
+// WebSearchRequests allows cur <= prev because Claude annotates response-wide
+// search totals from later tool_result lines; a truncated rewrite cut off
+// before a later WebSearch result lowers the count on earlier unchanged
+// messages of the same response.
+func claudePrefixUsageMatches(cur, prev db.Message) bool {
+	if db.SanitizeUTF8(cur.Model) != db.SanitizeUTF8(prev.Model) {
+		return false
+	}
+	curHasCtx, curHasOut := cur.TokenPresence()
+	prevHasCtx, prevHasOut := prev.TokenPresence()
+	if curHasOut != prevHasOut || curHasCtx != prevHasCtx {
+		return false
+	}
+	if curHasOut && cur.OutputTokens != prev.OutputTokens {
+		return false
+	}
+	if curHasCtx && cur.ContextTokens != prev.ContextTokens {
+		return false
+	}
+	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
+	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
+	return curUsage.InputTokens == prevUsage.InputTokens &&
+		curUsage.CacheCreationTokens == prevUsage.CacheCreationTokens &&
+		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
+		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
+		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
 }
