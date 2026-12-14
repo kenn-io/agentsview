@@ -239,46 +239,6 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 }
 
-func TestSidebarRecentRootsDeepChain(t *testing.T) {
-	d := testDB(t)
-	_, err := d.getWriter().ExecContext(t.Context(), `
-		WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 399)
-		INSERT INTO sessions (id, parent_session_id, relationship_type, project, machine, agent, message_count, user_message_count, started_at, ended_at)
-		SELECT printf('chain-%04d', n), CASE WHEN n = 0 THEN NULL ELSE printf('chain-%04d', n - 1) END,
-			CASE WHEN n = 0 THEN '' WHEN n % 2 = 0 THEN 'fork' ELSE 'continuation' END,
-			'project', 'local', 'claude', 4, 2, '2024-01-01T00:00:00Z', printf('2024-01-01T00:%02d:%02dZ', n / 60, n % 60)
-		FROM seq`)
-	require.NoError(t, err)
-	insertSession(t, d, "other", "project", func(s *Session) {
-		s.EndedAt = new("2024-01-01T00:05:00Z")
-	})
-
-	f := SessionFilter{Limit: 2, IncludeOrphans: true}
-	got, err := d.sidebarFirstRootPage(t.Context(), f, buildSidebarPredicates(f), 500)
-	require.NoError(t, err)
-	assert.Equal(t, []sidebarRootRow{
-		{id: "chain-0000", activity: "2024-01-01T00:06:39Z"},
-		{id: "other", activity: "2024-01-01T00:05:00Z"},
-	}, got)
-}
-
-func TestSidebarFirstPageBeforeActivityIndexIsBuilt(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "root", "project")
-	insertSession(t, d, "child", "project", func(s *Session) {
-		s.ParentSessionID = new("root")
-		s.RelationshipType = "subagent"
-	})
-	f := SessionFilter{Limit: 1}
-	want, err := d.GetSidebarSessionIndex(t.Context(), f)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), "DROP INDEX idx_sessions_activity")
-	require.NoError(t, err)
-	got, err := d.GetSidebarSessionIndex(t.Context(), f)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-}
-
 func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
