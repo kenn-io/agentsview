@@ -764,7 +764,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 		return nil, nil
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
-	eligible := ranked && len(q.terms) == 1 && q.match == "" && len(q.phrases) == 0 && f.SessionID == ""
+	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && (len(q.terms) == 1 || (f.Mode == "hybrid" && len(q.terms) == 2))
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
@@ -809,28 +809,54 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 
 // streamRankedWordPage verifies rank ties before choosing the requested page.
 func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, where string, args []any, offset, need int) ([]ContentMatch, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ? ORDER BY rank`, q.terms[0])
+	where += ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `)`
+	args = append(append([]any{}, args...), filter.sessionsArgs...)
+	want := offset + need
+	match := q.terms[0]
+	if len(q.terms) == 2 {
+		match = strings.Join(q.terms, " AND ")
+	}
+	picked, err := streamRankedCandidates(ctx, tx, f.Mode, match, where, args, len(q.terms), want, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(q.terms) == 2 && len(picked) < want {
+		skip := make(map[int64]struct{}, len(picked))
+		for _, c := range picked {
+			skip[c.id] = struct{}{}
+		}
+		more, err := streamRankedCandidates(ctx, tx, f.Mode, q.snippetTerm(), where, args, 1, want-len(picked), skip)
+		if err != nil {
+			return nil, err
+		}
+		picked = append(picked, more...)
+	}
+	if offset >= len(picked) {
+		return nil, nil
+	}
+	return hydrateContentWordPage(ctx, tx, f, q, picked[offset:min(len(picked), want)])
+}
+
+func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where string, args []any, n, want int, skip map[int64]struct{}) ([]wordCandidate, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ? ORDER BY rank`, match)
 	if err != nil {
 		return nil, fmt.Errorf("ranking word matches: %w", err)
 	}
 	defer rows.Close()
-	where += ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `)`
-	args = append(append([]any{}, args...), filter.sessionsArgs...)
-	want := offset + need
 	var picked, group []wordCandidate
 	consume := func() error {
-		if f.Mode == "hybrid" {
+		if mode == "hybrid" {
 			slices.SortFunc(group, func(a, b wordCandidate) int { return cmp.Compare(a.id, b.id) })
 		}
 		limit := 0
-		if f.Mode == "hybrid" {
+		if mode == "hybrid" {
 			limit = want - len(picked)
 		}
 		verified, err := verifyWordCandidates(ctx, tx, group, where, args, limit)
 		if err != nil {
 			return err
 		}
-		if f.Mode != "hybrid" {
+		if mode != "hybrid" {
 			slices.SortFunc(verified, func(a, b wordCandidate) int {
 				if n := cmp.Compare(a.ordinal, b.ordinal); n != 0 {
 					return n
@@ -846,7 +872,10 @@ func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter
 		if err := rows.Scan(&c.id, &c.rank); err != nil {
 			return nil, fmt.Errorf("scanning ranked word match: %w", err)
 		}
-		c.n = 1
+		if _, ok := skip[c.id]; ok {
+			continue
+		}
+		c.n = n
 		if len(group) > 0 && c.rank != group[0].rank {
 			if err := consume(); err != nil {
 				return nil, err
@@ -866,10 +895,7 @@ func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter
 			return nil, err
 		}
 	}
-	if offset >= len(picked) {
-		return nil, nil
-	}
-	return hydrateContentWordPage(ctx, tx, f, q, picked[offset:min(len(picked), want)])
+	return picked, nil
 }
 
 // selectWordPageFromExactSet ranks a complete, small superset of candidate
