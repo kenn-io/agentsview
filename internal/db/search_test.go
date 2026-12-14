@@ -1989,7 +1989,7 @@ func TestSearchSnippetName(t *testing.T) {
 	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
 	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
 	ordinals := make([]int, 0, 2)
-	for cursor := 0; cursor < 2; cursor++ {
+	for cursor := range 2 {
 		page, err := d.Search(t.Context(), SearchFilter{Query: "tailmarker", Limit: 1, Cursor: cursor})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
