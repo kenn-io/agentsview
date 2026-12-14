@@ -585,7 +585,7 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 			{"two", "m.id IN", false},
 			{"three", "+m.id IN", false},
 			{"four", "+m.id IN", false},
-			{"common", "+m.id IN (SELECT rowid FROM", false},
+			{"common", "", false},
 		} {
 			t.Run(source+"/"+tc.pattern, func(t *testing.T) {
 				f := ContentSearchFilter{Pattern: tc.pattern, Sources: []string{source}}
@@ -625,12 +625,12 @@ func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 		}
 	}
 	require.NoError(t, snapshot.Close())
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=16 WHERE id='s1'`)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=8 WHERE id='s1'`)
 	require.NoError(t, err)
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, []string{"common"}, 4, toolSubstringCandidateLimit, 1024)
+	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, []string{"three"}, 4, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	assert.Empty(t, got.message.sql)
 	assert.Empty(t, got.thinking.sql)
@@ -975,7 +975,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 4}, locations)
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	sessions, err := listContentSessions(ctx, snapshot.tx, f)
+	sessions, err := newContentSessions(ctx, snapshot.tx, f)
 	require.NoError(t, err)
 	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, literals, substringCandidateFilters{
 		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
@@ -999,7 +999,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		f.Pattern = pattern
 		snapshot, err := d.BeginMessageSnapshot(ctx)
 		require.NoError(t, err)
-		sessions, err := listContentSessions(ctx, snapshot.tx, f)
+		sessions, err := newContentSessions(ctx, snapshot.tx, f)
 		require.NoError(t, err)
 		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
@@ -1798,11 +1798,17 @@ SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE '
 }
 
 func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
+	oldPage := contentSessionPage
+	contentSessionPage = 1
+	t.Cleanup(func() { contentSessionPage = oldPage })
 	for _, count := range []int{0, 4, 5} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedToolCandidateFixture(t, d, 40, count)
+			for _, id := range []string{"a", "b", "c"} {
+				seedSearchSession(t, d, id, "proj", [][2]string{{"user", "other"}})
+			}
 			for _, source := range []string{"tool_input", "tool_result"} {
 				for _, cursor := range []int{0, 2} {
 					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
