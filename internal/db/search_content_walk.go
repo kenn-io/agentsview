@@ -80,8 +80,10 @@ type contentSession struct {
 
 var contentSessionPage = 256
 
-const contentSessionJulianDay = "julianday(COALESCE(ended_at, started_at))"
-const contentSessionRecencyOrder = contentSessionJulianDay + " DESC, id ASC"
+const (
+	contentSessionJulianDay    = "julianday(COALESCE(ended_at, started_at))"
+	contentSessionRecencyOrder = contentSessionJulianDay + " DESC, id ASC"
+)
 
 // contentSessions incrementally lists a scope within the caller's snapshot.
 type contentSessions struct {
