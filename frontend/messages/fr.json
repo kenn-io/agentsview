@@ -3268,6 +3268,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Sessions ignorées (limite d’analyse dépassée) : {count}",
   "friction_clean_title": "Aucune friction trouvée",
   "friction_clean_hint": [
     {

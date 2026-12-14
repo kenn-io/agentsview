@@ -5674,6 +5674,10 @@ components:
         sessions_scanned:
           format: int64
           type: integer
+        sessions_skipped:
+          items:
+            type: string
+          type: array
         signals:
           items:
             $ref: "#/components/schemas/FrictionSignal"
@@ -6119,6 +6123,9 @@ components:
           format: int64
           type: integer
         sessions_scanned:
+          format: int64
+          type: integer
+        sessions_skipped:
           format: int64
           type: integer
         workarounds:

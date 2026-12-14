@@ -1092,7 +1092,7 @@ func (db *DB) regexSearchRows(
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	page := regexPage{f: f, re: re, out: make([]ContentMatch, 0)}
-	err := walkContentSessions(ctx, candidates.sessions, func(scope string, scopeArgs []any) (bool, error) {
+	err := walkContentSessions(ctx, tx, candidates, func(scope string, scopeArgs []any) (bool, error) {
 		rows, err := regexCandidateRows(ctx, tx, f, literals, scope, scopeArgs, candidates)
 		if err != nil {
 			return false, err
@@ -1451,7 +1451,7 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 
 const maxRegexSQLLiterals = 8
 
-func capRegexLiterals(literals []RegexText) []RegexText {
+func capRegexLiterals[T any](literals []T) []T {
 	if len(literals) > maxRegexSQLLiterals {
 		return literals[:maxRegexSQLLiterals]
 	}

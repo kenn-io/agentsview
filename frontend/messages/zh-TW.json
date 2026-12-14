@@ -3121,6 +3121,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "超過檢閱上限而略過的工作階段：{count}",
   "friction_clean_title": "未發現摩擦",
   "friction_clean_hint": [
     {

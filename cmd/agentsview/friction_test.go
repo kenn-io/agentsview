@@ -24,6 +24,15 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 )
 
+func TestFrictionRunLineSkipped(t *testing.T) {
+	line, err := frictionRunLine(frictionRunReport{
+		Date: "2026-09-15", Written: true,
+		Summary: []byte(`{"sessions_scanned":1,"sessions_skipped":2}`),
+	})
+	require.NoError(t, err)
+	assert.Contains(t, line, "1 session(s) scanned, 2 skipped (over review budget)")
+}
+
 func readFrictionGolden(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "internal", "friction", "testdata", "golden", name))

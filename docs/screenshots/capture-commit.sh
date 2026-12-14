@@ -84,7 +84,6 @@ t=$(now)
 prepared_sha256="$(python3 "$script_dir/prepare.py" prepare \
   --source "$repo_root" \
   --revision "$revision" \
-  --version "$(git -C "$repo_root" describe --tags --always)" \
   --build-date "$build_date" \
   --static-assets-revision "$static_assets_revision" \
   --builder-image "$(cat "$work/builder.id")" \

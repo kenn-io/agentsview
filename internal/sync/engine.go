@@ -5263,13 +5263,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil && len(stats.vanishedSources) == 0 &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 || yielded || stats.OnlyFileFailures() {
+	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
 		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
 		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
 			len(retryPaths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(retryPaths) > reconciliationRetryPathByteLimit
@@ -5277,7 +5275,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			retryPaths = nil
 		}
 		retryRoots := append([]string(nil), failedRoots...)
-		if yielded || retErr != nil || overflow {
+		if retErr != nil || overflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5290,15 +5288,11 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
-			fileOnly:    !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
+			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
-			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
-			yieldOnly:   yielded && failures == 0 && retErr == nil && discoveryErr == nil && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted,
+			deferOnly:   failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
-		}
-		if yielded && incomplete.retryCauses == "" {
-			incomplete.retryCauses = "live work interrupted missing-source checks"
 		}
 		if retErr == nil {
 			retErr = incomplete
@@ -5324,10 +5318,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.mu.Unlock()
 	}
 	op.setPhase("deletion_check")
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
-		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
+	if retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+		var withheld []string
+		tombstoned, withheld, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
+		if retErr == nil && len(withheld) > 0 {
+			slices.Sort(withheld)
+			retErr = &incompleteReconciliationError{roots: slices.Compact(withheld), yieldOnly: true, retryCauses: "live work interrupted missing-source checks"}
+		}
 	} else if canTombstoneCompletedScopes && ctx.Err() == nil {
 		incomplete, hasIncomplete := errors.AsType[*incompleteReconciliationError](retErr)
 		if hasIncomplete && len(incomplete.completed) > 0 {
@@ -5359,15 +5358,17 @@ func (e *Engine) tombstoneCompletedReconciliationScopesLocked(
 	spool reconciliationSpoolStore,
 	incomplete *incompleteReconciliationError,
 ) (deleted int, retErr error) {
-	deleted, err := e.tombstoneMissingWatchSourceScopesLocked(
+	deleted, withheld, err := e.tombstoneMissingWatchSourceScopesLocked(
 		ctx, incomplete.completed, spool,
 	)
-	if err == nil {
+	if err == nil && len(withheld) == 0 {
 		return deleted, nil
 	}
-	retryRoots := append([]string(nil), incomplete.roots...)
-	for _, completed := range incomplete.completed {
-		retryRoots = append(retryRoots, completed.roots...)
+	retryRoots := append(append([]string(nil), incomplete.roots...), withheld...)
+	if err != nil {
+		for _, completed := range incomplete.completed {
+			retryRoots = append(retryRoots, completed.roots...)
+		}
 	}
 	slices.Sort(retryRoots)
 	retryRoots = slices.Compact(retryRoots)
@@ -12310,6 +12311,27 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 	}
 }
 
+// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// stale so the next sync performs a full replacing parse instead of
+// incrementally appending from the old file_size offset after an in-place
+// rewrite grows past the original file length.
+func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+	ctx context.Context, sessionID string,
+) error {
+	if e.forceParse || e.archiveStore != nil || sessionID == "" {
+		return nil
+	}
+	staleVersion := max(db.CurrentDataVersion()-1, 0)
+	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
+		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
+			return fmt.Errorf(
+				"mark preserved claude session %s stale: %w", sessionID, err,
+			)
+		}
+	}
+	return nil
+}
+
 func dataVersionForWrite(pw pendingWrite) int {
 	if !pw.needsRetry {
 		return db.CurrentDataVersion()
@@ -12688,8 +12710,18 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			return outcome
 		}
 		if verdict != sessionWriteOK {
-			if verdict == sessionWriteCwdFiltered {
+			switch verdict {
+			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWritePreservedNeedsFullReparse:
+				if err := e.markPreservedTruncatedClaudeForFullReparse(
+					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+				); err != nil {
+					outcome.err = err
+					outcome.failedSessions++
+					return outcome
+				}
 			}
 			continue
 		}
@@ -12918,6 +12950,7 @@ type sessionWriteVerdict int
 const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
+	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
 )
 
@@ -13037,6 +13070,13 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
+		if candidate.Parsed.Session.IsTruncated &&
+			ingest.IsClaudeFormatTranscript(
+				candidate.Parsed.Session.Agent,
+				candidate.Parsed.Session.File.Path,
+			) {
+			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
+		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -13206,8 +13246,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
-		if (prior == nil || len(prior.Messages) == 0) &&
-			hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) {
+		needsPrior := hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) ||
+			(candidate.Parsed.Session.IsTruncated &&
+				ingest.IsClaudeFormatTranscript(
+					agent, candidate.Parsed.Session.File.Path,
+				))
+		if (prior == nil || len(prior.Messages) == 0) && needsPrior {
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13850,8 +13894,24 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				continue
 			}
 			if item.verdict != sessionWriteOK {
-				if item.verdict == sessionWriteCwdFiltered {
+				switch item.verdict {
+				case sessionWriteOK, sessionWritePreserved:
+				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWritePreservedNeedsFullReparse:
+					if err := e.markPreservedTruncatedClaudeForFullReparse(
+						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+					); err != nil {
+						outcome.err = errors.Join(outcome.err, err)
+						outcome.failedSessions++
+						if errors.Is(err, context.Canceled) ||
+							errors.Is(err, context.DeadlineExceeded) {
+							return outcome
+						}
+						if !flushWrites() {
+							return outcome
+						}
+					}
 				}
 				continue
 			}
@@ -14023,6 +14083,13 @@ func (e *Engine) writeSessionFullWithResolver(
 		return err
 	}
 	if verdict != sessionWriteOK {
+		if verdict == sessionWritePreservedNeedsFullReparse {
+			if err := e.markPreservedTruncatedClaudeForFullReparse(
+				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+			); err != nil {
+				return err
+			}
+		}
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages

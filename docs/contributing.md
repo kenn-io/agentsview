@@ -113,7 +113,7 @@ make e2e
 make docs-check
 ```
 
-For Go changes, run `go fmt ./...` and `go vet ./...`. For frontend changes, run
+For Go changes, run `go fmt ./...` and `make vet`. For frontend changes, run
 `npm run test`, `npm run check`, and `npm run check:vp` from `frontend/`.
 `npm run check:vp` checks formatting, lint, and TypeScript types; lint warnings
 do not fail it. `npm run fmt` fixes formatting. `npm run check` and

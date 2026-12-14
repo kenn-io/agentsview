@@ -3124,6 +3124,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "검토 한도를 초과해 건너뛴 세션: {count}",
   "friction_clean_title": "마찰이 없습니다",
   "friction_clean_hint": [
     {
