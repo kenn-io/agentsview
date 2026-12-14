@@ -26856,7 +26856,7 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
-	// GitBranch Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
 	// Agent Filter by agent
