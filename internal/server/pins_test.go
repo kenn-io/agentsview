@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -10,6 +11,72 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestPinMessageOpenAPIParameter(test *testing.T) {
+	env := setup(test)
+	response := env.get(test, "/api/openapi.json")
+	require.Equal(test, http.StatusOK, response.Code)
+	type operation struct {
+		Parameters []struct {
+			Name        string `json:"name"`
+			In          string `json:"in"`
+			Description string `json:"description"`
+		} `json:"parameters"`
+	}
+	spec := decode[struct {
+		Paths map[string]map[string]operation `json:"paths"`
+	}](test, response)
+	operations := spec.Paths["/api/v1/sessions/{id}/messages/{messageId}/pin"]
+	for _, method := range []string{"post", "delete"} {
+		test.Run(method, func(test *testing.T) {
+			for _, param := range operations[method].Parameters {
+				if param.In == "path" && param.Name == "messageId" {
+					assert.Equal(test, "Message ID from the message's id field, distinct from its ordinal and the pin ID", param.Description)
+					return
+				}
+			}
+			require.Fail(test, "missing messageId path parameter")
+		})
+	}
+}
+
+func TestPinMessageByID(test *testing.T) {
+	env := setup(test)
+	env.seedSession(test, "sample", "project", 2)
+	env.seedMessages(test, "sample", 2)
+	response := env.get(test, "/api/v1/sessions/sample/messages")
+	require.Equal(test, http.StatusOK, response.Code)
+	messages := decode[messageListResponse](test, response).Messages
+	require.Len(test, messages, 2)
+	first, second := messages[0], messages[1]
+	require.NotEqualValues(test, second.ID, second.Ordinal)
+	require.EqualValues(test, first.ID, second.Ordinal)
+
+	path := func(id int64) string {
+		return fmt.Sprintf("/api/v1/sessions/sample/messages/%d/pin", id)
+	}
+	pinned := func() []db.PinnedMessage {
+		test.Helper()
+		response := env.get(test, "/api/v1/pins")
+		require.Equal(test, http.StatusOK, response.Code)
+		return decode[struct {
+			Pins []db.PinnedMessage `json:"pins"`
+		}](test, response).Pins
+	}
+	require.Equal(test, http.StatusCreated, env.post(test, path(second.ID), `{"note":"keep second"}`).Code)
+	pins := pinned()
+	require.Len(test, pins, 1)
+	assert.Equal(test, second.ID, pins[0].MessageID)
+	assert.Equal(test, second.Ordinal, pins[0].Ordinal)
+	require.NotEqual(test, pins[0].ID, second.ID)
+
+	require.Equal(test, http.StatusCreated, env.post(test, path(first.ID), `{}`).Code)
+	require.Len(test, pinned(), 2)
+	require.Equal(test, http.StatusNoContent, env.del(test, path(second.ID)).Code)
+	pins = pinned()
+	require.Len(test, pins, 1)
+	assert.Equal(test, first.ID, pins[0].MessageID)
+}
 
 // pinSessionMessage pins the first message of a session via the DB
 // directly and returns the message ID used.
