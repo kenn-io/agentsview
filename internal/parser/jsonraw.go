@@ -274,15 +274,18 @@ func decodeJSONStringBody(body string, out *strings.Builder) (n int, ok bool) {
 				return 0, false
 			}
 			size = 6
-			// gjson pairs any surrogate with the escape after it and emits
-			// U+FFFD when the two do not form a pair.
-			if utf16.IsSurrogate(decoded) && strings.HasPrefix(body[i+size:], `\u`) {
+			// Match gjson: pair a high surrogate only with a following low
+			// surrogate escape; otherwise emit U+FFFD for the lone surrogate
+			// and leave the next escape for the following iteration.
+			if decoded >= 0xD800 && decoded < 0xDC00 && strings.HasPrefix(body[i+size:], `\u`) {
 				second, ok := jsonHexRune(body, i+size+2)
 				if !ok {
 					return 0, false
 				}
-				decoded = utf16.DecodeRune(decoded, second)
-				size = 12
+				if second >= 0xDC00 && second < 0xE000 {
+					decoded = utf16.DecodeRune(decoded, second)
+					size = 12
+				}
 			}
 		default:
 			return 0, false
