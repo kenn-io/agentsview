@@ -201,6 +201,9 @@ var (
 	wordRareProbeLimit = 1024
 	// wordStreamMaxPostings bounds the random message reads for a scoped stream.
 	wordStreamMaxPostings = 12_000
+	// wordStreamVerifyBatch is the fewest ranked candidates a stream verifies
+	// per query, extended to the end of a score tie.
+	wordStreamVerifyBatch = 512
 	// wordWalkFirstBatch bounds the initial session-batch message count during
 	// newest-first word ranking in substring mode.
 	wordWalkFirstBatch = 1024
@@ -900,7 +903,7 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			continue
 		}
 		c.n = n
-		if mode != "hybrid" && len(group) >= 512 && c.rank != group[len(group)-1].rank {
+		if mode != "hybrid" && len(group) >= wordStreamVerifyBatch && c.rank != group[len(group)-1].rank {
 			if err := consume(); err != nil {
 				return nil, err
 			}

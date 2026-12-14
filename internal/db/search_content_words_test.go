@@ -539,12 +539,16 @@ func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing
 }
 
 func TestSearchContentRankedWordStreamBatchesScores(t *testing.T) {
+	oldBatch := wordStreamVerifyBatch
+	t.Cleanup(func() { wordStreamVerifyBatch = oldBatch })
+	wordStreamVerifyBatch = 4
 	d := testDB(t)
 	requireFTS(t, d)
 	insertSession(t, d, "batch", "chosen")
-	messages := make([]Message, 520)
+	// Four distinct scores with three ties each make two batches of six.
+	messages := make([]Message, 12)
 	for i := range messages {
-		messages[i] = Message{SessionID: "batch", Ordinal: i, Role: "assistant", Content: "alpha " + strings.Repeat("filler ", i%517)}
+		messages[i] = Message{SessionID: "batch", Ordinal: i, Role: "assistant", Content: "alpha " + strings.Repeat("filler ", i%4)}
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "batch", messages))
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
@@ -557,7 +561,7 @@ func TestSearchContentRankedWordStreamBatchesScores(t *testing.T) {
 			if mode == "hybrid" {
 				order = "f.rank, m.id"
 			}
-			rows, err := snapshot.tx.QueryContext(t.Context(), `SELECT m.id FROM messages_fts f JOIN messages m ON m.id = f.rowid WHERE f.content MATCH 'alpha' ORDER BY `+order+` LIMIT 20`)
+			rows, err := snapshot.tx.QueryContext(t.Context(), `SELECT m.id FROM messages_fts f JOIN messages m ON m.id = f.rowid WHERE f.content MATCH 'alpha' ORDER BY `+order)
 			require.NoError(t, err)
 			defer rows.Close()
 			var expected []int64
@@ -568,14 +572,15 @@ func TestSearchContentRankedWordStreamBatchesScores(t *testing.T) {
 			}
 			require.NoError(t, rows.Err())
 			require.NoError(t, rows.Close())
-			require.Len(t, expected, 20)
+			require.Len(t, expected, len(messages))
 
-			// The filter sees the JSON array supplied to each verification query.
-			picked, err := streamRankedCandidates(t.Context(), snapshot.tx, mode, "alpha", "json_array_length(j.json) >= 32", nil, 1, 20, nil)
+			// The filter sees the JSON array supplied to each verification query
+			// and rejects the single-score arrays that unbatched queries send.
+			picked, err := streamRankedCandidates(t.Context(), snapshot.tx, mode, "alpha", "json_array_length(j.json) >= 4", nil, 1, len(messages), nil)
 			require.NoError(t, err)
-			require.GreaterOrEqual(t, len(picked), 20)
+			require.Len(t, picked, len(messages))
 			var actual []int64
-			for _, c := range picked[:20] {
+			for _, c := range picked {
 				actual = append(actual, c.id)
 			}
 			assert.Equal(t, expected, actual)
