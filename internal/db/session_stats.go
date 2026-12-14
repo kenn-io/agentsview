@@ -1007,11 +1007,13 @@ type sessionCacheTotals struct {
 	dollarsNoCac money.Money // cost if the workload had never cached
 }
 
-// computeCacheEconomics populates stats.CacheEconomics for Claude
-// sessions in the window. The field is a nullable pointer — it is
-// left nil whenever rows contains no agent="claude" session so the
-// JSON output stays absent for non-Claude workloads (see spec:
-// "Section 6 hidden if cache_economics absent").
+// computeCacheEconomics populates stats.CacheEconomics from every
+// agent's root sessions in the window, matching the per-message token
+// usage model_mix reads. The field is a nullable pointer — it is left nil
+// whenever no session in rows carries per-message token usage, so the
+// JSON output stays absent rather than reporting zero savings for agents
+// that never record cache tokens (see spec: "Section 6 hidden if
+// cache_economics absent").
 //
 // Overall hit ratio is the weighted mean of cache_read over
 // (input + cache_read + cache_creation), weighted by each session's
@@ -1021,19 +1023,23 @@ type sessionCacheTotals struct {
 // over the same denominator, so computing the single-machine number
 // the same way keeps merge semantics stable.
 //
-// dollars_spent prices every eligible Claude message using the
-// effective pricing catalog. dollars_saved_vs_uncached reprices cache_read
+// dollars_spent prices every eligible message using the effective
+// pricing catalog. dollars_saved_vs_uncached reprices cache_read
 // tokens at the input rate and zeroes cache_creation (the
 // counterfactual where the workload never cached), then subtracts
 // dollars_spent. A missing pricing row zeroes out that model's
 // contribution — the same graceful-degrade behaviour as GetDailyUsage.
 func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts sessionStatsFactsByID) error {
-	claudeIDs := collectClaudeSessionIDs(rows)
-	if len(claudeIDs) == 0 {
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		if facts.session(r.id).cache != nil {
+			ids = append(ids, r.id)
+		}
+	}
+	if len(ids) == 0 {
 		return nil
 	}
 	ce := &StatsCacheEconomics{
-		ClaudeOnly: true,
 		CacheHitRatio: CacheHitRatioDistribution{
 			Buckets: buildCacheHitRatioBuckets(),
 		},
@@ -1046,12 +1052,9 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 		err            error
 	)
 	// Keep summation in session-ID order for deterministic results.
-	sort.Strings(claudeIDs)
-	for _, id := range claudeIDs {
+	sort.Strings(ids)
+	for _, id := range ids {
 		totals := facts.session(id).cache
-		if totals == nil {
-			continue
-		}
 		denom := totals.inputTok + totals.cacheReadT +
 			totals.cacheCreateT
 		dollarsSpent, err = money.Add(dollarsSpent, totals.dollarsSpent)
@@ -1092,8 +1095,7 @@ func computeCacheEconomics(stats *SessionStats, rows []sessionStatsRow, facts se
 }
 
 // collectClaudeSessionIDs filters sessionStatsRow to the Claude-agent
-// subset used by the cache_economics query. Kept as a helper so the
-// caller reads as "build the list, run the query".
+// subset the adoption metrics read.
 func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -1104,7 +1106,7 @@ func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 	return out
 }
 
-// accumulateCacheTotals folds one chunk of Claude session IDs into
+// accumulateCacheTotals folds one chunk of session IDs into
 // perSession. Messages with empty token_usage or empty model are
 // skipped — they match usageMessageEligibility's filter and keep the
 // dollar numbers consistent with GetDailyUsage.
@@ -1349,10 +1351,10 @@ func reporterTimezone(f StatsFilter) string {
 	return timeutil.BestEffortLocalTimezone()
 }
 
-// computeOutcomes populates stats.Outcomes from the Claude-agent subset
-// of rows. The pointer stays nil when the window contains no Claude
-// sessions so the JSON output stays absent for pure non-Claude
-// workloads (matching the cache_economics convention: omitempty + nil).
+// computeOutcomes populates stats.Outcomes from every agent's root
+// sessions in rows, the same set the totals and distributions count.
+// The pointer stays nil when the window contains no sessions (matching
+// the cache_economics convention: omitempty + nil).
 //
 // The JSON contract exposes success/failure/unknown buckets, but
 // agentsview's sessions.outcome column uses a different vocabulary
@@ -1369,26 +1371,19 @@ func reporterTimezone(f StatsFilter) string {
 // guard a window with retries but no (counted) tool calls would divide
 // by zero (NaN), which JSON cannot encode. CompactionsPerSession and
 // AvgEditChurn do not need a guard because the early return above
-// guarantees len(claudeRows) > 0.
+// guarantees len(rows) > 0.
 func computeOutcomes(s *SessionStats, rows []sessionStatsRow) {
-	var claudeRows []sessionStatsRow
-	for _, r := range rows {
-		if r.agent == "claude" {
-			claudeRows = append(claudeRows, r)
-		}
-	}
-	if len(claudeRows) == 0 {
+	if len(rows) == 0 {
 		return
 	}
 	out := &StatsOutcomes{
-		ClaudeOnly:        true,
 		GradeDistribution: map[string]int{},
 	}
 	totalTools := 0
 	totalRetries := 0
 	totalCompactions := 0
 	totalChurn := 0
-	for _, r := range claudeRows {
+	for _, r := range rows {
 		// Map agentsview's outcome vocabulary (see
 		// internal/signals/outcome.go) onto the JSON contract's
 		// success/failure/unknown buckets. "completed" is the only
@@ -1415,19 +1410,19 @@ func computeOutcomes(s *SessionStats, rows []sessionStatsRow) {
 		out.ToolRetryRate = float64(totalRetries) /
 			float64(totalTools)
 	}
-	// len(claudeRows) > 0 is guaranteed by the early return above.
+	// len(rows) > 0 is guaranteed by the early return above.
 	out.CompactionsPerSession = float64(totalCompactions) /
-		float64(len(claudeRows))
+		float64(len(rows))
 	out.AvgEditChurn = float64(totalChurn) /
-		float64(len(claudeRows))
+		float64(len(rows))
 	s.Outcomes = out
 }
 
 // computeAdoption populates stats.Adoption for Claude sessions in the
-// window. The field is a nullable pointer — it stays nil whenever the
-// window contains zero agent="claude" sessions so the JSON output stays
-// absent for pure non-Claude workloads (matching the cache_economics
-// and outcomes convention: omitempty + nil).
+// window. Unlike outcomes and cache_economics it stays Claude-only: its
+// metrics count Claude Code tool names. The field is a nullable pointer
+// — it stays nil whenever the window contains zero agent="claude"
+// sessions so the JSON output stays absent for pure non-Claude workloads.
 //
 // Metrics are derived from the tool_calls table, restricted to the
 // already-filtered Claude session IDs so window/project predicates flow

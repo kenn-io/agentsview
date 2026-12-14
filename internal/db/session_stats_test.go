@@ -1616,6 +1616,12 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 			CacheCreationPerMTok: money.MustParseDollars("3.75"),
 			CacheReadPerMTok:     money.MustParseDollars("0.3"),
 		},
+		{
+			ModelPattern:     "gpt-5",
+			InputPerMTok:     money.MustParseDollars("1.25"),
+			OutputPerMTok:    money.MustParseDollars("10.0"),
+			CacheReadPerMTok: money.MustParseDollars("0.125"),
+		},
 	}), "UpsertModelPricing")
 
 	// ce1 (opus): ratio = 9000 / (1000+9000+100) = 9000/10100 ≈ 0.8911
@@ -1654,33 +1660,39 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 			cacheCreation: 0, cacheRead: 100,
 		})
 
-	// Codex session with non-empty token_usage: must NOT influence
-	// any cache_economics number (section is Claude-only).
+	// cx1 (codex, gpt-5): every agent counts, so its tokens join the
+	// ratio and dollars. ratio = 3000/(1000+3000) = 0.75 → bucket 3.
 	insertSessionFixture(t, d, sessionFixture{
 		id: "cx1", agent: "codex", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
 	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
 		cacheTokenBreakdown{
-			input: 100000, output: 50000,
-			cacheCreation: 0, cacheRead: 0,
+			input: 1000, output: 100,
+			cacheCreation: 0, cacheRead: 3000,
 		})
+
+	// A session without per-message token usage contributes nothing.
+	insertSessionFixture(t, d, sessionFixture{
+		id: "pi1", agent: "pi", userMsgs: 3,
+		startedAt: hoursAgo(1),
+	})
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
 
 	ce := stats.CacheEconomics
 	require.NotNil(t, ce, "CacheEconomics: want populated")
-	assert.True(t, ce.ClaudeOnly, "ClaudeOnly")
+	assert.False(t, ce.ClaudeOnly, "ClaudeOnly")
 
 	// Overall = sum(cache_read) / sum(denominator) (weighted mean).
-	// = (9000 + 3000 + 100) / (10100 + 3550 + 200)
-	// = 12100 / 13850 ≈ 0.873646.
-	wantOverall := 12100.0 / 13850.0
+	// = (9000 + 3000 + 100 + 3000) / (10100 + 3550 + 200 + 4000)
+	// = 15100 / 17850 ≈ 0.845938.
+	wantOverall := 15100.0 / 17850.0
 	assert.InDelta(t, wantOverall, ce.CacheHitRatio.Overall, 1e-6,
 		"CacheHitRatio.Overall")
 
-	wantBuckets := []int{0, 0, 1, 2, 0}
+	wantBuckets := []int{0, 0, 1, 3, 0}
 	require.Len(t, ce.CacheHitRatio.Buckets, len(wantBuckets),
 		"CacheHitRatio.Buckets")
 	for i, w := range wantBuckets {
@@ -1695,7 +1707,9 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 	//           = (1500 + 3000 + 187.5 + 900)/1e6 = 0.0055875
 	//   ce3 opus = (100*15 + 50*75 + 0 + 100*1.5)/1e6
 	//           = (1500 + 3750 + 150)/1e6 = 0.0054
-	wantSpent := money.MustParseDollars("0.078863")
+	//   cx1 gpt5 = (1000*1.25 + 100*10 + 3000*0.125)/1e6
+	//           = (1250 + 1000 + 375)/1e6 = 0.002625
+	wantSpent := money.MustParseDollars("0.081488")
 	assert.Equal(t, wantSpent, ce.DollarsSpent, "DollarsSpent")
 
 	// cost_without_cache reprices input + cache_creation + cache_read
@@ -1709,7 +1723,9 @@ func TestGetSessionStats_CacheEconomics(t *testing.T) {
 	//           = (3*3550 + 3000)/1e6 = 0.01365
 	//   ce3 opus = (15*(100+0+100) + 75*50)/1e6
 	//           = (3000 + 3750)/1e6 = 0.00675
-	wantWithoutCache := money.MustParseDollars("0.2094")
+	//   cx1 gpt5 = (1.25*(1000+0+3000) + 10*100)/1e6
+	//           = (5000 + 1000)/1e6 = 0.006
+	wantWithoutCache := money.MustParseDollars("0.2154")
 	wantSavings := money.MustSub(wantWithoutCache, wantSpent)
 	assert.Equal(t, wantSavings, ce.DollarsSavedVsUncached,
 		"DollarsSavedVsUncached")
@@ -1825,12 +1841,12 @@ func TestGetSessionStats_CacheEconomicsClampsRawTokenUsage(t *testing.T) {
 		ce.DollarsSavedVsUncached, "DollarsSavedVsUncached")
 }
 
-// TestGetSessionStats_CacheEconomics_NoClaude verifies that the
-// pointer remains nil when the window contains zero Claude sessions.
-// A zero-valued *StatsCacheEconomics would emit "claude_only":false,
-// "overall":0, etc. — false negatives the profile page would render
-// as a legitimate empty cache-economics section.
-func TestGetSessionStats_CacheEconomics_NoClaude(t *testing.T) {
+// TestGetSessionStats_CacheEconomics_NoTokenUsage verifies that the
+// pointer remains nil when no session in the window records per-message
+// token usage. A zero-valued *StatsCacheEconomics would emit
+// "overall":0, "saved_vs_uncached":0, etc. — false negatives the profile
+// page would render as a legitimate empty cache-economics section.
+func TestGetSessionStats_CacheEconomics_NoTokenUsage(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1843,14 +1859,17 @@ func TestGetSessionStats_CacheEconomics_NoClaude(t *testing.T) {
 	}}), "UpsertModelPricing")
 
 	insertSessionFixture(t, d, sessionFixture{
-		id: "cx1", agent: "codex", userMsgs: 3,
+		id: "s1", agent: "claude", userMsgs: 3,
 		startedAt: hoursAgo(2),
 	})
-	seedCacheEconomicsMessage(t, d, "cx1", 1, "gpt-5",
-		cacheTokenBreakdown{input: 1000, output: 500})
+	insertSessionFixture(t, d, sessionFixture{
+		id: "pi1", agent: "pi", userMsgs: 3,
+		startedAt: hoursAgo(1),
+	})
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
+	require.Equal(t, 2, stats.Totals.SessionsAll, "window holds both sessions")
 	assert.Nil(t, stats.CacheEconomics, "CacheEconomics")
 }
 
@@ -2397,13 +2416,14 @@ func TestGetSessionStats_Temporal_SkipsEmptyTimestamps(t *testing.T) {
 		"user_messages want 1 (blank skipped)")
 }
 
-// TestGetSessionStats_Outcomes_Happy seeds five Claude sessions spanning
-// the full outcome vocabulary that agentsview actually stores
+// TestGetSessionStats_Outcomes_Happy seeds five sessions from three agents
+// (Claude, Codex, Pi) spanning the full outcome vocabulary that agentsview actually stores
 // ("completed", "abandoned", "errored", "unknown" — see
 // internal/signals/outcome.go) and asserts every field on StatsOutcomes.
 // Per-row tool/retry/compaction/churn values are deliberately asymmetric
 // (distinct sums: retries=7, compactions=10, churn=15) so a field-swap
-// regression in the loader or aggregator would be caught.
+// regression in the loader or aggregator would be caught. Every agent
+// counts, so dropping the non-Claude rows would change every figure.
 func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -2449,7 +2469,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 
 	// s-d: errored / grade D / 8 tools / 2 retries / 2 compactions / 6 churn
 	insertSessionFixture(t, d, sessionFixture{
-		id: "s-d", userMsgs: 5, startedAt: hoursAgo(3),
+		id: "s-d", agent: "codex", userMsgs: 5, startedAt: hoursAgo(3),
 		totalToolCalls: 8, assistantTurns: 5,
 	})
 	updateSignals(t, d, "s-d", SessionSignalUpdate{
@@ -2464,7 +2484,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	// Explicit "unknown" exercises the default branch; the nil HealthGrade
 	// pointer must NOT add an entry to GradeDistribution.
 	insertSessionFixture(t, d, sessionFixture{
-		id: "s-e", userMsgs: 2, startedAt: hoursAgo(2),
+		id: "s-e", agent: "pi", userMsgs: 2, startedAt: hoursAgo(2),
 		totalToolCalls: 5, assistantTurns: 2,
 	})
 	updateSignals(t, d, "s-e", SessionSignalUpdate{
@@ -2479,7 +2499,7 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	require.NoError(t, err, "GetSessionStats")
 	out := stats.Outcomes
 	require.NotNil(t, out, "Outcomes: want populated")
-	assert.True(t, out.ClaudeOnly, "ClaudeOnly")
+	assert.False(t, out.ClaudeOnly, "ClaudeOnly")
 	// Two "completed" -> Success.
 	assert.Equal(t, 2, out.Success, "Success: got")
 	// One "abandoned" + one "errored" -> Failure.
@@ -2508,18 +2528,18 @@ func TestGetSessionStats_Outcomes_Happy(t *testing.T) {
 	assert.InDelta(t, 3.0, out.AvgEditChurn, 1e-9, "AvgEditChurn")
 }
 
-// TestGetSessionStats_Outcomes_NoClaude verifies that Outcomes stays
-// nil — NOT zero-valued — when the window contains zero Claude
-// sessions. A *StatsOutcomes with ClaudeOnly=false would misrepresent
-// a pure codex workload as having an outcome signal of all-zeroes.
-func TestGetSessionStats_Outcomes_NoClaude(t *testing.T) {
+// TestGetSessionStats_Outcomes_EmptyWindow verifies that Outcomes stays
+// nil — NOT zero-valued — when the window contains no sessions. A
+// zero-valued *StatsOutcomes would misrepresent an empty window as
+// having an outcome signal of all-zeroes.
+func TestGetSessionStats_Outcomes_EmptyWindow(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
 	insertSessionFixture(t, d, sessionFixture{
-		id: "cx1", agent: "codex", userMsgs: 3, startedAt: hoursAgo(2),
+		id: "old", agent: "codex", userMsgs: 3, startedAt: hoursAgo(24 * 60),
 	})
-	updateSignals(t, d, "cx1", SessionSignalUpdate{
+	updateSignals(t, d, "old", SessionSignalUpdate{
 		Outcome:        "completed",
 		HealthGrade:    new("A"),
 		ToolRetryCount: 5,
@@ -2527,6 +2547,7 @@ func TestGetSessionStats_Outcomes_NoClaude(t *testing.T) {
 
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
 	require.NoError(t, err, "GetSessionStats")
+	require.Zero(t, stats.Totals.SessionsAll, "window holds no sessions")
 	assert.Nil(t, stats.Outcomes, "Outcomes")
 }
 

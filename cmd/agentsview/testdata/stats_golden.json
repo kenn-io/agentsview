@@ -85,7 +85,7 @@
       ],
       "overall": 0.579437494120967
     },
-    "claude_only": true,
+    "claude_only": false,
     "saved_vs_uncached": {
       "microdollars": 2370225
     },
@@ -498,9 +498,9 @@
     }
   },
   "outcomes": {
-    "avg_edit_churn": 1,
-    "claude_only": true,
-    "compactions_per_session": 0.42857142857142855,
+    "avg_edit_churn": 0.7777777777777778,
+    "claude_only": false,
+    "compactions_per_session": 0.3333333333333333,
     "failure": 1,
     "grade_distribution": {
       "A": 3,
@@ -509,7 +509,7 @@
     },
     "success": 6,
     "tool_retry_rate": 0.23076923076923078,
-    "unknown": 0
+    "unknown": 2
   },
   "schema_version": 2,
   "temporal": {
