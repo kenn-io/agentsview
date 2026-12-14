@@ -126,7 +126,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 		return 0, nil, nil
 	}
 	state := handoffPassFrom(ctx)
-	yielded := spool != nil && state != nil && state.yielded.Load()
+
 	var agents []parser.AgentType
 	scopesByAgent := make(map[parser.AgentType][]reconciliationProviderScope)
 	for _, scope := range scopes {
@@ -172,9 +172,18 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 			scopeWithheld := false
 			withhold := func() {
 				if !scopeWithheld {
-					withheldRoots = append(withheldRoots, scope.roots...)
+					for _, agentScope := range agentScopes {
+						withheldRoots = append(withheldRoots, agentScope.roots...)
+					}
 					scopeWithheld = true
 				}
+			}
+			withholdIfYielded := func() bool {
+				if spool == nil || state == nil || !state.yielded.Load() {
+					return false
+				}
+				withhold()
+				return true
 			}
 			ownershipScopes := storedSourceDBHintScopes(scope.proofScopes)
 			if len(ownershipScopes) == 0 {
@@ -212,6 +221,9 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						return deleted, withheldRoots, fmt.Errorf(
 							"list %s watch source ownership: %w", agent, err,
 						)
+					}
+					if state != nil {
+						e.handoffLive(ctx)
 					}
 					if len(page) == 0 {
 						queryIndex++
@@ -279,8 +291,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							if !gone {
 								continue
 							}
-							if yielded {
-								withhold()
+							if withholdIfYielded() {
 								continue
 							}
 							if !allProviderRootsCovered {
@@ -377,8 +388,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							) {
 								continue
 							}
-							if yielded {
-								withhold()
+							if withholdIfYielded() {
 								continue
 							}
 						}
@@ -442,8 +452,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 									if present {
 										continue
 									}
-									if yielded {
-										withhold()
+									if withholdIfYielded() {
 										continue
 									}
 									persistentMemberContainerExists = true
@@ -499,8 +508,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 								if present {
 									continue
 								}
-								if yielded {
-									withhold()
+								if withholdIfYielded() {
 									continue
 								}
 							}

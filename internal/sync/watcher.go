@@ -768,6 +768,12 @@ func (s *watchEventSink) RetryEmpty() bool {
 	return s.retry.Empty()
 }
 
+func (s *watchEventSink) RetryNeedsReconciliation() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retry.fullSync || len(s.retry.roots) > 0
+}
+
 // Take drains fresh work together with any retained retry.
 func (s *watchEventSink) Take(
 	agentsForRoot func(string) []string,
@@ -1709,7 +1715,7 @@ func (w *Watcher) loop() {
 		var batch WatchBatch
 		var ok bool
 		// Let one fresh batch go first, then give the retry a turn even under steady writes.
-		pathsOnly := includeRetry && retryWaiting && !retrySplitPending && !immediatePending && !w.eventSink.immediatePending() && w.eventSink.PathsOnlyPending()
+		pathsOnly := includeRetry && retryWaiting && w.eventSink.RetryNeedsReconciliation() && !retrySplitPending && !immediatePending && !w.eventSink.immediatePending() && w.eventSink.PathsOnlyPending()
 		if pathsOnly {
 			batch, ok = w.eventSink.TakePathsOnly()
 		} else if includeRetry {

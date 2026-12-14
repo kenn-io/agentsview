@@ -1702,8 +1702,8 @@ func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
 		synctest.Wait()
 		ms := time.Millisecond
 		// The older retry backs off 20, 40, 80ms. Fresh failures from 80ms on
-		// can delay its fourth attempt by at most one 20ms dispatch interval.
-		assert.Equal(t, []time.Duration{0, 20 * ms, 60 * ms, 160 * ms}, olderAt)
+		// must not push its fourth attempt past 140ms.
+		assert.Equal(t, []time.Duration{0, 20 * ms, 60 * ms, 140 * ms}, olderAt)
 	})
 }
 
@@ -1753,10 +1753,7 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 		attempt := 0
 		w, err := newWatcherWithBackend(
 			0, 20*time.Millisecond,
-			func(_ context.Context, batch WatchBatch) error {
-				if !slices.Contains(batch.Paths, "/retained") {
-					return nil
-				}
+			func(_ context.Context, _ WatchBatch) error {
 				attempt++
 				starts <- time.Now()
 				if attempt == 1 {
@@ -1783,10 +1780,10 @@ func TestWatcherOrdinaryWakeDoesNotClearRetainedRetryBackoff(t *testing.T) {
 		for range 4 {
 			observed = append(observed, requireReceiveWithin(t, starts, time.Second))
 		}
-		assert.Equal(t, 40*time.Millisecond, observed[1].Sub(observed[0]))
+		assert.Equal(t, 20*time.Millisecond, observed[1].Sub(observed[0]))
 		assert.Equal(t, 40*time.Millisecond, observed[2].Sub(observed[1]))
 		assert.Equal(t, 80*time.Millisecond, observed[3].Sub(observed[2]))
-		t.Log("ordinary wake gaps: [40ms 40ms 80ms]")
+		t.Log("ordinary wake gaps: [20ms 40ms 80ms]")
 	})
 }
 
