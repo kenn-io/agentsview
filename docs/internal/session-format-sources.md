@@ -4008,6 +4008,27 @@ schemas keep their existing ordering behavior.
   record $0. Agentsview keeps it as a recorded cost (data version 176), which
   prices the message only when the catalog has no rate for its model.
   Reverified 2026-11-11.
+- **Usage entries (2026-12-14):** Checked against Pi at
+  `45d5f6a1baca386fd61604767c8e5ec76c6fa8a5`: `UsageEntry` and `appendUsage`
+  in `packages/coding-agent/src/core/session-manager.ts`, the writer in
+  `packages/coding-agent/src/core/cache-warmer.ts`, and the `UsageEntry`
+  section of `packages/coding-agent/docs/session-format.md`. Since v0.86.0
+  (upstream commit `c596d09d9`, "add prompt cache warming"), Pi appends a
+  `{"type":"usage","kind","provider","model","usage"}` entry for each model
+  request that is not an assistant message. Cache warming writes `kind`
+  `cache_warm`, and extensions can write other kinds. The entry advances the
+  tree leaf, so the next entry names it as `parentId`. Pi hides these entries
+  from the conversation but adds them to session token and cost totals, and
+  its format doc says consumers should count unknown kinds as normal usage. Pi
+  1.9.1 warms only models that declare a `promptCache` lifetime, which its
+  bundled catalog gives only to Claude models. A `modelOverrides` lifetime
+  enables warming for others. A local Pi 1.9.1 run of an OpenAI model with
+  such an override wrote one `cache_warm` entry during a five-minute tool
+  call, with the same `usage` shape as assistant messages. Agentsview stores
+  each entry as a hidden usage-only row with the entry's model, timestamp,
+  tokens, and recorded cost, and bridges later entries to the nearest visible
+  ancestor. It does not store `kind`. Data version 229 reparses Pi-family
+  sources whose transcripts hold a usage entry.
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream
   commit `540e174c72`, "Virtual models"). Older logs carry only
