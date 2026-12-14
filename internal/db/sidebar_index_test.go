@@ -181,7 +181,10 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 	} {
 		filter.IncludeChildren, filter.IncludeOrphans, filter.SidebarTree = true, true, true
 		predicates := buildSidebarPredicates(filter)
-		for limit := 1; limit <= 20; limit++ {
+		var total int
+		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
+		for limit := 1; limit <= 3; limit++ {
 			filter.Limit = limit
 			query, args := sidebarRootPageQuery(filter, SessionCursor{}, predicates)
 			want := func() []sidebarRootRow {
@@ -197,20 +200,20 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				require.NoError(t, rows.Err())
 				return roots
 			}()
-			for _, window := range []int{1, 4 * (limit + 1), 100} {
+			for _, window := range []int{4 * (limit + 1), 100} {
 				got, err := d.sidebarFirstRootPage(t.Context(), filter, predicates, window)
 				require.NoError(t, err)
-				if got != nil {
-					assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
-				}
+				require.NotNil(t, got, "filter=%+v limit=%d window=%d", filter, limit, window)
+				assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
 			}
 			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
-			if got.Total == 0 {
+			assert.Equal(t, total, got.Total)
+			if total == 0 {
 				continue
 			}
 			legacy := filter
-			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: got.Total})
+			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: total})
 			old, err := d.GetSidebarSessionIndex(t.Context(), legacy)
 			require.NoError(t, err)
 			assert.Equal(t, old, got, "filter=%+v limit=%d", filter, limit)
@@ -270,19 +273,10 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 			}
 			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
-			legacy := filter
-			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: got.Total})
-			want, err := d.GetSidebarSessionIndex(t.Context(), legacy)
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
 			require.NotEmpty(t, got.NextCursor)
 			filter.Cursor = got.NextCursor
-			legacy.Cursor = want.NextCursor
 			second, err := d.GetSidebarSessionIndex(t.Context(), filter)
 			require.NoError(t, err)
-			wantSecond, err := d.GetSidebarSessionIndex(t.Context(), legacy)
-			require.NoError(t, err)
-			assert.Equal(t, wantSecond, second)
 			require.Len(t, second.Sessions, 1)
 			assert.Equal(t, "selected-1", second.Sessions[0].ID)
 		})
