@@ -2145,17 +2145,9 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
-		resolvedBranch, err := resolveSessionGitBranchTx(
-			ctx,
-			func(ctx context.Context, query string, args ...any) rowScanner {
-				return tx.QueryRowContext(ctx, query, args...)
-			},
-			s.ID, "",
-		)
-		if err != nil {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, ""); err != nil {
 			return sessionUpsertResult{}, err
 		}
-		s.GitBranch = resolvedBranch
 	}
 	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
 	if err != nil {

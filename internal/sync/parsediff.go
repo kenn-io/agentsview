@@ -802,7 +802,7 @@ func (e *Engine) parseDiffCollectFile(
 			// checkout-discovered branches match without masking parser
 			// regressions on branch-emitting providers, while blank or
 			// tampered sessions.git_branch rows still report drift.
-			if prepared.GitBranch == "" && !providerSupportsGitBranch(prepared.Agent) {
+			if prepared.GitBranch == "" && !parser.ProviderSupportsGitBranch(parser.AgentType(prepared.Agent)) {
 				if branch := snapshotBranchByID[stored.ID]; branch != "" {
 					prepared.GitBranch = branch
 				}
@@ -1248,30 +1248,21 @@ func statExists(path string) bool {
 	return err == nil
 }
 
-func providerSupportsGitBranch(agent string) bool {
-	factory, ok := parser.ProviderFactoryByType(parser.AgentType(agent))
-	return ok && factory.Capabilities().Content.GitBranch == parser.CapabilitySupported
-}
-
 func (e *Engine) loadParseDiffSnapshotBranches(
 	ctx context.Context, storedSessions []db.Session,
 ) (map[string]string, error) {
 	var ids []string
 	for i := range storedSessions {
-		s := &storedSessions[i]
-		if s.DeletedAt != nil || providerSupportsGitBranch(s.Agent) {
-			continue
+		if s := &storedSessions[i]; s.DeletedAt == nil && !parser.ProviderSupportsGitBranch(parser.AgentType(s.Agent)) {
+			ids = append(ids, s.ID)
 		}
-		ids = append(ids, s.ID)
 	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	out := make(map[string]string, len(ids))
-	const chunkSize = 500
-	for start := 0; start < len(ids); start += chunkSize {
-		end := min(start+chunkSize, len(ids))
-		snaps, err := e.db.ListSessionProjectIdentitySnapshotsByID(ctx, ids[start:end])
+	for start := 0; start < len(ids); start += 500 {
+		snaps, err := e.db.ListSessionProjectIdentitySnapshotsByID(ctx, ids[start:min(start+500, len(ids))])
 		if err != nil {
 			return nil, err
 		}

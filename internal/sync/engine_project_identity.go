@@ -126,36 +126,20 @@ func (e *Engine) projectIdentityObservationForFullParse(ctx context.Context, pw 
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		obs = e.withSourceRecordedRoot(obs, pw, s)
-		if strings.TrimSpace(s.GitBranch) == "" && e.archiveStore != nil {
-			if oldSnap, ok := e.archivedSessionProjectIdentitySnapshot(ctx, s.ID); ok &&
-				oldSnap.CheckoutState != "" && oldSnap.CheckoutState != export.CheckoutUnknown {
-				obs.CheckoutState = oldSnap.CheckoutState
-				obs.GitBranch = oldSnap.GitBranch
+		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {
+			if reader, ok := e.archiveStore.(interface {
+				ListSessionProjectIdentitySnapshotsByID(context.Context, []string) (map[string]export.ProjectIdentityObservation, error)
+			}); ok {
+				if snaps, err := reader.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID}); err == nil {
+					if oldSnap, ok := snaps[s.ID]; ok && oldSnap.CheckoutState != "" && oldSnap.CheckoutState != export.CheckoutUnknown {
+						obs.CheckoutState = oldSnap.CheckoutState
+						obs.GitBranch = oldSnap.GitBranch
+					}
+				}
 			}
 		}
 	}
 	return obs, ok
-}
-
-type sessionProjectIdentitySnapshotReader interface {
-	ListSessionProjectIdentitySnapshotsByID(
-		ctx context.Context, sessionIDs []string,
-	) (map[string]export.ProjectIdentityObservation, error)
-}
-
-func (e *Engine) archivedSessionProjectIdentitySnapshot(
-	ctx context.Context, sessionID string,
-) (export.ProjectIdentityObservation, bool) {
-	reader, ok := e.archiveStore.(sessionProjectIdentitySnapshotReader)
-	if !ok || sessionID == "" {
-		return export.ProjectIdentityObservation{}, false
-	}
-	snaps, err := reader.ListSessionProjectIdentitySnapshotsByID(ctx, []string{sessionID})
-	if err != nil {
-		return export.ProjectIdentityObservation{}, false
-	}
-	snap, ok := snaps[sessionID]
-	return snap, ok
 }
 
 // withSourceRecordedRoot marks the observation's root verified when the

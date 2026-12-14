@@ -862,17 +862,9 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		if obs.Project != "" && strings.TrimSpace(snapshotProject) != "" {
 			fallbackBranch = strings.TrimSpace(obs.GitBranch)
 		}
-		resolvedBranch, err := resolveSessionGitBranchTx(
-			ctx,
-			func(ctx context.Context, query string, args ...any) rowScanner {
-				return tx.QueryRowContext(ctx, query, args...)
-			},
-			s.ID, fallbackBranch,
-		)
-		if err != nil {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, fallbackBranch); err != nil {
 			return sessionUpsertResult{}, err
 		}
-		s.GitBranch = resolvedBranch
 	}
 
 	result, err := upsertSessionExec(
@@ -1591,66 +1583,46 @@ func upsertSessionProjectIdentitySnapshotExec(
 }
 
 // resolveSessionGitBranchTx resolves a blank parser-supplied git_branch from
-// checkout identity evidence. When the session already has a snapshot with a
-// known checkout state (named branch or detached HEAD), that historical state
-// wins over fallbackBranch so switching branches, deleting a worktree, or
-// rewriting from an unverified source never corrupts or clears archived
-// sessions.
+// checkout identity evidence, preserving any historical snapshot checkout state
+// (named branch or detached HEAD) over fallbackBranch.
 func resolveSessionGitBranchTx(
-	ctx context.Context,
-	queryRow func(context.Context, string, ...any) rowScanner,
-	sessionID string,
-	fallbackBranch string,
+	ctx context.Context, tx *sql.Tx, sessionID, fallbackBranch string,
 ) (string, error) {
 	var existingState export.CheckoutState
 	var existingBranch string
-	err := queryRow(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT checkout_state, git_branch
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, sessionID).Scan(&existingState, &existingBranch)
-	if err == nil {
-		if trimmed := strings.TrimSpace(existingBranch); trimmed != "" {
-			return trimmed, nil
-		}
-		if existingState != "" && existingState != export.CheckoutUnknown {
-			return "", nil
-		}
-		return strings.TrimSpace(fallbackBranch), nil
-	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return strings.TrimSpace(fallbackBranch), nil
 	}
-	return "", fmt.Errorf("reading session project identity branch: %w", err)
+	if err != nil {
+		return "", fmt.Errorf("reading session project identity branch: %w", err)
+	}
+	if trimmed := strings.TrimSpace(existingBranch); trimmed != "" {
+		return trimmed, nil
+	}
+	if existingState != "" && existingState != export.CheckoutUnknown {
+		return "", nil
+	}
+	return strings.TrimSpace(fallbackBranch), nil
 }
 
 // syncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
-// onto sessions.git_branch when the session row is still blank. Bumping
-// local_modified_at lets replica push windows re-select the healed session.
-// It reports whether sessions.git_branch was updated.
-func syncSessionGitBranchFromSnapshotTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	sessionID string,
-) (bool, error) {
+// onto a blank sessions.git_branch and bumps local_modified_at so replica push
+// windows re-select the session.
+func syncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return false, nil
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE sessions
-		SET git_branch = (
-				SELECT snap.git_branch
-				FROM session_project_identity_snapshots snap
-				WHERE snap.session_id = sessions.id
-			),
-			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id = ?
-		  AND git_branch = ''
-		  AND EXISTS (
-			SELECT 1
-			FROM session_project_identity_snapshots snap
-			WHERE snap.session_id = sessions.id
-			  AND snap.git_branch != ''
-		  )`, sessionID)
+		SET git_branch = (SELECT snap.git_branch FROM session_project_identity_snapshots snap WHERE snap.session_id = sessions.id),
+		    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ? AND git_branch = ''
+		  AND EXISTS (SELECT 1 FROM session_project_identity_snapshots snap WHERE snap.session_id = sessions.id AND snap.git_branch != '')`,
+		sessionID)
 	if err != nil {
 		return false, fmt.Errorf("syncing session git_branch from snapshot: %w", err)
 	}

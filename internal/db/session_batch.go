@@ -1055,17 +1055,10 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 			(write.IdentitySnapshotProject == nil || strings.TrimSpace(*write.IdentitySnapshotProject) != "") {
 			fallbackBranch = strings.TrimSpace(write.IdentityObservation.GitBranch)
 		}
-		resolvedBranch, err := resolveSessionGitBranchTx(
-			ctx,
-			func(ctx context.Context, query string, args ...any) rowScanner {
-				return tx.QueryRowContext(ctx, query, args...)
-			},
-			write.Session.ID, fallbackBranch,
-		)
-		if err != nil {
+		var err error
+		if write.Session.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, write.Session.ID, fallbackBranch); err != nil {
 			return sessionUpsertResult{}, err
 		}
-		write.Session.GitBranch = resolvedBranch
 	}
 
 	upsertResult, err := upsertSessionExec(
