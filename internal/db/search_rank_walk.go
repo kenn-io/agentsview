@@ -15,7 +15,20 @@ var searchTierMatches = 1 << 16
 // searchTierFloor returns the lowest rowid of the newest searchTierMatches
 // eligible matches when older ones exist. Smaller result sets keep one tier.
 func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, innerWhereSQL string, args []any) (int64, error) {
-	more, err := searchHasMorePostings(ctx, q, table, matchSQL, matchArg, searchTierMatches)
+	// The posting count bounds eligible matches before applying filters.
+	postingQuery := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
+	more, err := func() (bool, error) {
+		rows, err := q.QueryContext(ctx, postingQuery, matchArg, searchTierMatches)
+		if err != nil {
+			return false, fmt.Errorf("finding search postings: %w", err)
+		}
+		defer rows.Close()
+		more := rows.Next()
+		if err := rows.Err(); err != nil {
+			return false, fmt.Errorf("reading search postings: %w", err)
+		}
+		return more, nil
+	}()
 	if err != nil {
 		return 0, err
 	}
@@ -40,21 +53,6 @@ func searchTierFloor(ctx context.Context, q messageRowsQuerier, table, matchSQL 
 		return 0, fmt.Errorf("reading search tier: %w", err)
 	}
 	return floor, nil
-}
-
-// searchHasMorePostings checks whether a match has more than count postings.
-func searchHasMorePostings(ctx context.Context, q messageRowsQuerier, table, matchSQL string, matchArg any, count int) (bool, error) {
-	query := strings.ReplaceAll(`SELECT rowid FROM messages_fts WHERE `+matchSQL+` LIMIT 1 OFFSET ?`, "messages_fts", table)
-	rows, err := q.QueryContext(ctx, query, matchArg, count)
-	if err != nil {
-		return false, fmt.Errorf("finding search postings: %w", err)
-	}
-	defer rows.Close()
-	more := rows.Next()
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("reading search postings: %w", err)
-	}
-	return more, nil
 }
 
 // searchRankWalkMaxSessions bounds the sessions a walk binds into the page

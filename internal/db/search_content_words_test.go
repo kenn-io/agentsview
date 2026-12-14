@@ -551,6 +551,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		}
 		insertSession(t, d, id, project, func(s *Session) {
 			s.Agent = "claude"
+			s.MessageCount = 3
 			if i == 1 {
 				s.Agent = "codex"
 			}
@@ -574,14 +575,16 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 		name   string
 		filter ContentSearchFilter
 		cap    int64
+		stream bool
 	}{
-		{"archive stream", ContentSearchFilter{}, 1},
-		{"project stream", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000},
-		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000},
-		{"agent", ContentSearchFilter{Agent: "codex"}, 1},
-		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1},
-		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1},
-		{"empty", ContentSearchFilter{Agent: "absent"}, 1},
+		{"archive incomplete stream", ContentSearchFilter{}, 1, true},
+		{"archive complete stream", ContentSearchFilter{}, 1000, true},
+		{"project sparse scoped", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, false},
+		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000, false},
+		{"agent", ContentSearchFilter{Agent: "codex"}, 1, true},
+		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, true},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, true},
+		{"empty", ContentSearchFilter{Agent: "absent"}, 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordScopedIndexMaxMessages = tc.cap
@@ -621,8 +624,24 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				require.NoError(t, rows.Close())
 				var actual []string
 				for offset := 0; offset <= len(expected); offset += 2 {
+					_, err := snapshot.tx.ExecContext(t.Context(), `DROP TABLE IF EXISTS temp.content_word_rows`)
+					require.NoError(t, err)
 					matches, err := selectContentWordPage(t.Context(), snapshot.tx, f, q, filter, offset, 2)
 					require.NoError(t, err)
+					sessions, scopeMessages, _, err := listWordScopeSessions(t.Context(), snapshot.tx, filter, f.SessionID, 0)
+					require.NoError(t, err)
+					if len(sessions) > 0 {
+						var scopedRows int
+						require.NoError(t, snapshot.tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'content_word_rows'`).Scan(&scopedRows))
+						assert.Equal(t, !tc.stream, scopedRows == 1, mode)
+						ranks := make(map[string]int, len(sessions))
+						for i, s := range sessions {
+							ranks[s.id] = i
+						}
+						baseline, err := selectRankedWordPage(t.Context(), snapshot.tx, f, q, sessions, ranks, scopeMessages, where, args, offset, 2)
+						require.NoError(t, err)
+						assert.Equal(t, baseline, matches, mode)
+					}
 					for _, m := range matches {
 						actual = append(actual, fmt.Sprintf("%s:%d", m.SessionID, m.Ordinal))
 					}

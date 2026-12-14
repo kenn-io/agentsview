@@ -422,21 +422,17 @@ func queryIDSet(ctx context.Context, tx *sql.Tx, query string, args ...any) (map
 }
 
 // listWordScopeSessions lists sessions in filter's scope in the order
-// listScopeSessions gives, along with a rank map and summed message count.
-func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter, sessionID string, capMessages int64) ([]contentSession, map[string]int, int64, bool, error) {
+// listScopeSessions gives, along with the summed message count.
+func listWordScopeSessions(ctx context.Context, tx *sql.Tx, filter contentWordFilter, sessionID string, capMessages int64) ([]contentSession, int64, bool, error) {
 	sessions, complete, err := listScopeSessions(ctx, tx, filter.sessionsWhere, filter.sessionsArgs, sessionID, capMessages)
 	if err != nil {
-		return nil, nil, 0, false, err
+		return nil, 0, false, err
 	}
 	var totalMessages int64
 	for _, s := range sessions {
 		totalMessages += int64(max(s.messages, 0))
 	}
-	ranks := make(map[string]int, len(sessions))
-	for i, s := range sessions {
-		ranks[s.id] = i
-	}
-	return sessions, ranks, totalMessages, complete, nil
+	return sessions, totalMessages, complete, nil
 }
 
 // populateBatchTemp fills temp table content_word_batch from the covering
@@ -773,7 +769,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
 	}
-	sessions, sessionRank, scopeMessages, complete, err := listWordScopeSessions(ctx, tx, filter, f.SessionID, capMessages)
+	sessions, scopeMessages, complete, err := listWordScopeSessions(ctx, tx, filter, f.SessionID, capMessages)
 	if err != nil {
 		return nil, err
 	}
@@ -782,17 +778,15 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	}
 	where, whereArgs := filter.fullWhere(q)
 	if eligible {
-		stream := !complete
-		if complete {
-			more, err := searchHasMorePostings(ctx, tx, "messages_fts", "content MATCH ?", q.terms[0], int(scopeMessages))
-			if err != nil {
-				return nil, err
-			}
-			stream = !more
-		}
-		if stream {
+		var totalArchiveMessages int64
+		_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
+		if !complete || (totalArchiveMessages != 0 && scopeMessages*2 > totalArchiveMessages) {
 			return streamRankedWordPage(ctx, tx, f, q, filter, where, whereArgs, offset, need)
 		}
+	}
+	sessionRank := make(map[string]int, len(sessions))
+	for i, s := range sessions {
+		sessionRank[s.id] = i
 	}
 
 	// Fast path when a required quoted phrase is globally rare: its matching
