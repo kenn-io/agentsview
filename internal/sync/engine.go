@@ -12311,6 +12311,27 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 	}
 }
 
+// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// stale so the next sync performs a full replacing parse instead of
+// incrementally appending from the old file_size offset after an in-place
+// rewrite grows past the original file length.
+func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+	ctx context.Context, sessionID string,
+) error {
+	if e.forceParse || e.archiveStore != nil || sessionID == "" {
+		return nil
+	}
+	staleVersion := max(db.CurrentDataVersion()-1, 0)
+	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
+		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
+			return fmt.Errorf(
+				"mark preserved claude session %s stale: %w", sessionID, err,
+			)
+		}
+	}
+	return nil
+}
+
 func dataVersionForWrite(pw pendingWrite) int {
 	if !pw.needsRetry {
 		return db.CurrentDataVersion()
@@ -12689,8 +12710,18 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			return outcome
 		}
 		if verdict != sessionWriteOK {
-			if verdict == sessionWriteCwdFiltered {
+			switch verdict {
+			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWritePreservedNeedsFullReparse:
+				if err := e.markPreservedTruncatedClaudeForFullReparse(
+					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+				); err != nil {
+					outcome.err = err
+					outcome.failedSessions++
+					return outcome
+				}
 			}
 			continue
 		}
@@ -12919,6 +12950,7 @@ type sessionWriteVerdict int
 const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
+	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
 )
 
@@ -13038,6 +13070,13 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
+		if candidate.Parsed.Session.IsTruncated &&
+			ingest.IsClaudeFormatTranscript(
+				candidate.Parsed.Session.Agent,
+				candidate.Parsed.Session.File.Path,
+			) {
+			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
+		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -13207,8 +13246,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
-		if (prior == nil || len(prior.Messages) == 0) &&
-			hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) {
+		needsPrior := hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) ||
+			(candidate.Parsed.Session.IsTruncated &&
+				ingest.IsClaudeFormatTranscript(
+					agent, candidate.Parsed.Session.File.Path,
+				))
+		if (prior == nil || len(prior.Messages) == 0) && needsPrior {
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13851,8 +13894,24 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				continue
 			}
 			if item.verdict != sessionWriteOK {
-				if item.verdict == sessionWriteCwdFiltered {
+				switch item.verdict {
+				case sessionWriteOK, sessionWritePreserved:
+				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWritePreservedNeedsFullReparse:
+					if err := e.markPreservedTruncatedClaudeForFullReparse(
+						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+					); err != nil {
+						outcome.err = errors.Join(outcome.err, err)
+						outcome.failedSessions++
+						if errors.Is(err, context.Canceled) ||
+							errors.Is(err, context.DeadlineExceeded) {
+							return outcome
+						}
+						if !flushWrites() {
+							return outcome
+						}
+					}
 				}
 				continue
 			}
@@ -14024,6 +14083,13 @@ func (e *Engine) writeSessionFullWithResolver(
 		return err
 	}
 	if verdict != sessionWriteOK {
+		if verdict == sessionWritePreservedNeedsFullReparse {
+			if err := e.markPreservedTruncatedClaudeForFullReparse(
+				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+			); err != nil {
+				return err
+			}
+		}
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages

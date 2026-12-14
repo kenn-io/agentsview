@@ -135,6 +135,17 @@ func TestParseClaudeSession_UsageProbe(t *testing.T) {
 			results[0].Session.FirstMessage)
 	})
 
+	t.Run("defers /usage exclusion when the next prompt is truncated", func(t *testing.T) {
+		nextLine := testjsonl.ClaudeUserJSON("now fix the login bug", tsEarlyS1)
+		content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON(usageCmd, tsEarly)) + nextLine[:24]
+		path := createTestFile(t, "truncated-usage.jsonl", content)
+		results, excluded, err := claudeParseWithExclusions(t.Context(), path, "proj", "local")
+		require.NoError(t, err)
+		assert.Empty(t, excluded)
+		require.Len(t, results, 1)
+		assert.True(t, results[0].Session.IsTruncated)
+	})
+
 	t.Run("keeps a non-/usage command-only session", func(t *testing.T) {
 		content := testjsonl.ClaudeUserJSON(
 			"<command-name>/clear</command-name>\n<command-args></command-args>",

@@ -3,13 +3,18 @@
   "addLabels": ["dependencies"],
   "extends": ["config:recommended", "schedule:weekly", "github>kenn-io/actions//renovate/release-age"],
   "timezone": "America/New_York",
-  "enabledManagers": ["github-actions", "gomod", "npm"],
+  "enabledManagers": ["dockerfile", "github-actions", "gomod", "npm"],
   "osvVulnerabilityAlerts": true,
   "prCreation": "not-pending",
   "constraints": {
     "ghActionsLock": "v0.3.0"
   },
   "packageRules": [
+    {
+      "matchManagers": ["dockerfile"],
+      "groupName": "Dockerfile dependencies",
+      "groupSlug": "dockerfile-dependencies"
+    },
     {
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions dependencies",

@@ -85,7 +85,7 @@ type providerResultAdmission struct {
 	codexIdentities bool
 
 	kept []parser.ParseResult
-	// emitted holds only Session.ID and Session.File.Path of every admitted result.
+	// emitted holds Session.ID, IsTruncated, and Session.File.Path of every admitted result.
 	emitted                []parser.ParseResult
 	retries                []retryCause
 	firstHash              string
@@ -111,8 +111,9 @@ func (a *providerResultAdmission) admit(r parser.ParseResultOutcome) error {
 		a.firstHash = r.Result.Session.File.Hash
 	}
 	a.emitted = append(a.emitted, parser.ParseResult{Session: parser.ParsedSession{
-		ID:   r.Result.Session.ID,
-		File: parser.FileInfo{Path: r.Result.Session.File.Path},
+		ID:          r.Result.Session.ID,
+		IsTruncated: r.Result.Session.IsTruncated,
+		File:        parser.FileInfo{Path: r.Result.Session.File.Path},
 	}})
 	if r.DataVersion == parser.DataVersionNeedsRetry {
 		a.retries = append(a.retries, retryCause{
