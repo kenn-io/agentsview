@@ -486,10 +486,14 @@ When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
 trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
 preserves the archived session if the parsed messages form an unchanged prefix
 that would discard stored messages, or if a shorter file (`file_size` below the
-archived size) stopped inside the same tail assistant message
-(`claude_message_id` matches). Complete edits (`IsTruncated` false), diverged
-prefixes, valid branch changes, longer parses, and equal-length parses whose
-file grew replace the archive as usual.
+archived size) stopped inside the tail message or trailing `tool_result` line
+(matching the tail message or its `claude_message_id`). Comparisons project both
+sides under the active `archive_content` policy (`transcripts` or `usage`)
+without modifying the candidate, and allow `web_search_requests <= archived`
+because response-wide search counts come from later `tool_result` lines.
+Complete edits (`IsTruncated` false), diverged prefixes, valid branch changes,
+longer parses, and equal-length parses whose file grew replace the archive as
+usual.
 
 Preserving a truncated rewrite marks the live archived session stale
 (`data_version` below current) without modifying its messages, search index, or

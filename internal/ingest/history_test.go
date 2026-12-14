@@ -693,6 +693,73 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		Messages: []db.Message{u1, a1, u2, a2},
 	}
 
+	projectFor := func(policy config.ArchiveContent, msgs []db.Message) []db.Message {
+		_, projected := db.ProjectSessionForStoragePolicy(
+			db.Session{Agent: string(parser.AgentClaude)}, msgs, policy,
+		)
+		return projected
+	}
+
+	a1Tool := msg(
+		1, "assistant", "a1-tool", "u1", "m1", "2026-01-01T00:00:01Z",
+		"Checking\n[Bash]\n$ echo secretarg", 10,
+	)
+	a1Tool.HasToolUse = true
+	a1Tool.ToolCalls = []db.ToolCall{{
+		ToolUseID: "tu1", ToolName: "Bash", Category: "Bash",
+		InputJSON: `{"command":"echo secretarg"}`,
+		Rendering: "[Bash]\n$ echo secretarg",
+	}}
+	priorTranscriptsMsgs := projectFor(
+		config.ArchiveContentTranscripts, []db.Message{u1, a1Tool, u2, a2},
+	)
+	require.NotEqual(t, a1Tool.Content, priorTranscriptsMsgs[1].Content)
+
+	priorUsageFourMsgs := projectFor(
+		config.ArchiveContentUsage, []db.Message{u1, a1, u2, a2},
+	)
+	require.Empty(t, priorUsageFourMsgs[1].Content)
+	require.NotEqual(t, u1.SourceType, priorUsageFourMsgs[0].SourceType)
+
+	priorUsagePartMsgs := projectFor(
+		config.ArchiveContentUsage, []db.Message{u1, a1Part},
+	)
+
+	a1ToolResultArchived := msg(
+		1, "assistant", "a1-res", "u1", "", "2026-01-01T00:00:01Z",
+		"[Bash]", 10,
+	)
+	a1ToolResultArchived.HasToolUse = true
+	a1ToolResultArchived.ToolCalls = []db.ToolCall{{
+		ToolUseID: "tu-res", ToolName: "Bash", Category: "Bash",
+		ResultContent: "archived tool output",
+	}}
+	a1ToolResultMissing := msg(
+		1, "assistant", "a1-res", "u1", "", "2026-01-01T00:00:01Z",
+		"[Bash]", 10,
+	)
+	a1ToolResultMissing.HasToolUse = true
+	a1ToolResultMissing.ToolCalls = []db.ToolCall{{
+		ToolUseID: "tu-res", ToolName: "Bash", Category: "Bash",
+	}}
+
+	wsMsg := func(ord int, uuid, parentUUID, toolUseID, ts string, searches int) db.Message {
+		m := msg(ord, "assistant", uuid, parentUUID, "m-ws", ts, "[WebSearch]", 5)
+		m.HasToolUse = true
+		m.ToolCalls = []db.ToolCall{{
+			ToolUseID: toolUseID, ToolName: "WebSearch", Category: "Tool",
+		}}
+		m.TokenUsage = []byte(
+			`{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":` +
+				string(rune('0'+searches)) + `}}`,
+		)
+		return m
+	}
+	a1WS5 := wsMsg(1, "a1-ws", "u1", "tu-ws1", "2026-01-01T00:00:01Z", 5)
+	a2WS5 := wsMsg(2, "a2-ws", "u-res1", "tu-ws2", "2026-01-01T00:00:02Z", 5)
+	a1WS2 := wsMsg(1, "a1-ws", "u1", "tu-ws1", "2026-01-01T00:00:01Z", 2)
+	a2WS2 := wsMsg(2, "a2-ws", "u-res1", "tu-ws2", "2026-01-01T00:00:02Z", 2)
+
 	tests := []struct {
 		name       string
 		prior      *ingest.PriorSession
@@ -818,8 +885,121 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			wantPrior:  false,
 		},
 		{
-			name:       "preserves truncated prefix in usage-only archive",
-			prior:      priorFour,
+			name: "preserves truncated prefix in transcripts archive with redacted tool args",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 4, FileSize: new(int64(900)),
+				},
+				Messages: priorTranscriptsMsgs,
+			},
+			candidate:  []db.Message{u1, a1Tool},
+			fileSize:   420,
+			truncated:  true,
+			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentTranscripts},
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "accepts complete edit in transcripts archive without mutating candidate",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 4, FileSize: new(int64(900)),
+				},
+				Messages: priorTranscriptsMsgs,
+			},
+			candidate:  []db.Message{u1, a1Tool},
+			fileSize:   420,
+			truncated:  false,
+			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentTranscripts},
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name: "preserves equal count when rewrite cuts inside final tool_result without message id",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(700)),
+				},
+				Messages: []db.Message{u1, a1ToolResultArchived},
+			},
+			candidate:  []db.Message{u1, a1ToolResultMissing},
+			fileSize:   450,
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "preserves split WebSearch response cut inside later search result",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 3, FileSize: new(int64(900)),
+				},
+				Messages: []db.Message{u1, a1WS5, a2WS5},
+			},
+			candidate:  []db.Message{u1, a1WS2, a2WS2},
+			fileSize:   650,
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "preserves split WebSearch response followed by later turns",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 5, FileSize: new(int64(1200)),
+				},
+				Messages: []db.Message{u1, a1WS5, a2WS5, u2, a2},
+			},
+			candidate:  []db.Message{u1, a1WS2, a2WS2},
+			fileSize:   650,
+			truncated:  true,
+			wantAction: ingest.HistoryPreserve,
+			wantPrior:  true,
+		},
+		{
+			name: "accepts newer higher WebSearch count on growing file",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 3, FileSize: new(int64(650)),
+				},
+				Messages: []db.Message{u1, a1WS2, a2WS2},
+			},
+			candidate:  []db.Message{u1, a1WS5, a2WS5},
+			fileSize:   920,
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name: "accepts diverged higher WebSearch count on shorter prefix",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 5, FileSize: new(int64(1200)),
+				},
+				Messages: []db.Message{u1, a1WS2, a2WS2, u2, a2},
+			},
+			candidate:  []db.Message{u1, a1WS5, a2WS5},
+			fileSize:   650,
+			truncated:  true,
+			wantAction: ingest.HistoryReplace,
+			wantPrior:  false,
+		},
+		{
+			name: "preserves truncated prefix in usage-only archive",
+			prior: &ingest.PriorSession{
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 4, FileSize: new(int64(800)),
+				},
+				Messages: priorUsageFourMsgs,
+			},
 			candidate:  []db.Message{u1, a1},
 			fileSize:   420,
 			truncated:  true,
@@ -834,7 +1014,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 					ID: "session-1", Agent: string(parser.AgentClaude),
 					MessageCount: 2, FileSize: new(int64(350)),
 				},
-				Messages: []db.Message{u1, a1Part},
+				Messages: priorUsagePartMsgs,
 			},
 			candidate:  []db.Message{u1, a1Full},
 			fileSize:   632,
@@ -873,6 +1053,8 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			assert.Equal(t, tc.wantPrior, got.PriorContributed)
 			if tc.wantAction == ingest.HistoryPreserve {
 				assert.Equal(t, tc.prior.Messages, got.Candidate.Messages)
+			} else {
+				assert.Equal(t, tc.candidate, got.Candidate.Messages)
 			}
 		})
 	}

@@ -8,10 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func claudeUsageAssistantJSON(
@@ -408,6 +410,19 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	require.NotNil(t, forkSess, "expected DAG fork session")
 	assert.Nil(t, forkSess.SourceMissingAt)
 
+	// Demote the fork below CurrentDataVersion so stale-fork cleanup selects
+	// it whenever a non-truncated parse omits it. SyncAll above already
+	// baselined the active source ownership for both sessions.
+	require.NoError(t, env.db.SetSessionDataVersion(
+		t.Context(), forkID, db.CurrentDataVersion()-1,
+	))
+	require.NotNil(t, forkSess.FilePath)
+	staleIDs, err := env.db.ListStaleForkSessionIDsByFilePath(
+		t.Context(), *forkSess.FilePath, forkSess.Agent,
+	)
+	require.NoError(t, err)
+	require.Equal(t, []string{forkID}, staleIDs)
+
 	// Truncated rewrite cuts the file off before the fork branch.
 	torn := testjsonl.JoinJSONL(lines[0], lines[1]) + lines[2][:32]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
@@ -420,4 +435,128 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	require.NotNil(t, forkSess)
 	assert.Nil(t, forkSess.SourceMissingAt)
 	assertMessageContent(t, env.db, forkID, "fork prompt", "fork reply")
+
+	// A complete rewrite omitting the stale fork tombstones it once its source
+	// ownership baseline is re-established, confirming the fixture exercises
+	// stale-fork cleanup when the parse is not truncated.
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0], lines[1])), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	env.engine.SyncAll(t.Context(), nil)
+	forkSess, err = env.db.GetSessionFull(t.Context(), forkID)
+	require.NoError(t, err)
+	require.NotNil(t, forkSess)
+	assert.NotNil(t, forkSess.SourceMissingAt)
+}
+
+func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	env.db.SetArchiveContent(config.ArchiveContentTranscripts)
+	t.Cleanup(env.engine.Close)
+
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "run command", "2026-01-01T00:00:00Z", "u1", ""),
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m1","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Running check."},{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"echo secretarg"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`,
+		testjsonl.ClaudeEntryJSON("user", "follow up", "2026-01-01T00:00:03Z", "u3", "u2"),
+		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "later reply kept", 15),
+	}
+	path := env.writeClaudeSession(t, "proj", "transcripts-tools.jsonl", testjsonl.JoinJSONL(lines...))
+	env.engine.SyncAll(t.Context(), nil)
+
+	msgs, err := env.db.GetAllMessages(t.Context(), "transcripts-tools")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.NotContains(t, msgs[1].Content, "secretarg")
+	assert.Equal(t, "later reply kept", msgs[3].Content)
+
+	// Truncated rewrite cuts off after the tool turn; redacted stored prefix
+	// must still match the freshly parsed unredacted prefix.
+	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2]) + lines[3][:24]
+	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+
+	msgs, err = env.db.GetAllMessages(t.Context(), "transcripts-tools")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "later reply kept", msgs[3].Content)
+}
+
+func TestClaudeTruncatedRewriteCutInsideFinalToolResultPreservesOutputAndSearch(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	t.Cleanup(env.engine.Close)
+
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "run build", "2026-01-01T00:00:00Z", "u1", ""),
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"make build"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"build output with uniqueresultmarker"}]}}`,
+	}
+	path := env.writeClaudeSession(t, "proj", "final-tool-result.jsonl", testjsonl.JoinJSONL(lines...))
+	env.engine.SyncAll(t.Context(), nil)
+
+	assertToolResultIntact := func(label string) {
+		t.Helper()
+		msgs, err := env.db.GetAllMessages(t.Context(), "final-tool-result")
+		require.NoError(t, err, label)
+		require.Len(t, msgs, 2, label)
+		require.Len(t, msgs[1].ToolCalls, 1, label)
+		assert.Contains(t, msgs[1].ToolCalls[0].ResultContent, "uniqueresultmarker", label)
+
+		page, err := env.db.SearchContent(t.Context(), db.ContentSearchFilter{
+			Pattern:        "uniqueresultmarker",
+			Sources:        []string{"tool_result"},
+			IncludeOneShot: true,
+		})
+		require.NoError(t, err, label)
+		assert.Len(t, page.Matches, 1, label)
+	}
+
+	assertToolResultIntact("initial sync")
+
+	// Rewrite cuts off inside the final tool_result line. Pairing keeps
+	// message count at 2, while file_size shrinks below the archive.
+	torn := testjsonl.JoinJSONL(lines[0], lines[1]) + lines[2][:40]
+	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+
+	assertToolResultIntact("after rewrite cut inside final tool_result")
+}
+
+func TestClaudeTruncatedRewriteCutInsideLaterWebSearchPreservesSearchCount(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	t.Cleanup(env.engine.Close)
+
+	lines := []string{
+		testjsonl.ClaudeEntryJSON("user", "search docs", "2026-01-01T00:00:00Z", "u1", ""),
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"msg_ws","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"toolu_s1","name":"WebSearch","input":{"query":"first"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s1","content":"hits one"}]},"toolUseResult":{"query":"first","searchCount":2}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","uuid":"a2","parentUuid":"u2","message":{"id":"msg_ws","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"toolu_s2","name":"WebSearch","input":{"query":"second"}}],"usage":{"input_tokens":10,"output_tokens":5,"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:04Z","uuid":"u3","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s2","content":"hits two"}]},"toolUseResult":{"query":"second","searchCount":3}}`,
+		testjsonl.ClaudeEntryJSON("user", "summarize", "2026-01-01T00:00:05Z", "u4", "u3"),
+		claudeUsageAssistantJSON("a3", "u4", "msg_done", "2026-01-01T00:00:06Z", "final search summary", 12),
+	}
+	path := env.writeClaudeSession(t, "proj", "split-websearch.jsonl", testjsonl.JoinJSONL(lines...))
+	env.engine.SyncAll(t.Context(), nil)
+
+	assertSearchArchiveIntact := func(label string) {
+		t.Helper()
+		msgs, err := env.db.GetAllMessages(t.Context(), "split-websearch")
+		require.NoError(t, err, label)
+		require.Len(t, msgs, 5, label)
+		assert.Equal(t, int64(5), usagefacts.ParseTokenUsage(string(msgs[1].TokenUsage)).WebSearchRequests, label)
+		assert.Equal(t, int64(5), usagefacts.ParseTokenUsage(string(msgs[2].TokenUsage)).WebSearchRequests, label)
+		assert.Equal(t, "final search summary", msgs[4].Content, label)
+	}
+
+	assertSearchArchiveIntact("initial sync")
+
+	// Cut inside the second WebSearch tool_result line: the parser lowers
+	// response-wide web_search_requests from 5 to 2 on a1 and a2.
+	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2], lines[3]) + lines[4][:40]
+	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+
+	assertSearchArchiveIntact("after rewrite cut inside second WebSearch result")
 }
