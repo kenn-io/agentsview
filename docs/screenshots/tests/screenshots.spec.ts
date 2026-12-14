@@ -12,8 +12,10 @@ const CAPTURE_NOW = new Date(process.env.SCREENSHOT_NOW);
 if (!Number.isFinite(CAPTURE_NOW.getTime())) throw new Error('Invalid capture clock');
 const FULL = { width: 1440, height: 900 };
 // Query latency is measured with performance.now(), independently of the fixed clock.
+// Overlay scrollbars fade out 900ms after programmatic scrolls (such as revealing
+// the active session in the sidebar), so hide them for reproducible captures.
 const CAPTURE_STYLE = `
-  .session-id, .kit-refresh-control__text { visibility: hidden !important; }
+  .session-id, .kit-refresh-control__text, .kit-scrollbar { visibility: hidden !important; }
 `;
 const PG_BASE_URL = process.env.PG_BASE_URL || '';
 
@@ -35,16 +37,30 @@ test.beforeEach(async ({ page }) => {
   page.on('requestfailed', done);
 });
 
-// Wait until the page has had no API request in flight for a short quiet
-// period, then for fonts and two rendered frames, so charts drawn from the
-// last response are on screen. Every screenshot waits for this, because
-// captures run in parallel and a busy server answers more slowly.
+// Wait until the page has had no API request in flight for longer than the
+// 300ms live-refresh debounce, any visible sidebar has finished loading and
+// hydrating its visible rows, and fonts plus two rendered frames have painted.
+// Every screenshot waits for this, because captures run in parallel and a busy
+// server answers more slowly.
 async function settle(page: Page) {
   const requests = inFlight.get(page)!;
+  const sidebar = page.locator('.session-list-scroll');
   let quietSince = Date.now();
   for (;;) {
-    if (requests.size > 0) quietSince = Date.now();
-    else if (Date.now() - quietSince >= 200) break;
+    if (requests.size > 0) {
+      quietSince = Date.now();
+    } else if (Date.now() - quietSince >= 350) {
+      const sidebarPending = await sidebar.evaluateAll((nodes) =>
+        nodes.some(
+          (el) =>
+            el.getBoundingClientRect().height > 0 &&
+            (el.getAttribute('data-sidebar-loaded') !== 'true' ||
+              el.getAttribute('data-visible-hydrated') !== 'true')
+        )
+      );
+      if (!sidebarPending && requests.size === 0) break;
+      quietSince = Date.now();
+    }
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   await page.evaluate(async () => {
@@ -144,11 +160,54 @@ async function setDateRange1Y(page: Page) {
   }
 }
 
+async function waitForSidebarReady(page: Page) {
+  const sidebar = page.locator('.session-list-scroll');
+  await expect(sidebar).toHaveAttribute('data-sidebar-loaded', 'true', { timeout: 15_000 });
+  await expect(sidebar).toHaveAttribute('data-visible-hydrated', 'true', { timeout: 15_000 });
+  await expect(page.locator('.session-list-header .loading-indicator')).toBeHidden({
+    timeout: 15_000,
+  });
+}
+
+async function openSessionView(
+  page: Page,
+  sessionId: string,
+  options: { query?: string; waitForUsage?: boolean } = {}
+) {
+  const query = options.query ? `?${options.query}` : '';
+  await page.goto(`/sessions/${encodeURIComponent(sessionId)}${query}`);
+  const list = page.locator('.message-list-scroll');
+  await expect(list).toHaveAttribute('data-messages-session-id', sessionId, { timeout: 15_000 });
+  await expect(list).toHaveAttribute('data-loaded', 'true', { timeout: 15_000 });
+  await expect(page.locator('.message').first()).toBeVisible({ timeout: 15_000 });
+  if (options.waitForUsage !== false) {
+    await expect(page.locator('.session-breadcrumb')).toHaveAttribute(
+      'data-usage-loaded',
+      'true',
+      { timeout: 15_000 }
+    );
+  }
+  await waitForSidebarReady(page);
+  await expect(page.locator('.session-item.active')).toBeVisible({ timeout: 15_000 });
+  await settle(page);
+}
+
 async function selectFirstSession(page: Page) {
-  const items = page.locator('.session-item');
-  await items.first().click();
-  await page.waitForSelector('.message', { timeout: 10_000 });
-  await page.waitForTimeout(1000);
+  const first = page.locator('.session-item').first();
+  const id = await first.getAttribute('data-session-id');
+  await first.click();
+  const list = page.locator('.message-list-scroll');
+  if (id) {
+    await expect(list).toHaveAttribute('data-messages-session-id', id, { timeout: 10_000 });
+  }
+  await expect(list).toHaveAttribute('data-loaded', 'true', { timeout: 10_000 });
+  await expect(page.locator('.message').first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.session-breadcrumb')).toHaveAttribute(
+    'data-usage-loaded',
+    'true',
+    { timeout: 10_000 }
+  );
+  await settle(page);
 }
 
 // Sessions holding only hook output appear in the sidebar but render
@@ -174,9 +233,7 @@ async function openSessionWithMessages(item: Locator): Promise<boolean> {
 }
 
 async function selectRichSession(page: Page) {
-  await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.rich.session_id));
-  await page.waitForSelector('.message', { timeout: 10_000 });
-  await page.waitForTimeout(1000);
+  await openSessionView(page, CORPUS.targets.rich.session_id);
 }
 
 // ── Dashboard / Analytics ───────────────────────────────
@@ -1057,10 +1114,7 @@ test.describe('Message viewer', () => {
       (session: { id: string }) => !session.id.includes('~')
     );
     expect(session, 'fixture needs a local Codex session').toBeDefined();
-    await page.goto(`/sessions/${encodeURIComponent(session.id)}`);
-    await expect(page.locator('.message').first()).toBeVisible({
-      timeout: 10_000,
-    });
+    await openSessionView(page, session.id);
 
     const resumeButton = page.locator('.resume-btn');
     await expect(resumeButton).toBeVisible({ timeout: 5_000 });
@@ -1090,8 +1144,7 @@ test.describe('Message viewer', () => {
         url: url.href.replace(encodeURIComponent(remote.id), encodeURIComponent(source.id)),
       });
     });
-    await page.goto(`/sessions/${encodeURIComponent(remote.id)}`);
-    await expect(page.locator('.message').first()).toBeVisible();
+    await openSessionView(page, remote.id);
     await expect(page.locator('.cost-badge')).toBeVisible();
     await page.locator('.resume-btn').click();
     const menu = page.locator('.open-menu');
@@ -1101,9 +1154,7 @@ test.describe('Message viewer', () => {
   });
 
   test('thinking blocks', async ({ page }) => {
-    await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.thinking.session_id));
-    await page.waitForSelector('.message', { timeout: 15_000 });
-    await page.waitForTimeout(500);
+    await openSessionView(page, CORPUS.targets.thinking.session_id);
 
     // Surface a thinking block, scrolling the virtualized transcript if needed.
     let thinking = page.locator('.thinking-block').first();
@@ -1165,7 +1216,9 @@ test.describe('Message viewer', () => {
 
   test('formatted tool output', async ({ page }) => {
     const target = CORPUS.targets.tool_output;
-    await page.goto('/sessions/' + encodeURIComponent(target.session_id) + '?msg=' + target.message_ordinal);
+    await openSessionView(page, target.session_id, {
+      query: `msg=${target.message_ordinal}`,
+    });
     const toolScope = page.locator('.virtual-row.selected');
     await expect(toolScope).toBeVisible({ timeout: 15_000 });
 
@@ -1299,9 +1352,8 @@ test.describe('Message viewer', () => {
   });
 
   test('copy button on code block', async ({ page }) => {
-    await page.goto('/sessions/' + encodeURIComponent(CORPUS.targets.code_block.session_id));
+    await openSessionView(page, CORPUS.targets.code_block.session_id);
     await page.waitForSelector('.code-block', { timeout: 15_000 });
-    await page.waitForTimeout(500);
 
     // Capture just the top of a code block where the copy
     // button lives (CopyButton is absolutely positioned at
@@ -1580,8 +1632,7 @@ test.describe('Recall and Quality', () => {
           `/api/v1/sessions/${encodeURIComponent(session.id)}/usage?rollup=true`
         )
       ).json();
-      await page.goto(`/sessions/${encodeURIComponent(session.id)}`);
-      await expect(page.locator('.message').first()).toBeVisible();
+      await openSessionView(page, session.id);
       if ((usage.breakdown_count ?? 0) > 0) {
         await expect(page.locator('.usage-breakdown')).toBeVisible();
       }
@@ -2490,8 +2541,7 @@ test.describe('Session intelligence', () => {
       }
     }
     expect(sessionId, 'fixture needs a session with observed tool sequences').not.toBe('');
-    await page.goto(`/sessions/${encodeURIComponent(sessionId)}`);
-    await expect(page.locator('.message').first()).toBeVisible({ timeout: 10_000 });
+    await openSessionView(page, sessionId);
     await page.getByTitle('Session health and tool sequences', { exact: true }).click();
     const panel = page.locator('.tool-sequences-panel');
     await expect(panel.locator('.sequence-row').first()).toBeVisible();

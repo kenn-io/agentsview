@@ -222,6 +222,14 @@
     return ids;
   }
 
+  let pendingHydrationIds = $derived(hydrationIdsForItems(visibleItems));
+  let sidebarLoaded = $derived(
+    sessions.sidebarIndexVersion > 0 && !sessions.loading,
+  );
+  let visibleHydrated = $derived(
+    sidebarLoaded && pendingHydrationIds.length === 0,
+  );
+
   function requestHydration(ids: string[], version: number) {
     if (ids.length === 0) return;
     void sessions.hydrateVisibleSessions(ids, version);
@@ -238,9 +246,103 @@
     return () => ro.disconnect();
   });
 
+  // Scroll to the active session when it changes (e.g. from
+  // the command palette or a direct deep link). Expands
+  // collapsed groups and scrolls the item into view. Waits
+  // for an in-flight sidebar load and re-runs once the first
+  // sidebar index lands so a single-row deep-link fetch does
+  // not latch scrollTop = 0 before the full list arrives.
+  // Ignores later displayItems rebuilds so collapsing a group
+  // containing the active session stays collapsed.
+  let prevRevealedId: string | null = null;
+  let prevRevealedIndexed = false;
+  $effect(() => {
+    const activeId = sessions.activeSessionId;
+    if (!activeId) {
+      prevRevealedId = null;
+      prevRevealedIndexed = false;
+      return;
+    }
+    const indexed = sessions.sidebarIndexVersion > 0;
+    if (activeId === prevRevealedId && (prevRevealedIndexed || !indexed)) {
+      return;
+    }
+    if (sessions.loading) return;
+    if (!containerRef) return;
+    // Read displayItems inside the effect so Svelte tracks
+    // it — needed to re-run after a group expansion.
+    const items = displayItems;
+    // Try to find the exact child row first (when expanded).
+    let item = items.find(
+      (it) =>
+        it.type === "session" &&
+        it.isChild &&
+        it.session?.id === activeId,
+    );
+    // Fall back to the parent row only if the active session
+    // IS the primary (visible as the root row). If it's a
+    // child hidden in a collapsed subgroup, fall through to
+    // the auto-expand path below instead.
+    if (!item) {
+      item = items.find(
+        (it) =>
+          it.type === "session" &&
+          !it.isChild &&
+          it.group?.primarySessionId === activeId,
+      );
+    }
+    if (!item) {
+      // Session may be hidden in a collapsed group section.
+      // Expand it — the effect will re-run when displayItems
+      // updates, and prevRevealedId is still unset so the
+      // second pass will proceed to scroll.
+      if (groupMode !== "none") {
+        for (const section of groupSections) {
+          const owns = section.groups.some((g) =>
+            g.sessions.some((s) => s.id === activeId),
+          );
+          if (owns && collapsed.has(section.label)) {
+            toggleGroup(section.label);
+            return;
+          }
+        }
+      }
+      // Session may be inside a collapsed continuation chain.
+      // Auto-expand the parent group and relevant sub-groups.
+      for (const g of groups) {
+        const match = g.sessions.find((s) => s.id === activeId);
+        if (!match) continue;
+        if (match.id === g.primarySessionId) break; // already primary
+        // Expand the group and sub-groups only when a key is new.
+        const keys = [g.key, `subagent:${g.key}`, `team:${g.key}`];
+        if (keys.some((key) => !expandedGroups.has(key))) {
+          expandedGroups = new Set([...expandedGroups, ...keys]);
+        }
+        return;
+      }
+      return;
+    }
+    // Item found — mark as revealed so subsequent
+    // displayItems rebuilds don't re-trigger.
+    prevRevealedId = activeId;
+    prevRevealedIndexed = indexed;
+    const clientHeight = containerRef.clientHeight;
+    const itemBottom = item.top + item.height;
+    const viewTop = containerRef.scrollTop;
+    const viewBottom = viewTop + clientHeight;
+    if (item.top >= viewTop && itemBottom <= viewBottom) return;
+    const maxTop = Math.max(0, totalSize - clientHeight);
+    const nextTop = Math.min(
+      maxTop,
+      Math.max(0, item.top - clientHeight / 2 + item.height / 2),
+    );
+    containerRef.scrollTop = nextTop;
+    scrollTop = nextTop;
+  });
+
   $effect(() => {
     const version = sessions.sidebarIndexVersion;
-    requestHydration(hydrationIdsForItems(visibleItems), version);
+    requestHydration(pendingHydrationIds, version);
   });
 
   $effect(() => {
@@ -326,86 +428,6 @@
       scrollTop = containerRef.scrollTop;
     });
   }
-
-  // Scroll to the active session when it changes (e.g. from
-  // the command palette). Expands collapsed agent groups and
-  // scrolls the item into view. Only fires on selection
-  // changes, not on displayItems rebuilds, so collapsing a
-  // group containing the active session stays collapsed.
-  let prevRevealedId: string | null = null;
-  $effect(() => {
-    const activeId = sessions.activeSessionId;
-    if (!activeId) {
-      prevRevealedId = null;
-      return;
-    }
-    if (activeId === prevRevealedId) return;
-    if (!containerRef) return;
-    // Read displayItems inside the effect so Svelte tracks
-    // it — needed to re-run after a group expansion.
-    const items = displayItems;
-    // Try to find the exact child row first (when expanded).
-    let item = items.find(
-      (it) =>
-        it.type === "session" &&
-        it.isChild &&
-        it.session?.id === activeId,
-    );
-    // Fall back to the parent row only if the active session
-    // IS the primary (visible as the root row). If it's a
-    // child hidden in a collapsed subgroup, fall through to
-    // the auto-expand path below instead.
-    if (!item) {
-      item = items.find(
-        (it) =>
-          it.type === "session" &&
-          !it.isChild &&
-          it.group?.primarySessionId === activeId,
-      );
-    }
-    if (!item) {
-      // Session may be hidden in a collapsed group section.
-      // Expand it — the effect will re-run when displayItems
-      // updates, and prevRevealedId is still unset so the
-      // second pass will proceed to scroll.
-      if (groupMode !== "none") {
-        for (const section of groupSections) {
-          const owns = section.groups.some((g) =>
-            g.sessions.some((s) => s.id === activeId),
-          );
-          if (owns && collapsed.has(section.label)) {
-            toggleGroup(section.label);
-            return;
-          }
-        }
-      }
-      // Session may be inside a collapsed continuation chain.
-      // Auto-expand the parent group and relevant sub-groups.
-      for (const g of groups) {
-        const match = g.sessions.find((s) => s.id === activeId);
-        if (!match) continue;
-        if (match.id === g.primarySessionId) break; // already primary
-        // Expand the group and sub-groups only when a key is new.
-        const keys = [g.key, `subagent:${g.key}`, `team:${g.key}`];
-        if (keys.some((key) => !expandedGroups.has(key))) {
-          expandedGroups = new Set([...expandedGroups, ...keys]);
-        }
-        return;
-      }
-      return;
-    }
-    // Item found — mark as revealed so subsequent
-    // displayItems rebuilds don't re-trigger.
-    prevRevealedId = activeId;
-    const itemBottom = item.top + item.height;
-    const viewTop = containerRef.scrollTop;
-    const viewBottom = viewTop + containerRef.clientHeight;
-    if (item.top >= viewTop && itemBottom <= viewBottom) return;
-    containerRef.scrollTop = Math.max(
-      0,
-      item.top - containerRef.clientHeight / 2 + item.height / 2,
-    );
-  });
 
   onDestroy(() => {
     detachSidebar?.();
@@ -533,6 +555,8 @@
 <div
   class="session-list-scroll"
   bind:this={containerRef}
+  data-sidebar-loaded={sidebarLoaded}
+  data-visible-hydrated={visibleHydrated}
   onscroll={handleScroll}
   {@attach overlayScrollbars({ axis: "y", host: listFrameRef })}
 >

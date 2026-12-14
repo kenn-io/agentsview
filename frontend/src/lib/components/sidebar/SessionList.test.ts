@@ -991,6 +991,193 @@ describe("SessionList visible hydration", () => {
 
     expect(loadMore).not.toHaveBeenCalled();
   });
+
+  it("scrolls to the deep-linked session when navigateToSession finishes before sidebar load", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    const hydrate = vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    // navigateToSession resolves first with a 1-row list while sidebar-index is still loading.
+    const target = makeSession({
+      id: "s25",
+      display_name: "Session 25",
+      started_at: "2024-01-01T00:25:00Z",
+      ended_at: "2024-01-01T00:25:00Z",
+      is_index_only: false,
+    });
+    sessions.activeSessionId = "s25";
+    sessions.details.set("s25", target);
+    sessions.sessions = [target];
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.dataset.sidebarLoaded).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Full sidebar index lands with s25 below the fold.
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.dataset.sidebarLoaded).toBe("true");
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+    expect(hydrate.mock.calls.some(([ids]) => ids.includes("s24") || ids.includes("s26"))).toBe(
+      true,
+    );
+  });
+
+  it("lands at the same scroll position when sidebar load finishes before navigateToSession", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+
+    // navigateToSession hydrates detail afterward; scroll position stays identical.
+    sessions.details.set(
+      "s25",
+      makeSession({ id: "s25", first_message: "Hydrated title", is_index_only: false }),
+    );
+    await tick();
+
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+  });
+
+  it("expands a deep-linked child group when navigateToSession finishes before sidebar load", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const worker = makeSession({
+      id: "worker",
+      first_message: "Worker",
+      parent_session_id: "launcher",
+      relationship_type: "subagent",
+      started_at: "2024-01-01T00:00:30Z",
+      is_index_only: false,
+    });
+    sessions.activeSessionId = "worker";
+    sessions.details.set("worker", worker);
+    sessions.sessions = [worker];
+    await tick();
+
+    sessions.sessions = [
+      makeSession({ id: "launcher", first_message: "Launcher", is_index_only: true }),
+      { ...worker, is_index_only: true },
+    ];
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+    await tick();
+
+    expect(document.querySelector('[data-session-id="worker"].active')).not.toBeNull();
+  });
+
+  it("does not re-scroll on later sidebar refreshes after the user scrolls away", async () => {
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+
+    // User scrolls back to top.
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    await Promise.resolve();
+    await tick();
+    expect(scroller.scrollTop).toBe(0);
+
+    // Live refresh reloads the sidebar index.
+    sessions.loading = true;
+    await tick();
+    sessions.sidebarIndexVersion++;
+    sessions.loading = false;
+    await tick();
+
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("marks visible rows hydrated only after sidebar load and visible detail hydration finish", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.dataset.sidebarLoaded).toBe("false");
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.sessions = [
+      makeSession({ id: "row-a", is_index_only: true }),
+      makeSession({ id: "row-b", is_index_only: true }),
+    ];
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+
+    expect(scroller.dataset.sidebarLoaded).toBe("true");
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.details.set("row-a", makeSession({ id: "row-a", first_message: "Row A" }));
+    await tick();
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.details.set("row-b", makeSession({ id: "row-b", first_message: "Row B" }));
+    await tick();
+    expect(scroller.dataset.visibleHydrated).toBe("true");
+  });
 });
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
