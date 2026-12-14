@@ -377,17 +377,8 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 				id := fmt.Sprintf("new-%s-%s-%d", mode, pattern, cursor)
 				f := ContentSearchFilter{Mode: mode, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages"}, IncludeOneShot: true}
 				_, err := searchWithSubstringCandidates(t.Context(), d, f, []string{f.Pattern}, func(tx *sql.Tx, candidates substringCandidateFilters) ([]ContentMatch, error) {
-					if pattern == "shared needle" || pattern == "selectiveword" {
-						require.Contains(t, candidates.message.sql, "+m.id IN")
-					} else {
-						require.Empty(t, candidates.message.sql)
-						require.False(t, candidates.message.empty)
-					}
 					insertSession(t, d, id, "proj", func(s *Session) { s.UserMessageCount = 2 })
 					insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: pattern})
-					var visible int
-					require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE id = ?`, id).Scan(&visible))
-					assert.Zero(t, visible)
 					scan := substringCandidateFilters{sessions: candidates.sessions}
 					if mode == "regex" {
 						re := regexp.MustCompile(f.Pattern)

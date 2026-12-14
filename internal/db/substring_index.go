@@ -680,7 +680,8 @@ const toolSubstringGrowthFactor = 16
 
 // substringCandidates returns conditions for rows that may contain the
 // literals, ignoring case. A branch scans when its index is unavailable, the
-// literal is too short, or candidates exceed a quarter of its scoped rows.
+// literal is too short, candidates exceed a quarter of its scoped rows, or a
+// tool candidate list exceeds toolLimit (4 million in production).
 // Candidate counts use the whole index; tool thresholds use the session scope.
 // The limits are parameters so tests can exercise sizing with small fixtures.
 func (db *DB) substringCandidates(
