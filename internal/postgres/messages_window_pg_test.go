@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -166,13 +167,14 @@ func checkMCPVisibleDialogue(t *testing.T, store *Store) {
 	require.False(t, res.IsError, "%+v", res.Content)
 	page, ok := res.StructuredContent.(map[string]any)
 	require.True(t, ok, "structured content: %T", res.StructuredContent)
-	assert.EqualValues(t, 1, page["filtered"])
-	assert.Equal(t, []any{
-		map[string]any{"ordinal": float64(0), "role": "user", "content": "question"},
-		map[string]any{"ordinal": float64(1), "role": "assistant", "content": "Answer."},
-		map[string]any{"ordinal": float64(3), "role": "assistant", "content": "[Thinking] old plan. Legacy.", "gap": "visible_text_unavailable"},
-		map[string]any{"ordinal": float64(4), "role": "assistant", "content": "unclassified stored text", "gap": "visible_text_unavailable"},
-	}, page["messages"])
+	got, err := json.Marshal(map[string]any{"filtered": page["filtered"], "messages": page["messages"]})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"filtered": 1, "messages": [
+		{"ordinal": 0, "role": "user", "content": "question"},
+		{"ordinal": 1, "role": "assistant", "content": "Answer."},
+		{"ordinal": 3, "role": "assistant", "content": "[Thinking] old plan. Legacy.", "gap": "visible_text_unavailable"},
+		{"ordinal": 4, "role": "assistant", "content": "unclassified stored text", "gap": "visible_text_unavailable"}
+	]}`, string(got))
 }
 
 // TestPGGetMessagesWindow_AroundMidSession mirrors
