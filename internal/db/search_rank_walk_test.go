@@ -187,7 +187,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 		check := func(table, match string, expectedQueries int, expectedFloor int64) {
 			t.Helper()
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`})
+			floor, err := searchTierFloor(ctx, q, table, match, `"boundaryword"`, match, []any{`"boundaryword"`}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, expectedFloor, floor)
 			assert.Equal(t, expectedQueries, q.queries)
@@ -225,7 +225,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 			args := append([]any{`"eligibleword"`}, tc.filterArgs...)
 			where := tc.match + ` AND s2.deleted_at IS NULL AND m2.is_system = 0` + tc.filter
 			q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args)
+			floor, err := searchTierFloor(ctx, q, "messages_fts", tc.match, `"eligibleword"`, where, args, nil)
 			require.NoError(t, err)
 			assert.Equal(t, 2, q.queries)
 			if len(args) > 1 {
@@ -245,7 +245,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 	})
 	t.Run("small posting list excludes hidden and deleted matches", func(t *testing.T) {
 		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`})
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"smallword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0`, []any{`"smallword"`}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
 		assert.Equal(t, 1, q.queries)
@@ -275,7 +275,7 @@ func TestSearchRankWalkTiers(t *testing.T) {
 			('page-a', 1, 'user', 'pageword pageword pageword', 1)`)
 		require.NoError(t, err)
 		q := &tierQueryCounter{messageRowsQuerier: d.getReader()}
-		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"})
+		floor, err := searchTierFloor(ctx, q, "messages_fts", `messages_fts.rendered MATCH ?`, `"pageword"`, `messages_fts.rendered MATCH ? AND s2.deleted_at IS NULL AND m2.is_system = 0 AND s2.project = ? AND s2.started_at >= ?`, []any{`"pageword"`, "pages", "2026-06-01"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(math.MinInt64), floor)
 		assert.Equal(t, 1, q.queries)
