@@ -686,7 +686,10 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 	a1Longer := msg(1, "assistant", "a1-long", "a1-part", "m1", "2026-01-01T00:00:02Z", "partial and more", 20)
 
 	priorFour := &ingest.PriorSession{
-		Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 4},
+		Session: db.Session{
+			ID: "session-1", Agent: string(parser.AgentClaude),
+			MessageCount: 4, FileSize: new(int64(800)),
+		},
 		Messages: []db.Message{u1, a1, u2, a2},
 	}
 
@@ -694,6 +697,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		name       string
 		prior      *ingest.PriorSession
 		candidate  []db.Message
+		fileSize   int64
 		truncated  bool
 		options    ingest.ContentOptions
 		wantAction ingest.HistoryAction
@@ -703,6 +707,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			name:       "preserves shorter unchanged prefix",
 			prior:      priorFour,
 			candidate:  []db.Message{u1, a1},
+			fileSize:   420,
 			truncated:  true,
 			wantAction: ingest.HistoryPreserve,
 			wantPrior:  true,
@@ -711,6 +716,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			name:       "preserves empty truncated parse over archived messages",
 			prior:      priorFour,
 			candidate:  nil,
+			fileSize:   32,
 			truncated:  true,
 			wantAction: ingest.HistoryPreserve,
 			wantPrior:  true,
@@ -718,43 +724,59 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		{
 			name: "preserves shorter prefix ending in earlier streaming chunk",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 4},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 4, FileSize: new(int64(900)),
+				},
 				Messages: []db.Message{u1, a1Longer, u2, a2},
 			},
 			candidate:  []db.Message{u1, a1Part},
+			fileSize:   350,
 			truncated:  true,
 			wantAction: ingest.HistoryPreserve,
 			wantPrior:  true,
 		},
 		{
-			name: "preserves equal count when tail chunk is strictly older with same text",
+			name: "preserves equal count when truncated rewrite shrinks file mid-reply",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(600)),
+				},
 				Messages: []db.Message{u1, a1Full},
 			},
 			candidate:  []db.Message{u1, a1Part},
+			fileSize:   350,
 			truncated:  true,
 			wantAction: ingest.HistoryPreserve,
 			wantPrior:  true,
 		},
 		{
-			name: "accepts equal count when tail chunk is newer with same text",
+			name: "accepts equal count when tail chunk is newer with larger file",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(350)),
+				},
 				Messages: []db.Message{u1, a1Part},
 			},
 			candidate:  []db.Message{u1, a1Full},
+			fileSize:   632,
 			truncated:  true,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
 		},
 		{
-			name: "accepts equal count when tail message is identical",
+			name: "accepts equal count when tail message is identical and file grew",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(400)),
+				},
 				Messages: []db.Message{u1, a1},
 			},
 			candidate:  []db.Message{u1, a1},
+			fileSize:   432,
 			truncated:  true,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
@@ -762,10 +784,14 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		{
 			name: "accepts truncated parse with more messages than archive",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(400)),
+				},
 				Messages: []db.Message{u1, a1},
 			},
 			candidate:  []db.Message{u1, a1, u2},
+			fileSize:   632,
 			truncated:  true,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
@@ -777,6 +803,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 				u1, a1,
 				msg(2, "user", "u2-alt", "a1", "", "2026-01-01T00:00:02Z", "branched prompt", 0),
 			},
+			fileSize:   600,
 			truncated:  true,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
@@ -785,6 +812,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			name:       "accepts complete shorter edit",
 			prior:      priorFour,
 			candidate:  []db.Message{u1, a1},
+			fileSize:   400,
 			truncated:  false,
 			wantAction: ingest.HistoryReplace,
 			wantPrior:  false,
@@ -793,6 +821,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 			name:       "preserves truncated prefix in usage-only archive",
 			prior:      priorFour,
 			candidate:  []db.Message{u1, a1},
+			fileSize:   420,
 			truncated:  true,
 			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage},
 			wantAction: ingest.HistoryPreserve,
@@ -801,10 +830,14 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 		{
 			name: "accepts newer usage in usage-only archive",
 			prior: &ingest.PriorSession{
-				Session:  db.Session{ID: "session-1", Agent: string(parser.AgentClaude), MessageCount: 2},
+				Session: db.Session{
+					ID: "session-1", Agent: string(parser.AgentClaude),
+					MessageCount: 2, FileSize: new(int64(350)),
+				},
 				Messages: []db.Message{u1, a1Part},
 			},
 			candidate:  []db.Message{u1, a1Full},
+			fileSize:   632,
 			truncated:  true,
 			options:    ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage},
 			wantAction: ingest.HistoryReplace,
@@ -820,6 +853,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 					ID:          "session-1",
 					Agent:       string(parser.AgentClaude),
 					IsTruncated: tc.truncated,
+					FileSize:    new(tc.fileSize),
 				},
 				Messages: tc.candidate,
 				Parsed: parser.ParseResult{
@@ -827,7 +861,7 @@ func TestReconcileProviderHistoryTruncatedClaude(t *testing.T) {
 						ID:          "session-1",
 						Agent:       parser.AgentClaude,
 						IsTruncated: tc.truncated,
-						File:        parser.FileInfo{Path: path},
+						File:        parser.FileInfo{Path: path, Size: tc.fileSize},
 					},
 				},
 			}

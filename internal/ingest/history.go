@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -432,11 +431,20 @@ func shouldPreserveTruncatedClaudeArchive(
 			return false, nil
 		}
 	}
+	curSize := claudeCandidateFileSize(candidate)
+	prevSize := derefInt64(prior.Session.FileSize)
 	if len(cur) < len(prev) {
 		return claudePrefixMessageMatches(cur[last], prev[last], usageOnly) ||
-			claudeAssistantStrictlyLessComplete(cur[last], prev[last], usageOnly), nil
+			claudeTruncatedStreamingTail(cur[last], prev[last], curSize, prevSize), nil
 	}
-	return claudeAssistantStrictlyLessComplete(cur[last], prev[last], usageOnly), nil
+	return claudeTruncatedStreamingTail(cur[last], prev[last], curSize, prevSize), nil
+}
+
+func claudeCandidateFileSize(candidate Candidate) int64 {
+	if candidate.Parsed.Session.File.Size > 0 {
+		return candidate.Parsed.Session.File.Size
+	}
+	return derefInt64(candidate.Session.FileSize)
 }
 
 func claudeToolCallSameIdentity(a, b db.ToolCall) bool {
@@ -466,118 +474,21 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
 }
 
-// claudeAssistantStrictlyLessComplete reports whether cur is a strictly earlier
-// streaming snapshot of the same Claude assistant message as prev. Every
-// monotonic dimension (timestamp, causal parent link, token usage, tool calls,
-// dialogue/content, thinking) must show cur is no further along than prev, and
-// at least one must show prev is strictly further along so newer snapshots are
-// never discarded.
-func claudeAssistantStrictlyLessComplete(
-	cur, prev db.Message, usageOnly bool,
+// claudeTruncatedStreamingTail reports whether a shorter truncated rewrite
+// stopped inside the same assistant message's streaming run (same message.id
+// and strictly smaller file size than the archived snapshot). Appending a newer
+// streaming chunk grows the file, so curSize < prevSize settles direction.
+func claudeTruncatedStreamingTail(
+	cur, prev db.Message, curSize, prevSize int64,
 ) bool {
-	if cur.Role != string(parser.RoleAssistant) ||
-		prev.Role != string(parser.RoleAssistant) ||
-		cur.IsSystem != prev.IsSystem ||
-		cur.SourceType != prev.SourceType ||
-		cur.SourceSubtype != prev.SourceSubtype ||
-		cur.ClaudeMessageID == "" ||
-		cur.ClaudeMessageID != prev.ClaudeMessageID {
-		return false
-	}
-
-	strictlyLess := false
-
-	curTS, curTSOK := db.ParseStoredTimestamp(cur.Timestamp)
-	prevTS, prevTSOK := db.ParseStoredTimestamp(prev.Timestamp)
-	if curTSOK && prevTSOK {
-		if curTS.After(prevTS) {
-			return false
-		}
-		if curTS.Before(prevTS) {
-			strictlyLess = true
-		}
-	}
-
-	if cur.SourceParentUUID != "" && cur.SourceParentUUID == prev.SourceUUID {
-		return false
-	}
-	if prev.SourceParentUUID != "" && prev.SourceParentUUID == cur.SourceUUID {
-		strictlyLess = true
-	}
-
-	curHasCtx, curHasOut := cur.TokenPresence()
-	prevHasCtx, prevHasOut := prev.TokenPresence()
-	if curHasOut {
-		if !prevHasOut || cur.OutputTokens > prev.OutputTokens {
-			return false
-		}
-		if cur.OutputTokens < prev.OutputTokens {
-			strictlyLess = true
-		}
-	} else if prevHasOut {
-		strictlyLess = true
-	}
-	if curHasCtx {
-		if !prevHasCtx || cur.ContextTokens > prev.ContextTokens {
-			return false
-		}
-		if cur.ContextTokens < prev.ContextTokens {
-			strictlyLess = true
-		}
-	} else if prevHasCtx {
-		strictlyLess = true
-	}
-
-	curUsage := usagefacts.ParseTokenUsage(string(cur.TokenUsage))
-	prevUsage := usagefacts.ParseTokenUsage(string(prev.TokenUsage))
-	if curUsage.InputTokens > prevUsage.InputTokens ||
-		curUsage.CacheCreationTokens > prevUsage.CacheCreationTokens ||
-		curUsage.CacheCreation1hTokens > prevUsage.CacheCreation1hTokens ||
-		curUsage.CacheReadTokens > prevUsage.CacheReadTokens ||
-		curUsage.WebSearchRequests > prevUsage.WebSearchRequests {
-		return false
-	}
-	if curUsage.InputTokens < prevUsage.InputTokens ||
-		curUsage.CacheCreationTokens < prevUsage.CacheCreationTokens ||
-		curUsage.CacheCreation1hTokens < prevUsage.CacheCreation1hTokens ||
-		curUsage.CacheReadTokens < prevUsage.CacheReadTokens ||
-		curUsage.WebSearchRequests < prevUsage.WebSearchRequests {
-		strictlyLess = true
-	}
-
-	if len(cur.ToolCalls) > len(prev.ToolCalls) ||
-		!slices.EqualFunc(
-			cur.ToolCalls,
-			prev.ToolCalls[:len(cur.ToolCalls)],
-			claudeToolCallSameIdentity,
-		) {
-		return false
-	}
-	if len(cur.ToolCalls) < len(prev.ToolCalls) {
-		strictlyLess = true
-	}
-
-	if !usageOnly {
-		curText, prevText := cur.Content, prev.Content
-		if cur.DialogueText != nil && prev.DialogueText != nil {
-			curText, prevText = *cur.DialogueText, *prev.DialogueText
-		}
-		for _, pair := range [2][2]string{
-			{curText, prevText},
-			{cur.ThinkingText, prev.ThinkingText},
-		} {
-			curStr := db.SanitizeUTF8(pair[0])
-			prevStr := db.SanitizeUTF8(pair[1])
-			if !strings.HasPrefix(prevStr, curStr) {
-				return false
-			}
-			if len(curStr) < len(prevStr) {
-				strictlyLess = true
-			}
-		}
-	}
-
-	return strictlyLess
+	return curSize > 0 && prevSize > 0 && curSize < prevSize &&
+		cur.Role == string(parser.RoleAssistant) &&
+		prev.Role == string(parser.RoleAssistant) &&
+		cur.IsSystem == prev.IsSystem &&
+		cur.SourceType == prev.SourceType &&
+		cur.SourceSubtype == prev.SourceSubtype &&
+		cur.ClaudeMessageID != "" &&
+		cur.ClaudeMessageID == prev.ClaudeMessageID
 }
 
 func claudeMessageUsageEqual(cur, prev db.Message) bool {

@@ -485,12 +485,11 @@ archive, and S3 Claude sessions follow the same rule.
 When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
 trailing line without a terminating newline), `ingest.ReconcileProviderHistory`
 preserves the archived session if the parsed messages form an unchanged prefix
-that would discard stored messages, or if the tail assistant message is a
-strictly earlier streaming snapshot of the stored one (same `claude_message_id`,
-no newer timestamp, usage, or content, and strictly behind on at least one
-monotonic signal). Complete edits (`IsTruncated` false), diverged prefixes,
-valid branch changes, longer parses, and equal-length parses that advance the
-tail message replace the archive as usual.
+that would discard stored messages, or if a shorter file (`file_size` below the
+archived size) stopped inside the same tail assistant message
+(`claude_message_id` matches). Complete edits (`IsTruncated` false), diverged
+prefixes, valid branch changes, longer parses, and equal-length parses whose
+file grew replace the archive as usual.
 
 Preserving a truncated rewrite marks the live archived session stale
 (`data_version` below current) without modifying its messages, search index, or
