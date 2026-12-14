@@ -539,8 +539,8 @@ func TestSearchContentWordsSnippetFallbackForStemmedAndDiacriticMatch(t *testing
 }
 
 func TestSearchContentRankedWordStream(t *testing.T) {
-	oldCap := wordScopedIndexMaxMessages
-	t.Cleanup(func() { wordScopedIndexMaxMessages = oldCap })
+	oldCap, oldStreamLimit := wordScopedIndexMaxMessages, wordStreamMaxPostings
+	t.Cleanup(func() { wordScopedIndexMaxMessages, wordStreamMaxPostings = oldCap, oldStreamLimit })
 	d := testDB(t)
 	requireFTS(t, d)
 	for i := range 12 {
@@ -570,25 +570,35 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2026-05-20T12:00:00Z' WHERE id = 'stream-03'`)
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name   string
-		filter ContentSearchFilter
-		cap    int64
-		stream bool
+		name         string
+		filter       ContentSearchFilter
+		cap          int64
+		streamLimit  int
+		ftsStream    bool
+		hybridStream bool
 	}{
-		{"archive incomplete stream", ContentSearchFilter{}, 1, true},
-		{"archive complete stream", ContentSearchFilter{}, 1000, true},
-		{"project sparse scoped", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, false},
-		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000, false},
-		{"agent", ContentSearchFilter{Agent: "codex"}, 1, true},
-		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, true},
-		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, true},
+		{"archive incomplete stream", ContentSearchFilter{}, 1, 12000, true, true},
+		{"archive complete stream", ContentSearchFilter{}, 1000, 12000, true, true},
+		{"project sparse stream at limit", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, 3, true, false},
+		{"project sparse scoped above limit", ContentSearchFilter{Project: "chosen", Pattern: "rareword"}, 1000, 2, false, false},
+		{"project no matches", ContentSearchFilter{Project: "chosen", Pattern: "absentword"}, 1000, 3, true, false},
+		{"project scoped", ContentSearchFilter{Project: "chosen"}, 1000, 0, false, false},
+		{"project matches across archive", ContentSearchFilter{Project: "chosen"}, 1000, 36, true, false},
+		{"agent", ContentSearchFilter{Agent: "codex"}, 1, 12000, true, true},
+		{"exclude system", ContentSearchFilter{ExcludeSystem: true}, 1, 12000, true, true},
+		{"excluded session", ContentSearchFilter{ExcludeSessionIDs: []string{"stream-00"}}, 1, 12000, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wordScopedIndexMaxMessages = tc.cap
+			wordStreamMaxPostings = tc.streamLimit
 			if tc.filter.Pattern == "" {
 				tc.filter.Pattern = "alpha"
 			}
 			for _, mode := range []string{"fts", "hybrid"} {
+				stream := tc.ftsStream
+				if mode == "hybrid" {
+					stream = tc.hybridStream
+				}
 				f := tc.filter
 				f.Mode = mode
 				q, ok := contentWordsQuery(f.Pattern)
@@ -631,8 +641,8 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 					require.NoError(t, err)
 					var scopedRows int
 					require.NoError(t, snapshot.tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_temp_master WHERE type = 'table' AND name = 'content_word_rows'`).Scan(&scopedRows))
-					assert.Equal(t, !tc.stream, scopedRows == 1, mode)
-					if tc.stream {
+					assert.Equal(t, !stream, scopedRows == 1, mode)
+					if stream {
 						sessions, scopeMessages, _, err := listWordScopeSessions(t.Context(), snapshot.tx, filter, f.SessionID, 0)
 						require.NoError(t, err)
 						ranks := make(map[string]int, len(sessions))

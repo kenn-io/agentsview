@@ -199,6 +199,8 @@ var (
 	// wordRareProbeLimit is the maximum global FTS hit count for a term,
 	// quoted phrase, or AND-expression to be materialized up front.
 	wordRareProbeLimit = 1024
+	// wordStreamMaxPostings bounds the random message reads for a scoped stream.
+	wordStreamMaxPostings = 12_000
 	// wordWalkFirstBatch bounds the initial session-batch message count during
 	// newest-first word ranking in substring mode.
 	wordWalkFirstBatch = 1024
@@ -765,6 +767,16 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
 	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && len(q.terms) >= 1 && len(q.terms) <= 2
+	where, whereArgs := filter.fullWhere(q)
+	if eligible && f.Mode == "fts" && len(q.terms) == 1 && (ContentSearchHasSessionScope(f, SQLiteQueryDialect()) || len(NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0) {
+		_, complete, err := ftsProbeMatch(ctx, tx, "content", q.terms[0], wordStreamMaxPostings)
+		if err != nil {
+			return nil, err
+		}
+		if complete {
+			return streamRankedWordPage(ctx, tx, f, q, filter, where, whereArgs, offset, need)
+		}
+	}
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
@@ -776,7 +788,6 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 	if len(sessions) == 0 {
 		return nil, nil
 	}
-	where, whereArgs := filter.fullWhere(q)
 	if eligible {
 		var totalArchiveMessages int64
 		_ = tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM stats WHERE key = 'message_count'`).Scan(&totalArchiveMessages)
