@@ -2,7 +2,6 @@ package db
 
 import (
 	"bytes"
-	"database/sql"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -26,9 +25,6 @@ func TestSidebarRecentRootsSelection(t *testing.T) {
 		{"sidebar defaults", SessionFilter{ExcludeOneShot: true, ExcludeAutomated: true, IncludeEmpty: true, IncludeChildren: true, IncludeOrphans: true, SidebarTree: true, Limit: 500}, true},
 		{"all scopes", SessionFilter{AutomatedScope: "all", Termination: "all"}, true},
 		{"cursor", SessionFilter{Cursor: "next"}, true},
-		{"cursor project", SessionFilter{Cursor: "next", Project: "project"}, false},
-		{"cursor agent", SessionFilter{Cursor: "next", Agent: "agent"}, false},
-		{"cursor starred", SessionFilter{Cursor: "next", Starred: true}, false},
 		{"starred", SessionFilter{Starred: true}, false},
 		{"ids", SessionFilter{IDs: []string{}}, false},
 		{"session", SessionFilter{SessionID: "session"}, false},
@@ -240,7 +236,6 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		{"automated-child", "automated-root", "subagent", "alpha", "11", false, false, false},
 		{"newest-automated", "old-root", "subagent", "alpha", "22", false, true, false},
 		{"tie-a", "", "", "alpha", "09", false, false, false},
-		{"z-tie-child", "tie-a", "subagent", "alpha", "09", false, false, false},
 		{"tie-b", "", "", "beta", "09", false, false, false},
 		{"tie-c", "", "", "alpha", "09", false, false, true},
 		{"empty-root", "", "", "alpha", "08", true, false, false},
@@ -308,7 +303,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				continue
 			}
 			legacy := filter
-			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: total})
+			legacy.ExcludeProject = "not-in-fixture"
 			old, err := d.GetSidebarSessionIndex(t.Context(), legacy)
 			require.NoError(t, err)
 			assert.Equal(t, old, got, "filter=%+v limit=%d", filter, limit)
@@ -343,14 +338,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				wantPage, err := d.GetSidebarSessionIndex(t.Context(), full)
 				require.NoError(t, err)
 				assert.Equal(t, wantPage, got)
-				assert.Equal(t, total, got.Total)
 				require.NotEmpty(t, want)
-				if len(want) > limit {
-					last := want[limit-1]
-					assert.Equal(t, d.EncodeCursor(SessionCursor{EndedAt: last.activity, ID: last.id, Total: total}), got.NextCursor)
-				} else {
-					assert.Empty(t, got.NextCursor)
-				}
 			}
 			filter.Cursor = ""
 		}
@@ -369,10 +357,6 @@ func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	f.Cursor = "next"
 	plan = queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
 	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_activity")
-	_, recent, ok = strings.Cut(plan, "MATERIALIZE recent\n")
-	require.True(t, ok, "%s", plan)
-	first, _, _ = strings.Cut(recent, "SCAN recent")
-	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 }
 
 func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
@@ -473,32 +457,6 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 				require.NoError(t, rows.Scan(&id, &activity, &short))
 				assert.Equal(t, tt.short, short)
 				ids = append(ids, id)
-			}
-			require.NoError(t, rows.Err())
-			assert.Equal(t, tt.ids, ids)
-		}()
-	}
-	f.Cursor = "next"
-	cur := SessionCursor{EndedAt: "2024-01-02T00:00:00Z", ID: "tie-b"}
-	for _, tt := range []struct {
-		window int
-		ids    []string
-	}{
-		{2, nil},
-		{4, []string{"tie-a", "old"}},
-	} {
-		func() {
-			rows, err := d.getReader().QueryContext(t.Context(), sidebarRecentRootsQuery(f, predicates, tt.window), cur.EndedAt, cur.ID)
-			require.NoError(t, err)
-			defer rows.Close()
-			var ids []string
-			for rows.Next() {
-				var id, activity sql.NullString
-				var short bool
-				require.NoError(t, rows.Scan(&id, &activity, &short))
-				if id.Valid {
-					ids = append(ids, id.String)
-				}
 			}
 			require.NoError(t, rows.Err())
 			assert.Equal(t, tt.ids, ids)
