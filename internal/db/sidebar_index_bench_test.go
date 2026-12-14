@@ -10,33 +10,47 @@ import (
 func BenchmarkSidebarSessionIndexRoots(b *testing.B) {
 	for _, roots := range []int{1000, 5000} {
 		for _, limit := range []int{20, 0} {
-			b.Run(fmt.Sprintf("roots=%d/limit=%d", roots, limit), func(b *testing.B) {
-				d := testDB(b)
-				_, err := d.getWriter().ExecContext(b.Context(), `
+			for _, children := range []bool{false, true} {
+				b.Run(fmt.Sprintf("roots=%d/limit=%d/children=%t", roots, limit, children), func(b *testing.B) {
+					d := testDB(b)
+					_, err := d.getWriter().ExecContext(b.Context(), `
 				WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?)
 				INSERT INTO sessions (id, project, machine, agent, message_count, user_message_count, started_at, ended_at)
-				SELECT printf('bench-%06d', n), 'project', 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z', '2026-01-01T00:02:00Z'
+				SELECT printf('bench-%06d', n), 'project', 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z', printf('2026-01-%02dT%02d:%02d:%02dZ', 1 + n / 86400, (n / 3600) % 24, (n / 60) % 60, n % 60)
 				FROM seq`, roots)
-				require.NoError(b, err)
-				path := d.Path()
-				require.NoError(b, d.Close())
-				d, err = OpenIsolated(b.Context(), path)
-				require.NoError(b, err)
-				b.Cleanup(func() { require.NoError(b, d.Close()) })
-
-				filter := SessionFilter{Limit: limit, IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true}
-				wantSessions := limit
-				if limit == 0 {
-					wantSessions = roots
-				}
-				b.ReportAllocs()
-				b.ResetTimer()
-				for range b.N {
-					index, err := d.GetSidebarSessionIndex(b.Context(), filter)
 					require.NoError(b, err)
-					require.Len(b, index.Sessions, wantSessions)
-				}
-			})
+					if children {
+						_, err = d.getWriter().ExecContext(b.Context(), `
+					WITH RECURSIVE seq(n) AS (SELECT 2 UNION ALL SELECT n + 2 FROM seq WHERE n + 2 <= ?),
+					child(k) AS (VALUES (1), (2))
+					INSERT INTO sessions (id, parent_session_id, relationship_type, project, machine, agent, message_count, user_message_count, started_at, ended_at)
+					SELECT printf('bench-%06d-child-%d', n, k), printf('bench-%06d', n), 'subagent', 'project', 'local', 'claude', 4, 2, '2026-01-01T00:00:00Z', printf('2026-01-%02dT%02d:%02d:%02dZ', 1 + n / 86400, (n / 3600) % 24, (n / 60) % 60, n % 60)
+					FROM seq CROSS JOIN child`, roots)
+						require.NoError(b, err)
+					}
+					path := d.Path()
+					require.NoError(b, d.Close())
+					d, err = OpenIsolated(b.Context(), path)
+					require.NoError(b, err)
+					b.Cleanup(func() { require.NoError(b, d.Close()) })
+
+					filter := SessionFilter{Limit: limit, IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true}
+					wantSessions := limit
+					if limit == 0 {
+						wantSessions = roots
+					}
+					if children {
+						wantSessions *= 2
+					}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for range b.N {
+						index, err := d.GetSidebarSessionIndex(b.Context(), filter)
+						require.NoError(b, err)
+						require.Len(b, index.Sessions, wantSessions)
+					}
+				})
+			}
 		}
 	}
 }

@@ -125,3 +125,131 @@ func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
 	requireIndexColumns(t, d, "idx_sessions_parent", []string{"parent_session_id", "is_automated"})
 	assert.NotContains(t, output.String(), sidebarParentIndexRebuildLog)
 }
+
+func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
+	d := testDB(t)
+	for _, item := range []struct {
+		id, parent, relation, project, date string
+		empty, automated, oneShot           bool
+	}{
+		{"old-root", "", "", "alpha", "01", false, false, false},
+		{"recent-child", "old-root", "subagent", "beta", "20", false, false, false},
+		{"nested", "recent-child", "fork", "beta", "19", false, false, false},
+		{"newer-root", "", "", "alpha", "15", false, false, false},
+		{"orphan", "missing", "subagent", "alpha", "12", false, false, false},
+		{"orphan-fork", "orphan", "fork", "beta", "13", false, false, false},
+		{"continuation", "newer-root", "continuation", "alpha", "14", false, false, false},
+		{"deleted-parent", "", "", "alpha", "05", false, false, false},
+		{"deleted-continuation", "deleted-parent", "continuation", "alpha", "18", false, false, false},
+		{"noncanonical", "old-root", "other", "alpha", "17", false, false, false},
+		{"automated-root", "", "", "alpha", "10", false, true, false},
+		{"automated-child", "automated-root", "subagent", "alpha", "11", false, false, false},
+		{"newest-automated", "old-root", "subagent", "alpha", "22", false, true, false},
+		{"tie-a", "", "", "alpha", "09", false, false, false},
+		{"tie-b", "", "", "beta", "09", false, false, false},
+		{"tie-c", "", "", "alpha", "09", false, false, true},
+		{"empty-root", "", "", "alpha", "08", true, false, false},
+		{"empty-child", "old-root", "subagent", "alpha", "21", true, false, false},
+	} {
+		insertSession(t, d, item.id, item.project, func(s *Session) {
+			s.EndedAt = new("2024-01-" + item.date + "T00:00:00Z")
+			s.UserMessageCount = 2
+			if item.parent != "" {
+				s.ParentSessionID = new(item.parent)
+				s.RelationshipType = item.relation
+			}
+			if item.empty {
+				s.MessageCount = 0
+			}
+			if item.oneShot {
+				s.UserMessageCount = 1
+			}
+			if item.automated {
+				s.FirstMessage = new("You are a code reviewer. Review the code.")
+			}
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "deleted-parent"))
+
+	for _, filter := range []SessionFilter{
+		{},
+		{Project: "alpha"},
+		{ExcludeOneShot: true},
+		{IncludeEmpty: true},
+		{ExcludeAutomated: true},
+		{Project: "no-match"},
+	} {
+		filter.IncludeChildren, filter.IncludeOrphans, filter.SidebarTree = true, true, true
+		predicates := buildSidebarPredicates(filter)
+		for limit := 1; limit <= 20; limit++ {
+			filter.Limit = limit
+			query, args := sidebarRootPageQuery(filter, SessionCursor{}, predicates)
+			want := func() []sidebarRootRow {
+				rows, err := d.getReader().QueryContext(t.Context(), query, args...)
+				require.NoError(t, err)
+				defer rows.Close()
+				roots := []sidebarRootRow{}
+				for rows.Next() {
+					var row sidebarRootRow
+					require.NoError(t, rows.Scan(&row.id, &row.activity))
+					roots = append(roots, row)
+				}
+				require.NoError(t, rows.Err())
+				return roots
+			}()
+			for _, window := range []int{1, 4 * (limit + 1), 100} {
+				got, err := d.sidebarFirstRootPage(t.Context(), filter, predicates, window)
+				require.NoError(t, err)
+				assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
+			}
+			got, err := d.GetSidebarSessionIndex(t.Context(), filter)
+			require.NoError(t, err)
+			if got.Total == 0 {
+				continue
+			}
+			legacy := filter
+			legacy.Cursor = d.EncodeCursor(SessionCursor{EndedAt: "9999", ID: "z", Total: got.Total})
+			old, err := d.GetSidebarSessionIndex(t.Context(), legacy)
+			require.NoError(t, err)
+			assert.Equal(t, old, got, "filter=%+v limit=%d", filter, limit)
+			if got.NextCursor != "" {
+				filter.Cursor = got.NextCursor
+				page, err := d.GetSidebarSessionIndex(t.Context(), filter)
+				require.NoError(t, err)
+				filter.Cursor = old.NextCursor
+				oldPage, err := d.GetSidebarSessionIndex(t.Context(), filter)
+				require.NoError(t, err)
+				assert.Equal(t, oldPage, page)
+				filter.Cursor = ""
+			}
+		}
+	}
+}
+
+func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
+	d := testDB(t)
+	f := SessionFilter{Limit: 1, IncludeOrphans: true}
+	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
+	assert.Contains(t, plan, "USING INDEX idx_sessions_activity")
+	_, recent, ok := strings.Cut(plan, "CO-ROUTINE recent\n")
+	require.True(t, ok, "%s", plan)
+	first, _, _ := strings.Cut(recent, "RECURSIVE STEP")
+	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
+}
+
+func TestSidebarFirstPageBeforeActivityIndexIsBuilt(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "root", "project")
+	insertSession(t, d, "child", "project", func(s *Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "subagent"
+	})
+	f := SessionFilter{Limit: 1}
+	want, err := d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), "DROP INDEX idx_sessions_activity")
+	require.NoError(t, err)
+	got, err := d.GetSidebarSessionIndex(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+}
