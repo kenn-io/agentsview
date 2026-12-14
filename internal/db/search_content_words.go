@@ -728,8 +728,8 @@ func scoreRareUnion(
 // buildContentWordHits fills a temporary table with every message that holds
 // a query word and the number of words it holds. A query with quoted phrases
 // keeps only the messages FTS finds holding every phrase. Used only as a
-// fallback for unscoped BM25-ranked phrase queries, fts queries, and tiers
-// above one word when the top tiers do not fill the page.
+// fallback for unscoped BM25-ranked queries whose top tiers do not fill the
+// page.
 func buildContentWordHits(ctx context.Context, tx *sql.Tx, q contentWords) error {
 	terms, err := json.Marshal(q.terms)
 	if err != nil {
@@ -764,7 +764,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 		return nil, nil
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
-	eligible := ranked && len(q.terms) == 1 && q.match == "" && len(q.phrases) == 0 && f.SessionID == ""
+	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && (len(q.terms) == 1 || (f.Mode == "hybrid" && len(q.terms) == 2))
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
@@ -812,9 +812,24 @@ func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter
 	where += ` AND EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND ` + filter.sessionsWhere + `)`
 	args = append(append([]any{}, args...), filter.sessionsArgs...)
 	want := offset + need
-	picked, err := streamRankedCandidates(ctx, tx, f.Mode, q.terms[0], where, args, want)
+	match := q.terms[0]
+	if len(q.terms) == 2 {
+		match = strings.Join(q.terms, " AND ")
+	}
+	picked, err := streamRankedCandidates(ctx, tx, f.Mode, match, where, args, len(q.terms), want, nil)
 	if err != nil {
 		return nil, err
+	}
+	if len(q.terms) == 2 && len(picked) < want {
+		skip := make(map[int64]struct{}, len(picked))
+		for _, c := range picked {
+			skip[c.id] = struct{}{}
+		}
+		more, err := streamRankedCandidates(ctx, tx, f.Mode, q.snippetTerm(), where, args, 1, want-len(picked), skip)
+		if err != nil {
+			return nil, err
+		}
+		picked = append(picked, more...)
 	}
 	if offset >= len(picked) {
 		return nil, nil
@@ -822,7 +837,7 @@ func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter
 	return hydrateContentWordPage(ctx, tx, f, q, picked[offset:min(len(picked), want)])
 }
 
-func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where string, args []any, want int) ([]wordCandidate, error) {
+func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where string, args []any, n, want int, skip map[int64]struct{}) ([]wordCandidate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ? ORDER BY rank`, match)
 	if err != nil {
 		return nil, fmt.Errorf("ranking word matches: %w", err)
@@ -857,7 +872,10 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 		if err := rows.Scan(&c.id, &c.rank); err != nil {
 			return nil, fmt.Errorf("scanning ranked word match: %w", err)
 		}
-		c.n = 1
+		if _, ok := skip[c.id]; ok {
+			continue
+		}
+		c.n = n
 		if len(group) > 0 && c.rank != group[0].rank {
 			if err := consume(); err != nil {
 				return nil, err
@@ -1698,43 +1716,14 @@ func selectRankedWordPage(
 	}
 
 	// Fallback for unscoped BM25 queries that still need tiers below c.
+	if err := buildContentWordHits(ctx, tx, q); err != nil {
+		return nil, err
+	}
 	topFloor := all - 1
 	if c >= 2 && c < all {
 		topFloor = c - 1
 	} else if c < all-1 {
 		topFloor = c
-	}
-	// Higher tiers are complete here, so remaining eligible matches have one word.
-	if f.Mode == "hybrid" && len(q.terms) == 2 && topFloor == 1 && q.match == "" {
-		if !allHasRank && total > 0 {
-			if _, err := tx.ExecContext(ctx, `WITH ranks AS MATERIALIZED (
-				SELECT f.rowid AS id, f.rank AS rank FROM messages_fts f
-				WHERE f.content MATCH ?
-			)
-			UPDATE content_word_rows SET sort_key = ranks.rank FROM ranks
-			WHERE content_word_rows.id = ranks.id`, allMatch); err != nil {
-				return nil, fmt.Errorf("ranking higher-tier word matches: %w", err)
-			}
-		}
-		streamWhere := where + ` AND m.session_id IN (SELECT id FROM content_word_scope_sessions) AND m.id NOT IN (SELECT id FROM content_word_rows)`
-		picked, err := streamRankedCandidates(ctx, tx, f.Mode, q.snippetTerm(), streamWhere, whereArgs, want-total)
-		if err != nil {
-			return nil, err
-		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO content_word_rows(id, n, sort_key, ordinal) VALUES (?, ?, ?, ?)`)
-		if err != nil {
-			return nil, err
-		}
-		defer stmt.Close()
-		for _, cand := range picked {
-			if _, err := stmt.ExecContext(ctx, cand.id, cand.n, cand.rank, cand.ordinal); err != nil {
-				return nil, err
-			}
-		}
-		return hydrateRankedTempRowsDirect(ctx, tx, f, q, offset, need)
-	}
-	if err := buildContentWordHits(ctx, tx, q); err != nil {
-		return nil, err
 	}
 	for floor := topFloor; floor >= 1 && total < want; floor-- {
 		args := make([]any, 0, 1+len(whereArgs))
