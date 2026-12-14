@@ -435,11 +435,11 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 	for _, tc := range []struct {
 		name, newest string
 		limit        int64
-		jump         bool
+		rowidReads   int64
 	}{
-		{"recent anchor skips jump", "needle", oldLimit, false},
-		{"candidate walk caps", "unrelated", oldLimit, true},
-		{"too many candidates", "unrelated", 2, true},
+		{"recent anchor skips jump", "needle", oldLimit, 1},
+		{"candidate walk caps", "unrelated", oldLimit, 2},
+		{"too many candidates", "unrelated", 2, 0},
 	} {
 		for _, scope := range []string{"all", "top", "subordinate"} {
 			for _, pattern := range []string{"needle", "needle secondword"} {
@@ -476,13 +476,10 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 					anchor, ok := termsAnchorTerm(terms, indexed)
 					require.True(t, ok)
 					require.Equal(t, "needle", anchor)
-					var sums, ftsReads, ftsRows atomic.Int64
+					var sums, ftsRows atomic.Int64
 					sqlite.RegisterAuthorizer(func(op int, table, name, _ string) int {
 						if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
 							sums.Add(1)
-						}
-						if op == sqlite3.SQLITE_READ && table == "message_trigram_fts" && name == "message_trigram_fts" && sums.Load() == 0 {
-							ftsReads.Add(1)
 						}
 						if op == sqlite3.SQLITE_READ && table == "message_trigram_fts" && name == "ROWID" && sums.Load() == 0 {
 							ftsRows.Add(1)
@@ -495,14 +492,7 @@ func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
 					assert.Equal(t, want, got)
 					assert.Len(t, got.Matches, 2)
 					assert.Positive(t, sums.Load(), "full fallback must run")
-					if tc.name == "too many candidates" {
-						assert.Equal(t, int64(1), ftsRows.Load(), "candidate sessions must not be listed above the limit")
-					}
-					if tc.jump {
-						assert.Greater(t, ftsReads.Load(), int64(1), "candidate lookup must run")
-					} else {
-						assert.Equal(t, int64(1), ftsReads.Load(), "only the probe should read the index before fallback")
-					}
+					assert.Equal(t, tc.rowidReads, ftsRows.Load(), "index rowid reads before fallback")
 				})
 			}
 		}

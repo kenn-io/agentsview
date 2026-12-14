@@ -1011,6 +1011,13 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		return ContentSearchPage{}, err
 	}
 	if walkCapped {
+		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
+		if err != nil {
+			return ContentSearchPage{}, err
+		}
+		if int64(hits) > substringMaterializeLimit {
+			return full()
+		}
 		scope, args, err := contentSessionScope(scannedIDs)
 		if err != nil {
 			return ContentSearchPage{}, err
@@ -1021,18 +1028,11 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			probeFilter.Scope = "top"
 		}
 		var hasAnchor int
-		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages JOIN sessions s ON s.id = messages.session_id WHERE messages."+scope+" AND "+termsAnchorMemberSQL("messages")+" AND "+LexicalAnchorScopeSQL(probeFilter, "s", "messages", SQLiteQueryDialect())+" AND EXISTS (SELECT 1 FROM message_trigram_fts WHERE rowid = messages.id AND message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
+		err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM messages JOIN sessions s ON s.id = messages.session_id WHERE messages."+scope+" AND "+termsAnchorMemberSQL("messages")+" AND "+LexicalAnchorScopeSQL(probeFilter, "s", "messages", SQLiteQueryDialect())+" AND messages.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?))", args...).Scan(&hasAnchor)
 		if err != nil {
 			return ContentSearchPage{}, fmt.Errorf("checking scanned terms sessions: %w", err)
 		}
 		if hasAnchor != 0 {
-			return full()
-		}
-		hits, err := substringIndexHits(ctx, tx, "message_trigram_fts", indexed[anchor].query, int(substringMaterializeLimit)+1)
-		if err != nil {
-			return ContentSearchPage{}, err
-		}
-		if int64(hits) > substringMaterializeLimit {
 			return full()
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?)`, indexed[anchor].query)
