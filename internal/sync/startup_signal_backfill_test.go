@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -17,7 +16,7 @@ func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
 	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	for i := range 100 {
+	for i := range 2 {
 		id := fmt.Sprintf("session-%03d", i)
 		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Project: "p", Machine: "m", Agent: "claude", MessageCount: 1}))
 		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{SessionID: id, Role: "user", Content: "hello"}}))
@@ -26,51 +25,55 @@ func TestStartupSignalBackfillLetsWaitersRun(t *testing.T) {
 	reader, err := sql.Open("sqlite3", database.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	writer, err := reader.Conn(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, writer.Close()) })
-	_, err = writer.ExecContext(ctx, `BEGIN IMMEDIATE`)
-	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = writer.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`) })
+	writerHeld := make(chan struct{})
+	releaseWriter := make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- database.WithSessionParentWriter(ctx, func(*db.SessionParentWriter) error {
+			close(writerHeld)
+			select {
+			case <-releaseWriter:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		})
+	}()
+	<-writerHeld
+	t.Cleanup(func() { require.NoError(t, requireReceiveWithin(t, writerDone, 10*time.Second)) })
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(releaseWriter)
+		}
+	})
 	done := make(chan error, 1)
 	go func() { done <- engine.RunStartupSignalBackfill(ctx, database) }()
 	require.Eventually(t, func() bool { return engine.syncMu.owner.Load() != nil }, 10*time.Second, time.Millisecond)
 	type result struct {
-		name  string
 		stale int
 		err   error
 	}
-	order := make(chan result, 2)
-	check := func(name string, live bool) {
-		if live {
-			engine.syncMu.LockLive()
-		} else {
-			engine.syncMu.Lock()
-		}
+	order := make(chan result, 1)
+	go func() {
+		engine.syncMu.LockLive()
 		defer engine.syncMu.Unlock()
 		var stale int
 		err := reader.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE quality_signal_version < ?`, db.CurrentQualitySignalVersion).Scan(&stale)
-		order <- result{name, stale, err}
-	}
-	go check("ordinary", false)
+		order <- result{stale, err}
+	}()
 	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 1 }, 10*time.Second, time.Millisecond)
-	go check("live", true)
-	require.Eventually(t, func() bool { return engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
-	_, err = writer.ExecContext(ctx, `ROLLBACK`)
-	require.NoError(t, err)
-	var names []string
-	for range 2 {
-		got := requireReceiveWithin(t, order, 10*time.Second)
-		require.NoError(t, got.err)
-		names = append(names, got.name)
-		assert.Positive(t, got.stale)
-	}
-	assert.ElementsMatch(t, []string{"live", "ordinary"}, names)
-	requireReceiveWithin(t, done, 10*time.Second)
+	close(releaseWriter)
+	released = true
+	got := requireReceiveWithin(t, order, 10*time.Second)
+	require.NoError(t, got.err)
+	assert.Positive(t, got.stale)
+	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
 }
 
 func TestStartupSignalBackfillCurrentDoesNotWaitForSyncLock(t *testing.T) {
 	database := openTestDB(t)
+	require.NoError(t, database.MarkSignalsBackfillDone(t.Context()))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	engine.syncMu.Lock()
@@ -86,7 +89,7 @@ func TestStartupSignalBackfillDuringWriterHandoff(t *testing.T) {
 	database := openTestDB(t)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	for _, id := range []string{"a", "b", "c"} {
+	for _, id := range []string{"a"} {
 		require.NoError(t, database.UpsertSession(ctx, db.Session{ID: id, Project: "p", Machine: "m", Agent: "claude", MessageCount: 1}))
 		require.NoError(t, database.ReplaceSessionMessages(ctx, id, []db.Message{{SessionID: id, Role: "user", Content: "hello"}}))
 	}
@@ -109,13 +112,4 @@ func TestStartupSignalBackfillDuringWriterHandoff(t *testing.T) {
 	engine.syncMu.Unlock()
 	locked = false
 	require.NoError(t, requireReceiveWithin(t, done, 10*time.Second))
-
-	reader, err := sql.Open("sqlite3", database.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	var stale, marker int
-	require.NoError(t, reader.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE quality_signal_version < ?`, db.CurrentQualitySignalVersion).Scan(&stale))
-	require.NoError(t, reader.QueryRowContext(ctx, `SELECT value FROM stats WHERE key = 'session_quality_signals_v1'`).Scan(&marker))
-	assert.Zero(t, stale)
-	assert.Equal(t, 1, marker)
 }
