@@ -338,11 +338,9 @@ func TestTermsWalkTiedAndUndatedSessions(t *testing.T) {
 }
 
 func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
-	oldRare, oldBatch, oldLimit := termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit
+	oldRare, oldBatch := termsRareHits, termsWalkFirstBatchSessions
 	termsRareHits, termsWalkFirstBatchSessions = 1, 4
-	t.Cleanup(func() {
-		termsRareHits, termsWalkFirstBatchSessions, substringMaterializeLimit = oldRare, oldBatch, oldLimit
-	})
+	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions = oldRare, oldBatch })
 	d := testDB(t)
 	ctx := t.Context()
 	for i := range 16 {
@@ -409,22 +407,19 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 2)
 	require.NoError(t, tx.Rollback())
-	for _, limit := range []int64{oldLimit, 2} {
-		substringMaterializeLimit = limit
-		for _, pattern := range []string{"needle", "needle secondword"} {
-			for _, scope := range []string{"all", "top", "subordinate"} {
-				for _, cursor := range []int{0, 1, 3} {
-					for _, project := range []string{"", "project"} {
-						f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Project: project, Limit: 2, Cursor: cursor}
-						snap, err := d.BeginMessageSnapshot(ctx)
-						require.NoError(t, err)
-						want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(pattern), nil)
-						require.NoError(t, err)
-						require.NoError(t, snap.Close())
-						got, err := d.SearchContent(ctx, f)
-						require.NoError(t, err)
-						assert.Equal(t, want, got, "limit=%d pattern=%s scope=%s cursor=%d project=%s", limit, pattern, scope, cursor, project)
-					}
+	for _, pattern := range []string{"needle", "needle secondword"} {
+		for _, scope := range []string{"all", "top", "subordinate"} {
+			for _, cursor := range []int{0, 1, 3} {
+				for _, project := range []string{"", "project"} {
+					f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Project: project, Limit: 2, Cursor: cursor}
+					snap, err := d.BeginMessageSnapshot(ctx)
+					require.NoError(t, err)
+					want, err := d.termsSearchPage(ctx, snap.tx, f, ParseContentSearchTerms(pattern), nil)
+					require.NoError(t, err)
+					require.NoError(t, snap.Close())
+					got, err := d.SearchContent(ctx, f)
+					require.NoError(t, err)
+					assert.Equal(t, want, got, "pattern=%s scope=%s cursor=%d project=%s", pattern, scope, cursor, project)
 				}
 			}
 		}
@@ -432,104 +427,89 @@ func TestTermsWalkJumpsToCandidateSessions(t *testing.T) {
 }
 
 func TestTermsWalkFallbackAfterAnchorProbe(t *testing.T) {
-	oldRare, oldBatch, oldMax := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages
+	oldRare, oldBatch, oldMax, oldLimit := termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages, substringMaterializeLimit
 	termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = 1, 1, 1
-	t.Cleanup(func() { termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages = oldRare, oldBatch, oldMax })
+	t.Cleanup(func() {
+		termsRareHits, termsWalkFirstBatchSessions, termsWalkMaxMessages, substringMaterializeLimit = oldRare, oldBatch, oldMax, oldLimit
+	})
 	for _, tc := range []struct {
-		name   string
-		newest string
-		counts int64
+		name, newest string
+		limit        int64
+		jump         bool
 	}{
-		{"recent anchor skips jump", "needle", 1},
-		{"candidate walk caps", "unrelated", 2},
+		{"recent anchor skips jump", "needle", oldLimit, false},
+		{"candidate walk caps", "unrelated", oldLimit, true},
+		{"too many candidates", "unrelated", 2, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			for i, body := range []string{"needle secondword", "needle secondword", "needle", tc.newest} {
-				id := fmt.Sprintf("fallback-%d", i)
-				insertSession(t, d, id, "project", func(s *Session) {
-					s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
-					s.UserMessageCount = 2
+		for _, scope := range []string{"all", "top", "subordinate"} {
+			for _, pattern := range []string{"needle", "needle secondword"} {
+				t.Run(tc.name+"/"+scope+"/"+pattern, func(t *testing.T) {
+					substringMaterializeLimit = tc.limit
+					d := testDB(t)
+					ctx := t.Context()
+					for i, body := range []string{"needle secondword", "needle secondword", "needle", tc.newest} {
+						id := fmt.Sprintf("fallback-%d", i)
+						insertSession(t, d, id, "project", func(s *Session) {
+							s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+							s.UserMessageCount = 2
+							if scope == "subordinate" {
+								s.RelationshipType = "subagent"
+								s.ParentSessionID = new("root")
+							}
+						})
+						insertMessages(t, d, userMsg(id, 0, body))
+					}
+					f := ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: scope, Limit: 2}
+					terms := ParseContentSearchTerms(f.Pattern)
+					conn, err := d.getReader().Conn(ctx)
+					require.NoError(t, err)
+					defer conn.Close()
+					var sqlite *sqlite3.SQLiteConn
+					require.NoError(t, conn.Raw(func(raw any) error { sqlite = raw.(*diagnosticReaderConn).SQLiteConn; return nil }))
+					tx, err := conn.BeginTx(ctx, nil)
+					require.NoError(t, err)
+					defer tx.Rollback()
+					want, err := d.termsSearchPage(ctx, tx, f, terms, nil)
+					require.NoError(t, err)
+					indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
+					require.NoError(t, err)
+					anchor, ok := termsAnchorTerm(terms, indexed)
+					require.True(t, ok)
+					require.Equal(t, "needle", anchor)
+					var sums, ftsReads, ftsRows atomic.Int64
+					sqlite.RegisterAuthorizer(func(op int, table, name, _ string) int {
+						if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+							sums.Add(1)
+						}
+						if op == sqlite3.SQLITE_READ && table == "message_trigram_fts" && name == "message_trigram_fts" && sums.Load() == 0 {
+							ftsReads.Add(1)
+						}
+						if op == sqlite3.SQLITE_READ && table == "message_trigram_fts" && name == "ROWID" && sums.Load() == 0 {
+							ftsRows.Add(1)
+						}
+						return sqlite3.SQLITE_OK
+					})
+					got, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
+					sqlite.RegisterAuthorizer(nil)
+					require.NoError(t, err)
+					assert.Equal(t, want, got)
+					assert.Len(t, got.Matches, 2)
+					assert.Positive(t, sums.Load(), "full fallback must run")
+					if tc.name == "too many candidates" {
+						assert.Equal(t, int64(1), ftsRows.Load(), "candidate sessions must not be listed above the limit")
+					}
+					if tc.jump {
+						assert.Greater(t, ftsReads.Load(), int64(1), "candidate lookup must run")
+					} else {
+						assert.Equal(t, int64(1), ftsReads.Load(), "only the probe should read the index before fallback")
+					}
 				})
-				insertMessages(t, d, userMsg(id, 0, body))
 			}
-			f := ContentSearchFilter{Pattern: "needle secondword", Mode: "terms", Scope: "top", Limit: 2}
-			terms := ParseContentSearchTerms(f.Pattern)
-			conn, err := d.getReader().Conn(ctx)
-			require.NoError(t, err)
-			defer conn.Close()
-			var sqlite *sqlite3.SQLiteConn
-			require.NoError(t, conn.Raw(func(raw any) error {
-				sqlite = raw.(*diagnosticReaderConn).SQLiteConn
-				return nil
-			}))
-			tx, err := conn.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			defer tx.Rollback()
-			want, err := d.termsSearchPage(ctx, tx, f, terms, nil)
-			require.NoError(t, err)
-			indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
-			require.NoError(t, err)
-			anchor, ok := termsAnchorTerm(terms, indexed)
-			require.True(t, ok)
-			require.Equal(t, "needle", anchor)
-			var counts, sums atomic.Int64
-			sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
-				if op == sqlite3.SQLITE_FUNCTION && name == "count" {
-					counts.Add(1)
-				}
-				if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
-					sums.Add(1)
-				}
-				return sqlite3.SQLITE_OK
-			})
-			got, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
-			sqlite.RegisterAuthorizer(nil)
-			require.NoError(t, err)
-			assert.Equal(t, want, got)
-			assert.Len(t, got.Matches, 2)
-			assert.Positive(t, sums.Load(), "full fallback must run")
-			assert.Equal(t, tc.counts, counts.Load(), "candidate count runs only on a jump")
-		})
+		}
 	}
 }
 
-func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
-	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
-	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 1, 1
-	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = oldRare, oldMax, oldBatch })
-	d := testDB(t)
-	ctx := t.Context()
-	for i, body := range []string{"needle older", "needle oldest", "unrelated newest"} {
-		id := fmt.Sprintf("cap-%d", i)
-		insertSession(t, d, id, "project", func(s *Session) {
-			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
-			s.UserMessageCount = 2
-		})
-		insertMessages(t, d, userMsg(id, 0, body))
-		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 16384 WHERE id = ?`, id)
-		require.NoError(t, err)
-	}
-	for _, scope := range []string{"all", "top"} {
-		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: scope, Limit: 10}
-		page, err := d.SearchContent(ctx, f)
-		require.NoError(t, err)
-		require.Len(t, page.Matches, 2)
-		assert.Equal(t, "cap-1", page.Matches[0].SessionID)
-		assert.Equal(t, "cap-0", page.Matches[1].SessionID)
-	}
-	_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET relationship_type = 'subagent', parent_session_id = 'root'`)
-	require.NoError(t, err)
-	f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: "subordinate", Limit: 10}
-	page, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	require.Len(t, page.Matches, 2)
-	assert.Equal(t, "cap-1", page.Matches[0].SessionID)
-	assert.Equal(t, "cap-0", page.Matches[1].SessionID)
-}
-
-func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
+func TestTermsWalkJumpsToSparseOldMatches(t *testing.T) {
 	oldRare, oldMax, oldBatch := termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions
 	termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = 1, 10000, 1
 	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages, termsWalkFirstBatchSessions = oldRare, oldMax, oldBatch })
@@ -556,7 +536,6 @@ func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
 	conn, err := d.getReader().Conn(ctx)
 	require.NoError(t, err)
 	var sqlite *sqlite3.SQLiteConn
-	var messageCountReads atomic.Int64
 	require.NoError(t, conn.Raw(func(raw any) error {
 		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
 		return nil
@@ -567,9 +546,9 @@ func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
 	defer tx.Rollback()
 	indexed, err := d.termsIndexQueries(ctx, tx, f, terms)
 	require.NoError(t, err)
-	sqlite.RegisterAuthorizer(func(op int, table, column, _ string) int {
-		if op == sqlite3.SQLITE_READ && table == "sessions" && column == "message_count" {
-			messageCountReads.Add(1)
+	sqlite.RegisterAuthorizer(func(op int, _, name, _ string) int {
+		if op == sqlite3.SQLITE_FUNCTION && name == "sum" {
+			return sqlite3.SQLITE_DENY
 		}
 		return sqlite3.SQLITE_OK
 	})
@@ -577,8 +556,6 @@ func TestTermsWalkSparseOldMatchesFallBackEarly(t *testing.T) {
 	page, err := d.termsSearchPage(ctx, tx, f, terms, indexed)
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 2)
-	// The jump relists the candidate sessions; a full walk needs about 19 reads.
-	assert.LessOrEqual(t, messageCountReads.Load(), int64(17), "a first batch without matches should avoid a full walk")
 }
 
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
