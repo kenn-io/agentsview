@@ -211,6 +211,32 @@ func TestTermsWalkMatchesScanAcrossBatches(t *testing.T) {
 	})
 }
 
+func TestTermsWalkCapReturnsOlderMatches(t *testing.T) {
+	oldRare, oldMax := termsRareHits, termsWalkMaxMessages
+	termsRareHits, termsWalkMaxMessages = 1, 1
+	t.Cleanup(func() { termsRareHits, termsWalkMaxMessages = oldRare, oldMax })
+	d := testDB(t)
+	ctx := t.Context()
+	for i, body := range []string{"needle older", "needle oldest", "unrelated newest"} {
+		id := fmt.Sprintf("cap-%d", i)
+		insertSession(t, d, id, "project", func(s *Session) {
+			s.StartedAt = new(fmt.Sprintf("2026-05-0%dT00:00:00Z", i+1))
+			s.UserMessageCount = 2
+		})
+		insertMessages(t, d, userMsg(id, 0, body))
+		_, err := d.getWriter().Exec(ctx, `UPDATE sessions SET message_count = 16384 WHERE id = ?`, id)
+		require.NoError(t, err)
+	}
+	for _, scope := range []string{"all", "top"} {
+		f := ContentSearchFilter{Pattern: "needle", Mode: "terms", Scope: scope, Limit: 10}
+		page, err := d.SearchContent(ctx, f)
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 2)
+		assert.Equal(t, "cap-1", page.Matches[0].SessionID)
+		assert.Equal(t, "cap-0", page.Matches[1].SessionID)
+	}
+}
+
 func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
 	old := termsRareHits
 	t.Cleanup(func() { termsRareHits = old })

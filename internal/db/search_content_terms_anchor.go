@@ -29,7 +29,7 @@ func termsAnchorTerm(terms []string, indexed map[string]termsIndexEntry) (string
 // whitespace, so an exchange's joined body contains a term exactly when one
 // of its messages does.
 func buildTermsAnchorSQL(
-	f ContentSearchFilter, terms []string, anchor, anchorQuery, sessionCondition string, sessionArgs []any, batch, useIndex bool,
+	f ContentSearchFilter, terms []string, anchor, anchorQuery, sessionCondition string, sessionArgs []any, batch bool,
 ) (string, []any) {
 	dialect := SQLiteQueryDialect()
 	frag := termsSQLByDialect["sqlite"]
@@ -57,7 +57,7 @@ func buildTermsAnchorSQL(
 
 	// Placeholders are added in the order they appear in the SQL text.
 	indexCondition := ""
-	if useIndex {
+	if !batch {
 		indexCondition = "m.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH " + b.Add(anchorQuery) + ") AND "
 	}
 	for _, arg := range sessionArgs {

@@ -824,6 +824,8 @@ func searchWithTermsIndex(ctx context.Context, db *DB, f ContentSearchFilter, te
 	})
 }
 
+var termsWalkMaxMessages = 262144
+
 func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, terms []string, indexed map[string]termsIndexEntry) (ContentSearchPage, error) {
 	if f.Cursor < 0 {
 		f.Cursor = 0
@@ -861,7 +863,7 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			}
 		}
 		condition := "EXISTS (SELECT 1 FROM sessions WHERE id = m.session_id AND " + where + ")"
-		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false, true)
+		query, args := buildTermsAnchorSQL(f, terms, anchor, indexed[anchor].query, condition, scopeArgs, false)
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return ContentSearchPage{}, fmt.Errorf("terms search: %w", err)
@@ -891,12 +893,14 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		return ContentSearchPage{}, err
 	}
 	matches := make([]ContentMatch, 0)
+	scanned := 0
+	walkCapped := false
 	// Top-level exchanges sort first, and the session recency and ID order
 	// matches the exchange order once the created_at precondition holds.
 	err = walkContentSessions(sessions, func(scope string, args []any, batchMessages int) (bool, error) {
 		batch := f
 		batch.Cursor, batch.Limit = 0, need-len(matches)-1
-		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true, batchMessages > termsRareHits)
+		query, queryArgs := buildTermsAnchorSQL(batch, terms, anchor, indexed[anchor].query, "m."+scope, args, true)
 		rows, err := tx.QueryContext(ctx, query, queryArgs...)
 		if err != nil {
 			return false, fmt.Errorf("terms search: %w", err)
@@ -908,12 +912,23 @@ func (db *DB) termsSearchPage(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 			return false, err
 		}
 		matches = append(matches, found...)
-		return len(matches) >= need, nil
+		scanned += batchMessages
+		if len(matches) >= need {
+			return true, nil
+		}
+		if scanned >= termsWalkMaxMessages {
+			walkCapped = true
+			return true, nil
+		}
+		return false, nil
 	})
 	if err != nil {
 		return ContentSearchPage{}, err
 	}
 	if len(matches) < need {
+		if walkCapped {
+			return full()
+		}
 		if f.Scope != "top" {
 			sub := f
 			sub.Scope = "subordinate"
