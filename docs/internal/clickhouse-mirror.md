@@ -267,8 +267,11 @@ same time. Then the push:
    kept ordinal under keys this push did not write, such as rows an interrupted
    push wrote before it stopped. Rows at or below that ordinal stay. A
    lightweight `DELETE` writes a new version of every part of its table even
-   when it matches no row, so one read first lists the tables that hold such
-   rows, and only those get a `DELETE`. An append usually leaves none.
+   when it matches no row, so a read first checks each table for such rows,
+   and only a table that holds some gets a `DELETE`. An append usually leaves
+   none. Each table gets its own read, no larger than its `DELETE`, because
+   one read across every table of a full batch would pass ClickHouse's
+   `max_query_size`.
 1. Publishes the session row with the old `content_version`, the new message
    rows fingerprints, and the push's version as both `rows_version` and
    `push_version`.

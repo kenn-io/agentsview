@@ -1373,18 +1373,16 @@ func sessionsOf(payloads []sessionPayload) []db.Session {
 //
 // Each DELETE runs as a mutation that writes a new version of every part of
 // its table, even when no row matches. A push that only appends to its
-// sessions vanishes nothing, so one read first finds the tables that hold
-// such rows, and only those get a DELETE.
+// sessions vanishes nothing, so a read first checks each table for such rows,
+// and only a table that holds some gets a DELETE. Each table gets its own
+// read, the size of its DELETE: the IDs make up most of the query text, and
+// one read across every table of a full batch would pass ClickHouse's
+// max_query_size.
 func (s *Sync) deleteVanishedRows(
 	ctx context.Context, ids, tables []string, keptThrough map[string]int, version uint64,
 ) error {
-	type tableDelete struct {
-		table, condition string
-		args             []any
-	}
 	for batchIDs := range idBatches(ids) {
 		placeholders, idArgs := inArgs(batchIDs)
-		deletes := make([]tableDelete, 0, len(tables))
 		for _, table := range tables {
 			var bound string
 			var boundArgs []any
@@ -1395,56 +1393,23 @@ func (s *Sync) deleteVanishedRows(
 			if err != nil {
 				return err
 			}
-			deletes = append(deletes, tableDelete{
-				table: table, condition: condition,
-				args: slices.Concat(idArgs, []any{version}, boundArgs, idArgs, []any{version}),
-			})
-		}
-		probes := make([]string, len(deletes))
-		var probeArgs []any
-		for i, d := range deletes {
-			// final=0 so the probe sees every row the DELETE would,
+			args := slices.Concat(idArgs, []any{version}, boundArgs, idArgs, []any{version})
+			// final=0 so the read sees every row the DELETE would,
 			// superseded versions included.
-			probes[i] = "SELECT " + chSQLString(d.table) + " FROM (SELECT 1 FROM " + d.table +
-				" WHERE " + d.condition + " LIMIT 1 SETTINGS final = 0)"
-			probeArgs = append(probeArgs, d.args...)
-		}
-		vanished, err := s.tablesWithVanishedRows(ctx, strings.Join(probes, " UNION ALL "), probeArgs)
-		if err != nil {
-			return err
-		}
-		for _, d := range deletes {
-			if !vanished[d.table] {
+			var vanished uint8
+			if err := s.conn.QueryRowContext(ctx, "SELECT count() > 0 FROM (SELECT 1 FROM "+table+
+				" WHERE "+condition+" LIMIT 1) SETTINGS final = 0", args...).Scan(&vanished); err != nil {
+				return fmt.Errorf("finding older clickhouse %s rows: %w", table, err)
+			}
+			if vanished == 0 {
 				continue
 			}
-			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+d.table+" WHERE "+d.condition, d.args...); err != nil {
-				return fmt.Errorf("deleting older clickhouse %s rows: %w", d.table, err)
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+condition, args...); err != nil {
+				return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
 			}
 		}
 	}
 	return nil
-}
-
-// tablesWithVanishedRows runs probe, which lists the tables that hold rows
-// to delete, and returns them as a set.
-func (s *Sync) tablesWithVanishedRows(ctx context.Context, probe string, args []any) (map[string]bool, error) {
-	rows, err := s.conn.QueryContext(ctx, probe, args...)
-	if err != nil {
-		return nil, fmt.Errorf("finding older clickhouse rows to delete: %w", err)
-	}
-	defer rows.Close()
-	tables := map[string]bool{}
-	for rows.Next() {
-		var table string
-		if err := rows.Scan(&table); err != nil {
-			return nil, fmt.Errorf("scanning older clickhouse rows to delete: %w", err)
-		}
-		tables[table] = true
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("finding older clickhouse rows to delete: %w", err)
-	}
-	return tables, nil
 }
 
 // vanishedRowsCondition returns the condition that selects the rows an older
