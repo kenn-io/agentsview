@@ -73,6 +73,11 @@ func (s grokSourceSet) SourcesForChangedPath(
 	}
 	src := sources[0]
 	host := s.preferredSource(grokRawIDFromSourcePath(src.DisplayPath), src)
+	if req.EventKind == "remove" {
+		if _, err := os.Stat(host.DisplayPath); errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+	}
 	if IsGrokAgentHostSourcePath(src.DisplayPath) {
 		return []SourceRef{host}, nil
 	}
