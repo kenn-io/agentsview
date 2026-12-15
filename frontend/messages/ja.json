@@ -634,7 +634,7 @@
   "shared_no_sessions_in_range": "範囲内にセッションがありません",
   "shared_none": "なし",
   "shared_other": "他の",
-  "shared_no_branch": "(ブランチなし)",
+  "shared_no_branch": "(不明なブランチ)",
   "shared_unknown": "未知",
   "analytics_refresh": "分析を更新する",
   "analytics_export_csv": "CSVのエクスポート",

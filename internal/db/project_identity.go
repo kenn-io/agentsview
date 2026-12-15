@@ -857,6 +857,24 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		return sessionUpsertResult{}, err
 	}
 
+	if strings.TrimSpace(s.GitBranch) == "" {
+		fallbackBranch := ""
+		if obs.Project != "" && strings.TrimSpace(snapshotProject) != "" {
+			fallbackBranch = strings.TrimSpace(obs.GitBranch)
+		}
+		resolvedBranch, err := resolveSessionGitBranchTx(
+			ctx,
+			func(ctx context.Context, query string, args ...any) rowScanner {
+				return tx.QueryRowContext(ctx, query, args...)
+			},
+			s.ID, fallbackBranch,
+		)
+		if err != nil {
+			return sessionUpsertResult{}, err
+		}
+		s.GitBranch = resolvedBranch
+	}
+
 	result, err := upsertSessionExec(
 		ctx,
 		tx.ExecContext,
@@ -1328,9 +1346,9 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if obs.SessionID == "" {
 		return nil
 	}
-	var sessionProject, sessionCwd string
-	if err := queryRow(ctx, `SELECT project, cwd FROM sessions WHERE id = ?`,
-		obs.SessionID).Scan(&sessionProject, &sessionCwd); err != nil {
+	var sessionProject, sessionCwd, sessionGitBranch string
+	if err := queryRow(ctx, `SELECT project, cwd, git_branch FROM sessions WHERE id = ?`,
+		obs.SessionID).Scan(&sessionProject, &sessionCwd, &sessionGitBranch); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -1343,14 +1361,18 @@ func upsertSessionProjectIdentitySnapshotExec(
 	var existingRemote string
 	var existingRecordedRemote string
 	var existingMachine, existingRoot, existingRepoPath, existingWorktreeRoot, existingNormalizedRemote, existingObservedAtStr string
+	var existingCheckoutState export.CheckoutState
+	var existingGitBranch string
 	err := queryRow(ctx, `
 		SELECT remote_resolution, key, project, git_remote, recorded_git_remote,
-			machine, root_path, repository_path, worktree_root_path, normalized_remote, observed_at, path_exact
+			machine, root_path, repository_path, worktree_root_path, normalized_remote,
+			observed_at, path_exact, checkout_state, git_branch
 		FROM session_project_identity_snapshots
 		WHERE session_id = ?`, obs.SessionID).Scan(
 		&existing, &existingKey, &existingProject, &existingRemote,
 		&existingRecordedRemote, &existingMachine, &existingRoot,
-		&existingRepoPath, &existingWorktreeRoot, &existingNormalizedRemote, &existingObservedAtStr, &existingPathExact,
+		&existingRepoPath, &existingWorktreeRoot, &existingNormalizedRemote,
+		&existingObservedAtStr, &existingPathExact, &existingCheckoutState, &existingGitBranch,
 	)
 	liveRemoteUpdate := false
 	sourceOverridesCheckout := false
@@ -1452,10 +1474,35 @@ func upsertSessionProjectIdentitySnapshotExec(
 					)
 				}
 			}
+			if (existingCheckoutState == "" || existingCheckoutState == export.CheckoutUnknown) &&
+				obs.CheckoutState != "" && obs.CheckoutState != export.CheckoutUnknown {
+				if _, err := tx.ExecContext(ctx, `
+					UPDATE session_project_identity_snapshots
+					SET checkout_state = ?, git_branch = ?
+					WHERE session_id = ?`,
+					obs.CheckoutState, obs.GitBranch, obs.SessionID); err != nil {
+					return fmt.Errorf("recording newly discovered checkout state: %w", err)
+				}
+				existingCheckoutState = obs.CheckoutState
+				existingGitBranch = obs.GitBranch
+			}
+			if existingGitBranch != "" {
+				if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		if (liveRemoteUpdate || sourceOverridesCheckout) && !allowProjectCorrection && existingProject != "" {
 			obs.Project = existingProject
+		}
+		// Keep a previously recorded checkout state (branch or detached HEAD)
+		// across remote/root identity repairs unless the session itself holds a
+		// different parser-supplied branch.
+		if existingCheckoutState != "" && existingCheckoutState != export.CheckoutUnknown &&
+			(sessionGitBranch == "" || sessionGitBranch == existingGitBranch) {
+			obs.CheckoutState = existingCheckoutState
+			obs.GitBranch = existingGitBranch
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("checking session project identity snapshot: %w", err)
@@ -1507,6 +1554,11 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
+	if strings.TrimSpace(obs.GitBranch) != "" {
+		if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID); err != nil {
+			return err
+		}
+	}
 	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
 		// Reconcile the old evidence across source and effective labels.
 		if err := reconcileProjectIdentityAggregateKeyExec(
@@ -1536,6 +1588,74 @@ func upsertSessionProjectIdentitySnapshotExec(
 		}
 	}
 	return nil
+}
+
+// resolveSessionGitBranchTx resolves a blank parser-supplied git_branch from
+// checkout identity evidence. When the session already has a snapshot with a
+// known checkout state (named branch or detached HEAD), that historical state
+// wins over fallbackBranch so switching branches, deleting a worktree, or
+// rewriting from an unverified source never corrupts or clears archived
+// sessions.
+func resolveSessionGitBranchTx(
+	ctx context.Context,
+	queryRow func(context.Context, string, ...any) rowScanner,
+	sessionID string,
+	fallbackBranch string,
+) (string, error) {
+	var existingState export.CheckoutState
+	var existingBranch string
+	err := queryRow(ctx, `
+		SELECT checkout_state, git_branch
+		FROM session_project_identity_snapshots
+		WHERE session_id = ?`, sessionID).Scan(&existingState, &existingBranch)
+	if err == nil {
+		if trimmed := strings.TrimSpace(existingBranch); trimmed != "" {
+			return trimmed, nil
+		}
+		if existingState != "" && existingState != export.CheckoutUnknown {
+			return "", nil
+		}
+		return strings.TrimSpace(fallbackBranch), nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return strings.TrimSpace(fallbackBranch), nil
+	}
+	return "", fmt.Errorf("reading session project identity branch: %w", err)
+}
+
+// syncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
+// onto sessions.git_branch when the session row is still blank. Bumping
+// local_modified_at lets replica push windows re-select the healed session.
+// It reports whether sessions.git_branch was updated.
+func syncSessionGitBranchFromSnapshotTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+) (bool, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return false, nil
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET git_branch = (
+				SELECT snap.git_branch
+				FROM session_project_identity_snapshots snap
+				WHERE snap.session_id = sessions.id
+			),
+			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?
+		  AND git_branch = ''
+		  AND EXISTS (
+			SELECT 1
+			FROM session_project_identity_snapshots snap
+			WHERE snap.session_id = sessions.id
+			  AND snap.git_branch != ''
+		  )`, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("syncing session git_branch from snapshot: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return err == nil && n > 0, nil
 }
 
 // recordPreservedEvidenceExec keeps source evidence on a snapshot whose

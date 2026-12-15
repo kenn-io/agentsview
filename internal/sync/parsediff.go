@@ -121,6 +121,14 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 		fileAgents[f.Path] = f.Agent
 	}
 
+	// Batch-load snapshots for stored sessions whose providers never emit
+	// GitBranch so checkout-discovered branches align without N+1 lookups or
+	// masking regressions on branch-emitting parsers.
+	snapshotBranchByID, err := e.loadParseDiffSnapshotBranches(ctx, storedSessions)
+	if err != nil {
+		return nil, fmt.Errorf("parse-diff: load project identity snapshots: %w", err)
+	}
+
 	// The worktree resolver caches are not thread-safe; everything
 	// below runs in this single collector goroutine.
 	resolver := e.loadWorktreeProjectResolverContext(ctx)
@@ -167,7 +175,7 @@ func (e *Engine) ParseDiff(ctx context.Context, opts ParseDiffOptions) (*ParseDi
 		}
 		if err := e.parseDiffCollectFile(
 			ctx, report, r, fileAgents, storedByID, storedByPath,
-			visited, resolver, &presencePaths,
+			snapshotBranchByID, visited, resolver, &presencePaths,
 		); err != nil {
 			cancel()
 			r.releaseAll()
@@ -702,6 +710,7 @@ func (e *Engine) parseDiffCollectFile(
 	fileAgents map[string]parser.AgentType,
 	storedByID map[string]*db.Session,
 	storedByPath map[string][]*db.Session,
+	snapshotBranchByID map[string]string,
 	visited map[string]bool,
 	resolver worktreeProjectResolver,
 	presencePaths *[]string,
@@ -787,6 +796,17 @@ func (e *Engine) parseDiffCollectFile(
 		compare := verdict == sessionWriteOK && !pw.needsRetry &&
 			stored != nil && stored.DeletedAt == nil
 		if compare {
+			// Providers that do not declare GitBranch support receive their
+			// branch from checkout identity snapshots at write time. Align
+			// prepared with the stored snapshot only for those providers so
+			// checkout-discovered branches match without masking parser
+			// regressions on branch-emitting providers, while blank or
+			// tampered sessions.git_branch rows still report drift.
+			if prepared.GitBranch == "" && !providerSupportsGitBranch(prepared.Agent) {
+				if branch := snapshotBranchByID[stored.ID]; branch != "" {
+					prepared.GitBranch = branch
+				}
+			}
 			events, _, err := toDBUsageEventsContext(
 				ctx, id, pw.usageEvents,
 			)
@@ -1226,4 +1246,40 @@ func eParseDiffAgentHasProviderSource(def parser.AgentDef) bool {
 func statExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+func providerSupportsGitBranch(agent string) bool {
+	factory, ok := parser.ProviderFactoryByType(parser.AgentType(agent))
+	return ok && factory.Capabilities().Content.GitBranch == parser.CapabilitySupported
+}
+
+func (e *Engine) loadParseDiffSnapshotBranches(
+	ctx context.Context, storedSessions []db.Session,
+) (map[string]string, error) {
+	var ids []string
+	for i := range storedSessions {
+		s := &storedSessions[i]
+		if s.DeletedAt != nil || providerSupportsGitBranch(s.Agent) {
+			continue
+		}
+		ids = append(ids, s.ID)
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(ids))
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		snaps, err := e.db.ListSessionProjectIdentitySnapshotsByID(ctx, ids[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for id, snap := range snaps {
+			if snap.GitBranch != "" {
+				out[id] = snap.GitBranch
+			}
+		}
+	}
+	return out, nil
 }

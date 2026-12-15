@@ -719,7 +719,16 @@ func applyOriginSessionTx(
 		}
 	}
 
-	if !snapshotChanged && !projectChanged {
+	branchChanged := false
+	if strings.TrimSpace(obs.GitBranch) != "" {
+		var err error
+		branchChanged, err = syncSessionGitBranchFromSnapshotTx(ctx, tx, target.id)
+		if err != nil {
+			return false, err
+		}
+	}
+
+	if !snapshotChanged && !projectChanged && !branchChanged {
 		return false, nil
 	}
 
