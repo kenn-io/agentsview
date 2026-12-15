@@ -607,7 +607,7 @@ type ModelCount struct {
 
 // SetLegacyPinOrdinal links a newly identified message to its old pin during
 // replacement. The ordinal is local to this archive and excluded from content hashes.
-func (m *Message) SetLegacyPinOrdinal(ordinal int) {
+func SetLegacyPinOrdinal(m *Message, ordinal int) {
 	m.legacyPinOrdinal = &ordinal
 }
 
