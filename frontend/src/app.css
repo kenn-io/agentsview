@@ -482,3 +482,13 @@ mark {
 .fence-diff-word-add {
   background: color-mix(in srgb, var(--accent-green) var(--fence-diff-word-wash, 30%), transparent);
 }
+
+/* Formatted tool output renders fences on the light page, where the tinted
+   text is too faint over the stronger word wash. */
+:root:not(.dark) .formatted-output :is(.fence-diff-word-del, .fence-diff-word-add) {
+  color: var(--text-primary);
+}
+
+:root:not(.dark) .formatted-output .fence-diff-meta {
+  color: var(--text-secondary);
+}
