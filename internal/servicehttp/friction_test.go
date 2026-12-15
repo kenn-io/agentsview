@@ -77,7 +77,7 @@ func TestHTTPFrictionService(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/version":
-			_, _ = w.Write([]byte(`{"api_version":68,"data_version":1,"friction_readable":true}`))
+			_, _ = w.Write([]byte(`{"api_version":74,"data_version":1,"friction_readable":true}`))
 		case "/api/v1/friction/groups":
 			w.WriteHeader(http.StatusNotImplemented)
 			_, _ = w.Write([]byte(`{"error":"upgrade the writable archive"}`))
