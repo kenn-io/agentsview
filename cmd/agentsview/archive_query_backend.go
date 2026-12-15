@@ -382,7 +382,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	}
 
 	var agentDirs map[parser.AgentType][]string
-	if !hosted {
+	if !hosted && !b.skipFreshData && !query.NoSync {
 		agentDirs = make(map[parser.AgentType][]string, len(b.cfg.AgentDirs))
 		for agent, dirs := range b.cfg.AgentDirs {
 			if !b.cfg.AgentDisabled(agent) {

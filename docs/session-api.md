@@ -223,9 +223,10 @@ unique bare IDs that are not timestamps (such as Codex, Copilot, or Gemini
 UUIDs) continue to resolve through the registered agent prefix retry on remote
 reads, the same way they do locally. Bare UUIDs that match more than one
 provider fail with a list of full IDs to retry with in `session get`,
-`messages`, `usage`, and `usage-batch`. Batch errors apply only to the
-ambiguous entry. When you know
-the full canonical ID, pass it on remote reads:
+`messages`, `tool-calls`, `commits`, `compactions`, `watch`, `usage`, and
+`usage-batch`. Copies of the same provider's session on different hosts do
+not count as different providers. Batch errors apply only to the ambiguous
+entry. When you know the full canonical ID, pass it on remote reads:
 
 ```bash
 # Local reads: bare timestamp OK (--machine=local by default).
