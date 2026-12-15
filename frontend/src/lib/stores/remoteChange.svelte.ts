@@ -1,4 +1,5 @@
 import { commitAuthToken, getAuthToken, resetAuthentication } from "../api/runtime.js";
+import { flushDesktopPreferences } from "../api/desktopPreferences.js";
 import { m } from "../i18n/index.js";
 import { settings } from "./settings.svelte.js";
 
@@ -15,6 +16,7 @@ class RemoteChangeStore {
     this.error = null;
     try {
       await commit();
+      await flushDesktopPreferences();
       return true;
     } catch {
       this.error = m.app_auth_save_failed();

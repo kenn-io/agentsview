@@ -13,6 +13,8 @@ fn main() {
             "claude_auth_fetch_result",
             "read_remote_selection",
             "persist_remote_selection",
+            "read_desktop_preferences",
+            "persist_desktop_preferences",
         ]),
     ))
     .expect("desktop build failed")

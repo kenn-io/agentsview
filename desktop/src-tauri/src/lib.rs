@@ -37,6 +37,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod desktop_settings;
 #[cfg(all(test, windows))]
 mod update_archive_tests;
 #[cfg(test)]
@@ -93,7 +94,6 @@ const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(1250);
 const STATUS_PROBE_FAILURE_NOTICE_AFTER: u32 = 10;
 const STATUS_PROBE_FAILURE_FAIL_AFTER: u32 = 30;
 const LOGIN_SHELL_ENV_TIMEOUT: Duration = Duration::from_secs(3);
-const REMOTE_SETTINGS_FILE_NAME: &str = "remote-settings.json";
 
 static LOGIN_SHELL_ENV: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
 // Stopping the detached daemon before an update install must outlast
@@ -404,8 +404,10 @@ pub fn run() {
             claude_auth_fetch,
             claude_auth_close,
             claude_auth_fetch_result,
-            read_remote_selection,
-            persist_remote_selection
+            desktop_settings::read_remote_selection,
+            desktop_settings::persist_remote_selection,
+            desktop_settings::read_desktop_preferences,
+            desktop_settings::persist_desktop_preferences
         ]);
 
     #[cfg(target_os = "macos")]
@@ -661,101 +663,6 @@ fn take_pending_deep_link_route(handle: &AppHandle) -> Option<String> {
         return None;
     };
     dispatch.take_pending()
-}
-
-#[cfg(test)]
-mod remote_selection_tests {
-    use super::*;
-
-    fn selection(server_url: &str, token: &str) -> RemoteSelection {
-        RemoteSelection {
-            server_url: server_url.to_string(),
-            token: token.to_string(),
-        }
-    }
-
-    #[test]
-    fn missing_file_means_no_recorded_choice() {
-        let config = tempfile::tempdir().expect("config dir");
-
-        assert_eq!(load_remote_selection(config.path()).expect("load"), None);
-    }
-
-    #[test]
-    fn remote_choice_round_trips_with_exact_token_into_a_new_directory() {
-        let root = tempfile::tempdir().expect("root");
-        let config = root.path().join("nested").join("config");
-        let remote = selection(
-            "https://remote.example.test/archive",
-            "token \"quoted\" \\ </script>",
-        );
-
-        save_remote_selection(&config, &remote).expect("save");
-
-        assert_eq!(load_remote_selection(&config).expect("load"), Some(remote));
-    }
-
-    #[test]
-    fn local_choice_is_recorded_and_drops_the_token() {
-        let config = tempfile::tempdir().expect("config dir");
-        save_remote_selection(
-            config.path(),
-            &selection("https://remote.example.test", "old"),
-        )
-        .expect("save remote");
-
-        save_remote_selection(config.path(), &selection("  ", "stale-token")).expect("save local");
-
-        assert_eq!(
-            load_remote_selection(config.path()).expect("load"),
-            Some(selection("", ""))
-        );
-    }
-
-    #[test]
-    fn replacing_a_choice_keeps_only_the_latest() {
-        let config = tempfile::tempdir().expect("config dir");
-        save_remote_selection(config.path(), &selection("https://old.example.test", "old"))
-            .expect("save old");
-        save_remote_selection(config.path(), &selection("https://new.example.test", "new"))
-            .expect("save new");
-
-        assert_eq!(
-            load_remote_selection(config.path()).expect("load"),
-            Some(selection("https://new.example.test", "new"))
-        );
-        let leftovers: Vec<_> = fs::read_dir(config.path())
-            .expect("read dir")
-            .map(|entry| entry.expect("entry").file_name())
-            .collect();
-        assert_eq!(
-            leftovers,
-            vec![std::ffi::OsString::from(REMOTE_SETTINGS_FILE_NAME)]
-        );
-    }
-
-    #[test]
-    fn unreadable_file_is_an_error_not_an_unset_choice() {
-        let config = tempfile::tempdir().expect("config dir");
-        fs::write(remote_settings_path(config.path()), "not json").expect("corrupt file");
-
-        let err = load_remote_selection(config.path()).expect_err("corrupt file must fail");
-        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn settings_file_and_directory_are_owner_only() {
-        let root = tempfile::tempdir().expect("root");
-        let config = root.path().join("config");
-
-        save_remote_selection(&config, &selection("https://remote.example.test", "t"))
-            .expect("save");
-
-        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
-        assert_eq!(mode(&config), 0o700);
-        assert_eq!(mode(&remote_settings_path(&config)), 0o600);
-    }
 }
 
 fn finish_deep_link_redirect(handle: &AppHandle) -> Option<String> {
@@ -1211,77 +1118,6 @@ fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlug
             false
         })
         .build()
-}
-
-/// The desktop's remote-server choice, stored outside the WebView origin so a
-/// new backend port cannot drop it. An empty `server_url` records that the
-/// user chose the local backend; a missing file means no choice was recorded
-/// yet, which lets the web app migrate a choice saved by an earlier version.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteSelection {
-    server_url: String,
-    token: String,
-}
-
-fn remote_settings_path(config_dir: &Path) -> PathBuf {
-    config_dir.join(REMOTE_SETTINGS_FILE_NAME)
-}
-
-/// Reads the recorded choice. `Ok(None)` means nothing is recorded yet; a
-/// file that cannot be parsed is reported as an error so the web app keeps
-/// what it has instead of treating the choice as unset.
-fn load_remote_selection(config_dir: &Path) -> io::Result<Option<RemoteSelection>> {
-    let content = match fs::read_to_string(remote_settings_path(config_dir)) {
-        Ok(content) => content,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    serde_json::from_str(&content)
-        .map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-/// Records the choice atomically, with the owner-only modes the desktop logs
-/// use, because the file holds a bearer token. Disconnecting writes an empty
-/// `server_url` rather than deleting the file, so a WebView origin that still
-/// remembers an older remote server cannot bring it back.
-fn save_remote_selection(config_dir: &Path, selection: &RemoteSelection) -> io::Result<()> {
-    let mut selection = selection.clone();
-    if selection.server_url.trim().is_empty() {
-        selection.server_url.clear();
-        selection.token.clear();
-    }
-    fs::create_dir_all(config_dir)?;
-    tighten_desktop_log_dir_permissions(config_dir)?;
-    let content = serde_json::to_vec(&selection).map_err(io::Error::other)?;
-    let mut temp = tempfile::NamedTempFile::new_in(config_dir)?;
-    tighten_desktop_log_file_permissions(temp.as_file())?;
-    temp.as_file_mut().write_all(&content)?;
-    temp.as_file_mut().sync_all()?;
-    temp.persist(remote_settings_path(config_dir))
-        .map_err(|err| err.error)?;
-    Ok(())
-}
-
-fn remote_settings_dir(handle: &AppHandle) -> Result<PathBuf, String> {
-    handle
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-async fn read_remote_selection(handle: AppHandle) -> Result<Option<RemoteSelection>, String> {
-    load_remote_selection(&remote_settings_dir(&handle)?).map_err(|err| err.to_string())
-}
-
-#[tauri::command]
-async fn persist_remote_selection(
-    handle: AppHandle,
-    selection: RemoteSelection,
-) -> Result<(), String> {
-    save_remote_selection(&remote_settings_dir(&handle)?, &selection).map_err(|err| err.to_string())
 }
 
 fn is_allowed_navigation_url(url: &Url, backend_port: Option<u16>) -> bool {

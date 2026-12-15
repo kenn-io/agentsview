@@ -14,6 +14,11 @@ The wrapper does not reimplement the web app. Instead, it:
    `remote-settings.json` in the app configuration directory. The file contains
    the token in plain text and is readable only by its owner on Unix.
 
+Desktop saves the theme, contrast, sidebar width and grouping, message layout,
+reading width, and up to 500 sessions' read markers in `ui-preferences.json`
+in the same directory. It batches updates during scrolling and resizing.
+Other browser preferences still belong to the current address and port.
+
 On macOS and Windows, the same desktop process also provides a system tray item
 for showing the AgentsView window, opening logs, checking for updates, and
 quitting.

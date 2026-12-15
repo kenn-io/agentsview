@@ -11,6 +11,7 @@ import { installPerfFetchInstrumentation } from "./lib/stores/perf.svelte.js";
 // Applies saved message colors before the first render.
 import "./lib/stores/messageColors.svelte.js";
 import { restoreDesktopRemoteSelection } from "./lib/api/runtime.js";
+import { restoreDesktopPreferences } from "./lib/api/desktopPreferences.js";
 
 const target = document.getElementById("app");
 
@@ -19,7 +20,7 @@ if (!target) {
 }
 
 // Some stores capture their initial server when the module loads.
-await restoreDesktopRemoteSelection();
+await Promise.all([restoreDesktopRemoteSelection(), restoreDesktopPreferences()]);
 const { default: App } = await import("./App.svelte");
 
 installPerfFetchInstrumentation();

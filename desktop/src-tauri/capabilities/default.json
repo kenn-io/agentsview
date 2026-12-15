@@ -16,6 +16,8 @@
     "allow-claude-auth-close",
     "allow-read-remote-selection",
     "allow-persist-remote-selection",
+    "allow-read-desktop-preferences",
+    "allow-persist-desktop-preferences",
     "core:default",
     "core:webview:allow-set-webview-zoom"
   ]
