@@ -57,7 +57,8 @@ func (s *Store) searchContentTermsPG(
 	}()
 	borrowed := s.readTx != nil
 	if !borrowed {
-		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		// One snapshot keeps the probe's counts true for the query.
+		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
@@ -200,7 +201,9 @@ func (s *Store) countTerms(ctx context.Context, terms []string, dest []any, limi
 func (s *Store) disableJIT(ctx context.Context) (func(context.Context), error) {
 	var previous string
 	if err := s.pg.QueryRowContext(ctx,
-		"SELECT current_setting('jit'), set_config('jit', 'off', true)",
+		// The CTE reads the setting before the select list changes it.
+		"WITH previous AS MATERIALIZED (SELECT current_setting('jit') AS jit) "+
+			"SELECT previous.jit, set_config('jit', 'off', true) FROM previous",
 	).Scan(&previous, new(string)); err != nil {
 		return nil, fmt.Errorf("pg terms search: disable jit: %w", err)
 	}

@@ -22,6 +22,7 @@ func TestPlanTermsPG(t *testing.T) {
 		{"scope smaller than anchor hits", []string{"alpha", "beta"}, []int64{40, 90}, 12, TermsPlanPG{Anchor: 0, ScanScope: true}, 720000},
 		{"anchor hits smaller than scope", []string{"alpha", "beta"}, []int64{40, 90}, 16787, TermsPlanPG{Anchor: 0}, 720000},
 		{"capped anchor in a small scope", []string{"nelca", "nikl"}, []int64{capped, capped}, 16787, TermsPlanPG{Anchor: 0, ScanScope: true}, 720000},
+		{"exact recount anchors archive-wide", []string{"color", "mpiiffnj"}, []int64{6000, 7000}, 100000, TermsPlanPG{Anchor: 0}, 1000000},
 		{"capped anchor in a selective large scope", []string{"mpiiffnj", "clkpjj"}, []int64{50001, 50001}, 68896, TermsPlanPG{Anchor: 0, ScanScope: true}, 741911},
 		{"capped anchor in a large scope", []string{"nelca", "nikl"}, []int64{capped, capped}, termsScopeScanMaxPG + 1, TermsPlanPG{Anchor: 0}, 300000},
 		{"probed term outranks an unprobed one", []string{"xy", "nelca"}, []int64{-1, capped}, 600000, TermsPlanPG{Anchor: 1}, 720000},

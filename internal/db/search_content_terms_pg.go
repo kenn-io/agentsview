@@ -163,12 +163,13 @@ func PlanTermsPG(terms []string, hits []int64, scopeMessages, archiveMessages in
 			plan.Anchor = i
 		}
 	}
-	// A count past the cap is only a lower bound, as uncertain as no count.
+	// A count that reached its cap is only a lower bound, as uncertain as
+	// no count. A recount below its cap is exact.
 	anchorHits := rank(plan.Anchor)
-	uncertain := anchorHits > TermsRareHitsPG
+	uncertain := anchorHits == TermsRareHitsPG+1 || anchorHits > TermsRecountCapPG
 	plan.ScanScope = scopeMessages <= anchorHits && anchorHits != math.MaxInt64 ||
 		uncertain && (scopeMessages <= termsScopeScanMaxPG ||
-			scopeMessages*termsScopeShareMaxPG <= archiveMessages)
+			scopeMessages <= archiveMessages/termsScopeShareMaxPG)
 	return plan
 }
 
@@ -178,7 +179,7 @@ func termsTextPG(alias string) string {
 
 // termsUnindexedTextPG is termsTextPG in a form no trigram index matches.
 // content is NOT NULL, so the third argument never applies; unlike
-// appending ”, it copies no text.
+// concatenating an empty string, it copies no text.
 func termsUnindexedTextPG(alias string) string {
 	return "COALESCE(" + alias + ".dialogue_text, " + alias + ".content, '')"
 }
