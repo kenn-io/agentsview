@@ -7,6 +7,15 @@ description: Release history for AgentsView
 The latest release is
 [0.52.0](https://github.com/kenn-io/agentsview/releases/tag/v0.52.0).
 
+## Unreleased
+
+**Bug fixes**
+
+- Semantic search no longer polls a loopback embeddings server that is not
+  Ollama, such as LM Studio or llama-swap, for Ollama's model status every four
+  minutes. The first reply that is not Ollama's stops the checks until the
+  endpoint or model changes.
+
 ## 0.52.0
 
 <small>2026-12-14</small>
