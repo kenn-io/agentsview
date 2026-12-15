@@ -47,10 +47,10 @@ get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
 knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
 The agentsview_skills tool lists and reads the bundled history guide.
-The full profile is the default. Use --profile memory to advertise only
-agentsview_skills, get_memory_status, search_content, get_messages, and
-get_compaction_summaries, for clients that load every tool definition into the
-model's context up front.
+The full profile is the default. For clients that load every tool definition
+into the model's context up front, --profile memory advertises only these
+tools: agentsview_skills, get_memory_status, search_content, get_messages, and
+get_compaction_summaries.
 
 AGENTSVIEW_MEMORY_SERVER, AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE, and
 AGENTSVIEW_MEMORY_PG select the archive when no target flag is given, with
