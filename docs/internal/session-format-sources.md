@@ -2732,7 +2732,17 @@ fixtures retain this field; missing identities remain source-local.
   and
   [Atuin](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs).
   AgentsView keeps the title and usage when SQLite is absent or the root is
-  empty.
+  empty. If a referenced message is missing or unreadable, the refresh
+  fails before it can replace the archived transcript or its pins.
+
+- **Turn timing (verified 2026-12-15):** In seven snapshots the JSON messages
+  carried no timestamps. Grok recorded times on protobuf prompts and steps.
+  Request IDs link prompts to turns and call IDs link tools to results.
+  Three requests produced the same answer with distinct message IDs and
+  times. Within one request, AgentsView consumes matching text steps in
+  order. Parallel tools keep their recorded finish times even if their
+  result rows appear in a different order. A message with no recorded
+  time inherits the previous message time or the session start.
 
 - **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and
   2.0.21 binaries contain the generated Rust path

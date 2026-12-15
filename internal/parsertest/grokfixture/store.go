@@ -71,14 +71,6 @@ func (s *Store) PutBlob(data []byte) [32]byte {
 	return sum
 }
 
-// PutJSON marshals payload as JSON, stores it in cursorDiskKV, and returns its SHA-256.
-func (s *Store) PutJSON(payload any) [32]byte {
-	s.t.Helper()
-	raw, err := json.Marshal(payload)
-	require.NoError(s.t, err)
-	return s.PutBlob(raw)
-}
-
 // PutItem writes an agentHost:<name> JSON value into ItemTable.
 func (s *Store) PutItem(name string, payload any) {
 	s.t.Helper()
@@ -123,14 +115,14 @@ func (s *Store) WriteRoot(
 // WriteSnapshot writes raw AI-SDK message JSON blobs and points sessionManifest
 // at the resulting root blob.
 func (s *Store) WriteSnapshot(
-	modelID string, createdMs int64, msgJSONs []string,
+	modelID string, createdMs int64, msgJSONs []string, turns ...[32]byte,
 ) [32]byte {
 	s.t.Helper()
 	msgIDs := make([][32]byte, len(msgJSONs))
 	for i, msg := range msgJSONs {
 		msgIDs[i] = s.PutBlob([]byte(msg))
 	}
-	return s.WriteRoot(msgIDs, nil, modelID, createdMs)
+	return s.WriteRoot(msgIDs, turns, modelID, createdMs)
 }
 
 // PutTurn writes a wrapped AgentConversationTurnStructure blob (field 1 =

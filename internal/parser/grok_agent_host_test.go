@@ -119,80 +119,39 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	cmdDone := time.Date(2026, 12, 1, 12, 0, 25, 0, time.UTC).UnixMilli()
 	finalTextTime := time.Date(2026, 12, 1, 12, 0, 30, 0, time.UTC).UnixMilli()
 
-	// Message blobs (AI-SDK JSON). Injected context without <user_query> is skipped.
-	sysBlob := store.PutJSON(map[string]any{
-		"role": "system", "content": "You are a coding assistant.",
-	})
-	contextBlob := store.PutJSON(map[string]any{
-		"role": "user", "content": "<user_info>OS: linux\nWorkspace: /workspace/demo</user_info>",
-	})
-	userBlob := store.PutJSON(map[string]any{
-		"role": "user",
-		"content": []any{
-			map[string]any{"type": "text", "text": "<user_info>branch: main</user_info>"},
-			map[string]any{"type": "text", "text": "<timestamp>2026-12-01T12:00:00Z</timestamp>\n<user_query>Inspect parser.go and run tests</user_query>"},
-		},
-		"providerOptions": map[string]any{"cursor": map[string]any{"requestId": "req-1"}},
-	})
-	assistantCallBlob := store.PutJSON(map[string]any{
-		"role": "assistant",
-		"content": []any{
-			map[string]any{"type": "reasoning", "text": "Checking parser.go first."},
-			map[string]any{"type": "text", "text": "I will read parser.go now."},
-			map[string]any{"type": "tool-call", "toolCallId": "call-read-1", "toolName": "read_file", "args": map[string]any{"target_file": "parser.go"}},
-			map[string]any{"type": "tool-call", "toolCallId": "call-spawn-1", "toolName": "spawn_subagent", "args": map[string]any{"prompt": "audit"}},
-		},
-		"providerOptions": map[string]any{"cursor": map[string]any{"modelName": "grok-4.7-build"}},
-	})
-	toolResultBlob := store.PutJSON(map[string]any{
-		"role": "tool",
-		"content": []any{
-			map[string]any{"type": "tool-result", "toolCallId": "call-read-1", "toolName": "read_file", "result": "package parser"},
-			map[string]any{"type": "tool-result", "toolCallId": "call-spawn-1", "toolName": "spawn_subagent", "result": map[string]any{"subagent_id": "00000000-0000-4000-8000-000000000099"}},
-		},
-	})
-	assistantErrCallBlob := store.PutJSON(map[string]any{
-		"role": "assistant",
-		"content": []any{
-			map[string]any{"type": "reasoning", "text": ""},
-			map[string]any{"type": "tool-call", "toolCallId": "call-cmd-1", "toolName": "run_terminal_command", "args": map[string]any{"command": "go test ./..."}},
-		},
-	})
-	toolErrResultBlob := store.PutJSON(map[string]any{
-		"role": "tool",
-		"content": []any{
-			map[string]any{"type": "tool-result", "toolCallId": "call-cmd-1", "toolName": "run_terminal_command", "result": "exit status 1"},
-		},
-		"providerOptions": map[string]any{
-			"cursor": map[string]any{
-				"highLevelToolCallResult": map[string]any{
-					"outputDigest": map[string]any{"failure": map[string]any{"exitCode": 1}},
-				},
-			},
-		},
-	})
-	finalAssistantBlob := store.PutJSON(map[string]any{
-		"role":    "assistant",
-		"content": []any{map[string]any{"type": "text", "text": "All issues fixed."}},
-	})
-
 	turnBlob := store.PutTurn("req-1", "Inspect parser.go and run tests", promptTime, [][32]byte{
 		store.PutToolStep("call-read-1", readStart, readDone),
+		store.PutToolStep("call-spawn-1", readStart, readDone-500),
 		store.PutThoughtStep("Run tests to verify the fix.", thoughtTime),
 		store.PutToolStep("call-cmd-1", cmdStart, cmdDone),
 		store.PutAssistantStep("All issues fixed.", finalTextTime),
 	})
-	store.WriteRoot(
-		[][32]byte{
-			sysBlob, contextBlob, userBlob,
-			assistantCallBlob, toolResultBlob,
-			assistantErrCallBlob, toolErrResultBlob,
-			finalAssistantBlob,
-		},
-		[][32]byte{turnBlob},
-		"grok-4.7-turn-default",
-		promptTime,
-	)
+	store.WriteSnapshot("grok-4.7-turn-default", promptTime, []string{
+		`{"role":"system","content":"You are a coding assistant."}`,
+		`{"role":"user","content":"<user_info>OS: linux\nWorkspace: /workspace/demo</user_info>"}`,
+		`{"role":"user","providerOptions":{"cursor":{"requestId":"req-1"}},"content":[
+			{"type":"text","text":"<user_info>branch: main</user_info>"},
+			{"type":"text","text":"<timestamp>2026-12-01T12:00:00Z</timestamp>\n<user_query>Inspect parser.go and run tests</user_query>"}
+		]}`,
+		`{"role":"assistant","providerOptions":{"cursor":{"modelName":"grok-4.7-build"}},"content":[
+			{"type":"reasoning","text":"Checking parser.go first."},
+			{"type":"text","text":"I will read parser.go now."},
+			{"type":"tool-call","toolCallId":"call-read-1","toolName":"read_file","args":{"target_file":"parser.go"}},
+			{"type":"tool-call","toolCallId":"call-spawn-1","toolName":"spawn_subagent","args":{"prompt":"audit"}}
+		]}`,
+		`{"role":"tool","content":[
+			{"type":"tool-result","toolCallId":"call-read-1","toolName":"read_file","result":"package parser"},
+			{"type":"tool-result","toolCallId":"call-spawn-1","toolName":"spawn_subagent","result":{"subagent_id":"00000000-0000-4000-8000-000000000099"}}
+		]}`,
+		`{"role":"assistant","content":[
+			{"type":"reasoning","text":""},
+			{"type":"tool-call","toolCallId":"call-cmd-1","toolName":"run_terminal_command","args":{"command":"go test ./..."}}
+		]}`,
+		`{"role":"tool","content":[
+			{"type":"tool-result","toolCallId":"call-cmd-1","toolName":"run_terminal_command","result":"exit status 1"}
+		],"providerOptions":{"cursor":{"highLevelToolCallResult":{"outputDigest":{"failure":{"exitCode":1}}}}}}`,
+		`{"role":"assistant","content":[{"type":"text","text":"All issues fixed."}]}`,
+	}, turnBlob)
 
 	writeGrokFixtureFile(t, metaPath, fmt.Sprintf(`{
 		"origin": "host-native",
@@ -242,8 +201,10 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	assert.Equal(t, "package parser", m1.ToolCalls[0].ResultEvents[1].Content)
 	assert.Equal(t, time.UnixMilli(readDone).UTC(), m1.ToolCalls[0].ResultEvents[1].Timestamp)
 	assert.Equal(t, "grok:00000000-0000-4000-8000-000000000099", m1.ToolCalls[1].SubagentSessionID)
-	require.Len(t, m1.ToolCalls[1].ResultEvents, 1)
-	assert.JSONEq(t, `{"subagent_id":"00000000-0000-4000-8000-000000000099"}`, m1.ToolCalls[1].ResultEvents[0].Content)
+	// Parallel tools can finish in a different order than their result rows.
+	require.Len(t, m1.ToolCalls[1].ResultEvents, 2)
+	assert.Equal(t, time.UnixMilli(readDone-500).UTC(), m1.ToolCalls[1].ResultEvents[1].Timestamp)
+	assert.JSONEq(t, `{"subagent_id":"00000000-0000-4000-8000-000000000099"}`, m1.ToolCalls[1].ResultEvents[1].Content)
 
 	// 2 & 3: Tool result carrier rows.
 	require.Len(t, result.Messages[2].ToolResults, 1)

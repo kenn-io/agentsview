@@ -222,6 +222,22 @@ func TestGrokAgentHostIncrementalUpdatesAndWAL(t *testing.T) {
 	require.Len(t, msgs, 4)
 	assert.Equal(t, "Second prompt", msgs[2].Content)
 	assert.Equal(t, "Second reply", msgs[3].Content)
+
+	// A readable prompt and a dangling reply reference are not a complete
+	// replacement. Keep the previous transcript and its pin until retry.
+	_, err = database.PinMessage(t.Context(), "grok:"+sessionID, msgs[3].ID, new("saved"))
+	require.NoError(t, err)
+	prompt := writer.PutBlob([]byte(`{"role":"user","content":"<user_query>First prompt</user_query>"}`))
+	writer.WriteRoot([][32]byte{prompt, {1}}, nil, "grok-example", 1764590400000)
+	require.Positive(t, engine.SyncAll(t.Context(), nil).Failed)
+	after, err := database.GetAllMessages(t.Context(), "grok:"+sessionID)
+	require.NoError(t, err)
+	require.Len(t, after, 4)
+	assert.Equal(t, "Second reply", after[3].Content)
+	pins, err := database.ListPinnedMessages(t.Context(), "grok:"+sessionID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("saved"), pins[0].Note)
 }
 
 func TestGrokAgentHostDeduplicatesMigratedLegacySession(t *testing.T) {

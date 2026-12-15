@@ -51,32 +51,6 @@ type grokAgentHostUsageMeta struct {
 	TurnCount    int
 }
 
-type grokAgentHostStepThought struct {
-	Text      string
-	StartedMs int64
-}
-
-type grokAgentHostCallTiming struct {
-	StartedMs   int64
-	CompletedMs int64
-}
-
-type grokAgentHostTiming struct {
-	Prompts  map[string]int64
-	Texts    map[string]int64
-	Calls    map[string]grokAgentHostCallTiming
-	Thinking map[string][]grokAgentHostStepThought
-}
-
-func newGrokAgentHostTiming() grokAgentHostTiming {
-	return grokAgentHostTiming{
-		Prompts:  make(map[string]int64),
-		Texts:    make(map[string]int64),
-		Calls:    make(map[string]grokAgentHostCallTiming),
-		Thinking: make(map[string][]grokAgentHostStepThought),
-	}
-}
-
 // ParseGrokAgentHostSession parses a Grok CLI 2.x ("unified") session
 // directory anchored by meta.json, reading usage.json and session.sqlite when
 // present.
@@ -105,8 +79,8 @@ func ParseGrokAgentHostSession(
 	sessionID := "grok:" + rawID
 	sessionDir := filepath.Dir(metaPath)
 
-	startedAt := grokAgentHostTimeFromMs(meta.CreatedAtMs)
-	endedAt := grokAgentHostTimeFromMs(meta.UpdatedAtMs)
+	startedAt := millisToTime(meta.CreatedAtMs).UTC()
+	endedAt := millisToTime(meta.UpdatedAtMs).UTC()
 
 	usageEvents, usageMeta, err := parseGrokAgentHostUsageFile(
 		filepath.Join(sessionDir, "usage.json"), sessionID, startedAt, endedAt,
@@ -158,21 +132,12 @@ func ParseGrokAgentHostSession(
 		return ParseResult{}, err
 	}
 
-	for _, candidate := range []time.Time{
-		usageMeta.UpdatedAt,
-		usageMeta.LatestTurnAt,
-		startedAt,
-	} {
-		if candidate.After(endedAt) {
-			endedAt = candidate
-		}
-	}
+	endedAt = laterTime(endedAt, startedAt)
+	endedAt = laterTime(endedAt, laterTime(usageMeta.UpdatedAt, usageMeta.LatestTurnAt))
 	var firstPrompt string
 	userMessageCount := 0
 	for _, msg := range messages {
-		if msg.Timestamp.After(endedAt) {
-			endedAt = msg.Timestamp
-		}
+		endedAt = laterTime(endedAt, msg.Timestamp)
 		if msg.Role == RoleUser && !msg.IsSystem && strings.TrimSpace(msg.Content) != "" {
 			userMessageCount++
 			if firstPrompt == "" {
@@ -437,10 +402,7 @@ func parseGrokAgentHostSQLite(
 	}
 
 	fallbackModel := strings.TrimSpace(turnModel.Get("modelId").Str)
-	messages, hasCompaction := buildGrokAgentHostMessages(
-		ctx, msgIDs, msgBlobs, timing, fallbackModel, metaStartedAt,
-	)
-	return messages, hasCompaction, nil
+	return buildGrokAgentHostMessages(ctx, msgIDs, msgBlobs, timing, fallbackModel, metaStartedAt)
 }
 
 func readGrokAgentHostItemJSON(
@@ -472,11 +434,9 @@ func grokBlobID(hash []byte) string {
 }
 
 func grokBlobIDs(hashes [][]byte) []string {
-	ids := make([]string, 0, len(hashes))
-	for _, hash := range hashes {
-		if id := grokBlobID(hash); id != "" {
-			ids = append(ids, id)
-		}
+	ids := make([]string, len(hashes))
+	for i, hash := range hashes {
+		ids[i] = grokBlobID(hash)
 	}
 	return ids
 }
@@ -484,22 +444,9 @@ func grokBlobIDs(hashes [][]byte) []string {
 func readGrokAgentHostBlobs(
 	ctx context.Context, tx *sql.Tx, hexIDs []string,
 ) (map[string][]byte, error) {
-	if len(hexIDs) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(hexIDs))
-	unique := make([]string, 0, len(hexIDs))
-	for _, id := range hexIDs {
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		unique = append(unique, id)
-	}
-	out := make(map[string][]byte, len(unique))
-	for start := 0; start < len(unique); start += grokAgentHostSQLiteChunkSize {
-		end := min(start+grokAgentHostSQLiteChunkSize, len(unique))
-		if err := readGrokAgentHostBlobChunk(ctx, tx, unique[start:end], out); err != nil {
+	out := make(map[string][]byte, len(hexIDs))
+	for chunk := range slices.Chunk(hexIDs, grokAgentHostSQLiteChunkSize) {
+		if err := readGrokAgentHostBlobChunk(ctx, tx, chunk, out); err != nil {
 			return nil, err
 		}
 	}
@@ -534,420 +481,249 @@ func readGrokAgentHostBlobChunk(
 	return rows.Err()
 }
 
-type grokAgentHostTurnPart struct {
-	promptBlobID string
-	stepBlobIDs  []string
-	requestID    string
+// JSON messages have no timestamps. Grok stores them alongside the turn's
+// protobuf steps. Calls have IDs, but identical replies within one request
+// can only be distinguished by their order.
+type grokReplyKey struct{ request, text string }
+
+type grokStep struct {
+	start, end time.Time
+	thoughts   []*grokpb.ThinkingMessage
+}
+
+type grokTimeline struct {
+	prompts map[string]time.Time
+	replies map[grokReplyKey][]grokStep
+	calls   map[string]grokStep
 }
 
 func loadGrokAgentHostTiming(
 	ctx context.Context, tx *sql.Tx, turnIDs []string,
-) (grokAgentHostTiming, error) {
-	timing := newGrokAgentHostTiming()
-	if len(turnIDs) == 0 {
-		return timing, nil
-	}
-
-	turnBlobs, err := readGrokAgentHostBlobs(ctx, tx, turnIDs)
+) (grokTimeline, error) {
+	blobs, err := readGrokAgentHostBlobs(ctx, tx, turnIDs)
 	if err != nil {
-		return timing, err
+		return grokTimeline{}, err
 	}
-
-	var parts []grokAgentHostTurnPart
-	var innerIDs []string
-	for _, turnID := range turnIDs {
+	var turns []*grokpb.AgentConversationTurnStructure
+	var ids []string
+	for _, id := range turnIDs {
 		var turn grokpb.ConversationTurnStructure
-		if err := grokProto.Unmarshal(turnBlobs[turnID], &turn); err != nil || turn.AgentConversationTurn == nil {
+		if err := grokProto.Unmarshal(blobs[id], &turn); err != nil || turn.AgentConversationTurn == nil {
 			continue
 		}
 		agent := turn.AgentConversationTurn
-		part := grokAgentHostTurnPart{
-			requestID:    agent.RequestId,
-			stepBlobIDs:  grokBlobIDs(agent.Steps),
-			promptBlobID: grokBlobID(agent.UserMessage),
-		}
-		parts = append(parts, part)
-		if part.promptBlobID != "" {
-			innerIDs = append(innerIDs, part.promptBlobID)
-		}
-		innerIDs = append(innerIDs, part.stepBlobIDs...)
+		turns = append(turns, agent)
+		ids = append(ids, grokBlobID(agent.UserMessage))
+		ids = append(ids, grokBlobIDs(agent.Steps)...)
 	}
-
-	innerBlobs, err := readGrokAgentHostBlobs(ctx, tx, innerIDs)
+	records, err := readGrokAgentHostBlobs(ctx, tx, ids)
 	if err != nil {
-		return timing, err
+		return grokTimeline{}, err
 	}
-
-	textCounts := make(map[string]int)
-	for _, part := range parts {
-		if part.promptBlobID != "" && part.requestID != "" {
-			var prompt grokpb.UserMessage
-			if err := grokProto.Unmarshal(innerBlobs[part.promptBlobID], &prompt); err == nil {
-				timing.Prompts[part.requestID] = grokProtoMillis(prompt.StartedAtMs, prompt.CompletedAtMs)
+	timeline := grokTimeline{
+		prompts: make(map[string]time.Time),
+		replies: make(map[grokReplyKey][]grokStep),
+		calls:   make(map[string]grokStep),
+	}
+	for _, turn := range turns {
+		var prompt grokpb.UserMessage
+		if turn.RequestId != "" && grokProto.Unmarshal(records[grokBlobID(turn.UserMessage)], &prompt) == nil {
+			timeline.prompts[turn.RequestId] = grokStepTime(cmp.Or(prompt.StartedAtMs, prompt.CompletedAtMs))
+		}
+		var pending []*grokpb.ThinkingMessage
+		for _, hash := range turn.Steps {
+			var step grokpb.ConversationStep
+			if err := grokProto.Unmarshal(records[grokBlobID(hash)], &step); err != nil {
+				continue
 			}
-		}
-
-		var pending []grokAgentHostStepThought
-		for _, stepID := range part.stepBlobIDs {
-			applyGrokAgentHostStep(
-				&timing, part.requestID, innerBlobs[stepID], textCounts, &pending,
-			)
+			switch msg := step.GetMessage().(type) {
+			case *grokpb.ConversationStep_ThinkingMessage:
+				pending = append(pending, msg.ThinkingMessage)
+				continue
+			case *grokpb.ConversationStep_AssistantMessage:
+				reply := msg.AssistantMessage
+				if strings.TrimSpace(reply.Text) == "" {
+					continue
+				}
+				key := grokReplyKey{turn.RequestId, reply.Text}
+				timeline.replies[key] = append(timeline.replies[key], grokStep{
+					start: grokStepTime(reply.StartedAtMs), thoughts: pending,
+				})
+			case *grokpb.ConversationStep_ToolCall:
+				call := msg.ToolCall
+				timeline.calls[call.ToolCallId] = grokStep{
+					start: grokStepTime(call.StartedAtMs), end: grokStepTime(call.CompletedAtMs), thoughts: pending,
+				}
+			default:
+				continue
+			}
+			pending = nil
 		}
 	}
-	return timing, nil
+	return timeline, nil
 }
 
-func applyGrokAgentHostStep(
-	timing *grokAgentHostTiming,
-	requestID string,
-	stepData []byte,
-	textCounts map[string]int,
-	pending *[]grokAgentHostStepThought,
-) {
-	var step grokpb.ConversationStep
-	if err := grokProto.Unmarshal(stepData, &step); err != nil {
-		return
-	}
-
-	var stepKey string
-	if thought := step.GetThinkingMessage(); thought != nil {
-		if text := strings.TrimSpace(thought.Text); text != "" {
-			*pending = append(*pending, grokAgentHostStepThought{Text: text, StartedMs: grokProtoMillis(thought.StartedAtMs)})
-		}
-		return
-	}
-	if reply := step.GetAssistantMessage(); reply != nil {
-		said := reply.Text
-		if strings.TrimSpace(said) == "" {
-			return
-		}
-		baseKey := requestID + "\n" + said
-		stepKey = fmt.Sprintf("text:%d:%s", textCounts[baseKey], said)
-		textCounts[baseKey]++
-		timing.Texts[requestID+"\n"+stepKey] = grokProtoMillis(reply.StartedAtMs)
-	} else if tool := step.GetToolCall(); tool != nil {
-		if tool.ToolCallId == "" {
-			return
-		}
-		timing.Calls[tool.ToolCallId] = grokAgentHostCallTiming{
-			StartedMs:   grokProtoMillis(tool.StartedAtMs),
-			CompletedMs: grokProtoMillis(tool.CompletedAtMs),
-		}
-		stepKey = "call:" + tool.ToolCallId
-	} else {
-		return
-	}
-
-	if len(*pending) > 0 {
-		scoped := requestID + "\n" + stepKey
-		timing.Thinking[scoped] = append(timing.Thinking[scoped], *pending...)
-		*pending = nil
-	}
-}
-
-func grokProtoMillis(values ...uint64) int64 {
-	for _, ms := range values {
-		// Grok records both millisecond and microsecond timestamps.
-		if ms >= 1_000_000_000_000 && ms <= 99_999_999_999_999 {
-			return int64(ms)
-		}
-	}
-	return 0
+func grokStepTime(ms uint64) time.Time {
+	return millisToTime(int64(ms)).UTC()
 }
 
 func buildGrokAgentHostMessages(
-	ctx context.Context,
-	msgIDs []string,
-	msgBlobs map[string][]byte,
-	timing grokAgentHostTiming,
-	fallbackModel string,
-	startedAt time.Time,
-) ([]ParsedMessage, bool) {
-	var (
-		currentRequest string
-		prevTimestamp  = startedAt
-	)
-	messages := make([]ParsedMessage, 0, len(msgIDs))
-	callIndex := make(map[string]struct{ msgIdx, callIdx int })
-	consumedTextCounts := make(map[string]int)
-	userSegments := make(map[string]int)
+	ctx context.Context, ids []string, blobs map[string][]byte,
+	timeline grokTimeline, fallbackModel string, startedAt time.Time,
+) ([]ParsedMessage, bool, error) {
+	messages := make([]ParsedMessage, 0, len(ids))
+	calls := make(map[string]*ParsedToolCall)
+	seenPrompts := make(map[string]int)
+	occurrences := make(map[string]int)
+	var request string
 	segment := 0
-	blobCounts := make(map[string]int)
-	blobSourceUUID := func(id string) string {
-		blobCounts[id]++
-		if blobCounts[id] == 1 {
-			return id
+	last := startedAt
+	add := func(msg ParsedMessage, id string) {
+		msg.Ordinal = len(messages)
+		msg.Timestamp = cmp.Or(msg.Timestamp, last)
+		last = msg.Timestamp
+		if id != "" {
+			occurrences[id]++
+			msg.SourceUUID = id
+			if n := occurrences[id]; n > 1 {
+				msg.SourceUUID += fmt.Sprintf("#%d", n)
+			}
 		}
-		return fmt.Sprintf("%s#%d", id, blobCounts[id])
+		messages = append(messages, msg)
 	}
 
-	clampTime := func(ts time.Time) time.Time {
-		if ts.IsZero() {
-			return prevTimestamp
-		}
-		if !prevTimestamp.IsZero() && ts.Before(prevTimestamp) {
-			return prevTimestamp
-		}
-		prevTimestamp = ts
-		return ts
-	}
-
-	for _, id := range msgIDs {
-		blob, ok := msgBlobs[id]
-		if !ok || !gjson.ValidBytes(blob) {
-			continue
+	for _, id := range ids {
+		// A partial message list would replace a complete archived transcript.
+		blob := blobs[id]
+		if id == "" || !gjson.ValidBytes(blob) {
+			return nil, false, fmt.Errorf("missing or invalid Grok message blob %q", id)
 		}
 		root := gjson.ParseBytes(blob)
-		switch strings.TrimSpace(root.Get("role").Str) {
-		case "system":
-			continue
-
+		switch root.Get("role").Str {
+		case "":
+			return nil, false, fmt.Errorf("missing role in Grok message blob %q", id)
 		case "user":
-			reqID := strings.TrimSpace(root.Get("providerOptions.cursor.requestId").Str)
-			var ts time.Time
-			if reqID != "" {
-				currentRequest = reqID
-				ts = grokAgentHostTimeFromMs(timing.Prompts[reqID])
-			}
 			content, summary := grokAgentHostUserContent(root.Get("content"))
 			if summary {
 				segment++
-				boundary := grokCompactBoundary(content, clampTime(ts))
-				boundary.Ordinal = len(messages)
-				boundary.SourceUUID = blobSourceUUID(id)
-				messages = append(messages, boundary)
+				add(grokCompactBoundary(content, last), id)
 				continue
 			}
 			if content == "" {
 				continue
 			}
-			// Grok replays the previous prompt after each summary. A new
-			// request with the same text has a different requestId and blob.
-			if previous, seen := userSegments[id]; seen && previous < segment {
+			request = root.Get("providerOptions.cursor.requestId").Str
+			// A summary replays the previous prompt with the same blob ID.
+			if previous, seen := seenPrompts[id]; seen && previous < segment {
 				continue
 			}
-			userSegments[id] = segment
-			messages = append(messages, ParsedMessage{
-				Ordinal:       len(messages),
-				Role:          RoleUser,
-				Content:       content,
-				ContentLength: len(content),
-				Timestamp:     clampTime(ts),
-				SourceUUID:    blobSourceUUID(id),
-			})
-
+			seenPrompts[id] = segment
+			add(ParsedMessage{
+				Role: RoleUser, Content: content, ContentLength: len(content),
+				Timestamp: timeline.prompts[request],
+			}, id)
 		case "assistant":
-			msg, ok := buildGrokAgentHostAssistantMessage(
-				ctx, root, timing, consumedTextCounts, currentRequest, fallbackModel, clampTime,
-			)
+			msg, ok := buildGrokAgentHostAssistantMessage(ctx, root, timeline, request, fallbackModel)
 			if !ok {
 				continue
 			}
-			msg.Ordinal = len(messages)
-			msg.SourceUUID = blobSourceUUID(id)
-			msgIdx := len(messages)
-			for ci := range msg.ToolCalls {
-				if cid := strings.TrimSpace(msg.ToolCalls[ci].ToolUseID); cid != "" {
-					callIndex[cid] = struct{ msgIdx, callIdx int }{msgIdx, ci}
-				}
+			for i := range msg.ToolCalls {
+				call := &msg.ToolCalls[i]
+				calls[call.ToolUseID] = call
 			}
-			messages = append(messages, msg)
-
+			add(msg, id)
 		case "tool":
-			results := buildGrokAgentHostToolResults(root, timing, clampTime)
-			for _, tr := range results {
-				if ref, exists := callIndex[tr.result.ToolUseID]; exists {
-					call := &messages[ref.msgIdx].ToolCalls[ref.callIdx]
+			for _, part := range root.Get("content").Array() {
+				callID := part.Get("toolCallId").Str
+				if part.Get("type").Str != "tool-result" || callID == "" {
+					continue
+				}
+				text := grokAgentHostToolResultText(part.Get("result"))
+				step := timeline.calls[callID]
+				at := cmp.Or(step.end, step.start, last)
+				if call := calls[callID]; call != nil {
+					status := "completed"
+					if grokAgentHostToolResultFailed(root, part) {
+						status = "errored"
+					}
 					call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
-						ToolUseID: tr.result.ToolUseID,
-						Source:    "tool_execution",
-						Status:    tr.status,
-						Content:   tr.result.DecodedContent(),
-						Timestamp: tr.timestamp,
+						ToolUseID: callID, Source: "tool_execution", Status: status, Content: text, Timestamp: at,
 					})
 				}
-				messages = append(messages, ParsedMessage{
-					Ordinal:       len(messages),
-					Role:          RoleUser,
-					ContentLength: tr.result.ContentLength,
-					Timestamp:     tr.timestamp,
-					ToolResults:   []ParsedToolResult{tr.result},
-				})
+				add(ParsedMessage{
+					Role: RoleUser, ContentLength: len(text), Timestamp: at,
+					ToolResults: []ParsedToolResult{{ToolUseID: callID, ContentText: text, ContentLength: len(text)}},
+				}, "")
 			}
 		}
 	}
-
-	grokDropLoneStartEvents(messages)
 	grokAttachSpawnedSubagents(messages)
-	return messages, segment > 0
+	return messages, segment > 0, nil
 }
 
 func buildGrokAgentHostAssistantMessage(
-	ctx context.Context,
-	root gjson.Result,
-	timing grokAgentHostTiming,
-	consumedTextCounts map[string]int,
-	currentRequest, fallbackModel string,
-	clampTime func(time.Time) time.Time,
+	ctx context.Context, root gjson.Result, timeline grokTimeline, request, fallbackModel string,
 ) (ParsedMessage, bool) {
-	model := strings.TrimSpace(root.Get("providerOptions.cursor.modelName").Str)
-	var (
-		textParts      []string
-		thinkingParts  []string
-		calls          []ParsedToolCall
-		stepKeys       []string
-		earliestStepMs int64
-	)
-	noteMs := func(ms int64) {
-		if ms <= 0 {
-			return
+	model := root.Get("providerOptions.cursor.modelName").Str
+	var texts, reasoning []string
+	var calls []ParsedToolCall
+	var thoughts []*grokpb.ThinkingMessage
+	var at time.Time
+	for _, part := range root.Get("content").Array() {
+		if model == "" {
+			model = part.Get("providerOptions.cursor.modelName").Str
 		}
-		if earliestStepMs == 0 || ms < earliestStepMs {
-			earliestStepMs = ms
+		var step grokStep
+		kind, raw := part.Get("type").Str, part.Get("text").Str
+		if part.Type == gjson.String {
+			kind, raw = "text", part.Str
 		}
-	}
-	nextTextStepKey := func(raw string) string {
-		baseKey := currentRequest + "\n" + raw
-		occ := consumedTextCounts[baseKey]
-		consumedTextCounts[baseKey] = occ + 1
-		return fmt.Sprintf("text:%d:%s", occ, raw)
-	}
-
-	content := root.Get("content")
-	switch {
-	case content.Type == gjson.String:
-		text := strings.TrimSpace(content.Str)
-		if text != "" {
-			textParts = append(textParts, text)
-			key := nextTextStepKey(content.Str)
-			noteMs(timing.Texts[currentRequest+"\n"+key])
-			stepKeys = append(stepKeys, key)
-		}
-	case content.IsArray():
-		content.ForEach(func(_, part gjson.Result) bool {
-			if model == "" {
-				model = strings.TrimSpace(part.Get("providerOptions.cursor.modelName").Str)
+		switch kind {
+		case "text":
+			if text := strings.TrimSpace(raw); text != "" {
+				texts = append(texts, text)
 			}
-			switch part.Get("type").Str {
-			case "text":
-				raw := part.Get("text").Str
-				key := nextTextStepKey(raw)
-				if ts := timing.Texts[currentRequest+"\n"+key]; ts > 0 {
-					noteMs(ts)
-				}
-				stepKeys = append(stepKeys, key)
-				if trimmed := strings.TrimSpace(raw); trimmed != "" {
-					textParts = append(textParts, trimmed)
-				}
-			case "reasoning":
-				if trimmed := strings.TrimSpace(part.Get("text").Str); trimmed != "" {
-					thinkingParts = append(thinkingParts, trimmed)
-				}
-			case "tool-call":
-				name := strings.TrimSpace(part.Get("toolName").Str)
-				callID := strings.TrimSpace(part.Get("toolCallId").Str)
-				inputJSON := grokRawInputJSON(part.Get("args"))
-				call := ParsedToolCall{
-					ToolUseID: callID,
-					ToolName:  name,
-					Category:  NormalizeToolCategory(name),
-					InputJSON: inputJSON,
-					SkillName: inferToolSkillName(ctx, name, inputJSON),
-				}
-				if callID != "" {
-					stepKeys = append(stepKeys, "call:"+callID)
-					if ct, ok := timing.Calls[callID]; ok && ct.StartedMs > 0 {
-						noteMs(ct.StartedMs)
-						call.ResultEvents = append(call.ResultEvents, ParsedToolResultEvent{
-							ToolUseID: callID,
-							Source:    "tool_execution",
-							Status:    "started",
-							Timestamp: grokAgentHostTimeFromMs(ct.StartedMs),
-						})
-					}
-				}
-				calls = append(calls, call)
+			key := grokReplyKey{request, raw}
+			if replies := timeline.replies[key]; len(replies) > 0 {
+				step, timeline.replies[key] = replies[0], replies[1:]
 			}
-			return true
-		})
+		case "reasoning":
+			if text := strings.TrimSpace(raw); text != "" {
+				reasoning = append(reasoning, text)
+			}
+		case "tool-call":
+			name := part.Get("toolName").Str
+			callID := part.Get("toolCallId").Str
+			input := grokRawInputJSON(part.Get("args"))
+			call := ParsedToolCall{
+				ToolUseID: callID, ToolName: name, Category: NormalizeToolCategory(name),
+				InputJSON: input, SkillName: inferToolSkillName(ctx, name, input),
+			}
+			step = timeline.calls[callID]
+			if !step.start.IsZero() {
+				call.ResultEvents = []ParsedToolResultEvent{{
+					ToolUseID: callID, Source: "tool_execution", Status: "started", Timestamp: step.start,
+				}}
+			}
+			calls = append(calls, call)
+		}
+		at = earlierTime(at, step.start)
+		thoughts = append(thoughts, step.thoughts...)
 	}
-
-	if len(thinkingParts) == 0 {
-		for _, key := range stepKeys {
-			for _, thought := range timing.Thinking[currentRequest+"\n"+key] {
-				if trimmed := strings.TrimSpace(thought.Text); trimmed != "" {
-					thinkingParts = append(thinkingParts, trimmed)
-				}
-				noteMs(thought.StartedMs)
+	if len(reasoning) == 0 {
+		for _, thought := range thoughts {
+			if text := strings.TrimSpace(thought.Text); text != "" {
+				reasoning = append(reasoning, text)
+				at = earlierTime(at, grokStepTime(thought.StartedAtMs))
 			}
 		}
 	}
-
-	if model == "" {
-		model = fallbackModel
-	}
-	text := strings.Join(textParts, "\n")
-	thinking := strings.Join(thinkingParts, "\n\n")
-	if text == "" && thinking == "" && len(calls) == 0 {
+	if len(texts)+len(reasoning)+len(calls) == 0 {
 		return ParsedMessage{}, false
 	}
-	msg := grokAssistantMessage(text, thinking, model, calls)
-	msg.Timestamp = clampTime(grokAgentHostTimeFromMs(earliestStepMs))
+	msg := grokAssistantMessage(strings.Join(texts, "\n"), strings.Join(reasoning, "\n\n"), cmp.Or(model, fallbackModel), calls)
+	msg.Timestamp = at
 	return msg, true
-}
-
-type grokAgentHostParsedToolResult struct {
-	result    ParsedToolResult
-	status    string
-	timestamp time.Time
-}
-
-func buildGrokAgentHostToolResults(
-	root gjson.Result,
-	timing grokAgentHostTiming,
-	clampTime func(time.Time) time.Time,
-) []grokAgentHostParsedToolResult {
-	content := root.Get("content")
-	if !content.IsArray() {
-		return nil
-	}
-	var out []grokAgentHostParsedToolResult
-	content.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("type").Str != "tool-result" {
-			return true
-		}
-		callID := strings.TrimSpace(part.Get("toolCallId").Str)
-		if callID == "" {
-			return true
-		}
-		contentText := grokAgentHostToolResultText(part.Get("result"))
-
-		status := "completed"
-		if grokAgentHostToolResultFailed(root, part) {
-			status = "errored"
-		}
-
-		var ts time.Time
-		if ct, ok := timing.Calls[callID]; ok {
-			if ct.CompletedMs > 0 {
-				ts = grokAgentHostTimeFromMs(ct.CompletedMs)
-			} else if ct.StartedMs > 0 {
-				ts = grokAgentHostTimeFromMs(ct.StartedMs)
-			}
-		}
-
-		out = append(out, grokAgentHostParsedToolResult{
-			result: ParsedToolResult{
-				ToolUseID:     callID,
-				ContentText:   contentText,
-				ContentLength: len(contentText),
-			},
-			status:    status,
-			timestamp: clampTime(ts),
-		})
-		return true
-	})
-	return out
 }
 
 func grokAgentHostToolResultText(resVal gjson.Result) string {
@@ -1025,11 +801,4 @@ func grokAgentHostUserQuery(text string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(strings.Trim(text[contentStart:end], "\n")), true
-}
-
-func grokAgentHostTimeFromMs(ms int64) time.Time {
-	if ms <= 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(ms).UTC()
 }
