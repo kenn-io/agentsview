@@ -187,6 +187,9 @@ describe("buildResumeCommand", () => {
   });
 
   it("generates copilot resume command", () => {
+    expect(buildResumeCommand("copilot", "copilot:parent:subagent:worker")).toBe(
+      "copilot --resume=parent",
+    );
     expect(buildResumeCommand("copilot", "copilot:a108ddbe-acdb-42f4-a35e-6c2938bf038b")).toBe(
       "copilot --resume=a108ddbe-acdb-42f4-a35e-6c2938bf038b",
     );

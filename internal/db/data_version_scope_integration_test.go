@@ -1616,6 +1616,77 @@ func TestOMPParentLinkUpgradePreservesSessionIdentityAndCuration(t *testing.T) {
 	assert.Equal(t, 5, count, "the upgrade must not replace or duplicate session identities")
 }
 
+func TestCopilotSubagentUpgradeReparsesInPlace(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	source := filepath.Join(root, "session-state", "delegated.jsonl")
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
+	require.NoError(t, err)
+	// The old parser treated the agent's messages and usage as the parent's.
+	dbtest.WriteTestFile(t, source, bytes.ReplaceAll(body, []byte(`"agentId"`), []byte(`"ignored"`)))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	const parent = "copilot:delegated"
+	const child = "copilot:delegated:subagent:worker"
+	before, err := database.GetAllMessages(ctx, parent)
+	require.NoError(t, err)
+	require.Len(t, before, 4)
+	_, err = database.PinMessage(ctx, parent, before[3].ID, new("Keep this reply"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, source, body)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=230; PRAGMA user_version=230`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	assert.Equal(t, 230, database.GetSessionDataVersion(ctx, parent))
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	after, err := database.GetAllMessages(ctx, parent)
+	require.NoError(t, err)
+	require.Len(t, after, 2)
+	require.Len(t, after[1].ToolCalls, 1)
+	assert.Equal(t, child, after[1].ToolCalls[0].SubagentSessionID)
+	session, err := database.GetSessionFull(ctx, child)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new(parent), session.ParentSessionID)
+	assert.Equal(t, "subagent", session.RelationshipType)
+	messages, err := database.GetAllMessages(ctx, child)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Read example", messages[0].Content)
+	assert.Equal(t, "Looks good", messages[1].Content)
+	recovered, err := database.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, recovered, 1)
+	pins, err := database.ListPinnedMessages(ctx, recovered[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("Keep this reply"), pins[0].Note)
+	for _, tc := range []struct {
+		id     string
+		output int
+		cost   int64
+	}{{parent, 7, 600}, {child, 5, 400}} {
+		usage, err := database.GetSessionUsage(ctx, tc.id, true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		assert.Equal(t, tc.output, usage.TotalOutputTokens)
+		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
+	}
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+}
+
 func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {
 	ctx := t.Context()
 	scope := db.ScopedDataVersionProviders(162, 163)

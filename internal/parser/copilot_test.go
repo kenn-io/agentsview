@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,7 +37,15 @@ func parseCopilotTestSession(
 	t *testing.T, path, machine string,
 ) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
 	t.Helper()
-	return newCopilotTestProvider(t).parseSession(t.Context(), path, machine)
+	return newCopilotTestProvider(t).parseSessionWithStore(t.Context(), path, machine, "")
+}
+
+func (p *copilotProvider) parseSessionWithStore(ctx context.Context, path, machine, storePath string) (*ParsedSession, []ParsedMessage, []ParsedUsageEvent, error) {
+	results, err := p.parseSessions(ctx, path, machine, storePath)
+	if err != nil || len(results) == 0 {
+		return nil, nil, nil, err
+	}
+	return &results[0].Session, results[0].Messages, results[0].UsageEvents, nil
 }
 
 // discoverCopilotTestSessions discovers Copilot sessions under root through the
@@ -96,6 +105,37 @@ func parseAndValidateHelper(t *testing.T, path string, machine string, wantMsgs 
 func assertEqual[T comparable](t *testing.T, want, got T, name string) {
 	t.Helper()
 	assert.Equal(t, want, got, name)
+}
+
+func TestCopilotInterleavedSubagents(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","data":{"sessionId":"parent"}}`,
+		`{"type":"assistant.message","data":{"toolRequests":[{"name":"task","toolCallId":"one"},{"name":"task","toolCallId":"two"}]}}`,
+		`{"type":"subagent.started","agentId":"a","data":{"toolCallId":"one","model":"gpt-5.4"}}`,
+		`{"type":"subagent.started","agentId":"b","data":{"toolCallId":"two","model":"gpt-5.5"}}`,
+		`{"type":"assistant.message","agentId":"b","data":{"toolRequests":[{"name":"view","toolCallId":"read"}]}}`,
+		`{"type":"assistant.message","agentId":"a","data":{"content":"First","outputTokens":4}}`,
+		`{"type":"tool.execution_complete","agentId":"b","data":{"toolCallId":"read","result":"example"}}`,
+		`{"type":"assistant.message","data":{"content":"Finished"}}`,
+	)
+	results, err := newCopilotTestProvider(t).parseSessions(t.Context(), path, "local", "")
+	require.NoError(t, err)
+	require.Len(t, results, 3)
+	parent, a, b := results[0], results[1], results[2]
+	require.Len(t, parent.Messages, 2)
+	require.Len(t, parent.Messages[0].ToolCalls, 2)
+	assert.Equal(t, "copilot:parent:subagent:a", parent.Messages[0].ToolCalls[0].SubagentSessionID)
+	assert.Equal(t, "copilot:parent:subagent:b", parent.Messages[0].ToolCalls[1].SubagentSessionID)
+	assert.Empty(t, parent.Messages[1].Model)
+	require.Len(t, a.Messages, 1)
+	assert.Equal(t, "First", a.Messages[0].Content)
+	assert.Equal(t, "gpt-5.4", a.Messages[0].Model)
+	assert.JSONEq(t, `{"output_tokens":4}`, string(a.Messages[0].TokenUsage))
+	require.Len(t, b.Messages, 2)
+	require.Len(t, b.Messages[0].ToolCalls, 1)
+	require.Len(t, b.Messages[0].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "example", b.Messages[0].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, 1, b.Messages[1].Ordinal)
 }
 
 func TestParseCopilotSession_Basic(t *testing.T) {
