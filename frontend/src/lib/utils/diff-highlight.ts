@@ -20,7 +20,7 @@ function pairLines(removed: Line[], added: Line[]): [Line, Line][] {
     }
   });
 
-  // Match distinctive shared words first; a word repeated on both sides can't identify a pair.
+  // Match distinctive words first (repeated ones can't identify a pair), then pair leftovers in order.
   const candidates = removedWords.flatMap((line, i) => {
     let best: string | undefined;
     let score = Infinity;
@@ -49,9 +49,9 @@ function pairLines(removed: Line[], added: Line[]): [Line, Line][] {
     used.add(j);
     pairs.push([removed[candidate.i]!, added[j]!]);
   }
-  // With nothing distinctive to go on, runs of equal length correspond line for line.
-  if (pairs.length || removed.length !== added.length) return pairs;
-  return removed.map((line, i) => [line, added[i]!]);
+  const left = removed.filter((line) => !pairs.some(([r]) => r === line));
+  const rest = added.filter((_, i) => !used.has(i));
+  return pairs.concat(left.length === rest.length ? left.map((line, i) => [line, rest[i]!]) : []);
 }
 
 export function diffToHtml(code: string): string {

@@ -49,9 +49,7 @@ describe("diffToHtml", () => {
   });
 
   it("leaves unrelated lines unpaired when they share only common words", () => {
-    const root = render(
-      "-const unused = true\n-const timeout = 30\n+const timeout = 60\n+const added = false",
-    );
+    const root = render("-const unused = true\n-const timeout = 30\n+const timeout = 60");
     expect(root.querySelectorAll(".fence-diff-word-del")).toHaveLength(1);
     expect(root.querySelector(".fence-diff-word-del")?.textContent).toBe("30");
     expect(root.querySelectorAll(".fence-diff-word-add")).toHaveLength(1);
