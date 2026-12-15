@@ -75,12 +75,12 @@ exit 1
 EOF
 chmod +x "$fake_bin/stat"
 
-cat > "$fake_bin/npx" <<'EOF'
+cat > "$fake_bin/bun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$*" != "tauri signer sign $TEST_ARCHIVE" ]; then
-  echo "unsupported npx invocation: $*" >&2
+if [ "$*" != "run tauri signer sign $TEST_ARCHIVE" ]; then
+  echo "unsupported bun invocation: $*" >&2
   exit 1
 fi
 
@@ -94,7 +94,7 @@ YWJjCg==
 Make sure to include this into the signature field of your update server.
 SIGNATURE
 EOF
-chmod +x "$fake_bin/npx"
+chmod +x "$fake_bin/bun"
 
 appimage="$tmp_root/AgentsView.AppImage"
 archive="${appimage}.tar.gz"

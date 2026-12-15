@@ -37,7 +37,7 @@
     },
     {
       "description": [
-        "Update Vite+, its Vite alias, and Vitest together so npm can regenerate the lockfile."
+        "Update Vite+, its Vite alias, and Vitest together so Bun can regenerate the lockfile."
       ],
       "matchManagers": ["npm"],
       "matchPackageNames": [

@@ -190,8 +190,10 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.5"
 
       - uses: actions/setup-go@v7.0.0
         with:
@@ -214,33 +216,46 @@ jobs:
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
+      - name: Reject transitive Git dependencies
+        working-directory: frontend
+        run: |
+          bun -e '
+            const { packages, workspaces } = Bun.JSONC.parse(await Bun.file("bun.lock").text());
+            const root = workspaces[""];
+            for (const [name, [source]] of Object.entries(packages)) {
+              if (!/@(git[+:]|github:)/.test(source)) continue;
+              const spec = root.dependencies?.[name] ?? root.devDependencies?.[name];
+              if (!spec?.startsWith("git+")) throw new Error("Unexpected Git dependency " + source);
+            }
+          '
+
       - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
+        run: kit-retry 3 5 bun install --frozen-lockfile
         working-directory: frontend
 
-      - name: Format, lint, and type-check (fix formatting with npm run fmt)
+      - name: Format, lint, and type-check (fix formatting with bun run fmt)
         # Runs before the slower checks so formatting mistakes show up
         # first. Lint warnings do not fail this step yet; errors and
         # unformatted files do.
-        run: npm run check:vp
+        run: bun run check:vp
         working-directory: frontend
 
       - name: Download Go dependencies for API generation
         run: kit-retry 3 5 go mod download
 
       - name: Type-check (svelte-check)
-        run: npm run check
+        run: bun run check
         working-directory: frontend
 
       - name: Design-system conformance (kit-ui-check)
         # Full rule set over all of src; legitimate exceptions carry inline
         # kit-ui-check-ignore markers with reasons (e.g. the app token
         # definitions in app.css).
-        run: npm run check:kit-ui
+        run: bun run check:kit-ui
         working-directory: frontend
 
       - name: Run frontend tests
-        run: npm test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
+        run: bun run test --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend.json
         working-directory: frontend
 
       - name: Upload Vitest frontend report
@@ -265,17 +280,19 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.5"
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
+        run: kit-retry 3 5 bun install --frozen-lockfile
         working-directory: frontend
 
       - name: Run frontend tests
-        run: npm test -- --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend-node-26.json
+        run: bun run test --retry=2 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-results/vitest/frontend-node-26.json
         working-directory: frontend
 
       - name: Upload Vitest frontend-node-26 report
@@ -1373,15 +1390,17 @@ jobs:
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "26.12.1"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.4.5"
 
       - name: Install frontend dependencies
-        run: kit-retry 3 5 npm ci
+        run: kit-retry 3 5 bun install --frozen-lockfile
         working-directory: frontend
 
       - name: Build frontend
-        run: npm run build
+        run: bun run build
         working-directory: frontend
         env:
           VITE_PROJECT_MAPPING_WORKSPACE: "true"
@@ -1461,7 +1480,7 @@ jobs:
       # Upload each JSON report before the next Playwright run clears
       # test-results/.
       - name: Run E2E tests
-        run: npx playwright test --reporter=list,json --project=${{ matrix.browser }}
+        run: bun run e2e --reporter=list,json --project=${{ matrix.browser }}
         working-directory: frontend
         env:
           E2E_PREBUILT_FIXTURE: /tmp/testfixture

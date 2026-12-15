@@ -40,4 +40,4 @@ https://viteplus.dev/guide/.
   remove, or rename a user-facing key, update every locale listed in
   `project.inlang/settings.json` and keep their key sets identical.
 - After changing a message catalogue or localized component, run
-  `npm run i18n:compile` and `npm run check` when practical.
+  `bun run i18n:compile` and `bun run check` when practical.

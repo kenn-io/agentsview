@@ -60,16 +60,15 @@ which disables workload access to Namespace features and APIs; GitHub fork
 approvals, token permissions, and secrets remain separate controls.
 
 Use the local `go-cache-restore` and `go-cache-save` actions for Go caches and
-disable the built-in cache in `actions/setup-go`. Use npm caching in
-`actions/setup-node`. Set `cache-dependency-path` to the lockfiles for the
-packages the job installs. Desktop jobs cache Rust dependencies through
-`Swatinem/rust-cache` with the GitHub cache backend. Pull-request workflow
-callers set `cache-mode: read` so jobs can restore caches without saving copies.
-Cache owners opt in with `owner: true` to keep build entries used during the run
-and outputs referenced by fresh action records when refreshing a daily cache.
-Module caches stay on their existing restore and save paths, with all modules
-retained. Playwright jobs run browsers in Microsoft's public MCR image through a
-remote server.
+disable the built-in cache in `actions/setup-go`. Use `oven-sh/setup-bun` for
+Bun and `actions/setup-node` for Node.js. Desktop jobs cache Rust dependencies
+through `Swatinem/rust-cache` with the GitHub cache backend. Pull-request
+workflow callers set `cache-mode: read` so jobs can restore caches without
+saving copies. Cache owners opt in with `owner: true` to keep build entries used
+during the run and outputs referenced by fresh action records when refreshing a
+daily cache. Module caches stay on their existing restore and save paths, with
+all modules retained. Playwright jobs run browsers in Microsoft's public MCR
+image through a remote server.
 
 `desktop-artifacts.yml` builds the frontend once on Linux and packages those
 assets in its Windows, Linux, and Linux ARM64 desktop builds.
@@ -161,12 +160,13 @@ run starts cold.
 
 ## Frontend
 
-- The embedded Svelte frontend requires Node.js and the frontend toolchain. Read
-  `frontend/AGENTS.md` before working in that directory.
+- The embedded Svelte frontend uses Bun for installs and scripts. Node.js still
+  runs Vite+, Vitest, and Playwright by default. Read `frontend/AGENTS.md`
+  before working in that directory.
 - `@kenn-io/kit-ui` is a public git dependency pinned to a commit in
   `frontend/package.json`.
-- The lockfile records the GitHub dependency as an SSH URL because npm uses that
-  canonical form. npm still fetches it anonymously over HTTPS. Do not rewrite
-  the lockfile URL.
+- Use `bun install --frozen-lockfile` in `frontend/` and `desktop/`. Both
+  packages require a seven-day release age for newly resolved versions.
 - To update kit-ui, change the commit hash in `frontend/package.json` and run
-  `npm install`.
+  `bun install` in `frontend/`. Keep Git dependencies direct. CI checks the
+  frontend lockfile because Bun lacks npm's `allow-git=root` setting.

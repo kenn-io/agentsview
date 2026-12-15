@@ -192,7 +192,7 @@ install-cjk-fts: install simple-fts
 
 # Build frontend SPA and copy into embed directory
 frontend:
-	cd frontend && $(DOWNLOAD_RETRY) npm ci && npm run build
+	cd frontend && $(DOWNLOAD_RETRY) bun install --frozen-lockfile && bun run build
 	rm -rf internal/web/dist
 	cp -r frontend/dist internal/web/dist
 	printf '%s\n' \
@@ -201,7 +201,7 @@ frontend:
 
 # Run Vite+ dev server (use alongside `make dev`)
 frontend-dev:
-	cd frontend && npm run dev
+	cd frontend && bun run dev
 
 # Build and run agentsview against a fresh snapshot of the prod SQLite DB.
 # Prod DB is never written; sqlite3 .backup is WAL-safe even with prod running.
@@ -277,18 +277,18 @@ dev: pricing-snapshot ensure-embed-dir check-air
 
 # Run the Tauri desktop wrapper in development mode
 desktop-dev: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:dev
+	cd desktop && bun install --frozen-lockfile && bun run tauri:dev
 
 # Build desktop app bundles via Tauri
 desktop-build: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:build
+	cd desktop && bun install --frozen-lockfile && bun run tauri:build
 
 # Build only the macOS .app bundle (skip DMG packaging).
 # Skips updater artifact signing when TAURI_SIGNING_PRIVATE_KEY
 # is not set so local builds succeed without release keys.
 desktop-macos-app: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:build:macos-app \
-		$(if $(TAURI_SIGNING_PRIVATE_KEY),,-- --config '{"bundle":{"createUpdaterArtifacts":false}}')
+	cd desktop && bun install --frozen-lockfile && bun run tauri:build:macos-app \
+		$(if $(TAURI_SIGNING_PRIVATE_KEY),,--config '{"bundle":{"createUpdaterArtifacts":false}}')
 	mkdir -p $(DESKTOP_DIST_DIR)/macos
 	rm -rf $(DESKTOP_DIST_DIR)/macos/AgentsView.app
 	cp -R desktop/src-tauri/target/release/bundle/macos/AgentsView.app \
@@ -297,7 +297,7 @@ desktop-macos-app: pricing-snapshot
 
 # Build macOS DMG installer
 desktop-macos-dmg: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:build:macos-dmg
+	cd desktop && bun install --frozen-lockfile && bun run tauri:build:macos-dmg
 	mkdir -p $(DESKTOP_DIST_DIR)/macos
 	rm -f $(DESKTOP_DIST_DIR)/macos/*.dmg
 	@dmg_count=$$(find desktop/src-tauri/target/release/bundle/dmg \
@@ -314,7 +314,7 @@ desktop-macos-dmg: pricing-snapshot
 # Build Windows NSIS installer bundle (.exe)
 # Run on Windows runner/host.
 desktop-windows-installer: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:build:windows
+	cd desktop && bun install --frozen-lockfile && bun run tauri:build:windows
 	mkdir -p $(DESKTOP_DIST_DIR)/windows
 	rm -f $(DESKTOP_DIST_DIR)/windows/*.exe
 	@bundle_dir="desktop/src-tauri/target/release/bundle/nsis"; \
@@ -347,8 +347,8 @@ desktop-windows-installer: pricing-snapshot
 # Build Linux AppImage bundle
 # Run on a Linux host.
 desktop-linux-appimage: pricing-snapshot
-	cd desktop && npm ci && npm run tauri:build:linux \
-		$(if $(TAURI_SIGNING_PRIVATE_KEY),,-- --config '{"bundle":{"createUpdaterArtifacts":false}}')
+	cd desktop && bun install --frozen-lockfile && bun run tauri:build:linux \
+		$(if $(TAURI_SIGNING_PRIVATE_KEY),,--config '{"bundle":{"createUpdaterArtifacts":false}}')
 	cd desktop && bash scripts/repair-appimage-diricon.sh \
 		src-tauri/target/release/bundle/appimage/*.AppImage
 	mkdir -p $(DESKTOP_DIST_DIR)/linux
@@ -376,7 +376,7 @@ GO_TEST_P_FLAG := $(if $(GO_TEST_P),-p $(GO_TEST_P),)
 
 .PHONY: test-frontend
 test-frontend:
-	cd frontend && npm test -- $(TEST_ARGS)
+	cd frontend && bun run test $(TEST_ARGS)
 
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
@@ -405,8 +405,8 @@ test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
 
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:
-	cd frontend && npm run check
-	cd frontend && npm run test -- src/lib/components/layout/StatusBar.test.ts src/lib/stores/sync.test.ts
+	cd frontend && bun run check
+	cd frontend && bun run test src/lib/components/layout/StatusBar.test.ts src/lib/stores/sync.test.ts
 
 .PHONY: test-cursor-account-reporting
 test-cursor-account-reporting: pricing-snapshot ensure-embed-dir
@@ -607,7 +607,7 @@ PROJECT_MAPPING_WORKSPACE_E2E_ENABLED ?= $(if $(E2E_PREBUILT_SERVER),,true)
 e2e: pricing-snapshot ensure-embed-dir
 	cd frontend && \
 		PROJECT_MAPPING_WORKSPACE_E2E_ENABLED="$(PROJECT_MAPPING_WORKSPACE_E2E_ENABLED)" \
-		npx playwright test $(E2E_ARGS)
+		bun run e2e $(E2E_ARGS)
 
 # Run the opt-in native-client conversation-memory release gate. This uses the
 # caller's authenticated Claude Code and Codex installations and writes traces

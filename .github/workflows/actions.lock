@@ -21,6 +21,7 @@ workflows:
         - 'kenn-io/actions@main'
         - 'kenn-io/kit@v0.68.1'
         - 'msys2/setup-msys2@v2.33.0'
+        - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
     '.github/workflows/cjk-fts.yml':
         - 'actions/cache@v6.1.0'
@@ -39,6 +40,7 @@ workflows:
         - 'dtolnay/rust-toolchain@master'
         - 'kenn-io/kit@v0.68.1'
         - 'msys2/setup-msys2@v2.33.0'
+        - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
     '.github/workflows/desktop-macos-main.yml':
         - 'actions/cache@v6.1.0'
@@ -49,6 +51,7 @@ workflows:
         - 'dtolnay/rust-toolchain@master'
         - 'kenn-io/kit@v0.68.1'
         - 'msys2/setup-msys2@v2.33.0'
+        - 'oven-sh/setup-bun@v2.2.0'
         - 'step-security/rust-cache@v2.9.2'
     '.github/workflows/fuzz.yml':
         - 'actions/cache@v6.1.0'
@@ -136,6 +139,11 @@ dependencies:
         commit: 'sha1-ec48f7c5447b3140e2b088413ae3a55687bccb6e'
         owner_id: 6759993
         repo_id: 213203501
+    'oven-sh/setup-bun@v2.2.0':
+        ref: 'v2.2.0'
+        commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'
+        owner_id: 108928776
+        repo_id: 512644635
     'step-security/paths-filter@v4.0.3':
         ref: 'v4.0.3'
         commit: 'sha1-5f3d1a83daa17363d18b529d60375e1e36566799'

@@ -11,11 +11,11 @@
     "check:api": "node scripts/generate-api-client.mjs --check",
     "check:api:if-available": "node scripts/generate-api-client.mjs --check-if-go-available",
     "preview": "vp preview",
-    "precheck": "npm run i18n:compile && npm run check:api:if-available",
+    "precheck": "bun run i18n:compile && bun run check:api:if-available",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "check:kit-ui": "kit-ui-check src",
     "fmt": "vp fmt",
-    "precheck:vp": "npm run i18n:compile",
+    "precheck:vp": "bun run i18n:compile",
     "check:vp": "vp check",
     "test": "vp test run",
     "e2e": "playwright test"
@@ -66,5 +66,5 @@
   "engines": {
     "node": "^24.22.1 || >=26.12.1"
   },
-  "packageManager": "npm@12.2.1"
+  "packageManager": "bun@1.4.5"
 }

@@ -1,18 +1,15 @@
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS bun
 FROM --platform=$BUILDPLATFORM node:24.22.1-bookworm AS frontend-build
 
 WORKDIR /src/frontend
 
-COPY frontend/package.json frontend/package-lock.json ./
-
-# @kenn-io/kit-ui is a commit-pinned git dependency
-# (github:kenn-io/kit-ui#<commit> in frontend/package.json); the repository
-# is public, so npm clones it anonymously over HTTPS (git ships in the
-# node:bookworm image).
-RUN npm ci
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY frontend/package.json frontend/bun.lock frontend/bunfig.toml ./
+RUN bun install --frozen-lockfile
 
 COPY frontend/ ./
 COPY internal/importer/browser_requests/ /src/internal/importer/browser_requests/
-RUN npm run build
+RUN bun run build
 
 FROM golang:1.27.5-bookworm AS build
 

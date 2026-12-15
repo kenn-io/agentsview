@@ -16,17 +16,17 @@ quitting.
 ## Requirements
 
 - Rust toolchain (`rustc`, `cargo`)
-- Node.js and npm
+- Node.js and Bun 1.4.5
 - Go (with CGO enabled; same requirements as the main project)
 
 ## Usage
 
 ```bash
-npm ci
-npm run tauri:dev
-npm run tauri:build
-npm run tauri:build:macos-app
-npm run tauri:build:windows
+bun install --frozen-lockfile
+bun run tauri:dev
+bun run tauri:build
+bun run tauri:build:macos-app
+bun run tauri:build:windows
 ```
 
 The `prepare-sidecar` step runs automatically for `tauri:dev` and `tauri:build`.
@@ -47,7 +47,7 @@ update manifest URL at build time. The manifest must list updates signed with
 the matching private key:
 
 ```bash
-npx tauri build --config '{"plugins":{"updater":{"pubkey":"<base64 key>","endpoints":["https://example.com/latest.json"]}}}'
+bun run tauri build --config '{"plugins":{"updater":{"pubkey":"<base64 key>","endpoints":["https://example.com/latest.json"]}}}'
 ```
 
 The build stops with an error if the key is missing or is not a minisign

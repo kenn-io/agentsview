@@ -841,7 +841,7 @@ their backend.
    verbs (like `pg vectors`) are the `extra` commands. A background service
    needs a `serviceKind` entry in `pg_service_manager.go`.
 1. Regenerate the OpenAPI document and clients with
-   `cd frontend && npm run generate:api`, then add the backend's generated
+   `cd frontend && bun run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
    `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
    comes from the registry; `internal/server` needs no change.
