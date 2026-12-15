@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -166,6 +167,11 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 			) {
 				fmt.Println(line)
 			}
+			for _, line := range rawSyncStatusLines(
+				ctx, urlFromDaemonRuntime(rt), cfg.AuthToken, cfg.RawSyncUploadEnabled(),
+			) {
+				fmt.Println(line)
+			}
 			return
 		}
 	}
@@ -208,55 +214,110 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 // codexCloudStatusTimeout bounds the codex-cloud status request.
 const codexCloudStatusTimeout = 5 * time.Second
 
+func fetchDaemonStatusBody(
+	baseURL, authToken, label string,
+	call func(*apiclient.Client) (int, []byte, *http.Response, error),
+) ([]byte, bool, []string) {
+	unavailable := func(reason string) []string {
+		return []string{"  " + label + " status unavailable: " + reason}
+	}
+	api, err := apiclient.NewHTTPClient(baseURL, authToken, &http.Client{Timeout: codexCloudStatusTimeout})
+	if err != nil {
+		return nil, false, unavailable(fmt.Sprintf("the server address %s could not be used.", baseURL))
+	}
+	statusCode, body, httpResp, err := call(api)
+	if httpResp != nil {
+		defer httpResp.Body.Close()
+	}
+	if err != nil && statusCode == 0 {
+		if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+			return nil, false, unavailable(fmt.Sprintf("the server did not answer within %d seconds. It may be busy; "+
+				"run `agentsview serve status` again in a moment.", int(codexCloudStatusTimeout.Seconds())))
+		}
+		return nil, false, unavailable("the server could not be reached. It may have just stopped; " +
+			"run `agentsview serve status` again to check.")
+	}
+	switch statusCode {
+	case http.StatusOK:
+		return body, true, nil
+	case http.StatusNotFound:
+		return nil, false, nil
+	case http.StatusUnauthorized:
+		if authToken == "" {
+			return nil, false, unavailable("the server needs an auth token, and this command has none. " +
+				"Set auth_token in config.toml, or AGENTSVIEW_AUTH_TOKEN, to the server's token.")
+		}
+		return nil, false, unavailable("the server did not accept this command's auth token. " +
+			"Check that auth_token in config.toml, or AGENTSVIEW_AUTH_TOKEN, matches the server's.")
+	default:
+		return nil, false, unavailable(fmt.Sprintf("the server answered with HTTP status %d. The AgentsView log, "+
+			"debug.log in its data directory, may say why.", statusCode))
+	}
+}
+
 // codexCloudStatusLines reads the daemon's codex-cloud status rows. An
 // older daemon has no such route and adds no lines. A failure gets a plain
 // sentence; the request's own error is noise next to the daemon lines.
 func codexCloudStatusLines(ctx context.Context, baseURL, authToken string) []string {
-	unavailable := func(reason string) []string {
-		return []string{"  codex-cloud status unavailable: " + reason}
-	}
-	api, err := apiclient.NewHTTPClient(baseURL, authToken, &http.Client{Timeout: codexCloudStatusTimeout})
-	if err != nil {
-		return unavailable(fmt.Sprintf("the server address %s could not be used.", baseURL))
-	}
-	resp, err := api.GetAPIV1CodexCloudStatusWithResponse(ctx)
-	if resp == nil {
-		if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
-			return unavailable(fmt.Sprintf("the server did not answer within %d seconds. It may be busy; "+
-				"run `agentsview serve status` again in a moment.", int(codexCloudStatusTimeout.Seconds())))
-		}
-		return unavailable("the server could not be reached. It may have just stopped; " +
-			"run `agentsview serve status` again to check.")
-	}
-	if resp.HTTPResponse != nil {
-		defer resp.HTTPResponse.Body.Close()
-	}
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return nil
-	case http.StatusUnauthorized:
-		if authToken == "" {
-			return unavailable("the server needs an auth token, and this command has none. " +
-				"Set auth_token in config.toml, or AGENTSVIEW_AUTH_TOKEN, to the server's token.")
-		}
-		return unavailable("the server did not accept this command's auth token. " +
-			"Check that auth_token in config.toml, or AGENTSVIEW_AUTH_TOKEN, matches the server's.")
-	default:
-		return unavailable(fmt.Sprintf("the server answered with HTTP status %d. The AgentsView log, "+
-			"debug.log in its data directory, may say why.", resp.StatusCode))
+	body, ok, unavailable := fetchDaemonStatusBody(baseURL, authToken, "codex-cloud",
+		func(api *apiclient.Client) (int, []byte, *http.Response, error) {
+			resp, err := api.GetAPIV1CodexCloudStatusWithResponse(ctx)
+			if resp == nil {
+				return 0, nil, nil, err
+			}
+			return resp.StatusCode, resp.Body, resp.HTTPResponse, err
+		},
+	)
+	if !ok {
+		return unavailable
 	}
 	var rows []codexcloud.HomeStatus
-	if err := json.Unmarshal(resp.Body, &rows); err != nil {
-		return unavailable("the server's reply could not be read. " +
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return []string{"  codex-cloud status unavailable: the server's reply could not be read. " +
 			"The server may run a different AgentsView version than this command; " +
-			"after an upgrade, restart the server so both match.")
+			"after an upgrade, restart the server so both match."}
 	}
 	var lines []string
 	for _, row := range rows {
 		for _, line := range codexcloud.StatusLines(row) {
 			lines = append(lines, "  "+line)
 		}
+	}
+	return lines
+}
+
+// rawSyncStatusLines reads the daemon's hosted raw-capture status snapshot.
+// Disabled raw sync or an older daemon without the route adds no lines. When
+// showUnavailable is false, connection/auth errors are suppressed so users who
+// have not enabled [raw_sync] upload do not see raw-sync errors.
+func rawSyncStatusLines(ctx context.Context, baseURL, authToken string, showUnavailable bool) []string {
+	body, ok, unavailable := fetchDaemonStatusBody(baseURL, authToken, "raw-sync",
+		func(api *apiclient.Client) (int, []byte, *http.Response, error) {
+			resp, err := api.GetAPIV1DaemonRawSyncWithResponse(ctx)
+			if resp == nil {
+				return 0, nil, nil, err
+			}
+			return resp.StatusCode, resp.Body, resp.HTTPResponse, err
+		},
+	)
+	if !ok {
+		if !showUnavailable {
+			return nil
+		}
+		return unavailable
+	}
+	var status rawwatch.UploadStatus
+	if err := json.Unmarshal(body, &status); err != nil {
+		if !showUnavailable {
+			return nil
+		}
+		return []string{"  raw-sync status unavailable: the server's reply could not be read. " +
+			"The server may run a different AgentsView version than this command; " +
+			"after an upgrade, restart the server so both match."}
+	}
+	var lines []string
+	for _, line := range rawwatch.StatusLines(status) {
+		lines = append(lines, "  "+line)
 	}
 	return lines
 }

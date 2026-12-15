@@ -514,7 +514,8 @@ func (s *Store) activityReportSessionsWhere(ctx context.Context, f db.AnalyticsF
 		s.is_automated,
 		s.relationship_type = 'subagent' AS is_subagent,
 		(` + launched + `) AS is_launched,
-		CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END
+		CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END,
+		s.git_branch
 	FROM sessions s
 	WHERE ` + where + `
 		AND (COALESCE(s.ended_at,
@@ -548,6 +549,7 @@ func (s *Store) activityReportSessionsWhere(ctx context.Context, f db.AnalyticsF
 		if err := rows.Scan(
 			&m.SessionID, &explicitTitle, &m.Project, &m.Agent,
 			&m.Machine, &startedAt, &endedAt, &m.IsAutomated, &m.IsSubagent, &m.IsLaunched, &m.ParentSessionID,
+			&m.GitBranch,
 		); err != nil {
 			return nil, nil, fmt.Errorf(
 				"scanning activity report session: %w", err)

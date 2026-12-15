@@ -111,7 +111,7 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 	seedSearchSession(t, d, "s", "project", [][2]string{{"assistant", "running"}})
 	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
  INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
- SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,CASE WHEN i=1 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
+ SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=1 THEN 'needle' WHEN i<=6 THEN 'review agent' ELSE 'other' END,CASE WHEN i=1 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='s'`)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
  INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
@@ -140,6 +140,56 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
 			assert.LessOrEqual(t, steps.Load(), int64(10))
 		}
 	}
+	steps.Store(0)
+	f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, 64, 4)
+	require.NoError(t, err)
+	require.NotEmpty(t, candidates.toolInput.sql)
+	// Sizing must inspect much less than the 100-row scope.
+	require.Less(t, steps.Load(), int64(50))
+	require.NoError(t, snapshot.Close())
+}
+
+func TestToolSubstringGrowthRespectsKnownScope(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=6 THEN 'needle' ELSE 'other' END,CASE WHEN m.session_id='remote' OR i<=5 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=20`)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Project: "local", Sources: []string{"tool_input", "tool_result"}, Limit: 2}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	_, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, 64, 4)
+	require.NoError(t, err)
+	var cached int
+	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_tr").Scan(&cached))
+	require.Equal(t, 6, cached)
+}
+
+func TestToolSubstringGrowthCountsScopeBeforeFill(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='remote' OR i<=2 THEN 'needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=10`)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "needle", Project: "local", Sources: []string{"tool_input"}, Limit: 1}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	_, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 1, 64, 1)
+	require.NoError(t, err)
+	var cached int
+	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_ti").Scan(&cached))
+	require.Equal(t, 3, cached)
 }
 
 func TestToolSubstringSelectivityThreshold(t *testing.T) {
@@ -205,6 +255,15 @@ func requireSubstringIndexIntact(t *testing.T, d *DB) {
 // distinct, LIKE wildcards and quotes taken literally, patterns too short
 // for the index, patterns longer than the trigram cap, and thinking text.
 func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
+	oldBatch, oldThreshold, oldLimit := substringWalkFirstBatch, substringCandidateBatchThreshold, substringMaterializeLimit
+	substringWalkFirstBatch = 2
+	substringCandidateBatchThreshold = 2
+	substringMaterializeLimit = 8
+	t.Cleanup(func() {
+		substringWalkFirstBatch = oldBatch
+		substringCandidateBatchThreshold = oldThreshold
+		substringMaterializeLimit = oldLimit
+	})
 	d := testDB(t)
 	seedSearchSession(t, d, "s1", "proj", [][2]string{
 		{"user", "Please check the Deploy-Window settings"},
@@ -245,12 +304,69 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 		indexed["regex "+pattern] = substringHits(t, d,
 			ContentSearchFilter{Pattern: regexQuoteForTest(pattern), Mode: "regex", Limit: 50})
 	}
+	for i, id := range []string{"s2", "s3", "s4", "s5", "s6", "s7"} {
+		project, agent := "proj", "claude"
+		if i == 5 {
+			project, agent = "other", "codex"
+		}
+		insertSession(t, d, id, project, func(s *Session) {
+			s.Agent = agent
+			s.UserMessageCount = 2
+			s.StartedAt = new("2026-05-20T10:00:00Z")
+			if i < 4 {
+				s.EndedAt = new("2026-05-20T12:00:00Z")
+			}
+		})
+		text := "shared needle overflowtoken"
+		if id == "s2" {
+			text += " selectiveword"
+		}
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Content: text, ThinkingText: text})
+	}
+	// Overflow the cache limit while keeping the quarter-of-scope limit higher.
+	_, err := d.getWriter().ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?)
+ INSERT INTO messages(session_id, ordinal, role, content, thinking_text)
+ SELECT 's2', i, 'user', 'overflowtoken selectiveword', 'overflowtoken selectiveword' FROM n`, substringMaterializeLimit)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 8 WHERE id IN ('s2','s3','s4','s5','s6','s7')`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET message_count = 6 WHERE id = 's1'`)
+	require.NoError(t, err)
+	type pageCase struct {
+		mode, project, agent, date, pattern string
+		cursor                              int
+	}
+	pages := make(map[pageCase]ContentSearchPage)
+	for _, mode := range []string{"substring", "regex"} {
+		for _, scope := range [][2]string{{"", ""}, {"proj", ""}, {"", "claude"}} {
+			for _, pattern := range []string{"shared needle", "selectiveword", "overflowtoken", "absentxyz"} {
+				for _, date := range []string{"", "2026-05-20"} {
+					for _, cursor := range []int{0, 2} {
+						tc := pageCase{mode, scope[0], scope[1], date, pattern, cursor}
+						f := ContentSearchFilter{Mode: mode, Project: scope[0], Agent: scope[1], Date: date, Pattern: pattern, Limit: 1, Cursor: cursor, Sources: []string{"messages", "thinking"}, IncludeOneShot: true}
+						page, err := d.SearchContent(t.Context(), f)
+						require.NoError(t, err)
+						if pattern != "absentxyz" {
+							require.Len(t, page.Matches, 1, "%+v", tc)
+							require.Equal(t, cursor+1, page.NextCursor, "%+v", tc)
+						}
+						pages[tc] = page
+					}
+				}
+			}
+		}
+	}
 
 	for _, stmt := range dropSubstringIndexSQL {
 		_, err := d.getWriter().Exec(t.Context(), stmt)
 		require.NoError(t, err, stmt)
 	}
 	require.False(t, d.hasSubstringIndex(t.Context(), d.getReader()))
+	for tc, want := range pages {
+		got, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: tc.mode, Project: tc.project, Agent: tc.agent, Date: tc.date, Pattern: tc.pattern, Limit: 1, Cursor: tc.cursor, Sources: []string{"messages", "thinking"}, IncludeOneShot: true})
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "%+v", tc)
+	}
 	for pattern := range patterns {
 		assert.Equal(t, indexed["substring "+pattern],
 			substringHits(t, d, ContentSearchFilter{Pattern: pattern, Limit: 50}), "substring %q", pattern)
@@ -371,7 +487,7 @@ func testSubstringCandidates(t *testing.T, d *DB, ctx context.Context, f Content
 		return substringCandidateFilters{}, err
 	}
 	defer snapshot.Close()
-	return d.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit)
+	return d.substringCandidates(ctx, snapshot.tx, f, literals, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 }
 
 func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
@@ -414,7 +530,7 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	assert.Empty(t, candidates(ContentSearchFilter{Pattern: "common"}).message.sql)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, []string{"common"}, substringMaterializeLimit)
+	_, err = d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages"}}, []string{"common"}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	var listed int
 	require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM content_sub_cands_msg").Scan(&listed))
@@ -436,21 +552,88 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 }
 
 func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
+	old := substringCandidateBatchThreshold
+	substringCandidateBatchThreshold = 2
+	t.Cleanup(func() { substringCandidateBatchThreshold = old })
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "s1", "proj", func(s *Session) { s.MessageCount = 20 })
+	insertSession(t, d, "s1", "proj", func(s *Session) { s.MessageCount = 40 })
 	for i := range 5 {
-		insertMessages(t, d, asstMsg("s1", i, "rare-token here"))
+		text := "common "
+		if i < 4 {
+			text += "four "
+		}
+		if i < 3 {
+			text += "three "
+		}
+		if i < 2 {
+			text += "two "
+		}
+		insertMessages(t, d, Message{SessionID: "s1", Ordinal: i, Role: "assistant", Content: text, ThinkingText: text})
 	}
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=20, user_message_count=4 WHERE id='s1'`)
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=40, user_message_count=4 WHERE id='s1'`)
 	require.NoError(t, err)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
 	defer snapshot.Close()
-	f := ContentSearchFilter{Sources: []string{"messages"}}
-	got, err := d.substringCandidates(ctx, snapshot.tx, f, []string{"rare-token"}, 3)
+	for _, source := range []string{"messages", "thinking"} {
+		for _, tc := range []struct {
+			pattern, want string
+			empty         bool
+		}{
+			{"absent", "", true},
+			{"two", "m.id IN", false},
+			{"three", "+m.id IN", false},
+			{"four", "+m.id IN", false},
+			{"common", "", false},
+		} {
+			t.Run(source+"/"+tc.pattern, func(t *testing.T) {
+				f := ContentSearchFilter{Pattern: tc.pattern, Sources: []string{source}}
+				got, err := d.substringCandidates(ctx, snapshot.tx, f, []string{tc.pattern}, 4, toolSubstringCandidateLimit, 1024)
+				require.NoError(t, err)
+				filter := got.message
+				if source == "thinking" {
+					filter = got.thinking
+				}
+				assert.Equal(t, tc.empty, filter.empty)
+				if tc.want == "" {
+					assert.Empty(t, filter.sql)
+				} else {
+					assert.Contains(t, filter.sql, tc.want)
+				}
+				if tc.pattern == "two" {
+					assert.NotContains(t, filter.sql, "+m.id IN")
+				}
+				if tc.pattern != "three" && tc.pattern != "common" {
+					return
+				}
+				union, args := substringUnion(f, "session_id IN (?)", []any{"s1"}, got)
+				rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN "+union, args...)
+				require.NoError(t, err)
+				defer rows.Close()
+				var details []string
+				for rows.Next() {
+					var id, parent, unused int
+					var detail string
+					require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+					details = append(details, detail)
+				}
+				require.NoError(t, rows.Err())
+				assert.Contains(t, strings.Join(details, " "), "SEARCH m USING INDEX idx_messages_session")
+				assert.NotContains(t, strings.Join(details, " "), "SEARCH m USING INTEGER PRIMARY KEY")
+			})
+		}
+	}
+	require.NoError(t, snapshot.Close())
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET message_count=8 WHERE id='s1'`)
 	require.NoError(t, err)
-	assert.Contains(t, got.message.sql, "MATCH ?")
+	snapshot, err = d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	got, err := d.substringCandidates(ctx, snapshot.tx, ContentSearchFilter{Sources: []string{"messages", "thinking"}}, []string{"three"}, 4, toolSubstringCandidateLimit, 1024)
+	require.NoError(t, err)
+	assert.Empty(t, got.message.sql)
+	assert.Empty(t, got.thinking.sql)
 }
 
 // An archive import drops the index with the other FTS tables. A search that
@@ -538,8 +721,7 @@ func TestRegexSearchScansWhenImportDropsIndexBeforeFirstRow(t *testing.T) {
 	}
 }
 
-// Terms search prefilters sessions through the index only for terms it
-// lists selectively, and returns the same exchanges as the scan.
+// Terms search matches the scan for case folding, wildcard escaping, and non-ASCII text.
 func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -556,7 +738,7 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	filter := func(pattern string) ContentSearchFilter {
 		return ContentSearchFilter{Pattern: pattern, Mode: "terms", Scope: "all", Limit: 50}
 	}
-	indexed, err := d.termsIndexQueries(ctx, filter("deploy-window beta"), []string{"deploy-window", "beta", "ab"})
+	indexed, err := d.termsIndexQueries(ctx, d.getReader(), filter("deploy-window beta"), []string{"deploy-window", "beta", "ab"})
 	require.NoError(t, err)
 	assert.Contains(t, indexed, "deploy-window")
 	assert.NotContains(t, indexed, "ab")
@@ -580,35 +762,6 @@ func TestSearchContentTermsIndexMatchesScan(t *testing.T) {
 	for pattern := range patterns {
 		assert.Equal(t, before[pattern], substringHits(t, d, filter(pattern)), pattern)
 	}
-}
-
-// Terms search gets the same rerun as substring search when an import drops
-// the index between choosing the index prefilter and running the query.
-func TestTermsSearchScansWhenImportDropsIndexMidSearch(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s1", "proj", [][2]string{
-		{"user", "where is the rare-token"},
-		{"assistant", "nothing to see"},
-	})
-	countMessagesForSubstringIndex(t, d, "s1")
-	f := ContentSearchFilter{Pattern: "rare-token", Mode: "terms", Scope: "all", Limit: 50}
-	terms := ParseContentSearchTerms(f.Pattern)
-
-	var usedIndex []bool
-	page, err := searchWithTermsIndex(ctx, d, f, terms,
-		func(indexed map[string]string) (ContentSearchPage, error) {
-			usedIndex = append(usedIndex, len(indexed) > 0)
-			if len(usedIndex) == 1 {
-				require.NoError(t, d.DropFTS(ctx))
-			}
-			return d.termsSearchPage(ctx, f, terms, indexed)
-		})
-	require.NoError(t, err)
-	assert.Equal(t, []bool{true, false}, usedIndex)
-	require.Len(t, page.Matches, 1)
-	assert.Equal(t, "message", page.Matches[0].Location)
-	assert.Equal(t, 0, page.Matches[0].Ordinal)
 }
 
 func TestDaemonOpenDefersSubstringIndexRepair(t *testing.T) {
@@ -756,7 +909,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	for _, image := range []struct {
 		hash, text, occurrenceSQL string
 	}{
-		{"call-image", "before\x00rare-needle call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
+		{"call-image", "before\x00rare-needle ImageOnly call image foo\xffbar", `INSERT INTO image_text_occurrences(session_id, call_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_calls WHERE session_id = 's1' AND tool_use_id = 'a'`},
 		{"event-image", "before\x00rare-needle event image", `INSERT INTO image_text_occurrences(session_id, event_id, image_index, image_hash) SELECT session_id, id, 0, ? FROM tool_result_events WHERE session_id = 's1' AND tool_use_id = 'c'`},
 	} {
 		result, err := d.getWriter().Exec(ctx, image.occurrenceSQL, image.hash)
@@ -822,8 +975,10 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 4}, locations)
 	snapshot, err = d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
+	sessions, err := newContentSessions(ctx, snapshot.tx, f)
+	require.NoError(t, err)
 	toolOnly, err := d.regexSearchRows(ctx, snapshot.tx, f, re, literals, substringCandidateFilters{
-		message: substringFilter{empty: true}, thinking: substringFilter{empty: true},
+		message: substringFilter{empty: true}, thinking: substringFilter{empty: true}, sessions: sessions,
 	})
 	require.NoError(t, snapshot.Close())
 	require.NoError(t, err)
@@ -831,7 +986,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		assert.Contains(t, []string{"tool_input", "tool_result"}, hit.Location)
 	}
 	assert.Len(t, toolOnly, 5)
-	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`}
+	patterns := []string{f.Pattern, `(?i)PANIC`, `(?i)search`, `Foo.*(?i)bar`, `foo\x{FFFD}bar`, `ImageOnly`}
 	pages := make(map[string]ContentSearchPage)
 	for _, pattern := range patterns {
 		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: pattern, Mode: "regex", Limit: 50})
@@ -844,7 +999,9 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 		f.Pattern = pattern
 		snapshot, err := d.BeginMessageSnapshot(ctx)
 		require.NoError(t, err)
-		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{})
+		sessions, err := newContentSessions(ctx, snapshot.tx, f)
+		require.NoError(t, err)
+		fullScan, err := d.regexSearchRows(ctx, snapshot.tx, f, regexp.MustCompile(pattern), nil, substringCandidateFilters{sessions: sessions})
 		require.NoError(t, snapshot.Close())
 		require.NoError(t, err)
 		scanPage := f.Page(fullScan)
@@ -866,6 +1023,77 @@ func seedToolSubstringRows(t *testing.T, d *DB, input, result, event string) {
 	 SELECT 'tools',0,'','stdout','success',CASE WHEN i=0 THEN ? ELSE 'other' END,
 	 CASE WHEN i=0 THEN length(CAST(? AS BLOB)) ELSE 5 END,i FROM n`, event, event)
 	require.NoError(t, err)
+}
+
+func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "RareNeedle message"}})
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE messages SET dialogue_text = content, thinking_text = 'RareNeedle thought' WHERE session_id = 'tools'`)
+	require.NoError(t, err)
+	countMessagesForSubstringIndex(t, d, "tools")
+	seedToolSubstringRows(t, d, "RareNeedle ToolOnly input", "RareNeedle ToolOnly result", "RareNeedle ToolOnly event")
+	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
+	reader := d.rawReader()
+	reader.SetMaxOpenConns(1)
+	conn, err := reader.Conn(ctx)
+	require.NoError(t, err)
+	var reads [3]atomic.Int64
+	var sqlite *sqlite3.SQLiteConn
+	require.NoError(t, conn.Raw(func(raw any) error {
+		sqlite = raw.(*diagnosticReaderConn).SQLiteConn
+		sqlite.RegisterAuthorizer(func(op int, table, _, _ string) int {
+			if op == sqlite3.SQLITE_READ {
+				for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+					if table == name {
+						reads[i].Add(1)
+					}
+				}
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}))
+	require.NoError(t, conn.Close())
+	defer sqlite.RegisterAuthorizer(nil)
+
+	patterns := []string{`RareNeedle.*`, `(?i)rareneedle`, `ToolOnly`}
+	indexed := make(map[string][]ContentSearchPage)
+	for _, pattern := range patterns {
+		f.Pattern, f.Cursor = pattern, 0
+		for {
+			page, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			indexed[pattern] = append(indexed[pattern], page)
+			if page.NextCursor == 0 {
+				break
+			}
+			f.Cursor = page.NextCursor
+		}
+	}
+	for i, name := range []string{"content_sub_cands_ti", "content_sub_cands_tr", "content_sub_cands_te"} {
+		assert.Positive(t, reads[i].Load(), name)
+	}
+	assert.Len(t, indexed[patterns[0]], 3)
+	assert.Len(t, indexed[patterns[2]], 2)
+	locations := make(map[string]int)
+	for _, page := range indexed[patterns[0]] {
+		for _, match := range page.Matches {
+			locations[match.Location]++
+		}
+	}
+	assert.Equal(t, map[string]int{"message": 1, "thinking": 1, "tool_input": 1, "tool_result": 2}, locations)
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, toolSubstringStateKey)
+	require.NoError(t, err)
+	for _, pattern := range patterns {
+		f.Pattern, f.Cursor = pattern, 0
+		for _, want := range indexed[pattern] {
+			page, err := d.SearchContent(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, want, page, pattern)
+			f.Cursor = page.NextCursor
+		}
+	}
 }
 
 func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
@@ -970,7 +1198,7 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	require.True(t, pending)
 	snapshot, err := d.BeginMessageSnapshot(ctx)
 	require.NoError(t, err)
-	candidates, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, substringMaterializeLimit)
+	candidates, err = d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, substringMaterializeLimit, toolSubstringCandidateLimit, 1024)
 	require.NoError(t, err)
 	hits, _, err := exactContentRows(ctx, snapshot.tx, f, candidates, 0)
 	require.NoError(t, err)
@@ -1544,7 +1772,7 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		indexed, _, err := exactContentRows(ctx, tx, f, candidates, 0)
 		require.NoError(t, err)
-		scanned, _, err := exactContentRows(ctx, tx, f, substringCandidateFilters{}, 0)
+		scanned, _, err := exactContentRows(ctx, tx, f, substringCandidateFilters{sessions: candidates.sessions}, 0)
 		require.NoError(t, err)
 		assert.Equal(t, scanned, indexed)
 		return indexed, nil
@@ -1555,30 +1783,108 @@ func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {
 	assert.Greater(t, len(page.Matches), len(got))
 }
 
-func TestToolSubstringCandidateCapMatchesScan(t *testing.T) {
-	for _, count := range []int{0, 3, 4, 5} {
+func seedToolCandidateFixture(t *testing.T, d *DB, rows, count int) {
+	t.Helper()
+	ctx := t.Context()
+	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, rows, count, count)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?)
+INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+SELECT 'tools',0,'','stdout','success',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END,12,i FROM n`, rows, count)
+	require.NoError(t, err)
+}
+
+func TestToolSubstringCandidateLimitFallsBackToScan(t *testing.T) {
+	oldPage := contentSessionPage
+	contentSessionPage = 1
+	t.Cleanup(func() { contentSessionPage = oldPage })
+	for _, count := range []int{0, 4, 5} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
-			_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
-    INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
-    SELECT m.id,m.session_id,'Read','Read',CASE WHEN i<=? THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, count)
-			require.NoError(t, err)
-			for _, cursor := range []int{0, 2} {
-				f := ContentSearchFilter{Pattern: "review agent", Sources: []string{"tool_input"}, Limit: 2, Cursor: cursor}
-				snapshot, err := d.BeginMessageSnapshot(ctx)
-				require.NoError(t, err)
-				candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3)
-				require.NoError(t, err)
-				indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
-				require.NoError(t, err)
-				scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{}, 2)
-				require.NoError(t, err)
-				require.Equal(t, scanned, indexed)
-				require.Equal(t, scanTotal, total)
-				require.NoError(t, snapshot.Close())
+			seedToolCandidateFixture(t, d, 40, count)
+			for _, id := range []string{"a", "b", "c"} {
+				seedSearchSession(t, d, id, "proj", [][2]string{{"user", "other"}})
+			}
+			for _, source := range []string{"tool_input", "tool_result"} {
+				for _, cursor := range []int{0, 2} {
+					f := ContentSearchFilter{Pattern: "review agent", Sources: []string{source}, Limit: 2, Cursor: cursor}
+					snapshot, err := d.BeginMessageSnapshot(ctx)
+					require.NoError(t, err)
+					candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 2, 4, 2)
+					require.NoError(t, err)
+					filters := []substringFilter{candidates.toolInput}
+					tables := []string{"content_sub_cands_ti"}
+					if source == "tool_result" {
+						filters = []substringFilter{candidates.toolResult, candidates.toolEvent}
+						tables = []string{"content_sub_cands_tr", "content_sub_cands_te"}
+					}
+					for _, table := range tables {
+						var cached int
+						require.NoError(t, snapshot.tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&cached))
+						require.LessOrEqual(t, cached, 5)
+					}
+					for _, filter := range filters {
+						switch count {
+						case 0:
+							require.True(t, filter.empty)
+						case 5:
+							require.Empty(t, filter.sql)
+						default:
+							require.NotEmpty(t, filter.sql)
+						}
+					}
+					indexed, total, err := exactContentRows(ctx, snapshot.tx, f, candidates, 2)
+					require.NoError(t, err)
+					scanned, scanTotal, err := exactContentRows(ctx, snapshot.tx, f, substringCandidateFilters{sessions: candidates.sessions}, 2)
+					require.NoError(t, err)
+					require.Equal(t, scanned, indexed)
+					require.Equal(t, scanTotal, total)
+					if count == 4 {
+						table, alias := "tool_calls", "tc"
+						if source == "tool_result" {
+							table, alias = "tool_result_events", "tre"
+						}
+						union, args := substringUnion(f, "session_id IN (?)", []any{"tools"}, candidates)
+						var details []string
+						func() {
+							rows, err := snapshot.tx.QueryContext(ctx, "EXPLAIN QUERY PLAN "+union, args...)
+							require.NoError(t, err)
+							defer rows.Close()
+							for rows.Next() {
+								var id, parent, unused int
+								var detail string
+								require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+								details = append(details, detail)
+							}
+							require.NoError(t, rows.Err())
+						}()
+						require.Contains(t, strings.Join(details, " "), "SEARCH "+alias+" USING INDEX idx_"+table+"_session")
+					}
+					require.NoError(t, snapshot.Close())
+				}
 			}
 		})
 	}
+}
+
+func TestToolSubstringCandidateScope(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "local", "local", [][2]string{{"assistant", "running"}})
+	seedSearchSession(t, d, "remote", "remote", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+SELECT m.id,m.session_id,'Read','Read',CASE WHEN m.session_id='local' AND i<=2 THEN 'review agent' ELSE 'other' END FROM messages m,n WHERE m.session_id='remote' OR i<=4`)
+	require.NoError(t, err)
+	f := ContentSearchFilter{Pattern: "review agent", Project: "local", Sources: []string{"tool_input"}}
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	candidates, err := d.substringCandidates(ctx, snapshot.tx, f, []string{f.Pattern}, 3, toolSubstringCandidateLimit, 1024)
+	require.NoError(t, err)
+	require.Empty(t, candidates.toolInput.sql)
 }

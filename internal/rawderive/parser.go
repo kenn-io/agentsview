@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawpath"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
@@ -155,6 +156,7 @@ func (p *ProviderParser) prepareSource(
 		Machine:               p.machine,
 		StableSourceSnapshots: true,
 		PathRewriter:          paths.rewrite,
+		StoredPathResolver:    paths.resolve,
 	})
 	if provider == nil {
 		return nil, parser.SourceRef{}, nil, nil, nil, fmt.Errorf("%w: provider construction failed", rawsync.ErrInvalid)
@@ -419,6 +421,12 @@ func matchProviderSource(
 	}
 	var matches, primaryMatches []match
 	for _, source := range sources {
+		if !localArchive && parser.IsPiRawCaptureAgent(manifest.Manifest.Provider) && source.Key == source.DisplayPath {
+			primaryPath, err := materialized.EntryPath(sourceEntry)
+			if err != nil || filepath.Clean(source.DisplayPath) != filepath.Clean(primaryPath) {
+				continue
+			}
+		}
 		var members []parser.SourceRef
 		var plan parser.RawCapturePlan
 		var supported bool
@@ -498,18 +506,28 @@ type stablePathMap struct {
 	root    string
 	forward map[string]string
 	reverse map[string]string
-	prefix  string
+	// piFamily marks Pi-family providers, whose stored parent paths are
+	// literal ('#' is part of the filename, never a virtual-source suffix)
+	// and get a case/separator-normalized Windows lookup index.
+	piFamily       bool
+	windowsSource  bool
+	windowsReverse map[string]string
+	windowsLocal   map[string]string
+	prefix         string
 }
 
 func newStablePathMap(
 	manifest rawsync.CanonicalManifest,
 	materialized *Materialization,
 ) *stablePathMap {
+	piFamily := parser.IsPiRawCaptureAgent(manifest.Manifest.Provider)
 	paths := &stablePathMap{
-		root:    filepath.Clean(materialized.Root()),
-		forward: make(map[string]string, len(manifest.Manifest.Entries)),
-		reverse: make(map[string]string, len(manifest.Manifest.Entries)),
-		prefix:  "raw-manifest:" + manifest.ManifestID + ":",
+		root:          filepath.Clean(materialized.Root()),
+		forward:       make(map[string]string, len(manifest.Manifest.Entries)),
+		reverse:       make(map[string]string, len(manifest.Manifest.Entries)),
+		piFamily:      piFamily,
+		windowsSource: piFamily && isWindowsClientPath(manifest.Manifest.SourceKey),
+		prefix:        "raw-manifest:" + manifest.ManifestID + ":",
 	}
 	sourceEntry := manifestPrimaryEntry(manifest)
 	clientRoot, separator := clientSourceRoot(manifest.Manifest.SourceKey, sourceEntry)
@@ -536,6 +554,7 @@ func newStablePathMap(
 		}
 	}
 	paths.bindClientAliases(manifest, sourceEntry, materialized)
+	paths.indexWindowsPaths()
 	return paths
 }
 
@@ -558,6 +577,7 @@ func manifestPrimaryEntry(manifest rawsync.CanonicalManifest) string {
 func (m *stablePathMap) bindSource(source parser.SourceRef, stable string) {
 	m.bind(source.DisplayPath, stable)
 	m.bind(source.FingerprintKey, stable)
+	m.indexWindowsPaths()
 }
 
 // bindClientAliases registers safe lexical aliases so an absolute client
@@ -678,10 +698,105 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	if ok {
 		return local, true
 	}
-	if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
-		local, ok = m.reverse[base]
+	if !m.piFamily {
+		if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
+			local, ok = m.reverse[base]
+			if ok {
+				return local, true
+			}
+		}
 	}
-	return local, ok
+	if m.windowsReverse != nil {
+		if key, isWin := windowsLookupKey(stable); isWin {
+			if local, ok := m.windowsReverse[key]; ok {
+				return local, true
+			}
+		}
+	}
+	if m.windowsLocal != nil {
+		if key, ok := materializedRelativeKey(m.root, stable); ok {
+			local, found := m.windowsLocal[key]
+			return local, found
+		}
+	}
+	return "", false
+}
+
+func (m *stablePathMap) indexWindowsPaths() {
+	if !m.windowsSource {
+		return
+	}
+	m.windowsReverse = make(map[string]string)
+	ambiguous := make(map[string]struct{})
+	for stable, local := range m.reverse {
+		key, isWin := windowsLookupKey(stable)
+		if !isWin {
+			continue
+		}
+		if _, dup := ambiguous[key]; dup {
+			continue
+		}
+		if prev, exists := m.windowsReverse[key]; exists && prev != local {
+			delete(m.windowsReverse, key)
+			ambiguous[key] = struct{}{}
+			continue
+		}
+		m.windowsReverse[key] = local
+	}
+	m.windowsLocal = make(map[string]string, len(m.forward))
+	ambiguousLocal := make(map[string]struct{})
+	for local := range m.forward {
+		key, ok := materializedRelativeKey(m.root, local)
+		if !ok {
+			continue
+		}
+		if _, dup := ambiguousLocal[key]; dup {
+			continue
+		}
+		if prev, exists := m.windowsLocal[key]; exists && prev != local {
+			delete(m.windowsLocal, key)
+			ambiguousLocal[key] = struct{}{}
+			continue
+		}
+		m.windowsLocal[key] = local
+	}
+}
+
+func materializedRelativeKey(root, candidate string) (string, bool) {
+	if root == "" || candidate == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(candidate))
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rawpath.PlatformKey(filepath.ToSlash(rel)), true
+}
+
+func isWindowsClientPath(value string) bool {
+	if strings.HasPrefix(value, `\\`) {
+		return true
+	}
+	return len(value) >= 3 &&
+		((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) &&
+		value[1] == ':' && (value[2] == '\\' || value[2] == '/')
+}
+
+func windowsLookupKey(value string) (string, bool) {
+	normalized := strings.ReplaceAll(value, `\`, "/")
+	isDrive := len(normalized) >= 3 &&
+		((normalized[0] >= 'A' && normalized[0] <= 'Z') || (normalized[0] >= 'a' && normalized[0] <= 'z')) &&
+		normalized[1] == ':' && normalized[2] == '/'
+	isUNC := len(normalized) > 2 && strings.HasPrefix(normalized, "//") && normalized[2] != '/'
+	if !isUNC && !isDrive {
+		return "", false
+	}
+	cleaned := path.Clean(normalized)
+	if isUNC && !strings.HasPrefix(cleaned, "//") {
+		cleaned = "/" + cleaned
+	}
+	return strings.ToLower(cleaned), true
 }
 
 // SourceKeyEndsWithEntry checks the lexical source-key binding at a path boundary.

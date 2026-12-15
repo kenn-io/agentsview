@@ -79,9 +79,14 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	return refs, nil
 }
 
-// decodeArtifactRepositoryTouches removes local root keys from remote references.
+// decodeArtifactRepositoryTouches removes local root keys from remote references
+// and withholds the rest of their local evidence.
 func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := decodeRepositoryTouches(raw)
+	for i := range refs {
+		refs[i].PathExact = false
+	}
+	export.WithholdLocalTouchEvidence(refs)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
 		refs[i].LocalAncestorRootKeys = nil
@@ -343,6 +348,20 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
 }
 
+// distrustReplacedCheckout marks fresh evidence unknown when it names another
+// remote than the saved one at its root, or one no fresh evidence matched: the
+// folder was found on disk later, and nothing shows the transcript recorded it.
+func distrustReplacedCheckout(saved []export.ProjectReference, replaced []bool, match int, fresh export.ProjectReference) export.ProjectReference {
+	for i, old := range saved {
+		same := i == match-1 && old.Identity.RootKey == fresh.Identity.RootKey
+		moved := match == 0 && !replaced[i] && old.Identity != nil && old.Identity.RootKey != "" && fresh.Identity.Kind == export.ProjectKindGitRemote
+		if i == match-1 && old.Resolution == export.ProjectResolutionUnknown || (same || moved) && old.Identity.Kind == export.ProjectKindGitRemote && old.Identity.Key != fresh.Identity.Key {
+			fresh.Resolution = export.ProjectResolutionUnknown
+		}
+	}
+	return fresh
+}
+
 func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced []bool) []export.ProjectReference {
 	var result []export.ProjectReference
 	next := 0
@@ -364,7 +383,7 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 				}
 				next++
 			}
-			result = append(result, fresh)
+			result = append(result, distrustReplacedCheckout(saved, replaced, matched[i], fresh))
 		}
 	}
 	for ; next < len(saved); next++ {
@@ -671,134 +690,4 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
-}
-
-// promoteIncrementalRepositoryTouches upgrades saved local touches when newly
-// appended calls observe the same checkout.
-func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
-	var observed []export.ProjectReference
-	for _, msg := range msgs {
-		for _, call := range msg.ToolCalls {
-			for _, ref := range call.RepositoryTouches {
-				if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote && ref.Identity.RootKey != "" {
-					observed = append(observed, ref)
-				}
-			}
-		}
-	}
-	return promoteSessionRepositoryTouches(tx, sessionID, observed, false, false, "")
-}
-
-func promoteSessionRepositoryTouches(
-	tx transactionQueries,
-	sessionID string,
-	observed []export.ProjectReference,
-	preserveTouchLabel bool,
-	matchRemote bool,
-	onlyRemote string,
-) error {
-	var roots []string
-	for _, ref := range observed {
-		if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote && ref.Identity.RootKey != "" {
-			roots = append(roots, ref.Identity.RootKey)
-		}
-	}
-	if len(roots) == 0 {
-		return nil
-	}
-	rootJSON, err := json.Marshal(roots)
-	if err != nil {
-		return err
-	}
-	rows, err := tx.Query(`SELECT id,repository_touches FROM tool_calls WHERE session_id=? AND repository_touches IS NOT NULL AND EXISTS (
-		SELECT 1 FROM json_each(repository_touches) touch JOIN json_each(?) root ON root.value=json_extract(touch.value,'$.identity.root_key')
-		WHERE json_extract(touch.value,'$.resolution')='resolved' AND json_extract(touch.value,'$.identity.kind') IN ('machine_root','git_remote')
-	)`, sessionID, string(rootJSON))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	changes := map[int64]any{}
-	for rows.Next() {
-		var id int64
-		var raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			return err
-		}
-		saved, err := decodeRepositoryTouches(raw)
-		if err != nil {
-			return err
-		}
-		if !promoteRepositoryTouchReferences(saved, observed, preserveTouchLabel, matchRemote, onlyRemote) {
-			continue
-		}
-		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: saved})
-		if err != nil {
-			return err
-		}
-		changes[id] = value
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for id, value := range changes {
-		if _, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
-			return err
-		}
-	}
-	if len(changes) > 0 {
-		return enqueueArtifactExportTx(tx, sessionID)
-	}
-	return nil
-}
-
-func promoteRepositoryTouchReferences(
-	saved, observed []export.ProjectReference,
-	preserveTouchLabel bool,
-	matchRemote bool,
-	onlyRemote string,
-) bool {
-	changed := false
-	for i, old := range saved {
-		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.RootKey == "" {
-			continue
-		}
-		if old.Identity.Kind != export.ProjectKindMachineRoot && old.Identity.Kind != export.ProjectKindGitRemote {
-			continue
-		}
-		if matchRemote {
-			if onlyRemote == "" {
-				if old.Identity.Kind != export.ProjectKindMachineRoot {
-					continue
-				}
-			} else if old.Identity.Kind != export.ProjectKindGitRemote || old.Identity.NormalizedRemote != onlyRemote {
-				continue
-			}
-		}
-		for _, fresh := range slices.Backward(observed) {
-			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {
-				next := fresh
-				next.ReadOnly = old.ReadOnly
-				if preserveTouchLabel &&
-					old.DisplayLabel != "" &&
-					old.DisplayLabel != export.LocalRepositoryLabel {
-					next.DisplayLabel = old.DisplayLabel
-				}
-				if len(next.LocalAncestorRootKeys) == 0 && len(old.LocalAncestorRootKeys) > 0 {
-					next.LocalAncestorRootKeys = slices.Clone(old.LocalAncestorRootKeys)
-				}
-				if old.Identity.Kind != next.Identity.Kind ||
-					old.Identity.Key != next.Identity.Key ||
-					old.DisplayLabel != next.DisplayLabel ||
-					!slices.Equal(old.LocalAncestorRootKeys, next.LocalAncestorRootKeys) {
-					saved[i], changed = next, true
-				}
-				break
-			}
-		}
-	}
-	return changed
 }

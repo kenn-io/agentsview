@@ -80,9 +80,17 @@ func resumeCLISessionID(agent, rawID string) string {
 }
 
 func resumeCommand(agent, tmpl, rawID, model string) string {
+	return resumeCommandQuoted(agent, tmpl, rawID, model, shellQuote)
+}
+
+// resumeCommandQuoted builds the resume command with quote applied to
+// every argument value, so the result matches the target shell's syntax.
+func resumeCommandQuoted(
+	agent, tmpl, rawID, model string, quote func(string) string,
+) string {
 	rawID = resumeCLISessionID(agent, rawID)
 	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
-	cmd := fmt.Sprintf(tmpl, shellQuote(rawID))
+	cmd := fmt.Sprintf(tmpl, quote(rawID))
 	if !resumeAgentNeedsModel(agent) {
 		return cmd
 	}
@@ -91,9 +99,9 @@ func resumeCommand(agent, tmpl, rawID, model string) string {
 	}
 	switch {
 	case agent == "claude":
-		cmd += " --model " + shellQuote(model)
+		cmd += " --model " + quote(model)
 	case codexFormat:
-		cmd += " -m " + shellQuote(model)
+		cmd += " -m " + quote(model)
 	}
 	return cmd
 }
@@ -184,19 +192,30 @@ func commandWithCwd(cmd, cwd string) string {
 	return commandWithDir(cmd, cwd)
 }
 
+// commandWithDir enters dir before cmd in the shell of the machine that
+// recorded it: PowerShell for a drive or UNC path, POSIX sh otherwise.
 func commandWithDir(cmd, dir string) string {
 	if dir == "" {
 		return cmd
 	}
+	if windowsPath(dir) {
+		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+	}
 	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
 }
 
-func commandInWorkspace(cmd, dir string) string {
-	// This includes UNC paths; looksWindowsDrivePath only recognizes drive paths.
-	if len(dir) >= 3 && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')) && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') || strings.HasPrefix(dir, `\\`) {
-		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
+// powerShellArg quotes like shellQuote, but with PowerShell's rules where
+// quoting is needed.
+func powerShellArg(s string) string {
+	if q := shellQuote(s); q == s {
+		return s
 	}
-	return commandWithDir(cmd, dir)
+	return shellquote.PowerShell(s)
+}
+
+// windowsPath reports whether s is a Windows drive or UNC path.
+func windowsPath(s string) bool {
+	return len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') || strings.HasPrefix(s, `\\`)
 }
 
 func commandWithCleanup(cmd, cleanupPath string) string {
@@ -245,7 +264,10 @@ func claudeMessagePointWindowsScript(
 	promptPath string, skipPermissions bool, cwd string,
 ) string {
 	var b strings.Builder
-	b.WriteString("try { ")
+	// Windows PowerShell 5.1 pipes native-command input as ASCII.
+	b.WriteString("$OutputEncoding = [System.Text.UTF8Encoding]::new($false); ")
+	// A failure before claude reads the prompt leaves the file for a retry.
+	b.WriteString("$ErrorActionPreference = 'Stop'; ")
 	if cwd != "" {
 		b.WriteString("Set-Location -LiteralPath ")
 		b.WriteString(shellquote.PowerShell(cwd))
@@ -257,7 +279,7 @@ func claudeMessagePointWindowsScript(
 	if skipPermissions {
 		b.WriteString(" --dangerously-skip-permissions")
 	}
-	b.WriteString(" } finally { Remove-Item -LiteralPath ")
+	b.WriteString("; if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath ")
 	b.WriteString(shellquote.PowerShell(promptPath))
 	b.WriteString(" -Force -ErrorAction SilentlyContinue }")
 	return b.String()
@@ -419,6 +441,8 @@ func detectTerminal(
 		return detectTerminalDarwin(cmd, cwd)
 	case "linux":
 		return detectTerminalLinux(cmd)
+	case "windows":
+		return detectTerminalWindows(cmd, cwd)
 	default:
 		return "", nil, "", fmt.Errorf(
 			"unsupported OS %q for terminal launch", runtime.GOOS,
@@ -724,6 +748,41 @@ func isDir(path string) bool {
 		return false
 	}
 	return info.IsDir()
+}
+
+// windowsDefaultTerminal reports whether a launch uses the built-in
+// Windows PowerShell terminal, which needs PowerShell syntax. Custom
+// terminals keep the command they were given.
+func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
+	return goos == "windows" &&
+		(tc.Mode != "custom" || tc.CustomBin == "")
+}
+
+// detectTerminalWindows opens a PowerShell script in a new console through
+// `cmd /c start`, so the console owns real standard handles. The script is
+// passed encoded so quoting never depends on argument parsing.
+func detectTerminalWindows(
+	script, cwd string,
+) (string, []string, string, error) {
+	cmdExe, err := exec.LookPath("cmd.exe")
+	if err != nil {
+		return "", nil, "", errors.New("cmd.exe not found")
+	}
+	ps, err := exec.LookPath("powershell.exe")
+	if err != nil {
+		return "", nil, "", errors.New("powershell.exe not found")
+	}
+	// Enter the folder after the user's profile has run, which may change
+	// it, and stop if it can't be entered.
+	if cwd != "" {
+		script = "$ErrorActionPreference = 'Stop'; " +
+			"Set-Location -LiteralPath " + shellquote.PowerShell(cwd) +
+			"; $ErrorActionPreference = 'Continue'; " + script
+	}
+	return cmdExe, []string{
+		"/c", "start", "", ps, "-NoLogo", "-NoExit",
+		"-EncodedCommand", powerShellEncodedCommand(script),
+	}, "PowerShell", nil
 }
 
 func detectTerminalLinux(cmd string) (string, []string, string, error) {

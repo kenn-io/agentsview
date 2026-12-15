@@ -199,7 +199,11 @@ type EncodeSettings struct {
 // ManagedEncoder pairs one embeddings server's encoder with the encode
 // settings tuned for that server.
 type ManagedEncoder struct {
-	Encode   kitvec.EncodeFunc
+	Encode kitvec.EncodeFunc
+	// Prepare, when set, checks that the encoder can run before a build
+	// reads its source, so missing setup fails the build without a corpus
+	// scan.
+	Prepare  func(context.Context) error
 	Settings EncodeSettings
 }
 
@@ -562,6 +566,11 @@ func (m *Manager) runBuild(
 			err = fmt.Errorf("build panicked: %v", r)
 		}
 	}()
+	if me.Prepare != nil {
+		if err := me.Prepare(ctx); err != nil {
+			return BuildResult{}, err
+		}
+	}
 	target, err := m.resolveTarget(ctx)
 	if err != nil {
 		return BuildResult{}, err

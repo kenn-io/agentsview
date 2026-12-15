@@ -10,7 +10,9 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
-// PendingLauncherLifetime bounds how long queued links and edit markers remain.
+// PendingLauncherLifetime bounds how long queued links remain. Edit markers
+// are kept: sources such as T3 state never expire, so dropping a marker would
+// restore a link the user cleared.
 const PendingLauncherLifetime = 7 * 24 * time.Hour
 
 // PendingLauncherDir holds queued launcher links.

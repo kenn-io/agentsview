@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 const (
@@ -32,7 +34,8 @@ const (
 	// v4 recognizes provider error and denied statuses in failure facts.
 	// v5 uses normalized file paths and all supported JSON path keys for churn.
 	// v6 retains bounded tool sequence continuation and per-call observations.
-	IncrementalStateCodecVersion = 6
+	// v7 excludes Codex patch presentation rows from compaction windows and retry runs.
+	IncrementalStateCodecVersion = 7
 
 	// TrailingFactCount is the size of the trailing facts window. It must
 	// cover every window any delta can affect: a modified call in the last
@@ -184,18 +187,17 @@ type ToolHealthResult struct {
 // the ordinal of the message it came from (meaningless when
 // lastValidTokens is 0).
 func SeedIncrementalState(
-	calls []ToolCallRow,
+	rows []ToolCallRow,
 	boundaries []int,
 	lastRole, lastContent string,
 	modelCounts, modelFirstSeen map[string]int,
 	msgIndex int,
 	lastValidTokens, lastValidTokensOrdinal int,
 ) IncrementalState {
-	modelCounts = writableIntMap(modelCounts)
-	modelFirstSeen = writableIntMap(modelFirstSeen)
+	calls := ProviderCalls(rows)
+	modelCounts, modelFirstSeen = writableIntMap(modelCounts), writableIntMap(modelFirstSeen)
 	s := IncrementalState{
 		CodecVersion:           IncrementalStateCodecVersion,
-		EditLast:               map[string]EditChurnState{},
 		LastRole:               lastRole,
 		LastContent:            lastContent,
 		LastValidTokens:        lastValidTokens,
@@ -237,11 +239,11 @@ func SeedIncrementalState(
 	}
 
 	// Retry tail: the run containing the last call.
-	if n := len(calls); n > 0 {
-		s.RetryRunName = calls[n-1].ToolName
-		s.RetryRunInput = calls[n-1].InputJSON
+	if len(calls) > 0 {
+		s.RetryRunName = calls[len(calls)-1].ToolName
+		s.RetryRunInput = calls[len(calls)-1].InputJSON
 		s.RetryRunLen = 1
-		for i := n - 2; i >= 0; i-- {
+		for i := len(calls) - 2; i >= 0; i-- {
 			if sameRetryInput(calls[i], calls[i+1]) {
 				s.RetryRunLen++
 			} else {
@@ -251,29 +253,7 @@ func SeedIncrementalState(
 	}
 
 	// Edit churn: last two edit ordinals per file plus the counted latch.
-	fileOrdinals := map[string][]int{}
-	for _, c := range calls {
-		if c.Category != "Edit" && c.Category != "Write" {
-			continue
-		}
-		path := c.filePath()
-		if path == "" {
-			continue
-		}
-		fileOrdinals[path] = append(fileOrdinals[path], c.MessageOrdinal)
-	}
-	for path, ords := range fileOrdinals {
-		st := EditChurnState{Counted: hasChurnWindow(ords, 3, 10)}
-		if n := len(ords); n >= 1 {
-			st.Last2 = ords[n-1]
-			st.HasLast2 = true
-		}
-		if n := len(ords); n >= 2 {
-			st.Last1 = ords[n-2]
-			st.HasLast1 = true
-		}
-		s.EditLast[path] = st
-	}
+	s.EditLast = seedEditChurn(rows)
 
 	// Exact-run detector: seed via the same unified fold the incremental
 	// path uses, over a deep prefix of nothing and the full call list.
@@ -300,7 +280,7 @@ func SeedIncrementalState(
 	// Pending compaction boundaries: after-window still open and the
 	// pre-boundary window non-empty (an empty before-window can never
 	// reach the overlap threshold — mirror CountMidTaskCompactions).
-	ords := callOrdinals(calls)
+	ords := CompactionCallOrdinals(calls)
 	for _, b := range boundaries {
 		before := toolWindowBefore(ords, b, midTaskWindowBefore)
 		if len(before) == 0 {
@@ -322,6 +302,36 @@ func SeedIncrementalState(
 	return s
 }
 
+// seedEditChurn reads every row, patch events included, since they are the
+// only record of a Codex edit.
+func seedEditChurn(rows []ToolCallRow) map[string]EditChurnState {
+	last := map[string]EditChurnState{}
+	fileOrdinals := map[string][]int{}
+	for _, c := range rows {
+		if c.Category != "Edit" && c.Category != "Write" {
+			continue
+		}
+		path := c.filePath()
+		if path == "" {
+			continue
+		}
+		fileOrdinals[path] = append(fileOrdinals[path], c.MessageOrdinal)
+	}
+	for path, ords := range fileOrdinals {
+		st := EditChurnState{Counted: hasChurnWindow(ords, 3, 10)}
+		if n := len(ords); n >= 1 {
+			st.Last2 = ords[n-1]
+			st.HasLast2 = true
+		}
+		if n := len(ords); n >= 2 {
+			st.Last1 = ords[n-2]
+			st.HasLast1 = true
+		}
+		last[path] = st
+	}
+	return last
+}
+
 func writableIntMap(in map[string]int) map[string]int {
 	out := maps.Clone(in)
 	if out == nil {
@@ -332,7 +342,7 @@ func writableIntMap(in map[string]int) map[string]int {
 
 func factsFor(calls []ToolCallRow) []ToolFact {
 	facts := make([]ToolFact, 0, len(calls))
-	for _, c := range calls {
+	for _, c := range ProviderCalls(calls) {
 		facts = append(facts, ToolFact{
 			MessageOrdinal: c.MessageOrdinal,
 			CallIndex:      c.CallIndex,
@@ -352,13 +362,18 @@ func ExactToolSignature(c ToolCallRow) string { return toolSignature(c) }
 // CommandClass returns the command class the runaway window detector uses.
 func CommandClass(c ToolCallRow) string { return commandClass(c) }
 
-func callOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
+// CompactionCallOrdinals excludes presentation-only patch rows from tool windows.
+func CompactionCallOrdinals(calls []ToolCallRow) []ToolCallOrdinal {
 	ords := make([]ToolCallOrdinal, 0, len(calls))
 	for _, c := range calls {
-		ords = append(ords, ToolCallOrdinal{
-			MessageOrdinal: c.MessageOrdinal,
-			ToolName:       c.ToolName,
-		})
+		ords = appendCompactionOrdinal(ords, c)
+	}
+	return ords
+}
+
+func appendCompactionOrdinal(ords []ToolCallOrdinal, c ToolCallRow) []ToolCallOrdinal {
+	if c.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+		ords = append(ords, ToolCallOrdinal{MessageOrdinal: c.MessageOrdinal, ToolName: c.ToolName})
 	}
 	return ords
 }
@@ -390,14 +405,14 @@ func overlapCount(a, b []string) int {
 // outside the maintenance window and the caller must fall back to a full
 // recompute.
 func (s *IncrementalState) FoldToolHealth(
-	appended []ToolCallRow,
+	rows []ToolCallRow,
 	modified map[CallPos]ToolFact,
 	row ToolHealthRow,
 ) (IncrementalState, ToolHealthResult, bool) {
 	if s.CodecVersion != IncrementalStateCodecVersion {
 		return *s, ToolHealthResult{}, false
 	}
-	next := *s
+	next, appended := *s, ProviderCalls(rows)
 	next.Trailing = nil // rebuilt below
 	next.TotalCalls = s.TotalCalls + len(appended)
 
@@ -518,30 +533,7 @@ func (s *IncrementalState) FoldToolHealth(
 	}
 
 	// Edit churn: only appends add edit calls; a file counts once.
-	out.EditChurnCount = row.EditChurnCount
-	editLast := maps.Clone(s.EditLast)
-	if editLast == nil {
-		editLast = make(map[string]EditChurnState)
-	}
-	for _, c := range appended {
-		if c.Category != "Edit" && c.Category != "Write" {
-			continue
-		}
-		path := c.filePath()
-		if path == "" {
-			continue
-		}
-		st := editLast[path]
-		if !st.Counted && st.HasLast1 && st.HasLast2 &&
-			c.MessageOrdinal-st.Last1 < 10 {
-			out.EditChurnCount++
-			st.Counted = true
-		}
-		st.Last1, st.HasLast1 = st.Last2, st.HasLast2
-		st.Last2, st.HasLast2 = c.MessageOrdinal, true
-		editLast[path] = st
-	}
-	next.EditLast = editLast
+	out.EditChurnCount, next.EditLast = foldEditChurn(s.EditLast, rows, row.EditChurnCount)
 
 	// Mid-task compactions: consume appended calls into open boundaries.
 	var kept []PendingBoundary
@@ -628,6 +620,33 @@ func (s *IncrementalState) FoldToolHealth(
 	}
 
 	return next, out, true
+}
+
+// foldEditChurn reads every appended row, patch events included.
+func foldEditChurn(prior map[string]EditChurnState, rows []ToolCallRow, count int) (int, map[string]EditChurnState) {
+	editLast := maps.Clone(prior)
+	if editLast == nil {
+		editLast = make(map[string]EditChurnState)
+	}
+	for _, c := range rows {
+		if c.Category != "Edit" && c.Category != "Write" {
+			continue
+		}
+		path := c.filePath()
+		if path == "" {
+			continue
+		}
+		st := editLast[path]
+		if !st.Counted && st.HasLast1 && st.HasLast2 &&
+			c.MessageOrdinal-st.Last1 < 10 {
+			count++
+			st.Counted = true
+		}
+		st.Last1, st.HasLast1 = st.Last2, st.HasLast2
+		st.Last2, st.HasLast2 = c.MessageOrdinal, true
+		editLast[path] = st
+	}
+	return count, editLast
 }
 
 // deepRun is a same-signature run ending at the facts window's left edge,

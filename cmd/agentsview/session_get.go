@@ -31,7 +31,7 @@ func newSessionGetCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}
@@ -468,12 +468,19 @@ func printSessionDetailHuman(w io.Writer, s *service.SessionDetail) error {
 	fmt.Fprintf(w, "%s %s\n", label("ID"), sanitizeTerminal(s.ID))
 	fmt.Fprintf(w, "%s %s\n", label("Name"), sanitizeTerminal(name))
 	fmt.Fprintf(w, "%s %s\n", label("Project"), sanitizeTerminal(s.Project))
+	if s.GitBranch != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Branch"), sanitizeTerminal(s.GitBranch))
+	}
 	fmt.Fprintf(w, "%s %s\n", label("Agent"), sanitizeTerminal(s.Agent))
 	fmt.Fprintf(w, "%s %s\n", label("Machine"), sanitizeTerminal(s.Machine))
 	if s.ParentSessionID != nil && *s.ParentSessionID != "" {
 		fmt.Fprintf(w, "%s %s (%s)\n", label("Parent"),
 			sanitizeTerminal(*s.ParentSessionID),
 			sanitizeTerminal(orEmDash(s.RelationshipType)))
+	}
+	if s.ForkedFromSessionID != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Forked From"),
+			sanitizeTerminal(s.ForkedFromSessionID))
 	}
 	if len(s.Labels) > 0 {
 		fmt.Fprintf(w, "%s %s\n", label("Labels"),

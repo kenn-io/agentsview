@@ -7,6 +7,7 @@ import type {
   DiagnosticAppendInputBody,
   FrictionDigestResponse,
   FrictionDigestsResponse,
+  FrictionErrorGroupsResponse,
   FrictionFileInputBody,
   FrictionFileResponse,
   FrictionFindingsResponse,
@@ -19,6 +20,7 @@ import type {
   GetApiV1FrictionDigestsByDatePathParameters,
   GetApiV1FrictionDigestsParams,
   GetApiV1FrictionFindingsParams,
+  GetApiV1FrictionGroupsParams,
   GetApiV1FrictionPatternsParams,
   PostApiV1FrictionPatternsByFingerprintIssuePathParameters,
   PutApiV1FrictionPatternsByFingerprintIssuePathParameters,
@@ -156,6 +158,35 @@ export const getApiV1FrictionFindings = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<FrictionFindingsResponse> => {
   return orvalFetch<FrictionFindingsResponse>(getGetApiV1FrictionFindingsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetApiV1FrictionGroupsUrl = (params?: GetApiV1FrictionGroupsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/friction/groups?${stringifiedParams}`
+    : `/api/v1/friction/groups`;
+};
+
+/**
+ * @summary List friction error groups
+ */
+export const getApiV1FrictionGroups = async (
+  params?: GetApiV1FrictionGroupsParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<FrictionErrorGroupsResponse> => {
+  return orvalFetch<FrictionErrorGroupsResponse>(getGetApiV1FrictionGroupsUrl(params), {
     ...options,
     method: "GET",
   });

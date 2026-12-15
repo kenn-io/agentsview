@@ -178,6 +178,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id  TEXT,
     parser_parent_session_id TEXT,
     external_parent_session_id TEXT,
+    forked_from_session_id TEXT NOT NULL DEFAULT '',
     parser_relationship_type TEXT,
     relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE,
     spawn_linked       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -233,6 +234,7 @@ CREATE TABLE IF NOT EXISTS messages (
     content        TEXT NOT NULL,
     thinking_text  TEXT NOT NULL DEFAULT '',
     dialogue_text  TEXT,
+    dialogue_is_content BOOLEAN NOT NULL DEFAULT FALSE,
     timestamp      TIMESTAMPTZ,
     has_thinking   BOOLEAN NOT NULL DEFAULT FALSE,
     has_tool_use   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1684,16 +1686,16 @@ func runSchemaDataRepairsPG(ctx context.Context, db *sql.DB) error {
 
 // dedupeStoredDialoguePG applies db.StoredDialogue to rows pushed before it:
 // a dialogue_text that repeats content on a message without thinking text
-// becomes NULL, which search already reads as content. The marker and the
-// UPDATE share one statement, so the rewrite runs once and a failure retries
-// it whole.
+// becomes a marked NULL, which search already reads as content. Rows already
+// deduped by an older release have no classification evidence. The migration
+// key and UPDATE share one statement so any failure retries the whole rewrite.
 func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	_, err := pg.ExecContext(ctx, `
 		WITH migration AS (
 			INSERT INTO sync_metadata (key, value) VALUES ($1, '1')
 			ON CONFLICT (key) DO NOTHING RETURNING key
 		)
-		UPDATE messages SET dialogue_text = NULL
+		UPDATE messages SET dialogue_text = NULL, dialogue_is_content = TRUE
 		WHERE dialogue_text = content AND thinking_text = ''
 		  AND EXISTS (SELECT 1 FROM migration)`, dialogueDedupeMetadataKey)
 	if err != nil {
@@ -2536,7 +2538,7 @@ func CheckSchemaCompat(
 	}
 
 	_, err = db.ExecContext(ctx,
-		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text,
+		`SELECT session_id, ordinal, role, content, thinking_text, dialogue_text, dialogue_is_content,
 			timestamp, has_thinking, has_tool_use,
 			content_length, is_system, model, reasoning_effort, token_usage,
 			context_tokens, output_tokens, provider_id,

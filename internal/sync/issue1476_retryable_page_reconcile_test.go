@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -388,6 +389,81 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	assert.True(t, byteBound.deferredRetryOverflow)
 	assert.Empty(t, byteBound.deferredRetryPaths)
 	t.Logf("bounded retry scope: %d paths exceed the exact-path bound and fall back to roots", stats.Deferred)
+	failedStats := SyncStats{fileFailures: 1}
+	failedStats.retainFailedPath("one")
+	assert.Equal(t, []string{"one"}, failedStats.FileRetryBatch().Paths)
+	for i := range reconciliationRetryPathLimit {
+		failedStats.retainFailedPath(strconv.Itoa(i))
+	}
+	assert.True(t, failedStats.FileRetryBatch().FullSync)
+	assert.Empty(t, failedStats.FileRetryBatch().Paths)
+	failedByteBound := SyncStats{fileFailures: 1}
+	failedByteBound.retainFailedPath(strings.Repeat("x", reconciliationRetryPathByteLimit+1))
+	assert.True(t, failedByteBound.FileRetryBatch().FullSync)
+}
+
+func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		deferredLength int
+		failedLength   int
+	}{
+		{name: "combined", deferredLength: reconciliationRetryPathByteLimit / 2, failedLength: reconciliationRetryPathByteLimit / 2},
+		{name: "deferred", deferredLength: reconciliationRetryPathByteLimit + 1, failedLength: 10},
+		{name: "failed file", deferredLength: 10, failedLength: reconciliationRetryPathByteLimit + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := openTestDB(t)
+			root, failedRoot := t.TempDir(), t.TempDir()
+			const agent parser.AgentType = parser.AgentCodex
+			const failedAgent parser.AgentType = "discovery-failure"
+			deferredPath := filepath.Join(root, "deferred-"+strings.Repeat("d", tc.deferredLength))
+			failedPath := filepath.Join(root, "failed-"+strings.Repeat("f", tc.failedLength))
+			source := func(path string) parser.SourceRef {
+				return parser.SourceRef{Provider: agent, Key: path, DisplayPath: path, FingerprintKey: path}
+			}
+			started := time.Unix(1704067200, 0)
+			provider := &manyStreamingProvider{
+				Def:     parser.AgentDef{Type: agent, FileBased: true},
+				Caps:    parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
+				sources: []parser.SourceRef{source(deferredPath), source(failedPath)},
+				parseOutcomes: map[string]parser.ParseOutcome{deferredPath: {
+					Results: []parser.ParseResultOutcome{{
+						Result: parser.ParseResult{Session: parser.ParsedSession{
+							ID: "deferred", Agent: agent, Project: "project", Machine: "local",
+							StartedAt: started, EndedAt: started, File: parser.FileInfo{Path: deferredPath},
+						}}, DataVersion: parser.DataVersionNeedsRetry,
+					}}, ResultSetComplete: true,
+				}},
+				faults: map[string]*streamingFault{failedPath: {pass: 1, action: "fail"}},
+			}
+			discoveryErr := errors.New("discovery failed")
+			failed := &partialFailureStreamingProvider{
+				directStreamingProvider: &directStreamingProvider{
+					Def:  parser.AgentDef{Type: failedAgent, FileBased: true},
+					Caps: parser.Capabilities{Source: parser.SourceCapabilities{StreamingDiscovery: parser.CapabilitySupported, WatchSources: parser.CapabilitySupported}},
+				},
+				discoveryErr: discoveryErr,
+			}
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{agent: {root}, failedAgent: {failedRoot}}, Machine: "local",
+				ProviderFactories: []parser.ProviderFactory{manyStreamingFactory{provider}, partialFailureStreamingFactory{provider: failed}},
+				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
+					agent: parser.ProviderMigrationProviderAuthoritative, failedAgent: parser.ProviderMigrationProviderAuthoritative,
+				},
+			})
+			t.Cleanup(engine.Close)
+			stats, err := engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{root, failedRoot}}, nil, nil)
+			require.ErrorIs(t, err, discoveryErr)
+			var retry interface{ WatchRetryBatch() WatchBatch }
+			require.ErrorAs(t, err, &retry)
+			batch := retry.WatchRetryBatch()
+			assert.Empty(t, batch.Paths)
+			assert.ElementsMatch(t, []string{root, failedRoot}, batch.ReconcileRoots)
+			assert.Equal(t, 1, stats.Deferred)
+			assert.Positive(t, stats.Failed)
+		})
+	}
 }
 
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
@@ -553,4 +629,122 @@ func TestIssue1476FullOriginKeepsTypedRetryScope(t *testing.T) {
 	assert.Equal(t, WatchBatch{
 		Paths: []string{deferredPath}, LostEvents: true,
 	}, retry.WatchRetryBatch())
+}
+
+type removeOnSecondPageSpool struct {
+	reconciliationSpoolStore
+	path     string
+	pages    int
+	provider *manyStreamingProvider
+}
+
+func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
+	page, err := s.reconciliationSpoolStore.Page(ctx, cursor, min(limit, 2))
+	s.pages++
+	if err == nil && s.pages == 2 {
+		err = os.Remove(s.path)
+		s.provider.sources = slices.DeleteFunc(s.provider.sources, func(source parser.SourceRef) bool { return source.DisplayPath == s.path })
+	}
+	return page, err
+}
+
+func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
+	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	deferred.Results[0].Result.Session.ID = "session-003"
+	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+	failed := fixture.sources[0].DisplayPath
+	vanished := fixture.sources[2].DisplayPath
+	lastID := strings.TrimSuffix(filepath.Base(fixture.sources[len(fixture.sources)-1].DisplayPath), ".jsonl")
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	factory := fixture.engine.reconciliationSpoolFactory
+	fixture.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
+		spool, err := factory(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		return &removeOnSecondPageSpool{reconciliationSpoolStore: spool, path: vanished, provider: fixture.provider}, nil
+	}
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
+	require.Error(t, err)
+	var retry interface{ WatchRetryBatch() WatchBatch }
+	require.ErrorAs(t, err, &retry)
+	assert.Equal(t, []string{fixture.root}, retry.WatchRetryBatch().ReconcileRoots)
+	assert.False(t, fixture.engine.LastReconciliationResult().Complete)
+	fixture.engine.reconciliationSpoolFactory = factory
+	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
+	require.Error(t, err, "the original file still fails")
+	later, err := fixture.database.GetSession(t.Context(), lastID)
+	require.NoError(t, err)
+	assert.NotNil(t, later, "the root retry must process the remaining pages")
+}
+
+func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, deferredFixtureIndex+1)
+	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+	failed := fixture.sources[0].DisplayPath
+	missing := fixture.sources[1].DisplayPath
+	require.NoError(t, os.Remove(missing))
+	fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
+	require.Error(t, err)
+	var retry interface{ WatchRetryBatch() WatchBatch }
+	require.ErrorAs(t, err, &retry)
+	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
+	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
+	missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
+	require.NoError(t, err)
+	require.NotNil(t, missingSession)
+	assertSourceMissingState(t, missingSession)
+	failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, failedSession)
+	assert.Nil(t, failedSession.SourceMissingAt)
+}
+
+func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
+	failed := fixture.sources[0].DisplayPath
+	outcome := fixture.provider.parseOutcomes[failed]
+	outcome.Results[0].Result.Messages = []parser.ParsedMessage{{Role: parser.RoleUser, Content: "archived message", Timestamp: time.Unix(1704067200, 0)}}
+	fixture.provider.parseOutcomes[failed] = outcome
+	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	require.Error(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+	require.NoError(t, os.Remove(failed))
+	fixture.provider.sources = fixture.provider.sources[1:]
+	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+	session, err := fixture.database.GetSessionFull(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assertSourceMissingState(t, session)
+	messages, err := fixture.database.GetAllMessages(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "archived message", messages[0].Content)
+}
+
+func TestIssue1476FailedAndDeferredRetriesUsePaths(t *testing.T) {
+	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
+	failed := fixture.sources[0].DisplayPath
+	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	err := fixture.engine.ReconcileStartupWatchRoots(t.Context(), []string{fixture.root}, false)
+	var incomplete *incompleteReconciliationError
+	require.ErrorAs(t, err, &incomplete)
+	assert.False(t, incomplete.ReconciliationRetryYieldOnly())
+	assert.Positive(t, incomplete.deferred)
+	assert.Empty(t, incomplete.ReconciliationRetryRoots())
+	assert.Contains(t, incomplete.ReconciliationRetryPaths(), failed)
+	assert.Contains(t, incomplete.ReconciliationRetryPaths(), fixture.deferredPath)
 }

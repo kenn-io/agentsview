@@ -154,9 +154,13 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 				if sub.SubjectID == "b" {
 					assert.True(t, sub.IsSubAgent)
 				}
-				assert.Equal(t, friction.RulesVersion, sub.RulesVersion)
+				if sub.SubjectID == "excluded" {
+					assert.Equal(t, friction.SkippedRulesVersion, sub.RulesVersion)
+				} else {
+					assert.Equal(t, friction.RulesVersion, sub.RulesVersion)
+				}
 			}
-			assert.ElementsMatch(t, []string{"a", "b"}, ids)
+			assert.ElementsMatch(t, []string{"a", "b", "excluded"}, ids)
 
 			findings, err := s.FrictionFindingsForSubjects(ctx, []string{"b", "a"})
 			require.NoError(t, err)
@@ -198,16 +202,16 @@ func TestFrictionReviewStoreParity(t *testing.T) {
 
 			after, err := s.FrictionSubjectsForDate(ctx, "2026-09-15", time.UTC, false)
 			require.NoError(t, err)
-			require.Len(t, after, 1)
-			assert.Equal(t, "b", after[0].SubjectID)
+			require.Len(t, after, 2)
+			assert.ElementsMatch(t, []string{"b", "excluded"}, []string{after[0].SubjectID, after[1].SubjectID})
 			all, err := s.FrictionSubjectsForDate(ctx, "2026-09-15", time.UTC, true)
 			require.NoError(t, err)
-			require.Len(t, all, 2)
+			require.Len(t, all, 3)
 			membership := map[string]bool{}
 			for _, subject := range all {
 				membership[subject.SubjectID] = subject.AlreadyDigested
 			}
-			assert.Equal(t, map[string]bool{"a": true, "b": false}, membership)
+			assert.Equal(t, map[string]bool{"a": true, "b": false, "excluded": false}, membership)
 
 			latest, err := s.LatestFrictionDigestDate(ctx)
 			require.NoError(t, err)
@@ -247,7 +251,7 @@ func TestFrictionSubjectsSeekActivityAndMembership(t *testing.T) {
 			for _, sub := range subjects {
 				ids = append(ids, sub.SubjectID)
 			}
-			want := []string{"a", "b"}
+			want := []string{"a", "b", "excluded"}
 			if rebuild {
 				want = append(want, "c")
 			}

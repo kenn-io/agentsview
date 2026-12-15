@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { clickNavTab } from "./helpers/nav";
+import { settle } from "./helpers/settle";
 import {
   createMockSessions,
   handleSessionsRoute,
@@ -132,6 +133,7 @@ test.describe("Session list", () => {
     expect(hasMessages).toBe(true);
     await expect(sessionWithMessages).toHaveClass(/active/);
     await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
+    await settle(page);
 
     await sessionWithMessages.locator(".session-info-link").focus();
     const activeSessionBefore = await sessionWithMessages.getAttribute("data-session-id");

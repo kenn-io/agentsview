@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'desktop/**'
+      - 'scripts/lib/go-toolchain.sh'
       - 'frontend/**'
       - 'go.mod'
       - 'go.sum'
@@ -43,7 +44,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - run: make frontend
 

@@ -588,7 +588,7 @@ func TestAssembleContent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := assembleContent(tt.c, nil)
+			got, _ := assembleContent(tt.c, nil, false, nil)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -614,7 +614,7 @@ func TestAssembleContent_ImageAsset(t *testing.T) {
 		copyRef: "asset://abc123.png",
 	}
 
-	got := assembleContent(c, resolver)
+	got, _ := assembleContent(c, resolver, false, nil)
 	assert.Contains(t, got, "Here is an image:")
 	assert.Contains(t, got, "![image](asset://abc123.png)")
 }
@@ -631,7 +631,7 @@ func TestAssembleContent_ImageAsset_NilResolver(t *testing.T) {
 		},
 	}
 
-	got := assembleContent(c, nil)
+	got, _ := assembleContent(c, nil, false, nil)
 	assert.Equal(t, "[image unavailable]", got)
 }
 
@@ -769,4 +769,44 @@ func (m *mockAssetResolver) Resolve(
 
 func (m *mockAssetResolver) Copy(string) (string, error) {
 	return m.copyRef, nil
+}
+
+// Thinking models write a thoughts node without thought text and a
+// reasoning_recap node before each answer. Neither becomes a row, while an
+// empty assistant node that a tool attaches to is kept.
+func TestParseChatGPTConversation_DropsEmptyReplies(t *testing.T) {
+	node := func(id, parent, child, role, content string) string {
+		children := "[]"
+		if child != "" {
+			children = `["` + child + `"]`
+		}
+		return `"` + id + `": {"id": "` + id + `", "parent": "` + parent +
+			`", "children": ` + children + `, "message": {"id": "m-` + id +
+			`", "author": {"role": "` + role + `"}, "content": ` + content +
+			`, "metadata": {"model_slug": "test-model"}}}`
+	}
+	data := `{"conversation_id": "empty-replies", "current_node": "n7", "mapping": {` +
+		`"root": {"id": "root", "children": ["n1"]},` +
+		node("n1", "root", "n2", "user", `{"content_type": "text", "parts": ["Question"]}`) + `,` +
+		node("n2", "n1", "n3", "assistant", `{"content_type": "thoughts", "thoughts": []}`) + `,` +
+		node("n3", "n2", "n4", "assistant", `{"content_type": "reasoning_recap", "content": "Thought for 4s"}`) + `,` +
+		node("n4", "n3", "n5", "assistant", `{"content_type": "text", "parts": [""]}`) + `,` +
+		node("n5", "n4", "n6", "tool", `{"content_type": "tether_browsing_display"}`) + `,` +
+		node("n6", "n5", "n7", "assistant", `{"content_type": "reasoning_recap", "content": "Thought for 2s"}`) + `,` +
+		node("n7", "n6", "", "assistant", `{"content_type": "text", "parts": ["Answer"]}`) +
+		`}}`
+
+	result, err := ParseChatGPTConversation([]byte(data))
+	require.NoError(t, err)
+
+	msgs := result.Messages
+	require.Len(t, msgs, 3)
+	assert.Equal(t, RoleUser, msgs[0].Role)
+	assert.True(t, msgs[1].HasToolUse)
+	assert.Equal(t, "web_search", msgs[1].ToolCalls[0].ToolName)
+	assert.Equal(t, "Answer", msgs[2].Content)
+	for i, m := range msgs {
+		assert.Equal(t, i, m.Ordinal)
+	}
+	assert.Equal(t, 3, result.Session.MessageCount)
 }

@@ -273,3 +273,66 @@ func BenchmarkPGPushFirstLoadLatency(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkPGPushExistingMetadataLatency measures pushing metadata-only updates
+// (such as a post-upgrade quality_signal_version and data_version refresh) for
+// existing sessions over a simulated WAN link, comparing pipelined vs sequential
+// existing-session writes.
+func BenchmarkPGPushExistingMetadataLatency(b *testing.B) {
+	const sessions, messages = 100, 20
+	for _, delay := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
+		for _, sequential := range []bool{false, true} {
+			mode := "batched"
+			if sequential {
+				mode = "sequential"
+			}
+			b.Run(fmt.Sprintf("latency=%s/mode=%s", delay, mode), func(b *testing.B) {
+				pgURL := testPGURL(b)
+				proxy := startLatencyProxy(b, pgURL, delay)
+				var trips int64
+				var elapsed time.Duration
+				for iteration := range b.N {
+					schema := fmt.Sprintf("push_existing_latency_%s_%d", mode, iteration)
+					dropLatencySchema(b, pgURL, schema)
+					local, err := db.Open(b.Context(), filepath.Join(b.TempDir(), "archive.db"))
+					require.NoError(b, err)
+					syncer, err := New(b.Context(), proxy.url(b, pgURL), schema, local, "latency", true, storage.PusherOptions{})
+					require.NoError(b, err)
+					require.NoError(b, syncer.EnsureSchema(b.Context()))
+					seedLatencyFixture(b, local, "existing-session", sessions, messages)
+					_, err = syncer.Push(b.Context(), false, nil)
+					require.NoError(b, err)
+
+					for i := range sessions {
+						id := fmt.Sprintf("existing-session-%d", i)
+						require.NoError(b, local.UpdateSessionSignals(b.Context(), id, db.SessionSignalUpdate{
+							Outcome:           "completed",
+							OutcomeConfidence: "high",
+							QualitySignals:    db.QualitySignals{Version: db.CurrentQualitySignalVersion},
+						}))
+						require.NoError(b, local.SetSessionDataVersion(b.Context(), id, db.CurrentDataVersion()))
+					}
+
+					syncer.sequentialExistingSessions = sequential
+					before := proxy.roundTrips.Load()
+					start := time.Now()
+					result, err := syncer.Push(b.Context(), false, nil)
+					elapsed += time.Since(start)
+					trips += proxy.roundTrips.Load() - before
+					require.NoError(b, err)
+					require.Zero(b, result.Errors)
+					require.Equal(b, sessions, result.SessionsPushed)
+					require.Zero(b, result.MessagesPushed)
+
+					require.NoError(b, syncer.Close())
+					require.NoError(b, local.Close())
+					dropLatencySchema(b, pgURL, schema)
+				}
+				b.ReportMetric(0, "ns/op")
+				b.ReportMetric(float64(trips)/float64(b.N*sessions), "round-trips/session")
+				b.ReportMetric(float64(b.N*sessions)/elapsed.Minutes(), "sessions/min")
+				b.ReportMetric(elapsed.Seconds()/float64(b.N), "push-s/op")
+			})
+		}
+	}
+}

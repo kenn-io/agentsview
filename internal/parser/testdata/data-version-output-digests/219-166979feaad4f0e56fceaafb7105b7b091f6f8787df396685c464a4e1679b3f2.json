@@ -1,0 +1,12 @@
+{
+  "version": 219,
+  "digest": "166979feaad4f0e56fceaafb7105b7b091f6f8787df396685c464a4e1679b3f2",
+  "providers": {
+    "claude": {
+      "project/harness_messages.jsonl": "e30ebbc3bac1824d01cff6b56cf5cf204020f8512a27c26b91528ee9d48ccc05"
+    },
+    "codex": {
+      "2026/01/01/rollout-2026-01-01T10-00-00-aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa.jsonl": "c33691a39f1b1a159bce13e593df8f497cef26ec0d717c2282f1895e874d8606"
+    }
+  }
+}

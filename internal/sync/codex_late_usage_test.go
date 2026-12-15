@@ -32,6 +32,7 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 		incremental      bool
 		fork, secondSync bool
 	}{
+		{"patch event before late usage only archive", parser.AgentCodex, config.ArchiveContentUsage, []string{`{"type":"response_item","payload":{"type":"custom_tool_call","call_id":"exec","name":"exec","input":"script"}}`, `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"FileChange","id":"patch","status":"completed","changes":{"a.go":{"type":"add","content":"a"}}}}}`}, []string{testjsonl.CodexFunctionCallOutputJSON("exec", "done", ts), count(200, 20)}, true, false, false},
 		{"reasoning newest full", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
 		{"reasoning newest usage", parser.AgentCodex, config.ArchiveContentUsage, []string{reply("first"), reasoning}, []string{count(200, 20)}, true, false, false},
 		{"orphan before count", parser.AgentCodex, config.ArchiveContentFull, []string{reply("first"), testjsonl.CodexMsgJSON("user", notification, ts)}, []string{count(200, 20)}, true, false, false},

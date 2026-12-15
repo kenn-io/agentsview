@@ -967,7 +967,10 @@ describe("CommandPalette", () => {
       expect(mockSearchStore.search).toHaveBeenLastCalledWith("configuration", "proj-a");
       const trigger = Array.from(
         document.querySelectorAll<HTMLButtonElement>(".palette-controls button"),
-      ).find((button) => button.textContent?.trim() === "proj-a")!;
+      ).find(
+        (button) =>
+          button.querySelector(".kit-typeahead__value-label")?.textContent?.trim() === "proj-a",
+      )!;
       expect(trigger).toBeDefined();
       trigger.click();
       await tick();
@@ -1234,6 +1237,9 @@ describe("CommandPalette", () => {
     const empty = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
     expect(document.querySelector(".palette-empty")?.textContent).toContain("No results");
+    expect(document.querySelector(".palette-empty")?.textContent).toContain(
+      "Adjust the search or clear filters.",
+    );
     unmount(empty);
 
     mockSearchStore.results = [makeSearchResult({ snippet: "visible result" })];

@@ -15,6 +15,8 @@ const usageServiceMocks = vi.hoisted(() => {
     microdollars: Math.round(dollars * 1_000_000),
   });
   return {
+    // The total-only read behind the hidden-spend line.
+    getApiV1UsageSummaryTotal: vi.fn().mockResolvedValue({ totals: { totalCost: money(0) } }),
     getApiV1UsageSummary: vi.fn().mockResolvedValue({
       from: "2024-01-01",
       to: "2024-01-31",
@@ -65,6 +67,7 @@ const usageServiceMocks = vi.hoisted(() => {
         },
       ],
       agentTotals: [],
+      branchTotals: [],
       sessionCounts: {
         total: 0,
         byProject: {},
@@ -138,6 +141,12 @@ const usageServiceMocks = vi.hoisted(() => {
   };
 });
 
+const metadataServiceMocks = vi.hoisted(() => ({
+  getApiV1Branches: vi.fn().mockResolvedValue({
+    branches: [{ project: "alpha", branch: "main", session_count: 3 }],
+  }),
+}));
+
 const apiRuntimeMocks = vi.hoisted(() => {
   class ApiError extends Error {
     constructor(
@@ -161,9 +170,19 @@ vi.mock("../api/runtime.js", async (importOriginal) => ({
   ...apiRuntimeMocks,
 }));
 
+// These tests assert what each action requests; analytics.limit.test.ts covers the read limit.
+vi.mock("../utils/limit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils/limit.js")>()),
+  panelReads: { run: <T>(task: () => Promise<T>) => task() },
+}));
+
 vi.mock("../api/generated/index", () => ({
   UsageService: {
-    getApiV1UsageSummary: usageServiceMocks.getApiV1UsageSummary,
+    getApiV1UsageSummary: vi.fn((params, options) =>
+      params?.breakdowns === false
+        ? usageServiceMocks.getApiV1UsageSummaryTotal(params, options)
+        : usageServiceMocks.getApiV1UsageSummary(params, options),
+    ),
     getApiV1UsageComparison: usageServiceMocks.getApiV1UsageComparison,
     getApiV1UsagePairwiseComparison: usageServiceMocks.getApiV1UsagePairwiseComparison,
     getApiV1UsageTopSessions: vi.fn((params, options) =>
@@ -171,6 +190,9 @@ vi.mock("../api/generated/index", () => ({
         ? usageServiceMocks.getUsageZoom(params, options)
         : usageServiceMocks.getApiV1UsageTopSessions(params, options),
     ),
+  },
+  MetadataService: {
+    getApiV1Branches: metadataServiceMocks.getApiV1Branches,
   },
 }));
 
@@ -272,6 +294,7 @@ function usageSummary(totalCost = 0): UsageSummaryResponse {
       },
     ],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 0,
       byProject: {},
@@ -285,6 +308,24 @@ function usageSummary(totalCost = 0): UsageSummaryResponse {
       hitRate: 0,
       savingsVsUncached: testMoney(0),
     },
+  };
+}
+
+function usageSummaryWithBranch(): UsageSummaryResponse {
+  return {
+    ...usageSummary(),
+    branchTotals: [
+      {
+        project_key: "pl1:sha256:alpha",
+        project: "alpha",
+        branch: "main",
+        inputTokens: 1,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(0),
+      },
+    ],
   };
 }
 
@@ -340,6 +381,7 @@ function usageSummaryWithOptions(
       cost: testMoney(0),
     })),
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 0,
       byProject: {},
@@ -423,6 +465,7 @@ describe("UsageStore filter persistence", () => {
     usage.excludedProjectKeys = "pl1:sha256:proj-a";
     usage.excludedAgents = "claude";
     usage.excludedModels = "opus";
+    usage.selectedGitBranch = "main\u001edev";
     await usage.fetchAll();
 
     const saved = JSON.parse(localStorage.getItem("usage-filters") ?? "{}");
@@ -430,6 +473,7 @@ describe("UsageStore filter persistence", () => {
     expect(saved.excludedProjectKeys).toBeUndefined();
     expect(saved.excludedAgents).toBe("claude");
     expect(saved.excludedModels).toBe("opus");
+    expect(saved.selectedGitBranch).toBe("main\u001edev");
   });
 
   it("restores usage filters from localStorage on load", async () => {
@@ -470,6 +514,16 @@ describe("UsageStore filter persistence", () => {
     expect(usage.excludedProjects).toBe("");
     expect(usage.excludedAgents).toBe("");
   });
+
+  it("keeps valid saved filters when another field has the wrong type", async () => {
+    localStorage.setItem(
+      "usage-filters",
+      JSON.stringify({ excludedProjects: 5, excludedModels: "model" }),
+    );
+    const { usage } = await loadStore();
+    expect(usage.excludedProjects).toBe("");
+    expect(usage.excludedModels).toBe("model");
+  });
 });
 
 describe("UsageStore group-by linking", () => {
@@ -477,6 +531,16 @@ describe("UsageStore group-by linking", () => {
     installStorage();
     localStorage.removeItem(TOGGLES_KEY);
     vi.clearAllMocks();
+  });
+
+  it("defaults an invalid attribution view and keeps valid choices", async () => {
+    localStorage.setItem(
+      TOGGLES_KEY,
+      JSON.stringify({ attribution: { view: 5, groupBy: "agent" } }),
+    );
+    const { usage } = await loadStore();
+    expect(usage.toggles.attribution.view).toBe("treemap");
+    expect(usage.toggles.attribution.groupBy).toBe("agent");
   });
 
   it("normalizes legacy split groupBy values onto shared state", async () => {
@@ -558,6 +622,97 @@ describe("UsageStore group-by linking", () => {
   });
 });
 
+describe("UsageStore branch grouping", () => {
+  beforeEach(() => {
+    installStorage();
+    localStorage.removeItem(TOGGLES_KEY);
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    // clearAllMocks keeps implementations. Leave a resolving summary behind
+    // so a later suite never inherits the pending load above.
+    usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValue(usageSummary());
+  });
+
+  it("omits branch breakdowns from the ordinary summary", async () => {
+    const { usage } = await loadStore();
+
+    await usage.fetchSummary();
+
+    expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(
+      expect.not.objectContaining({ branch_breakdowns: true }),
+    );
+  });
+
+  it("reloads with branch breakdowns when Branch is first chosen, then reuses them", async () => {
+    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary());
+    const { usage } = await loadStore();
+    await usage.fetchSummary();
+    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummaryWithBranch());
+    const summaryCalls = usageServiceMocks.getApiV1UsageSummary.mock.calls.length;
+
+    usage.setAttributionGroupBy("branch");
+
+    await vi.waitFor(() => expect(usage.summary?.branchTotals).toHaveLength(1));
+    expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ branch_breakdowns: true }),
+    );
+    const callsAfterBranch = usageServiceMocks.getApiV1UsageSummary.mock.calls.length;
+    expect(callsAfterBranch).toBeGreaterThan(summaryCalls);
+
+    usage.setTimeSeriesGroupBy("model");
+    usage.setTimeSeriesGroupBy("branch");
+    await Promise.resolve();
+
+    expect(usageServiceMocks.getApiV1UsageSummary).toHaveBeenCalledTimes(callsAfterBranch);
+    expect(usage.summary?.branchTotals).toHaveLength(1);
+  });
+
+  it("reloads when Branch is chosen again while a refresh without breakdowns is pending", async () => {
+    let resolvePlain: ((value: UsageSummaryResponse) => void) | undefined;
+    usageServiceMocks.getApiV1UsageSummary.mockImplementation((params) =>
+      params.branch_breakdowns
+        ? Promise.resolve(usageSummaryWithBranch())
+        : new Promise((resolve) => {
+            resolvePlain = resolve;
+          }),
+    );
+    const { usage } = await loadStore();
+    usage.setAttributionGroupBy("branch");
+    await vi.waitFor(() => expect(usage.summary?.branchTotals).toHaveLength(1));
+
+    usage.setAttributionGroupBy("project");
+    const refresh = usage.fetchSummary({ loadComparison: false });
+    await vi.waitFor(() => expect(resolvePlain).toBeDefined());
+    usage.setAttributionGroupBy("branch");
+    resolvePlain?.(usageSummary());
+    await refresh;
+
+    await vi.waitFor(() => expect(usage.summary?.branchTotals).toHaveLength(1));
+  });
+
+  it("ends with branch breakdowns when Branch is chosen during the first load", async () => {
+    let resolveInitial: ((value: UsageSummaryResponse) => void) | undefined;
+    usageServiceMocks.getApiV1UsageSummary.mockImplementation((params) =>
+      params.branch_breakdowns
+        ? Promise.resolve(usageSummaryWithBranch())
+        : new Promise((resolve) => {
+            resolveInitial = resolve;
+          }),
+    );
+    const { usage } = await loadStore();
+
+    const initialLoad = usage.fetchSummary({ loadComparison: false });
+    await vi.waitFor(() => expect(resolveInitial).toBeDefined());
+    usage.setAttributionGroupBy("branch");
+    resolveInitial?.(usageSummary());
+    await initialLoad;
+
+    await vi.waitFor(() => expect(usage.summary?.branchTotals).toHaveLength(1));
+  });
+});
+
 describe("UsageStore treemap tile scale", () => {
   beforeEach(() => {
     installStorage();
@@ -620,12 +775,284 @@ describe("UsageStore session filter params", () => {
     );
   });
 
+  describe("hidden spend", () => {
+    // Cost is $10 for neither kind, plus $3 automated and $1 one-shot.
+    const costFor = (params?: { include_automated?: boolean; include_one_shot?: boolean }) =>
+      10 + (params?.include_automated ? 3 : 0) + (params?.include_one_shot ? 1 : 0);
+    function mockCostsByFilters() {
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation((params) =>
+        Promise.resolve(usageSummary(costFor(params))),
+      );
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation((params) =>
+        Promise.resolve(usageSummary(costFor(params))),
+      );
+    }
+
+    const hiddenReads = () => usageServiceMocks.getApiV1UsageSummaryTotal.mock.calls;
+
+    async function setup(oneShot: boolean, automated: boolean) {
+      const { usage } = await loadStore();
+      const { sessions } = await import("./sessions.svelte.js");
+      vi.spyOn(sessions, "load").mockResolvedValue(undefined);
+      const setKinds = vi.spyOn(sessions, "setSessionKindFilters");
+      sessions.filters.includeOneShot = oneShot;
+      sessions.filters.includeAutomated = automated;
+      return { usage, sessions, setKinds };
+    }
+
+    const original = usageServiceMocks.getApiV1UsageSummary.getMockImplementation();
+    afterEach(() => {
+      usageServiceMocks.getApiV1UsageSummary.mockReset();
+      if (original) usageServiceMocks.getApiV1UsageSummary.mockImplementation(original);
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReset();
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockResolvedValue({
+        totals: { totalCost: testMoney(0) },
+      });
+    });
+
+    it("is all sessions minus the shown total, asking only for the total", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(4_000_000));
+      expect(hiddenReads()[0]?.[0]).toEqual(
+        expect.objectContaining({
+          include_one_shot: true,
+          include_automated: true,
+          session_counts: false,
+        }),
+      );
+    });
+
+    it("does not ask for branch breakdowns it would discard", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(false, false);
+      usage.setAttributionGroupBy("branch");
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(4_000_000));
+      expect(hiddenReads().at(-1)?.[0]).toEqual(
+        expect.objectContaining({ branch_breakdowns: false }),
+      );
+      localStorage.removeItem(TOGGLES_KEY);
+    });
+
+    it("has no hidden cost when hidden sessions cost nothing", async () => {
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockResolvedValue(usageSummary(10));
+      const { usage } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(1));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost).toBeNull();
+    });
+
+    it("shows no hidden line on direct entry with both kinds already on", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(true, true);
+      await usage.fetchAll();
+      expect(hiddenReads()).toHaveLength(0);
+      expect(usage.hiddenCost).toBeNull();
+    });
+
+    it("click from a mixed scope counts the hidden kind against its own total", async () => {
+      mockCostsByFilters();
+      const { usage, setKinds } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      usage.countHiddenSessions();
+      expect(setKinds).toHaveBeenCalledWith({
+        includeOneShot: true,
+        includeAutomated: true,
+        automatedFilterSet: true,
+      });
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      // Shown $14 with automated on; hiding only automated again leaves $11.
+      expect(hiddenReads()[1]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: undefined }),
+      );
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+    });
+
+    it.each([
+      {
+        start: [true, false],
+        count: { includeOneShot: true, includeAutomated: true, automatedFilterSet: true },
+        hide: { includeOneShot: true, includeAutomated: false, automatedFilterSet: false },
+      },
+      {
+        start: [false, true],
+        count: { includeOneShot: true, includeAutomated: true, automatedFilterSet: false },
+        hide: { includeOneShot: false, includeAutomated: true, automatedFilterSet: false },
+      },
+    ])("Hide restores only what the click revealed from $start", async ({ start, count, hide }) => {
+      const { usage, setKinds } = await setup(start[0]!, start[1]!);
+      usage.countHiddenSessions();
+      expect(setKinds).toHaveBeenLastCalledWith(count);
+      usage.hideHiddenSessions();
+      expect(setKinds).toHaveBeenLastCalledWith(hide);
+    });
+
+    it("turning a revealed switch off by hand ends the counted state", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      sessions.filters.includeAutomated = false;
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      expect(hiddenReads()[1]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: true }),
+      );
+    });
+
+    it("recomputes the counted amount after a sync and across a scope change", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+
+      // Extra automated spend, first from a sync, then in another project.
+      const withExtra = (extra: number) => (params?: Parameters<typeof costFor>[0]) =>
+        Promise.resolve(usageSummary(costFor(params) + (params?.include_automated ? extra : 0)));
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(withExtra(2));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation(withExtra(2));
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(5_000_000));
+
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(withExtra(4));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation(withExtra(4));
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(7_000_000));
+    });
+
+    async function revealThenFail() {
+      mockCostsByFilters();
+      const ctx = await setup(true, false);
+      await ctx.usage.fetchAll();
+      await vi.waitFor(() => expect(ctx.usage.hiddenCost?.microdollars).toBe(3_000_000));
+      ctx.usage.countHiddenSessions();
+      await ctx.usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockRejectedValue(new Error("boom"));
+      return ctx;
+    }
+
+    it("keeps the amount while counted when a same-scope refresh fails", async () => {
+      const { usage } = await revealThenFail();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost?.microdollars).toBe(3_000_000);
+    });
+
+    it("drops the previous scope's amount when a read fails after a scope change", async () => {
+      const { usage, sessions } = await revealThenFail();
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(false));
+      expect(usage.hiddenCost).toBeNull();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+    });
+
+    it("clears the old scope's amount at once, even when the main read fails", async () => {
+      const { usage, sessions } = await revealThenFail();
+      usageServiceMocks.getApiV1UsageSummary.mockRejectedValue(new Error("boom"));
+      sessions.filters.project = "other";
+      await usage.fetchAll();
+      expect(usage.hiddenCost).toBeNull();
+      expect(usage.hiddenKinds).toEqual({ automated: true, oneShot: false });
+    });
+
+    it("ends the counted state when the other kind is hidden by hand", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(true, false);
+      await usage.fetchAll();
+      usage.countHiddenSessions();
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(2));
+
+      sessions.filters.includeOneShot = false;
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(hiddenReads()).toHaveLength(3));
+      expect(hiddenReads()[2]?.[0]).toEqual(
+        expect.objectContaining({ include_one_shot: true, include_automated: true }),
+      );
+      // Shown $13 (automated only); all kinds make $14.
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(1_000_000));
+      expect(usage.hiddenCounted).toBe(false);
+    });
+
+    it("skips the hidden read in token mode and clears the amount on a mode change", async () => {
+      mockCostsByFilters();
+      const { usage } = await setup(true, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+
+      usage.setMode("token");
+      expect(usage.hiddenCost).toBeNull();
+      await usage.fetchAll();
+      expect(hiddenReads()).toHaveLength(1);
+
+      usage.setMode("cost");
+      await vi.waitFor(() => expect(usage.hiddenCost?.microdollars).toBe(3_000_000));
+    });
+
+    it("does not count the hidden read as the page being busy", async () => {
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReturnValue(new Promise(() => {}));
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.querying.hidden).toBe(true));
+      expect(usage.isQuerying).toBe(false);
+    });
+
+    it("clears the amount when the scope changes", async () => {
+      mockCostsByFilters();
+      const { usage, sessions } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost).not.toBeNull());
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockReturnValue(new Promise(() => {}));
+      sessions.filters.project = "other";
+      void usage.fetchAll();
+      await vi.waitFor(() => expect(usage.hiddenCost).toBeNull());
+    });
+
+    it("aborts the hidden read with the other in-flight reads", async () => {
+      let signal: AbortSignal | undefined;
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummary(10));
+      usageServiceMocks.getApiV1UsageSummaryTotal.mockImplementation((_params, options) => {
+        signal = options?.signal;
+        return new Promise(() => {});
+      });
+      const { usage } = await setup(false, false);
+      await usage.fetchAll();
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal?.aborted).toBe(false);
+      usage.cancelInFlightReads();
+      expect(signal?.aborted).toBe(true);
+    });
+  });
+
   it("passes shared session filters to usage endpoints", async () => {
     const { usage } = await loadStore();
     const { sessions } = await import("./sessions.svelte.js");
 
     sessions.filters.project = "proj-a";
     sessions.filters.machine = "host-a,host-b";
+    sessions.filters.branch = "proj-a\u001fmain";
     sessions.filters.agent = "claude,codex";
     sessions.filters.termination = "abandoned";
     sessions.filters.minUserMessages = 5;
@@ -639,6 +1066,7 @@ describe("UsageStore session filter params", () => {
       expect.objectContaining({
         project: "proj-a",
         machine: "host-a,host-b",
+        git_branch: "proj-a\u001fmain",
         agent: "claude,codex",
         termination: "abandoned",
         min_user_messages: 5,
@@ -653,6 +1081,7 @@ describe("UsageStore session filter params", () => {
       expect.objectContaining({
         project: "proj-a",
         machine: "host-a,host-b",
+        git_branch: "proj-a\u001fmain",
         agent: "claude,codex",
         termination: "abandoned",
         min_user_messages: 5,
@@ -764,6 +1193,24 @@ describe("UsageStore session filter params", () => {
     );
   });
 
+  it("toggles a project key and refreshes usage", async () => {
+    const { usage } = await loadStore();
+    const summary = usageServiceMocks.getApiV1UsageSummary;
+
+    usage.toggleProjectKey("pl1:sha256:project");
+    expect(usage.excludedProjectKeys).toBe("pl1:sha256:project");
+    await vi.waitFor(() =>
+      expect(summary.mock.lastCall?.[0]).toEqual(
+        expect.objectContaining({ exclude_project_key: "pl1:sha256:project" }),
+      ),
+    );
+
+    usage.toggleProjectKey("pl1:sha256:project");
+    expect(usage.excludedProjectKeys).toBe("");
+    await vi.waitFor(() => expect(summary.mock.lastCall?.[0]?.exclude_project_key).toBeUndefined());
+    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+  });
+
   it.each(["excluded", "excluded recovery failure", "selected", "zoomed"] as const)(
     "refreshes response-scoped %s project keys after archive identity changes",
     async (scope) => {
@@ -868,6 +1315,149 @@ describe("UsageStore session filter params", () => {
       if (original) usageServiceMocks.getApiV1UsageSummary.mockImplementation(original);
     },
   );
+
+  it("sends the picker's branch names beside the sidebar branch filter", async () => {
+    const { usage } = await loadStore();
+    const { sessions } = await import("./sessions.svelte.js");
+
+    sessions.filters.branch = "proj-a\u001fmain\u001eproj-b\u001fdev";
+    usage.setBranchNames(["main", "dev"]);
+    await usage.fetchAll();
+
+    // The server intersects the two lists, so neither is merged in the browser.
+    const want = expect.objectContaining({
+      git_branch: "proj-a\u001fmain\u001eproj-b\u001fdev",
+      selected_git_branch: "main\u001edev",
+    });
+    expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(want);
+    expect(usageServiceMocks.getApiV1UsageTopSessions.mock.lastCall?.[0]).toEqual(want);
+    sessions.filters.branch = "";
+  });
+
+  it("reads a stored selection as branch names", async () => {
+    installStorage({
+      "usage-filters": JSON.stringify({
+        selectedGitBranch: "pl1:sha256:alpha\u001fmain\u001edev",
+      }),
+    });
+
+    const { usage } = await loadStore();
+
+    expect(usage.selectedGitBranch).toBe("main\u001edev");
+  });
+
+  describe("branch focus", () => {
+    const focused = "pl1:sha256:alpha\u001fmain";
+
+    async function loadWithBranchRows() {
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummaryWithBranch());
+      const { usage } = await loadStore();
+      usage.setAttributionGroupBy("branch");
+      await vi.waitFor(() => expect(usage.summary?.branchTotals).toHaveLength(1));
+      return usage;
+    }
+
+    afterEach(() => {
+      usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValue(usageSummary());
+    });
+
+    it("narrows to one project's branch and leaves the picker's names alone", async () => {
+      const usage = await loadWithBranchRows();
+      usage.setBranchNames(["main"]);
+      await usage.fetchAll();
+
+      usage.toggleSelection("branch", focused);
+      await vi.waitFor(() =>
+        expect(usageServiceMocks.getApiV1UsageTopSessions.mock.lastCall?.[0]).toEqual(
+          expect.objectContaining({ selected_git_branch: focused }),
+        ),
+      );
+
+      expect(usage.isSelected("branch", focused)).toBe(true);
+      expect(usage.focusedBranch?.label).toBe("alpha/main");
+      // Clicking a row of an already filtered name must not clear that filter.
+      expect(usage.selectedGitBranch).toBe("main");
+
+      usage.toggleSelection("branch", focused);
+      await vi.waitFor(() =>
+        expect(usageServiceMocks.getApiV1UsageTopSessions.mock.lastCall?.[0]).toEqual(
+          expect.objectContaining({ selected_git_branch: "main" }),
+        ),
+      );
+      expect(usage.hasSelection("branch")).toBe(false);
+    });
+
+    it("keeps sibling rows by asking the attribution panel for the names only", async () => {
+      const usage = await loadWithBranchRows();
+      usage.setBranchNames(["main"]);
+      await usage.fetchAll();
+      usageServiceMocks.getApiV1UsageSummary.mockClear();
+
+      usage.toggleSelection("branch", focused);
+
+      await vi.waitFor(() => {
+        const selections = usageServiceMocks.getApiV1UsageSummary.mock.calls.map(
+          ([params]) => params.selected_git_branch,
+        );
+        expect(selections).toContain(focused);
+        expect(selections).toContain("main");
+      });
+    });
+
+    it("does not focus a row left over from other branch names", async () => {
+      const usage = await loadWithBranchRows();
+      // The alpha/main row is still listed while the new names load.
+      usage.setBranchNames(["dev"]);
+
+      usage.toggleSelection("branch", focused);
+
+      expect(usage.focusedBranch).toBeNull();
+      expect(usage.selectedGitBranch).toBe("dev");
+    });
+
+    it("drops the focus when the picker's names change", async () => {
+      const usage = await loadWithBranchRows();
+      usage.toggleSelection("branch", focused);
+
+      usage.setBranchNames(["dev"]);
+
+      expect(usage.focusedBranch).toBeNull();
+      expect(usage.selectedGitBranch).toBe("dev");
+    });
+
+    it("drops the focus when its project is excluded", async () => {
+      const usage = await loadWithBranchRows();
+      usage.toggleSelection("branch", focused);
+
+      usage.toggleProjectKey("pl1:sha256:alpha");
+
+      expect(usage.focusedBranch).toBeNull();
+    });
+
+    it("drops the focus when the server rejects its project key", async () => {
+      const usage = await loadWithBranchRows();
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(async (params) => {
+        if (params.selected_git_branch === focused)
+          throw new apiRuntimeMocks.ApiError(400, "unknown project key", "unknown_project_key");
+        return usageSummaryWithBranch();
+      });
+
+      usage.toggleSelection("branch", focused);
+
+      await vi.waitFor(() => expect(usage.focusedBranch).toBeNull());
+      await vi.waitFor(() => expect(usage.errors.summary).toBeNull());
+    });
+
+    it("keeps the focus out of saved filters and the page URL", async () => {
+      const usage = await loadWithBranchRows();
+      const { buildUsageUrlParams } = await import("./usageUrl.js");
+      usage.toggleSelection("branch", focused);
+      await usage.fetchAll();
+
+      expect(localStorage.getItem("usage-filters") ?? "").not.toContain("pl1:sha256:");
+      expect(JSON.stringify(buildUsageUrlParams(usage))).not.toContain("pl1:sha256:");
+    });
+  });
 
   it.each(["default", "rolled dates", "excluded model", "empty range"] as const)(
     "starts the %s comparison before totals and adopts its echo",
@@ -2201,6 +2791,7 @@ describe("UsageStore time-series range selection", () => {
           modelBreakdowns: [],
           agentBreakdowns: [],
           machineBreakdowns: [],
+          branchBreakdowns: [],
         },
         {
           date: "2026-06-08",
@@ -2224,6 +2815,7 @@ describe("UsageStore time-series range selection", () => {
           modelBreakdowns: [],
           agentBreakdowns: [],
           machineBreakdowns: [],
+          branchBreakdowns: [],
         },
         {
           date: "2026-06-09",
@@ -2247,6 +2839,7 @@ describe("UsageStore time-series range selection", () => {
           modelBreakdowns: [],
           agentBreakdowns: [],
           machineBreakdowns: [],
+          branchBreakdowns: [],
         },
       ];
       usage.summary = context;
@@ -2341,6 +2934,7 @@ describe("UsageStore time-series range selection", () => {
         ],
         agentBreakdowns: [],
         machineBreakdowns: [],
+        branchBreakdowns: [],
       },
     ];
     usage.summary = context;
@@ -2368,6 +2962,72 @@ describe("UsageStore time-series range selection", () => {
       },
     ]);
     usage.cancelInFlightReads();
+  });
+
+  it("recomputes branch totals for the selected days before the range request finishes", async () => {
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    const branch = (name: string, cost: number) => ({
+      project_key: "pl1:sha256:alpha",
+      project: "alpha",
+      branch: name,
+      inputTokens: cost * 10,
+      outputTokens: cost,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+      cost: testMoney(cost),
+    });
+    const day = (date: string, branchBreakdowns: ReturnType<typeof branch>[]) => ({
+      date,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+      totalCost: testMoney(0),
+      modelsUsed: [],
+      projectBreakdowns: [],
+      modelBreakdowns: [],
+      agentBreakdowns: [],
+      machineBreakdowns: [],
+      branchBreakdowns,
+    });
+    const context = usageSummary(15);
+    context.daily = [
+      day("2026-06-07", [branch("main", 1)]),
+      day("2026-06-08", [branch("dev", 4), branch("main", 2)]),
+      day("2026-06-09", [branch("dev", 8)]),
+    ];
+    context.branchTotals = [branch("dev", 12), branch("main", 3)];
+    usage.summary = context;
+
+    usage.setTimeRange("2026-06-08", "2026-06-09");
+
+    expect(usage.summary?.branchTotals).toEqual([branch("dev", 12), branch("main", 2)]);
+    usage.cancelInFlightReads();
+  });
+
+  it("loads branch breakdowns for the chart window when Branch is chosen under a brush", async () => {
+    const { usage } = await loadStore();
+    usage.applyDateRange("2026-06-04", "2026-06-18");
+    const plainWindow = usageSummary(15);
+    plainWindow.from = "2026-06-04";
+    plainWindow.to = "2026-06-18";
+    const richWindow = { ...usageSummaryWithBranch(), from: "2026-06-04", to: "2026-06-18" };
+    const richRange = { ...usageSummaryWithBranch(), from: "2026-06-07", to: "2026-06-10" };
+    usageServiceMocks.getApiV1UsageSummary.mockImplementation(async (params) => {
+      if (!params.branch_breakdowns)
+        return { ...usageSummary(4), from: params.from, to: params.to };
+      return params.from === "2026-06-04" ? richWindow : richRange;
+    });
+    usage.summary = plainWindow;
+    usage.setTimeRange("2026-06-07", "2026-06-10");
+    await vi.waitFor(() => expect(usage.isTimeRangeSummaryProvisional).toBe(false));
+
+    usage.setAttributionGroupBy("branch");
+
+    await vi.waitFor(() => expect(usage.timeSeriesSummary).toEqual(richWindow));
+    expect(usage.summary?.branchTotals).toEqual(richRange.branchTotals);
+    expect(usage.selectedTimeRange).toEqual({ from: "2026-06-07", to: "2026-06-10" });
   });
 
   it("restores the parent summary when the selected-range request fails", async () => {
@@ -2612,16 +3272,30 @@ describe("UsageStore attribution focus", () => {
     usage.cancelInFlightReads();
   });
 
-  it("reports a failed summary after a selection change instead of keeping the old totals", async () => {
-    const { usage } = await loadStore();
-    await usage.fetchAll();
-    expect(usage.errors.summary).toBeNull();
-    usageServiceMocks.getApiV1UsageSummary.mockRejectedValueOnce(new Error("selection failed"));
-    usage.toggleSelection("project", "pl1:sha256:alpha");
-    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
-    expect(usage.errors.summary).toBe("selection failed");
-    usage.cancelInFlightReads();
-  });
+  it.each([
+    ["project", "pl1:sha256:alpha"],
+    ["branch", "pl1:sha256:alpha\u001fmain"],
+  ] as const)(
+    "reports a failed summary after a %s selection change instead of keeping the old totals",
+    async (by, id) => {
+      // The branch row must be loaded, or the click selects nothing.
+      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(usageSummaryWithBranch());
+      const { usage } = await loadStore();
+      await usage.fetchAll();
+      expect(usage.errors.summary).toBeNull();
+      const param = by === "project" ? "project_key" : "selected_git_branch";
+      usageServiceMocks.getApiV1UsageSummary.mockImplementation(async (params) => {
+        if (params[param] === id) throw new Error("selection failed");
+        return usageSummaryWithBranch();
+      });
+      usage.toggleSelection(by, id);
+      expect(usage.isSelected(by, id)).toBe(true);
+      await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+      expect(usage.errors.summary).toBe("selection failed");
+      usage.cancelInFlightReads();
+      usageServiceMocks.getApiV1UsageSummary.mockReset().mockResolvedValue(usageSummary());
+    },
+  );
 
   it("refetches the full window when a brush interrupts a selection refresh", async () => {
     const { usage } = await loadStore();

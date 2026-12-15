@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -89,6 +90,46 @@ func serveIngestionArchive(t *testing.T, cfg config.Config, database *db.DB, eng
 	ts.Start()
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+func TestQueueWatchRetryTransfersAfterWatcherReplacement(t *testing.T) {
+	batch := agentsync.WatchBatch{Paths: []string{"session.json"}}
+	var received []agentsync.WatchBatch
+	replacement := &ingestionWatchers{queueRetry: func(batch agentsync.WatchBatch) {
+		received = append(received, batch)
+	}}
+	ingestion := &daemonIngestion{}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+		ingestion.mu.Lock()
+		ingestion.watchers = replacement
+		ingestion.mu.Unlock()
+	}}
+
+	assert.True(t, ingestion.QueueWatchRetry(batch))
+	assert.Equal(t, []agentsync.WatchBatch{batch}, received)
+}
+
+func TestQueueWatchRetryStopsDuringEnqueue(t *testing.T) {
+	ingestion := &daemonIngestion{}
+	ingestion.watchers = &ingestionWatchers{queueRetry: func(agentsync.WatchBatch) {
+		ingestion.mu.Lock()
+		ingestion.stopped = true
+		ingestion.mu.Unlock()
+	}}
+
+	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
+}
+
+func TestQueueWatchRetryWhenWatcherCollectionFails(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
+	original := startFileWatcherCollection
+	t.Cleanup(func() { startFileWatcherCollection = original })
+	startFileWatcherCollection = func(*agentsync.Watcher) error { return errors.New("collection failed") }
+
+	watcher := startFileWatcher(config.Config{}, time.Second, nil, func(context.Context, agentsync.WatchBatch) error { return nil }, agentsync.WatcherOptions{})
+	t.Cleanup(watcher.stop)
+	ingestion := &daemonIngestion{watchers: &ingestionWatchers{queueRetry: watcher.queueRetry}}
+	assert.False(t, ingestion.QueueWatchRetry(agentsync.WatchBatch{FullSync: true}))
 }
 
 func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
@@ -860,6 +901,31 @@ func TestReloadKeepsSessionsWhenEnabledRootIsUnavailable(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, stored)
 			assert.Nil(t, stored.SourceMissingAt)
+		})
+	}
+}
+
+func TestCollectionGapFollowsSyncInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		syncInterval time.Duration
+		hold         time.Duration
+		paused       bool
+		want         time.Duration
+	}{
+		{"background", time.Hour, 0, false, 2 * time.Hour},
+		{"read hold keeps a long sync interval", time.Hour, agentsync.LiveInterval, false, time.Hour},
+		{"read hold with default sync interval", 5 * time.Second, agentsync.LiveInterval, false, 5 * time.Second},
+		{"shorter held interval", time.Hour, time.Second, false, time.Second},
+		{"paused", time.Hour, agentsync.LiveInterval, true, collectionPaused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{SyncInterval: tc.syncInterval, BackgroundSyncInterval: 2 * time.Hour}
+			d := &daemonIngestion{paused: tc.paused}
+			d.cfg.Store(&cfg)
+			release := d.syncInterval.Hold(tc.hold)
+			t.Cleanup(release)
+			assert.Equal(t, tc.want, d.collectionGap())
 		})
 	}
 }

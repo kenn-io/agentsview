@@ -352,9 +352,8 @@ func (s skillRemoteSource) resolve(existing []byte) skills.Remote {
 
 // skillRemoteFromFlags reads the remote-daemon inputs for skill examples.
 // The environment variables are skills-only on purpose and are named apart
-// from AGENTSVIEW_SERVER_TOKEN so they cannot be mistaken for a default read
-// path for `session` commands, which have none. A token file without a
-// server is an error.
+// from AGENTSVIEW_SERVER_TOKEN and the saved default read target. A token
+// file without a server is an error.
 func skillRemoteFromFlags(cmd *cobra.Command) (skillRemoteSource, error) {
 	server, err := cmd.Flags().GetString("server")
 	if err != nil {

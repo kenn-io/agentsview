@@ -97,3 +97,23 @@ describe("StatusBar failed status reads", () => {
     expect(sync.statusError).toBeNull();
   });
 });
+
+describe("StatusBar unreachable remote server", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    sync.remoteUnreachable = false;
+  });
+
+  it("rechecks the server on Retry", async () => {
+    sync.remoteUnreachable = true;
+    const retry = vi.spyOn(sync, "retryStatus").mockResolvedValue(undefined);
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+
+    document.querySelector<HTMLButtonElement>(".remote-retry")!.click();
+
+    expect(retry).toHaveBeenCalledOnce();
+    unmount(component);
+  });
+});

@@ -47,6 +47,17 @@ class ImmediateResizeObserver implements ResizeObserver {
   disconnect(): void {}
 }
 
+// The name and value of each series in the tooltip for the hovered day.
+async function hoveredRows(day: number): Promise<string[]> {
+  document
+    .querySelectorAll(".slot-hit")
+    [day]!.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+  await tick();
+  return Array.from(document.querySelectorAll(".tooltip .tooltip-row"), (row) =>
+    row.textContent!.replace(/\s+/g, " ").trim(),
+  );
+}
+
 function dailyEntry(index: number): DbDailyUsageEntry {
   const date = new Date("2026-06-04T00:00:00");
   date.setDate(date.getDate() + index);
@@ -74,6 +85,7 @@ function dailyEntry(index: number): DbDailyUsageEntry {
     modelBreakdowns: [],
     agentBreakdowns: [],
     machineBreakdowns: [],
+    branchBreakdowns: [],
   };
 }
 
@@ -106,6 +118,7 @@ function usageSummary(
     ],
     modelTotals: [],
     agentTotals: [],
+    branchTotals: [],
     sessionCounts: {
       total: 15,
       byProject: { agentsview: 15 },
@@ -514,6 +527,83 @@ describe("CostTimeSeriesChart", () => {
       unmount(component);
     },
   );
+
+  it("renders branch legend labels, not raw tokens", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.branchBreakdowns = [
+        {
+          project_key: "pl1:sha256:agentsview",
+          project: "agentsview",
+          branch: "main",
+          inputTokens: 80,
+          outputTokens: 40,
+          cacheCreationTokens: 0,
+          cacheReadTokens: 0,
+          cost: testMoney(8),
+        },
+        {
+          project_key: "pl1:sha256:agentsview",
+          project: "agentsview",
+          branch: "",
+          inputTokens: 20,
+          outputTokens: 10,
+          cacheCreationTokens: 0,
+          cacheReadTokens: 0,
+          cost: testMoney(2),
+        },
+      ];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("agentsview/(unknown branch)");
+    expect(document.body.textContent).not.toContain("\u001f");
+
+    unmount(component);
+  });
+
+  it("keeps colliding branch display labels as distinct series", async () => {
+    const summary = usageSummary([dailyEntry(0)]);
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:first",
+        project: "",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(6),
+      },
+      {
+        project_key: "pl1:sha256:second",
+        project: "",
+        branch: "main",
+        inputTokens: 40,
+        outputTokens: 20,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(4),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelectorAll(".chart-svg rect.cost-seg")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("pl1:sha256:");
+    unmount(component);
+  });
 
   it("uses distinct active model colors for paths and legend dots", async () => {
     usage.toggles.timeSeries.groupBy = "model";
@@ -1048,6 +1138,103 @@ describe("CostTimeSeriesChart", () => {
     );
     expect(paths).toEqual(["#3977a7", "#ef8a46"]);
     expect(dots).toEqual(["rgb(57, 119, 167)", "rgb(239, 138, 70)"]);
+    unmount(component);
+  });
+
+  it("shows fully unattributable branch cost explicitly", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.branchBreakdowns = [];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelector(".empty")).toBeNull();
+    expect(document.querySelector("svg.chart-svg")).toBeTruthy();
+    expect(document.body.textContent).toContain("Unattributed");
+    unmount(component);
+  });
+
+  it("shows the unattributed remainder beside branch-attributed cost", async () => {
+    const summary = usageSummary();
+    summary.daily = [dailyEntry(0), dailyEntry(1)];
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:agentsview",
+        project: "agentsview",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(6),
+      },
+    ];
+    summary.daily[1]!.branchBreakdowns = [];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("Unattributed");
+    expect(document.querySelectorAll("path.lc-area-path")).toHaveLength(2);
+    // Each day's series must add up to that day's $10 total.
+    expect(await hoveredRows(0)).toEqual(["agentsview/main $6.00", "Unattributed $4.00"]);
+    expect(await hoveredRows(1)).toEqual(["Unattributed $10.00"]);
+    unmount(component);
+  });
+
+  it("shows same-day unattributed cost beside branch-attributed cost", async () => {
+    const summary = usageSummary();
+    summary.daily = [dailyEntry(0)];
+    summary.daily[0]!.branchBreakdowns = [
+      {
+        project_key: "pl1:sha256:agentsview",
+        project: "agentsview",
+        branch: "main",
+        inputTokens: 60,
+        outputTokens: 30,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(5),
+      },
+    ];
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "branch";
+
+    const component = mountChart();
+    await tick();
+
+    const legendText = Array.from(document.querySelectorAll(".legend-item")).map((el) =>
+      el.textContent!.trim(),
+    );
+    expect(legendText).toContain("agentsview/main");
+    expect(legendText).toContain("Unattributed");
+    expect(await hoveredRows(0)).toEqual(["agentsview/main $5.00", "Unattributed $5.00"]);
+    unmount(component);
+  });
+
+  it("keeps the total fallback for non-branch groupings without breakdowns", async () => {
+    const summary = usageSummary();
+    for (const day of summary.daily) {
+      day.projectBreakdowns = [];
+    }
+    usage.summary = summary;
+    usage.toggles.timeSeries.groupBy = "project";
+
+    const component = mountChart();
+    await tick();
+
+    expect(document.querySelector(".empty")).toBeNull();
+    expect(document.querySelector("svg.chart-svg")).toBeTruthy();
     unmount(component);
   });
 });

@@ -251,3 +251,102 @@ func TestOpenReadOnlyStatusSupportsVersionFiveCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, defaultMaxOutboxBytes, status.Outbox.LimitBytes)
 }
+
+func TestClientStatusTracksLastAcceptedDistinctFromNewerCapturesAndOldestPending(t *testing.T) {
+	capture1Time := time.Date(2026, 8, 27, 9, 0, 0, 0, time.UTC)
+	ackTime := time.Date(2026, 8, 27, 10, 0, 0, 0, time.UTC)
+	capture2Time := time.Date(2026, 8, 27, 14, 0, 0, 0, time.UTC)
+	capture3Time := time.Date(2026, 8, 27, 15, 0, 0, 0, time.UTC)
+	current := capture1Time
+
+	base := t.TempDir()
+	path := filepath.Join(base, "checkpoint.db")
+	store, err := OpenWithOptions(t.Context(), path, Options{
+		SpoolDir:       filepath.Join(base, "spool"),
+		MaxOutboxBytes: 1 << 20,
+		Now:            func() time.Time { return current },
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	root, err := store.ResolveConfiguredRoot(t.Context(), "claude", t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+
+	ref1 := rawsync.ObjectRef{SHA256: abcObjectSHA256, Length: 3}
+	installOutboxTestObject(t, store, ref1, []byte("abc"))
+	res1, err := store.ReserveCapture(t.Context(), root.ID, 1795)
+	require.NoError(t, err)
+	gen1 := testCapturedGeneration(1, root, "", ref1)
+	gen1.CapturedAt = capture1Time
+	require.NoError(t, store.CommitCapture(t.Context(), res1.ID, gen1))
+
+	// Acknowledge gen1 at a later timestamp and verify LastCaptureAt stays at
+	// capture1Time rather than moving to ackTime.
+	current = ackTime
+	_, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, found)
+	commit1 := rawsync.CommitResult{
+		ManifestID: validCheckpointDigest(90), Receipt: validCheckpointDigest(91),
+		Generation: 1, Created: true,
+	}
+	require.NoError(t, store.BindFinalizedCommit(t.Context(), "device-a", gen1.CaptureID, commit1))
+	_, err = store.AcknowledgeGeneration(t.Context(), "device-a", gen1.CaptureID, commit1)
+	require.NoError(t, err)
+
+	afterAck, err := store.ClientStatus(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, afterAck.LastCaptureAt)
+	assert.Equal(t, capture1Time, *afterAck.LastCaptureAt)
+	require.NotNil(t, afterAck.LastAcceptedAt)
+	assert.Equal(t, ackTime, *afterAck.LastAcceptedAt)
+
+	// Queue a newer capture without acknowledging it.
+	current = capture2Time
+	ref2 := rawsync.ObjectRef{SHA256: validCheckpointDigest(92), Length: 4}
+	installOutboxTestObject(t, store, ref2, []byte("abcd"))
+	res2, err := store.ReserveCapture(t.Context(), root.ID, 1800)
+	require.NoError(t, err)
+	gen2 := testCapturedGeneration(2, root, gen1.CaptureID, ref2)
+	gen2.CapturedAt = capture2Time
+	require.NoError(t, store.CommitCapture(t.Context(), res2.ID, gen2))
+
+	// Queue a third capture even later.
+	current = capture3Time
+	res3, err := store.ReserveCapture(t.Context(), root.ID, 1800)
+	require.NoError(t, err)
+	gen3 := testCapturedGeneration(3, root, gen2.CaptureID, ref2)
+	gen3.CapturedAt = capture3Time
+	require.NoError(t, store.CommitCapture(t.Context(), res3.ID, gen3))
+
+	status, err := store.ClientStatus(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, status.LastCaptureAt)
+	assert.Equal(t, capture3Time, *status.LastCaptureAt)
+	require.NotNil(t, status.LastAcceptedAt)
+	assert.Equal(t, ackTime, *status.LastAcceptedAt)
+	require.NotNil(t, status.OldestPendingCapturedAt)
+	assert.Equal(t, capture2Time, *status.OldestPendingCapturedAt)
+	assert.Equal(t, 2, status.PendingGenerations)
+
+	// ClientSummary returns the same aggregate fields without per-source scans,
+	// omitting healthy coverage rows.
+	summary, err := store.ClientSummary(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, summary.Sources)
+	assert.Empty(t, summary.Coverage)
+	expectedSummary := status
+	expectedSummary.Sources = nil
+	expectedSummary.Coverage = nil
+	assert.Equal(t, expectedSummary, summary)
+
+	// When a capture exceeds the outbox capacity, ClientSummary surfaces the
+	// degraded coverage row so daemon health cannot report "up to date".
+	_, err = store.ReserveCapture(t.Context(), root.ID, (1<<20)+1)
+	require.ErrorIs(t, err, ErrOutboxFull)
+	degradedSummary, err := store.ClientSummary(t.Context())
+	require.NoError(t, err)
+	require.Len(t, degradedSummary.Coverage, 1)
+	assert.Equal(t, CoverageDegraded, degradedSummary.Coverage[0].State)
+	assert.Equal(t, "outbox_full", degradedSummary.Coverage[0].Reason)
+}

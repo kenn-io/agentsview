@@ -88,8 +88,8 @@
         "repository_key": "repo1:sha256:2bef70455df841d4b0f6418478f5911e758fe795817e67670d8fb6995938debe"
       }
     },
-    "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f": {
-      "display_label": "remote-project",
+    "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753": {
+      "display_label": "remote_project",
       "resolution": "resolved",
       "identity": {
         "key": "p1:sha256:eb8c8bb90c27de41cdfb780f4c756cc4c3b9faf4f7c785c9f6afa7e160c2112c",
@@ -234,8 +234,8 @@
       }
     },
     {
-      "project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f",
-      "key": "remote-project",
+      "project_key": "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753",
+      "key": "remote_project",
       "agent_minutes": 3,
       "cost": {
         "microdollars": 4760
@@ -296,7 +296,49 @@
   ],
   "by_agent": [
     {
-      "key": "claude",
+      "key": "codex",
+      "agent_minutes": 3,
+      "cost": {
+        "microdollars": 4760
+      },
+      "automated_agent_minutes": 0,
+      "interactive_agent_minutes": 3,
+      "subagent_agent_minutes": 0,
+      "automated_cost": {
+        "microdollars": 0
+      },
+      "interactive_cost": {
+        "microdollars": 4760
+      },
+      "subagent_cost": {
+        "microdollars": 0
+      }
+    },
+    {
+      "key": "grok",
+      "agent_minutes": 3,
+      "cost": {
+        "microdollars": 12500
+      },
+      "automated_agent_minutes": 0,
+      "interactive_agent_minutes": 3,
+      "subagent_agent_minutes": 0,
+      "automated_cost": {
+        "microdollars": 0
+      },
+      "interactive_cost": {
+        "microdollars": 12500
+      },
+      "subagent_cost": {
+        "microdollars": 0
+      }
+    }
+  ],
+  "by_branch": [
+    {
+      "project_key": "pl1:sha256:a998e358fa5132eaf9ac2cb16ee752c99400d52800c8e5c43eb8905909a05106",
+      "project": "path-project",
+      "branch": "",
       "agent_minutes": 3,
       "cost": {
         "microdollars": 12500
@@ -315,7 +357,9 @@
       }
     },
     {
-      "key": "codex",
+      "project_key": "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753",
+      "project": "remote_project",
+      "branch": "feature/golden",
       "agent_minutes": 3,
       "cost": {
         "microdollars": 4760
@@ -340,7 +384,7 @@
       "project_key": "pl1:sha256:a998e358fa5132eaf9ac2cb16ee752c99400d52800c8e5c43eb8905909a05106",
       "title": "path-project",
       "project": "path-project",
-      "agent": "claude",
+      "agent": "grok",
       "primary_model": "fixture-model-reported",
       "models": [
         "fixture-model-reported"
@@ -358,9 +402,9 @@
     },
     {
       "session_id": "remote-current",
-      "project_key": "pl1:sha256:333e5f19bc8ed34f56fa89e51a9307bbc972d173498993ed02e564d32162196f",
-      "title": "remote-project",
-      "project": "remote-project",
+      "project_key": "pl1:sha256:d1c91e050a43266b8a74a777b84d8cf9b75ea566a2a9bd12695d0ce217164753",
+      "title": "remote_project",
+      "project": "remote_project",
       "agent": "codex",
       "primary_model": "fixture-model-computed",
       "models": [

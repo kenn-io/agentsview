@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -722,22 +723,23 @@ func ReadVSCodeWorkspaceManifest(hashDir string) string {
 }
 
 // extractProjectFromURI extracts a human-readable project
-// name from a file URI like "file:///Users/dev/projects/myapp".
+// name from a file URI like "file:///Users/dev/projects/My%20App",
+// decoding URI escapes so the name reads "My App".
 func extractProjectFromURI(uri string) string {
 	path := strings.TrimPrefix(uri, "file://")
-	if path == uri {
-		// Not a file URI, return as-is
-		return filepath.Base(uri)
-	}
 
 	// On Windows the path might start with /C:/ - trim the
 	// leading slash for windows paths.
-	if len(path) > 2 && path[0] == '/' &&
+	if path != uri && len(path) > 2 && path[0] == '/' &&
 		path[2] == ':' {
 		path = path[1:]
 	}
 
-	return filepath.Base(path)
+	name := filepath.Base(path)
+	if decoded, err := url.PathUnescape(name); err == nil {
+		return decoded
+	}
+	return name
 }
 
 // jsonlOp represents a single operation in a VSCode JSONL

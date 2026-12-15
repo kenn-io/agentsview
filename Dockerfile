@@ -14,7 +14,7 @@ COPY frontend/ ./
 COPY internal/importer/browser_requests/ /src/internal/importer/browser_requests/
 RUN npm run build
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 
 ENV GOPROXY="https://proxy.golang.org|direct"
 
@@ -55,6 +55,11 @@ RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 RUN /out/agentsview --version
 
 FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && ssh -V
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /data /agents

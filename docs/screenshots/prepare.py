@@ -68,7 +68,7 @@ def retain_tree(repository, revision, destination):
                        stdout=stream, check=True)
 
 
-def container(image, source, bundle, output, mode, environment, log_path):
+def container(image, source, bundle, output, mode, environment, log_path, label=""):
     command = ["docker", "run", "--rm", "--platform=linux/amd64",
                "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp/build-home"]
     if mode == "build":
@@ -84,7 +84,7 @@ def container(image, source, bundle, output, mode, environment, log_path):
     for key, value in environment.items():
         command += ["-e", f"{key}={value}"]
     command += ["--entrypoint", "/bin/bash", immutable_image(image), "/capture/build.sh", mode]
-    run_container(command, output / "container.id", log_path)
+    run_container(command, output / "container.id", log_path, label)
 
 
 def prepare(args):
@@ -93,8 +93,6 @@ def prepare(args):
     immutable_image(args.runtime_image)
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         raise ValueError("application revision must be a full Git commit")
-    if not re.fullmatch(r"[A-Za-z0-9._+-]+", args.version):
-        raise ValueError("invalid application version")
     if not args.build_date.endswith("Z") or "T" not in args.build_date:
         raise ValueError("build date must be an explicit UTC timestamp")
     datetime.fromisoformat(args.build_date)
@@ -116,7 +114,7 @@ def prepare(args):
     extract(bundle, source)
     container(args.builder_image, source, bundle, output, "prepare", {}, output / "prepare.log")
     manifest = {
-        "schema": 1, "application_revision": args.revision, "version": args.version,
+        "schema": 1, "application_revision": args.revision,
         "build_date": args.build_date, "builder_image": args.builder_image,
         "runtime_image": args.runtime_image, "platform": "linux/amd64",
         "build_script_sha256": digest((ROOT / "build.sh").read_bytes()),
@@ -129,7 +127,7 @@ def prepare(args):
     return manifest
 
 
-def build(prepared, output):
+def build(prepared, output, label=""):
     prepared, output = Path(prepared).resolve(), Path(output).resolve()
     manifest_bytes = (prepared / "prepared.json").read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -143,16 +141,15 @@ def build(prepared, output):
     extract(bundle, source)
     application = output / "application"
     application.mkdir()
-    # Release builds embed `git rev-parse --short HEAD`, which is nine
-    # characters in this repository. A fresh capture checkout would abbreviate
-    # differently, so use a fixed length that matches what users see.
+    # The status bar and About dialog show the build's version and commit.
+    # Leave both at the binary's defaults so the screenshots of two commits
+    # differ only where the views do.
     container(manifest["builder_image"], source, bundle, application, "build", {
-        "AV_VERSION": manifest["version"], "AV_COMMIT": manifest["application_revision"][:9],
         "AV_BUILD_DATE": manifest["build_date"],
         "SOURCE_DATE_EPOCH": str(int(datetime.fromisoformat(manifest["build_date"]).timestamp())),
-    }, output / "build.log")
+    }, output / "build.log", label)
     receipt = {key: manifest[key] for key in (
-        "application_revision", "version", "build_date", "builder_image", "runtime_image", "platform",
+        "application_revision", "build_date", "builder_image", "runtime_image", "platform",
     )}
     receipt["prepared_sha256"] = digest(manifest_bytes)
     receipt["application_sha256"] = digest((application / "agentsview").read_bytes())
@@ -168,7 +165,6 @@ def main():
     acquire.add_argument("--source", type=Path, default=os.environ.get("AGENTSVIEW_SRC", ROOT.parents[1]))
     acquire.add_argument("--revision", required=True)
     acquire.add_argument("--static-assets-revision", required=True)
-    acquire.add_argument("--version", required=True)
     acquire.add_argument("--build-date", required=True)
     acquire.add_argument("--builder-image", required=True)
     acquire.add_argument("--runtime-image", required=True)

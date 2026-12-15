@@ -186,7 +186,7 @@ const frictionSubjectsSQL = `
   COALESCE(s.ended_at, s.started_at), s.friction_rules_version,
   c.digest_date, s.%s::text
  FROM candidates c JOIN sessions s ON s.id = c.id
- WHERE s.deleted_at IS NULL AND s.friction_rules_version NOT LIKE '%%:skipped'`
+ WHERE s.deleted_at IS NULL`
 
 func (s *Store) FrictionSubjectsForDate(
 	ctx context.Context, date string, loc *time.Location, includeDigested bool,

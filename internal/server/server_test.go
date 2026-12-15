@@ -73,6 +73,10 @@ func withWriteTimeout(d time.Duration) setupOption {
 	return func(c *config.Config) { c.WriteTimeout = d }
 }
 
+func withT3StateDB(path string) setupOption {
+	return func(c *config.Config) { c.T3StateDB = path }
+}
+
 type readOnlyTestStore struct {
 	db.Store
 }
@@ -1540,6 +1544,21 @@ type projectListResponse struct {
 	Projects []db.ProjectInfo `json:"projects"`
 }
 
+type branchPickerItem struct {
+	Branch  string  `json:"branch"`
+	Project *string `json:"project"`
+	Token   *string `json:"token"`
+}
+
+type branchPickerResponse struct {
+	Branches []branchPickerItem `json:"branches"`
+	HasMore  bool               `json:"has_more"`
+}
+
+type branchListResponse struct {
+	Branches []db.BranchInfo `json:"branches"`
+}
+
 type syncStatusResponse struct {
 	StartupPending bool           `json:"startup_pending"`
 	LastSync       string         `json:"last_sync"`
@@ -2141,6 +2160,25 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestGetMessages_OptInDialogue(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "dialogue", "my-app", 3)
+	dbtest.SeedMessages(t, te.db,
+		db.Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "question", DialogueText: new("question")},
+		db.Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "[Bash] tool", DialogueText: new("")},
+		db.Message{SessionID: "dialogue", Ordinal: 2, Role: "assistant", Content: "unknown"},
+	)
+	const path = "/api/v1/sessions/dialogue/messages"
+	stored := te.get(t, path)
+	assertStatus(t, stored, http.StatusOK)
+	assert.NotContains(t, stored.Body.String(), `"dialogue_text"`)
+	withDialogue := te.get(t, path+"?include_dialogue=true")
+	assertStatus(t, withDialogue, http.StatusOK)
+	got := decode[service.MessageList](t, withDialogue)
+	assert.Equal(t, map[int]string{0: "question", 1: ""}, got.DialogueText)
+	assert.Equal(t, decode[service.MessageList](t, stored).Messages, got.Messages)
+}
+
 func TestGetMessages_DescDefault(t *testing.T) {
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
@@ -2597,6 +2635,105 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 	resp = decode[db.SessionStats](t, w)
 	assert.Equal(t, 3, resp.Totals.SessionsAll, "include_all sessions_all")
 	assert.Equal(t, 21, resp.Totals.MessagesTotal, "include_all messages_total")
+}
+
+func TestListBranchesPreservesQualifiedTokenContract(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+		})
+	}
+
+	seed("alpha-main", "alpha", "main")
+	seed("beta-main", "beta", "main")
+	seed("alpha-empty", "alpha", "")
+
+	w := te.get(t, "/api/v1/branches")
+	assertStatus(t, w, http.StatusOK)
+	resp := decode[branchListResponse](t, w)
+	assert.Equal(t, []db.BranchInfo{
+		{Project: "alpha", Branch: "", Token: "alpha\x1f"},
+		{Project: "alpha", Branch: "main", Token: "alpha\x1fmain"},
+		{Project: "beta", Branch: "main", Token: "beta\x1fmain"},
+	}, resp.Branches)
+}
+
+func TestSearchBranchNamesFiltersDeduplicatesAndPaginates(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch, endedAt string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+			s.EndedAt = new(endedAt)
+		})
+	}
+
+	seed("selected-old", "alpha", "feature-old", "2026-06-13T10:00:00Z")
+	seed("selected-last", "beta", "feature-last", "2026-06-11T10:00:00Z")
+	seed("selected-shared-a", "alpha", "feature-shared", "2026-06-10T10:00:00Z")
+	seed("selected-shared-b", "beta", "feature-shared", "2026-06-09T10:00:00Z")
+	seed("unselected-shared", "gamma", "feature-shared", "2026-06-20T10:00:00Z")
+	seed("search-miss", "beta", "bugfix", "2026-06-30T10:00:00Z")
+
+	w := te.get(t, "/api/v1/branch-names?projects=alpha&projects=beta&search=FEATURE&limit=2")
+	assertStatus(t, w, http.StatusOK)
+	resp := decode[branchPickerResponse](t, w)
+	require.Len(t, resp.Branches, 2)
+	assert.Equal(t, []string{"feature-old", "feature-last"}, []string{
+		resp.Branches[0].Branch,
+		resp.Branches[1].Branch,
+	})
+	assert.True(t, resp.HasMore)
+	for _, branch := range resp.Branches {
+		assert.Nil(t, branch.Project, "picker results are not project-qualified")
+		assert.Nil(t, branch.Token, "picker results do not expose filter tokens")
+	}
+}
+
+// The usage page scopes projects by opaque key and by exclusion. The search
+// must apply that scope before it deduplicates names.
+func TestSearchBranchNamesAppliesProjectKeyScope(t *testing.T) {
+	te := setup(t)
+	seed := func(id, project, branch, endedAt string) {
+		te.seedSession(t, id, project, 5, func(s *db.Session) {
+			s.GitBranch = branch
+			s.UserMessageCount = 5
+			s.EndedAt = new(endedAt)
+		})
+	}
+	seed("alpha-own", "alpha", "only-alpha", "2026-06-10T10:00:00Z")
+	seed("alpha-shared", "alpha", "shared", "2026-06-09T10:00:00Z")
+	seed("beta-own", "beta", "only-beta", "2026-06-12T10:00:00Z")
+	seed("beta-shared", "beta", "shared", "2026-06-11T10:00:00Z")
+	seed("gamma-own", "gamma", "only-gamma", "2026-06-13T10:00:00Z")
+
+	catalog, err := te.db.BuildProjectIdentityMap(t.Context(), []string{"beta"})
+	require.NoError(t, err)
+	betaKey := catalog["beta"].ProjectKey
+	require.NotEmpty(t, betaKey)
+
+	names := func(query string) []string {
+		t.Helper()
+		w := te.get(t, "/api/v1/branch-names?"+query)
+		assertStatus(t, w, http.StatusOK)
+		out := []string{}
+		for _, branch := range decode[branchPickerResponse](t, w).Branches {
+			out = append(out, branch.Branch)
+		}
+		return out
+	}
+	key := url.QueryEscape(betaKey)
+	assert.Equal(t, []string{"only-alpha", "shared"},
+		names("exclude_project_key="+key+"&exclude_projects=gamma"),
+		"shared stays through alpha; names used only in excluded projects go")
+	assert.Equal(t, []string{"only-beta", "shared"}, names("project_key="+key))
+	assert.Empty(t, names("project_key="+key+"&projects=alpha"),
+		"a key naming none of the listed projects matches nothing")
+
+	w := te.get(t, "/api/v1/branch-names?exclude_project_key=pl1:sha256:missing")
+	assertStatus(t, w, http.StatusBadRequest)
 }
 
 func TestListMachines_ExcludeOneShotDefault(t *testing.T) {
@@ -6424,15 +6561,17 @@ func TestFrictionEnableCapability(t *testing.T) {
 		restart   bool
 		runner    bool
 		enabled   bool
+		remote    bool
 		want      bool
 		putStatus int
 	}{
-		{"full", config.ArchiveContentFull, true, false, false, true, http.StatusOK},
-		{"transcripts", config.ArchiveContentTranscripts, true, false, false, true, http.StatusOK},
-		{"usage", config.ArchiveContentUsage, true, false, false, false, http.StatusNotImplemented},
-		{"no restart", config.ArchiveContentFull, false, false, false, false, http.StatusNotImplemented},
-		{"runner active", config.ArchiveContentFull, true, true, true, false, http.StatusOK},
-		{"enabled, no runner", config.ArchiveContentFull, true, false, true, true, http.StatusOK},
+		{"full", config.ArchiveContentFull, true, false, false, false, true, http.StatusOK},
+		{"transcripts", config.ArchiveContentTranscripts, true, false, false, false, true, http.StatusOK},
+		{"usage", config.ArchiveContentUsage, true, false, false, false, false, http.StatusNotImplemented},
+		{"no restart", config.ArchiveContentFull, false, false, false, false, false, http.StatusNotImplemented},
+		{"runner active", config.ArchiveContentFull, true, true, true, false, false, http.StatusOK},
+		{"enabled, no runner", config.ArchiveContentFull, true, false, true, false, true, http.StatusOK},
+		{"remote caller without auth", config.ArchiveContentFull, true, false, false, true, false, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var opts []server.Option
@@ -6452,12 +6591,18 @@ func TestFrictionEnableCapability(t *testing.T) {
 				cfg.Friction.Enabled = tc.enabled
 			})
 			runner.Store = te.db
-			versionResponse := te.get(t, "/api/v1/version")
+			versionReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/version", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.remote {
+				versionReq.RemoteAddr = "203.0.113.9:4000"
+				req.RemoteAddr = "203.0.113.9:4000"
+			}
+			versionResponse := httptest.NewRecorder()
+			te.handler.ServeHTTP(versionResponse, versionReq)
 			assertStatus(t, versionResponse, http.StatusOK)
 			version := decode[server.VersionInfo](t, versionResponse)
 			assert.Equal(t, tc.want, version.FrictionCanEnable)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":true}`))
-			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
 			te.handler.ServeHTTP(w, req)
 			assertStatus(t, w, tc.putStatus)
@@ -6473,6 +6618,27 @@ func TestFrictionEnableCapability(t *testing.T) {
 			}
 		})
 	}
+	t.Run("run date is checked before saving", func(t *testing.T) {
+		past := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
+		for _, tc := range []struct {
+			name, body string
+			status     int
+		}{
+			{"after tomorrow", `{"friction_enabled":true,"friction_run_date":"` + time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly) + `"}`, http.StatusBadRequest},
+			{"complete day", `{"friction_enabled":true,"friction_run_date":"` + past + `"}`, http.StatusOK},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{restart})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				assertStatus(t, w, tc.status)
+				_, err := os.Stat(filepath.Join(te.dataDir, "config.toml"))
+				assert.Equal(t, tc.status == http.StatusOK, err == nil)
+			})
+		}
+	})
 	t.Run("false is rejected", func(t *testing.T) {
 		te := setupWithServerOpts(t, []server.Option{restart})
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"friction_enabled":false}`))

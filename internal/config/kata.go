@@ -78,41 +78,48 @@ func (c KataConfig) Validate() error {
 	if endpoint == "" {
 		return nil
 	}
+	u, err := validateEndpoint("[kata] endpoint", "allow_insecure", endpoint, c.AllowInsecure, true)
+	if err != nil {
+		return err
+	}
+	if u.Scheme == "https" && strings.TrimSpace(c.TokenEnv) == "" && strings.TrimSpace(c.TokenFile) == "" {
+		return errors.New("[kata] token_env or token_file is required for https endpoints")
+	}
+	return nil
+}
+
+// validateEndpoint applies the endpoint rules Kata and [remote] share: no URL
+// credentials, query or fragment; an http(s) host, with plaintext http only to
+// loopback unless insecureKey is set; and unix:///absolute/path when allowUnix.
+// Errors name the endpoint only through RedactedEndpoint.
+func validateEndpoint(label, insecureKey, endpoint string, allowInsecure, allowUnix bool) (*url.URL, error) {
+	schemes := "https:// or http://"
+	if allowUnix {
+		schemes = "unix://, " + schemes
+	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return fmt.Errorf("[kata] endpoint %q must be unix://, https:// or http://", RedactedEndpoint(endpoint))
+		return nil, fmt.Errorf("%s %q must be %s", label, RedactedEndpoint(endpoint), schemes)
 	}
 	if u.User != nil {
-		return errors.New("[kata] endpoint must not contain URL credentials")
+		return nil, fmt.Errorf("%s must not contain URL credentials", label)
 	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return errors.New("[kata] endpoint must not contain a query or fragment")
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(endpoint, "#") {
+		return nil, fmt.Errorf("%s must not contain a query or fragment", label)
 	}
-	switch u.Scheme {
-	case "unix":
+	switch {
+	case u.Scheme == "unix" && allowUnix:
 		if u.Host != "" || !strings.HasPrefix(u.Path, "/") {
-			return errors.New("[kata] endpoint must be unix:///absolute/path")
+			return nil, fmt.Errorf("%s must be unix:///absolute/path", label)
 		}
-		return nil
-	case "https":
-		if u.Host == "" {
-			return fmt.Errorf("[kata] endpoint %q has no host", RedactedEndpoint(endpoint))
-		}
-		if strings.TrimSpace(c.TokenEnv) == "" && strings.TrimSpace(c.TokenFile) == "" {
-			return errors.New("[kata] token_env or token_file is required for https endpoints")
-		}
-		return nil
-	case "http":
-		if u.Host == "" {
-			return fmt.Errorf("[kata] endpoint %q has no host", RedactedEndpoint(endpoint))
-		}
-		if c.AllowInsecure || isLoopbackHost(u.Hostname()) {
-			return nil
-		}
-		return fmt.Errorf("[kata] endpoint %q uses plaintext http to a non-loopback host; use https or set allow_insecure = true", RedactedEndpoint(endpoint))
-	default:
-		return fmt.Errorf("[kata] endpoint %q must be unix://, https:// or http://", RedactedEndpoint(endpoint))
+	case u.Scheme != "https" && u.Scheme != "http":
+		return nil, fmt.Errorf("%s %q must be %s", label, RedactedEndpoint(endpoint), schemes)
+	case u.Hostname() == "":
+		return nil, fmt.Errorf("%s %q has no host", label, RedactedEndpoint(endpoint))
+	case u.Scheme == "http" && !allowInsecure && !isLoopbackHost(u.Hostname()):
+		return nil, fmt.Errorf("%s %q uses plaintext http to a non-loopback host; use https or set %s = true", label, RedactedEndpoint(endpoint), insecureKey)
 	}
+	return u, nil
 }
 
 func isLoopbackHost(host string) bool {

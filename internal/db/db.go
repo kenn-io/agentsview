@@ -778,9 +778,41 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (215: keep the cost OpenCode v2 assistant rows record and the usage of
 // completed v2 compactions. Re-parse OpenCode-family sources in place; source
 // and session identities are unchanged.)
+// (216: decode URI escapes in VS Code workspace folder names so a folder
+// like "My Project" no longer shows as "My%20Project". Re-parse VS Code
+// Copilot, Positron, Windsurf, and Trae sources in place; source and session
+// identities are unchanged.)
+// (217: populate thinking_text on OpenCode v1 and v2 reasoning parts while
+// keeping inline [Thinking] markers unchanged. Re-parse OpenCode-family
+// sources in place; source and session identities are unchanged.)
+// (218: resolve stored parent paths through StoredPathResolver in Pi-family
+// parsers so legacy remote imports link cross-directory parents by header ID.
+// Re-parse Pi, OMP, OMO, StepCode, and Prime Agent sources in place; source
+// and session identities are unchanged.)
+// (219: drop a marked Claude fork's copied lead-in and link subprocess
+// launchers; reparse Claude in place.)
+// (220: mark stop-hook replies and T3 Code deliveries with source_subtype
+// harness_message so Activity message counts skip them. Re-parse Claude and
+// Codex sources in place; source and session identities are unchanged.)
+// (221: keep the fork source of a launched Claude fork in
+// forked_from_session_id; reparse Claude in place.)
+// (222: preserve evidence of complete local file-tool results in fx. Re-parse
+// fx sources in place; source and session identities are unchanged.)
+// (223: tag accepted Claude plan prompts; reparse Claude, Cowork, Qoder, and
+// Icodemate in place.)
+// (224: a Claude transcript ending in a "<synthetic>" stop_sequence marks
+// the session awaiting_user; reparse Claude in place.)
+// (225: reparse all available sources to recover exact project paths.)
+// (226: verify Grok worktree repositories.)
+// (227: verify checkout roots recorded through symlinks.)
+// (228: add an Edit call per file a Codex code-mode script patches; reparse
+// the Codex parser's providers in place.)
+// (230: count Pi usage entries, such as cache warms, as hidden usage rows.
+// Re-parse Pi-family sources whose transcripts hold a usage entry in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 215
+	dataVersion                         = 230
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -788,6 +820,8 @@ const archiveOnlyVersionBase = 1 << 20
 const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
+
+const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 
 // Bump this key when new work is added to deferred archive maintenance.
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
@@ -803,7 +837,8 @@ const (
 	quickReadReserve         = 2
 	ftsSearchSlots           = 3
 	contentScanSlots         = 3
-	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve
+	readAheadSlots           = 16
+	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
 	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
@@ -1051,6 +1086,7 @@ type DB struct {
 	dashboardMemo        dashboardPartsMemo
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
+	heldFills            readerLane // analytics fills running past their requests
 	sessionStatsFacts    *sessionStatsFactsMemo
 	frustrationMemo      FrustrationMarkerMemo
 	usageRollupMu        sync.Mutex
@@ -1066,6 +1102,7 @@ type DB struct {
 	// background backfill (the daemon lifecycle). Reopen restarts a pass
 	// only then, so CLI resyncs never trigger an unrequested archive scan.
 	usageBackfillEnabled bool
+	prewarmZones         prewarmZones
 	usageNotifyWork      func() (func(), bool)
 	mu                   sync.Mutex // serializes writes
 	compactMu            sync.Mutex // serializes staged archive compactions
@@ -1148,6 +1185,7 @@ type DB struct {
 	bulkReads    readerLane
 	ftsSearches  readerLane
 	contentScans readerLane
+	readAheads   readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -1180,6 +1218,12 @@ type Reader interface {
 	QueryRowContext(
 		ctx context.Context, query string, args ...any,
 	) *sql.Row
+}
+
+// BeginReadTx borrows a guarded reader connection for a coherent read.
+// The caller must close the transaction before the database is reopened.
+func (db *DB) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	return db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 type readerHandle struct {
@@ -1299,6 +1343,16 @@ func (r *readerHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 	}
 	defer unlock()
 	return pool.Conn(ctx)
+}
+
+// tryConn returns nil during a swap instead of waiting for it to end.
+func (r *readerHandle) tryConn(ctx context.Context) (*sql.Conn, error) {
+	r.owner.connMu.RLock()
+	defer r.owner.connMu.RUnlock()
+	if r.owner.readPause.Load() != nil {
+		return nil, nil
+	}
+	return r.current().Conn(ctx)
 }
 
 func (w *writerHandle) current() (*sql.DB, error) {
@@ -1551,7 +1605,7 @@ func configureReaderPool(reader *sql.DB) {
 	// Keep burst readers warm. The database/sql default retains only two,
 	// which makes concurrent sync checks repeatedly reopen SQLite and parse
 	// the full schema.
-	reader.SetMaxIdleConns(readerMaxOpenConns)
+	reader.SetMaxIdleConns(readerMaxOpenConns - readAheadSlots)
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
@@ -1638,6 +1692,21 @@ func (lane *readerLane) acquire(ctx context.Context, size int, recordWait bool) 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// holdFill grants a place to an analytics fill whose requests timed out. One
+// bulk read place stays free of held fills for requests still being waited on.
+// A read pause means the pools are about to close, so nothing is held then.
+func (db *DB) holdFill() (func(), bool) {
+	if db.readPause.Load() != nil {
+		return nil, false
+	}
+	return db.heldFills.tryAcquire(bulkReadSlots - 1)
+}
+
+// cancelHeldFills stops held fills so they release their connections.
+func (db *DB) cancelHeldFills() {
+	db.analyticsKept.CancelHeld()
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -1807,6 +1876,9 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 	}
 	if err == nil {
 		_, err = d.getWriter().ExecContext(ctx, dashboardGenerationTriggerSQL)
+	}
+	if err == nil {
+		_, err = d.getWriter().ExecContext(ctx, secretScanCandidateIndexSQL)
 	}
 	if err == nil {
 		err = ensureConversationSchemaLocked(ctx, d.getWriter())
@@ -2286,6 +2358,7 @@ CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (
     normalized_remote  TEXT NOT NULL DEFAULT '',
     key_source         TEXT NOT NULL DEFAULT '',
     key                TEXT NOT NULL DEFAULT '',
+    path_exact         INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -2332,6 +2405,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 	{"project_identity_observations", "remote_resolution", "ALTER TABLE project_identity_observations ADD COLUMN remote_resolution TEXT NOT NULL DEFAULT 'unknown'"},
 	{"project_identity_observations", "remote_candidate_count", "ALTER TABLE project_identity_observations ADD COLUMN remote_candidate_count INTEGER NOT NULL DEFAULT 0"},
 	{"session_project_identity_snapshots", "recorded_git_remote", "ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''"},
+	{"session_project_identity_snapshots", "path_exact", "ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0"},
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
@@ -3349,6 +3423,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE sessions ADD COLUMN source_session_id TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"sessions", "forked_from_session_id",
+			"ALTER TABLE sessions ADD COLUMN forked_from_session_id TEXT NOT NULL DEFAULT ''",
+		},
+		{
 			"sessions", "source_version",
 			"ALTER TABLE sessions ADD COLUMN source_version TEXT NOT NULL DEFAULT ''",
 		},
@@ -3579,6 +3657,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE session_project_identity_snapshots ADD COLUMN recorded_git_remote TEXT NOT NULL DEFAULT ''",
 		},
 		{
+			"session_project_identity_snapshots", "path_exact",
+			"ALTER TABLE session_project_identity_snapshots ADD COLUMN path_exact INTEGER NOT NULL DEFAULT 0",
+		},
+		{
 			// These follow the columns their backfills read. Backfill once
 			// when the column is added; later writes compute it.
 			"sessions", "relationship_inferred",
@@ -3692,6 +3774,8 @@ BEGIN
 END;
 `
 
+const secretScanCandidateIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_secret_scan_version ON sessions(COALESCE(secrets_rules_version, ''))`
+
 func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
@@ -3719,6 +3803,9 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	}
 	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
+	}
+	if _, err := tx.ExecContext(ctx, secretScanCandidateIndexSQL); err != nil {
+		return fmt.Errorf("installing secret scan candidate index: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, trendsGenerationSchemaSQL); err != nil {
 		return fmt.Errorf("installing trends generation triggers: %w", err)
@@ -3783,10 +3870,63 @@ func applyColumnMigrations(
 					m.table, m.column, err,
 				)
 			}
+			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
+				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
+					return err
+				}
+			}
 			log.Printf(
 				"migration: added column %s.%s",
 				m.table, m.column,
 			)
+		}
+	}
+	return nil
+}
+
+// pathEvidenceRepublishSQL republishes session paths and all tool summaries.
+var pathEvidenceRepublishSQL = []string{
+	`INSERT INTO archive_metadata(key, value) VALUES ('conversation_publication_revision', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_session_changes(session_id, revision, deleted)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id), s.deleted_at IS NOT NULL
+	 FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id, archive_metadata m
+	 WHERE m.key = 'conversation_publication_revision'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, deleted = excluded.deleted`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
+	 WHERE key = 'conversation_publication_revision'`,
+	`INSERT INTO archive_metadata(key, value) VALUES ('` + conversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO conversation_tool_changes(session_id, revision)
+	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id)
+	 FROM sessions s, archive_metadata m
+	 WHERE m.key = '` + conversationToolRevisionKey + `'
+	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision`,
+	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
+	 (SELECT count(*) FROM sessions s)
+	 WHERE key = '` + conversationToolRevisionKey + `'`,
+}
+
+// republishPathEvidenceMigration refreshes active conversation exports when
+// previously published paths become unverified. Each session gets a revision.
+func republishPathEvidenceMigration(queryRow func(string, ...any) rowScanner, exec func(string, ...any) (sql.Result, error)) error {
+	var tables int
+	if err := queryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('archive_metadata', 'conversation_session_changes', 'conversation_tool_changes')`).Scan(&tables); err != nil {
+		return fmt.Errorf("checking conversation export tables: %w", err)
+	}
+	if tables < 2 {
+		return nil
+	}
+	var active bool
+	if err := queryRow(`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = 'conversation_export_initialized')`).Scan(&active); err != nil {
+		return fmt.Errorf("checking conversation export state: %w", err)
+	}
+	if !active {
+		return nil
+	}
+	// Without the tool journal, its schema later journals every session.
+	for _, query := range pathEvidenceRepublishSQL[:(tables-1)*3] {
+		if _, err := exec(query); err != nil {
+			return fmt.Errorf("republishing path evidence: %w", err)
 		}
 	}
 	return nil
@@ -4233,6 +4373,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			normalized_remote  TEXT NOT NULL DEFAULT '',
 			key_source         TEXT NOT NULL DEFAULT '',
 			key                TEXT NOT NULL DEFAULT '',
+			path_exact         INTEGER NOT NULL DEFAULT 0,
 			FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 		);
 		CREATE INDEX IF NOT EXISTS idx_session_project_identity_snapshots_evidence
@@ -4305,6 +4446,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		if err := db.markTokenCoverageRepairDoneLocked(ctx, w); err != nil {
 			return err
 		}
+	}
+	if err := db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w); err != nil {
+		return err
 	}
 	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
@@ -4872,16 +5016,9 @@ func ensureIndexColumnsWithHookLocked(ctx context.Context,
 	// Read the columns and table together so a concurrent rebuild cannot
 	// drop the index between the two reads.
 	var columns, table sql.NullString
-	if err := w.QueryRow(ctx, fmt.Sprintf(`
-		SELECT
-			(SELECT group_concat(name, ',')
-			 FROM (
-				SELECT name
-				FROM pragma_index_info('%s')
-				ORDER BY seqno
-			 )),
-			(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
-		name), name).Scan(&columns, &table); err != nil {
+	if err := w.QueryRow(ctx, `SELECT `+indexColumnsSQL+`,
+		(SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?)`,
+		name, name).Scan(&columns, &table); err != nil {
 		return fmt.Errorf("probing index %s: %w", name, err)
 	}
 	if columns.String != strings.Join(want, ",") {
@@ -5310,11 +5447,98 @@ func loadAutomatedSignalRefreshesTx(
 
 func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var needed bool
-	if err := w.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1) OR EXISTS (SELECT 1 FROM stats WHERE key = ?) OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?)) OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time') OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')`,
-		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+	if err := w.QueryRow(ctx, `SELECT
+		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
+		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
+		OR NOT `+reportingHourIndexesPresent,
+		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
-	return needed, nil
+	if needed {
+		return true, nil
+	}
+	wide, err := indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
+	return !wide, err
+}
+
+func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
+	w *writerHandle,
+) error {
+	var done int
+	if err := w.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM stats
+		 WHERE key = ? AND value != 0`,
+		sessionGitBranchBackfillStatsKey,
+	).Scan(&done); err != nil {
+		return fmt.Errorf("probing session git_branch backfill marker: %w", err)
+	}
+	if done != 0 {
+		return nil
+	}
+
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning session git_branch backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Only backfill branchless providers: branch-emitting providers own
+	// sessions.git_branch directly from their parser. Bump local_modified_at so
+	// sync_marker advances and replica push targets (PostgreSQL and ClickHouse)
+	// re-select the backfilled sessions.
+	supportedAgents := parser.GitBranchSupportingAgents()
+	args := make([]any, 0, len(supportedAgents))
+	agentExclusion := ""
+	if len(supportedAgents) > 0 {
+		placeholders := make([]string, len(supportedAgents))
+		for i, a := range supportedAgents {
+			placeholders[i] = "?"
+			args = append(args, string(a))
+		}
+		agentExclusion = " AND agent NOT IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET git_branch = (
+				SELECT snap.git_branch
+				FROM session_project_identity_snapshots snap
+				WHERE snap.session_id = sessions.id
+			),
+			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE git_branch = ''`+agentExclusion+`
+		  AND EXISTS (
+			SELECT 1
+			FROM session_project_identity_snapshots snap
+			WHERE snap.session_id = sessions.id
+			  AND snap.git_branch != ''
+		  )`, args...)
+	if err != nil {
+		return fmt.Errorf("backfilling session git_branch from snapshots: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		sessionGitBranchBackfillStatsKey,
+	); err != nil {
+		return fmt.Errorf("storing session git_branch backfill marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing session git_branch backfill: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		log.Printf("migration: backfilled git_branch from project identity snapshots (%d sessions)", n)
+	}
+	return nil
 }
 
 func (db *DB) markDeferredMaintenanceDoneLocked(ctx context.Context, w *writerHandle) error {
@@ -5760,6 +5984,7 @@ func openAndInitDSN(
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
+	db.analyticsKept.Hold = db.holdFill
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -6314,6 +6539,7 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
+	db.cancelHeldFills()
 	var cacheErr error
 	if db.usageCache != nil {
 		cacheErr = db.usageCache.Close()
@@ -6491,6 +6717,7 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 // Keeping that lock held is important for staged database replacement: no
 // writer can reopen a fresh pool between the close and the file swap.
 func (db *DB) closeConnectionsLocked(ctx context.Context) error {
+	db.cancelHeldFills()
 	db.connMu.Lock()
 
 	// Close the writer last: SQLite checkpoints and removes the WAL when

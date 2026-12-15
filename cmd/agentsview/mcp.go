@@ -1,4 +1,4 @@
-// ABOUTME: `agentsview mcp` subcommand — serves the read-only MCP tools
+// ABOUTME: `agentsview mcp` subcommand — serves the MCP tools
 // ABOUTME: over the SessionService seam (stdio by default, or HTTP).
 package main
 
@@ -37,15 +37,15 @@ func newMCPCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "mcp",
-		Short: "Run an MCP server exposing read-only session retrieval tools",
+		Short: "Run an MCP server exposing session retrieval tools",
 		Long: `Start an MCP (Model Context Protocol) server over stdio (default) or
-StreamableHTTP, exposing read-only tools for searching and reading
+StreamableHTTP, exposing tools for searching and reading
 recorded agent sessions: search_sessions, list_sessions,
 get_session_overview, get_messages, get_compaction_summaries, get_memory_status,
 search_content, get_usage_summary, get_tool_calls, get_recent_edits,
 get_child_sessions, compare_usage, get_activity_report, get_tool_usage,
 get_quality_signals, and search_docs, plus query_recall for distilled session
-knowledge and get_friction_digest/list_friction_patterns for the Friction Log.
+knowledge and get_friction_digest/list_friction_patterns/list_friction_error_groups for the Friction Log.
 The agentsview_skills tool lists and reads the bundled history guide.
 Use --profile memory to advertise agentsview_skills, get_memory_status,
 search_content, get_messages, and get_compaction_summaries for focused
@@ -171,6 +171,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		"File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
+	addLocalReadFlag(cmd, cmd.Flags())
 	cmd.Flags().StringVar(&profileName, "profile", string(mcpserver.ProfileFull),
 		"Tool profile to advertise (full or memory)")
 
@@ -183,7 +184,7 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 		return nil
 	}
 	explicit := false
-	for _, name := range []string{"server", "server-token-file", "pg"} {
+	for _, name := range []string{"server", "server-token-file", "pg", "local"} {
 		if cmd.Flags().Changed(name) {
 			explicit = true
 			break
@@ -225,6 +226,9 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 func resolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
 		if pgReadRequested(cmd) {
@@ -346,6 +350,14 @@ func (s *mcpDaemonService) FrictionFindings(
 ) (*service.FrictionFindingPage, error) {
 	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) (*service.FrictionFindingPage, error) {
 		return fs.FrictionFindings(ctx, f)
+	})
+}
+
+func (s *mcpDaemonService) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]db.FrictionErrorGroup, error) {
+	return mcpFrictionCall(ctx, s, func(fs service.FrictionService) ([]db.FrictionErrorGroup, error) {
+		return fs.FrictionErrorGroups(ctx, sessionID, limit)
 	})
 }
 
@@ -767,5 +779,11 @@ func (s *mcpDaemonService) CommitSessions(ctx context.Context, shas []string, or
 func (s *mcpDaemonService) FileReferences(ctx context.Context, id string) (service.FileReferencesResult, error) {
 	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (service.FileReferencesResult, error) {
 		return service.FileReferences(ctx, svc, id)
+	})
+}
+
+func (s *mcpDaemonService) ResolveProject(ctx context.Context, cwd string) (service.ProjectResolution, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (service.ProjectResolution, error) {
+		return service.ResolveProject(ctx, svc, cwd)
 	})
 }

@@ -1,0 +1,2 @@
+{"type":"user","uuid":"lp1","cwd":"/work/parent","gitBranch":"parent-branch","parentUuid":null,"timestamp":"2026-01-01T10:00:00Z","sessionId":"lineage_fork","forkedFrom":{"sessionId":"lineage_parent"},"message":{"role":"user","content":"Original prompt"}}
+{"type":"user","uuid":"lf2","cwd":"/work/fork","gitBranch":"fork-branch","parentUuid":"lp1","timestamp":"2026-01-01T10:02:00Z","sessionId":"lineage_fork","message":{"role":"user","content":"New prompt"}}

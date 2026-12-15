@@ -14,6 +14,7 @@ type DigestSnapshot struct {
 	Signals         []Signal
 	P0Alerts        map[string][]string
 	SessionsScanned int
+	SessionsSkipped []string
 }
 
 // RenderMarkdown renders the Friction Log with signals grouped by kind.
@@ -40,6 +41,9 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 	fmt.Fprintf(&b, "interruptions: %d\n", len(interruptions))
 	if n := len(groups[KindDiagnostic]); n > 0 {
 		fmt.Fprintf(&b, "diagnostics: %d\n", n)
+	}
+	if n := len(s.SessionsSkipped); n > 0 {
+		fmt.Fprintf(&b, "sessions_skipped: %d\n", n)
 	}
 	b.WriteString("---\n\n")
 	fmt.Fprintf(&b, "# Friction Log — %s\n\n", s.Date)
@@ -96,6 +100,12 @@ func RenderMarkdown(s DigestSnapshot) []byte {
 		b.WriteString("\n## Diagnostics\n\n")
 		for _, group := range diagnostics {
 			fmt.Fprintf(&b, "- %s: %s x%d\n", code(group.Source), code(group.Message), group.Count)
+		}
+	}
+	if len(s.SessionsSkipped) > 0 {
+		b.WriteString("\n## Skipped (over review budget)\n\n")
+		for _, id := range s.SessionsSkipped {
+			fmt.Fprintf(&b, "- %s\n", code(id))
 		}
 	}
 	return b.Bytes()

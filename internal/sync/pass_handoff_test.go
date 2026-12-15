@@ -226,9 +226,10 @@ func liveSyncDuringSyncAll(t *testing.T) {
 	assert.Zero(t, requireReceiveWithin(t, passDone, 10*time.Second).Failed)
 }
 
-func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
+func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
+	otherRoot := t.TempDir()
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
@@ -236,7 +237,7 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	releaseLater := sync.OnceFunc(func() { close(later) })
 	started := make(chan string, 4)
 	var count atomic.Int32
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, otherRoot}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
 	engine.workerCountOverride = 1
 	t.Cleanup(engine.Close)
 	t.Cleanup(releaseLater)
@@ -244,7 +245,7 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	livePath := filepath.Join(root, "project", "live.jsonl")
 	writeGroupedClaudeFixture(t, root, "missing")
 	missingPath := filepath.Join(root, "project", "missing.jsonl")
-	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
+	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root, otherRoot}}}
 	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
 	require.NoError(t, os.Remove(missingPath))
 	for _, id := range []string{"old-a", "old-b", "old-c"} {
@@ -260,7 +261,11 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	releaseFirst()
 	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
 	releaseLater()
-	require.Error(t, requireReceiveWithin(t, done, 10*time.Second))
+	err := requireReceiveWithin(t, done, 10*time.Second)
+	var incomplete *incompleteReconciliationError
+	require.ErrorAs(t, err, &incomplete)
+	assert.True(t, incomplete.ReconciliationRetryYieldOnly())
+	assert.Equal(t, []string{root}, incomplete.ReconciliationRetryRoots())
 	session, err := archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -269,9 +274,10 @@ func TestReconcileSkipsTombstonesAfterLiveHandoff(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, liveSession)
 	assert.Nil(t, liveSession.SourceMissingAt)
-	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
+	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
 	session, err = archive.GetSessionFull(t.Context(), "missing")
 	require.NoError(t, err)
+	require.NotNil(t, session)
 	assert.NotNil(t, session.SourceMissingAt)
 }
 
@@ -589,4 +595,176 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 		session, err := archive.GetSessionFull(t.Context(), "flushed")
 		return err == nil && session != nil
 	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// turnTestPass runs a gated collect pass over three prepared sources while the
+// test holds the engine lock as the pass's owner. The first result is already
+// observed when it returns.
+type turnTestPass struct {
+	engine       *Engine
+	jobs         []syncJob
+	results      chan syncJob
+	closeResults func()
+	observed     chan struct{}
+	finished     chan SyncStats
+	unlock       func()
+}
+
+func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
+	t.Helper()
+	archive := openTestDB(t)
+	root := t.TempDir()
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.passTurnOverride = func(time.Duration) time.Duration { return turn }
+	p := turnTestPass{engine: engine, results: make(chan syncJob, 3), observed: make(chan struct{}, 3), finished: make(chan SyncStats, 1)}
+	for _, name := range []string{"first", "second", "third"} {
+		writeGroupedClaudeFixture(t, root, name)
+		path := filepath.Join(root, "project", name+".jsonl")
+		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
+		require.NoError(t, job.err)
+		p.jobs = append(p.jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
+	}
+	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
+	engine.syncMu.Lock()
+	p.unlock = sync.OnceFunc(engine.syncMu.Unlock)
+	t.Cleanup(p.unlock)
+	p.closeResults = sync.OnceFunc(func() { close(p.results) })
+	collected := make(chan struct{})
+	// Runs before the unlock and engine close. The test context is canceled
+	// by then, so closing the results lets a collector stuck draining exit.
+	t.Cleanup(func() {
+		p.closeResults()
+		select {
+		case <-collected:
+		case <-time.After(10 * time.Second):
+			assert.Fail(t, "collector did not exit")
+		}
+	})
+	p.results <- p.jobs[0]
+	go func() {
+		defer close(collected)
+		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, syncWriteDefault, collectAndBatchOptions{observeResult: func(syncJob) { p.observed <- struct{}{} }})
+	}()
+	requireReceiveWithin(t, p.observed, 10*time.Second)
+	return p
+}
+
+// lockLiveOnce takes the engine lock as live work and reports when it held it.
+func lockLiveOnce(e *Engine) <-chan struct{} {
+	held := make(chan struct{})
+	go func() { e.syncMu.LockLive(); close(held); e.syncMu.Unlock() }()
+	return held
+}
+
+// handOffOnce makes the pass yield to one live caller and waits until the
+// pass holds the lock again.
+func (p turnTestPass) handOffOnce(t *testing.T) {
+	t.Helper()
+	requireReceiveWithin(t, lockLiveOnce(p.engine), 10*time.Second)
+	require.Eventually(t, func() bool { return p.engine.syncMu.waiting() == 0 }, 10*time.Second, time.Millisecond)
+}
+
+func TestPassKeepsItsTurnAfterLiveHandoff(t *testing.T) {
+	p := startTurnTestPass(t, time.Hour)
+	p.handOffOnce(t)
+	next := lockLiveOnce(p.engine)
+	require.Eventually(t, p.engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
+	p.results <- p.jobs[1]
+	requireReceiveWithin(t, p.observed, 10*time.Second)
+	p.results <- p.jobs[2]
+	p.closeResults()
+	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
+	select {
+	case <-next:
+		require.FailNow(t, "live work took the lock during the pass's turn")
+	default:
+	}
+	p.unlock()
+	requireReceiveWithin(t, next, 10*time.Second)
+}
+
+func TestPassHandsOffWhenItsTurnEnds(t *testing.T) {
+	p := startTurnTestPass(t, time.Second)
+	p.handOffOnce(t)
+	// No result arrives, so only the end of the turn can wake the pass.
+	requireReceiveWithin(t, lockLiveOnce(p.engine), 10*time.Second)
+	p.results <- p.jobs[1]
+	p.results <- p.jobs[2]
+	p.closeResults()
+	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
+}
+
+func TestPassGateAdmitsReadsDuringTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		turn  time.Duration
+		admit bool
+	}{
+		{name: "turn-owed", turn: time.Hour, admit: true},
+		{name: "no-turn", turn: 0, admit: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lock engineSyncLock
+			lock.Lock()
+			pass := &handoffPassState{}
+			if tc.turn > 0 {
+				pass.startTurn(tc.turn)
+			}
+			gate := &passGate{pass: pass, resume: make(chan struct{})}
+			live := make(chan struct{})
+			go func() { lock.LockLive(); lock.Unlock(); close(live) }()
+			require.Eventually(t, lock.liveWaiting, 10*time.Second, time.Millisecond)
+			admitted := make(chan struct{})
+			go func() { gate.admit(t.Context(), &lock); close(admitted) }()
+			if tc.admit {
+				requireReceiveWithin(t, admitted, 10*time.Second)
+			} else {
+				require.Never(t, func() bool {
+					select {
+					case <-admitted:
+						return true
+					default:
+						return false
+					}
+				}, time.Second, 10*time.Millisecond, "a read started while live work waited")
+			}
+			lock.Unlock()
+			requireReceiveWithin(t, live, 10*time.Second)
+			// The pass resumes its gate after the live work, as handoff does.
+			gate.resumeAll()
+			requireReceiveWithin(t, admitted, 10*time.Second)
+		})
+	}
+}
+
+func TestPassHandsOffAfterItsTurnWhenArrivalWasConsumed(t *testing.T) {
+	p := startTurnTestPass(t, time.Second)
+	holding, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	// The suspended pass waits for this caller, so release it before the
+	// pass's cleanup joins the collector.
+	t.Cleanup(releaseOnce)
+	go func() {
+		p.engine.syncMu.LockLive()
+		close(holding)
+		<-release
+		p.engine.syncMu.Unlock()
+	}()
+	requireReceiveWithin(t, holding, 10*time.Second)
+	// A later live caller queues behind the suspended pass, and other live
+	// work consumes its arrival signal before the pass resumes.
+	later := lockLiveOnce(p.engine)
+	require.Eventually(t, func() bool { return p.engine.syncMu.waiting() == 2 }, 10*time.Second, time.Millisecond)
+	select {
+	case <-p.engine.syncMu.liveArrivals():
+	default:
+	}
+	releaseOnce()
+	// No result arrives, so only the pass's own check can hand off to it.
+	requireReceiveWithin(t, later, 10*time.Second)
+	p.results <- p.jobs[1]
+	p.results <- p.jobs[2]
+	p.closeResults()
+	assert.Zero(t, requireReceiveWithin(t, p.finished, 10*time.Second).Failed)
 }

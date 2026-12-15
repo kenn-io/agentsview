@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-01
+last_edited: 2026-12-12
 ---
 
 # Session Format Source Inventory
@@ -153,7 +153,32 @@ the retained result body. Missing content, nonterminal statuses, and these
 non-text results remain unknown. These classifications describe retained
 evidence; they do not establish whether a tool helped the task.
 
+## Harness Deliveries
+
+A harness can store its own text as a user message. The Claude and Codex
+parsers, and the providers that share them, mark a message `harness_message`
+when its first line opens a Codex stop-hook reply (`<hook_prompt
+hook_run_id="stop:`), a T3 Code sender note (`[T3 Code: ... not the user.]`), a
+T3 delegated-task report (`Delegated task node:delegated-task:`), or a T3 Code
+pull-request watch notice. Only the opening line counts, read unchanged: a
+leading space, BOM, or `Context handoff` prefix keeps a message typed, as does a
+quoted marker later in a prompt. Only the Activity chart skips marked messages;
+transcripts, search, and session counts keep them. Commands and skills an agent
+sends through T3 Code carry no header and count as typed.
+
 ## Claude Code (`claude`)
+
+- **Failed-run ending (observed 2026-12-10):** `claude -p` on Claude Code
+  2.1.341 with an empty config directory exits 1, and its last assistant
+  record has `model: "<synthetic>"`, `stop_reason: "stop_sequence"`,
+  `isApiErrorMessage: true`, and `error: "authentication_failed"`. An
+  unreachable API with retries off ends the same way with
+  `error: "server_error"`. The parser counts a `<synthetic>` `stop_sequence`
+  as a finished turn and leaves the stored stop reason as written. A model's
+  own `stop_sequence` stays `clean`. Cowork, Qoder, and iCodemate share the
+  parser, but none of them was observed writing this record, so the rule
+  applies to Claude Code only. See `claudeStopReason` in
+  `internal/parser/claude.go`.
 
 - **Starting folder:** Claude-format transcript records can carry a top-level
   `cwd`, as in `internal/parser/testdata/claude/valid_session.jsonl`. The
@@ -674,6 +699,10 @@ fixtures retain this field; missing identities remain source-local.
   `promptSource` (per user turn, e.g. `"typed"`, `"queued"`, `"system"`,
   `"sdk"`). Neither key is documented upstream or covered by the codeburn
   notes; the evidence remains local observation under `no-public-source`.
+  Claude Code 2.1.341 and 2.1.345 write `planContent` when a user accepts a
+  plan and clears context (local transcripts, `no-public-source`). The parser
+  records `source_subtype` `accepted_plan`; built-in automation patterns are
+  skipped, and user rules apply.
   Reverified 2026-07-31 against the transcript shape reported in
   [#1265](https://github.com/kenn-io/agentsview/pull/1265): the extension can
   also prepend one `ide_opened_file`/`ide_selection` wrapper directly onto a
@@ -706,11 +735,18 @@ fixtures retain this field; missing identities remain source-local.
   in a version 1 record before the first chain entry as the parent, unless a
   later `clear` entry started unrelated work, finds its transcript in the
   fork's project directory or another one under the same root, and skips the
-  sibling election. Reverified 2026-08-09 by fork-resuming a transcript
-  containing a uuid-less `queued_command` attachment: only uuid-bearing chain
-  entries are replayed into the fork; uuid-less records (queued commands,
-  queue-operations, ai-title, mode) never appear in the replay region, so
-  every uuid-less line in a fork transcript is the fork's own. Reverified
+  sibling election. A fork whose own entries carry `forkedFrom.sessionId`
+  needs none of that: the leading run of marked entries, up to the first
+  unmarked entry, is copied history, and the last marker in it names the
+  parent when no record does. The trim drops that run, so copied rows reach no
+  table, and re-roots the first own entry. A version 1 `subprocess` entry
+  whose `started` field names the current session identifies its launcher;
+  entries inherited from an earlier session do not. Reverified 2026-08-09 by
+  fork-resuming a transcript containing a uuid-less `queued_command`
+  attachment: only uuid-bearing chain entries are replayed into the fork;
+  uuid-less records (queued commands, queue-operations, ai-title, mode) never
+  appear in the replay region, so every uuid-less line in a fork transcript is
+  the fork's own. Reverified
   2026-08-09 by forking a fully bg-marked transcript with a plain non-bg
   `--fork-session` process: every replayed line in the new transcript carries
   no `sessionKind` — the writer re-stamps the current process's kind on each
@@ -784,6 +820,12 @@ fixtures retain this field; missing identities remain source-local.
   recognizes the anchored layout and attributes it to `REPO`. Evidence remains
   `no-public-source`.
 
+  The launcher replaces the fork source as the parent, so a launched fork keeps
+  its source in `forked_from_session_id`. Reverified 2026-12-10 with Claude
+  Code 2.1.345: a launched fork records its `fork` entry before its
+  `subprocess` entry, and a fresh process that the fork launches records only
+  its own `subprocess` entry.
+
 ## OpenClaude (`openclaude`)
 
 - **Format:** OpenClaude JSONL with Claude-compatible message content and usage
@@ -849,6 +891,13 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Completed patch events (checked 2026-12-13):** Codex records completed
+  `FileChange` items with an ID, status, and a path-keyed change map; legacy
+  `patch_apply_end` events carry the call ID, success, and the same map.
+  The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
+  and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
+  describe their fields and statuses. Data version 227 reparses affected sessions.
+
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling
   `tools.exec_command({...})`, `tools.apply_patch(...)`, and
@@ -857,6 +906,29 @@ fixtures retain this field; missing identities remain source-local.
   `apply_patch` file headers from those structured `tools.*` arguments without
   inspecting `cmd`/`command` shell text. Data version 213 reparses Codex
   sources in place.
+
+- **Native resume materialization (checked 2026-11-12 at
+  `6b9826e3aa83b1a5947db50f4332cb9c65f1b340`):** The
+  [resolver](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/thread-store/src/local/thread_rollout_resolver.rs)
+  selects native rollout paths, including paths already known to a running
+  writer or the state database. The
+  [lineage reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/thread-store/src/local/rollout_lineage.rs)
+  follows `history_base` across rollout IDs and checks cutoff bounds. The
+  [rollout list](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/list.rs)
+  supplies the dated filename layout, selects the newest thread rollout by
+  timestamp and ID, and searches live before archived rollouts. Its filesystem
+  traversal follows an explicitly linked native root, but skips linked
+  descendant directories and files. The
+  [compression reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/compression.rs)
+  chooses a plain file before its compressed sibling. The
+  [prefix reader](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/rollout/src/seekable_reader.rs)
+  checks the cutoff against decoded bytes. Materialization preserves the
+  original bytes and installs the newest available page and its ancestors
+  without modifying Codex state or launching Codex. The pinned
+  [CLI resume arguments](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/cli/src/cli_main.rs#L348-L370)
+  and
+  [resume test](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/cli/src/cli_main.rs#L4222-L4261)
+  establish the session ID and `-C` checkout arguments.
 
 - **Imported Claude Code sessions (rechecked 2026-12-05 at
   `c0d47262f33fdb866e2012baad52cf6584e37c03`):** Codex imports sessions from
@@ -888,6 +960,21 @@ fixtures retain this field; missing identities remain source-local.
   place. The corpus uses synthetic text. `TestCodexPreviewText`,
   `TestParseCodexSession_SlashCommandEnvelopes`, and
   `TestCodexForkReviewPreviewSkipsSlashCommand` cover this behavior.
+
+- Codex writes a separate rolling `logs_2.sqlite` store. The installed Codex CLI
+  bundle contains the `core/src/responses_retry.rs` tracing event metadata;
+  the live SQLite `logs` schema provides `id`, `ts`, `ts_nanos`, `thread_id`,
+  `level`, `target` and `feedback_log_body`. For the `WARN` retry event
+  described in [#3656](https://github.com/kenn-io/agentsview/issues/3656), the
+  codex-cli 0.173.0 binary declares the event at `responses_retry.rs:188` with
+  fields `retries`, `max_retries` and `sampling_error`; the wait appears only
+  in the message, `retrying sampling request (N/M in <Duration Debug>)...`, so
+  the body reads
+  `...(1/5 in 183ms)... retries=1 max_retries=5 sampling_error=...`. The
+  owning thread comes from the SQLite column and the turn, when present, comes
+  from the tracing span. This input is not part of the rollout parser or its
+  data-version digest, and adding it needed no data version. See
+  `TestReadCodexRetryLogWAL` for the synthetic replay fixture.
 
 - **Launched runs (rechecked 2026-11-30):** The pinned
   [exec event schema](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/exec_events.rs)
@@ -1518,8 +1605,9 @@ fixtures retain this field; missing identities remain source-local.
   only for the title index, so its Codex provider classifies every other
   direct child as non-data, except a transcript root. `history.jsonl` is
   non-data for the watch because the live-activity poller reads it on its own
-  schedule. Observational evidence from one installation, not a pinned-source
-  guarantee.
+  schedule, and the daemon reads `logs_2.sqlite` for retry diagnostics on a
+  one-minute timer. Observational evidence from one installation, not a
+  pinned-source guarantee.
 
 - **Roborev run homes (verified 2026-11-23):**
   [Roborev's Codex sandbox](https://github.com/kenn-io/roborev/pull/1845)
@@ -2708,8 +2796,9 @@ fixtures retain this field; missing identities remain source-local.
 
 ## OpenCode (`opencode`)
 
-**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at `0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`.
-Each v2 assistant row holds one model request. When the step ends, the
+**V2 cost check (2026-12-08, issue #3686):** Cloned upstream at
+`0afceeb6baa0a3fce32a61ab2f961b4351d5fd13`. Each v2 assistant row holds one
+model request. When the step ends, the
 [message updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L276)
 copies the step's `cost` and `tokens` onto the row.
 [`SessionUsage.record`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/usage.ts#L57)
@@ -2718,8 +2807,8 @@ GitHub Copilot's charge comes from its `total_nano_aiu`
 ([billing](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/ai/src/protocols/shared.ts#L74)). Other endpoints
 get the catalog estimate. ChatGPT subscription models have no rates
 ([chatgpt.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/plugin/provider/chatgpt.ts#L344)), so
-they record $0. Completed and failed compaction rows store the summary
-request's `cost` and `tokens` in
+they record $0. Completed and failed compaction rows store the summary request's
+`cost` and `tokens` in
 [`CompactionUsage`](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/schema/src/session-message.ts#L259).
 Completed ones also store its `model`
 ([compaction.ts](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/compaction.ts#L976)).
@@ -2731,14 +2820,14 @@ publishes
 [`cost: 0`](https://github.com/anomalyco/opencode/blob/dff8fbc149fb7492e4f07b713ac31ea70d9a541c/packages/core/src/session/runner/llm.ts#L338)
 for every step. Builds from v2.0.27 (`5caf1f9f6f5f30e13fc50a788ad953d97ae3748f`,
 "promote v2 to dev") compute the catalog cost. Builds from v2.2.0
-(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge.
-Kilo's current v2 writer still
+(`4cba1b7f5ded9b9fb3a3336baa1510b1ed3378aa`) prefer the reported charge. Kilo's
+current v2 writer still
 [hardcodes 0](https://github.com/Kilo-Org/kilocode/blob/1f7d26fa15a776228f1e51668d606bae74b56790/packages/core/src/session/runner/llm.ts#L344).
 `time.streamed` separates the two kinds of row. The
-[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268) stamps
-it when a step streams. It first appears at
-`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step
-cost is
+[updater](https://github.com/anomalyco/opencode/blob/0afceeb6baa0a3fce32a61ab2f961b4351d5fd13/packages/core/src/session/message-updater.ts#L268)
+stamps it when a step streams. It first appears at
+`91028a690be4ae763141878b6c3f57b43c585d80` on the v2 branch, where the step cost
+is
 [already calculated](https://github.com/anomalyco/opencode/blob/91028a690be4ae763141878b6c3f57b43c585d80/packages/core/src/session/runner/llm.ts#L397).
 Neither the hardcoding writers nor Kilo ever set it. Agentsview therefore keeps
 an assistant row's `cost` as a recorded cost when it is above zero, or when it
@@ -2747,13 +2836,13 @@ is zero on a row with `time.streamed`. Rows the
 copied carry the legacy message cost and no `time.streamed`, so their positive
 costs are kept and their zeros are not. A completed compaction with a model
 becomes a hidden usage-only assistant row placed before its boundary, carrying
-that request's tokens and recorded cost. A failed compaction names no model,
-so its usage is left out. As for v1, a recorded cost prices a row only when the
+that request's tokens and recorded cost. A failed compaction names no model, so
+its usage is left out. As for v1, a recorded cost prices a row only when the
 catalog has no rate. Data version 215 reparses the four OpenCode-family
 providers in place. `TestOpenCodeV2RecordedCost`,
 `TestOpenCodeV2CompactionUsage`, and `TestOpenCodeV2RecordedCostsReachUsage`
-cover parsing through pricing. The synthetic corpus input
-`opencode-v2-cost.db` guards the stored output.
+cover parsing through pricing. The synthetic corpus input `opencode-v2-cost.db`
+guards the stored output.
 
 **Part rows check (2026-12-01):** OpenCode
 [v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
@@ -3017,10 +3106,11 @@ preservation of archived messages for OpenCode, Kilo, MiMoCode, and Icodemate.
   costs as a recorded cost (data version 176), which prices the message only
   when the catalog has no rate for its model. The message `cost` is not used,
   because Kilo and MiMo Code add costs that belong to other requests to it.
-  The v2 path's recorded costs are described in the V2 cost check above. Reverified 2026-09-07: the pinned `message-v2.ts`
-  hydrates message data independently of its part rows. Agentsview retains
-  model identity even when no recognized token fields are available;
-  usage-only resync guards check model loss before checking token counts.
+  The v2 path's recorded costs are described in the V2 cost check above.
+  Reverified 2026-09-07: the pinned `message-v2.ts` hydrates message data
+  independently of its part rows. Agentsview retains model identity even when
+  no recognized token fields are available; usage-only resync guards check
+  model loss before checking token counts.
 
 - **Usage-only records (checked 2026-11-11 at `v1.19.5`, the last release that
   writes the v1 tables):** On every `step-finish`,
@@ -3839,6 +3929,21 @@ schemas keep their existing ordering behavior.
   retain emitted members and mark removed members source-missing, missing
   whole containers preserve archived members, and unsupported encrypted
   layouts remain non-authoritative for archive reconciliation.
+- **Sessions without messages (2026-12-10):** Legacy stores list title-only
+  drafts (`sessionId`, `title`, `createdAt`, `updatedAt`, `messages: []`) next
+  to real sessions; issue #3813 found one or more in each of 35 legacy
+  workspace stores. A draft holds no transcript, so the parser omits it and
+  still reports a complete store, and a store that lists only drafts is a
+  valid empty store. The encrypted layout leaves stubs of the same shape
+  (`isCurrent`, `sessionId`, `messages: []`, per issue #1210) and keeps their
+  transcripts in an encrypted `ModularData/ai-agent/database.db` beside the
+  profile. When that file is present, whatever the profile directories are
+  named, a stub keeps its store incomplete, so it never lets sync mark an
+  archived chat missing, and a store that lists only stubs under a default
+  profile root stays the unsupported layout. Coverage:
+  `TestTraeLegacyDraftsKeepContainerComplete`,
+  `TestTraeEncryptedStubKeepsArchivedMemberPresent`, and
+  `TestSyncTraeLegacyDraftsDoNotFailPasses`.
 
 ## Visual Studio Copilot (`visualstudio-copilot`)
 
@@ -3862,6 +3967,20 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Raw capture (2026-12-09):** Reverified against the pinned upstream sources
+  and synthetic capture, upload, and hosted replay fixtures across Pi, Oh My
+  Pi, OMO, StepCode, and Prime Agent. Raw plans preserve primary physical
+  JSONL bytes (including malformed files) and include valid in-root parent
+  transcripts consulted for fork or subagent lineage, omitting non-session,
+  unreadable, out-of-root, unsafe symlink, and case-colliding dependencies.
+  Hosted replay confines parent header reads via `os.Root` and derives project
+  and skill metadata lexically without touching worker filesystems. Coverage:
+  `TestPiRawCaptureFamily`, `TestPiRawCaptureDiscoveryErrorsAndSymlinkCycles`,
+  `TestPiRawCaptureParentSafetyAndValidation`,
+  `TestProviderParserHostedPiFamilyParents`,
+  `TestProviderParserHostedStoredParentReference`,
+  `TestLocalReparseKeepsPiParentLinks`, `TestImporterKeepsPiParentLinks`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 - **Dialogue projection:** Reverified 2026-10-17 against Pi block-order and
   ingest fixtures. Text blocks retain quoted markers, thinking blocks populate
   `thinking_text`, and tool calls retain their separate inputs and results.
@@ -3889,6 +4008,27 @@ schemas keep their existing ordering behavior.
   record $0. Agentsview keeps it as a recorded cost (data version 176), which
   prices the message only when the catalog has no rate for its model.
   Reverified 2026-11-11.
+- **Usage entries (2026-12-14):** Checked against Pi at
+  `45d5f6a1baca386fd61604767c8e5ec76c6fa8a5`: `UsageEntry` and `appendUsage`
+  in `packages/coding-agent/src/core/session-manager.ts`, the writer in
+  `packages/coding-agent/src/core/cache-warmer.ts`, and the `UsageEntry`
+  section of `packages/coding-agent/docs/session-format.md`. Since v0.86.0
+  (upstream commit `c596d09d9`, "add prompt cache warming"), Pi appends a
+  `{"type":"usage","kind","provider","model","usage"}` entry for each model
+  request that is not an assistant message. Cache warming writes `kind`
+  `cache_warm`, and extensions can write other kinds. The entry advances the
+  tree leaf, so the next entry names it as `parentId`. Pi hides these entries
+  from the conversation but adds them to session token and cost totals, and
+  its format doc says consumers should count unknown kinds as normal usage. Pi
+  1.9.1 warms only models that declare a `promptCache` lifetime, which its
+  bundled catalog gives only to Claude models. A `modelOverrides` lifetime
+  enables warming for others. A local Pi 1.9.1 run of an OpenAI model with
+  such an override wrote one `cache_warm` entry during a five-minute tool
+  call, with the same `usage` shape as assistant messages. Agentsview stores
+  each entry as a hidden usage-only row with the entry's model, timestamp,
+  tokens, and recorded cost, and bridges later entries to the nearest visible
+  ancestor. It does not store `kind`. Data version 230 reparses Pi-family
+  sources whose transcripts hold a usage entry.
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream
   commit `540e174c72`, "Virtual models"). Older logs carry only
@@ -4012,6 +4152,12 @@ schemas keep their existing ordering behavior.
 
 ## Prime Agent (`prime-agent`)
 
+- **Raw capture (2026-12-09):** Reverified for flat session roots and
+  path-valued fork parents using the shared Pi-family raw capture planner
+  (`internal/parser/pi_raw_capture.go`). Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL with current saved sessions
   stored directly under a flat session directory.
 
@@ -4057,6 +4203,12 @@ schemas keep their existing ordering behavior.
 
 ## OMO (`omo`)
 
+- **Raw capture (2026-12-09):** Reverified for recursive sessions, structural
+  subagent parents, and Pi-compatible fork headers using the shared Pi-family
+  raw capture planner. Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
+
 - **Format:** Pi-family, tree-structured JSONL, one file per session under an
   encoded working-directory folder below `~/.omo/agent/sessions/`.
 
@@ -4090,6 +4242,13 @@ schemas keep their existing ordering behavior.
   that pointed at `~/.omo` keep their `pi:` rows.
 
 ## Oh My Pi (`omp`)
+
+- **Raw capture (2026-12-09):** Reverified for project sessions, nested
+  structural subagent parents, leading title slots, and explicit path-valued
+  parents using the shared Pi-family raw capture planner. Coverage:
+  `TestPiRawCaptureFamily`, `TestProviderParserHostedPiFamilyParents`,
+  `TestProviderParserHostedStoredParentReference`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 
 - **Format:** Pi-family JSONL with Oh My Pi session entry and persistence
   extensions.
@@ -4144,6 +4303,12 @@ schemas keep their existing ordering behavior.
   the URI in the Pi-family read path and decodes the name before storing it.
 
 ## StepCode (`stepcode`)
+
+- **Raw capture (2026-12-09):** Reverified for recursive project sessions and
+  Pi-compatible parent headers using the shared Pi-family raw capture planner.
+  Coverage: `TestPiRawCaptureFamily`,
+  `TestProviderParserHostedPiFamilyParents`, and
+  `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 
 - **Format:** Pi-family JSONL. StepCode distributes the Pi coding-agent harness
   as a product, so it reuses Pi's session file, entry types, and tree
@@ -5014,6 +5179,45 @@ schemas keep their existing ordering behavior.
   (`TestSyncChatGPTArchiveUpdatesAppendedTurns`,
   `TestSyncChatGPTUpdatesRetainedModelAndCachesFreshness`,
   `TestSyncChatGPTUsageArchiveFillsModelWithUnchangedTimestamp`).
+- **Answer markup:** Assistant text parts carry rich-content markup in two
+  forms: private-use markers (U+E200 kind, U+E202-separated fields, U+E201)
+  for citations, entities, links, and widgets, and, since ChatGPT shipped
+  Intelligent UI on 2026-10-07
+  ([MacRumors](https://www.macrumors.com/2026/10/07/chatgpt-intelligent-ui/),
+  checked 2026-12-08), JSX-like components such as `<Cite/>`, `<Entity/>`,
+  `<Link/>`, `<CodeBlock>`, and layout widgets (`<box>`, `<grid>`, `<text>`).
+  The parser converts both to markdown (`internal/parser/chatgpt_markup.go`).
+  A private-use citation resolves through the message's `content_references`
+  `grouped_webpages` entry whose `items[].refs` list the same result types and
+  indices (the text's turn number differs from the metadata's `turn_index`);
+  its `alt` is the markdown link. `<Cite>` tags had no matching entries in the
+  exports examined, so they are dropped. Visuals without text in the export
+  are dropped, widgets keep their text, tag and attribute names match without
+  regard to case, a tag is component markup only when it has a known component
+  name or a JSX `{...}` attribute value (other tags, such as HTML, stay),
+  `<col>` (also an HTML void element, with no closing tag) is a widget only
+  with a JSX attribute value or inside another widget, `<Link>` is the
+  component only with a `url` attribute or a JSX value (HTML `<link>` has an
+  `href`), markdown code (fenced and indented blocks and inline code, as
+  goldmark parses the answer without HTML blocks) is untouched, consecutive
+  text parts are converted together, and user text is not converted
+  (`TestCleanChatGPTMarkup`, `TestAssembleTextPartsCleansAcrossParts`). The
+  parser reports unconverted text as `PriorContent`. A re-import can update a
+  non-empty row whose text matches that source or is a strict prefix of it.
+  The update keeps the row's ID and pins
+  (`TestImportChatGPTReimportConvertsOlderParse`).
+- **Empty replies:** Thinking-model turns in Sync details examined on 2026-12-08
+  carried, before each answer, a `reasoning_recap` node and often a `thoughts`
+  node with no thought text; both assembled to empty assistant rows in nearly
+  every synced chat. The parser drops assistant rows with no text and no
+  attached tool after attaching tool nodes, then renumbers the rest. Empty
+  user turns (attachment-only prompts) stay. Re-imports and Sync keep archived
+  rows that match omitted replies at the same position, including rows with no
+  timestamp. A matching archived markup-only reply is converted in place.
+  Usage-only Sync matches the metadata that survives storage at each retained
+  ordinal. These updates preserve row IDs and pins as the conversation grows
+  (`TestParseChatGPTConversation_DropsEmptyReplies`,
+  `TestImportChatGPTReimportKeepsLegacyEmptyReplies`).
 - **Images and start time:** Browser details carry no asset identity, so images
   show as `[image unavailable]`. Sync keeps a ZIP-imported upload on a user
   turn whose position, role, timestamp, sanitized surrounding text, and saved
@@ -6088,6 +6292,43 @@ schemas keep their existing ordering behavior.
   `implicit/` sessions) with precedence `conversation_summaries.title`, then
   `annotations/<uuid>.pbtxt`. Evidence remains `no-public-source`.
 
+- **T3 Code delegation links (checked 2026-12-10):** Verified against T3 Code
+  0.1.14 and a local `~/.t3/userdata/statev2.sqlite`. Its delegate tool writes
+  `orchestration_v2_projection_subagents` rows (`origin = 'app_owned'`,
+  `run_id`, `child_thread_id`, `started_at`), whose run and thread resolve
+  through `orchestration_v2_projection_runs` and
+  `orchestration_v2_projection_provider_threads.payload_json`
+  (`nativeThreadRef.driver` and `nativeId`). Observed drivers on disk are
+  `claudeAgent`, `codex`, and `antigravity`. The 0.1.14 binary also names
+  `kiro`, `cursor`, `grok`, `muse`, `opencode`, `pi`, `acpRegistry`,
+  `openaiCompatible`, `fx`, and `remote` drivers;
+  `parser.T3SessionID` maps every driver that has an AgentsView agent and
+  leaves `acpRegistry`, `openaiCompatible`, `fx`, and `remote` runs top-level. The native ID shape
+  of the `kiro`, `cursor`, `grok`, `muse`, `opencode`, and `pi` drivers is
+  unverified against recorded data. Evidence remains `no-public-source`.
+
+- **T3 Code thread lookup (checked 2026-12-10):** Verified against T3 Code
+  0.1.13 and a local `userdata/statev2.sqlite` (11,337 provider-thread rows).
+  `orchestration_v2_projection_provider_threads` holds one row per run, with
+  `thread_id` (stored verbatim, including literal `%3A` in delegated-task IDs
+  such as `thread:delegated-task:command%3Amcp%3A...`), a nullable
+  `last_run_ordinal`, and `payload_json` whose `nativeThreadRef.nativeId` is
+  the agent's own session ID. T3 also queues a placeholder row for a resumed
+  thread's next run (`isQueuedProviderThreadPlaceholder` in T3's
+  `packages/contracts/src/orchestrationV2.ts`: status `not_loaded`, null
+  `firstRunOrdinal`, null `nativeThreadRef`, null `providerSessionId`); it has
+  a NULL ordinal and no native ID and sits beside the real runs. The local
+  database shows a different NULL-ordinal state: 2,485 rows (all codex) each
+  hold a native ID and sit alone in their thread, and no row lacks a native
+  ID. The lookup reads both, so a lone NULL-ordinal row resolves to its native
+  ID, and the placeholder-beside-runs case is taken from the producer source.
+  T3's client builds thread links as
+  `/threads/<encodeURIComponent(environmentId)>/<encodeURIComponent(threadId)>`
+  and decodes the thread segment once, so a delegated-task link carries
+  `%253A`. `internal/t3code/threads.go` unescapes the segment once and reads
+  the row with the highest ordinal (NULL last), live and read-only. Evidence
+  remains `no-public-source`.
+
 ## iFlow CLI (`iflow`)
 
 - **Dialogue projection:** Reverified 2026-10-17 against the observed-format
@@ -7000,12 +7241,13 @@ schemas keep their existing ordering behavior.
   step, matching the producer's block model; markdown with a different step ID
   remains a separate message. The index supplies session creation and update
   times; events supply message times. Tool calls, tool results, and file edits
-  are not imported. Malformed event lines are counted and skipped, including a
-  truncated final line, so complete earlier messages remain available.
-  Agentsview rejects event streams and index snapshots containing a record
-  over 64 MiB, preserving the archived session and cached index. This is an
-  Agentsview limit, not a producer limit. When the index is absent, both full
-  and direct session syncs remove cached index metadata and use event data.
+  are not imported. AgentsView counts and skips malformed event lines,
+  including truncated JSON and records over its 64 MiB limit. It keeps messages
+  on either side of a skipped record. If an oversized record leaves no
+  recoverable messages, sync preserves any archived transcript. A record over
+  the limit in `index.jsonl` still invalidates the entire snapshot and leaves
+  the cached index intact. When the index is absent, both full and direct
+  session syncs remove cached index metadata and use event data.
 
 - **IDE boundary:** The JetBrains ACP registry and local `junie-chronicles.csv`
   files were inspected on 2026-09-24. Chronicles contain project edit
@@ -7086,7 +7328,12 @@ schemas keep their existing ordering behavior.
   `b9ca60d0102cf84cea061456c41206f66149b311`. Reverified 2026-10-13. Fixtures
   were captured with fx v0.0.13. Shell result `output_delta` reverified
   2026-11-02 against
-  `internal/parser/testdata/fx/parent-session/events.jsonl`.
+  `internal/parser/testdata/fx/parent-session/events.jsonl`. File-tool
+  outcomes and completeness reverified against that capture: the frame
+  records `status`, `completeness`, `provider_native`, `stored_bytes`, and
+  `output_bytes` independently of the preview text. The retry fixture in
+  `internal/parser/testdata/fx-retry` pairs those captured result shapes
+  with controlled missing, failed, and clipped outcomes.
 - **Usage and cost:**
   [Session usage](https://github.com/vercel-labs/fx/blob/b9ca60d0102cf84cea061456c41206f66149b311/src/core/session/session_usage.zig)
   stores cumulative per-model totals in `usage-v2.json` under
@@ -7127,6 +7374,12 @@ schemas keep their existing ordering behavior.
   skipped with a log while the transcript imports. Unreadable usage contributes
   a stable fingerprint marker so restoring access triggers a reparse. Tool
   results and status attach to calls without separate transcript rows.
+  For Friction Log retry links, data version 222 marks the result source
+  only for local `read_file` and `edit_file` calls with a unique valid call
+  identity, valid JSON arguments, and a single matching explicit success or
+  failure. The complete nonempty text must fit in the recorded preview and
+  match both byte counts. Sidecar-only text, ambiguous events, and existing
+  unmarked results stay ineligible until a source reparse supplies evidence.
 
 ## Muse Code (`muse`)
 

@@ -31,6 +31,7 @@ type sessionExportUsageCache struct {
 	releaseInMemory   func()
 	zoneID            int64
 	hasAnyExceptions  bool
+	zoneSessions      int // installs in the rollup zone, one per cached session
 	dirty             map[string]bool
 	pricingIdentities *usagePricingIdentities
 }
@@ -57,48 +58,79 @@ func (c *sessionExportUsageCache) Close() {
 	}
 }
 
-// openSessionExportUsageCache opens an existing compatible usage-cache-v24
-// generation read-only and verifies that it is snapshot-consistent with tx.
-// Returns nil whenever no usable cache exists or the cache has absorbed
-// mutations newer than tx.
-func (db *DB) openSessionExportUsageCache(
-	ctx context.Context,
-	tx *sql.Tx,
-	databaseID string,
-	pricingRows []export.EffectivePricingRow,
-	pricingDigest string,
-) *sessionExportUsageCache {
-	if tx == nil || databaseID == "" || db.path == "" {
-		return nil
+// sessionExportUsageCachePin is a read snapshot of usage-cache-v24 taken
+// before the export's archive transaction. The daemon commits archive writes
+// before advancing the cache, so an archive snapshot taken after this pin has
+// absorbed every mutation and deletion revision the pinned cache reflects.
+type sessionExportUsageCachePin struct {
+	tx               *sql.Tx
+	ownedDB          *sql.DB
+	lease            *flock.Flock
+	releaseInMemory  func()
+	databaseID       string
+	mutationRevision int64
+	deletionRevision int64
+}
+
+func (p *sessionExportUsageCachePin) close() {
+	if p == nil {
+		return
 	}
-	txChangeRev, err := archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change")
-	if err != nil || txChangeRev == 0 {
-		return nil
+	if p.tx != nil {
+		_ = p.tx.Rollback()
+		p.tx = nil
 	}
-	txDeletionRev, err := archiveJournalRevision(ctx, tx, archiveMetadataSessionDeletionRevisionKey, "session deletion")
+	if p.ownedDB != nil {
+		_ = p.ownedDB.Close()
+		p.ownedDB = nil
+	}
+	if p.lease != nil {
+		_ = p.lease.Close()
+		p.lease = nil
+	}
+	if p.releaseInMemory != nil {
+		p.releaseInMemory()
+		p.releaseInMemory = nil
+	}
+}
+
+// beginSessionExportSnapshot pins the usage cache, then starts the archive
+// read transaction, so a live daemon advancing the cache between the two
+// cannot push the cache ahead of the archive snapshot. The pin is nil when the
+// export reports no usage or no compatible cache exists.
+func (db *DB) beginSessionExportSnapshot(
+	ctx context.Context, withUsage bool,
+) (*sql.Tx, *sessionExportUsageCachePin, error) {
+	var pin *sessionExportUsageCachePin
+	if withUsage && db.path != "" {
+		// A missing id fails the export inside the archive transaction; here
+		// it only means there is no cache to pin.
+		if id, err := sessionExportMetadataValue(
+			ctx, db.getReader(), archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+		); err == nil {
+			pin = db.pinSessionExportUsageCache(ctx, id)
+		}
+	}
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil
+		pin.close()
+		return nil, nil, err
 	}
+	return tx, pin, nil
+}
 
+// pinSessionExportUsageCache opens an existing compatible usage-cache-v24
+// generation read-only and starts its read snapshot by reading its revisions.
+// It returns nil whenever no usable cache exists. It never creates or
+// modifies files on disk.
+func (db *DB) pinSessionExportUsageCache(
+	ctx context.Context, databaseID string,
+) *sessionExportUsageCachePin {
+	pin := &sessionExportUsageCachePin{databaseID: databaseID}
 	var cacheDB *sql.DB
-	var ownedDB *sql.DB
-	var lease *flock.Flock
-	var releaseInMemory func()
-	cleanup := func() {
-		if ownedDB != nil {
-			_ = ownedDB.Close()
-		}
-		if lease != nil {
-			_ = lease.Close()
-		}
-		if releaseInMemory != nil {
-			releaseInMemory()
-		}
-	}
-
 	if existing, rel, ok := db.usageCache.acquireExistingGeneration(databaseID); ok {
 		cacheDB = existing.db
-		releaseInMemory = rel
+		pin.releaseInMemory = rel
 	} else {
 		path := usageCacheGenerationPath(db.path, usageCacheFormatVersion, databaseID)
 		probe := probeUsageCache(ctx, path)
@@ -109,41 +141,77 @@ func (db *DB) openSessionExportUsageCache(
 		// retirement cannot unlink the generation while we read it. On a
 		// read-only directory, skip the lease (nobody can unlink there anyway).
 		if l, leaseErr := acquireUsageCacheLease(path); leaseErr == nil {
-			lease = l
+			pin.lease = l
 		}
 		roDB, openErr := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
 		if openErr != nil {
-			cleanup()
+			pin.close()
 			return nil
 		}
 		roDB.SetMaxOpenConns(1)
 		roDB.SetMaxIdleConns(1)
-		ownedDB = roDB
+		pin.ownedDB = roDB
 		cacheDB = roDB
 	}
 
 	cacheTx, err := cacheDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		cleanup()
+		pin.close()
 		return nil
 	}
-	failCleanup := func() {
-		_ = cacheTx.Rollback()
-		cleanup()
-	}
-
-	var cacheMutationRev, cacheDeletionRev int64
+	pin.tx = cacheTx
+	// SQLite starts a deferred read snapshot at the first SELECT, so this
+	// query is what pins the cache ahead of the archive transaction.
+	var sourceDatabaseID string
 	if err := cacheTx.QueryRowContext(ctx, `
 		SELECT
 			CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER),
-			CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)`,
+			CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER),
+			COALESCE((SELECT value FROM usage_cache_metadata WHERE key = ?), '')`,
 		usageCacheMetadataSourceMutation, usageCacheMetadataDeletionRevision,
-	).Scan(&cacheMutationRev, &cacheDeletionRev); err != nil {
+		usageCacheMetadataSourceDatabaseID,
+	).Scan(&pin.mutationRevision, &pin.deletionRevision, &sourceDatabaseID); err != nil ||
+		sourceDatabaseID != databaseID {
+		pin.close()
+		return nil
+	}
+	return pin
+}
+
+// openSessionExportUsageCache verifies that pin is snapshot-consistent with tx
+// and takes ownership of it. Returns nil (closing pin) whenever the cache
+// belongs to another database or has absorbed mutations newer than tx.
+func (db *DB) openSessionExportUsageCache(
+	ctx context.Context,
+	tx *sql.Tx,
+	pin *sessionExportUsageCachePin,
+	databaseID string,
+	pricingRows []export.EffectivePricingRow,
+	pricingDigest string,
+) *sessionExportUsageCache {
+	if pin == nil {
+		return nil
+	}
+	if tx == nil || databaseID == "" || pin.databaseID != databaseID {
+		pin.close()
+		return nil
+	}
+	cacheTx := pin.tx
+	failCleanup := pin.close
+	txChangeRev, err := archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change")
+	if err != nil || txChangeRev == 0 {
 		failCleanup()
 		return nil
 	}
-	// If the cache already reflects archive writes or deletions committed after
-	// tx's snapshot, fall back to raw tx so strict snapshot isolation holds.
+	txDeletionRev, err := archiveJournalRevision(ctx, tx, archiveMetadataSessionDeletionRevisionKey, "session deletion")
+	if err != nil {
+		failCleanup()
+		return nil
+	}
+	cacheMutationRev, cacheDeletionRev := pin.mutationRevision, pin.deletionRevision
+	// Pinning the cache first keeps it at or behind tx. A cache ahead of tx
+	// means the archive was replaced or written without the cache ordering,
+	// so fall back to raw tx to keep strict snapshot isolation.
 	if cacheMutationRev > txChangeRev || cacheDeletionRev > txDeletionRev {
 		failCleanup()
 		return nil
@@ -215,15 +283,23 @@ func (db *DB) openSessionExportUsageCache(
 		failCleanup()
 		return nil
 	}
+	var zoneSessions int
+	if err := cacheTx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM usage_rollup_installs WHERE timezone_id = ?`, zoneID,
+	).Scan(&zoneSessions); err != nil {
+		failCleanup()
+		return nil
+	}
 
 	resolver := export.NewPricingResolverWithDigest(pricingRows, pricingDigest)
 	return &sessionExportUsageCache{
 		tx:                cacheTx,
-		ownedDB:           ownedDB,
-		lease:             lease,
-		releaseInMemory:   releaseInMemory,
+		ownedDB:           pin.ownedDB,
+		lease:             pin.lease,
+		releaseInMemory:   pin.releaseInMemory,
 		zoneID:            zoneID,
 		hasAnyExceptions:  hasAnyExceptions,
+		zoneSessions:      zoneSessions,
 		dirty:             dirty,
 		pricingIdentities: newUsagePricingIdentities(resolver),
 	}
@@ -483,10 +559,14 @@ func (db *DB) attachSessionExportUsageWithCache(
 	if txCache != nil {
 		if !txCache.usageCacheTried {
 			txCache.usageCacheTried = true
-			if tx, ok := q.(*sql.Tx); ok && txCache.identity.databaseID != "" {
+			pin := txCache.usageCachePin
+			txCache.usageCachePin = nil
+			if tx, ok := q.(*sql.Tx); ok {
 				txCache.usageCache = db.openSessionExportUsageCache(
-					ctx, tx, txCache.identity.databaseID, pricingRows, pricingDigest,
+					ctx, tx, pin, txCache.identity.databaseID, pricingRows, pricingDigest,
 				)
+			} else {
+				pin.close()
 			}
 		}
 		usageCache = txCache.usageCache
@@ -838,8 +918,8 @@ func (c *sessionExportUsageCache) loadBulkUsageCache(
 func (c *sessionExportUsageCache) loadRollupCache(
 	ctx context.Context, sessionIDs []string,
 ) (*sessionExportBulkUsageCache, error) {
-	instCap := 32768
-	rollupCap := 65536
+	instCap := c.zoneSessions
+	rollupCap := c.zoneSessions * 2
 	if sessionIDs != nil {
 		instCap = len(sessionIDs)
 		rollupCap = len(sessionIDs) * 2

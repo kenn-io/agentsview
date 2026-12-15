@@ -169,7 +169,7 @@ func TestConversationExportRepositoryTouches(t *testing.T) {
 	assert.Equal(t, refs, streamed)
 }
 
-func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
+func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -200,8 +200,7 @@ func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
 	require.NoError(t, err)
 	for _, change := range page.Changes {
 		if change.Type == "tool_summary" {
-			require.Len(t, change.Repositories, 1)
-			assert.Equal(t, refs[0].Identity.Key, change.Repositories[0].Identity.Key)
+			assert.Empty(t, change.Repositories, "a stored local touch is not evidence of the folder the call ran in")
 			return
 		}
 	}
@@ -221,6 +220,7 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
 	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
+	assert.True(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact)
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
@@ -589,6 +589,13 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
 	}
+	resolvedSession := func(t *testing.T, database *db.DB, id string) {
+		t.Helper()
+		require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+			SessionID: id, Project: "app", Machine: "local", RootPath: filepath.Join(root, "app"),
+			GitRemote: "https://example.com/app.git", ObservedAt: time.Now(),
+		}))
+	}
 
 	t.Run("structured path extraction", func(t *testing.T) {
 		database := openTestDB(t)
@@ -632,7 +639,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			write := pendingWrite{
 				sess: parser.ParsedSession{
 					ID: "antigravity-cli:s1", Agent: parser.AgentAntigravityCLI, Machine: "local",
-					Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+					Project: "app", Cwd: appDir, StartCwd: appDir, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 					MessageCount: 4, UserMessageCount: 2,
 				},
 				msgs: []parser.ParsedMessage{
@@ -657,6 +664,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 			require.Zero(t, outcome.failedSessions)
 			require.Equal(t, 1, outcome.writtenSessions)
+			resolvedSession(t, database, write.sess.ID)
 
 			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
 				Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour),
@@ -710,6 +718,7 @@ func TestObserveRepositoryTouchesAntigravityCLI(t *testing.T) {
 		})
 		t.Cleanup(engine.Close)
 		engine.SyncAll(t.Context(), nil)
+		resolvedSession(t, database, "antigravity-cli:"+convID)
 
 		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{
@@ -824,6 +833,25 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		}
 	})
 
+	t.Run("completed patch keeps script touch order", func(t *testing.T) {
+		database := openTestDB(t)
+		e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+		t.Cleanup(e.Close)
+		for _, wait := range []bool{false, true} {
+			t.Run(fmt.Sprintf("wait=%t", wait), func(t *testing.T) {
+				script := fmt.Sprintf(`const path = "app/main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({ cmd: "make", workdir: %q });`, filepath.Join(root, "lib"))
+				msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "exec", Category: "Bash", InputJSON: script}}}}
+				if wait {
+					msgs = append(msgs, db.Message{ToolCalls: []db.ToolCall{{ToolName: "wait"}}})
+				}
+				msgs = append(msgs, db.Message{SourceSubtype: parser.SourceSubtypeCodexPatchEvent, ToolCalls: []db.ToolCall{{ToolName: "apply_patch", Category: "Edit", FilePath: "app/main.go"}}})
+				require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "cx", Agent: string(parser.AgentCodex), Machine: "local", Cwd: root}, msgs))
+				assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[0]))
+				assert.Empty(t, msgs[len(msgs)-1].ToolCalls[0].RepositoryTouches)
+			})
+		}
+	})
+
 	t.Run("reporting attribution", func(t *testing.T) {
 		database := openTestDB(t)
 		require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
@@ -836,8 +864,8 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		write := pendingWrite{
 			sess: parser.ParsedSession{
 				ID: "codex-cm", Agent: parser.AgentCodex, Machine: "local",
-				Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(5 * time.Minute),
-				MessageCount: 6, UserMessageCount: 3,
+				Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(9 * time.Minute),
+				MessageCount: 13, UserMessageCount: 5,
 			},
 			msgs: []parser.ParsedMessage{
 				// Reply 1: tools.view_image in docs is read-only -> stays on resolved app.
@@ -855,6 +883,17 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 				{Ordinal: 5, Role: parser.RoleAssistant, Content: "patched", HasToolUse: true, Timestamp: start.Add(5 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":30}`), ToolCalls: []parser.ParsedToolCall{
 					{ToolUseID: "cx3", ToolName: "exec", Category: "Bash", InputJSON: "await tools.apply_patch(`*** Begin Patch\n*** Update File: ../docs/guide.md\n@@\n-a\n+b\n*** End Patch`);"},
 				}},
+				{Ordinal: 6, Role: parser.RoleUser, Content: "patch and test", Timestamp: start.Add(6 * time.Minute)},
+				{Ordinal: 7, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(7 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":40}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx4", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const path = "main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({cmd: "make", workdir: %q});`, libDir)},
+				}},
+				{Ordinal: 8, Role: parser.RoleAssistant, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, Timestamp: start.Add(7 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "patch4", ToolName: "apply_patch", Category: "Edit", FilePath: "main.go"}}},
+				{Ordinal: 9, Role: parser.RoleUser, Content: "patch and wait", Timestamp: start.Add(8 * time.Minute)},
+				{Ordinal: 10, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":50}`), ToolCalls: []parser.ParsedToolCall{
+					{ToolUseID: "cx5", ToolName: "exec", Category: "Bash", InputJSON: fmt.Sprintf(`const path = "main.go"; await tools.apply_patch("*** Begin Patch\n*** Update File: " + path + "\n@@\n-a\n+b\n*** End Patch"); await tools.exec_command({cmd: "make", workdir: %q});`, libDir)},
+				}},
+				{Ordinal: 11, Role: parser.RoleAssistant, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "wait5", ToolName: "wait"}}},
+				{Ordinal: 12, Role: parser.RoleAssistant, SourceSubtype: parser.SourceSubtypeCodexPatchEvent, HasToolUse: true, Timestamp: start.Add(9 * time.Minute), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "patch5", ToolName: "apply_patch", Category: "Edit", FilePath: "main.go"}}},
 			},
 		}
 		outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
@@ -870,7 +909,7 @@ func TestObserveRepositoryTouchesCodexCodeMode(t *testing.T) {
 		for _, row := range day.Hours[12].Usage.ByProject {
 			got[row.Project] += row.OutputTokens
 		}
-		assert.Equal(t, map[string]int64{"app": 10, "lib": 20, "docs": 30}, got)
+		assert.Equal(t, map[string]int64{"app": 10, "lib": 110, "docs": 30}, got)
 	})
 }
 
@@ -892,7 +931,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codexWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -905,7 +944,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	claudeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "claude-usage-ro", Agent: parser.AgentClaude, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -918,7 +957,7 @@ func TestUsageOnlyReadOnlyUpgradeAfterCheckoutDeleted(t *testing.T) {
 	codeModeWrite := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "codex-cm-usage-ro", Agent: parser.AgentCodex, Machine: "local",
-			Project: "app", Cwd: appDir, StartedAt: start, EndedAt: start.Add(2 * time.Minute),
+			Project: "app", Cwd: appDir, StartCwd: appDir, GitRemote: "https://example.com/app.git", StartedAt: start, EndedAt: start.Add(2 * time.Minute),
 			MessageCount: 2, UserMessageCount: 1,
 		},
 		msgs: []parser.ParsedMessage{
@@ -1029,7 +1068,7 @@ func TestUsageOnlyFullRebuildRestoresReadOnlyAfterCheckoutDeleted(t *testing.T) 
 	assert.Equal(t, map[string]int64{"app": 19}, got)
 }
 
-func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T) {
+func TestRenamedRepositoryRemoteKeepsStoredTouchUnknown(t *testing.T) {
 	ctx := t.Context()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
@@ -1048,7 +1087,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	write := pendingWrite{
 		sess: parser.ParsedSession{
 			ID: "rename-sess", Agent: parser.AgentClaude, Machine: "local",
-			Project: "repo", Cwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
+			Project: "repo", Cwd: repo, StartCwd: repo, StartedAt: start, EndedAt: start.Add(3 * time.Minute),
 		},
 		msgs: []parser.ParsedMessage{
 			{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
@@ -1067,6 +1106,9 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	engine.clearResyncDiscoveryCaches()
 	require.Zero(t, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).failedSessions)
 
+	// The live checkout's new remote updates the session. The file the
+	// session read keeps that remote as unknown, since the transcript never
+	// recorded it.
 	snaps, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"rename-sess"})
 	require.NoError(t, err)
 	assert.Equal(t, "example.com/org/new-name", snaps["rename-sess"].NormalizedRemote)
@@ -1074,6 +1116,7 @@ func TestRenamedRepositoryRemoteReconcilesSnapshotTouchesAndExport(t *testing.T)
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/org/new-name")
 	assert.NotContains(t, touches[1], "example.com/org/old-name")
+	assert.Contains(t, touches[1], `"resolution":"unknown"`)
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{

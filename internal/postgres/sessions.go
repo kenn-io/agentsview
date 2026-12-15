@@ -132,7 +132,7 @@ const pgSessionBaseCols = `id, project, project_assigned, machine, agent,
 	missing_verification_count, duplicate_prompt_count,
 	no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity, parser_malformed_lines, is_truncated,
 	secret_leak_count, secrets_rules_version,
 	deleted_at, deletion_cause, termination_status, transcript_revision,
@@ -225,7 +225,7 @@ func scanPGSessionWithExtras(
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity, &s.ParserMalformedLines, &s.IsTruncated,
 		&s.SecretLeakCount, &s.SecretsRulesVersion,
 		&deletedAt, &s.DeletionCause, &s.TerminationStatus, &s.TranscriptRevision,
@@ -493,6 +493,9 @@ func (s *Store) ListSessions(
 
 	exclusions.LoadChildren(ctx, s.pg, f, s.sessionDialect(), total)
 	page := db.BuildSessionPage(sessions, total, f, rs, s.EncodeCursor)
+	if err := db.LoadSessionModels(ctx, s.pg, dialect, page.Sessions); err != nil {
+		return db.SessionPage{}, err
+	}
 	page.ExclusionCounts = exclusions
 	return page, nil
 }
@@ -1210,8 +1213,7 @@ func (s *Store) GetMachines(
 	return machines, rows.Err()
 }
 
-// GetBranches mirrors db.DB.GetBranches: distinct (project, branch) pairs,
-// including the empty no-branch value, scoped to root sessions with messages.
+// GetBranches mirrors the stable qualified branch metadata contract.
 func (s *Store) GetBranches(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
@@ -1239,18 +1241,62 @@ func (s *Store) GetBranches(
 
 	branches := []db.BranchInfo{}
 	for rows.Next() {
-		var bi db.BranchInfo
-		if err := rows.Scan(&bi.Project, &bi.Branch); err != nil {
+		var branch db.BranchInfo
+		if err := rows.Scan(&branch.Project, &branch.Branch); err != nil {
 			return nil, fmt.Errorf("scanning branch: %w", err)
 		}
-		bi.Token = db.EncodeBranchFilterToken(bi.Project, bi.Branch)
-		branches = append(branches, bi)
+		branch.Token = db.EncodeBranchFilterToken(branch.Project, branch.Branch)
+		branches = append(branches, branch)
 	}
 	return branches, rows.Err()
 }
 
 func (s *Store) GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error) {
 	return db.MatchingMachineIDs(ctx, s.pg, db.PostgresQueryDialect(), candidates)
+}
+
+// SearchBranchNames mirrors db.DB.SearchBranchNames for PostgreSQL.
+func (s *Store) SearchBranchNames(
+	ctx context.Context, query db.BranchQuery,
+) (db.BranchResult, error) {
+	query = db.NormalizeBranchQuery(query)
+	q := `SELECT git_branch FROM sessions
+		WHERE message_count > 0
+		  AND deleted_at IS NULL`
+	pb := &paramBuilder{}
+	if query.Scope == db.BranchScopeRoots {
+		q += " AND relationship_type NOT IN ('subagent', 'fork')"
+	}
+	if query.ExcludeOneShot {
+		if !query.ExcludeAutomated {
+			q += " AND (user_message_count > 1 OR is_automated = TRUE)"
+		} else {
+			q += " AND user_message_count > 1"
+		}
+	}
+	if query.ExcludeAutomated {
+		q += " AND is_automated = FALSE"
+	}
+	if len(query.Projects) > 0 {
+		q += " AND project IN " + pgInPlaceholders(query.Projects, pb)
+	}
+	if len(query.ExcludeProjects) > 0 {
+		q += " AND project NOT IN " + pgInPlaceholders(query.ExcludeProjects, pb)
+	}
+	if query.Search != "" {
+		q += ` AND git_branch ILIKE ` + pb.add(
+			"%"+db.EscapeLikePattern(query.Search)+"%") + ` ESCAPE '\'`
+	}
+	limitPlaceholder := pb.add(query.Limit + 1)
+	q += ` GROUP BY git_branch
+		ORDER BY MAX(COALESCE(ended_at, started_at, created_at)) DESC NULLS LAST, git_branch
+		LIMIT ` + limitPlaceholder
+	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
+	if err != nil {
+		return db.BranchResult{}, fmt.Errorf("querying branches: %w", err)
+	}
+	defer rows.Close()
+	return db.ScanBranchResult(rows, query)
 }
 
 // GetSessionTreeMarker reads the parent and direct children in one query.

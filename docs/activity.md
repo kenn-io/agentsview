@@ -4,7 +4,7 @@ description: Activity, concurrency, and session-time reporting in AgentsView
 ---
 
 Use **Activity** to see when agents ran, how much work overlapped, and what it
-cost, and break down a period by project, model, agent, machine, or session.
+cost, and break down a period by project, model, agent, branch, or session.
 Open it from the **Activity** button in the header or go directly to
 `/activity`.
 
@@ -13,6 +13,10 @@ Open it from the **Activity** button in the header or go directly to
 AgentsView builds the report from timestamped session activity and usage rows.
 By default, it includes one-shot and automated sessions, and you can narrow the
 results with the page controls.
+
+The CLI report follows the configured [default remote](/docs/configuration/#default-remote-reads).
+Use `--local`, `--server`, or `--server-token-file` to select a target.
+`--offline` selects the local archive unless a remote target is explicit.
 
 On a local archive, reopening an ended range reuses its finished report while
 later sessions sync. Changes to report sessions, matching Claude usage, pricing,
@@ -33,13 +37,15 @@ wider than Activity can represent.
 You can also scope the report with these filters:
 
 - **Project.** Typeahead project filter.
+- **Branch.** Searchable Git branch filter. Selecting a branch name matches that
+  branch across projects unless a **Project** filter is also active.
 - **Agent.** Dropdown of all agents present in the activity data.
 - **Machine.** Dropdown of synced machine names.
 - **Automation.** **All Sessions**, **Interactive**, or **Automated**.
 
 AgentsView writes your filter and range state to the URL using query parameters
-such as `preset`, `date`, `from`, `to`, `window_days`, `project`, `agent`,
-`machine`, and `automation`.
+such as `preset`, `date`, `from`, `to`, `window_days`, `project`, `git_branch`,
+`agent`, `machine`, and `automation`.
 
 ## Summary cards
 
@@ -62,10 +68,11 @@ sessions, so **Total Cost** lines up with `agentsview report usage daily` for
 the same day and timezone. Usage rows that recur across related sessions are
 deduplicated before totaling, following the same rule the Usage page applies.
 
-Subagents include native child sessions, externally linked runs, and
-non-automated parentless `claude -p`, `codex exec`, or Grok headless runs. Muse
-Personal delegated runs and subagent runs are Subagents too. Delegated runs are
-`runtime.browser_input`, or plain `runtime` whose first user message has
+Subagents include native child sessions, Claude sessions recorded as
+subprocesses, externally linked runs, and non-automated parentless `claude -p`,
+`codex exec`, or Grok headless runs. Muse Personal delegated runs and subagent
+runs are Subagents too. Delegated runs are `runtime.browser_input`, or plain
+`runtime` whose first user message has
 `Carry out this assignment end to end, then report the result.` or
 `## Task and updates` as its whole first line; they record no parent. A subagent
 run is plain `runtime` whose first user message has the
@@ -141,10 +148,12 @@ above the chart shows the bucket size and the total for the selected range.
 
 User messages count only interactive conversations, excluding automated runs and
 subagent instructions. Assistant messages include all sessions selected by the
-page filters. Both counts exclude system entries and tool results. Assistant
-messages can contain tool calls or thinking; they represent transcript messages,
-not completed turns. Messages without timestamps cannot appear on the chart.
-Hover over a bucket in either message view to compare both counts.
+page filters. Both counts exclude system entries, tool results, stop-hook
+replies, and T3 Code deliveries. Assistant messages can contain tool calls or
+thinking; they represent transcript messages, not completed turns. Messages
+without timestamps cannot appear on the chart.
+Hover over a bucket in either message view to compare both counts. A Claude
+fork marked with `forkedFrom` counts only the prompts it wrote itself.
 
 ![Activity showing assistant-message frequency](/docs/assets/generated/screenshots/activity-message-frequency.png)
 
@@ -192,10 +201,13 @@ but timestamped activity was unavailable.
 
 ## Breakdowns
 
-The **Breakdown** panel ranks activity by **Project**, **Model**, and **Agent**.
-Toggle between **Agent-min** and **Cost** to change the metric, and use the
-stacked bars to compare interactive, subagent, and automated contributions. Each
-session contributes to exactly one segment.
+The **Breakdown** panel ranks activity by **Project**, **Model**, **Agent**, and
+**Branch**. Toggle between **Agent-min** and **Cost** to change the metric, and
+use the stacked bars to compare interactive, subagent, and automated
+contributions. Each session contributes to exactly one segment. The **Branch**
+breakdown lists each `(project, branch)` pair, naming the top 39 pairs and
+summing the rest under **Other**; use the **Branch** filter to inspect any
+branch outside the top 39.
 
 ![Weekly Activity breakdowns](/docs/assets/generated/screenshots/activity-breakdowns.png)
 

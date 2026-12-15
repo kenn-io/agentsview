@@ -27,7 +27,8 @@ By default, `hour`, `day`, and `digest` use schema version 3, and you can also
 pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
 evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code, Codex,
-and Antigravity CLI replies to repositories their tools touched. Versions 1, 2,
+and Antigravity CLI replies to repositories their tools touched. Schema 9 keeps
+schema 8's attribution and adds optional start folder attribution. Versions 1, 2,
 and 4 are no longer available. Any unsupported schema version fails before the
 command opens the archive or writes output. If your integration is pinned to
 version 1 or 2, update it to version 3; if it is pinned to version 4, update it
@@ -46,26 +47,28 @@ project.
 - A tool call's working directory counts before its file target, and a relative
   file target resolves against that working directory. A directory change in
   command text alone does not count.
-- Sync saves repository identity with each tool call while the checkout exists,
-  so a later export still includes a deleted worktree. On reparse, a verified
-  checkout adopts its current remote, and a newly discovered nested checkout
-  replaces its parent. A checkout deleted before sync first saw it cannot be
-  identified.
-- The upgrade reparses affected Claude, Codex, and Antigravity CLI sessions in
-  place. Sessions whose source or checkout is gone stay under the starting
-  repository.
+- Sync saves the branch, remote, and worktree it finds in a session's checkout,
+  and repository evidence with each tool call while the checkout exists. A
+  saved remote can remain available after the checkout is deleted.
+  A checkout deleted before sync first saw it supplies no touch evidence.
+- The upgrade reparses affected Claude, Codex, Grok, OpenCode-family, Crush,
+  Devin, and Antigravity CLI sessions in place. A session whose source is gone
+  keeps its stored evidence.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
-- Repositories without a configured remote, or with an ambiguous one, appear as
-  "Local repository" with distinct project keys. A unique local saved name and
-  identity retain the schema 7 project key. Schema 8 cannot restore a missing
-  name-to-identity pair for old data or checkouts deleted before sync.
+- Verified session repositories without a configured remote appear as
+  "Local repository" with opaque project keys. An ambiguous remote remains
+  ambiguous. A local touch saved since data version 229 counts under its
+  repository; one not re-read since, including one whose transcript is gone,
+  remains unknown. A unique local saved name and identity retain the schema 7
+  project key. Schema 8 cannot restore a
+  missing name-to-identity pair for old data or checkouts deleted before sync.
   Ambiguous names, imported identities, and repositories without a saved match
   use a generic key; a checkout that later gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
   Windows drive path recorded on another platform stays under the session's
-  project. Sessions imported through artifact folder sync keep the repository
-  identity their origin saved.
+  project. Sessions imported through artifact folder sync retain saved remote
+  identities, while edits to local repositories remain unidentified.
 
 When a command succeeds, it writes exactly one canonical JSON document followed
 by one newline to stdout, and sends diagnostics to stderr. A malformed or future
@@ -171,7 +174,7 @@ conversation IDs separately. Mirrors apply the same reconciliation rule, and
 `key` remains the fingerprint for every conversation. A later fetch fills a
 missing conversation ID.
 
-Schemas 7 and 8 report Codex Cloud chats under `codex-cloud-account:<key>`.
+Schemas 7 through 9 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
 ChatGPT login downloads the same chats. `<key>` is the 32-character hex account
 key that AgentsView derives from the login's workspace and user IDs, and it
@@ -427,6 +430,18 @@ same SQLite transaction as activity and usage, and includes it in the hour
 digest. It never contains session IDs or raw filesystem paths. Empty hours carry
 an empty catalog, and standalone usage has no project identity.
 
+For a schema 9 export with `--by-machine`, repeat `--mark-start-folder PATH`
+to mark projects whose contributors all started in one of those exact local
+folders and were charged to their own project. Marked entries contain
+`start_folder_only: true` in the combined hour and local machine part. Remote
+machine parts remain unmarked. An absent field means the condition was not
+proven. Paths are not included in the export.
+The folders change hour and day digests, so pass the same ones to `hour`, `day`,
+and `digest`.
+Start-folder evidence currently comes from Claude Code and Codex sessions.
+Projects with contributions from other agents or sessions without stored start
+folders, including older sessions awaiting reparse, remain unmarked.
+
 A display label is **not a repository**, and different repositories can share
 the same label. Each cell key pairs a label with its contributors' saved
 evidence, as explained in [Project contributions](#project-contributions). A
@@ -438,11 +453,9 @@ either case. A known repository never lends its identity to another session that
 lacks evidence. Resolution applies to the whole project key for that hour, even
 across different models or buckets.
 
-When a live checkout changes its configured remote on disk, AgentsView updates
-the stored sessions and repository touches that recorded the old remote on that
-checkout. Repository URLs that an agent wrote into its own transcript stay
-fixed, and version 8 reporting exports attribute untouched replies to the
-checkout's renamed remote when a tool call in the same session confirms it.
+An eligible live checkout refresh can update a session's stored remote.
+Repository URLs recorded by the session source stay fixed. A remote refresh
+does not rewrite saved tool-call touches; a saved remote touch keeps its remote.
 
 Identities use the existing project identity fields: `key`, `kind`,
 `repository_key`, and, for `git_remote`, a credential-free `normalized_remote`.

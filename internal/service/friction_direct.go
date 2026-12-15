@@ -130,10 +130,23 @@ func (b *directBackend) FrictionFindings(
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex, ToolName: r.ToolName,
 			Label: r.Label, Text: r.Text, Evidence: r.Evidence, Title: r.Title,
 			Fingerprint: r.Fingerprint, OccurredAt: r.OccurredAt, Seq: r.Seq,
-			RulesVersion: r.RulesVersion,
+			RulesVersion: r.RulesVersion, Retry: r.Retry,
 		})
 	}
 	return page, nil
+}
+
+func (b *directBackend) FrictionErrorGroups(
+	ctx context.Context, sessionID string, limit int,
+) ([]db.FrictionErrorGroup, error) {
+	if err := validateFrictionFilter(nil, "", limit); err != nil {
+		return nil, err
+	}
+	reader, ok := b.db.(db.FrictionErrorGroupReader)
+	if !ok {
+		return nil, errors.New("friction error groups are not available from this backend")
+	}
+	return reader.FrictionErrorGroups(ctx, sessionID, limit)
 }
 
 func (b *directBackend) FrictionPatterns(

@@ -91,6 +91,7 @@ type daemonCommandDeps struct {
 	validateConfig             func(config.Config) error
 	checkDataVersion           func(context.Context, string) error
 	probeRecord                func(daemon.RuntimeRecord, string) (daemon.PingInfo, bool)
+	rawSyncStatusLines         func(context.Context, string, string, bool) []string
 	writableRuntime            func(context.Context, string, string) *DaemonRuntime
 	now                        func() time.Time
 }
@@ -117,6 +118,7 @@ func defaultDaemonCommandDeps() daemonCommandDeps {
 		validateConfig:      validateServeConfig,
 		checkDataVersion:    db.CheckDataVersion,
 		probeRecord:         probeDaemonRecord,
+		rawSyncStatusLines:  rawSyncStatusLines,
 		writableRuntime: func(ctx context.Context, dataDir, authToken string) *DaemonRuntime {
 			return FindWritableDaemonRuntime(ctx, dataDir, authToken)
 		},
@@ -632,12 +634,12 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 	if len(writable) > 1 {
 		fmt.Fprintln(w, "warning: multiple writable agentsview daemons are running; the single-writer invariant is violated.")
 		for _, rec := range writable {
-			writeDaemonRecordStatus(w, cfg, rec, deps)
+			writeDaemonRecordStatus(ctx, w, cfg, rec, deps)
 		}
 		return nil
 	}
 	if len(writable) == 1 {
-		writeDaemonRecordStatus(w, cfg, writable[0], deps)
+		writeDaemonRecordStatus(ctx, w, cfg, writable[0], deps)
 		return nil
 	}
 	if deps.writableRuntime != nil {
@@ -660,7 +662,7 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 }
 
 func writeDaemonRecordStatus(
-	w io.Writer, cfg config.Config, rec daemon.RuntimeRecord, deps daemonCommandDeps,
+	ctx context.Context, w io.Writer, cfg config.Config, rec daemon.RuntimeRecord, deps daemonCommandDeps,
 ) {
 	rt := daemonRuntimeFromRecord(rec)
 	compatErr := daemonRuntimeCompatibilityError(rt)
@@ -694,6 +696,11 @@ func writeDaemonRecordStatus(
 	}
 	for _, line := range serveStatusLines(rt) {
 		fmt.Fprintln(w, line)
+	}
+	if deps.rawSyncStatusLines != nil {
+		for _, line := range deps.rawSyncStatusLines(ctx, urlFromDaemonRuntime(rt), cfg.AuthToken, cfg.RawSyncUploadEnabled()) {
+			fmt.Fprintln(w, line)
+		}
 	}
 }
 

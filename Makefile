@@ -1,5 +1,21 @@
 .DEFAULT_GOAL := help
 
+# Run the Go toolchain directly, not through a version-manager shim named `go`.
+# scripts/lib/go-toolchain.sh explains why. A nested make or script inherits
+# AGENTSVIEW_GOROOT_BIN and PATH, so GOROOT is looked up once per top-level make.
+ifeq ($(origin AGENTSVIEW_GOROOT_BIN),undefined)
+AGENTSVIEW_GOROOT_BIN := $(shell goroot=$$(go env GOROOT 2>/dev/null) && [ "$$(printf %.1s "$$goroot")" = / ] && [ -x "$$goroot/bin/go" ] && printf '%s/bin' "$$goroot")
+ifneq ($(AGENTSVIEW_GOROOT_BIN),)
+export AGENTSVIEW_GOROOT_BIN
+export PATH := $(AGENTSVIEW_GOROOT_BIN):$(PATH)
+endif
+endif
+# GNU make before 4.4 does not pass exported variables to $(shell), so the
+# parse-time `go` calls below set PATH themselves. They use make's own PATH,
+# the one recipes get, so a `go` a caller put ahead of the toolchain on purpose
+# answers both. Apostrophes are escaped for the single-quoted assignment.
+GO_SHELL_PATH := $(if $(AGENTSVIEW_GOROOT_BIN),PATH='$(subst ','\'',$(PATH))'; export PATH;)
+
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -34,7 +50,7 @@ CUSTOM_GCL := ./custom-gcl
 # release is missing from the checksum database. `go tool` builds only the
 # pinned graph.
 KIT_TOOL := go tool -modfile=tools/go.mod
-GOEXE := $(shell go env GOEXE)
+GOEXE := $(shell $(GO_SHELL_PATH) go env GOEXE)
 PRICING_SNAPSHOT_FILE := internal/pricing/snapshot/litellm_snapshot.json.gz
 
 # sqlite-vec's cgo bindings #include "sqlite3.h". Without an override the
@@ -50,8 +66,8 @@ SQLITE_INCLUDE_DIR := .sqlite-include
 
 export CGO_CFLAGS := -O2 -g -I$(CURDIR)/$(SQLITE_INCLUDE_DIR) $(CGO_CFLAGS)
 
-GOPATH_FIRST := $(shell go env GOPATH | cut -d: -f1)
-AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
+GOPATH_FIRST := $(shell $(GO_SHELL_PATH) go env GOPATH | cut -d: -f1)
+AIR_BIN := $(shell $(GO_SHELL_PATH) if command -v air >/dev/null 2>&1; then command -v air; \
 	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/air" ]; then printf "%s" "$$(go env GOBIN)/air"; \
 	elif [ -x "$(GOPATH_FIRST)/bin/air" ]; then printf "%s" "$(GOPATH_FIRST)/bin/air"; \
 	fi)
@@ -62,14 +78,14 @@ AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
 # export. GOFLAGS=-trimpath=false opts out. Debuggers need a source mapping:
 # README.md#shared-go-build-cache.
 ifeq ($(origin GOFLAGS),undefined)
-GOFLAGS := $(shell go env GOFLAGS)
+GOFLAGS := $(shell $(GO_SHELL_PATH) go env GOFLAGS)
 endif
 ifeq ($(filter -trimpath -trimpath=%,$(GOFLAGS)),)
 override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-vercel-link docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-go build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -96,6 +112,11 @@ pricing-snapshot: sqlite-vec-header
 
 # Build the binary (debug, with embedded pricing snapshot and frontend)
 build: pricing-snapshot frontend
+	CGO_ENABLED=1 go build -tags fts5 -ldflags="$(LDFLAGS)" -o agentsview ./cmd/agentsview
+	@chmod +x agentsview
+
+# Build the Go binary without rebuilding the frontend (uses existing internal/web/dist or .keep stub)
+build-go: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go build -tags fts5 -ldflags="$(LDFLAGS)" -o agentsview ./cmd/agentsview
 	@chmod +x agentsview
 
@@ -255,17 +276,17 @@ dev: pricing-snapshot ensure-embed-dir check-air
 	"$(AIR_BIN)" -c .air.toml -- $(ARGS)
 
 # Run the Tauri desktop wrapper in development mode
-desktop-dev:
+desktop-dev: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:dev
 
 # Build desktop app bundles via Tauri
-desktop-build:
+desktop-build: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:build
 
 # Build only the macOS .app bundle (skip DMG packaging).
 # Skips updater artifact signing when TAURI_SIGNING_PRIVATE_KEY
 # is not set so local builds succeed without release keys.
-desktop-macos-app:
+desktop-macos-app: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:build:macos-app \
 		$(if $(TAURI_SIGNING_PRIVATE_KEY),,-- --config '{"bundle":{"createUpdaterArtifacts":false}}')
 	mkdir -p $(DESKTOP_DIST_DIR)/macos
@@ -275,7 +296,7 @@ desktop-macos-app:
 	@echo "macOS app bundle copied to $(DESKTOP_DIST_DIR)/macos/AgentsView.app"
 
 # Build macOS DMG installer
-desktop-macos-dmg:
+desktop-macos-dmg: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:build:macos-dmg
 	mkdir -p $(DESKTOP_DIST_DIR)/macos
 	rm -f $(DESKTOP_DIST_DIR)/macos/*.dmg
@@ -292,7 +313,7 @@ desktop-macos-dmg:
 
 # Build Windows NSIS installer bundle (.exe)
 # Run on Windows runner/host.
-desktop-windows-installer:
+desktop-windows-installer: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:build:windows
 	mkdir -p $(DESKTOP_DIST_DIR)/windows
 	rm -f $(DESKTOP_DIST_DIR)/windows/*.exe
@@ -325,7 +346,7 @@ desktop-windows-installer:
 
 # Build Linux AppImage bundle
 # Run on a Linux host.
-desktop-linux-appimage:
+desktop-linux-appimage: pricing-snapshot
 	cd desktop && npm ci && npm run tauri:build:linux \
 		$(if $(TAURI_SIGNING_PRIVATE_KEY),,-- --config '{"bundle":{"createUpdaterArtifacts":false}}')
 	cd desktop && bash scripts/repair-appimage-diricon.sh \
@@ -404,15 +425,14 @@ test-api-version: pricing-snapshot ensure-embed-dir
 
 # Run fast tests only
 test-short: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -short
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) $(TEST_ARGS) -short
 
 # CI test runner. Prints a compact log, writes go test JSON events to
-# gotestsum/<suite>.json for the CI flake monitor, and reruns failed tests up
-# to twice, recording the reruns in gotestsum/<suite>-reruns.txt.
+# gotestsum/<suite>.json for the CI flake monitor. Failed tests are not rerun:
+# one that depends on test order would pass when run alone.
 # Usage: $(call gotestsum,<suite>,<packages>) <go test flags>
 gotestsum = go tool gotestsum --format pkgname-and-test-fails --format-icons text \
-	--jsonfile gotestsum/$(1).json --rerun-fails=2 \
-	--rerun-fails-report gotestsum/$(1)-reruns.txt --packages "$(2)" --
+	--jsonfile gotestsum/$(1).json --packages "$(2)" --
 
 # Run the quarantined eval-ingest endpoint tests under their build tag.
 # Only internal/server contains evalingest-gated code; every other package is
@@ -487,14 +507,14 @@ TEST_SERVICE_MAKE = $(MAKE)
 bench-pg-usage: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) bench-pg-usage-run
 
-bench-pg-usage-run:
+bench-pg-usage-run: pricing-snapshot
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres \
 		-run '^$$' -bench 'BenchmarkPGUsage(Read|Refresh)' -benchmem -count=5
 
 test-postgres-tool-search: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) test-postgres-tool-search-run
 
-test-postgres-tool-search-run: ensure-embed-dir
+test-postgres-tool-search-run: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres -run '^($(POSTGRES_TOOL_SEARCH_TESTS))$$' -count=1 -timeout=10m
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./cmd/agentsview -run '^TestPGToolSearchIndexCommand$$' -count=1 -timeout=10m
 
@@ -506,7 +526,7 @@ postgres-down:
 test-postgres: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) test-postgres-run
 
-test-postgres-run: ensure-embed-dir
+test-postgres-run: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./cmd/agentsview \
 		-run 'TestHostedRuntimePreparation|TestHostedPricing|TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand|TestPGRawParityCommand' -count=1
 	CGO_ENABLED=1 go test -p 1 -tags "fts5,pgtest" -v ./internal/postgres/... ./internal/activity/... -count=1 -timeout=20m
@@ -552,7 +572,7 @@ clickhouse-down:
 test-clickhouse: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh clickhouse 9000 $(TEST_SERVICE_MAKE) test-clickhouse-run
 
-test-clickhouse-run: ensure-embed-dir
+test-clickhouse-run: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,chtest" -v ./internal/clickhouse/... ./internal/activity/... -count=1 -timeout=20m
 	CGO_ENABLED=1 go test -tags "fts5,chtest" -v ./internal/service -run '^TestPlanUsageCountsParity$$' -count=1
 
@@ -584,7 +604,7 @@ test-s3: pricing-snapshot ensure-embed-dir
 PROJECT_MAPPING_WORKSPACE_E2E_ENABLED ?= $(if $(E2E_PREBUILT_SERVER),,true)
 
 # Run Playwright E2E tests
-e2e:
+e2e: pricing-snapshot ensure-embed-dir
 	cd frontend && \
 		PROJECT_MAPPING_WORKSPACE_E2E_ENABLED="$(PROJECT_MAPPING_WORKSPACE_E2E_ENABLED)" \
 		npx playwright test $(E2E_ARGS)
@@ -709,18 +729,6 @@ docs-assets-branch:
 docs-generated-assets-branch:
 	bash docs/screenshots/update-generated-assets-branch.sh --source "$(CAPTURE_ASSETS)"
 
-# The agentsview.io project's root is docs/, so deploy from there. Without the
-# link, the Vercel CLI offers to create a new project instead.
-docs-vercel-link:
-	@grep -Eq '"projectName"[[:space:]]*:[[:space:]]*"agentsview\.io"' docs/.vercel/project.json 2>/dev/null || \
-		{ echo 'Link docs/ first: (cd docs && vercel link --project agentsview.io)' >&2; exit 1; }
-
-docs-deploy-staging: docs-vercel-link
-	cd docs && vercel deploy
-
-docs-deploy: docs-vercel-link
-	cd docs && vercel deploy --prod
-
 # Build release binary for current platform (CGO required for sqlite3)
 release: pricing-snapshot frontend
 	mkdir -p dist
@@ -760,6 +768,7 @@ help:
 	@echo "agentsview build targets:"
 	@echo ""
 	@echo "  build          - Build with embedded frontend"
+	@echo "  build-go       - Build Go binary without rebuilding frontend"
 	@echo "  build-release  - Release build (optimized, stripped)"
 	@echo "  homebrew       - Release build for Homebrew (BINDIR=dir, DISTRIBUTION=homebrew)"
 	@echo "  pricing-snapshot - Restore LiteLLM snapshot from artifact branch"
@@ -780,8 +789,8 @@ help:
 	@echo "  desktop-linux-appimage - Build Linux AppImage"
 	@echo "  desktop-app    - Alias for desktop-macos-app"
 	@echo ""
-	@echo "  test           - Run all tests"
-	@echo "  test-short     - Run fast tests only"
+	@echo "  test           - Run all tests (override with TEST_PACKAGES=... TEST_ARGS=...)"
+	@echo "  test-short     - Run fast tests only (override with TEST_PACKAGES=... TEST_ARGS=...)"
 	@echo "  bench-backends - Benchmark SQLite and PostgreSQL stores"
 	@echo "  bench-pg-usage - Run opt-in PostgreSQL usage benchmarks against PG16"
 	@echo "  bench-gate     - Run hot-path benchmarks for local comparison"

@@ -67,14 +67,15 @@ func usageWorkDeferred(ctx context.Context) bool {
 }
 
 type usagePreparedWindow struct {
-	claimDatabaseID string
-	claimZone       *usageZoneCoverage
-	snapshot        usageQuerySnapshot
-	installs        map[string]usageRollupInstall
-	journaled       bool
-	kind            usageQueryKind
-	installSeq      int64
-	timings         usageRollupRequestTimings
+	claimDatabaseID      string
+	claimZone            *usageZoneCoverage
+	snapshot             usageQuerySnapshot
+	installs             map[string]usageRollupInstall
+	journaled            bool
+	allowForwardInstalls bool
+	kind                 usageQueryKind
+	installSeq           int64
+	timings              usageRollupRequestTimings
 }
 
 // usageWindowObserver provides deterministic synchronization for tests.
@@ -455,8 +456,11 @@ func (db *DB) queryUsageRollups(
 			key += "|" + version
 		}
 	}
-	// Totals readers get one fresh journaled attempt after concurrent installs.
-	// Further conflicts use full-window preparation within the same budget.
+	// Totals readers retry on the fast journaled path before falling back to
+	// full-window preparation. Attempts 1-2 enforce strict install equality;
+	// later retries accept strictly forward same-pricing installs inside the
+	// read's pinned SQLite snapshot so continuous live sync cannot livelock
+	// a report into an internal error.
 	for attempt := 1; attempt <= usageFillMaxAttempts+1; attempt++ {
 		if attempt > 1 {
 			memo.drop(key)
@@ -467,7 +471,8 @@ func (db *DB) queryUsageRollups(
 		if attempt == 1 {
 			prepared, err = db.sharedUsageWindow(ctx, key, filter, kind, cursor)
 		} else {
-			prepared, err = db.prepareUsageWindow(ctx, filter, kind, cursor, attempt == 2 && kind.readsJournaledTotals(), filter.Progress)
+			useJournal := attempt <= 3 && kind.readsJournaledTotals()
+			prepared, err = db.prepareUsageWindow(ctx, filter, kind, cursor, useJournal, filter.Progress)
 		}
 		if err != nil {
 			if errors.Is(err, errUsageCacheSourceChanged) {
@@ -475,6 +480,9 @@ func (db *DB) queryUsageRollups(
 				continue
 			}
 			return usageQuerySnapshot{}, usageFactsResult{}, nil, err
+		}
+		if attempt >= 3 {
+			prepared.allowForwardInstalls = true
 		}
 		snapshot := prepared.snapshot
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
@@ -491,18 +499,19 @@ func (db *DB) queryUsageRollups(
 			filter.Progress("Reading cached daily totals")
 		}
 		var facts usageFactsResult
+		var usedForward bool
 		var queryErr error
 		if kind == usageQueryKindActivity {
 			var matching map[string]UsageSessionInfo
-			matching, queryErr = cache.usageRollupActivityQuery(ctx, snapshot, filter, prepared.installs)
+			matching, usedForward, queryErr = cache.usageRollupActivityQuery(ctx, prepared, filter, resolver)
 			facts.MatchingSessions = matching
 		} else {
-			facts, queryErr = cache.usageRollupQuery(ctx, prepared, filter, resolver, topSessionsLimit)
+			snapshot, facts, usedForward, queryErr = cache.usageRollupQueryWithSnapshot(ctx, prepared, filter, resolver, topSessionsLimit)
 		}
 		timings := prepared.timings
 		timings.read = time.Since(readStarted)
 		if queryErr == nil {
-			if prepared.claimZone != nil {
+			if prepared.claimZone != nil && !usedForward {
 				queryErr = cache.claimUsageZone(ctx, usageTimezoneIdentityFor(filter.Location(), nil), *prepared.claimZone, snapshot.ChangeRevision, snapshot.PricingIdentity, prepared.installs)
 				if queryErr != nil {
 					release()

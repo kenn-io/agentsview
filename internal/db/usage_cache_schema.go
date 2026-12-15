@@ -433,6 +433,7 @@ const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
 
 type usageCache struct {
 	db         *sql.DB
+	writer     *sql.DB
 	path       string
 	temporary  bool
 	databaseID string
@@ -445,6 +446,24 @@ type usageCache struct {
 	users       int
 	retiring    bool
 	retired     chan struct{}
+}
+
+func (cache *usageCache) writeDB() *sql.DB {
+	if cache.writer != nil {
+		return cache.writer
+	}
+	return cache.db
+}
+
+func (cache *usageCache) closeHandles() error {
+	var writerErr, dbErr error
+	if cache.writer != nil {
+		writerErr = cache.writer.Close()
+	}
+	if cache.db != nil {
+		dbErr = cache.db.Close()
+	}
+	return errors.Join(writerErr, dbErr)
 }
 
 type usageCacheProbe struct {
@@ -821,7 +840,7 @@ func publishUsageCache(
 		_ = removeUsageCacheFiles(temporaryPath)
 		return nil, false, err
 	}
-	if err := cache.db.Close(); err != nil {
+	if err := cache.closeHandles(); err != nil {
 		_ = removeUsageCacheFiles(temporaryPath)
 		return nil, false, err
 	}
@@ -923,9 +942,13 @@ func initializeUsageCache(
 	if err := os.Chmod(path, 0o600); err != nil {
 		return nil, fmt.Errorf("securing usage cache: %w", err)
 	}
+	writer, err := openUsageCacheWriter(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	failed = false
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
@@ -940,8 +963,13 @@ func openUsageCache(
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
+	writer, err := openUsageCacheWriter(ctx, path)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
@@ -955,6 +983,24 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 	if err := database.PingContext(ctx); err != nil {
 		_ = database.Close()
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
+	}
+	return database, nil
+}
+
+// openUsageCacheWriter returns a single-connection pool that serializes
+// in-process usage cache writes in Go so writers queue cleanly with context
+// cancellation instead of racing on SQLite's busy timeout or occupying reader
+// pool slots.
+func openUsageCacheWriter(ctx context.Context, path string) (*sql.DB, error) {
+	database, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
+	if err != nil {
+		return nil, fmt.Errorf("opening usage cache writer %s: %w", path, err)
+	}
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
+	if err := database.PingContext(ctx); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("opening usage cache writer %s: %w", path, err)
 	}
 	return database, nil
 }
@@ -1283,9 +1329,8 @@ func retireUsageCaches(
 		if cache.fill != nil {
 			cache.fill.Close()
 		}
-		var closeErr error
-		if cache.db != nil {
-			closeErr = cache.db.Close()
+		closeErr := cache.closeHandles()
+		if closeErr != nil {
 			errs = append(errs, closeErr)
 		}
 		var leaseErr error

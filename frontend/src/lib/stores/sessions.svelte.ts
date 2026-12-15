@@ -15,6 +15,8 @@ import type {
   DbProjectInfo as ProjectInfo,
   DbAgentInfo as AgentInfo,
 } from "../api/generated/index.js";
+import { BRANCH_LIST_SEP } from "../branchFilters.js";
+import { toggleListValue } from "../utils/lists.js";
 import { sync } from "./sync.svelte.js";
 import { events } from "./events.svelte.js";
 import { starred } from "./starred.svelte.js";
@@ -46,8 +48,13 @@ import {
   sidebarIndexRowToSession,
 } from "./sessionRows.js";
 import { router } from "./router.svelte.js";
-import { UUID_PATTERN, resolveSessionId, sessionLookupPartial } from "../utils/go-to-session.js";
+import {
+  isRawLookupInput,
+  resolveRawLookup,
+  sessionLookupPartial,
+} from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
+import { panelReads } from "../utils/limit.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -68,7 +75,6 @@ type MachineResolution = {
 };
 
 const SESSION_PAGE_SIZE = 500;
-const SIDEBAR_HYDRATION_CONCURRENCY = 6;
 const LIVE_REFRESH_DEBOUNCE_MS = 300;
 const SAFETY_NET_REFRESH_MS = 5 * 60 * 1000;
 const RECENTLY_DELETED_TTL_MS = 10_000;
@@ -95,6 +101,7 @@ class SessionsStore {
   // without the id changing.
   activeSessionLoadVersion: number = $state(0);
   activeSessionUsageVersion: number = $state(0);
+  navigationEpoch: number = $state(0);
   childSessions: Map<string, Session> = $state(new Map<string, Session>());
   nextCursor: string | null = $state(null);
   total: number = $state(0);
@@ -137,8 +144,6 @@ class SessionsStore {
   private machineResolution = $state<MachineResolution | null>(null);
   private sidebarHydrationInflightByVersion = new Map<number, Map<string, Promise<void>>>();
   private sidebarHydrationEpochByVersion = new Map<number, number>();
-  private sidebarHydrationQueue: Array<() => void> = [];
-  private sidebarHydrationActive = 0;
   private sidebarConsumers = 0;
   private sidebarLoadPromise: Promise<void> | null = null;
   private sidebarLoadSignature: string | null = null;
@@ -216,6 +221,7 @@ class SessionsStore {
       project: f.project || undefined,
       exclude_project: exclude,
       machine: f.machine || undefined,
+      git_branch: f.branch || undefined,
       agent: f.agent || undefined,
       termination: f.termination || undefined,
       date: f.date || undefined,
@@ -240,6 +246,7 @@ class SessionsStore {
   private resetPagination() {
     this.sessions = [];
     this.sidebarIndexIds = new Set();
+    this.sidebarIndexIdsVersion = 0;
     this.invalidateHydratedSessionDetails();
     this.details.clear();
     this.nextCursor = null;
@@ -414,6 +421,7 @@ class SessionsStore {
       this.pruneSidebarHydrationVersions(indexVersion);
       const rows = index.sessions.map((row) => sidebarIndexRowToSession(row));
       this.sidebarIndexIds = new Set(index.sessions.map((row) => row.id));
+      this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
       if (kept && !this.sidebarIndexIds.has(kept.id) && this.activeSession) rows.push(kept);
@@ -463,9 +471,20 @@ class SessionsStore {
   // this.sessions outside this set were appended out of position
   // (see loadSidebarPage / loadMore).
   private sidebarIndexIds: Set<string> = new Set();
+  private sidebarIndexIdsVersion = 0;
   hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(
     new Map<number, Map<string, Session>>(),
   );
+
+  /** Whether `id` was appended outside the loaded sidebar index pages. */
+  isAppendedSession(id: string): boolean {
+    return (
+      this.sidebarIndexIdsVersion === this.sidebarIndexVersion &&
+      this.sidebarIndexIds.size > 0 &&
+      this.byId.has(id) &&
+      !this.sidebarIndexIds.has(id)
+    );
+  }
 
   private pruneSidebarHydrationVersions(retainVersion: number) {
     for (const version of this.hydratedSessionsByVersion.keys()) {
@@ -485,6 +504,7 @@ class SessionsStore {
     }
   }
 
+  /** Visible rows share the background read limit, ahead of dashboard panels. */
   async hydrateVisibleSessions(ids: string[], version: number = this.sidebarIndexVersion) {
     const uniqueIds = [...new Set(ids)];
     const cache = this.hydratedSessionsByVersion.get(version) ?? new Map<string, Session>();
@@ -501,7 +521,7 @@ class SessionsStore {
         const existing = inflight.get(id);
         if (existing) return existing;
 
-        const promise = this.runSidebarHydration(async () => {
+        const request = async () => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -527,30 +547,18 @@ class SessionsStore {
             ) {
               this.markActiveSessionMissing(id, err);
             }
-          } finally {
-            inflight.delete(id);
           }
-        });
+        };
+        const promise = panelReads
+          .run(request, signal, { front: true })
+          .catch((err: unknown) => {
+            if (!signal.aborted) throw err;
+          })
+          .finally(() => inflight.delete(id));
         inflight.set(id, promise);
         return promise;
       }),
     );
-  }
-
-  private async runSidebarHydration(task: () => Promise<void>): Promise<void> {
-    if (this.sidebarHydrationActive >= SIDEBAR_HYDRATION_CONCURRENCY) {
-      await new Promise<void>((resolve) => {
-        this.sidebarHydrationQueue.push(resolve);
-      });
-    }
-
-    this.sidebarHydrationActive++;
-    try {
-      await task();
-    } finally {
-      this.sidebarHydrationActive--;
-      this.sidebarHydrationQueue.shift()?.();
-    }
   }
 
   private invalidateHydratedSessionDetails() {
@@ -854,13 +862,13 @@ class SessionsStore {
           this.markActiveSessionFound(id);
         }
       } catch (err) {
-        if (isNotFoundError(err) && UUID_PATTERN.test(id)) {
+        if (isNotFoundError(err) && isRawLookupInput(id)) {
           try {
             const { ids } = await SessionsService.getApiV1SessionIdsResolve(
               { partial: sessionLookupPartial(id), raw_suffix: true, limit: 2 },
               { signal },
             );
-            const result = resolveSessionId(id, ids, ids.length >= 2);
+            const result = resolveRawLookup(ids);
             if (
               result.kind === "resolved" &&
               result.id !== id &&
@@ -1061,6 +1069,7 @@ class SessionsStore {
   }
 
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
+    this.navigationEpoch++;
     const list = filter ? this.sessions.filter(filter) : this.sessions;
     if (list.length === 0) return;
     const idx = list.findIndex((s) => s.id === this.activeSessionId);
@@ -1143,6 +1152,25 @@ class SessionsStore {
       : [this.filters.machine];
   }
 
+  setBranchFilters(values: string[]) {
+    this.filters.branch = values.join(BRANCH_LIST_SEP);
+    this.setActiveSession(null);
+    void this.load();
+  }
+
+  toggleBranchFilter(token: string) {
+    this.setBranchFilters(
+      toggleListValue(this.filters.branch, token, BRANCH_LIST_SEP)
+        .split(BRANCH_LIST_SEP)
+        .filter(Boolean),
+    );
+  }
+
+  get selectedBranches(): string[] {
+    if (!this.filters.branch) return [];
+    return this.filters.branch.split(BRANCH_LIST_SEP);
+  }
+
   setAgentFilter(agent: string) {
     if (this.filters.agent === agent) {
       this.filters.agent = "";
@@ -1212,6 +1240,20 @@ class SessionsStore {
     void this.load();
   }
 
+  /** Sets the session-kind switches in one list load. */
+  setSessionKindFilters(next: {
+    includeOneShot: boolean;
+    includeAutomated: boolean;
+    automatedFilterSet: boolean;
+  }) {
+    this.filters.includeOneShot = next.includeOneShot;
+    this.filters.includeAutomated = next.includeAutomated;
+    this.filters.automatedFilterSet = next.automatedFilterSet;
+    this.setActiveSession(null);
+    this.invalidateFilterCaches();
+    void this.load();
+  }
+
   setTerminationFilter(termination: string) {
     this.filters.termination = termination;
     this.setActiveSession(null);
@@ -1275,6 +1317,7 @@ class SessionsStore {
     const f = this.filters;
     return !!(
       f.machine ||
+      f.branch ||
       f.agent ||
       f.termination ||
       f.recentlyActive ||
@@ -1636,7 +1679,6 @@ class SessionsStore {
         (this.sidebarHydrationEpochByVersion.get(version) ?? 0) + 1,
       );
     }
-    for (const resume of this.sidebarHydrationQueue.splice(0)) resume();
   }
 
   dispose() {

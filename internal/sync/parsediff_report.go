@@ -136,6 +136,7 @@ const (
 	FieldParentSessionID      = "parent_session_id"
 	FieldRelationshipType     = "relationship_type"
 	FieldSourceSessionID      = "source_session_id"
+	FieldForkedFromSessionID  = "forked_from_session_id"
 	FieldSourceVersion        = "source_version"
 	FieldTranscriptFidelity   = "transcript_fidelity"
 	FieldGroupKey             = "group_key"

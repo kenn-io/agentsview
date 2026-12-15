@@ -28,6 +28,49 @@ func PlatformKey(value string) string {
 	return strings.ToLower(value)
 }
 
+// ClaimEntry records one file entry path and rejects the collisions that
+// make a manifest unmaterializable: two entries claiming one logical
+// location, exactly or under case-insensitive platform comparison, and one
+// file path doubling as a parent directory of another. Detection works from
+// maps of already-claimed locations keyed by PlatformKey, so the outcome
+// never depends on entry order and case-only spellings share one key. The
+// maps change only when the claim succeeds: every ancestor is checked before
+// anything is recorded, so a caller may continue after a rejected claim. The
+// returned errors carry no package prefix; callers add their own sentinel.
+func ClaimEntry(entryPath string, filePaths, directoryPaths map[string]string) error {
+	key := PlatformKey(entryPath)
+	if other, ok := filePaths[key]; ok {
+		if other == entryPath {
+			return fmt.Errorf("duplicate manifest path %q", entryPath)
+		}
+		return fmt.Errorf("manifest path %q differs from %q only by letter case", entryPath, other)
+	}
+	if descendant, ok := directoryPaths[key]; ok {
+		return fmt.Errorf("manifest file path %q is also a parent directory of %q", entryPath, descendant)
+	}
+	for ancestor := key; ; {
+		slash := strings.LastIndex(ancestor, "/")
+		if slash <= 0 {
+			break
+		}
+		ancestor = ancestor[:slash]
+		if file, ok := filePaths[ancestor]; ok {
+			return fmt.Errorf("manifest file path %q is also a parent directory of %q", file, entryPath)
+		}
+	}
+	filePaths[key] = entryPath
+	for ancestor := key; ; {
+		slash := strings.LastIndex(ancestor, "/")
+		if slash <= 0 {
+			return nil
+		}
+		ancestor = ancestor[:slash]
+		if _, ok := directoryPaths[ancestor]; !ok {
+			directoryPaths[ancestor] = entryPath
+		}
+	}
+}
+
 // Validate enforces the cross-platform relative-path contract used by capture
 // plans and raw manifests.
 func Validate(value string, maxBytes int) error {

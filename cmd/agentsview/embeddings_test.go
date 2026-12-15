@@ -297,6 +297,31 @@ func TestVectorDocumentEncoderSetWiresBuildTokenBudget(t *testing.T) {
 	}, settings)
 }
 
+func TestVectorDocumentEncoderSetFillsLoopbackOllamaCPUSized(t *testing.T) {
+	dataDir := testDataDir(t)
+	writeTestConfig(t, dataDir, `
+[vector]
+enabled = true
+
+[vector.embeddings]
+model = "test-model"
+dimension = 3
+
+[vector.embeddings.servers.local]
+endpoint = "http://localhost:11434/v1"
+`)
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+
+	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
+	require.NoError(t, err)
+
+	assert.Equal(t, vector.EncodeSettings{
+		BatchSize:   8,
+		Concurrency: 1,
+	}, encoders.ByName["local"].Settings)
+}
+
 func TestRecallVectorGenerationExtendsExtractionFingerprint(t *testing.T) {
 	cfg := config.VectorEmbeddingsConfig{
 		Model: "embed-model", Dimension: 3, MaxInputChars: 4000,

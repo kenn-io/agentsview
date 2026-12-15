@@ -21,13 +21,14 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#ec160a21c8dadf436d72d5da2bf990e6f9aa2451",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#654440a5ff854d0d170a45d1ac25a43a24f6c787",
     "@lucide/svelte": "1.64.0",
     "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",
     "d3-scale": "4.0.2",
     "d3-shape": "3.2.0",
     "d3-time": "3.1.0",
+    "diff": "8.0.3",
     "dompurify": "3.5.0",
     "eventsource": "^5.0.0",
     "eventsource-parser": "^4.0.0",

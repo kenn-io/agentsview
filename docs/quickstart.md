@@ -72,15 +72,26 @@ command -v agentsview
 agentsview --version
 ```
 
-### pip / uvx
+### Python (PyPI)
+
+Install the standalone CLI from [PyPI](https://pypi.org/project/agentsview/)
+with `uv` or `pip`:
 
 ```bash
-pip install agentsview    # install permanently
-uvx agentsview            # or run without installing
+uv tool install agentsview   # or: pip install agentsview
 ```
 
-PyPI publishes platform-specific wheels for Linux (x86_64, aarch64), macOS
-(x86_64, arm64), and Windows (x86_64, arm64).
+To run AgentsView without installing it, use `uvx agentsview`.
+
+PyPI has wheels for macOS 14 or newer, glibc-based Linux, and Windows, each
+on x86-64 and ARM64. They need Python 3.9 or newer.
+
+Upgrade with the same tool. `agentsview update` would replace the binary
+without telling `uv` or `pip`.
+
+```bash
+uv tool upgrade agentsview   # or: pip install --upgrade agentsview
+```
 
 ### Shell script
 
@@ -115,7 +126,7 @@ the standalone install directory first in `PATH` to select it.
 
 ### Build from source
 
-Building from source requires Go 1.27.4+ with CGO and Node.js 24.22.1 or a
+Building from source requires Go 1.27.5+ with CGO and Node.js 24.22.1 or a
 later 24.x release, or 26.12.1 or later:
 
 ```bash

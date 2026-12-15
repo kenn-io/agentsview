@@ -1,5 +1,47 @@
 components:
   schemas:
+    ActivityBranchKeyMinutes:
+      additionalProperties: false
+      properties:
+        agent_minutes:
+          format: double
+          type: number
+        automated_agent_minutes:
+          format: double
+          type: number
+        automated_cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        branch:
+          type: string
+        cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        interactive_agent_minutes:
+          format: double
+          type: number
+        interactive_cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        project:
+          type: string
+        project_key:
+          type: string
+        subagent_agent_minutes:
+          format: double
+          type: number
+        subagent_cost:
+          $ref: "#/components/schemas/MoneyMoney"
+      required:
+        - project_key
+        - project
+        - branch
+        - agent_minutes
+        - cost
+        - automated_agent_minutes
+        - interactive_agent_minutes
+        - subagent_agent_minutes
+        - automated_cost
+        - interactive_cost
+        - subagent_cost
+      type: object
     ActivityBucket:
       additionalProperties: false
       properties:
@@ -138,6 +180,10 @@ components:
           items:
             $ref: "#/components/schemas/ActivityKeyMinutes"
           type: array
+        by_branch:
+          items:
+            $ref: "#/components/schemas/ActivityBranchKeyMinutes"
+          type: array
         by_model:
           items:
             $ref: "#/components/schemas/ActivityKeyMinutes"
@@ -208,6 +254,7 @@ components:
         - by_project
         - by_model
         - by_agent
+        - by_branch
         - by_session
         - sessions_total
       type: object
@@ -610,6 +657,39 @@ components:
       required:
         - session_ids
       type: object
+    BranchTotal:
+      additionalProperties: false
+      properties:
+        branch:
+          type: string
+        cacheCreationTokens:
+          format: int64
+          type: integer
+        cacheReadTokens:
+          format: int64
+          type: integer
+        cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        inputTokens:
+          format: int64
+          type: integer
+        outputTokens:
+          format: int64
+          type: integer
+        project:
+          type: string
+        project_key:
+          type: string
+      required:
+        - project_key
+        - project
+        - branch
+        - inputTokens
+        - outputTokens
+        - cacheCreationTokens
+        - cacheReadTokens
+        - cost
+      type: object
     BranchesResponse:
       additionalProperties: false
       properties:
@@ -756,10 +836,21 @@ components:
         - selected_project_ids
         - include_regular
       type: object
+    ChromeSetupOutputBody:
+      additionalProperties: false
+      properties:
+        folder:
+          description: Extension folder to load unpacked in Chrome
+          type: string
+      required:
+        - folder
+      type: object
     ChromeStatusOutputBody:
       additionalProperties: false
       properties:
         connected:
+          type: boolean
+        launcher_program_missing:
           type: boolean
       required:
         - connected
@@ -1118,6 +1209,39 @@ components:
         - sessions
         - messages
       type: object
+    DbBranchBreakdown:
+      additionalProperties: false
+      properties:
+        branch:
+          type: string
+        cacheCreationTokens:
+          format: int64
+          type: integer
+        cacheReadTokens:
+          format: int64
+          type: integer
+        cost:
+          $ref: "#/components/schemas/MoneyMoney"
+        inputTokens:
+          format: int64
+          type: integer
+        outputTokens:
+          format: int64
+          type: integer
+        project:
+          type: string
+        project_key:
+          type: string
+      required:
+        - project_key
+        - project
+        - branch
+        - inputTokens
+        - outputTokens
+        - cacheCreationTokens
+        - cacheReadTokens
+        - cost
+      type: object
     DbBranchInfo:
       additionalProperties: false
       properties:
@@ -1131,6 +1255,27 @@ components:
         - project
         - branch
         - token
+      type: object
+    DbBranchOption:
+      additionalProperties: false
+      properties:
+        branch:
+          type: string
+      required:
+        - branch
+      type: object
+    DbBranchResult:
+      additionalProperties: false
+      properties:
+        branches:
+          items:
+            $ref: "#/components/schemas/DbBranchOption"
+          type: array
+        has_more:
+          type: boolean
+      required:
+        - branches
+        - has_more
       type: object
     DbCacheHitRatioDistribution:
       additionalProperties: false
@@ -1597,6 +1742,10 @@ components:
           items:
             $ref: "#/components/schemas/DbAgentBreakdown"
           type: array
+        branchBreakdowns:
+          items:
+            $ref: "#/components/schemas/DbBranchBreakdown"
+          type: array
         cacheCreationTokens:
           format: int64
           type: integer
@@ -1641,6 +1790,7 @@ components:
         - projectBreakdowns
         - agentBreakdowns
         - machineBreakdowns
+        - branchBreakdowns
       type: object
     DbDiagnosticEvent:
       additionalProperties: false
@@ -1727,6 +1877,54 @@ components:
         - units_done
         - units_total
         - entries
+      type: object
+    DbFrictionErrorGroup:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        group_key:
+          type: string
+        message_ordinal:
+          format: int64
+          type: integer
+        occurred_at:
+          format: date-time
+          type: string
+        occurrence_count:
+          format: int64
+          type: integer
+        session_count:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - tool_name
+        - title
+        - occurrence_count
+        - session_count
+        - session_id
+        - message_ordinal
+        - call_index
+      type: object
+    DbFrictionRetry:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        message_ordinal:
+          format: int64
+          type: integer
+      required:
+        - message_ordinal
+        - call_index
       type: object
     DbHeatmapEntry:
       additionalProperties: false
@@ -2907,6 +3105,8 @@ components:
           type:
             - string
             - "null"
+        forked_from_session_id:
+          type: string
         git_branch:
           type: string
         group_key:
@@ -2940,6 +3140,10 @@ components:
         mid_task_compaction_count:
           format: int64
           type: integer
+        models:
+          items:
+            type: string
+          type: array
         outcome:
           type: string
         outcome_confidence:
@@ -4429,6 +4633,10 @@ components:
           type: integer
         category:
           type: string
+        commands:
+          items:
+            type: string
+          type: array
         input_json:
           type: string
         result_content:
@@ -5399,6 +5607,8 @@ components:
           $ref: "#/components/schemas/ExportProjectIdentity"
         resolution:
           type: string
+        start_folder_only:
+          type: boolean
       required:
         - display_label
         - resolution
@@ -5499,6 +5709,10 @@ components:
         sessions_scanned:
           format: int64
           type: integer
+        sessions_skipped:
+          items:
+            type: string
+          type: array
         signals:
           items:
             $ref: "#/components/schemas/FrictionSignal"
@@ -5534,6 +5748,16 @@ components:
           type: array
       required:
         - digests
+      type: object
+    FrictionErrorGroupsResponse:
+      additionalProperties: false
+      properties:
+        groups:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorGroup"
+          type: array
+      required:
+        - groups
       type: object
     FrictionFileInputBody:
       additionalProperties: false
@@ -5604,6 +5828,9 @@ components:
           type:
             - string
             - "null"
+        retry:
+          $ref: "#/components/schemas/DbFrictionRetry"
+          description: First later call in this session with the same tool and retained input and an explicitly successful outcome, when available.
         rules_version:
           type: string
         seq:
@@ -5783,6 +6010,9 @@ components:
       properties:
         date:
           type: string
+        sessions_pending:
+          format: int64
+          type: integer
         summary:
           $ref: "#/components/schemas/FrictionSummary"
         written:
@@ -5791,6 +6021,7 @@ components:
         - date
         - written
         - summary
+        - sessions_pending
       type: object
     FrictionRunRequest:
       additionalProperties: false
@@ -5937,6 +6168,9 @@ components:
           format: int64
           type: integer
         sessions_scanned:
+          format: int64
+          type: integer
+        sessions_skipped:
           format: int64
           type: integer
         workarounds:
@@ -6441,6 +6675,23 @@ components:
         - provider
         - object
       type: object
+    RawcheckpointOutboxUsage:
+      additionalProperties: false
+      properties:
+        limit_bytes:
+          format: int64
+          type: integer
+        reserved_bytes:
+          format: int64
+          type: integer
+        used_bytes:
+          format: int64
+          type: integer
+      required:
+        - used_bytes
+        - reserved_bytes
+        - limit_bytes
+      type: object
     RawsyncDeviceStatus:
       additionalProperties: false
       properties:
@@ -6871,6 +7122,52 @@ components:
         - pending_bytes
         - oldest_open_session
       type: object
+    RawwatchUploadStatus:
+      additionalProperties: false
+      properties:
+        device_id:
+          type: string
+        enabled:
+          type: boolean
+        last_accepted_at:
+          format: date-time
+          type: string
+        last_capture_at:
+          format: date-time
+          type: string
+        last_error:
+          type: string
+        last_error_at:
+          format: date-time
+          type: string
+        message:
+          type: string
+        outbox:
+          $ref: "#/components/schemas/RawcheckpointOutboxUsage"
+        pending_generations:
+          format: int64
+          type: integer
+        permanent_failures:
+          format: int64
+          type: integer
+        retry_at:
+          format: date-time
+          type: string
+        stalled:
+          type: boolean
+        stalled_hours:
+          format: int64
+          type: integer
+        state:
+          type: string
+      required:
+        - enabled
+        - state
+        - pending_generations
+        - outbox
+        - permanent_failures
+        - stalled
+      type: object
     RecallEntriesResponse:
       additionalProperties: false
       properties:
@@ -6971,6 +7268,48 @@ components:
       required:
         - progress
       type: object
+    RecallExtractResponse:
+      additionalProperties: false
+      properties:
+        api_key_source:
+          enum:
+            - none
+            - saved
+            - env
+          type: string
+        available:
+          description: False when this server cannot change Recall settings
+          type: boolean
+        enabled:
+          type: boolean
+        endpoint:
+          description: Saved model server as its scheme and host, with any path, query, or fragment shown as /…, for display only
+          type: string
+        model:
+          type: string
+      required:
+        - enabled
+        - endpoint
+        - model
+        - api_key_source
+        - available
+      type: object
+    RecallExtractUpdate:
+      additionalProperties: false
+      properties:
+        api_key:
+          description: New API key, or empty to remove it; omit to keep it while the address is unchanged
+          type: string
+        enabled:
+          type: boolean
+        endpoint:
+          description: Model server base URL; omit to keep the saved one
+          type: string
+        model:
+          type: string
+      required:
+        - enabled
+      type: object
     RecallExtractionStatusResponse:
       additionalProperties: false
       properties:
@@ -7048,6 +7387,28 @@ components:
         - confidence_bonus
         - base_score
         - total
+      type: object
+    RecallTestInputBody:
+      additionalProperties: false
+      properties:
+        api_key:
+          description: API key; omit to use the saved key with the saved address
+          type: string
+        endpoint:
+          description: Model server base URL; omit to use the saved one
+          type: string
+        model:
+          description: Model to check; omit to list the server's models
+          type: string
+      type: object
+    RecallTestResponse:
+      additionalProperties: false
+      properties:
+        models:
+          description: The server's models, when no model was given
+          items:
+            type: string
+          type: array
       type: object
     RemoteHostStatus:
       additionalProperties: false
@@ -7594,6 +7955,11 @@ components:
         count:
           format: int64
           type: integer
+        dialogue_text:
+          additionalProperties:
+            type: string
+          description: Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification.
+          type: object
         evidence_source:
           type: string
         first_ordinal:
@@ -7611,6 +7977,45 @@ components:
       required:
         - messages
         - count
+      type: object
+    ServiceProjectResolution:
+      additionalProperties: false
+      properties:
+        cwd:
+          description: Cleaned absolute directory that was resolved
+          type: string
+        has_sessions:
+          description: The archive holds sessions for this project
+          type: boolean
+        identity:
+          $ref: "#/components/schemas/ExportProjectIdentity"
+          description: Durable identity shared by this project's sessions, when resolution is resolved
+        project:
+          description: Project label recorded for sessions started in this directory
+          type: string
+        project_key:
+          description: Opaque key accepted by project_key filters
+          type: string
+        resolution:
+          description: Whether the archive's sessions for this project agree on one durable identity
+          enum:
+            - resolved
+            - unknown
+            - ambiguous
+          type: string
+        source:
+          description: inferred when the directory's Git repository decided the project; mapping_rule when a project mapping rule on this machine did
+          enum:
+            - inferred
+            - mapping_rule
+          type: string
+      required:
+        - cwd
+        - project
+        - project_key
+        - source
+        - has_sessions
+        - resolution
       type: object
     ServiceRecallContextMeta:
       additionalProperties: false
@@ -7942,6 +8347,8 @@ components:
           type:
             - string
             - "null"
+        forked_from_session_id:
+          type: string
         git_branch:
           type: string
         group_key:
@@ -7984,6 +8391,10 @@ components:
         mid_task_compaction_count:
           format: int64
           type: integer
+        models:
+          items:
+            type: string
+          type: array
         outcome:
           type: string
         outcome_confidence:
@@ -8087,6 +8498,8 @@ components:
       properties:
         exclusion_counts:
           $ref: "#/components/schemas/DbSessionExclusionCounts"
+        models_available:
+          type: boolean
         next_cursor:
           type: string
         sessions:
@@ -8733,6 +9146,8 @@ components:
           type: integer
         read_only:
           type: boolean
+        recall_extract:
+          $ref: "#/components/schemas/RecallExtractResponse"
         require_auth:
           type: boolean
         restart_required:
@@ -8796,6 +9211,7 @@ components:
         - result_content_blocked_categories
         - tool_result_images
         - insight_default_agent
+        - recall_extract
         - require_auth
         - read_only
         - restart_supported
@@ -8830,6 +9246,11 @@ components:
           enum:
             - true
           type: boolean
+        friction_run_date:
+          description: With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
+          type: string
+        recall_extract:
+          $ref: "#/components/schemas/RecallExtractUpdate"
         require_auth:
           type: boolean
         reset_scan_dirs:
@@ -9285,6 +9706,10 @@ components:
           items:
             $ref: "#/components/schemas/AgentTotal"
           type: array
+        branchTotals:
+          items:
+            $ref: "#/components/schemas/BranchTotal"
+          type: array
         cacheStats:
           $ref: "#/components/schemas/CacheStats"
         catchingUp:
@@ -9341,6 +9766,7 @@ components:
         - projectTotals
         - modelTotals
         - agentTotals
+        - branchTotals
         - sessionCounts
         - cacheStats
       type: object
@@ -9844,12 +10270,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -10241,12 +10667,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -10460,12 +10886,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -10679,12 +11105,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -10886,12 +11312,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -11093,12 +11519,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -11324,12 +11750,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -11550,12 +11976,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -11757,12 +12183,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -11976,12 +12402,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -12190,12 +12616,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -12397,12 +12823,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -12616,12 +13042,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -12969,6 +13395,160 @@ paths:
       summary: Get imported asset
       tags:
         - Assets
+  /api/v1/branch-names:
+    get:
+      operationId: get-api-v1-branch-names
+      parameters:
+        - description: Include one-shot sessions
+          explode: false
+          in: query
+          name: include_one_shot
+          schema:
+            description: Include one-shot sessions
+            type: boolean
+        - description: Include automated sessions
+          explode: false
+          in: query
+          name: include_automated
+          schema:
+            description: Include automated sessions
+            type: boolean
+        - description: "Session scope: roots (default) counts only root sessions; all also counts subagent and fork sessions, matching the activity and usage rollups"
+          explode: false
+          in: query
+          name: scope
+          schema:
+            description: "Session scope: roots (default) counts only root sessions; all also counts subagent and fork sessions, matching the activity and usage rollups"
+            enum:
+              - roots
+              - all
+            type: string
+        - description: Restrict to these projects before deduplicating branch names
+          explode: true
+          in: query
+          name: projects
+          schema:
+            description: Restrict to these projects before deduplicating branch names
+            items:
+              type: string
+            type: array
+        - description: Restrict to this opaque project key; combined with projects, only projects named by both remain
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Restrict to this opaque project key; combined with projects, only projects named by both remain
+            type: string
+        - description: Leave these projects out before deduplicating branch names
+          explode: true
+          in: query
+          name: exclude_projects
+          schema:
+            description: Leave these projects out before deduplicating branch names
+            items:
+              type: string
+            type: array
+        - description: Comma-separated opaque project keys to leave out
+          explode: false
+          in: query
+          name: exclude_project_key
+          schema:
+            description: Comma-separated opaque project keys to leave out
+            type: string
+        - description: Case-insensitive branch name substring
+          explode: false
+          in: query
+          name: search
+          schema:
+            description: Case-insensitive branch name substring
+            type: string
+        - description: Maximum number of branch names
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            description: Maximum number of branch names
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbBranchResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Search branch names
+      tags:
+        - Metadata
   /api/v1/branches:
     get:
       operationId: get-api-v1-branches
@@ -13468,6 +14048,91 @@ paths:
       summary: Set GitHub config
       tags:
         - Config
+  /api/v1/config/recall/test:
+    post:
+      operationId: post-api-v1-config-recall-test
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecallTestInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecallTestResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Test the Recall model server and model
+      tags:
+        - Config
   /api/v1/config/terminal:
     get:
       operationId: get-api-v1-config-terminal
@@ -13698,6 +14363,79 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Keep the daemon running until stopped
+      tags:
+        - Daemon
+  /api/v1/daemon/raw-sync:
+    get:
+      operationId: get-api-v1-daemon-raw-sync
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RawwatchUploadStatus"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Read daemon raw-sync upload status
       tags:
         - Daemon
   /api/v1/daemon/restart:
@@ -15914,6 +16652,101 @@ paths:
       summary: List friction findings
       tags:
         - Friction
+  /api/v1/friction/groups:
+    get:
+      operationId: get-api-v1-friction-groups
+      parameters:
+        - description: Only count calls in this session
+          explode: false
+          in: query
+          name: session_id
+          schema:
+            description: Only count calls in this session
+            type: string
+        - description: Maximum groups, 1-1000 (default 100)
+          explode: false
+          in: query
+          name: limit
+          schema:
+            description: Maximum groups, 1-1000 (default 100)
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrictionErrorGroupsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: List friction error groups
+      tags:
+        - Friction
   /api/v1/friction/patterns:
     get:
       operationId: get-api-v1-friction-patterns
@@ -16995,6 +17828,78 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Get Chrome Sync status
+      tags:
+        - Import
+    post:
+      operationId: post-api-v1-import-claude-ai-chrome
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChromeSetupOutputBody"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Set up Chrome Sync
       tags:
         - Import
   /api/v1/import/claude-ai/sync/results/{id}:
@@ -18352,6 +19257,94 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List projects
+      tags:
+        - Metadata
+  /api/v1/projects/resolve:
+    get:
+      operationId: get-api-v1-projects-resolve
+      parameters:
+        - description: Absolute directory on the server's machine
+          explode: false
+          in: query
+          name: cwd
+          required: true
+          schema:
+            description: Absolute directory on the server's machine
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceProjectResolution"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Resolve a directory to its project
       tags:
         - Metadata
   /api/v1/push/clickhouse:
@@ -20643,6 +21636,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Sort order
           explode: false
           in: query
@@ -20848,6 +21848,13 @@ paths:
           schema:
             description: Filter by project
             type: string
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
         - description: Exclude a project
           explode: false
           in: query
@@ -20862,12 +21869,12 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by exact full stored session ID
           explode: false
@@ -21644,12 +22651,12 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -21843,6 +22850,20 @@ paths:
           schema:
             description: Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
             type: boolean
+        - description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+          explode: false
+          in: query
+          name: project_key
+          schema:
+            description: Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+            type: string
+        - description: Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
+          explode: false
+          in: query
+          name: model
+          schema:
+            description: Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
+            type: string
         - description: Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply.
           explode: false
           in: query
@@ -22117,12 +23138,12 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -22394,7 +23415,7 @@ paths:
         - Sessions
   /api/v1/sessions/sync:
     post:
-      description: A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. Other conflicts do not carry this code.
+      description: A usage refresh refused before acquiring the parent sync lock returns HTTP 409 with code session_refresh_not_started. A session with no transcript, or one that is excluded or trashed, returns HTTP 409 with code session_not_found. Other conflicts carry neither code.
       operationId: post-api-v1-sessions-sync
       requestBody:
         content:
@@ -23528,6 +24549,13 @@ paths:
     get:
       operationId: get-api-v1-sessions-id-messages
       parameters:
+        - description: Include classified dialogue text keyed by message ordinal
+          explode: false
+          in: query
+          name: include_dialogue
+          schema:
+            description: Include classified dialogue text keyed by message ordinal
+            type: boolean
         - description: Only compact boundary messages
           explode: false
           in: query
@@ -27055,12 +28083,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
             type: string
         - description: Filter by agent
           explode: false
@@ -27370,12 +28398,19 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
             type: string
         - description: Exclude a project
           explode: false
@@ -27465,6 +28500,14 @@ paths:
           schema:
             default: true
             description: Include per-model, per-project, and per-agent breakdowns
+            type: boolean
+        - description: Include per-project branch breakdowns
+          explode: false
+          in: query
+          name: branch_breakdowns
+          schema:
+            default: false
+            description: Include per-project branch breakdowns
             type: boolean
         - description: Include distinct session counts
           explode: false
@@ -27622,12 +28665,19 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
             type: string
         - description: Exclude a project
           explode: false
@@ -27717,6 +28767,14 @@ paths:
           schema:
             default: true
             description: Include per-model, per-project, and per-agent breakdowns
+            type: boolean
+        - description: Include per-project branch breakdowns
+          explode: false
+          in: query
+          name: branch_breakdowns
+          schema:
+            default: false
+            description: Include per-project branch breakdowns
             type: boolean
         - description: Include distinct session counts
           explode: false
@@ -27899,12 +28957,19 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
             type: string
         - description: Exclude a project
           explode: false
@@ -27994,6 +29059,14 @@ paths:
           schema:
             default: true
             description: Include per-model, per-project, and per-agent breakdowns
+            type: boolean
+        - description: Include per-project branch breakdowns
+          explode: false
+          in: query
+          name: branch_breakdowns
+          schema:
+            default: false
+            description: Include per-project branch breakdowns
             type: boolean
         - description: Include distinct session counts
           explode: false
@@ -28148,12 +29221,19 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
             type: string
         - description: Exclude a project
           explode: false
@@ -28243,6 +29323,14 @@ paths:
           schema:
             default: true
             description: Include per-model, per-project, and per-agent breakdowns
+            type: boolean
+        - description: Include per-project branch breakdowns
+          explode: false
+          in: query
+          name: branch_breakdowns
+          schema:
+            default: false
+            description: Include per-project branch breakdowns
             type: boolean
         - description: Include distinct session counts
           explode: false
@@ -28383,12 +29471,19 @@ paths:
           schema:
             description: Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
             type: string
-        - description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+        - description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
           explode: false
           in: query
           name: git_branch
           schema:
-            description: Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+            description: Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+            type: string
+        - description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+          explode: false
+          in: query
+          name: selected_git_branch
+          schema:
+            description: Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
             type: string
         - description: Exclude a project
           explode: false
@@ -28478,6 +29573,14 @@ paths:
           schema:
             default: true
             description: Include per-model, per-project, and per-agent breakdowns
+            type: boolean
+        - description: Include per-project branch breakdowns
+          explode: false
+          in: query
+          name: branch_breakdowns
+          schema:
+            default: false
+            description: Include per-project branch breakdowns
             type: boolean
         - description: Include distinct session counts
           explode: false

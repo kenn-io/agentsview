@@ -812,7 +812,7 @@ func TestResolveOpenCodeWorktreeUsesSharedPrecedence(t *testing.T) {
 	}
 }
 
-func TestResolveOpenCodeStorageWorktreeTrimsSessionDirectory(t *testing.T) {
+func TestResolveOpenCodeStorageWorktreeTreatsSpacedRootAsPlaceholder(t *testing.T) {
 	root := t.TempDir()
 	sessionPath := filepath.Join(
 		root, "storage", "session", "legacy-project", "ses_legacy.json",
@@ -1452,6 +1452,7 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 
 	ast := msgs[1]
 	assertEq(t, "HasThinking", ast.HasThinking, true)
+	assertEq(t, "ThinkingText", ast.ThinkingText, "Let me think about this...")
 	assertEq(t, "HasToolUse", ast.HasToolUse, true)
 
 	assertToolCalls(t, ast.ToolCalls, []ParsedToolCall{{
@@ -1893,10 +1894,10 @@ func TestResolveOpenCodeWorktree(t *testing.T) {
 			want:    "/home/user/code/myapp",
 		},
 		{
-			name:    "trims session directory whitespace",
+			name:    "preserves exact session directory",
 			session: "  /home/user/code/myapp  ",
 			project: "/",
-			want:    "/home/user/code/myapp",
+			want:    "  /home/user/code/myapp  ",
 		},
 		{
 			name:    "normalizes project root when session unusable",
@@ -2811,4 +2812,30 @@ func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
 			assert.Equal(t, tt.wantMessages, contents)
 		})
 	}
+}
+
+func TestParseOpenCodeDBPreservesDistinctSessionDirectories(t *testing.T) {
+	dbPath, seeder, db := newTestDB(t)
+	defer db.Close()
+
+	seeder.AddProject("global", "/")
+	seeder.AddProject("spaced", "/work/project ")
+	for _, tc := range []struct{ id, dir, project string }{
+		{"ses_plain", "/work/repo", "global"},
+		{"ses_space", "/work/repo ", "global"},
+		{"ses_project", "/", "spaced"},
+	} {
+		seeder.AddSessionDirectory(tc.id, tc.project, "", "Session", tc.dir, 1700000000000, 1700000010000)
+		seeder.AddMessage("msg_"+tc.id, tc.id, 1700000000000, 1700000000000, `{"role":"user"}`)
+		seeder.AddPart("part_"+tc.id, "msg_"+tc.id, tc.id, 1700000000000, 1700000000000, `{"type":"text","text":"hello"}`)
+	}
+
+	sessions, err := parseOpenCodeAll(dbPath, "machine")
+	require.NoError(t, err)
+	require.Len(t, sessions, 3)
+	dirs := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		dirs = append(dirs, session.Session.Cwd)
+	}
+	assert.ElementsMatch(t, []string{"/work/repo", "/work/repo ", "/work/project "}, dirs)
 }

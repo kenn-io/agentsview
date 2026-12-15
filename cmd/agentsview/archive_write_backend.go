@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -750,6 +751,17 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	interval time.Duration,
 ) error {
 	debounce, interval = watchTimings(debounce, interval)
+	var hosts []config.RemoteHost
+	if backend.Name() == "pg" {
+		if err := b.appCfg.ValidateAutomaticRemoteHosts(); err != nil {
+			return err
+		}
+		for _, host := range b.appCfg.RemoteHosts {
+			if host.Interval > 0 {
+				hosts = append(hosts, host)
+			}
+		}
+	}
 	var embedder *replicaEmbedder
 	var emitter syncpkg.Emitter
 	if cfg.Embed {
@@ -830,7 +842,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		}
 		return err
 	}
-	return archivePushWatch{
+	watch := archivePushWatch{
 		hooks:    b.watchHooks,
 		appCfg:   b.appCfg,
 		engine:   engine,
@@ -841,7 +853,76 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		full:     cfg.Full,
 		push:     ignoreWatchBatch(push),
 		wake:     cfg.LifecycleWake,
-	}.run(ctx)
+	}
+	if len(hosts) > 0 {
+		fullPulls := new(remoteFullPulls)
+		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts, fullPulls)
+		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
+			emitter := notifyTeeEmitter{notify: loop.NotifyDirty}
+			if embedder != nil {
+				emitter.primary = embedder
+			}
+			var workers stdsync.WaitGroup
+			for _, host := range hosts {
+				workers.Go(func() {
+					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host, fullPulls)
+					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
+				})
+			}
+			workers.Wait()
+		}
+	}
+	return watch.run(ctx)
+}
+
+// scheduledRemoteAttempt is one watcher pull of host: the HTTP cleanup registry
+// first, then the host's fixed timeout, so waiting for other pulls is never
+// charged. The pull is full while fullPulls still holds a request for host.
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runRemoteHostSync))
+}
+
+func notifyPartialRemote(attempt func() (bool, error), emitter syncpkg.Emitter) func() (bool, error) {
+	return func() (bool, error) {
+		changed, err := attempt()
+		if changed && err != nil {
+			emitter.Emit("sessions")
+		}
+		return changed, err
+	}
+}
+
+// remoteFullPulls tracks push-watcher hosts that still owe a full pull after a
+// rebuild until that full pull succeeds.
+type remoteFullPulls struct {
+	mu      stdsync.Mutex
+	pending map[string]bool
+}
+
+func (p *remoteFullPulls) request(hosts []config.RemoteHost) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending == nil {
+		p.pending = make(map[string]bool, len(hosts))
+	}
+	for _, host := range hosts {
+		p.pending[host.Host] = true
+	}
+}
+
+func (p *remoteFullPulls) run(run remoteSyncRunner) remoteSyncRunner {
+	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+		p.mu.Lock()
+		full = full || p.pending[host.Host]
+		p.mu.Unlock()
+		stats, err := run(ctx, cfg, database, host, full)
+		if err == nil && full {
+			p.mu.Lock()
+			delete(p.pending, host.Host)
+			p.mu.Unlock()
+		}
+		return stats, err
+	}
 }
 
 // startWatchEngine prepares a watch that owns the archive and returns the sync

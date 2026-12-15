@@ -468,3 +468,36 @@ func TestSessionListCountsWithEmptyAnnotations(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	seedSessionArchiveRows(t, dataDir,
+		sessionSeed{id: "sol-session", project: "proj"},
+		sessionSeed{id: "other-session", project: "proj"},
+	)
+	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	require.NoError(t, err)
+	for id, model := range map[string]string{"sol-session": "gpt-6.1-sol", "other-session": "claude-opus-5-5"} {
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "q", ContentLength: 1},
+			{SessionID: id, Ordinal: 1, Role: "assistant", Content: "a", ContentLength: 1, Model: model},
+		}))
+	}
+	require.NoError(t, d.Close())
+	registerSQLiteDaemonRuntime(t, dataDir)
+
+	cmd := newRootCommand()
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"session", "list", "--format", "json", "--model", "gpt-6.1-sol"})
+	require.NoError(t, cmd.Execute())
+	list := decodeCLIJSON[cliSessionList](t, stdout.String())
+	require.Len(t, list.Sessions, 1)
+	assert.Equal(t, "sol-session", list.Sessions[0]["id"])
+	assert.Equal(t, []any{"gpt-6.1-sol"}, list.Sessions[0]["models"])
+
+	out, err := executeCommand(newRootCommand(), "session", "list", "--model", "gpt-6.1-sol")
+	require.NoError(t, err)
+	assert.Contains(t, out, "MODELS")
+	assert.Contains(t, out, "gpt-6.1-sol")
+}

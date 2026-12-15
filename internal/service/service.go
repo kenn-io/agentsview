@@ -174,9 +174,11 @@ type SearchRequest struct {
 	DateTo   string `json:"date_to,omitempty"`
 	Query    string `json:"query"`
 	Project  string `json:"project,omitempty"`
-	Sort     string `json:"sort,omitempty"` // "relevance" (default) or "recency"
-	Cursor   int    `json:"cursor,omitempty"`
-	Limit    int    `json:"limit,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey string `json:"project_key,omitempty"`
+	Sort       string `json:"sort,omitempty"` // "relevance" (default) or "recency"
+	Cursor     int    `json:"cursor,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 
 // SessionSearchResult mirrors db.SearchPage for transport: ranked
@@ -205,7 +207,9 @@ type ContentSearchRequest struct {
 	FailedOnly bool   `json:"failed_only,omitempty"`
 	Tool       string `json:"tool,omitempty"`
 
-	Project, ExcludeProject, Machine, Agent           string
+	Project, ExcludeProject, Machine, Agent string
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey                                        string
 	SessionID, GitBranchExact                         string
 	Date, DateFrom, DateTo, Timezone, ActiveSince     string
 	ExcludeActiveSince                                string
@@ -438,11 +442,23 @@ type SessionList struct {
 	Sessions        []db.Session               `json:"sessions"`
 	NextCursor      string                     `json:"next_cursor,omitempty"`
 	Total           int                        `json:"total"`
+	// ModelsAvailable is set by servers that report session models, so an
+	// empty Models means none. Older servers omit it, and an empty Models
+	// from them means unknown.
+	ModelsAvailable bool `json:"models_available,omitempty"`
 }
 
 // SessionAnnotationsAPIVersion is the first daemon API that applies label
 // and pull request filters; older daemons ignore them.
 const SessionAnnotationsAPIVersion = 11
+
+// SessionModelFilterAPIVersion is the first daemon API that applies the
+// session model filter; older daemons ignore it.
+const SessionModelFilterAPIVersion = 59
+
+// UsageBranchBreakdownsAPIVersion is the first daemon API that returns usage
+// per branch; older daemons ignore the request and return no branch totals.
+const UsageBranchBreakdownsAPIVersion = 68
 
 // LauncherStartAPIVersion is the first daemon API that respects launcher start times.
 const LauncherStartAPIVersion = 46
@@ -472,7 +488,9 @@ type ListFilter struct {
 	// Flat matches child sessions individually when IncludeChildren is set.
 	Flat bool `json:"flat,omitempty"`
 
-	Project            string `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// ProjectKey selects one project by its opaque key instead of Project.
+	ProjectKey         string `json:"project_key,omitempty"`
 	ExcludeProject     string `json:"exclude_project,omitempty"`
 	Machine            string `json:"machine,omitempty"`
 	GitBranch          string `json:"git_branch,omitempty"`
@@ -499,6 +517,10 @@ type ListFilter struct {
 	Starred            bool   `json:"starred,omitempty"`
 	// Labels keeps sessions carrying every listed label.
 	Labels []string `json:"label,omitempty"`
+	// RequireLabels rejects servers that omit labels needed for local filtering.
+	RequireLabels bool `json:"-"`
+	// Model keeps sessions with a message or usage event recorded under this exact model.
+	Model string `json:"model,omitempty"`
 	// PR keeps sessions linked to a pull request: owner/repo,
 	// owner/repo#123.
 	PR     string `json:"pr,omitempty"`
@@ -531,13 +553,14 @@ func SessionIDsRequireCSVEncoding(ids []string) bool {
 // From/Direction (see directBackend.Messages). Roles filters the result to
 // the given roles (empty = all roles) in either mode.
 type MessageFilter struct {
-	From      *int     `json:"from,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
-	Direction string   `json:"direction,omitempty"` // "asc" (default) or "desc"
-	Around    *int     `json:"around,omitempty"`
-	Before    *int     `json:"before,omitempty"` // default 5 when Around set
-	After     *int     `json:"after,omitempty"`  // default 5 when Around set
-	Roles     []string `json:"roles,omitempty"`
+	IncludeDialogue bool     `json:"include_dialogue,omitempty"`
+	From            *int     `json:"from,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
+	Direction       string   `json:"direction,omitempty"` // "asc" (default) or "desc"
+	Around          *int     `json:"around,omitempty"`
+	Before          *int     `json:"before,omitempty"` // default 5 when Around set
+	After           *int     `json:"after,omitempty"`  // default 5 when Around set
+	Roles           []string `json:"roles,omitempty"`
 	// ExpectedRevision rejects a read when the session no longer has the
 	// transcript revision cited by search or an earlier read.
 	ExpectedRevision string `json:"expected_revision,omitempty"`
@@ -553,12 +576,13 @@ type MessageFilter struct {
 // returned window's bounds (nil when Messages is empty) so callers can page
 // on with from = last_ordinal + 1.
 type MessageList struct {
-	Messages           []db.Message `json:"messages"`
-	Count              int          `json:"count"`
-	FirstOrdinal       *int         `json:"first_ordinal,omitempty"`
-	LastOrdinal        *int         `json:"last_ordinal,omitempty"`
-	TranscriptRevision string       `json:"transcript_revision,omitempty"`
-	EvidenceSource     string       `json:"evidence_source,omitempty"`
+	Messages           []db.Message   `json:"messages"`
+	DialogueText       map[int]string `json:"dialogue_text,omitempty" doc:"Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification."`
+	Count              int            `json:"count"`
+	FirstOrdinal       *int           `json:"first_ordinal,omitempty"`
+	LastOrdinal        *int           `json:"last_ordinal,omitempty"`
+	TranscriptRevision string         `json:"transcript_revision,omitempty"`
+	EvidenceSource     string         `json:"evidence_source,omitempty"`
 }
 
 // ErrSourceChanged marks a revision-bound evidence read whose archive,
@@ -612,6 +636,10 @@ type SyncInput struct {
 
 // SessionRefreshNotStartedCode identifies a refresh refused before it acquired the parent lock.
 const SessionRefreshNotStartedCode = "session_refresh_not_started"
+
+// SessionNotFoundCode identifies a sync refused because the session has no
+// transcript or is excluded or trashed.
+const SessionNotFoundCode = "session_not_found"
 
 // ErrInvalidUsageRefresh reports a usage refresh without both ID and Subagents.
 var ErrInvalidUsageRefresh = errors.New("sync: usage_refresh requires id and subagents")

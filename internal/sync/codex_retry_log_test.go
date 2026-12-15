@@ -1,0 +1,384 @@
+package sync_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func TestCodexRetryLogSyncAndRebuild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	env := setupTestEnv(t, WithCodexDirs([]string{root}))
+	initial := checkpointCodexInitial()
+	rollout := writeCheckpointCodexSession(t, env, initial)
+	sessionID := "codex:" + checkpointTestUUID
+	query := db.CodexRetryFilter{SessionID: sessionID}
+	list := func() []db.CodexRetryEvent {
+		t.Helper()
+		events, err := env.db.ListCodexRetryEvents(ctx, query)
+		require.NoError(t, err)
+		return events
+	}
+
+	// A missing store does not block the first transcript sync.
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+	assert.Empty(t, list())
+	session, err := env.db.GetSessionFull(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+
+	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	store := openCodexRetryTestStore(t, logPath)
+	_, err = store.ExecContext(ctx, `CREATE TABLE logs (id INTEGER PRIMARY KEY)`)
+	require.NoError(t, err)
+	// A captured or older log database may be missing the expected columns.
+	updated := initial + "\n" + testjsonl.CodexMsgJSON("user", "follow-up", "2024-01-01T10:01:00Z") + "\n"
+	require.NoError(t, os.WriteFile(rollout, []byte(updated), 0o600))
+	stats := env.engine.SyncAll(ctx, nil)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Zero(t, stats.Failed)
+	assert.Empty(t, list())
+	_, err = store.ExecContext(ctx, `DROP TABLE logs; CREATE TABLE logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
+		level TEXT NOT NULL, target TEXT NOT NULL, feedback_log_body TEXT, thread_id TEXT
+	)`)
+	require.NoError(t, err)
+	const capacity = "Selected model is at capacity."
+	const transport = "Transport error."
+	appendLog := func(seconds int64, reason string) {
+		t.Helper()
+		_, err := store.ExecContext(ctx, `INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
+			VALUES (?, 0, 'WARN', 'codex_core::responses_retry', ?, ?)`, seconds,
+			`stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=`+reason, checkpointTestUUID)
+		require.NoError(t, err)
+	}
+	const ts int64 = 1704103200
+	appendLog(ts, capacity)
+	// A same-named file outside Codex home is never read, and reading logs
+	// never parses a modified rollout.
+	unrelated := filepath.Join(t.TempDir(), parser.CodexRetryLogFilename)
+	unrelatedStore := openCodexRetryTestStore(t, unrelated)
+	createCodexRetryTestLogs(t, unrelatedStore)
+	addCodexRetryTestLog(t, unrelatedStore, checkpointTestUUID, "outside Codex home")
+	written := updated + testjsonl.CodexMsgJSON("user", "not read by log sync", "2024-01-01T10:02:00Z") + "\n"
+	require.NoError(t, os.WriteFile(rollout, []byte(written), 0o600))
+	before, err := env.db.GetSessionFull(ctx, sessionID)
+	require.NoError(t, err)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	after, err := env.db.GetSessionFull(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NotNil(t, after)
+	assert.Equal(t, before.MessageCount, after.MessageCount)
+	got := list()
+	require.Len(t, got, 1)
+	assert.Equal(t, capacity, got[0].Reason)
+
+	appendLog(ts+1, transport)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	require.Len(t, list(), 2)
+
+	// A replaced log database restarts row IDs, so the saved cursor (row 2)
+	// no longer anchors. Replay must read the new row 2 and deduplicate the
+	// retained row 1 by its event key.
+	_, err = store.ExecContext(ctx, `DROP TABLE logs`)
+	require.NoError(t, err)
+	createCodexRetryTestLogs(t, store)
+	appendLog(ts, capacity)
+	appendLog(ts+2, capacity)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	require.Len(t, list(), 3)
+	_, err = store.ExecContext(ctx, `DELETE FROM logs`)
+	require.NoError(t, err)
+	resyncStats := env.engine.ResyncAll(ctx, nil)
+	assert.False(t, resyncStats.Aborted, "%+v", resyncStats)
+	assert.Zero(t, resyncStats.Failed)
+	assert.Len(t, list(), 3)
+
+	groups, err := env.db.SummarizeCodexRetryEvents(ctx, db.CodexRetryFilter{
+		Since: time.Unix(ts, 0), Until: time.Unix(ts+3, 0), ErrorText: "CAPACITY",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []db.CodexRetryGroup{{Reason: capacity, Count: 2, TotalWaitNS: int64(366 * time.Millisecond)}}, groups)
+
+	require.NoError(t, env.db.DeleteSession(ctx, sessionID))
+	assert.Empty(t, list())
+	appendLog(ts+3, capacity)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	assert.Empty(t, list(), "permanent deletion must survive a later log read")
+}
+
+func TestCodexRetryLogDisabledProvider(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
+	require.NoError(t, os.WriteFile(rollout, []byte(checkpointCodexInitial()), 0o600))
+	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	store := openCodexRetryTestStore(t, logPath)
+	createCodexRetryTestLogs(t, store)
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "historical warning")
+
+	archive := dbtest.OpenTestDB(t)
+	dirs := map[parser.AgentType][]string{parser.AgentCodex: {root}}
+	disabled := []parser.AgentType{parser.AgentCodex}
+	engine := sync.NewEngine(ctx, archive, sync.EngineConfig{
+		AgentDirs: dirs, DisabledAgents: disabled, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	list := func() []db.CodexRetryEvent {
+		t.Helper()
+		events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{SessionID: "codex:" + checkpointTestUUID})
+		require.NoError(t, err)
+		return events
+	}
+
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+	assert.Empty(t, list(), "an initially disabled provider must not collect warnings")
+
+	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs})
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	history := list()
+	require.Len(t, history, 1)
+	assert.Equal(t, "historical warning", history[0].Reason)
+
+	engine.ReconfigureSources(sync.SourceConfig{AgentDirs: dirs, DisabledAgents: disabled})
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before timed read")
+	require.NoError(t, engine.SyncCodexRetryLogs(ctx))
+	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on a timed read")
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "warning before full sync")
+	assert.Zero(t, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, history, list(), "a disabled provider must leave archived warnings unchanged on full sync")
+}
+
+func TestCodexRetryLogWorkspaceAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	allowed, denied := filepath.Join(home, "client-a"), filepath.Join(home, "client-b")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	archive := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "local", IncludeCwdPrefixes: []string{allowed},
+	}
+	engine := sync.NewEngine(ctx, archive, cfg)
+	t.Cleanup(engine.Close)
+	writeRollout := func(thread, cwd string) string {
+		t.Helper()
+		path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+thread+".jsonl")
+		body := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(thread, cwd, "codex_cli_rs", "2024-01-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "synthetic", "2024-01-01T10:00:01Z"),
+		)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	const (
+		allowID = checkpointTestUUID
+		denyID  = "019eb791-cf7d-75c1-8439-9ed74c122c02"
+		lateID  = "019eb791-cf7d-75c1-8439-9ed74c122c03"
+	)
+	writeRollout(allowID, allowed)
+	writeRollout(denyID, denied)
+	logPath := filepath.Join(home, parser.CodexRetryLogFilename)
+	store := openCodexRetryTestStore(t, logPath)
+	createCodexRetryTestLogs(t, store)
+	addCodexRetryTestLog(t, store, lateID, "late arrival")
+	// The first page has no admitted rows; later pages must still import
+	// allowed warnings without advancing the anchor past the late thread.
+	_, err := store.ExecContext(ctx, `WITH RECURSIVE n(i) AS (
+		SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 255
+	) INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
+	SELECT 1704103200, i, 'WARN', 'codex_core::responses_retry',
+	'stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error=excluded workspace', ? FROM n`, denyID)
+	require.NoError(t, err)
+	addCodexRetryTestLog(t, store, allowID, "allowed workspace")
+
+	check := func(want []string) {
+		t.Helper()
+		events, err := archive.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+		require.NoError(t, err)
+		var reasons []string
+		for _, event := range events {
+			reasons = append(reasons, event.Reason)
+		}
+		assert.ElementsMatch(t, want, reasons)
+		var rows int
+		require.NoError(t, archive.Reader().QueryRow(ctx, `SELECT count(*) FROM codex_retry_events`).Scan(&rows))
+		assert.Equal(t, len(want), rows, "excluded diagnostic text must not be present in SQLite")
+	}
+	readLogs := func() {
+		t.Helper()
+		require.NoError(t, engine.SyncCodexRetryLogs(ctx))
+	}
+	readLogs()
+	check(nil) // The logs arrived before either rollout was admitted.
+	stats := engine.SyncAll(ctx, nil)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Zero(t, stats.Failed)
+	check([]string{"allowed workspace"})
+	for _, id := range []string{denyID, lateID} {
+		session, err := archive.GetSession(ctx, "codex:"+id)
+		require.NoError(t, err)
+		assert.Nil(t, session)
+	}
+
+	addCodexRetryTestLog(t, store, denyID, "excluded timed read")
+	addCodexRetryTestLog(t, store, allowID, "allowed timed read")
+	readLogs()
+	want := []string{"allowed workspace", "allowed timed read"}
+	check(want)
+	// Once the late rollout is archived, the next read admits its warning.
+	late := writeRollout(lateID, allowed)
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{late}))
+	readLogs()
+	want = append(want, "late arrival")
+	check(want)
+
+	addCodexRetryTestLog(t, store, denyID, "excluded on rebuild")
+	addCodexRetryTestLog(t, store, allowID, "allowed on rebuild")
+	stats = engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%+v", stats)
+	assert.Zero(t, stats.Failed)
+	want = append(want, "allowed on rebuild")
+	check(want)
+
+	// A narrower allowlist does not purge history, but a previously
+	// archived thread still has to meet the current filter for new writes.
+	_, err = store.ExecContext(ctx, "DELETE FROM logs")
+	require.NoError(t, err)
+	cfg.IncludeCwdPrefixes = []string{denied}
+	narrow := sync.NewEngine(ctx, archive, cfg)
+	t.Cleanup(narrow.Close)
+	addCodexRetryTestLog(t, store, allowID, "now excluded")
+	require.NoError(t, narrow.SyncCodexRetryLogs(ctx))
+	check(want)
+}
+
+func TestCodexRetryLogRecoversAfterReadLock(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := filepath.Join(t.TempDir(), "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	env := setupTestEnv(t, WithCodexDirs([]string{root}))
+	logPath := filepath.Join(filepath.Dir(root), parser.CodexRetryLogFilename)
+	store, err := sql.Open("sqlite3", logPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	createCodexRetryTestLogs(t, store) // A rollback journal lets EXCLUSIVE block readers.
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "synthetic lock test")
+	conn, err := store.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(ctx, "BEGIN EXCLUSIVE")
+	require.NoError(t, err)
+
+	writeCheckpointCodexSession(t, env, checkpointCodexInitial())
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced, "log contention cannot hold up transcript ingestion")
+	require.Error(t, env.engine.SyncCodexRetryLogs(ctx))
+	events, err := env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+	require.NoError(t, err)
+	require.Empty(t, events)
+
+	_, err = conn.ExecContext(ctx, "ROLLBACK")
+	require.NoError(t, err)
+	require.NoError(t, env.engine.SyncCodexRetryLogs(ctx))
+	events, err = env.db.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+	require.NoError(t, err)
+	require.Len(t, events, 1, "the next timed read recovers the event")
+	assert.Equal(t, "synthetic lock test", events[0].Reason)
+}
+
+func TestCodexRetryLogSurvivesReopenAndRebuild(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	home := t.TempDir()
+	root := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	path := filepath.Join(t.TempDir(), "archive.db")
+	archive, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
+	cfg := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local"}
+	engine := sync.NewEngine(ctx, archive, cfg)
+	t.Cleanup(engine.Close)
+	rollout := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+checkpointTestUUID+".jsonl")
+	require.NoError(t, os.WriteFile(rollout, []byte(checkpointCodexInitial()), 0o600))
+	store := openCodexRetryTestStore(t, filepath.Join(home, parser.CodexRetryLogFilename))
+	createCodexRetryTestLogs(t, store)
+	addCodexRetryTestLog(t, store, checkpointTestUUID, "expired in Codex")
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	_, err = store.ExecContext(ctx, "DELETE FROM logs")
+	require.NoError(t, err)
+
+	// Reopening and rebuilding preserve the diagnostic row and its cursor even
+	// though the source log no longer holds it.
+	require.NoError(t, archive.Close())
+	upgraded, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+	require.False(t, upgraded.NeedsResync())
+	check := func() {
+		t.Helper()
+		var anchoredRows int
+		require.NoError(t, upgraded.Reader().QueryRow(ctx, `SELECT count(*) FROM codex_retry_cursors WHERE row_id = 1`).Scan(&anchoredRows))
+		assert.Equal(t, 1, anchoredRows)
+		events, err := upgraded.ListCodexRetryEvents(ctx, db.CodexRetryFilter{})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, "expired in Codex", events[0].Reason)
+	}
+	check()
+	upgradedEngine := sync.NewEngine(ctx, upgraded, cfg)
+	t.Cleanup(upgradedEngine.Close)
+	assert.Zero(t, upgradedEngine.SyncAll(ctx, nil).Synced, "reopening must not reparse the rollout")
+	stats := upgradedEngine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%+v", stats)
+	assert.Zero(t, stats.Failed)
+	check()
+}
+
+func createCodexRetryTestLogs(t *testing.T, store *sql.DB) {
+	t.Helper()
+	_, err := store.ExecContext(t.Context(), `CREATE TABLE logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
+		level TEXT NOT NULL, target TEXT NOT NULL, feedback_log_body TEXT, thread_id TEXT
+	)`)
+	require.NoError(t, err)
+}
+
+func addCodexRetryTestLog(t *testing.T, store *sql.DB, thread, reason string) {
+	t.Helper()
+	_, err := store.ExecContext(t.Context(), `INSERT INTO logs(ts, ts_nanos, level, target, feedback_log_body, thread_id)
+		VALUES (1704103200, 0, 'WARN', 'codex_core::responses_retry', ?, ?)`,
+		"stream disconnected - retrying sampling request (1/5 in 183ms)... retries=1 max_retries=5 sampling_error="+reason, thread)
+	require.NoError(t, err)
+}
+
+func openCodexRetryTestStore(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	store, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
+	return store
+}

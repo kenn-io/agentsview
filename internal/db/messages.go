@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -21,6 +22,13 @@ import (
 )
 
 var claudeHookSubtypeSQL = "('" + strings.Join(parser.ClaudeHookSubtypes(), "', '") + "')"
+
+// CountsAsPromptSQL excludes tool results and harness deliveries from the
+// messages Activity counts as typed. subtypeColumn is a trusted SQL column
+// reference, optionally qualified.
+func CountsAsPromptSQL(subtypeColumn string) string {
+	return subtypeColumn + " NOT IN ('tool_result', '" + parser.SourceSubtypeHarnessMessage + "')"
+}
 
 // ExcludeClaudeHooksSQL excludes imported hooks while retaining other system rows.
 // subtypeColumn is a trusted SQL column reference, optionally qualified.
@@ -103,6 +111,18 @@ type ToolCall struct {
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
 	Rendering string `json:"-"`
+	// Commands lists the shell commands a Codex code-mode script runs. It is
+	// read from InputJSON when the call is encoded and never persisted.
+	Commands []string `json:"commands,omitempty"`
+}
+
+// MarshalJSON adds Commands, leaving the stored script as the call's input.
+func (c ToolCall) MarshalJSON() ([]byte, error) {
+	type toolCallAlias ToolCall
+	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
+		c.Commands = parser.CodeModeCommands(c.InputJSON)
+	}
+	return json.Marshal(toolCallAlias(c))
 }
 
 // ToolResult holds a tool_result content block for pairing.
@@ -567,6 +587,7 @@ type Message struct {
 	ClaudeRequestID   string         `json:"claude_request_id,omitempty"`
 	ToolCalls         []ToolCall     `json:"tool_calls,omitempty"`
 	ToolResults       []ToolResult   `json:"-"`         // transient, for pairing
+	PriorContent      string         `json:"-"`         // transient: parser.ParsedMessage.PriorContent
 	IsSystem          bool           `json:"is_system"` // persisted, filters search/analytics
 	SourceType        string         `json:"source_type,omitempty"`
 	SourceSubtype     string         `json:"source_subtype,omitempty"`
@@ -1954,9 +1975,6 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
 		return false, err
 	}
-	if err := promoteIncrementalRepositoryTouches(contextTransaction{ctx, tx}, sessionID, rawMessages); err != nil {
-		return false, err
-	}
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents
@@ -2828,6 +2846,7 @@ func sessionAutomationStateTx(
 	var (
 		firstMessage     sql.NullString
 		firstUserMessage sql.NullString
+		firstUserSubtype sql.NullString
 		userMsgCount     int
 		sessionKind      string
 		entrypoint       string
@@ -2839,25 +2858,27 @@ func sessionAutomationStateTx(
 			s.first_message,
 			s.user_message_count,
 			s.is_automated,
-			(
-				SELECT m.content
-				FROM messages m
-				WHERE m.session_id = s.id
-				  AND m.role = 'user'
-				  AND m.source_subtype <> 'tool_result'
-				  AND m.is_system = 0
-				  AND TRIM(m.content) <> ''
-				ORDER BY m.ordinal
-				LIMIT 1
-			) AS first_user_message
+			first_user.content,
+			first_user.source_subtype
 		FROM sessions s
+		LEFT JOIN messages first_user ON first_user.id = (
+			SELECT m.id
+			FROM messages m
+			WHERE m.session_id = s.id
+			  AND m.role = 'user'
+			  AND m.source_subtype <> 'tool_result'
+			  AND m.is_system = 0
+			  AND TRIM(m.content) <> ''
+			ORDER BY m.ordinal
+			LIMIT 1
+		)
 		WHERE s.id = ?`,
 		sessionID,
 	).Scan(
 		&sessionKind,
 		&entrypoint,
 		&firstMessage, &userMsgCount,
-		&rowAutomated, &firstUserMessage,
+		&rowAutomated, &firstUserMessage, &firstUserSubtype,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, false, nil
@@ -2870,7 +2891,10 @@ func sessionAutomationStateTx(
 	}
 
 	want = IsAutomatedSessionMetadata(sessionKind, entrypoint) ||
-		isAutomatedFromTextCandidates(userMsgCount, firstUserMessage, firstMessage)
+		IsAutomatedFromTextCandidates(
+			userMsgCount, firstUserMessage, firstMessage,
+			firstUserSubtype.String == parser.SourceSubtypeAcceptedPlan,
+		)
 	return want, rowAutomated, true, nil
 }
 

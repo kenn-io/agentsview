@@ -24,14 +24,20 @@ func readUsageDayTotals(ctx context.Context, conn *sql.Conn, timezoneID int64, s
 	}
 	where = AppendUsagePredicates(where, BuildUsageSessionFilter(filter, b, ""), "")
 	where = AppendUsagePredicates(where, BuildUsageSourceFilter(filter, b, "s.reported_model"), "")
-	rows, err := conn.QueryContext(ctx, `SELECT s.local_date, s.project, s.agent, s.machine,
+	// usage_day_totals is keyed by branch, so grouping by it costs one more
+	// key column. Other reads fold branches together in SQL.
+	branchColumn, branchGroup := "''", ""
+	if filter.BranchBreakdowns {
+		branchColumn, branchGroup = "s.git_branch", " s.git_branch,"
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT s.local_date, s.project, s.agent, s.machine, `+branchColumn+`,
         s.reported_model, s.provider_id, s.priced_model, s.pricing_timestamp,
         SUM(s.input_tokens), SUM(s.output_tokens),
         SUM(s.cache_creation_tokens), SUM(s.cache_read_tokens),
         SUM(s.estimated_cost_microdollars), SUM(s.savings_microdollars),
         SUM(s.computed_request_count), SUM(s.computed_aggregate_count), SUM(s.reported_count), SUM(s.base_request_count), s.band_threshold
         FROM usage_day_totals s WHERE `+where+`
-        GROUP BY s.local_date, s.project, s.agent, s.machine, s.reported_model, s.provider_id, s.rate_hash, s.band_threshold`, b.Args()...)
+        GROUP BY s.local_date, s.project, s.agent, s.machine,`+branchGroup+` s.reported_model, s.provider_id, s.rate_hash, s.band_threshold`, b.Args()...)
 	if err != nil {
 		return usageFactsResult{}, err
 	}
@@ -41,7 +47,7 @@ func readUsageDayTotals(ctx context.Context, conn *sql.Conn, timezoneID int64, s
 		var group usageFactsGroup
 		var band int
 		group.SessionID = usageDayTotalsSessionID
-		if err := rows.Scan(&group.Date, &group.Project, &group.Agent, &group.Machine,
+		if err := rows.Scan(&group.Date, &group.Project, &group.Agent, &group.Machine, &group.GitBranch,
 			&group.Model, &group.ProviderID, &group.PricedModel, &group.PricingTimestamp,
 			&group.InputTokens, &group.OutputTokens, &group.CacheCreationTokens, &group.CacheReadTokens,
 			&group.CostMicrodollars, &group.SavingsMicrodollars, &group.ComputedRequestCount, &group.ComputedAggregateCount,
@@ -142,7 +148,7 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 	}
 	authoritativeScope += ` AND s.id IN (SELECT r.rollup_install_id FROM usage_daily_rollups r WHERE ` + dates + `)`
 	owner := usageOwnerPredicate("s", b, from, to, authoritativeScope)
-	rows, err := conn.QueryContext(ctx, `SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, (`+passing+`)
+	rows, err := conn.QueryContext(ctx, `SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at, s.git_branch, (`+passing+`)
         FROM (SELECT *, baked_agent AS agent FROM usage_rollup_installs) s WHERE `+where+` AND (`+owner+`)`, b.Args()...)
 	if err != nil {
 		return err
@@ -151,7 +157,7 @@ func readUsageOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snap
 	snapshot.Sessions = nil
 	for rows.Next() {
 		var session usageQuerySession
-		if err := rows.Scan(&session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.PassesFilter); err != nil {
+		if err := rows.Scan(&session.ID, &session.Project, &session.Agent, &session.Machine, &session.StartedAt, &session.GitBranch, &session.PassesFilter); err != nil {
 			return err
 		}
 		if millis, _, _ := usagefacts.ParseTimestamp(session.StartedAt); millis != nil {

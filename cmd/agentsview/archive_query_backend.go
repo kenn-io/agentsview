@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"go.kenn.io/agentsview/internal/apiclient"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -28,6 +30,7 @@ const (
 )
 
 type archiveQueryPolicy struct {
+	Command              *cobra.Command
 	Offline              bool
 	NoSync               bool
 	AutoStart            bool
@@ -76,6 +79,24 @@ func resolveArchiveQueryBackend(
 	ctx context.Context,
 	policy archiveQueryPolicy,
 ) (archiveQueryBackend, func(), error) {
+	if cmd := policy.Command; cmd != nil {
+		explicit := cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file")
+		if !policy.Offline || explicit {
+			if err := applySavedRemote(cmd); err != nil {
+				return nil, nil, err
+			}
+		} else if local, _ := cmd.Flags().GetBool("local"); !local {
+			noticeLocalArchive(cmd)
+		}
+		server, token, err := selectedServer(cmd)
+		if err != nil {
+			return nil, nil, err
+		}
+		if server != "" {
+			return daemonArchiveQueryBackend{tr: transport{Mode: transportHTTP, URL: server}, authToken: token}, func() {}, nil
+		}
+	}
+
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)

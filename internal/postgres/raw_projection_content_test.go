@@ -338,6 +338,10 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	derived, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.Equal(t, got, derived)
+	p.Session.Models = []string{"listing-only-model"}
+	withModels, err := rawContentRevision(p)
+	require.NoError(t, err)
+	assert.Equal(t, got, withModels, "list-only Models never change content revision")
 	derivedKey, err := rawMessageKey(p.Messages[0])
 	require.NoError(t, err)
 	assert.Equal(t, key, derivedKey)

@@ -5,11 +5,16 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // ErrFrictionDigestNotFound is returned when the requested (or latest)
 // digest does not exist. HTTP transports map a 404 back to it.
 var ErrFrictionDigestNotFound = errors.New("friction digest not found")
+
+// FrictionErrorGroupsAPIVersion introduced GET /api/v1/friction/groups.
+const FrictionErrorGroupsAPIVersion = 74
 
 // FrictionCapability is implemented by services that can read friction
 // digests and patterns. MCP registers the friction tools only when true.
@@ -17,9 +22,10 @@ type FrictionCapability interface {
 	SupportsFriction() bool
 }
 
-// FrictionService reads stored friction digests, findings and recurrence
-// patterns.
+// FrictionService reads stored friction digests, findings, recurrence
+// patterns, and error groups.
 type FrictionService interface {
+	db.FrictionErrorGroupReader
 	FrictionDigest(ctx context.Context, date string) (*FrictionDigestView, error)
 	FrictionDigests(ctx context.Context, from, to string) ([]FrictionDigestListItem, error)
 	FrictionFindings(ctx context.Context, f FrictionFindingFilter) (*FrictionFindingPage, error)
@@ -72,20 +78,21 @@ type FrictionFindingFilter struct {
 
 // FrictionFindingView is one stored finding.
 type FrictionFindingView struct {
-	SessionID      string     `json:"session_id"`
-	Kind           string     `json:"kind"`
-	Detector       string     `json:"detector"`
-	MessageOrdinal *int       `json:"message_ordinal"`
-	CallIndex      *int       `json:"call_index"`
-	ToolName       string     `json:"tool_name"`
-	Label          string     `json:"label"`
-	Text           string     `json:"text"`
-	Evidence       string     `json:"evidence"`
-	Title          string     `json:"title"`
-	Fingerprint    string     `json:"fingerprint"`
-	OccurredAt     *time.Time `json:"occurred_at"`
-	Seq            int        `json:"seq"`
-	RulesVersion   string     `json:"rules_version"`
+	SessionID      string            `json:"session_id"`
+	Kind           string            `json:"kind"`
+	Detector       string            `json:"detector"`
+	MessageOrdinal *int              `json:"message_ordinal"`
+	CallIndex      *int              `json:"call_index"`
+	ToolName       string            `json:"tool_name"`
+	Label          string            `json:"label"`
+	Text           string            `json:"text"`
+	Evidence       string            `json:"evidence"`
+	Title          string            `json:"title"`
+	Fingerprint    string            `json:"fingerprint"`
+	OccurredAt     *time.Time        `json:"occurred_at"`
+	Seq            int               `json:"seq"`
+	RulesVersion   string            `json:"rules_version"`
+	Retry          *db.FrictionRetry `json:"retry,omitempty"`
 }
 
 // FrictionFindingPage is one page of findings.

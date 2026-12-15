@@ -29,7 +29,7 @@ const sessionCols = `id, project, project_assigned, machine, agent,
 	missing_success_criteria_count, missing_verification_count,
 	duplicate_prompt_count, no_code_context_count, runaway_tool_loop_count,
 	data_version,
-	cwd, git_branch, source_session_id, source_version, group_key, transcript_fidelity,
+	cwd, git_branch, source_session_id, forked_from_session_id, source_version, group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	secret_leak_count, secrets_rules_version,
 	deleted_at, deletion_cause, termination_status, transcript_revision,
@@ -83,7 +83,7 @@ func scanSessionProjection(
 		&s.NoCodeContextCount, &s.RunawayToolLoopCount,
 		&s.DataVersion,
 		&s.Cwd, &s.GitBranch,
-		&s.SourceSessionID, &s.SourceVersion, &s.GroupKey, &s.TranscriptFidelity,
+		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion, &s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
 		&s.SecretLeakCount, &s.SecretsRulesVersion,
 		&deletedAt, &s.DeletionCause, &s.TerminationStatus, &s.TranscriptRevision,
@@ -320,6 +320,54 @@ func (s *Store) GetBranches(ctx context.Context, excludeOneShot, excludeAutomate
 		out = append(out, bi)
 	}
 	return out, rows.Err()
+}
+
+// SearchBranchNames mirrors db.DB.SearchBranchNames for ClickHouse.
+func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db.BranchResult, error) {
+	query = db.NormalizeBranchQuery(query)
+	q := `SELECT git_branch FROM sessions
+		WHERE message_count > 0
+		  AND deleted_at IS NULL`
+	args := []any{}
+	if query.Scope == db.BranchScopeRoots {
+		q += " AND relationship_type NOT IN ('subagent', 'fork')"
+	}
+	if query.ExcludeOneShot {
+		if !query.ExcludeAutomated {
+			q += " AND (user_message_count > 1 OR is_automated = true)"
+		} else {
+			q += " AND user_message_count > 1"
+		}
+	}
+	if query.ExcludeAutomated {
+		q += " AND is_automated = false"
+	}
+	if len(query.Projects) > 0 {
+		placeholders, projectArgs := db.InPlaceholders(query.Projects)
+		q += " AND project IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if len(query.ExcludeProjects) > 0 {
+		placeholders, projectArgs := db.InPlaceholders(query.ExcludeProjects)
+		q += " AND project NOT IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if query.Search != "" {
+		q += " AND git_branch ILIKE ?"
+		args = append(args, "%"+db.EscapeLikePattern(query.Search)+"%")
+	}
+	q += ` GROUP BY git_branch
+		ORDER BY MAX(` + sessionActivityExpr + `) DESC NULLS LAST, git_branch
+		LIMIT ?`
+	args = append(args, query.Limit+1)
+	// The picker is an interactive page read, so it uses the page pool and
+	// does not wait behind usage or dashboard scans.
+	rows, err := s.pageQueryContext(ctx, q, args...)
+	if err != nil {
+		return db.BranchResult{}, fmt.Errorf("querying clickhouse branch names: %w", err)
+	}
+	defer rows.Close()
+	return db.ScanBranchResult(rows, query)
 }
 
 func rootSessionWhere(excludeOneShot, excludeAutomated bool) string {

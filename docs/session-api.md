@@ -132,6 +132,7 @@ metadata endpoints:
 GET /api/v1/projects
 GET /api/v1/machines
 GET /api/v1/branches
+GET /api/v1/branch-names
 GET /api/v1/agents
 ```
 
@@ -143,8 +144,9 @@ sessions. Without a selector, the response omits `resolved_machines`. Visibility
 flags never limit resolution. Unknown or ambiguous selectors return HTTP 400
 along with known choices.
 
-`GET /api/v1/branches` returns distinct `(project, branch)` pairs and an opaque
-`token` field:
+`GET /api/v1/branches` preserves the stable project-qualified metadata
+contract. It returns distinct `(project, branch)` pairs, ordered by project and
+branch, plus an opaque token for exact filtering:
 
 ```json
 {
@@ -163,6 +165,76 @@ branch-aware endpoints. Treat it as opaque and URL-encode it in manual HTTP
 calls. Because the token is scoped to both project and branch, `app-a/main` and
 `app-b/main` stay distinct, and an empty branch stays distinct from a literal
 `unknown` branch.
+
+`GET /api/v1/branch-names` is the bounded name-search contract used by filter
+pickers. It deduplicates same-named branches after applying project scope and
+orders names by the most recent matching session activity, then branch name.
+Search is case-insensitive and matches branch-name substrings.
+
+| Query parameter | Meaning |
+|-----------------|---------|
+| `search` | Optional case-insensitive branch-name substring |
+| `projects` | Optional repeated project filter applied before branch-name deduplication |
+| `project_key` | Optional opaque project key; with `projects`, only projects named by both remain |
+| `exclude_projects` | Optional repeated project names to leave out before deduplication |
+| `exclude_project_key` | Optional comma-separated opaque project keys to leave out; an unknown key returns HTTP 400 |
+| `scope` | `roots` by default; `all` also includes subagent and fork sessions |
+| `limit` | Maximum branch names, from 1 through 100; default 100 |
+| `include_one_shot` | Include one-shot sessions; default false |
+| `include_automated` | Include automated sessions; default false |
+
+```json
+{
+  "branches": [
+    {
+      "branch": "main"
+    }
+  ],
+  "has_more": false
+}
+```
+
+`has_more` is true when additional matching names exist beyond the requested
+limit. Branch-aware endpoints accept these names directly in `git_branch` for
+name-based filtering, or the token from `/api/v1/branches` for an exact
+project/branch identity.
+
+`GET /api/v1/projects/resolve?cwd=<absolute path>` returns the project that
+sessions started in that directory are recorded under. It applies the same
+rules as sync: a linked Git worktree resolves to its repository, and a project
+mapping rule on this machine takes precedence. The CLI equivalent is
+`agentsview project resolve`, and the MCP tool is `resolve_project`.
+
+```json
+{
+  "cwd": "/home/user/src/myapp-feature",
+  "project": "myapp",
+  "project_key": "pl1:sha256:...",
+  "source": "inferred",
+  "has_sessions": true,
+  "resolution": "resolved",
+  "identity": {"key": "p1:sha256:...", "kind": "git_remote", "repository_key": "repo1:sha256:..."}
+}
+```
+
+`cwd` must be an absolute, portable path; otherwise the endpoint returns HTTP 400
+before it reads the file system. Directory names with trailing spaces or dots,
+or with characters Windows forbids, are refused. On Windows that refuses network shares (`\\server\share`),
+`\\?\` and device paths, so resolving a path cannot send your credentials to
+another host.
+
+`source` is `mapping_rule` when a project mapping rule decided the project.
+Pass `project_key` to `GET /api/v1/sessions`, `GET /api/v1/search`, or
+`GET /api/v1/search/content` (`--project-key` in the CLI) to select that
+project. A key replaces `project` and cannot be combined with it. A key whose
+project has no sessions yet returns HTTP 400, so check `has_sessions` first.
+
+The daemon reads the path on its own machine, so it answers only direct
+localhost callers and returns HTTP 403 otherwise. Read-only mirrors such as
+`pg serve` return HTTP 501 because they do not hold this machine's mapping
+rules. Both the endpoint and `project_key` require server API version 73 or
+later. The CLI and MCP server refuse to send a key to an older daemon, which
+would ignore it.
 
 ## Commands
 
@@ -290,6 +362,10 @@ omit it. Other API callers leave this parameter unset to avoid the extra work.
 If a server omits the summary, it still returns a usable page and the CLI skips
 the exclusion notice.
 
+Servers that report session models set `models_available` to `true` on the list
+response. When it is absent, the server predates model reporting: the CLI shows
+`n/a` in the models column and `list_sessions` returns `models_available: false`.
+
 Machine filters accept exact IDs, aliases, comma-separated ID or alias lists,
 or a unique whole display label. Exact ID and alias lists take precedence over
 a label with the same spelling; otherwise, the CLI matches the complete input
@@ -347,9 +423,10 @@ therefore appears on both dates.
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--project`           | `project`           | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`       | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`   | string                                                                                                                                                                            |
 | `--machine`           | `machine`           | string                                                                                                                                                                            |
-| —                     | `git_branch`        | opaque token from `GET /api/v1/branches`                                                                                                                                          |
+| `--branch`            | `git_branch`        | Branch name; with `--project` the CLI sends an exact opaque token, with `--project-key` the plain name. Direct HTTP callers may use a name or token                                                            |
 | `--agent`             | `agent`             | string                                                                                                                                                                            |
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -370,6 +447,7 @@ therefore appears on both dates.
 | `--min-tool-failures` | `min_tool_failures` | int; `0` is a meaningful filter                                                                                                                                                   |
 | `--has-secret`        | `has_secret`        | bool — only sessions with at least one definite [secret finding](#secret-scanning)                                                                                                |
 | `--label`             | `label`             | repeatable; exact label match, every listed label required                                                                                                                        |
+| `--model`             | `model`             | exact model name; keeps sessions with a message or usage event recorded under it at any time (date filters select by session activity). Applies to `/api/v1/sessions`, not `/api/v1/sessions/sidebar-index`. Each listed session carries its `models`                                                                         |
 | `--pr`                | `pr`                | `owner/repo`, `owner/repo#123`, or `github.com::owner/repo#123`; see [Pull request links](#pull-request-links)                                                                              |
 | `--sort`              | `order_by`          | comma-separated keys; optional `:asc` / `:desc` suffix per key                                                                                                                    |
 | `--reverse`, `-r`     | `descending`        | flips the default direction for unsuffixed sort keys                                                                                                                              |
@@ -404,13 +482,28 @@ Read full compaction summaries for one session or for sessions active since an
 RFC3339 timestamp. RooCode and legacy Kilo sessions are excluded. Older Evener
 labels that may be literal summary text appear separately as ambiguous, along
 with their session ID and ordinal. The session limit does not cap response
-bytes, and `--limit 0` uses the default of 20 sessions. Use `--limit` and
-`--cursor` to page through sessions, and pass the same `--active-since` value
-when resuming a cursor, even if a page has no summaries.
+bytes, and `--limit 0` uses the default of 20 sessions. When resuming with
+`--cursor`, repeat the same `--active-since` and filters, even if a page has no
+summaries.
+
+With `--active-since`, use `--include-automated=false`,
+`--include-one-shot=false`, or `--include-children=false` to skip those
+sessions. Repeat `--exclude-label` to skip sessions carrying any listed label
+(exact match after paging). Use `--latest-only` for the newest valid summary per
+session.
+
+With `--active-since`, `--max-bytes` sets a JSON byte budget for the page (0
+means unlimited). AgentsView returns whole sessions in order and always keeps
+the first session with summaries, even if it exceeds the budget. Sessions with
+only ambiguous labels use the remaining space. Dropping those labels sets
+`truncated`, but `omitted_sessions` lists only IDs with omitted summaries. Read
+those IDs individually: the cursor advances past the whole page.
 
 ```bash
 agentsview session compactions <id> --json
 agentsview session compactions --active-since 2024-01-01T00:00:00Z --limit 20 --json
+agentsview session compactions --active-since 2024-01-01T00:00:00Z \
+  --exclude-label nightly --latest-only --max-bytes 12000 --json
 ```
 
 In linear reads, the messages API accepts `compact_boundary=true` to return
@@ -469,6 +562,13 @@ keep paging with `--from <last_ordinal + 1>`.
 `thinking_text` holds the concatenated text of any `thinking` blocks the agent
 emitted. It is separate from the flattened `content`, which keeps inline
 `[Thinking]...[/Thinking]` markers for UI rendering.
+
+With API version 72 or later, add `include_dialogue=true` to the HTTP request
+to get a `dialogue_text` object keyed by message ordinal. Each value contains
+the dialogue without inline thinking or tool renderings. An empty string means
+the message has no dialogue. An absent key means the archive has no
+classification for that message. The server omits the object when no messages
+have a classification. The original `messages` array stays unchanged.
 
 On `is_system: true` messages, promoted `source_subtype` values include
 `continuation`, `resume`, `interrupted`, `task_notification`, `stop_hook`,
@@ -546,6 +646,10 @@ Response:
 }
 ```
 
+For a session recorded in a Windows folder, `command` uses PowerShell syntax,
+such as
+`Set-Location -LiteralPath 'C:\repo' -ErrorAction Stop; claude --resume abc-123`.
+
 Setting `command_only: true` returns the command without launching a terminal.
 If a launch attempt fails, the response still includes the command along with
 `launched: false` and an `error` code such as `no_terminal_found`,
@@ -555,7 +659,9 @@ sessions and read-only remote serving cannot launch local programs.
 
 Pass `opener_id` with an ID from `GET /api/v1/openers` to launch a specific
 installed terminal or opener, such as `claude-desktop`. Omit `opener_id` to
-use the default terminal configured in [Settings](/docs/usage/#settings). On
+use the default terminal configured in [Settings](/docs/usage/#settings); on
+Windows, Auto opens a PowerShell window in the session folder, including for
+message-point forks. On
 macOS, `opener_id: "rex"` focuses an existing
 [Rex](https://www.superlogical.com/rex) pane running the session when Rex has a
 resume record for it, or starts the resume command in a new Rex tab;
@@ -676,7 +782,9 @@ already been parsed and every candidate session is written to the local
 archive. Re-run `session sync <id>` with the specific session you want. For
 Codex, an ID prefixed with `codex:` can find a session in configured source
 roots even before it is stored in the archive. Other session IDs resolve their
-file paths from the archive and must already be stored there.
+file paths from the archive, or from configured source roots when the archive
+hasn't stored them yet. A server started with `--no-sync` syncs only sessions
+it has already stored, plus `codex:` IDs.
 
 - `session sync` uses a writable local daemon when one is running, or starts a
   detached daemon when no compatible daemon is running. It then proxies to
@@ -967,14 +1075,16 @@ dialogue and reasoning beside the existing `content` index. The dialogue index
 is close to the size of the `content` index, the reasoning index grows with
 stored reasoning, and both slow message writes. Building them on an existing
 mirror blocks writes to `messages` until each index finishes. The first push
-after upgrading publishes every session in its scope once to fill existing
-rows. A restricted hosted runtime role needs `UPDATE(dialogue_text)` on
-`messages`. For hosted raw uploads, run
-`agentsview replica pg raw-reparse hosted --run-id <id>` after upgrading the
-server, repeating the same run ID until it reports `complete=true`. Changing
-dialogue derivation alone keeps session IDs, content revisions, and embeddings
-intact. A parser upgrade that changes other fields, such as Pi reasoning text,
-produces a new content revision and session ID.
+to a mirror without dialogue publishes every session in its scope once.
+For mirrors that already store dialogue, the next push restores missing
+dialogue markers once per scope after syncing new and changed sessions. It
+marks only copies that match the source archive. A restricted hosted runtime
+role needs `UPDATE (dialogue_text, dialogue_is_content)` on `messages`. For hosted raw
+uploads, run `agentsview replica pg raw-reparse hosted --run-id <id>` after
+upgrading the server, repeating the same run ID until it reports
+`complete=true`. Changing dialogue derivation alone keeps session IDs, content
+revisions, and embeddings intact. A parser upgrade that changes other fields,
+such as Pi reasoning text, produces a new content revision and session ID.
 
 Artifact transport is a separate follow-up. Transcript display, block order,
 and artifact format v4 remain unchanged.
@@ -999,9 +1109,10 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--tool`              | `tool`                 | Match only tool inputs and results for calls with this exact tool name (substring and regex modes only)                                                                           |
 | `--reveal`            | `reveal`               | Show full secret values (localhost-only; warning to stderr)                                                                                                                       |
 | `--project`           | `project`              | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`          | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
 | `--machine`           | `machine`              | string                                                                                                                                                                            |
-| —                     | `git_branch`           | opaque token from `GET /api/v1/branches`                                                                                                                                          |
+| `--branch`            | `git_branch`           | Branch name; requires `--project` (the flag encodes an opaque token from `GET /api/v1/branches`) or `--project-key` (the flag sends the plain name)                                                       |
 | `--agent`             | `agent`                | string                                                                                                                                                                            |
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -1467,8 +1578,10 @@ local archive for every caller, including `session sync`. A usage refresh also
 returns HTTP 409 while startup ingestion is incomplete or another sync holds
 the engine. Only a refusal before the parent refresh acquired its lock carries
 the code `session_refresh_not_started`; other conflicts do not authorize a
-refresh retry. When startup ingestion is deferred, its automatic fallback
-starts after a 30-second grace period.
+refresh retry. A session with no transcript, or one that is excluded or
+trashed, returns HTTP 409 with the code `session_not_found`. When startup
+ingestion is deferred, its automatic fallback starts after a 30-second grace
+period.
 
 Pass `--no-sync` to read archived usage without refreshing source transcripts.
 This keeps the full subagent rollup and the exit codes above; combine it with
@@ -1532,7 +1645,7 @@ subject to the ordinary 30-second operation timeout.
 | `timezone`   | IANA timezone name; default `UTC`                          |
 | `bucket`     | Optional bucket override: `5m`, `15m`, `1h`, `1d`, or `1w` |
 | `project`    | Filter by project                                          |
-| `git_branch` | Filter by opaque branch token from `GET /api/v1/branches`  |
+| `git_branch` | Branch name or opaque project/branch token from `GET /api/v1/branches`; the CLI `--branch` flag encodes the token |
 | `agent`      | Filter by agent                                            |
 | `machine`    | Exact ID, alias, ID/alias list, or unique whole display label; unknown or ambiguous values return HTTP 400 |
 | `automation` | `all`, `interactive`, or `automated`; default `all`        |
@@ -1643,6 +1756,7 @@ Response excerpt:
   "by_project": [{"key": "agentsview", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_model": [{"key": "claude-sonnet-4-6", "agent_minutes": 80.0, "cost": {"microdollars": 3100000}}],
   "by_agent": [{"key": "codex", "agent_minutes": 64.0, "cost": {"microdollars": 2850000}}],
+  "by_branch": [{"project": "agentsview", "branch": "main", "agent_minutes": 96.4, "cost": {"microdollars": 4200000}}],
   "by_session": [
     {
       "session_id": "codex:abc",
@@ -1664,9 +1778,11 @@ Response excerpt:
 ```
 
 Breakdown rows include total, automated, interactive, and subagent minutes and
-costs. Session rows without reliable timestamped activity report
-`"timing_quality": "untimed"` and `agent_minutes: null`, though they can still
-contribute cost and output tokens when usage rows exist.
+costs. `by_branch` rows carry `project` and `branch` as separate fields; an
+empty `branch` means no recorded branch. Session rows without reliable
+timestamped activity report `"timing_quality": "untimed"` and
+`agent_minutes: null`, though they can still contribute cost and output tokens
+when usage rows exist.
 
 Schema v6 returns at most the first 200 session rows in `by_session` and no
 longer returns raw activity intervals. To fetch later pages, alternate sorts,

@@ -579,8 +579,44 @@ type watchEventSink struct {
 	overflows boundedCounter
 	wake      chan struct{}
 	// liveWake nudges the pass holding the engine lock to take pending paths.
-	liveWake  atomic.Pointer[func()]
-	flushLive *flushLiveWork
+	liveWake atomic.Pointer[func()]
+	// liveReleased lets that pass take pending paths once. The watcher sets it
+	// only when the paths are due under its minimum interval, and any take of
+	// pending work clears it, so later paths wait for a new release.
+	liveReleased bool
+	flushLive    *flushLiveWork
+}
+
+// releaseLive lets the pass holding the engine lock take the pending
+// independent paths and wakes it. It reports whether any were pending.
+func (s *watchEventSink) releaseLive() bool {
+	s.mu.Lock()
+	s.absorbHandoff()
+	s.liveReleased = !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
+	released := s.liveReleased
+	s.mu.Unlock()
+	if released {
+		s.signalLive()
+	}
+	return released
+}
+
+// revokeLive withdraws a release the pass did not use.
+func (s *watchEventSink) revokeLive() {
+	s.mu.Lock()
+	s.liveReleased = false
+	s.mu.Unlock()
+}
+
+// takeReleasedPaths takes the pending independent paths if the watcher
+// released them, and consumes the release.
+func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.liveReleased {
+		return WatchBatch{}, false
+	}
+	return s.takePathsOnlyLocked()
 }
 
 type flushLiveWork struct {
@@ -732,6 +768,12 @@ func (s *watchEventSink) RetryEmpty() bool {
 	return s.retry.Empty()
 }
 
+func (s *watchEventSink) RetryNeedsReconciliation() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retry.fullSync || len(s.retry.roots) > 0
+}
+
 // Take drains fresh work together with any retained retry.
 func (s *watchEventSink) Take(
 	agentsForRoot func(string) []string,
@@ -751,6 +793,7 @@ func (s *watchEventSink) take(
 ) (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.liveReleased = false
 	s.absorbHandoff()
 	if includeRetry && !s.retry.Empty() {
 		retry := s.retry
@@ -854,6 +897,11 @@ func (s *watchEventSink) PathsOnlyPending() bool {
 func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.takePathsOnlyLocked()
+}
+
+func (s *watchEventSink) takePathsOnlyLocked() (WatchBatch, bool) {
+	s.liveReleased = false
 	s.absorbHandoff()
 	p := s.pending
 	if p.startupCatchup {
@@ -1493,18 +1541,6 @@ func (w *Watcher) liveHandoffOpen(callbackBusy bool) bool {
 	return w.livePathHandoffs && callbackBusy
 }
 
-// signalLiveFull reports that every callback slot is busy. The pass holding the
-// engine lock then takes the pending paths itself once its running reads finish.
-func (w *Watcher) signalLiveFull(liveBusy int) bool {
-	if liveBusy < maxLivePathHandoffs {
-		return false
-	}
-	if w.eventSink.PathsOnlyPending() {
-		w.eventSink.signalLive()
-	}
-	return true
-}
-
 // liveCtx lets a callback's engine take pending paths when no slot is free.
 func (w *Watcher) liveCtx() context.Context {
 	if !w.livePathHandoffs {
@@ -1554,6 +1590,7 @@ func (w *Watcher) loop() {
 	liveBusy := 0
 	// retryDueAt gates the sink's retained retry; fresh work keeps its own delay.
 	var retryDueAt time.Time
+	retrySplitPending := false
 	immediatePending := false
 	var flush chan error
 	var flushDrainDone <-chan error
@@ -1616,15 +1653,17 @@ func (w *Watcher) loop() {
 			if !w.eventSink.RetryEmpty() && (deadline.IsZero() || retryDueAt.Before(deadline)) {
 				deadline = retryDueAt
 			}
-			if !deadline.IsZero() && !lastDispatch.IsZero() {
-				floor := lastDispatch.Add(minInterval)
-				if floor.After(deadline) {
-					deadline = floor
-				}
-			}
 		}
 		if deadline.IsZero() {
 			return
+		}
+		// Paths handed past a running callback are watcher-triggered syncs
+		// too, so they wait out the same minimum interval.
+		if !lastDispatch.IsZero() {
+			floor := lastDispatch.Add(minInterval)
+			if floor.After(deadline) {
+				deadline = floor
+			}
 		}
 		timer = time.NewTimer(time.Until(deadline))
 		timerC = timer.C
@@ -1640,8 +1679,17 @@ func (w *Watcher) loop() {
 			return false
 		}
 		if callbackBusy || liveBusy > 0 {
-			if !w.liveHandoffOpen(callbackBusy) || w.signalLiveFull(liveBusy) {
+			if !w.liveHandoffOpen(callbackBusy) {
 				firstLivePendingAt = time.Time{}
+				return true
+			}
+			if liveBusy >= maxLivePathHandoffs {
+				// Every callback slot is busy. Let the pass holding the engine
+				// lock take the pending paths once its running reads finish.
+				firstLivePendingAt = time.Time{}
+				if w.eventSink.releaseLive() {
+					lastDispatch = time.Now()
+				}
 				return true
 			}
 			batch, ok := w.eventSink.TakePathsOnly()
@@ -1663,17 +1711,28 @@ func (w *Watcher) loop() {
 		// Urgent work carries any retained retry with it, as before the split.
 		includeRetry := !time.Now().Before(retryDueAt) ||
 			w.eventSink.immediatePending()
-		take := w.eventSink.TakePending
-		if includeRetry {
-			take = w.eventSink.Take
-		}
 		retryWaiting := !w.eventSink.RetryEmpty()
-		batch, ok := take(w.agentsForRoot)
+		var batch WatchBatch
+		var ok bool
+		// Let one fresh batch go first, then give the retry a turn even under steady writes.
+		pathsOnly := includeRetry && retryWaiting && w.eventSink.RetryNeedsReconciliation() && !retrySplitPending && !immediatePending && !w.eventSink.immediatePending() && w.eventSink.PathsOnlyPending()
+		if pathsOnly {
+			batch, ok = w.eventSink.TakePathsOnly()
+		} else if includeRetry {
+			batch, ok = w.eventSink.Take(w.agentsForRoot)
+		} else {
+			batch, ok = w.eventSink.TakePending(w.agentsForRoot)
+		}
 		if !ok {
 			schedule()
 			return true
 		}
-		dispatchedRetry := includeRetry && retryWaiting
+		dispatchedRetry := includeRetry && retryWaiting && !pathsOnly
+		if pathsOnly {
+			retrySplitPending = true
+		} else if dispatchedRetry {
+			retrySplitPending = false
+		}
 		firstPendingAt = time.Time{}
 		pendingDelay = w.batchDelay
 		immediatePending = false
@@ -1741,6 +1800,7 @@ func (w *Watcher) loop() {
 			flushRetry = request.includeRetry && !w.eventSink.RetryEmpty()
 			if flushRetry {
 				take = w.eventSink.Take
+				retrySplitPending = false
 			}
 			flushBatch, flushHasBatch = take(w.agentsForRoot)
 			if flushHasBatch && !flushRetry && w.livePathHandoffs && callbackBusy {
@@ -1824,6 +1884,9 @@ func (w *Watcher) loop() {
 				liveBusy--
 			} else {
 				callbackBusy = false
+				// A release the finished pass did not take must not let the
+				// next pass drain paths before they are due.
+				w.eventSink.revokeLive()
 			}
 			if flush != nil {
 				flushErr = errors.Join(flushErr, result.err)

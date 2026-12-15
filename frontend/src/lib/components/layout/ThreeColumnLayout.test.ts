@@ -652,12 +652,12 @@ describe("ThreeColumnLayout", () => {
 
     await dragHandle(SIDEBAR_WIDTH_DEFAULT, SIDEBAR_WIDTH_DEFAULT + 400);
 
-    // 1280 minus both 4px handles leaves 992 for the sidebar clamp once the
-    // vitals minimum footprint (280 + 4) is reserved; the 480 content minimum
-    // caps the sidebar at 512 and the vitals panel yields to 280, keeping the
-    // content column at exactly 480.
-    expect(ui.sidebarWidth).toBe(512);
-    expect(getSidebar().style.width).toBe("512px");
+    // 1280 minus the 1px handle and the vitals footprint (280 + 1) leaves 998
+    // for the sidebar and content columns; the 480 content minimum caps the
+    // sidebar at 518 (998 - 480), the vitals panel yields to 280, and the
+    // content column stays at exactly 480.
+    expect(ui.sidebarWidth).toBe(518);
+    expect(getSidebar().style.width).toBe("518px");
     expect(getVitalsPanel().style.width).toBe("280px");
   });
 
@@ -671,12 +671,12 @@ describe("ThreeColumnLayout", () => {
     renderLayout(true);
     await tick();
 
-    expect(getSidebar().style.width).toBe("512px");
+    expect(getSidebar().style.width).toBe("518px");
     expect(getVitalsPanel().style.width).toBe("280px");
 
     // The separators advertise the layout-effective maxima, not the
     // storage caps the current window cannot grant.
-    expect(getHandle()!.getAttribute("aria-valuemax")).toBe("512");
+    expect(getHandle()!.getAttribute("aria-valuemax")).toBe("518");
     expect(getVitalsHandle()!.getAttribute("aria-valuemax")).toBe("280");
   });
 });

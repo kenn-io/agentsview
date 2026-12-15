@@ -203,7 +203,9 @@ func (d *daemonIngestion) StartWatchers() {
 		// is not overwritten before status is observed.
 		if !d.skipStartupCatchup {
 			if d.dispatchOpen {
-				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+				if watchers.queueRetry != nil {
+					watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+				}
 			} else {
 				d.catchupOnOpen = true
 			}
@@ -243,7 +245,9 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	d.dispatchOpen = true
 	if d.catchupOnOpen && !d.skipStartupCatchup && d.watchers != nil {
 		d.catchupOnOpen = false
-		d.watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+		if d.watchers.queueRetry != nil {
+			d.watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+		}
 	}
 	if !d.paused && d.watchers != nil {
 		d.watchers.openDispatch()
@@ -251,18 +255,31 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 }
 
 // QueueWatchRetry hands a batch to the current watcher's retry queue.
-func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) {
+func (d *daemonIngestion) QueueWatchRetry(batch agentsync.WatchBatch) bool {
 	d.mu.Lock()
-	watchers := d.watchers
-	if watchers == nil {
-		if !d.stopped {
+	defer d.mu.Unlock()
+	for {
+		if d.stopped {
+			return false
+		}
+		watchers := d.watchers
+		if watchers == nil {
 			d.pendingRetries = append(d.pendingRetries, batch)
+			return false
+		}
+		if watchers.queueRetry == nil {
+			return false
 		}
 		d.mu.Unlock()
-		return
+		watchers.queueRetry(batch)
+		d.mu.Lock()
+		if d.stopped {
+			return false
+		}
+		if d.watchers == watchers {
+			return true
+		}
 	}
-	d.mu.Unlock()
-	watchers.queueRetry(batch)
 }
 
 // FlushPending acknowledges fresh work from the current watcher generation.
@@ -302,19 +319,23 @@ func (d *daemonIngestion) StartLiveActivity() {
 }
 
 // collectionGap is the shortest time a background poller may leave between
-// passes: none while someone holds a live sync interval, the background sync
-// interval while nobody does, and collectionPaused during an idle pause.
+// passes. It follows the watcher's minimum interval: the background sync
+// interval while nobody holds a live interval, the shorter of sync_interval
+// and the held interval while someone does, and collectionPaused during an
+// idle pause.
 func (d *daemonIngestion) collectionGap() time.Duration {
 	d.mu.Lock()
 	paused := d.paused
 	d.mu.Unlock()
-	switch {
-	case paused:
+	if paused {
 		return collectionPaused
-	case d.syncInterval.Value() > 0:
-		return 0
 	}
-	return d.Config().BackgroundSyncFloor()
+	cfg := d.Config()
+	gap := cfg.BackgroundSyncFloor()
+	if held := d.syncInterval.Value(); held > 0 {
+		gap = min(gap, held, cfg.SyncInterval)
+	}
+	return gap
 }
 
 // Active admits scheduled work while collection is not paused.
@@ -774,10 +795,14 @@ func (d *daemonIngestion) applySaved() {
 		if len(addedSourceRoots(prev, next)) > 0 {
 			// Full batches probe available roots at dispatch, including missing
 			// provider subtrees and overlapping configured directories.
-			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			if watchers.queueRetry != nil {
+				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			}
 		}
 		if !flushOld {
-			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			if watchers.queueRetry != nil {
+				watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
+			}
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
 		watchers = nil
@@ -828,7 +853,7 @@ func addedSourceRoots(prev, next config.Config) []string {
 // startup has opened it, so a replacement never delivers batches early.
 func (d *daemonIngestion) installWatchersLocked(watchers *ingestionWatchers, live bool) {
 	d.watchers = watchers
-	if len(d.pendingRetries) > 0 {
+	if len(d.pendingRetries) > 0 && watchers.queueRetry != nil {
 		for _, batch := range d.pendingRetries {
 			watchers.queueRetry(batch)
 		}

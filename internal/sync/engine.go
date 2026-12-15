@@ -297,6 +297,8 @@ type EngineConfig struct {
 	// local sync watermarks or pollute the skipped_files table
 	// with temp-dir paths.
 	Ephemeral bool
+	// WorkerRetryHandoff leaves the upgrade marker set until the daemon queues failed files.
+	WorkerRetryHandoff bool
 	// DiscardPendingWritesOnCancel makes scoped callers treat cancellation as
 	// a hard archive-write boundary. Isolated capture databases use it because
 	// retries rebuild scratch state; live archives leave it false so cancellation
@@ -338,7 +340,7 @@ type EngineConfig struct {
 	// aborted attempts leave it eligible for a later successful owner.
 	OnStartupReconciled func(SyncStats, error)
 	// OnRebuildDeferred schedules retry work after a rebuild or startup pass.
-	OnRebuildDeferred func(WatchBatch)
+	OnRebuildDeferred func(WatchBatch) bool
 	// ProgressStallAfter controls when CurrentProgress marks an active pass as
 	// stalled. Zero uses the production default. Tests and embedders may use a
 	// shorter interval without changing the daemon-wide policy.
@@ -408,6 +410,7 @@ type Engine struct {
 	subagentLinkPending   bool                 // protected by syncMu; retains failed global linking
 	trailerScanAttempts   map[string]time.Time // protected by syncMu; includes failed scans
 	syncMu                engineSyncLock       // serializes all sync operations
+	operationDiagnostics  syncOperationDiagnostics
 	mu                    gosync.RWMutex
 	lastSync              time.Time
 	lastSyncStats         SyncStats
@@ -454,6 +457,7 @@ type Engine struct {
 	// prefix all session IDs to avoid collisions, rewrite
 	// temp paths to "host:/remote/path" form.
 	ephemeral               bool
+	workerRetryHandoff      bool
 	discardWritesOnCancel   bool
 	disableSignalRecompute  bool
 	disableProjectDiscovery bool
@@ -489,7 +493,7 @@ type Engine struct {
 	startupReconciledErr          error
 	startupCallbackOnce           gosync.Once
 	onStartupReconciled           func(SyncStats, error)
-	onRebuildDeferred             func(WatchBatch)
+	onRebuildDeferred             func(WatchBatch) bool
 	// writeBatchOverride is a test seam for exercising reconciliation archive
 	// write failures after discovery and parse have succeeded.
 	writeBatchOverride func([]pendingWrite, syncWriteMode, bool) (int, int, int, int)
@@ -514,6 +518,9 @@ type Engine struct {
 	// workerCountOverride is a test seam for exercising the production worker
 	// floor and cap independently of the host CPU count.
 	workerCountOverride int
+	// passTurnOverride replaces how long a pass runs after a live handoff
+	// before it hands off again, so tests need not time real handoffs.
+	passTurnOverride func(handoff time.Duration) time.Duration
 	// parseAdmissionObserver is a cardinality-test seam; result admission
 	// reports results seen and still held for the current source.
 	parseAdmissionObserver func(yielded, retained int)
@@ -860,6 +867,7 @@ func NewEngine(ctx context.Context,
 		skipHashKeys:            skipHashKeys,
 		s3CodexIndexCache:       make(map[string]s3CodexIndexSnapshot),
 		ephemeral:               cfg.Ephemeral,
+		workerRetryHandoff:      cfg.WorkerRetryHandoff,
 		discardWritesOnCancel:   cfg.DiscardPendingWritesOnCancel,
 		disableSignalRecompute: cfg.DisableSignalRecomputation ||
 			database.ArchiveContent().UsageOnly(),
@@ -1979,11 +1987,18 @@ func (e *Engine) syncPathsWithLockContext(
 		return nil
 	}
 	ctx = e.parsePolicyContext(ctx)
-	stats, tombstoned, err := func() (SyncStats, int, error) {
+	stats, tombstoned, err := func() (stats SyncStats, tombstoned int, err error) {
+		op := e.beginSyncOperation(ctx, syncOperationScope{kind: "changed_paths", paths: len(paths)})
 		if err := lock(try); err != nil {
+			op.finish(ctx, err)
 			return SyncStats{}, 0, err
 		}
+		op.acquiredLock()
 		defer e.syncMu.Unlock()
+		defer func() {
+			op.recordStats(stats)
+			op.finish(ctx, err)
+		}()
 		defer e.clearCurrentProgress()
 		previous := e.forceFullParse
 		e.forceFullParse = previous || force
@@ -2899,7 +2914,9 @@ func (e *Engine) ResyncAll(
 	if e.refuseWriteInForceParse("ResyncAll") {
 		return SyncStats{}
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "rebuild", full: true})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	defer e.notifyStartupReconciled()
 	// Defers LIFO: Unlock runs before emit.
 	defer func() {
@@ -2908,6 +2925,10 @@ func (e *Engine) ResyncAll(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, nil)
+	}()
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, nil) }()
 
@@ -2950,7 +2971,9 @@ func (e *Engine) resyncAllWithOptionsAndOperations(
 	if e.refuseWriteInForceParse("ResyncAllWithOptions") {
 		return SyncStats{}, nil
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "rebuild", full: true})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	defer e.notifyStartupReconciled()
 	defer func() {
 		if stats.shouldEmitSync() {
@@ -2958,6 +2981,10 @@ func (e *Engine) resyncAllWithOptionsAndOperations(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, err)
+	}()
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, err) }()
 	opts.includePhaseDiagnostics = true
@@ -3120,6 +3147,37 @@ func (e *Engine) NotifyRebuildDeferred(stats SyncStats) {
 	}
 }
 
+// QueueWorkerRetries transfers unfinished worker sources to the daemon watcher.
+func (e *Engine) QueueWorkerRetries(stats *SyncStats, fileFailures bool) bool {
+	if stats.Deferred == 0 && !fileFailures {
+		return true
+	}
+	if e.onRebuildDeferred == nil {
+		return false
+	}
+	batch := stats.DeferredRetryBatch()
+	if fileFailures {
+		failed := stats.FileRetryBatch()
+		if len(failed.Paths) == 0 {
+			failed.FullSync = true
+		}
+		if failed.FullSync {
+			batch = failed
+		} else if !batch.FullSync {
+			batch.Paths = append(batch.Paths, failed.Paths...)
+		}
+	}
+	if len(batch.Paths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(batch.Paths) > reconciliationRetryPathByteLimit {
+		batch = WatchBatch{FullSync: true}
+	}
+	if !e.onRebuildDeferred(batch) {
+		return false
+	}
+	stats.deferredRetryScheduled = true
+	stats.fileRetryScheduled = fileFailures
+	return true
+}
+
 // swapResyncDatabaseLocked installs a built replacement archive at tempPath over
 // the original: it closes the original's connections (quiescing and
 // checkpointing it), removes the WAL sidecars, renames the replacement into
@@ -3242,14 +3300,20 @@ func (e *Engine) ResyncTempPath() string {
 // worker opens the original read-only. It does not swap or reopen anything.
 func (e *Engine) ResyncBuild(
 	ctx context.Context, onProgress ProgressFunc,
-) (string, SyncStats, error) {
+) (path string, stats SyncStats, err error) {
 	if e.refuseWriteInForceParse("ResyncBuild") {
 		return "", SyncStats{}, nil
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "rebuild", full: true})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, err)
+	}()
 	defer e.clearCurrentProgress()
-	stats, err := e.resyncBuildLocked(
+	stats, err = e.resyncBuildLocked(
 		ctx, onProgress, RebuildOptions{}, productionRebuildOperations, false,
 	)
 	return e.ResyncTempPath(), stats, err
@@ -3541,7 +3605,9 @@ func (e *Engine) SyncThenRun(
 	if e.refuseWriteInForceParse("SyncThenRun") {
 		return SyncStats{}, nil
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "sync_then_run", full: full})
 	e.lockSyncWithProgress(onProgress)
+	op.acquiredLock()
 	defer e.notifyStartupReconciled()
 	// Defers run LIFO: Unlock runs before emit.
 	defer func() {
@@ -3550,6 +3616,10 @@ func (e *Engine) SyncThenRun(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, err)
+	}()
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, err) }()
 	stats, err = e.syncThenRunLocked(ctx, full, onProgress, work)
@@ -3604,8 +3674,11 @@ func (e *Engine) syncThenRunLocked(
 	// work typically scans and pushes SQLite rows, so flush any
 	// deferred signal recomputes first (inline: syncMu is held) or
 	// pushed sessions could carry stale signal/secret fields.
+	op := e.operationDiagnostics.active.Load()
+	op.setPhase("signal_flush")
 	e.signalSched.flushAllInline(ctx)
 	e.clearCurrentProgress()
+	op.setPhase("post_sync")
 	if err := work(full || didResync); err != nil {
 		return stats, err
 	}
@@ -3655,7 +3728,9 @@ func (e *Engine) SyncThenRunWithRebuild(
 	if e.refuseWriteInForceParse("SyncThenRunWithRebuild") {
 		return SyncStats{}, nil
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "sync_then_run", full: full})
 	e.lockSyncWithProgress(onProgress)
+	op.acquiredLock()
 	defer e.notifyStartupReconciled()
 	defer func() {
 		if stats.shouldEmitSync() {
@@ -3663,6 +3738,10 @@ func (e *Engine) SyncThenRunWithRebuild(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, retErr)
+	}()
 	defer func() {
 		if retErr == nil && (stats.Deferred == 0 || stats.ArchiveRebuilt) {
 			// Match SyncThenRun: successful foreground coordination unblocks
@@ -3737,8 +3816,10 @@ func (e *Engine) SyncThenRunWithRebuild(
 	if !stats.ProcessingComplete() {
 		return stats, nil
 	}
+	op.setPhase("signal_flush")
 	e.signalSched.flushAllInline(ctx)
 	e.clearCurrentProgress()
+	op.setPhase("post_sync")
 	if err := work(full || didResync, didResync); err != nil {
 		return stats, err
 	}
@@ -3777,11 +3858,13 @@ func (e *Engine) recordStartupReconciled(
 	if ctx.Err() != nil {
 		return
 	}
-	if !e.StartupReconciled() && !stats.ArchiveRebuilt && stats.Deferred > 0 &&
-		err == nil && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
-		e.onRebuildDeferred(stats.DeferredRetryBatch())
-		stats.deferredRetryScheduled = true
-		e.ReleaseStartupMaintenance()
+	fileFailures := stats.OnlyFileFailures()
+	if !e.StartupReconciled() && !stats.ArchiveRebuilt && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
+		(stats.Deferred > 0 || fileFailures) && err == nil && (stats.Failed == 0 || fileFailures) &&
+		stats.AuthoritativeDiscoveryComplete() && e.onRebuildDeferred != nil {
+		if e.QueueWorkerRetries(&stats, fileFailures) {
+			e.ReleaseStartupMaintenance()
+		}
 	}
 	e.startupAttemptOnce.Do(func() {
 		e.startupReconciledStats = stats
@@ -3812,7 +3895,8 @@ func (e *Engine) recordStartupReconciled(
 	if markerErr != nil {
 		log.Printf("clearing first import marker: %v", markerErr)
 	}
-	if startupReconciliationSucceeded(ctx, stats, err) {
+	if startupReconciliationSucceeded(ctx, stats, err) &&
+		(e.onRebuildDeferred == nil || !fileFailures || stats.fileRetryScheduled) {
 		e.startupReconciledOnce.Do(func() {
 			if e.startupReconciledReady != nil {
 				close(e.startupReconciledReady)
@@ -3915,11 +3999,11 @@ func (stats *SyncStats) ProcessingComplete() bool {
 }
 
 // ProcessingCompleteOrRetrying reports whether a caller can continue after a
-// pass whose only unfinished work is deferred sources already queued for
-// retry: an installed rebuild or a startup pass that scheduled its retries.
-// Deferred sources must still not be acknowledged through ProcessingComplete.
+// pass whose unfinished sources have been queued for retry. They must still
+// not be acknowledged through ProcessingComplete.
 func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 	return stats.ProcessingComplete() ||
+		(stats.fileRetryScheduled && stats.AuthoritativeDiscoveryComplete()) ||
 		((stats.ArchiveRebuilt || stats.deferredRetryScheduled) &&
 			stats.Deferred > 0 && stats.Failed == 0 && stats.AuthoritativeDiscoveryComplete())
 }
@@ -3929,6 +4013,13 @@ func (stats *SyncStats) ProcessingCompleteOrRetrying() bool {
 func (e *Engine) RunStartupMaintenance(
 	ctx context.Context, work func() error,
 ) error {
+	if err := e.awaitStartupMaintenance(ctx); err != nil {
+		return err
+	}
+	return e.RunExclusive(work)
+}
+
+func (e *Engine) awaitStartupMaintenance(ctx context.Context) error {
 	if e.startupMaintenanceReady != nil {
 		select {
 		case <-ctx.Done():
@@ -3936,7 +4027,18 @@ func (e *Engine) RunStartupMaintenance(
 		case <-e.startupMaintenanceReady:
 		}
 	}
-	return e.RunExclusive(work)
+	return nil
+}
+
+// RunStartupSignalBackfill lets live syncs run between signal recomputations.
+func (e *Engine) RunStartupSignalBackfill(ctx context.Context, database *db.DB) error {
+	if err := e.awaitStartupMaintenance(ctx); err != nil {
+		return err
+	}
+	compute := e.BackfillSignalComputer()
+	return database.BackfillSignals(ctx, func(ctx context.Context, id string) error {
+		return e.RunExclusive(func() error { return compute(ctx, id) })
+	})
 }
 
 // RunStartupSyncFallback performs the local sync that a daemon-launching
@@ -3948,7 +4050,9 @@ func (e *Engine) RunStartupSyncFallback(
 	if e.refuseWriteInForceParse("RunStartupSyncFallback") {
 		return SyncStats{}, false, nil
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "startup", full: true})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	defer e.notifyStartupReconciled()
 	// Defers run LIFO: Unlock runs before emit.
 	defer func() {
@@ -3957,6 +4061,10 @@ func (e *Engine) RunStartupSyncFallback(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, err)
+	}()
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, err) }()
 
@@ -3993,16 +4101,20 @@ func (e *Engine) RunExclusive(work func() error) error {
 // RunExclusiveCtx is RunExclusive for a caller that must stop waiting for the
 // lock when ctx ends, such as a push holding the daemon's push turn. It
 // returns ctx.Err() without running work if ctx ends before the lock is free.
-func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) error {
+func (e *Engine) RunExclusiveCtx(ctx context.Context, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveCtx") {
 		return errors.New(
 			"RunExclusiveCtx refused on report-only parse-diff engine",
 		)
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive"})
 	if err := lockctx.Lock(ctx, &e.syncMu); err != nil {
+		op.finish(ctx, err)
 		return err
 	}
+	op.acquiredLock()
 	defer e.syncMu.Unlock()
+	defer func() { op.finish(ctx, err) }()
 	return work()
 }
 
@@ -4060,14 +4172,17 @@ func (e *Engine) TryRunExclusive(work func() error) error {
 // the worker-backed pass: work scans and pushes SQLite rows, so pending
 // recomputes must land first or pushed sessions could carry stale
 // signal/secret fields.
-func (e *Engine) RunExclusiveFlushed(ctx context.Context, work func() error) error {
+func (e *Engine) RunExclusiveFlushed(ctx context.Context, work func() error) (err error) {
 	if e.refuseWriteInForceParse("RunExclusiveFlushed") {
 		return errors.New(
 			"RunExclusiveFlushed refused on report-only parse-diff engine",
 		)
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "exclusive_flush"})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	defer e.syncMu.Unlock()
+	defer func() { op.finish(ctx, err) }()
 	e.signalSched.flushAllInline(ctx)
 	return work()
 }
@@ -4258,7 +4373,9 @@ func (e *Engine) syncAll(
 	if e.refuseWriteInForceParse("SyncAll") {
 		return SyncStats{}
 	}
+	op := e.beginSyncOperation(ctx, syncOperationScope{kind: "full_sync", full: true})
 	e.syncMu.Lock()
+	op.acquiredLock()
 	previousForceFullParse := e.forceFullParse
 	previousForceFullParseAllowsCache := e.forceFullParseAllowsCache
 	e.forceFullParse = forceFullParse
@@ -4273,6 +4390,10 @@ func (e *Engine) syncAll(
 		}
 	}()
 	defer e.syncMu.Unlock()
+	defer func() {
+		op.recordStats(stats)
+		op.finish(ctx, nil)
+	}()
 	defer func() {
 		e.forceFullParse = previousForceFullParse
 		e.forceFullParseAllowsCache = previousForceFullParseAllowsCache
@@ -4404,8 +4525,15 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 	var epilogueErr error
 	changed := false
 	func() {
+		roots := 0
+		for _, group := range groups {
+			roots += len(group.Roots)
+		}
+		op := e.beginSyncOperation(ctx, syncOperationScope{kind: "grouped_reconciliation", roots: roots})
 		e.syncMu.Lock()
+		op.acquiredLock()
 		defer e.syncMu.Unlock()
+		defer func() { op.finish(ctx, errors.Join(errs...)) }()
 		defer e.clearCurrentProgress()
 		e.refreshSourceIdentities(ctx)
 		repairEligible := false
@@ -4416,8 +4544,16 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 				break
 			}
 			if i > 0 {
-				// The waiting sync owns CurrentProgress while it runs.
-				e.syncMu.yield(e.clearCurrentProgress)
+				// The waiting sync owns CurrentProgress while it runs. Hand
+				// diagnostic ownership over with the lock so progress,
+				// counters and timing keep attributing to this pass after
+				// it reacquires, and the wait is counted as lock_wait.
+				if e.syncMu.yield(func() {
+					op.beforeYield()
+					e.clearCurrentProgress()
+				}) {
+					op.afterYield()
+				}
 			}
 			if e.groupedReconcileGroupHook != nil {
 				e.groupedReconcileGroupHook(i)
@@ -4486,6 +4622,7 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 		var titleStats SyncStats
 		e.reconcileNativeTitlesLocked(ctx, &titleStats)
 		e.recordNativeTitleUpdates(titleStats)
+		op.recordStats(titleStats)
 		changed = changed || titleStats.TitlesUpdated > 0
 	}()
 	if changed {
@@ -4498,9 +4635,14 @@ func (e *Engine) reconcileScopedWatchRoots(
 	ctx context.Context, agent parser.AgentType, roots []string, full, force bool,
 	onProgress ProgressFunc,
 ) (SyncStats, int, error) {
-	stats, tombstoned, _, err := func() (SyncStats, int, passEpilogueEligibility, error) {
+	stats, tombstoned, _, err := func() (stats SyncStats, tombstoned int, eligibility passEpilogueEligibility, err error) {
+		op := e.beginSyncOperation(ctx, syncOperationScope{
+			kind: "reconciliation", agent: agent, roots: len(roots), full: full, lostEvents: force,
+		})
 		e.syncMu.Lock()
+		op.acquiredLock()
 		defer e.syncMu.Unlock()
+		defer func() { op.finish(ctx, err) }()
 		defer e.clearCurrentProgress()
 		e.refreshSourceIdentities(ctx)
 		return e.reconcileScopedWatchRootsLocked(
@@ -4551,6 +4693,15 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
+	if len(stats.vanishedSources) > 0 && stats.Failed > 0 {
+		stats.Aborted = true
+		if incomplete {
+			// Discard the narrow retry scope because pages remain unprocessed.
+			err = errors.New("watch root reconciliation stopped after a source vanished with failed files: " + err.Error())
+		} else if err == nil {
+			err = errors.New("watch root reconciliation stopped after a source vanished with failed files")
+		}
+	}
 	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
@@ -4597,6 +4748,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.recordNativeTitleUpdates(titleStats)
 		stats.TitlesUpdated += titleStats.TitlesUpdated
 		stats.Failed += titleStats.Failed
+		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
 }
@@ -4758,6 +4910,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	op := e.operationDiagnostics.active.Load()
+	op.beginReconciliation()
+	defer func() { op.reconciled(stats) }()
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -4861,6 +5016,10 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	e.finishStreamingSQLiteContainerDiscovery()
+	if op != nil {
+		total, countErr := spool.Count(ctx)
+		op.discovered(total, countErr == nil)
+	}
 	authoritativeProviders := make(map[parser.AgentType]struct{}, len(completedScopes))
 	for _, completed := range completedScopes {
 		authoritativeProviders[completed.agent] = struct{}{}
@@ -4905,11 +5064,12 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		if len(page) == 0 {
 			break
 		}
+		op.setPhase("rehydration")
 		files, err := e.rehydrateReconciliationPage(
 			ctx, page, providers, force,
 		)
 		if err != nil {
-			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok && ctx.Value(startupReconciliationKey{}) == true {
+			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
 				for _, candidate := range page {
 					if candidate.Path == missing.path {
 						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
@@ -4934,12 +5094,20 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
 		pageCtx = e.withPassGate(pageCtx, syncWriteDefault)
+		op.beginPage()
 		pageStats := e.collectAndBatchWithOptions(
-			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
-			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true},
+			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), func(p Progress) {
+				op.pageProgress(p)
+				if onProgress != nil {
+					onProgress(p)
+				}
+			},
+			syncWriteDefault, collectAndBatchOptions{skipVanishedSources: true},
 		)
+		op.recordStats(pageStats)
+		op.setPhase("baselines")
 		mergeReconciliationSyncStats(&stats, pageStats)
-		if pageStats.Aborted || pageStats.Failed > 0 {
+		if pageStats.Aborted || (pageStats.Failed > 0 && !pageStats.OnlyFileFailures()) {
 			cleanupErr := e.revokeRejectedReconciliationBaselines(
 				ctx,
 				baselineTracker.listRejected(),
@@ -4984,8 +5152,23 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			)
 			break
 		}
+		baselinePage := page
+		if len(baselineTracker.failedPaths) > 0 {
+			baselinePage = make([]reconciliationCandidate, 0, len(page))
+			for _, candidate := range page {
+				if _, failed := baselineTracker.failedPaths[candidate.Path]; !failed {
+					baselinePage = append(baselinePage, candidate)
+				}
+			}
+			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), nil); err != nil {
+				stats.RecordFailed()
+				stats.Aborted = true
+				retErr = err
+				break
+			}
+		}
 		baselineCandidates, baselineAdmitted, err := authority.eligibleBaselines(
-			ctx, page, baselineTracker.list(),
+			ctx, baselinePage, baselineTracker.list(),
 		)
 		cacheWrites := baselineTracker.listCacheWrites()
 		if err != nil {
@@ -5036,6 +5219,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.promoteSkipCacheWrites(eligibleCacheWrites)
 		cursor = page[len(page)-1].Cursor()
 	}
+	op.setPhase("linking")
 	retErr = errors.Join(retErr, e.finishCodexParentInventoryBatch(ctx, &stats))
 	stats.logRetrySummary("sync")
 	// Pending linking depends only on committed archive rows. Unrelated source
@@ -5079,14 +5263,19 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	handoffState, _ := ctx.Value(handoffPassKey{}).(*handoffPassState)
-	yielded := handoffState != nil && handoffState.yielded.Load()
 	canTombstoneCompletedScopes :=
-		!yielded && retErr == nil && (failures > 0 || stats.Deferred > 0) &&
-			stats.Failed == 0 && !stats.Aborted
-	if failures > 0 || stats.Deferred > 0 || yielded {
+		retErr == nil && len(stats.vanishedSources) == 0 &&
+			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
+	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
+		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
+		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||
+			len(retryPaths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(retryPaths) > reconciliationRetryPathByteLimit
+		if overflow {
+			retryPaths = nil
+		}
 		retryRoots := append([]string(nil), failedRoots...)
-		if yielded || retErr != nil || stats.deferredRetryOverflow {
+		if retErr != nil || overflow {
 			for _, completed := range completedScopes {
 				retryRoots = append(retryRoots, completed.roots...)
 			}
@@ -5097,15 +5286,13 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			failures:    failures,
 			deferred:    stats.Deferred,
 			roots:       retryRoots,
-			paths:       append([]string(nil), stats.deferredRetryPaths...),
-			overflow:    stats.deferredRetryOverflow,
+			paths:       retryPaths,
+			overflow:    overflow,
+			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
-			deferOnly:   !yielded && failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
+			deferOnly:   failures == 0 && retErr == nil && discoveryErr == nil && stats.Failed == 0 && !stats.Aborted,
 			retryCauses: stats.retryCauseSample(),
-		}
-		if yielded && incomplete.retryCauses == "" {
-			incomplete.retryCauses = "live work interrupted missing-source checks"
 		}
 		if retErr == nil {
 			retErr = incomplete
@@ -5130,12 +5317,17 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		e.lastSyncStats = stats
 		e.mu.Unlock()
 	}
-	if !yielded && retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
-		tombstoned, retErr = e.tombstoneMissingWatchSourceScopesLocked(
+	op.setPhase("deletion_check")
+	if retErr == nil && ctx.Err() == nil && stats.ProcessingComplete() {
+		var withheld []string
+		tombstoned, withheld, retErr = e.tombstoneMissingWatchSourceScopesLocked(
 			ctx, completedScopes, spool,
 		)
-	} else if canTombstoneCompletedScopes && ctx.Err() == nil &&
-		!stats.Aborted && stats.Failed == 0 {
+		if retErr == nil && len(withheld) > 0 {
+			slices.Sort(withheld)
+			retErr = &incompleteReconciliationError{roots: slices.Compact(withheld), yieldOnly: true, retryCauses: "live work interrupted missing-source checks"}
+		}
+	} else if canTombstoneCompletedScopes && ctx.Err() == nil {
 		incomplete, hasIncomplete := errors.AsType[*incompleteReconciliationError](retErr)
 		if hasIncomplete && len(incomplete.completed) > 0 {
 			var tombstoneErr error
@@ -5150,6 +5342,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	if ctx.Err() == nil && !passEpilogueDeferred(ctx) {
 		e.flushFailureCache(ctx)
 	}
+	op.setPhase("finalizing")
 	metrics = mergeMetrics(spool.Metrics())
 	if cleanupErr := spool.CloseAndRemove(ctx); cleanupErr != nil {
 		stats.Aborted = true
@@ -5165,15 +5358,17 @@ func (e *Engine) tombstoneCompletedReconciliationScopesLocked(
 	spool reconciliationSpoolStore,
 	incomplete *incompleteReconciliationError,
 ) (deleted int, retErr error) {
-	deleted, err := e.tombstoneMissingWatchSourceScopesLocked(
+	deleted, withheld, err := e.tombstoneMissingWatchSourceScopesLocked(
 		ctx, incomplete.completed, spool,
 	)
-	if err == nil {
+	if err == nil && len(withheld) == 0 {
 		return deleted, nil
 	}
-	retryRoots := append([]string(nil), incomplete.roots...)
-	for _, completed := range incomplete.completed {
-		retryRoots = append(retryRoots, completed.roots...)
+	retryRoots := append(append([]string(nil), incomplete.roots...), withheld...)
+	if err != nil {
+		for _, completed := range incomplete.completed {
+			retryRoots = append(retryRoots, completed.roots...)
+		}
 	}
 	slices.Sort(retryRoots)
 	retryRoots = slices.Compact(retryRoots)
@@ -5787,11 +5982,16 @@ type incompleteReconciliationError struct {
 	completed []reconciliationProviderScope
 	cause     error
 	deferOnly bool
+	yieldOnly bool
+	fileOnly  bool
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
 
 func (e *incompleteReconciliationError) Error() string {
+	if e.fileOnly {
+		return "watch root reconciliation could not read session files"
+	}
 	if e.failures == 0 {
 		msg := fmt.Sprintf(
 			"watch root reconciliation deferred: %d provider results need retry",
@@ -5816,6 +6016,12 @@ func (e *incompleteReconciliationError) Unwrap() error { return e.cause }
 
 func (e *incompleteReconciliationError) ReconciliationRetryDeferOnly() bool {
 	return e.deferOnly
+}
+
+func (e *incompleteReconciliationError) ReconciliationRetryFileOnly() bool { return e.fileOnly }
+
+func (e *incompleteReconciliationError) ReconciliationRetryYieldOnly() bool {
+	return e.yieldOnly
 }
 
 func (e *incompleteReconciliationError) ReconciliationRetryRoots() []string {
@@ -6561,6 +6767,15 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Synced += src.Synced
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	dst.fileFailures += src.fileFailures
+	if src.fileRetryOverflow {
+		dst.fileRetryOverflow = true
+		dst.fileRetryPaths = nil
+	} else {
+		for _, path := range src.fileRetryPaths {
+			dst.retainFailedPath(path)
+		}
+	}
 	dst.filesOK += src.filesOK
 	dst.filesDiscovered += src.filesDiscovered
 	dst.nonContainerDiscovered += src.nonContainerDiscovered
@@ -7045,6 +7260,10 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	postFilesTurn()
+	// Rollout writes establish workspace admission for thread-only log rows.
+	if err := e.syncCodexRetryStores(ctx, e.codexRetryStores(scope)); err != nil {
+		log.Printf("sync: Codex retry diagnostics: %v", err)
+	}
 	stats.nonContainerDiscovered = nonContainerDiscovered
 	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
@@ -7291,8 +7510,16 @@ func (e *Engine) syncAllLocked(
 		stats.ProcessingComplete() {
 		e.recordSyncFinished(ctx)
 	}
+	// Hand off unfinished work before deciding whether the upgrade is complete.
+	if recordSyncState && since.IsZero() && !e.ephemeral && !e.workerRetryHandoff &&
+		e.onRebuildDeferred != nil && !stats.deferredRetryScheduled && !stats.fileRetryScheduled &&
+		!stats.ArchiveRebuilt && (stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+		(stats.Failed == 0 || stats.OnlyFileFailures()) && stats.AuthoritativeDiscoveryComplete() {
+		e.QueueWorkerRetries(&stats, stats.OnlyFileFailures())
+	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.ephemeral &&
+	if recordSyncState && since.IsZero() && !e.ephemeral && (!e.workerRetryHandoff || stats.Failed == 0) &&
+		(e.onRebuildDeferred == nil || !stats.OnlyFileFailures() || stats.fileRetryScheduled) &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)
@@ -7313,6 +7540,9 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 		if e.onRebuildDeferred != nil && ctx.Err() == nil {
 			e.onRebuildDeferred(WatchBatch{FullSync: true})
 		}
+	}
+	if recovered.Failed > 0 {
+		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
 	if !recovered.Aborted && recovered.Failed == 0 && recovered.providerFailures == 0 && (err == nil || (deferredOnly && incomplete.deferOnly)) {
@@ -8941,6 +9171,9 @@ func (e *Engine) collectAndBatchWithOptions(
 		if len(pending) == 0 {
 			return
 		}
+		op := e.operationDiagnostics.active.Load()
+		op.setPhase("persistence")
+		defer op.setPhase("processing")
 		func() {
 			defer releaseParseRetentionLeases(pendingLeases)
 			defer closeCodexStagingSinks(pendingStaged)
@@ -9145,6 +9378,9 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 	pauseAt := -1
 	paused := false
+	// turnEnded fires when the running time the pass is owed after its last
+	// handoff runs out while live work waits, so the pass then hands off.
+	var turnEnded <-chan time.Time
 	resumeGate := func() {
 		if paused {
 			gate.resumeAll()
@@ -9188,7 +9424,7 @@ func (e *Engine) collectAndBatchWithOptions(
 		}
 		var r syncJob
 		for {
-			if gate != nil && e.syncMu.liveWaiting() && len(pending) > 0 {
+			if gate != nil && e.syncMu.liveWaiting() && len(pending) > 0 && gate.pass.turnLeft() <= 0 {
 				if err := turn.hold(ctx); err != nil {
 					turnFailed = true
 					stats.Aborted = true
@@ -9203,9 +9439,25 @@ func (e *Engine) collectAndBatchWithOptions(
 			if !archiveRetention && len(pending) > 0 {
 				pressure = budget.pressureSignal()
 			}
+			// Every pass shares one arrivals channel, so live work that ran
+			// during a handoff can consume a signal meant for this pass. Check
+			// the queue directly so waiting live work always gets a turn.
+			if gate != nil && pauseAt < 0 && turnEnded == nil && e.syncMu.liveWaiting() {
+				if wait := gate.pass.turnLeft(); wait > 0 {
+					turnEnded = time.After(wait)
+				} else {
+					e.syncMu.signalLive()
+				}
+			}
 			select {
 			case <-arrivals:
 				if pauseAt >= 0 {
+					continue
+				}
+				if wait := gate.pass.turnLeft(); wait > 0 {
+					if turnEnded == nil {
+						turnEnded = time.After(wait)
+					}
 					continue
 				}
 				pauseAt = gate.stop()
@@ -9221,6 +9473,11 @@ func (e *Engine) collectAndBatchWithOptions(
 					handoff()
 					turn.drop()
 				}
+				continue
+			case <-turnEnded:
+				turnEnded = nil
+				// Recheck through arrivals; the live waiter may be gone.
+				e.syncMu.signalLive()
 				continue
 			case <-ctx.Done():
 				resumeGate()
@@ -9294,6 +9551,16 @@ func (e *Engine) collectAndBatchWithOptions(
 				continue
 			}
 			stats.RecordFailed()
+			if !isS3SourcePath(r.path) {
+				stats.fileFailures++
+				stats.retainFailedPath(r.path)
+			}
+			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+				if tracker.failedPaths == nil {
+					tracker.failedPaths = make(map[string]struct{})
+				}
+				tracker.failedPaths[r.path] = struct{}{}
+			}
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
 			}
@@ -9874,7 +10141,7 @@ flush:
 		)
 	}
 	flushPending()
-	if gate != nil && ctx.Err() == nil {
+	if gate != nil && ctx.Err() == nil && gate.pass.turnLeft() <= 0 {
 		handoff()
 		if err := turn.hold(ctx); err != nil {
 			resumeGate()
@@ -11688,7 +11955,7 @@ func (e *Engine) projectIdentityObservationForBackfill(
 			SessionID:  session.ID,
 			Project:    strings.TrimSpace(session.Project),
 			Machine:    strings.TrimSpace(session.Machine),
-			RootPath:   strings.TrimSpace(session.Cwd),
+			RootPath:   session.Cwd,
 			GitBranch:  strings.TrimSpace(session.GitBranch),
 			ObservedAt: time.Now().UTC(),
 		}
@@ -12042,6 +12309,27 @@ func (e *Engine) markStaleFailedMemberWrite(ctx context.Context, pw pendingWrite
 			log.Printf("mark failed member write stale for %s: %v", id, err)
 		}
 	}
+}
+
+// markPreservedTruncatedClaudeForFullReparse marks a preserved Claude session
+// stale so the next sync performs a full replacing parse instead of
+// incrementally appending from the old file_size offset after an in-place
+// rewrite grows past the original file length.
+func (e *Engine) markPreservedTruncatedClaudeForFullReparse(
+	ctx context.Context, sessionID string,
+) error {
+	if e.forceParse || e.archiveStore != nil || sessionID == "" {
+		return nil
+	}
+	staleVersion := max(db.CurrentDataVersion()-1, 0)
+	if e.db.GetSessionDataVersion(ctx, sessionID) > staleVersion {
+		if err := e.db.SetSessionDataVersion(ctx, sessionID, staleVersion); err != nil {
+			return fmt.Errorf(
+				"mark preserved claude session %s stale: %w", sessionID, err,
+			)
+		}
+	}
+	return nil
 }
 
 func dataVersionForWrite(pw pendingWrite) int {
@@ -12422,8 +12710,18 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			return outcome
 		}
 		if verdict != sessionWriteOK {
-			if verdict == sessionWriteCwdFiltered {
+			switch verdict {
+			case sessionWriteOK, sessionWritePreserved:
+			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWritePreservedNeedsFullReparse:
+				if err := e.markPreservedTruncatedClaudeForFullReparse(
+					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+				); err != nil {
+					outcome.err = err
+					outcome.failedSessions++
+					return outcome
+				}
 			}
 			continue
 		}
@@ -12652,6 +12950,7 @@ type sessionWriteVerdict int
 const (
 	sessionWriteOK sessionWriteVerdict = iota
 	sessionWritePreserved
+	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
 )
 
@@ -12771,6 +13070,13 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if history.Action == ingest.HistoryPreserve &&
 		(e.archiveStore == nil || !candidate.Parsed.Session.HasOpenClawStrippedNavigation) {
+		if candidate.Parsed.Session.IsTruncated &&
+			ingest.IsClaudeFormatTranscript(
+				candidate.Parsed.Session.Agent,
+				candidate.Parsed.Session.File.Path,
+			) {
+			return preparedSessionWrite{}, sessionWritePreservedNeedsFullReparse, nil
+		}
 		return preparedSessionWrite{}, sessionWritePreserved, nil
 	}
 	candidate = history.Candidate
@@ -12940,8 +13246,12 @@ func (e *Engine) reconcileProviderHistoryContext(
 	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
-		if (prior == nil || len(prior.Messages) == 0) &&
-			hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) {
+		needsPrior := hasUnresolvedPersistedToolResult(candidate.Parsed.Messages) ||
+			(candidate.Parsed.Session.IsTruncated &&
+				ingest.IsClaudeFormatTranscript(
+					agent, candidate.Parsed.Session.File.Path,
+				))
+		if (prior == nil || len(prior.Messages) == 0) && needsPrior {
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13405,7 +13715,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				checkpoint, checkpointBlobs = nil, nil
 			}
 		}
-		identityObservation, hasIdentityObservation := e.projectIdentityObservationForWrite(pw, s)
+		identityObservation, hasIdentityObservation := e.projectIdentityObservationForFullParse(ctx, pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
 			return preparedBatchItem{
@@ -13584,8 +13894,24 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				continue
 			}
 			if item.verdict != sessionWriteOK {
-				if item.verdict == sessionWriteCwdFiltered {
+				switch item.verdict {
+				case sessionWriteOK, sessionWritePreserved:
+				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWritePreservedNeedsFullReparse:
+					if err := e.markPreservedTruncatedClaudeForFullReparse(
+						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+					); err != nil {
+						outcome.err = errors.Join(outcome.err, err)
+						outcome.failedSessions++
+						if errors.Is(err, context.Canceled) ||
+							errors.Is(err, context.DeadlineExceeded) {
+							return outcome
+						}
+						if !flushWrites() {
+							return outcome
+						}
+					}
 				}
 				continue
 			}
@@ -13644,7 +13970,7 @@ func (e *Engine) upsertSessionPendingContentForWrite(ctx context.Context,
 	pw pendingWrite,
 	s db.Session,
 ) (bool, error) {
-	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	obs, ok := e.projectIdentityObservationForFullParse(ctx, pw, s)
 	if !ok {
 		return e.db.UpsertSessionPendingContent(ctx, s)
 	}
@@ -13757,6 +14083,13 @@ func (e *Engine) writeSessionFullWithResolver(
 		return err
 	}
 	if verdict != sessionWriteOK {
+		if verdict == sessionWritePreservedNeedsFullReparse {
+			if err := e.markPreservedTruncatedClaudeForFullReparse(
+				ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
+			); err != nil {
+				return err
+			}
+		}
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages
@@ -15116,7 +15449,7 @@ func (e *Engine) processAndWriteSessionFile(
 			"link changed subagent sessions: %w", err,
 		)
 	}
-	sessionsChanged = sessionsChanged || linked > 0
+	sessionsChanged = sessionsChanged || linked > 0 || len(writtenIDs) > 0
 	if sourceComplete && atomicDAG {
 		if err := e.db.SetSessionDataVersionsContext(ctx,
 			writtenIDs, db.CurrentDataVersion(),

@@ -375,12 +375,22 @@ function codeBlockMatches(text: string): Match[] {
       continue;
     }
 
+    let content = text.slice(contentStart, close.contentEnd);
+    if (info.trim().split(/\s/, 1)[0]?.toLowerCase() === "diff") {
+      const indent = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+      content = content.replace(/^[ \t]*/gm, (prefix) => {
+        if (prefix.startsWith(indent)) return prefix.slice(indent.length);
+        if (/^ *$/.test(indent)) return prefix.replace(new RegExp(`^ {0,${indent.length}}`), "");
+        return prefix;
+      });
+    }
+
     matches.push({
       start,
       end: close.end,
       segment: {
         type: "code",
-        content: text.slice(contentStart, close.contentEnd),
+        content,
         label: info.trim() || undefined,
       },
     });

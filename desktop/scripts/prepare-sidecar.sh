@@ -209,5 +209,7 @@ main() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  # shellcheck source=SCRIPTDIR/../../scripts/lib/go-toolchain.sh
+  . "$REPO_ROOT/scripts/lib/go-toolchain.sh"
   main "$@"
 fi

@@ -218,23 +218,52 @@ func TestPGActivityReportInputClock(t *testing.T) {
 	assert.Len(t, counter.usageReads, 1)
 }
 
+// TestPGActivityReportInputRangeSwitchAfterPush pins that the inputs memo
+// keeps three ranges at once, so a push reads only the new session's delta for
+// each. The first run, at the production cap, charges each range 70 MiB, the
+// original fixture's roughly 210 MiB across three, so a production cap below
+// that evicts a range; it also measures the ranges' real sizes. The second run
+// caps the memo between the real shrunk and unshrunk sizes, so the ranges stay
+// retained only by dropping their priced rows.
 func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	t.Parallel()
+	full, unpriced := rangeSwitchAfterPush(t, 0, 70<<20)
+	require.Less(t, unpriced, full)
+	rangeSwitchAfterPush(t, unpriced+(full-unpriced)/2, 0)
+}
+
+// rangeSwitchAfterPush builds three ranges, pushes a second session, and
+// requires every range to read only that session afterwards. A zero maxBytes
+// keeps the production cap; a positive charge makes the memo count each range
+// as that many bytes, keeping the real shrink. It returns the peak bytes the
+// retained ranges reached with and without their priced rows.
+func rangeSwitchAfterPush(t *testing.T, maxBytes, charge int64) (full, unpriced int64) {
+	t.Helper()
 	local, syncer, store := newUsageJournalFixture(t)
+	memo := &store.runtimeState().activityInputs
+	if maxBytes > 0 {
+		memo.MaxBytes = maxBytes
+	}
+	if charge > 0 {
+		memo.Size = func(pgActivityInputs) int64 { return charge }
+	}
 	counter := &activityInputReadCounter{storeExecutor: store.pg}
 	store.pg = counter
 	pgKeptSession(t, local, "a", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
-	// Give each range enough real usage rows that all three exceed 128 MiB.
-	_, err := store.DB().ExecContext(t.Context(), `INSERT INTO messages
-		(session_id, ordinal, role, content, timestamp, model, token_usage, claude_message_id, claude_request_id,
-		 usage_output_tokens, usage_web_search_requests)
-		SELECT 'a', i + 1, 'assistant', '', '2026-06-14T10:01:00Z', 'kept-model',
-		'{"output_tokens":1}', repeat('x', 500) || i::text, 'request', 1, 0
-		FROM generate_series(1, 100000) AS i`)
-	require.NoError(t, err)
 	now := time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 	f := db.AnalyticsFilter{Timezone: "UTC"}
+	retained := func() {
+		var f, u int64
+		for _, slot := range memo.Snapshot() {
+			for _, row := range slot.Rows {
+				size := pgActivityInputBytes(row)
+				f += size
+				u += size - pgActivityPricedBytes(row.priced)
+			}
+		}
+		full, unpriced = max(full, f), max(unpriced, u)
+	}
 	var queries []activity.Query
 	for _, input := range []activity.QueryInput{
 		{Preset: "week", Date: "2026-06-14", Timezone: "UTC"},
@@ -245,6 +274,7 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 		require.NoError(t, err)
 		queries = append(queries, q)
 		pgKeptBuild(t, store, f, q, true)
+		retained()
 	}
 	pgKeptSession(t, local, "b", "project-a", "2026-06-14")
 	pgKeptPush(t, syncer, false)
@@ -254,6 +284,7 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	for _, q := range queries {
 		got := pgKeptBuild(t, store, f, q, true)
 		requirePGKeptEqual(t, pgKeptBuild(t, fresh, f, q, true), got)
+		retained()
 	}
 	require.Len(t, counter.transcriptReads, 6)
 	for _, ids := range counter.transcriptReads[3:] {
@@ -263,6 +294,8 @@ func TestPGActivityReportInputRangeSwitchAfterPush(t *testing.T) {
 	for _, ids := range counter.usageReads[3:] {
 		assert.Equal(t, []string{"b"}, ids)
 	}
+	require.Len(t, memo.Snapshot(), 3)
+	return full, unpriced
 }
 
 func TestPGActivityReportInputRetry(t *testing.T) {
@@ -339,6 +372,7 @@ func TestPGActivityReportInputTranscriptAndCounts(t *testing.T) {
 		{SessionID: "a", Ordinal: 2, Role: "assistant", Content: "system", Timestamp: "2026-06-14T10:01:00Z", IsSystem: true},
 		{SessionID: "a", Ordinal: 3, Role: "user", Content: "result", Timestamp: "2026-06-14T10:02:00Z", SourceSubtype: "tool_result"},
 		{SessionID: "a", Ordinal: 4, Role: "assistant", Content: "boundary", Timestamp: "2026-06-14T10:05:00Z"},
+		{SessionID: "a", Ordinal: 5, Role: "user", Content: "delivery", Timestamp: "2026-06-14T10:03:00Z", SourceSubtype: "harness_message"},
 	}
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{
 		ID: "a", Project: "project-a", Machine: "test-machine", Agent: "claude",
@@ -348,7 +382,9 @@ func TestPGActivityReportInputTranscriptAndCounts(t *testing.T) {
 	pgKeptPush(t, syncer, false)
 	require.NoError(t, store.activityTranscriptSource(t.Context(), []string{"a"}, func(id string, got []activity.TranscriptMessage) {
 		assert.Equal(t, "a", id)
-		require.Len(t, got, 5)
+		require.Len(t, got, 6)
+		assert.False(t, got[5].Counted, "a harness delivery stays in the transcript but is not counted")
+		assert.True(t, got[1].Counted)
 		assert.Equal(t, 1, got[1].Ordinal)
 		assert.Equal(t, time.Date(2026, 6, 14, 10, 0, 0, 123456000, time.UTC), got[1].At)
 		assert.Equal(t, "user", got[1].Role)

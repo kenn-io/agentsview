@@ -591,7 +591,7 @@ func parseOpenCodeDBSessionContext(
 		)
 	}
 
-	projectWorktree := strings.TrimSpace(projects[s.projectID])
+	projectWorktree := projects[s.projectID]
 	cwd := resolveOpenCodeWorktree(s.directory, projectWorktree)
 	if cwd == "" &&
 		(strings.TrimSpace(s.directory) == "" ||
@@ -618,16 +618,17 @@ func parseOpenCodeDBSessionContext(
 func resolveOpenCodeWorktree(
 	sessionDirectory, projectWorktree string,
 ) string {
-	if dir := strings.TrimSpace(sessionDirectory); openCodeUsableWorktree(dir) {
-		return dir
+	if openCodeUsableWorktree(sessionDirectory) {
+		return sessionDirectory
 	}
-	if worktree := strings.TrimSpace(projectWorktree); openCodeUsableWorktree(worktree) {
-		return worktree
+	if openCodeUsableWorktree(projectWorktree) {
+		return projectWorktree
 	}
 	return ""
 }
 
 func openCodeUsableWorktree(path string) bool {
+	path = strings.TrimSpace(path)
 	if path == "" {
 		return false
 	}
@@ -650,7 +651,6 @@ func openCodeProjectPath(sessionPath string) string {
 func resolveOpenCodeStorageWorktree(
 	sessionPath, sessionDirectory string,
 ) (string, error) {
-	sessionDirectory = strings.TrimSpace(sessionDirectory)
 	if openCodeUsableWorktree(sessionDirectory) {
 		return resolveOpenCodeWorktree(sessionDirectory, ""), nil
 	}
@@ -1723,6 +1723,7 @@ func buildOpenCodeMessage(
 ) ParsedMessage {
 	var (
 		texts       []string
+		thinking    []string
 		toolCalls   []ParsedToolCall
 		hasThinking bool
 		hasToolUse  bool
@@ -1746,6 +1747,7 @@ func buildOpenCodeMessage(
 			text := extractOpenCodeText(p.data)
 			if text != "" {
 				hasThinking = true
+				thinking = append(thinking, text)
 				texts = append(texts,
 					"[Thinking]\n"+text+"\n[/Thinking]")
 			}
@@ -1758,6 +1760,9 @@ func buildOpenCodeMessage(
 		Ordinal: ordinal,
 		Role:    role,
 		Content: content,
+		// Reasoning text is carried separately for consumers that read
+		// thinking_text; the inline marker above stays for older renderers.
+		ThinkingText: strings.Join(thinking, "\n\n"),
 		// The storage message ID is the stable identity archive guards use
 		// to match stored rows when ordinals shift or are sparse.
 		SourceUUID:    messageID,

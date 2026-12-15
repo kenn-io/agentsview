@@ -50,6 +50,10 @@ export type GetApiV1SearchContentParams = {
    */
   project?: string;
   /**
+   * Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+   */
+  project_key?: string;
+  /**
    * Exclude a project
    */
   exclude_project?: string;
@@ -58,7 +62,7 @@ export type GetApiV1SearchContentParams = {
    */
   machine?: string;
   /**
-   * Filter by git branch; opaque (project, branch) tokens from the /branches endpoint
+   * Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
    */
   git_branch?: string;
   /**

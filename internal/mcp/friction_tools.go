@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -121,4 +122,37 @@ func (t *toolset) listFrictionPatterns(
 		})
 	}
 	return nil, out, nil
+}
+
+// --- list_friction_error_groups ---
+
+type listFrictionErrorGroupsIn struct {
+	SessionID string `json:"session_id,omitempty" jsonschema:"Only count calls in this session."`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum groups (default 20, max 100)."`
+}
+
+type listFrictionErrorGroupsOut struct {
+	Groups []db.FrictionErrorGroup `json:"groups"`
+}
+
+func (t *toolset) listFrictionErrorGroups(
+	ctx context.Context, _ *mcp.CallToolRequest, in listFrictionErrorGroupsIn,
+) (*mcp.CallToolResult, listFrictionErrorGroupsOut, error) {
+	fs, ok := t.svc.(service.FrictionService)
+	if !ok {
+		return nil, listFrictionErrorGroupsOut{}, errors.New("friction error groups are not available from this backend")
+	}
+	sessionID, err := t.resolveOptionalSessionID(ctx, in.SessionID)
+	if err != nil {
+		return nil, listFrictionErrorGroupsOut{}, err
+	}
+	groups, err := fs.FrictionErrorGroups(ctx, sessionID,
+		clampLimit(in.Limit, defaultFrictionPatternLimit, maxFrictionPatternLimit))
+	if err != nil {
+		return nil, listFrictionErrorGroupsOut{}, err
+	}
+	if groups == nil {
+		groups = []db.FrictionErrorGroup{}
+	}
+	return nil, listFrictionErrorGroupsOut{Groups: groups}, nil
 }

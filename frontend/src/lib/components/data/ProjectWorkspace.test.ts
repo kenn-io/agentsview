@@ -384,6 +384,108 @@ describe("ProjectWorkspace", () => {
     expect(screen.queryByText(m.data_reclassify_session_preview_filtered_empty())).toBeNull();
   });
 
+  it("retries a failed next page without moving the user", async () => {
+    let failNext = true;
+    api.listSessions.mockImplementation((_path, params) => {
+      if (!params.cursor)
+        return Promise.resolve({
+          sessions: [{ id: "session-1" }, { id: "session-2" }],
+          total: 3,
+          next_cursor: "next-page",
+        });
+      if (failNext) return Promise.reject(new Error("down"));
+      return Promise.resolve({ sessions: [{ id: "session-3" }], total: 3 });
+    });
+    render();
+    await flush();
+    const press = async (name: string) => {
+      await fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+    };
+    const next = m.data_reclassify_session_preview_next();
+    await press(next);
+    await press(next);
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
+    expect(screen.getByText("2 of 3")).toBeTruthy();
+
+    await press(m.data_reclassify_session_preview_previous());
+    failNext = false;
+    await press(m.shared_retry());
+    expect(api.listSessions.mock.lastCall?.[1]).toMatchObject({ cursor: "next-page" });
+    expect(screen.queryByText(m.data_reclassify_session_preview_failed())).toBeNull();
+    expect(screen.getByText("1 of 3")).toBeTruthy();
+
+    await press(next);
+    await press(next);
+    expect(screen.getByText("3 of 3")).toBeTruthy();
+  });
+
+  it("hides the next-page Retry while a filter reload runs", async () => {
+    const reload = deferred<unknown>();
+    api.listSessions.mockImplementation((_path, params) => {
+      if (params.cursor) return Promise.reject(new Error("down"));
+      if (params.include_automated) return reload.promise;
+      return Promise.resolve({
+        sessions: [{ id: "session-1" }, { id: "session-2" }],
+        total: 9,
+        next_cursor: "old-cursor",
+      });
+    });
+    render();
+    await flush();
+    const press = async (name: string) => {
+      await fireEvent.click(screen.getByRole("button", { name }));
+      await flush();
+    };
+    await press(m.data_reclassify_session_preview_next());
+    await press(m.data_reclassify_session_preview_next());
+    expect(screen.getByRole("button", { name: m.shared_retry() })).toBeTruthy();
+
+    await press(m.sidebar_filters_include_automated());
+    expect(screen.queryByRole("button", { name: m.shared_retry() })).toBeNull();
+
+    reload.resolve({ sessions: [{ id: "automated-session" }], total: 1 });
+    await flush();
+    expect(screen.getByText("1 of 1")).toBeTruthy();
+  });
+
+  it("reloads the session list on Retry", async () => {
+    api.listSessions.mockRejectedValueOnce(new Error("down"));
+    render();
+    await flush();
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: m.shared_retry() }));
+    await flush();
+    expect(screen.queryByText(m.data_reclassify_session_preview_failed())).toBeNull();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+  });
+
+  it("keeps the session list error and Retry while the retry runs", async () => {
+    api.listSessions.mockRejectedValueOnce(new Error("down"));
+    api.listSessions.mockReturnValue(new Promise(() => {}));
+    render();
+    await flush();
+
+    await fireEvent.click(screen.getByRole("button", { name: m.shared_retry() }));
+    await flush();
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
+    expect(screen.getByRole("button", { name: m.shared_retry() })).toBeTruthy();
+  });
+
+  it("reloads the transcript on Retry", async () => {
+    api.listMessages.mockRejectedValueOnce(new Error("down"));
+    render();
+    await flush();
+    await flush();
+    expect(screen.getByText(m.data_reclassify_session_preview_failed())).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("button", { name: m.shared_retry() }));
+    await flush();
+    expect(screen.queryByText(m.data_reclassify_session_preview_failed())).toBeNull();
+    expect(screen.getByText("The repository layout shows this belongs to project A.")).toBeTruthy();
+  });
+
   it("keeps a session without messages available for mapping", async () => {
     api.listSessions.mockResolvedValue({
       sessions: [{ id: "empty-session", message_count: 0, cwd: "/tmp/example" }],

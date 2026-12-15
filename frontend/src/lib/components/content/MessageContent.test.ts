@@ -4,6 +4,8 @@ import { mount, tick, unmount, type ComponentProps } from "svelte";
 import type { Session } from "../../api/types.js";
 import type { DbMessage as Message } from "../../api/generated/index.js";
 import { setLocale } from "../../i18n/index.js";
+import { collectSearchBlocks } from "../../search/block-text.js";
+import { domText } from "../../search/dom-text.js";
 import { router } from "../../stores/router.svelte.js";
 import { sessionTiming } from "../../stores/sessionTiming.svelte.js";
 import MessageContent from "./MessageContent.svelte";
@@ -166,6 +168,7 @@ afterEach(async () => {
   state.remote = false;
   state.isDesktop = false;
   localStorage.removeItem("agentsview-server-url");
+  Reflect.deleteProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__");
   state.searching = false;
   state.hostSessionActionsAvailable = true;
   uiState.showAllBlocks();
@@ -173,6 +176,14 @@ afterEach(async () => {
 });
 
 describe("MessageContent", () => {
+  it("searches the text a file link is shown as", async () => {
+    const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
+    await render(source);
+    const shown = domText(document.querySelector(".text-content")!);
+    expect(shown).toContain("tip.py /home/me/app/tip.py:12");
+    expect(collectSearchBlocks(source)[0]!.text).toBe(shown);
+  });
+
   it("copies a message link without the current session filters", async () => {
     router.navigate("sessions", { project: "project-a", agent: "claude", desktop: "on" });
     try {
@@ -209,6 +220,10 @@ describe("MessageContent", () => {
 
   it("copies a link to the selected remote server", async () => {
     state.isDesktop = true;
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
     localStorage.setItem("agentsview-server-url", "https://example.org/archive/");
     const base = document.createElement("base");
     base.href = "/desktop/";
@@ -217,6 +232,34 @@ describe("MessageContent", () => {
       await render(message({ session_id: "session-1", ordinal: 7 }));
       await click('[aria-label="Copy link to message"]');
       expect(copyMock).toHaveBeenCalledWith("https://example.org/archive/sessions/session-1?msg=7");
+    } finally {
+      base.remove();
+    }
+  });
+
+  it("copies a host app link when a host app sets a link base", async () => {
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
+    await render(message({ session_id: "codex:session-1", ordinal: 7 }));
+    await click('[aria-label="Copy link to message"]');
+    expect(copyMock).toHaveBeenCalledWith("host://app/sessions/codex/session-1?msg=7");
+  });
+
+  it("copies a host app link", async () => {
+    state.isDesktop = true;
+    Object.defineProperty(window, "__KIT_UI_HOST_APP_LINK_BASE__", {
+      value: "host://app/",
+      configurable: true,
+    });
+    const base = document.createElement("base");
+    base.href = "/app/";
+    document.head.appendChild(base);
+    try {
+      await render(message({ session_id: "codex:session-1", ordinal: 7 }));
+      await click('[aria-label="Copy link to message"]');
+      expect(copyMock).toHaveBeenCalledWith("host://app/sessions/codex/session-1?msg=7");
     } finally {
       base.remove();
     }

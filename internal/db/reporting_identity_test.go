@@ -38,7 +38,7 @@ func TestReportingProjectEvidenceRootConsensus(t *testing.T) {
 			}
 			projects := map[string]export.ProjectMapEntry{"api": {ProjectKey: "project-a"}}
 			for range 32 {
-				got := reportingProjectEvidence(contributors, sessions, projects, references)["project-a"]
+				got := reportingProjectEvidence(contributors, sessions, projects, references, nil)["project-a"]
 				require.Equal(t, tc.resolution, got.Resolution)
 				require.NotNil(t, got.Identity)
 				require.Equal(t, &export.ProjectIdentity{Key: "identity-a", Kind: export.ProjectKindMachineRoot, RepositoryKey: "repository-a", RootKey: tc.wantRoot}, got.Identity)
@@ -50,14 +50,14 @@ func TestReportingProjectEvidenceRootConsensus(t *testing.T) {
 	}
 }
 
-func TestReportingWorktreeIdentityExportsRemainStable(t *testing.T) {
+func TestReportingRecordedRootIdentityExportsRemainStable(t *testing.T) {
 	version := export.ReportingJointSchemaVersion
 	d := testDB(t)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	for i, root := range []string{"/synthetic/main", "/synthetic/linked"} {
+	for i, cwd := range []string{"/synthetic/main", "/synthetic/main/subdir"} {
 		id := []string{"session-a", "session-b"}[i]
 		insertSession(t, d, id, "api", func(s *Session) {
-			s.Agent = "agent-a"
+			s.Agent, s.Machine, s.Cwd = "grok", "synthetic", cwd
 			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
 		})
 		insertMessages(t, d,
@@ -65,9 +65,8 @@ func TestReportingWorktreeIdentityExportsRemainStable(t *testing.T) {
 			Message{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
 		)
 		require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
-			SessionID: id, Project: "api", Machine: "synthetic", RootPath: root,
-			RepositoryPath: "/synthetic/main", WorktreeRootPath: root,
-			WorktreeRelationship: []export.WorktreeRelationship{export.WorktreeMain, export.WorktreeLinked}[i], ObservedAt: date,
+			SessionID: id, Project: "api", Machine: "synthetic", RootPath: "/synthetic/main",
+			RepositoryPath: "/synthetic/main", PathExact: true, ObservedAt: date,
 		}))
 	}
 	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: version, Bucket: "5m"}
@@ -82,7 +81,7 @@ func TestReportingWorktreeIdentityExportsRemainStable(t *testing.T) {
 		assert.Equal(t, export.ProjectKindMachineRoot, project.Identity.Kind)
 		assert.NotEmpty(t, project.Identity.Key)
 		assert.NotEmpty(t, project.Identity.RepositoryKey)
-		require.Empty(t, project.Identity.RootKey, "no individual worktree represents the shared repository")
+		require.NotEmpty(t, project.Identity.RootKey, "both sessions record the same repository root")
 	}
 	for range 8 {
 		day, err := d.ExportReportingDay(t.Context(), opts)
@@ -185,7 +184,7 @@ func TestReportingProjectEvidenceIsIndependentOfMapOrder(t *testing.T) {
 	// Go randomizes map iteration, so repeat enough that an order-dependent
 	// choice would surface.
 	for range 64 {
-		evidence := reportingProjectEvidence(contributors, sessions, projects, references)
+		evidence := reportingProjectEvidence(contributors, sessions, projects, references, nil)
 		require.Contains(t, evidence, "pl1:project")
 		entry := evidence["pl1:project"]
 		require.NotNil(t, entry.Identity)

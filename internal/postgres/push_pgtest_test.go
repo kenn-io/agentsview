@@ -162,7 +162,9 @@ func TestPGUsageEventFingerprintsPreserveExactMicrodollars(t *testing.T) {
 	require.NoError(t, err)
 	defer tx.Rollback()
 	fingerprints := make(map[string]string, 1)
-	require.NoError(t, loadPushUsageEventFingerprints(ctx, tx, []string{"exact-money"}, fingerprints))
+	require.NoError(t, runPGBatchQueries(ctx, nil, tx, []pgBatchQuery{
+		pushUsageEventFingerprintQuery([]string{"exact-money"}, fingerprints),
+	}))
 	assert.Equal(t, want, fingerprints["exact-money"])
 }
 
@@ -1945,10 +1947,11 @@ func TestPushSyncsCursorUsageEventsIntoPGDailyUsage(t *testing.T) {
 	defer store.Close()
 
 	result, err := store.GetDailyUsage(ctx, db.UsageFilter{
-		From:       "2026-05-14",
-		To:         "2026-05-14",
-		Timezone:   "UTC",
-		Breakdowns: true,
+		From:             "2026-05-14",
+		To:               "2026-05-14",
+		Timezone:         "UTC",
+		Breakdowns:       true,
+		BranchBreakdowns: true,
 	})
 	require.NoError(t, err, "GetDailyUsage")
 	require.Len(t, result.Daily, 1, "daily entries")
@@ -1964,6 +1967,7 @@ func TestPushSyncsCursorUsageEventsIntoPGDailyUsage(t *testing.T) {
 	assert.Empty(t, result.SessionCounts.ByProject)
 	require.Len(t, result.Daily[0].AgentBreakdowns, 1)
 	assert.Equal(t, "cursor", result.Daily[0].AgentBreakdowns[0].Agent)
+	assert.Empty(t, result.Daily[0].BranchBreakdowns, "cursor-only usage has no branch attribution")
 }
 
 func TestPushCursorUsageEventsDedupsAfterLegacyMoneyMigration(t *testing.T) {
@@ -3776,4 +3780,25 @@ func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
 	assert.Empty(t, parent)
+}
+
+func TestPushMirrorsForkSource(t *testing.T) {
+	t.Parallel()
+	local, syncer, _ := newUsageJournalFixture(t)
+	ctx := t.Context()
+	pgKeptSession(t, local, "fork", "project-a", "2026-06-14")
+	pgKeptPush(t, syncer, true)
+
+	// A later push updates a fork source added to a mirrored session.
+	session, err := local.GetSessionFull(ctx, "fork")
+	require.NoError(t, err)
+	session.ForkedFromSessionID = "original"
+	require.NoError(t, local.UpsertSession(ctx, *session))
+	require.NoError(t, local.BumpLocalModifiedAt(ctx, "fork"))
+	pgKeptPush(t, syncer, false)
+
+	got, err := (&Store{pg: syncer.pg}).GetSessionFull(ctx, "fork")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "original", got.ForkedFromSessionID)
 }

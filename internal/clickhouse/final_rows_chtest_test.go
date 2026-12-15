@@ -293,6 +293,18 @@ func TestActivitySourceProbeMaxIDWithReplacedTopRows(t *testing.T) {
 	require.EqualValues(t, 5000, got.MaxMessageID)
 }
 
+// A part whose highest ids belong to one session and whose many lower ids
+// belong to another must give its highest id.
+func TestActivitySourceProbeMaxIDFromOnePartOfTwoSessions(t *testing.T) {
+	t.Parallel()
+	store := newFinalRowsStore(t)
+	execPreparedUsage(t, store, `INSERT INTO messages (id, session_id, ordinal, push_version)
+		SELECT if(number < 20, 1 + number, 981 + number), if(number < 20, 'a', 'b'), number, 1 FROM numbers(40)`)
+	got, err := store.ActivityReportSourceProbe(t.Context())
+	require.NoError(t, err)
+	require.EqualValues(t, 1020, got.MaxMessageID)
+}
+
 // A merge between the parts snapshot and the read of each part's top ids
 // leaves the snapshot naming parts that no longer exist. The highest id
 // must still come back, not the zero the missing parts would give.

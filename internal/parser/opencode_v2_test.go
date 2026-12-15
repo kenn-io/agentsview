@@ -58,6 +58,7 @@ func TestOpenCodeV2BetaWorkflow(t *testing.T) {
 	assert.Equal(t, "Read file /workspace/project-a/input.txt, lines 1-3\n1: alpha\n2: beta\n3: gamma", call.ResultEvents[1].Content)
 	assert.Contains(t, msgs[2].Content, "**Number of lines:** 3")
 	assert.Contains(t, msgs[4].Content, "[/Thinking]\nbeta")
+	assert.Contains(t, msgs[4].ThinkingText, "recall the second word")
 	assert.Equal(t, "big-pickle", msgs[4].Model)
 	assert.Equal(t, 26, msgs[4].OutputTokens)
 	assert.Equal(t, 7154, msgs[4].ContextTokens)
@@ -206,6 +207,7 @@ func TestOpenCodeV2Projection(t *testing.T) {
 	require.NotNil(t, sess)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "[Thinking]\nInspect the plan\n[/Thinking]\nUse the index", msgs[1].Content)
+	assert.Equal(t, "Inspect the plan", msgs[1].ThinkingText)
 	assert.True(t, msgs[1].HasThinking)
 	assert.Equal(t, "gpt-5.4", msgs[1].Model)
 	// v2 writers store output without reasoning; stored output adds it back.
@@ -681,6 +683,7 @@ func TestOpenCodeV2SessionPartRows(t *testing.T) {
 	assert.Equal(t, "Inspect README", msgs[0].Content)
 
 	assert.Equal(t, "[Thinking]\nRead the file first\n[/Thinking]\nREADME says hello", msgs[1].Content)
+	assert.Equal(t, "Read the file first", msgs[1].ThinkingText)
 	assert.True(t, msgs[1].HasThinking)
 	require.Len(t, msgs[1].ToolCalls, 1)
 	assert.Equal(t, "call_read", msgs[1].ToolCalls[0].ToolUseID)

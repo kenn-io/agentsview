@@ -297,15 +297,47 @@ func (db *DB) MessageFlagsFingerprints(ctx context.Context,
 	return out, nil
 }
 
-// MessageDialogueFingerprints hashes stored dialogue in ordinal order: the
-// non-NULL dialogue_text values that StoredDialogue writes to every backend.
-// Sessions with no stored dialogue have an empty fingerprint.
+// MessageDialogueCopy identifies a classified copy by its mirrored content.
+type MessageDialogueCopy struct {
+	SessionID string
+	Ordinal   int
+	Hash      [sha256.Size]byte
+}
+
+// MessageDialogueCopies includes explicit copies awaiting SQLite deduplication.
+func (db *DB) MessageDialogueCopies(ctx context.Context, sessionIDs []string) ([]MessageDialogueCopy, error) {
+	var copies []MessageDialogueCopy
+	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
+		ph, args := sessionIDArgs(chunk)
+		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, content
+			FROM messages WHERE session_id IN (`+ph+`) AND thinking_text = ''
+			AND (dialogue_is_content OR dialogue_text = content)`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var copyRow MessageDialogueCopy
+			var content string
+			if err := rows.Scan(&copyRow.SessionID, &copyRow.Ordinal, &content); err != nil {
+				return err
+			}
+			copyRow.Hash = sha256.Sum256([]byte(SanitizeUTF8(content)))
+			copies = append(copies, copyRow)
+		}
+		return rows.Err()
+	})
+	return copies, err
+}
+
+// MessageDialogueFingerprints hashes classified dialogue in ordinal order.
+// A marked copy and an explicit projection with the same text hash alike.
 func (db *DB) MessageDialogueFingerprints(ctx context.Context, sessionIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(sessionIDs))
 	err := forEachSessionIDBatch(sessionIDs, func(chunk []string) error {
 		ph, args := sessionIDArgs(chunk)
-		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, dialogue_text
-            FROM messages WHERE session_id IN (`+ph+`) AND dialogue_text IS NOT NULL
+		rows, err := db.getReader().Query(ctx, `SELECT session_id, ordinal, `+sqliteDialogueExprBare+`
+            FROM messages WHERE session_id IN (`+ph+`) AND (dialogue_text IS NOT NULL OR dialogue_is_content)
             ORDER BY session_id, ordinal`, args...)
 		if err != nil {
 			return err
@@ -886,8 +918,8 @@ func MessageComparisonRow(m Message, normalizeTimestamp func(string) string) Mes
 	appendContentHashFingerprintRow(&contentHash, m.Ordinal, m.ContentLength, m.Content)
 	appendRoleTimeFingerprintRow(&roleTime, m.Ordinal, m.Role, m.Timestamp, normalizeTimestamp)
 	flagsFingerprintRow{ordinal: m.Ordinal, isSystem: m.IsSystem, hasThinking: m.HasThinking, hasToolUse: m.HasToolUse, thinkingText: m.ThinkingText}.appendTo(&flags)
-	if stored, _ := StoredDialogue(m.Content, m.ThinkingText, m.DialogueText); stored != nil {
-		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *stored)
+	if m.DialogueText != nil {
+		EncodeMessageDialogueFingerprint(&dialogue, m.Ordinal, *m.DialogueText)
 	}
 	tokenFingerprintRow{
 		ordinal: m.Ordinal, model: m.Model, reasoningEffort: m.ReasoningEffort, providerID: m.ProviderID, tokenUsage: string(m.TokenUsage),

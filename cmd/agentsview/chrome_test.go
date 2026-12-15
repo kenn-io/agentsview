@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,16 +43,20 @@ func chromeTestExecutable(t *testing.T) string {
 	return executable
 }
 
+func chromeTestAssets() fstest.MapFS {
+	return fstest.MapFS{
+		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
+		"chrome-extension/worker.js":     {Data: []byte("worker")},
+	}
+}
+
 func TestChromeSetup(t *testing.T) {
 	t.Setenv("CHROME_CONFIG_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")
 	executable := chromeTestExecutable(t)
-	assets := fstest.MapFS{
-		"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)},
-		"chrome-extension/worker.js":     {Data: []byte("worker")},
-	}
+	assets := chromeTestAssets()
 	var registered string
 	folder, err := setupChrome(dir, home, executable, assets, func(path string) error { registered = path; return nil })
 	require.NoError(t, err)
@@ -92,6 +98,78 @@ func TestChromeSetup(t *testing.T) {
 	worker, err = os.ReadFile(filepath.Join(folder, "worker.js"))
 	require.NoError(t, err)
 	assert.Equal(t, "worker", string(worker))
+}
+
+func TestChromeSetupAppImage(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("AppImage is a Linux format")
+	}
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	assets := chromeTestAssets()
+	t.Run("uses APPIMAGE when APPDIR is a symlink", func(t *testing.T) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		appdir := filepath.Join(root, "app")
+		require.NoError(t, os.Mkdir(appdir, 0o700))
+		link := filepath.Join(root, "app-link")
+		require.NoError(t, os.Symlink(appdir, link))
+		executable := filepath.Join(appdir, "usr", "bin", "agentsview")
+		appimage := filepath.Join(root, "agentsview.AppImage")
+		require.NoError(t, os.WriteFile(appimage, nil, 0o700))
+		t.Setenv("APPIMAGE", appimage)
+		t.Setenv("APPDIR", link)
+		dir := t.TempDir()
+		_, err = setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.Contains(t, string(content), appimage)
+		assert.NotContains(t, string(content), executable)
+	})
+	t.Run("keeps own path when executable is outside APPDIR", func(t *testing.T) {
+		root := t.TempDir()
+		appdir := filepath.Join(root, "app")
+		require.NoError(t, os.Mkdir(appdir, 0o700))
+		executable := filepath.Join(root, "app-other", "agentsview")
+		require.NoError(t, os.MkdirAll(filepath.Dir(executable), 0o700))
+		require.NoError(t, os.WriteFile(executable, nil, 0o700))
+		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "agentsview.AppImage"))
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), executable, assets, func(string) error { return nil })
+		require.NoError(t, err)
+		content, err := os.ReadFile(chromehost.LauncherPath(dir))
+		require.NoError(t, err)
+		assert.Contains(t, string(content), executable)
+	})
+	t.Run("rejects missing AppImage before writing", func(t *testing.T) {
+		appdir := t.TempDir()
+		executable := filepath.Join(appdir, "agentsview")
+		require.NoError(t, os.WriteFile(executable, nil, 0o700))
+		t.Setenv("APPIMAGE", filepath.Join(t.TempDir(), "missing.AppImage"))
+		t.Setenv("APPDIR", appdir)
+		dir := t.TempDir()
+		_, err := setupChrome(dir, t.TempDir(), executable, assets, func(string) error { require.FailNow(t, "unexpected registration"); return nil })
+		require.ErrorContains(t, err, "no longer exists")
+		_, err = os.Stat(filepath.Join(dir, "chrome"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func TestWarnStaleChromeLauncher(t *testing.T) {
+	dir := t.TempDir()
+	path := chromehost.LauncherPath(dir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	program := filepath.Join(dir, "missing")
+	require.NoError(t, os.WriteFile(path, []byte(chromehost.BuildLauncher(program, "socket", runtime.GOOS)), 0o600))
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	warnStaleChromeLauncher(dir, "socket")
+	assert.Contains(t, output.String(), program)
+	assert.Contains(t, output.String(), "no longer exists")
 }
 
 func TestChromeHostRelay(t *testing.T) {
@@ -235,14 +313,14 @@ func TestChromeHostRelayRefusesLoosePermissions(t *testing.T) {
 }
 
 func TestServeChromeHostRequiresSetup(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		setup bool
-	}{
-		{name: "disabled"},
-		{name: "enabled", setup: true},
+	for _, mode := range []string{
+		"disabled",
+		"enabled",
+		// Setup from the Import window on a running server starts the host,
+		// so Chrome connects without a restart.
+		"set up while serving",
 	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CHROME_CONFIG_HOME", "")
 			t.Setenv("XDG_CONFIG_HOME", "")
 			home := t.TempDir()
@@ -253,9 +331,10 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			dir, err := os.MkdirTemp("", "av") //nolint:usetesting // Keep the socket path below macOS's limit.
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, os.RemoveAll(dir)) })
-			if tt.setup {
-				assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
-				_, err := setupChrome(dir, home, chromeTestExecutable(t), assets, func(string) error { return nil })
+			assets := fstest.MapFS{"chrome-extension/manifest.json": {Data: []byte(`{"key":"dGVzdA=="}`)}}
+			executable := chromeTestExecutable(t)
+			if mode == "enabled" {
+				_, err := setupChrome(dir, home, executable, assets, func(string) error { return nil })
 				require.NoError(t, err)
 			}
 			socket, err := chromehost.SocketPath(dir)
@@ -265,19 +344,27 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 			require.NoError(t, err)
 			defer listener.Close()
 			cfg := config.Config{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, DataDir: dir}
-			srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			var srv *server.Server
+			setup := chromeSetupServing(ctx, dir, func() *server.Server { return srv }, func(dataDir string) (string, error) {
+				return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
+			})
+			srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
 			run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
 			require.NoError(t, err)
 			defer func() {
 				require.NoError(t, srv.Shutdown(t.Context()))
 				require.ErrorIs(t, <-run.ServeErrCh, http.ErrServerClosed)
 			}()
-			if !tt.setup {
+			if mode == "disabled" {
 				_, err := os.Lstat(filepath.Join(dir, "chrome"))
 				assert.ErrorIs(t, err, os.ErrNotExist, "serve must not create the Chrome socket directory before setup")
 				return
+			}
+			if mode == "set up while serving" {
+				_, err := setup()
+				require.NoError(t, err)
 			}
 			conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 			require.NoError(t, err)
@@ -460,4 +547,125 @@ func TestChromeImportArguments(t *testing.T) {
 			}
 		})
 	}
+}
+
+func chromeTestAssetsFromFiles(files map[string]string) fstest.MapFS {
+	assets := fstest.MapFS{}
+	for name, data := range files {
+		assets["chrome-extension/"+name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	return assets
+}
+
+func TestChromeSetupKeepsPreviousExtensionOnWriteFailure(t *testing.T) {
+	t.Setenv("CHROME_CONFIG_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	executable := chromeTestExecutable(t)
+	register := func(string) error { return nil }
+	v1 := map[string]string{"manifest.json": `{"key":"dGVzdA=="}`, "a.js": "a1", "lib/a.js": "l1"}
+	folder, err := setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v1), register)
+	require.NoError(t, err)
+
+	v2 := map[string]string{
+		"manifest.json":                  `{"key":"dGVzdA==","v":2}`,
+		"a.js":                           "a2",
+		strings.Repeat("z", 256) + ".js": "too long",
+	}
+	_, err = setupChrome(dir, home, executable, chromeTestAssetsFromFiles(v2), register)
+	require.Error(t, err)
+	for name, want := range v1 {
+		got, err := os.ReadFile(filepath.Join(folder, name))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got), name)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "chrome"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.False(t, strings.HasPrefix(entry.Name(), ".extension-"), entry.Name())
+	}
+}
+
+func TestPublishChromeExtension(t *testing.T) {
+	needsUnixPerms := func(t *testing.T) {
+		t.Helper()
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs Unix directory permissions")
+		}
+	}
+	// stage writes files under dir/name, creating parent folders.
+	stage := func(t *testing.T, dir string, files map[string]string) {
+		t.Helper()
+		for name, data := range files {
+			path := filepath.Join(dir, name)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		}
+	}
+	read := func(t *testing.T, path string) string {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(got)
+	}
+	setup := func(t *testing.T, previous, next map[string]string) (tmp, folder string) {
+		t.Helper()
+		dir := t.TempDir()
+		folder = filepath.Join(dir, "extension")
+		tmp = filepath.Join(dir, ".extension-x")
+		require.NoError(t, os.Mkdir(tmp, 0o700))
+		stage(t, folder, previous)
+		stage(t, filepath.Join(tmp, "new"), next)
+		return tmp, folder
+	}
+
+	t.Run("replaces the previous extension", func(t *testing.T) {
+		tmp, folder := setup(t,
+			map[string]string{"a.js": "a1", "old_only.js": "old"},
+			map[string]string{"a.js": "a2"})
+		require.NoError(t, publishChromeExtension(tmp, folder))
+		entries, err := os.ReadDir(folder)
+		require.NoError(t, err)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		assert.Equal(t, []string{"a.js"}, names)
+		assert.Equal(t, "a2", read(t, filepath.Join(folder, "a.js")))
+		assert.NoDirExists(t, tmp)
+	})
+
+	t.Run("restores the previous extension when the new one is missing", func(t *testing.T) {
+		// Setup always creates tmp/new, so a missing one only injects the failure.
+		tmp, folder := setup(t, map[string]string{"a.js": "v1"}, nil)
+		require.Error(t, publishChromeExtension(tmp, folder))
+		assert.Equal(t, "v1", read(t, filepath.Join(folder, "a.js")))
+		assert.NoDirExists(t, tmp)
+	})
+
+	t.Run("finishes when the old extension cannot be deleted", func(t *testing.T) {
+		needsUnixPerms(t)
+		tmp, folder := setup(t,
+			map[string]string{"lib/a.js": "a1"},
+			map[string]string{"lib/a.js": "a2"})
+		require.NoError(t, os.Chmod(filepath.Join(folder, "lib"), 0o500))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(tmp, "old", "lib"), 0o700) })
+		require.NoError(t, publishChromeExtension(tmp, folder))
+		assert.Equal(t, "a2", read(t, filepath.Join(folder, "lib", "a.js")))
+	})
+
+	t.Run("names the extension when it cannot move", func(t *testing.T) {
+		needsUnixPerms(t)
+		tmp, folder := setup(t,
+			map[string]string{"a.js": "a1"},
+			map[string]string{"a.js": "a2"})
+		require.NoError(t, os.Chmod(folder, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+		err := publishChromeExtension(tmp, folder)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		assert.True(t, strings.HasPrefix(err.Error(), "replace extension "+folder), err.Error())
+		assert.NotContains(t, err.Error(), ".extension-")
+		assert.NoDirExists(t, tmp)
+	})
 }

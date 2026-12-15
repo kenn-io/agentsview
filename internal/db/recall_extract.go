@@ -1282,6 +1282,8 @@ func extractFindingsGateSQL(allowCandidates bool) string {
 // takes two format arguments — the scan-version placeholders and the
 // findings gate from extractFindingsGateSQL — and consumes
 // len(ScanVersions)+1 query args: the versions, then the quiet cutoff.
+// Unary + keeps message_count from competing with idx_sessions_local_modified
+// when SQLite chooses an index for a bounded discovery pass.
 const extractEligibleSessionSQL = `s.deleted_at IS NULL
 	AND s.is_automated = 0
 	AND s.secret_leak_count = 0
@@ -1289,7 +1291,7 @@ const extractEligibleSessionSQL = `s.deleted_at IS NULL
 	AND NOT EXISTS (
 		SELECT 1 FROM secret_findings sf WHERE %s
 	)
-	AND s.message_count > 0
+	AND +s.message_count > 0
 	AND s.ended_at IS NOT NULL
 	AND s.ended_at != ''
 	AND strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ', s.ended_at) <= ?`

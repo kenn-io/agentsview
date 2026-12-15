@@ -29,6 +29,25 @@ const (
 	groupMeta  = "meta"
 )
 
+// projectBranchFilter returns the git_branch filter for --branch. A
+// --project-key already selects one project, so the plain branch name narrows
+// that project to the branch; otherwise --branch needs --project.
+func projectBranchFilter(project, projectKey, branch string) (string, error) {
+	// The service trims the key, so a blank key selects no project.
+	if project == "" && strings.TrimSpace(projectKey) != "" {
+		return branch, nil
+	}
+	return branchFilterToken(project, branch)
+}
+
+func branchFilterToken(project, branch string) (string, error) {
+	tok, err := db.BranchFilterToken(project, branch)
+	if errors.Is(err, db.ErrBranchWithoutProject) {
+		return "", errors.New("--branch requires --project")
+	}
+	return tok, err
+}
+
 type cliExitError struct {
 	code   int
 	err    error
@@ -556,6 +575,7 @@ func newTokenUseCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			noticeLocalArchive(cmd)
 			return runTokenUse(cmd, args)
 		},
 	}
@@ -610,15 +630,29 @@ func newProjectsCommand() *cobra.Command {
 		GroupID:      groupCore,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
-		Run: func(cmd *cobra.Command, args []string) {
-			runProjects(cmd.Context(), outputFormat(cmd) == "json")
+		RunE: func(cmd *cobra.Command, args []string) error {
+			projects, err := readProjects(cmd)
+			if err != nil {
+				return fmt.Errorf("listing projects: %w", err)
+			}
+			writeProjects(projects, outputFormat(cmd) == "json")
+			return nil
 		},
 	}
 	registerFormatFlags(cmd.Flags())
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
 func newHealthCommand() *cobra.Command {
+	return newHealthCommandWithFlags(true)
+}
+
+func newSessionHealthCommand() *cobra.Command {
+	return newHealthCommandWithFlags(false)
+}
+
+func newHealthCommandWithFlags(includeSharedFlags bool) *cobra.Command {
 	var cfg HealthConfig
 	cmd := &cobra.Command{
 		Use:   "health [session-id]",
@@ -637,10 +671,13 @@ func newHealthCommand() *cobra.Command {
 			return runHealth(cmd, args, cfg)
 		},
 	}
-	registerFormatFlags(cmd.Flags())
 	cmd.Flags().IntVar(&cfg.Limit, "limit",
 		defaultHealthLimit,
 		"Number of sessions to list (max 500)")
+	if includeSharedFlags {
+		registerFormatFlags(cmd.Flags())
+		registerRemoteReadFlags(cmd, cmd.Flags())
+	}
 	return cmd
 }
 
@@ -679,6 +716,7 @@ func newUsageDailyCommand() *cobra.Command {
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
+			cfg.cmd = cmd
 			return runUsageDaily(cmd.Context(), cfg)
 		},
 	}
@@ -688,9 +726,10 @@ func newUsageDailyCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&cfg.All, "all", false, "Include all history (overrides default 30-day window)")
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
 	cmd.Flags().BoolVar(&cfg.Breakdown, "breakdown", false, "Show per-model breakdown rows")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
+	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server")
+	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
 	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for date bucketing")
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -751,6 +790,7 @@ func newActivityReportCommand() *cobra.Command {
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
+			cfg.cmd = cmd
 			return runActivityReport(cmd.Context(), cfg)
 		},
 	}
@@ -761,8 +801,10 @@ func newActivityReportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for range bucketing")
 	cmd.Flags().StringVar(&cfg.Bucket, "bucket", "", "Bucket size: 5m, 15m, 1h, 1d, 1w")
 	cmd.Flags().StringVar(&cfg.Project, "project", "", "Filter by project")
+	cmd.Flags().StringVar(&cfg.Branch, "branch", "", "Filter by git branch name (requires --project)")
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
 	cmd.Flags().StringVar(&cfg.Machine, "machine", "", machineFilterHelp)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	cmd.Flags().IntVar(&cfg.SessionsLimit, "sessions-limit", activity.DefaultSessionPageLimit,
 		"Session rows per page (maximum 500)")
 	cmd.Flags().StringVar(&cfg.SessionsReportID, "sessions-report-id", "",
@@ -779,8 +821,8 @@ func newActivityReportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.SessionsBucketEnd, "sessions-bucket-end", "",
 		"Exclusive end of the zero-based session bucket range")
 	registerFormatFlags(cmd.Flags())
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
+	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
+	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server")
 	return cmd
 }
 

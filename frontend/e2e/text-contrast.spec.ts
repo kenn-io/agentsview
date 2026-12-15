@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { placeholderColor, renderedContrast, useTheme } from "./helpers/contrast";
+import { hoverSettled, settle } from "./helpers/settle";
 import { SessionsPage } from "./pages/sessions-page";
 import { KNOWN_AGENTS, agentColor, agentLabel } from "../src/lib/utils/agents";
 
@@ -84,27 +85,6 @@ for (const [mode, highContrast] of THEMES) {
     test.beforeEach(async ({ page }) => {
       await useTheme(page, mode, highContrast);
       await page.setViewportSize({ width: 1400, height: 900 });
-    });
-
-    test("settings nav descriptions stay readable on resting and selected rows", async ({
-      page,
-    }) => {
-      await page.goto("/settings");
-      const summaries = page.locator(".kit-settings__nav-summary");
-      await expect(summaries.first()).toBeVisible();
-      const count = await summaries.count();
-      expect(count).toBeGreaterThan(1);
-      let sawSelected = false;
-      for (let i = 0; i < count; i++) {
-        const summary = summaries.nth(i);
-        if (await summary.evaluate((el) => !!el.closest("[aria-current]"))) sawSelected = true;
-        const contrast = await renderedContrast(summary);
-        expect(
-          contrast.ratio,
-          `nav summary ${i} ${JSON.stringify(contrast)}`,
-        ).toBeGreaterThanOrEqual(4.5);
-      }
-      expect(sawSelected).toBe(true);
     });
 
     test("settings placeholders stay readable", async ({ page, browserName }) => {
@@ -238,6 +218,7 @@ for (const [mode, highContrast] of THEMES) {
         const sp = new SessionsPage(page);
         await sp.goto();
         await withoutTransitions(page);
+        await settle(page);
         const count = await sp.sessionItems.count();
         for (let i = 0; i < count; i++) {
           const row = sp.sessionItems.nth(i);
@@ -321,14 +302,14 @@ for (const [mode, highContrast] of THEMES) {
         await sp.selectFirstSession();
         const badge = page.locator(".session-breadcrumb .grade-badge");
         await expect(badge).toHaveText(grade);
-        // Usage adds controls before the grade and moves it horizontally.
-        // Wait for that render so the pointer stays on the badge after hover.
+        // Usage adds controls before the grade and moves it horizontally. It
+        // loads without a loading marker, so wait for it before hovering.
         await expect(
           page.locator(".session-breadcrumb .usage-breakdown-trigger").first(),
         ).toBeVisible();
         const resting = await renderedContrast(badge);
         expect(resting.ratio, JSON.stringify(resting)).toBeGreaterThanOrEqual(4.5);
-        await badge.hover();
+        await hoverSettled(badge);
         await expect
           .poll(async () => (await renderedContrast(badge)).background)
           .not.toBe(resting.background);

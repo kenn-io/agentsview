@@ -645,7 +645,8 @@ func (db *DB) activityReportSessionsFromWhere(ctx context.Context, q sessionExpo
 		s.is_automated,
 		s.relationship_type = 'subagent',
 		` + launched + `,
-		CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END
+		CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END,
+		s.git_branch
 	FROM sessions s
 	WHERE ` + where
 
@@ -664,6 +665,7 @@ func (db *DB) activityReportSessionsFromWhere(ctx context.Context, q sessionExpo
 		if err := rows.Scan(
 			&s.SessionID, &explicitTitle, &s.Project, &s.Agent,
 			&s.Machine, &s.StartedAt, &s.EndedAt, &s.IsAutomated, &s.IsSubagent, &s.IsLaunched, &s.ParentSessionID,
+			&s.GitBranch,
 		); err != nil {
 			return nil, nil, fmt.Errorf(
 				"scanning activity report session: %w", err)
@@ -798,8 +800,8 @@ func (db *DB) activityReportCandidates(
 // correlated successor and prior-model lookups in SQL parsed it many times per
 // pair through a Go callback. The last column marks messages that message
 // counts include.
-const activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, model,
-	is_system = 0 AND source_subtype <> 'tool_result'
+var activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, model,
+	is_system = 0 AND ` + CountsAsPromptSQL("source_subtype") + `
 FROM messages INDEXED BY idx_messages_velocity
 WHERE session_id IN (SELECT value FROM json_each(?))
 	AND timestamp IS NOT NULL AND timestamp != ''
@@ -1273,7 +1275,9 @@ func (db *DB) queryActivityReportUsageCandidatesFrom(
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}
 	args = append(args, lowerBound, upperBound)
-	query := dailyUsageRowSelectFromRowsWithMachine(rowsSQL, true) + `
+	query := dailyUsageRowSelectFromRowsWithBreakdowns(
+		rowsSQL, true, false,
+	) + `
 			AND u.ts >= ? AND u.ts <= ?`
 
 	rows, err := source.QueryContext(ctx, query, args...)
@@ -1284,7 +1288,7 @@ func (db *DB) queryActivityReportUsageCandidatesFrom(
 
 	candidates := []activityReportUsageCandidate{}
 	for rows.Next() {
-		r, scanErr := scanDailyUsageRowWithMachine(rows, true)
+		r, scanErr := scanDailyUsageRowWithBreakdowns(rows, true, false)
 		if scanErr != nil {
 			return nil, fmt.Errorf(
 				"scanning activity report usage: %w", scanErr)

@@ -484,6 +484,52 @@ func TestLocalSourceReportingMachineOwnership(t *testing.T) {
 	}
 }
 
+func TestLocalSourceNestedRootOwnership(t *testing.T) {
+	// A project folder configured as its own root for another machine stays
+	// that machine's, even inside a root this machine owns, matching
+	// ingestion; the parent's other files stay reachable.
+	const (
+		foreignID = "11111111-1111-4111-8111-111111111111"
+		ownID     = "22222222-2222-4222-8222-222222222222"
+	)
+	root := t.TempDir()
+	nested := filepath.Join(root, "foreign-project")
+	cfg := config.Config{
+		InstallationID:   "0123456789abcdef0123456789abcdef",
+		LocalMachineName: "workstation",
+		AgentDirs:        map[parser.AgentType][]string{parser.AgentClaude: {root, nested}},
+		SourceMachines:   map[parser.AgentType]map[string]string{parser.AgentClaude: {root: "machine-a", nested: "machine-b"}},
+	}
+	write := func(name, id string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte("{\"type\":\"user\",\"sessionId\":\""+id+"\",\"message\":{\"content\":\"fixture\"}}\n"), 0o600))
+		return name
+	}
+	foreign := write(filepath.Join(nested, foreignID+".jsonl"), foreignID)
+	own := write(filepath.Join(root, "own-project", ownID+".jsonl"), ownID)
+	stale := filepath.Join(root, "own-project", "gone.jsonl")
+	for _, tc := range []struct{ name, machine, id, stored, want string }{
+		{name: "stored path under foreign nested root", machine: "machine-a", id: foreignID, stored: foreign},
+		{name: "discovered under foreign nested root", machine: "machine-a", id: foreignID, stored: stale},
+		{name: "stored path under parent", machine: "machine-a", id: ownID, stored: own, want: own},
+		{name: "discovered under parent", machine: "machine-a", id: ownID, stored: stale, want: own},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "project")
+			stored := tc.stored
+			s := &db.Session{ID: tc.id, Agent: "claude", Machine: tc.machine, FilePath: &stored}
+			res, err := Materialize(t.Context(), cfg, s, t.TempDir())
+			if tc.want == "" {
+				require.ErrorContains(t, err, "native resume requires the original transcript")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, res.Source)
+		})
+	}
+}
+
 func TestMaterializeParentSource(t *testing.T) {
 	const selected = "12345678-1234-1234-1234-123456789abc"
 	const parent = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"

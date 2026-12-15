@@ -7,7 +7,9 @@ env:
   GOPROXY: "https://proxy.golang.org|direct"
   # Compile with module-relative source paths so identical source shares one
   # Go build cache across checkouts and worktrees.
-  GOFLAGS: -trimpath
+  # Tests run in random order, seeded by the run ID so a rerun keeps the order.
+  # To reproduce a failure, pass the -shuffle value from the step log to go test.
+  GOFLAGS: -trimpath -shuffle=${{ github.run_id }}
 
 on:
   workflow_call:
@@ -28,18 +30,45 @@ permissions:
 # Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: namespace-profile-linux-1cpu
     timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
       pull-requests: read
     outputs:
       groups: ${{ steps.changes.outputs.groups }}
       all: ${{ steps.changes.outputs.all }}
     steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'push' && !github.event.forced
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve baseline commit for branch push
+        if: github.event_name == 'push' && !github.event.forced
+        id: push_base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # Diff from the last green push run on this branch so a failing or
+          # cancelled earlier push never lets a later unrelated push skip the
+          # lane that still needs verification.
+          base="$(gh api --jq '.workflow_runs[0].head_sha // empty' \
+            "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" 2>/dev/null || true)"
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && [ "$base" != "$HEAD_SHA" ] && git merge-base --is-ancestor "$base" "$HEAD_SHA" 2>/dev/null; then
+            echo "sha=$base" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: kenn-io/actions/changes@main
         id: changes
         with:
+          base: ${{ steps.push_base.outputs.sha }}
           filters: |
             go:
               - '!{frontend/**,desktop/**,*.md,docs/{README,changelog,contributing}.md,docs/agents/**/*.md,docs/internal/**/!(session-format-sources).md,docs/website/**/*.md}'
@@ -102,7 +131,7 @@ jobs:
           owner: "true"
           extra-path: ${{ env.GOLANGCI_LINT_CACHE }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -174,7 +203,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -182,8 +211,8 @@ jobs:
           make sqlite-vec-header
           echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
-      - name: Generate pricing snapshot
-        run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot
+      - name: Restore pricing snapshot
+        run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 npm ci
@@ -239,7 +268,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install frontend dependencies
         run: kit-retry 3 5 npm ci
@@ -276,7 +305,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Install documentation dependencies
         run: kit-retry 3 5 uv sync --project docs --frozen
@@ -351,7 +380,6 @@ jobs:
         uses: $/.github/actions/windows-go-paths
 
       - uses: actions/setup-go@v7.0.0
-        id: setup_go
         with:
           go-version-file: go.mod
           cache: false
@@ -360,9 +388,9 @@ jobs:
         uses: $/.github/actions/go-cache-restore
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
-          owner: &test-cache-owner ${{ matrix.testSet != 'lint' && (runner.os != 'Linux' || matrix.testSet == 'other') }}
+          owner: &test-cache-owner ${{ (runner.os == 'Windows' && matrix.testSet != 'lint') || (runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'macOS' && matrix.testSet == 'cli') }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -395,15 +423,16 @@ jobs:
         shell: bash
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
-      # Linux test steps build SQLite with SQLITE_NO_SYNC, which turns its
-      # fsync calls into no-ops. The suites create thousands of SQLite files,
-      # and on a Linux disk waiting for fsync doubled the internal/db time.
-      # The flag only gives up durability after an OS crash, which no test
-      # checks. Set it on test steps only: the x86-64-v2 startup build reads
-      # the job's CGO_CFLAGS for a release-style binary.
+      # Linux and Windows test steps build SQLite with SQLITE_NO_SYNC, which
+      # turns its fsync/FlushFileBuffers calls into no-ops. The suites create
+      # thousands of SQLite files, and waiting on sync slows down tests and
+      # amplifies I/O throttling on shared runners. The flag only gives up
+      # durability after an OS crash, which no test checks. Set it on test
+      # steps only: release-style builds such as the x86-64-v2 startup check
+      # and desktop sidecar keep real sync.
       - name: Run Go tests (Linux, single package)
         if: runner.os == 'Linux' && matrix.package != ''
-        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -413,21 +442,19 @@ jobs:
         if: matrix.testSet == 'startup'
         timeout-minutes: 15
         run: |
-          kit-retry 3 5 sudo apt-get update
-          kit-retry 3 5 sudo apt-get install -y --no-install-recommends qemu-user
           # The container build below runs with GOPROXY=off.
           kit-retry 3 5 go mod download
           # The runner installs Ubuntu's amd64v3 package builds. Its C
           # toolchain marks every cgo binary it links as needing x86-64-v3,
-          # and its loader and libc need x86-64-v3 themselves. Build in, and
-          # load libraries from, the plain amd64 Ubuntu image of the same
-          # release instead, as a user on an older CPU would have.
-          image="ubuntu:$(. /etc/os-release && echo "$VERSION_ID")"
+          # and its loader and libc need x86-64-v3 themselves. Build and run
+          # under QEMU in plain amd64 Debian (deb.debian.org CDN) instead of
+          # Ubuntu's apt archive, whose Azure mirror periodically throttles
+          # package downloads to ~50 kB/s and times out this step.
+          image="debian:trixie-slim"
           kit-retry 3 5 docker pull "$image"
           goroot=$(go env GOROOT)
-          # Go identifies a released C compiler only by its version line, and
-          # the amd64v3 and plain GCC builds report the same one. A fresh build
-          # cache keeps the runner's x86-64-v3 C objects out of this build.
+          # A fresh build cache keeps the runner's x86-64-v3 C objects out of
+          # this build.
           gocache="$RUNNER_TEMP/plain-amd64-gocache"
           mkdir -p "$gocache"
           gomodcache=$(go env GOMODCACHE)
@@ -436,42 +463,31 @@ jobs:
             -v "$goroot:$goroot:ro" -v "$gomodcache:$gomodcache" \
             -e GOROOT="$goroot" -e GOCACHE="$gocache" -e GOMODCACHE="$gomodcache" -e GOFLAGS -e GOTOOLCHAIN -e CGO_CFLAGS \
             -e CGO_ENABLED=1 -e GOPROXY=off -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive \
-            -e OUT="$RUNNER_TEMP/agentsview" -e IDS="$(id -u):$(id -g)" \
+            -e IDS="$(id -u):$(id -g)" \
             "$image" bash -euo pipefail <<'EOF'
-          # The image's default archive.ubuntu.com has served this job at under
-          # 100 kB/s, past the step timeout. Prefer the runner's Azure mirror,
-          # fall back to the default archive, and fetch only the main component,
-          # which holds every package this build installs.
-          printf '%s\tpriority:%s\n' \
-            http://azure.archive.ubuntu.com/ubuntu/ 1 \
-            http://archive.ubuntu.com/ubuntu/ 2 > /etc/apt/mirrors.txt
-          sed -i -E 's#^URIs: .*#URIs: mirror+file:/etc/apt/mirrors.txt#; s#^Components: .*#Components: main#' \
-            /etc/apt/sources.list.d/ubuntu.sources
           for attempt in 1 2 3; do
-            if apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev; then break; fi
+            if apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+              && apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends curl gcc libc6-dev qemu-user; then
+              break
+            fi
             [ "$attempt" -lt 3 ] || exit 1
             sleep 5
           done
           # Build as the runner user so the shared module cache stays writable.
           setpriv --reuid="${IDS%:*}" --regid="${IDS#*:}" --clear-groups \
-            "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o "$OUT" ./cmd/agentsview
-          EOF
-          sysroot="$RUNNER_TEMP/x86-64-sysroot"
-          mkdir -p "$sysroot"
-          cid=$(docker create "$image")
-          docker export "$cid" | tar -x -C "$sysroot"
-          docker rm "$cid"
-          export HOME="$RUNNER_TEMP/nehalem-home" AGENTSVIEW_DATA_DIR="$RUNNER_TEMP/nehalem-data"
+            "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o /tmp/agentsview ./cmd/agentsview
+          export HOME=/tmp/nehalem-home AGENTSVIEW_DATA_DIR=/tmp/nehalem-data
           mkdir -p "$HOME" "$AGENTSVIEW_DATA_DIR"
-          qemu-x86_64 -cpu Nehalem -L "$sysroot" "$RUNNER_TEMP/agentsview" version
-          qemu-x86_64 -cpu Nehalem -L "$sysroot" "$RUNNER_TEMP/agentsview" serve --no-browser --host 127.0.0.1 --port 18493 > "$RUNNER_TEMP/nehalem-serve.log" 2>&1 &
+          qemu-x86_64 -cpu Nehalem /tmp/agentsview version
+          qemu-x86_64 -cpu Nehalem /tmp/agentsview serve --no-browser --host 127.0.0.1 --port 18493 > /tmp/nehalem-serve.log 2>&1 &
           pid=$!
           # workflowretry: allow Local readiness probe; the loop retries while the emulated server starts.
           until curl -sf http://127.0.0.1:18493/api/v1/version > /dev/null; do
-            kill -0 "$pid" 2> /dev/null || { cat "$RUNNER_TEMP/nehalem-serve.log"; exit 1; }
+            kill -0 "$pid" 2> /dev/null || { cat /tmp/nehalem-serve.log; exit 1; }
             sleep 1
           done
           kill "$pid"
+          EOF
 
       # Sync runs in a separate normal Linux job.
       - name: Run other Go tests (Linux)
@@ -480,22 +496,13 @@ jobs:
         run: |
           packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/perfsim|internal/sync)$')"
           export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
-        env:
-          CGO_ENABLED: "1"
-
-      # This shard owns the shared Linux cache, and its tests compile every cgo
-      # package with SQLITE_NO_SYNC. e2e restores the cache and builds with the
-      # default flags, so build those objects too, or the save prunes them and
-      # e2e recompiles SQLite and the packages above it.
-      - name: Warm default-flag builds for jobs that share the cache
-        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
-        run: go build -tags "fts5" ./...
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
       - name: Run Go tests (Windows)
         if: runner.os == 'Windows' && matrix.testSet != 'lint'
+        timeout-minutes: 23
         shell: pwsh
         run: |
           # Isolated packages run in their own jobs below so they do not
@@ -507,19 +514,38 @@ jobs:
           $isolatedPackages = @(
             'go.kenn.io/agentsview/cmd/agentsview'
             'go.kenn.io/agentsview/cmd/perfsim'
+            'go.kenn.io/agentsview/internal/archivesource'
+            'go.kenn.io/agentsview/internal/artifact'
             'go.kenn.io/agentsview/internal/capture'
             'go.kenn.io/agentsview/internal/db'
             'go.kenn.io/agentsview/internal/parser'
+            'go.kenn.io/agentsview/internal/rawarchive'
+            'go.kenn.io/agentsview/internal/rawwatch'
+            'go.kenn.io/agentsview/internal/remotesync'
+            'go.kenn.io/agentsview/internal/server'
             'go.kenn.io/agentsview/internal/sync'
           )
           $packages = $packages | Where-Object { $_ -notin $isolatedPackages }
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages ($packages -join ' ') -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+          # Restate Go's default -O2 -g because setting CGO_CFLAGS replaces it.
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
+
+      # These shards own the shared Linux and Windows caches, and their tests
+      # compile every cgo package with SQLITE_NO_SYNC. Downstream jobs (Linux
+      # e2e, Windows lint, and Windows desktop builds) restore the cache and
+      # build with the default flags, so build those objects too, or the save
+      # prunes them and those jobs recompile SQLite and the packages above it.
+      - name: Warm default-flag builds for jobs that share the cache
+        if: ((runner.os == 'Linux' && matrix.testSet == 'other') || (runner.os == 'Windows' && matrix.testSet != 'lint')) && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go build -tags "fts5" ./...
         env:
           CGO_ENABLED: "1"
 
       - name: Resolve linter version
         id: linter_version
-        if: runner.os == 'macOS' || (runner.os == 'Windows' && matrix.testSet == 'lint')
+        if: (runner.os == 'macOS' && matrix.testSet != 'cli') || (runner.os == 'Windows' && matrix.testSet == 'lint')
         shell: bash
         run: |
           version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
@@ -533,7 +559,7 @@ jobs:
         if: runner.os == 'Windows' && matrix.testSet == 'lint'
         uses: $/.github/actions/go-cache-restore
         with: &linter-cache
-          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.setup_go.outputs.go-version }}
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}
           include-go-cache: "false"
           owner: "true"
           extra-path: ${{ runner.temp }}/golangci-lint
@@ -573,21 +599,26 @@ jobs:
         continue-on-error: true
         uses: $/.github/actions/go-cache-save
 
-      - name: Run archive, CLI, signing, and volume identity tests (macOS)
-        if: runner.os == 'macOS'
+      - name: Run archive, signing, and volume identity tests (macOS)
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=15m
+        env:
+          CGO_ENABLED: "1"
+
+      - name: Run CLI tests (macOS)
+        if: runner.os == 'macOS' && matrix.testSet == 'cli'
         run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "./internal/db ./internal/rawcapture ./internal/requestsign ./internal/volumeid" -- -tags "fts5" -count=1 -timeout=10m
           # The full CLI suite can exceed its package timer before parallel tests start.
           # Use the same complementary name groups as Windows, keeping every test.
           cli_prefix='^Test[A-P]'
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-cli-a-p.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-cli-a-p-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-cli-rest.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-cli-rest-reruns.txt --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-a-p.json --packages "./cmd/agentsview" -- -tags "fts5" -run "$cli_prefix" -count=1 -timeout=10m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}-rest.json --packages "./cmd/agentsview" -- -tags "fts5" -skip "$cli_prefix" -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
       - name: Run file identity and signing race tests (macOS)
-        if: runner.os == 'macOS'
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-race-reruns.txt --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-race.json --packages "./internal/volumeid ./internal/rawcapture ./internal/requestsign" -- -race -tags fts5 -count=1 -timeout=10m
         env:
           CGO_ENABLED: "1"
 
@@ -602,12 +633,13 @@ jobs:
           name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
           path: |
             gotestsum/${{ matrix.suite }}.json
-            gotestsum/${{ matrix.suite }}-cli-*.json
+            gotestsum/${{ matrix.suite }}-a-p.json
+            gotestsum/${{ matrix.suite }}-rest.json
           retention-days: 14
           if-no-files-found: ignore
 
       - name: Upload gotestsum macos-race results
-        if: always() && runner.os == 'macOS'
+        if: always() && runner.os == 'macOS' && matrix.testSet != 'cli'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-macos-race-attempt-${{ github.run_attempt }}
@@ -629,15 +661,15 @@ jobs:
         if: *test-cache-owner
         uses: $/.github/actions/go-cache-save
 
-      # Save the test group before the linter restore replaces GO_CACHE_*.
+      # The CLI shard owns the shared macOS test cache; this shard owns the macOS linter cache.
       - name: Restore macOS linter cache
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         uses: $/.github/actions/go-cache-restore
         with: *linter-cache
 
       - name: Prepare Go linters (macOS)
         id: prepare_macos_linter
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         run: |
           export PATH="$GOBIN:$PATH"
           # The cache key validates the binary without checkout timestamps.
@@ -651,7 +683,7 @@ jobs:
           GOBIN: ${{ runner.temp }}/golangci-lint/bin
 
       - name: Run Go linters (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.testSet != 'cli'
         run: '"$GOBIN/custom-gcl" run ./internal/volumeid ./internal/rawcapture ./internal/requestsign'
         env:
           CGO_ENABLED: "1"
@@ -698,6 +730,11 @@ jobs:
             name: macos-latest
             suite: macos
             timeout: 29
+          - os: macos-latest
+            name: macos-latest, CLI
+            testSet: cli
+            suite: macos-cli
+            timeout: 30
     steps: *go-test-steps
 
   # Isolated Windows suites share setup; each matrix entry gets its own runner.
@@ -746,6 +783,11 @@ jobs:
             suite: windows-sync-rest
             package: ./internal/sync
             skip: *sync-test-prefix
+          # Heavy integration packages split off Go Test (windows-latest) so
+          # neither shard approaches the 23m step cap on I/O-throttled runners.
+          - name: Server and raw sync
+            suite: windows-server-raw
+            package: ./internal/server ./internal/remotesync ./internal/rawarchive ./internal/rawwatch ./internal/archivesource ./internal/artifact
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -785,7 +827,7 @@ jobs:
           install: mingw-w64-x86_64-gcc
           path-type: inherit
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Restore pricing snapshot
         shell: bash
@@ -806,12 +848,17 @@ jobs:
           "TEMP=$testTemp" >> $env:GITHUB_ENV
           "AGENTSVIEW_CI_TEMP=$testTemp" >> $env:GITHUB_ENV
 
+      # Windows test steps build SQLite with SQLITE_NO_SYNC, turning its
+      # FlushFileBuffers calls into no-ops. Restate Go's default -O2 -g
+      # because setting CGO_CFLAGS replaces it.
       - name: Run ${{ matrix.name }} tests
+        timeout-minutes: 23
         shell: pwsh
         run: |
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
+          CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
 
       - name: Remove capture test temporary directory
         if: always() && contains(matrix.package, './internal/capture') && env.AGENTSVIEW_CI_TEMP != ''
@@ -864,7 +911,7 @@ jobs:
             }
           )
           foreach ($event in $completed) {
-            $terminal[$event.Test] = $event.Action
+            $terminal["$($event.Package) $($event.Test)"] = $event.Action
           }
 
           $seenActive = @{}
@@ -873,10 +920,11 @@ jobs:
               Where-Object { $_.Test -and $_.Action -eq "run" } |
               Sort-Object Time -Descending |
               Where-Object {
-                if ($terminal.ContainsKey($_.Test) -or $seenActive.ContainsKey($_.Test)) {
+                $key = "$($_.Package) $($_.Test)"
+                if ($terminal.ContainsKey($key) -or $seenActive.ContainsKey($key)) {
                   return $false
                 }
-                $seenActive[$_.Test] = $true
+                $seenActive[$key] = $true
                 return $true
               }
           )
@@ -984,7 +1032,7 @@ jobs:
           group: race-linux
           owner: &race-cache-owner ${{ matrix.testSet == 'other' }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
@@ -1003,13 +1051,13 @@ jobs:
         shell: bash
         run: |
           packages="$(go list ./... | grep -vE '/(cmd/(agentsview|perfsim)|internal/(db|server|sync))$')"
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -p 4 -tags "fts5" -race -count=1 -timeout=20m
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "$packages" -- -p 4 -tags "fts5" -race -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
       - name: Run ${{ matrix.name }} tests (race detector)
         if: matrix.package != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -race -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --packages "${{ matrix.package }}" -- -tags "fts5" -race -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -1066,7 +1114,7 @@ jobs:
           New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
           New-Item -ItemType File -Force "desktop/src-tauri/binaries/agentsview-$hostTriple.exe" | Out-Null
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Fetch Windows desktop Rust dependencies
         shell: bash
@@ -1144,7 +1192,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
@@ -1212,7 +1260,6 @@ jobs:
           done
           make test-postgres-core-heavy-ci POSTGRES_CORE_HEAVY_TEST=TestCockroachSchemaAndCodexScope
           mv gotestsum/postgres-core-heavy.json gotestsum/cockroach-schema.json
-          if [ -f gotestsum/postgres-core-heavy-reruns.txt ]; then mv gotestsum/postgres-core-heavy-reruns.txt gotestsum/cockroach-schema-reruns.txt; fi
           make test-postgres-core-heavy-ci POSTGRES_CORE_HEAVY_TEST=TestPushSessionWithCodexScope
         env:
           TEST_PG_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
@@ -1227,7 +1274,7 @@ jobs:
       # Suite names are fixed by the Makefile CI targets. Each leg uploads
       # only the suites it ran.
       - name: Upload gotestsum postgres-core-fast results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-fast-reruns.txt', 'gotestsum/postgres-core-fast-activity-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-fast-attempt-${{ github.run_attempt }}
@@ -1238,7 +1285,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-core-fast-service results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-fast-service-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-fast-service-attempt-${{ github.run_attempt }}
@@ -1247,7 +1294,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-raw-sync results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-raw-sync-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-raw-sync-attempt-${{ github.run_attempt }}
@@ -1256,7 +1303,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum postgres-core-heavy results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-core-heavy-reruns.txt', 'gotestsum/cockroach-schema-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-postgres-core-heavy-${{ matrix.name }}-attempt-${{ github.run_attempt }}
@@ -1267,7 +1314,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum clickhouse results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/clickhouse-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-clickhouse-${{ matrix.name }}-attempt-${{ github.run_attempt }}
@@ -1276,7 +1323,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload gotestsum clickhouse-service results
-        if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/clickhouse-service-reruns.txt') != ''
+        if: failure() || github.run_attempt > 1
         uses: actions/upload-artifact@v7.0.2
         with:
           name: gotestsum-clickhouse-service-${{ matrix.name }}-attempt-${{ github.run_attempt }}
@@ -1315,7 +1362,7 @@ jobs:
         with:
           group: test-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.66.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.68.1
 
       - name: Prepare SQLite header
         if: runner.os == 'Linux'

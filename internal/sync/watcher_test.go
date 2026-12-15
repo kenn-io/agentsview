@@ -133,43 +133,44 @@ func TestWatcherLifecycleCollectsBeforeDispatchOpens(t *testing.T) {
 // retry) machinery, and a full-sync batch queues the authoritative marker.
 func TestWatcherQueueRetryBatchDispatchesQueuedRoots(t *testing.T) {
 	t.Parallel()
-	backend := newFakeWatchBackend()
-	calls := make(chan WatchBatch, 1)
-	w, err := newWatcherWithBackend(
-		0, 0,
-		func(_ context.Context, batch WatchBatch) error {
-			calls <- batch
-			return nil
-		},
-		backend, 8, 1_000,
-	)
-	require.NoError(t, err)
-	w.StartCollecting()
-	t.Cleanup(w.Stop)
+	// The backend and callback are in-memory: settle the handoff instead of
+	// making its correctness depend on the host scheduling it within a second.
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 1)
+		w, err := newWatcherWithBackend(
+			0, 0,
+			func(_ context.Context, batch WatchBatch) error {
+				calls <- batch
+				return nil
+			},
+			backend, 8, 1_000,
+		)
+		require.NoError(t, err)
+		w.StartCollecting()
+		defer w.Stop()
 
-	w.QueueRetryBatch(WatchBatch{ReconcileRoots: []string{"/gap-root"}})
-	assert.Never(t, func() bool {
-		select {
-		case <-calls:
-			return true
-		default:
-			return false
-		}
-	}, 50*time.Millisecond, 5*time.Millisecond,
-		"collecting must not invoke the callback")
+		w.QueueRetryBatch(WatchBatch{ReconcileRoots: []string{"/gap-root"}})
+		synctest.Wait()
+		require.Empty(t, calls, "collecting must not invoke the callback")
 
-	w.OpenDispatch()
-	batch := requireReceiveWithin(t, calls, time.Second)
-	assert.Equal(t, []string{"/gap-root"}, batch.ReconcileRoots)
-	assert.False(t, batch.FullSync)
-	assert.False(t, batch.LostEvents)
+		w.OpenDispatch()
+		synctest.Wait()
+		require.Len(t, calls, 1, "opening dispatch must deliver the queued roots")
+		batch := <-calls
+		assert.Equal(t, []string{"/gap-root"}, batch.ReconcileRoots)
+		assert.False(t, batch.FullSync)
+		assert.False(t, batch.LostEvents)
 
-	w.QueueRetryBatch(WatchBatch{FullSync: true})
-	batch = requireReceiveWithin(t, calls, time.Second)
-	assert.True(t, batch.FullSync)
-	assert.False(t, batch.LostEvents,
-		"a queued ordinary full sync must not clear freshness caches like a "+
-			"watcher-overflow full sync")
+		w.QueueRetryBatch(WatchBatch{FullSync: true})
+		synctest.Wait()
+		require.Len(t, calls, 1, "a queued full sync must dispatch without another event")
+		batch = <-calls
+		assert.True(t, batch.FullSync)
+		assert.False(t, batch.LostEvents,
+			"a queued ordinary full sync must not clear freshness caches like a "+
+				"watcher-overflow full sync")
+	})
 }
 
 func TestWatcherLifecycleDispatchingDeliversNewEvents(t *testing.T) {
@@ -425,18 +426,6 @@ func startTestWatcherNoCleanup(
 	require.NoError(t, err, "WatchRecursive")
 	w.Start()
 	return w, dir
-}
-
-func receiveWatcherCall(t *testing.T, calls <-chan watcherCall) watcherCall {
-	t.Helper()
-	select {
-	case call := <-calls:
-		return call
-	case <-time.After(watcherTestTimeout):
-		stacktest.Dump(t)
-		require.FailNow(t, "timed out waiting for watcher callback")
-		return watcherCall{}
-	}
 }
 
 func waitForPath(t *testing.T, calls <-chan []string, path string) {
@@ -846,34 +835,17 @@ func TestWatchEventSinkEmptyImmediateWakeDoesNotLeak(t *testing.T) {
 		"an empty immediate wake must not mark later retry work")
 }
 
-func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
-	const (
-		batchDelay  = 50 * time.Millisecond
-		minInterval = 200 * time.Millisecond
+func TestNewWatcherWithCallbackForwardsMinInterval(t *testing.T) {
+	t.Parallel()
+	w, err := NewWatcherWithCallback(
+		time.Second, time.Hour,
+		func(context.Context, WatchBatch) error { return nil },
+		nil, WatcherOptions{},
 	)
-	calls := make(chan watcherCall, 4)
-	_, dir := startTestWatcherWithIntervals(t, func(paths []string) {
-		calls <- watcherCall{paths: paths, at: time.Now()}
-	}, batchDelay, minInterval)
+	require.NoError(t, err)
+	t.Cleanup(w.Stop)
 
-	firstPath := filepath.Join(dir, "a.jsonl")
-	secondPath := filepath.Join(dir, "b.jsonl")
-	require.NoError(t, os.WriteFile(firstPath, []byte("a"), 0o644))
-	require.NoError(t, os.WriteFile(secondPath, []byte("b"), 0o644))
-
-	first := receiveWatcherCall(t, calls)
-	assert.Equal(t, []string{firstPath, secondPath}, first.paths,
-		"one write burst should produce one unique path batch")
-
-	laterPath := filepath.Join(dir, "c.jsonl")
-	require.NoError(t, os.WriteFile(laterPath, []byte("c"), 0o644))
-	second := receiveWatcherCall(t, calls)
-	// These timestamps are inside the callback, after the scheduler's clock
-	// read. Allow for dispatch jitter and coarse platform timers.
-	const dispatchJitter = 25 * time.Millisecond
-	assert.GreaterOrEqual(t, second.at.Sub(first.at), minInterval-dispatchJitter,
-		"callbacks started less than the configured minimum interval apart")
-	assert.Contains(t, second.paths, laterPath)
+	assert.Equal(t, time.Hour, w.minInterval)
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
@@ -1625,18 +1597,18 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 				})
 			}
 			ms := time.Millisecond
-			// The retry backs off 20, 40, 80ms; fresh events run alone on the 20ms floor.
+			// A fresh batch precedes each due retry, which runs at the next interval.
 			retry := []string{root}
 			none := []string{}
 			assert.Equal(t, []observed{
 				{at: 0, retained: true, roots: none},
-				{at: 20 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 40 * ms, fresh: true, roots: none},
-				{at: 60 * ms, retained: true, fresh: true, lost: true, roots: retry},
-				{at: 80 * ms, fresh: true, roots: none},
-				{at: 100 * ms, fresh: true, roots: none},
+				{at: 20 * ms, fresh: true},
+				{at: 40 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 60 * ms, fresh: true, roots: none},
+				{at: 80 * ms, fresh: true},
+				{at: 100 * ms, retained: true, fresh: true, lost: true, roots: retry},
 				{at: 120 * ms, fresh: true, roots: none},
-				{at: 140 * ms, retained: true, fresh: true, lost: true, roots: retry},
+				{at: 140 * ms, fresh: true, roots: none},
 			}, got)
 		})
 	})
@@ -2773,6 +2745,103 @@ func TestWatcherLivePathHandoffSerializesExtraCallback(t *testing.T) {
 	})
 }
 
+func TestWatcherLiveHandoffWaitsForMinInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary := make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		w, err := newLiveWatcherWithBackend(0, time.Hour, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); w.Stop() })
+		start := time.Now()
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/live")
+		time.Sleep(time.Hour - time.Second)
+		synctest.Wait()
+		select {
+		case batch := <-calls:
+			require.FailNowf(t, "live handoff started before the minimum interval", "%+v", batch)
+		default:
+		}
+		assert.Equal(t, []string{"/live"}, receiveWatchBatch(t, calls).Paths)
+		assert.GreaterOrEqual(t, time.Since(start), time.Hour)
+	})
+}
+
+func TestWatcherInPlaceDrainWaitsForMinInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		backend := newFakeWatchBackend()
+		calls := make(chan WatchBatch, 4)
+		primary, secondary := make(chan struct{}), make(chan struct{})
+		releasePrimary := sync.OnceFunc(func() { close(primary) })
+		releaseSecondary := sync.OnceFunc(func() { close(secondary) })
+		w, err := newLiveWatcherWithBackend(0, time.Hour, func(_ context.Context, batch WatchBatch) error {
+			calls <- batch
+			if slices.Contains(batch.Paths, "/primary") {
+				<-primary
+			}
+			if slices.Contains(batch.Paths, "/secondary") {
+				<-secondary
+			}
+			return nil
+		}, backend, 32, 4096)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(func() { releasePrimary(); releaseSecondary(); w.Stop() })
+		backend.sendEvent(t, "/primary")
+		receiveWatchBatch(t, calls)
+		backend.sendEvent(t, "/secondary")
+		time.Sleep(time.Hour)
+		receiveWatchBatch(t, calls)
+		secondaryAt := time.Now()
+
+		// Both callback slots are busy, so the running pass would take /third
+		// in place. It must not get it before the interval since /secondary.
+		backend.sendEvent(t, "/third")
+		time.Sleep(time.Hour - time.Second)
+		synctest.Wait()
+		_, ok := w.eventSink.takeReleasedPaths()
+		require.False(t, ok, "pass took pending paths before the minimum interval")
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		batch, ok := w.eventSink.takeReleasedPaths()
+		require.True(t, ok, "pass could not take pending paths once they were due")
+		assert.Equal(t, []string{"/third"}, batch.Paths)
+		assert.GreaterOrEqual(t, time.Since(secondaryAt), time.Hour)
+	})
+}
+
+func TestLiveReleaseEndsWhenPendingWorkIsTaken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		take func(*watchEventSink)
+	}{
+		{"flush", func(s *watchEventSink) { s.TakePending(nil) }},
+		{"callback", func(s *watchEventSink) { s.TakePathsOnly() }},
+		{"revoked", (*watchEventSink).revokeLive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := newWatchEventSink(32, 4096)
+			sink.Add(backendEvent{Path: "/released", Op: backendOpWrite})
+			require.True(t, sink.releaseLive())
+			tc.take(sink)
+			sink.Add(backendEvent{Path: "/later", Op: backendOpWrite})
+			_, ok := sink.takeReleasedPaths()
+			assert.False(t, ok, "a path that arrived after the released work was taken must wait for its own release")
+		})
+	}
+}
+
 func TestWatcherLiveHandoffRequiresPathsOnlyAndOption(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -2862,4 +2931,38 @@ func TestFlushPathsKeepOrderedScopesSerial(t *testing.T) {
 	assert.Equal(t, []string{"/elsewhere/file"}, live.Paths)
 	assert.Equal(t, []string{"/project/changed"}, batch.Paths)
 	assert.Equal(t, []string{"/project"}, batch.ReconcileRoots)
+}
+
+func TestWatcherDueRetryWaitsForFreshIndependentPaths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := make(chan WatchBatch, 3)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		backend := newFakeWatchBackend()
+		attempt := 0
+		w, err := newWatcherWithBackend(0, 20*time.Millisecond, func(_ context.Context, batch WatchBatch) error {
+			attempt++
+			if attempt == 1 {
+				close(started)
+				<-release
+				return retryScopedWatchError{retry: WatchBatch{ReconcileRoots: []string{"/retry"}}}
+			}
+			calls <- batch
+			return nil
+		}, backend, 8, 1000)
+		require.NoError(t, err)
+		w.Start()
+		t.Cleanup(w.Stop)
+		backend.sendEvent(t, "/initial")
+		<-started
+		w.eventSink.Add(backendEvent{Path: "/fresh/file", Op: backendOpWrite})
+		w.eventSink.pending.AddReconcileRoot("/other")
+		close(release)
+		first := requireReceiveWithin(t, calls, time.Second)
+		assert.Equal(t, []string{"/fresh/file"}, first.Paths)
+		require.Empty(t, first.ReconcileRoots)
+		second := requireReceiveWithin(t, calls, time.Second)
+		assert.Contains(t, second.ReconcileRoots, "/retry")
+		assert.Contains(t, second.ReconcileRoots, "/other")
+	})
 }

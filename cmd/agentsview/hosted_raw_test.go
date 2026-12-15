@@ -317,7 +317,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		_, _, err = resolveArchiveWriteBackend(t.Context(), cfg, transportIntentArchiveWrite)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
-		_, _, err = openWritableExtractDB(t.Context(), cfg)
+		_, _, err = openWritableExtractDB(t.Context(), cfg, true)
 		require.ErrorIs(t, err, config.ErrHostedRawMode)
 
 		var workerOut bytes.Buffer
@@ -486,10 +486,13 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 
 func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T) {
 	t.Run("status lists S3 and active unsupported providers only", func(t *testing.T) {
+		clearConfiguredAgentEnvVars(t)
+		t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 		dir := t.TempDir()
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
-		setTestHome(t, t.TempDir())
+		isolateDefaultAgentDirs(t, t.TempDir())
+		t.Setenv("T3CODE_HOME", t.TempDir())
 
 		// Configure an S3 root on claude (which normally supports raw capture).
 		configBody := "claude_project_dirs = [\"s3://bucket/claude\"]\n"
