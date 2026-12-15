@@ -45,6 +45,7 @@ const (
 	ToolGetQualitySignals    = "get_quality_signals"
 	ToolGetTermTrends        = "get_term_trends"
 	ToolSearchDocs           = "search_docs"
+	ToolResolveProject       = "resolve_project"
 	ToolGetFrictionDigest    = "get_friction_digest"
 	ToolListFrictionPatterns = "list_friction_patterns"
 )
@@ -241,6 +242,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 			Annotations: readOnly,
 		}, t.listSessions)
 
+		// A listener that requires a token may serve callers on other
+		// machines, and resolution reads this machine's filesystem.
+		if opts.Token == "" {
+			addResolveProjectTool(s, t, readOnly)
+		}
+
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionOverview,
 			Description: "Cheap summary of one session: metadata, the opening user message, and the last few " +
@@ -405,6 +412,17 @@ func addFileReferencesTool(s *mcp.Server, t *toolset, readOnly *mcp.ToolAnnotati
 	if service.SupportsFileReferences(t.svc) {
 		mcp.AddTool(s, &mcp.Tool{Name: ToolGetSessionFileReferences, Description: "Find exact bytes of session files and images in Docbank by SHA-256. Returns current, prior, and trashed versions, or explicit unavailable evidence.", Annotations: readOnly}, t.fileReferences)
 	}
+}
+
+func addResolveProjectTool(s *mcp.Server, t *toolset, readOnly *mcp.ToolAnnotations) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name: ToolResolveProject,
+		Description: "Resolve an absolute working directory to the project AgentsView records for sessions " +
+			"started there, following linked Git worktrees and this machine's project mapping rules. Pass the " +
+			"returned project_key to list_sessions, search_sessions, or search_content. has_sessions is false " +
+			"when none are recorded yet.",
+		Annotations: readOnly,
+	}, t.resolveProject)
 }
 
 // newHTTPHandler builds the StreamableHTTP handler with its protections.

@@ -199,6 +199,43 @@ limit. Branch-aware endpoints accept these names directly in `git_branch` for
 name-based filtering, or the token from `/api/v1/branches` for an exact
 project/branch identity.
 
+`GET /api/v1/projects/resolve?cwd=<absolute path>` returns the project that
+sessions started in that directory are recorded under. It applies the same
+rules as sync: a linked Git worktree resolves to its repository, and a project
+mapping rule on this machine takes precedence. The CLI equivalent is
+`agentsview project resolve`, and the MCP tool is `resolve_project`.
+
+```json
+{
+  "cwd": "/home/user/src/myapp-feature",
+  "project": "myapp",
+  "project_key": "pl1:sha256:...",
+  "source": "inferred",
+  "has_sessions": true,
+  "resolution": "resolved",
+  "identity": {"key": "p1:sha256:...", "kind": "git_remote", "repository_key": "repo1:sha256:..."}
+}
+```
+
+`cwd` must be an absolute, portable path; otherwise the endpoint returns HTTP 400
+before it reads the file system. Directory names with trailing spaces or dots,
+or with characters Windows forbids, are refused. On Windows that refuses network shares (`\\server\share`),
+`\\?\` and device paths, so resolving a path cannot send your credentials to
+another host.
+
+`source` is `mapping_rule` when a project mapping rule decided the project.
+Pass `project_key` to `GET /api/v1/sessions`, `GET /api/v1/search`, or
+`GET /api/v1/search/content` (`--project-key` in the CLI) to select that
+project. A key replaces `project` and cannot be combined with it. A key whose
+project has no sessions yet returns HTTP 400, so check `has_sessions` first.
+
+The daemon reads the path on its own machine, so it answers only direct
+localhost callers and returns HTTP 403 otherwise. Read-only mirrors such as
+`pg serve` return HTTP 501 because they do not hold this machine's mapping
+rules. Both the endpoint and `project_key` require server API version 73 or
+later. The CLI and MCP server refuse to send a key to an older daemon, which
+would ignore it.
+
 ## Commands
 
 ### `agentsview session get`
@@ -386,9 +423,10 @@ therefore appears on both dates.
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--project`           | `project`           | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`       | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`   | string                                                                                                                                                                            |
 | `--machine`           | `machine`           | string                                                                                                                                                                            |
-| `--branch`            | `git_branch`        | Branch name; the CLI requires `--project` and sends an exact opaque token. Direct HTTP callers may use a name or token                                                            |
+| `--branch`            | `git_branch`        | Branch name; with `--project` the CLI sends an exact opaque token, with `--project-key` the plain name. Direct HTTP callers may use a name or token                                                            |
 | `--agent`             | `agent`             | string                                                                                                                                                                            |
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
@@ -1071,9 +1109,10 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--tool`              | `tool`                 | Match only tool inputs and results for calls with this exact tool name (substring and regex modes only)                                                                           |
 | `--reveal`            | `reveal`               | Show full secret values (localhost-only; warning to stderr)                                                                                                                       |
 | `--project`           | `project`              | string                                                                                                                                                                            |
+| `--project-key`       | `project_key`          | key from `GET /api/v1/projects/resolve`; replaces `project`                                                                                                                       |
 | `--exclude-project`   | `exclude_project`      | string                                                                                                                                                                            |
 | `--machine`           | `machine`              | string                                                                                                                                                                            |
-| `--branch`            | `git_branch`           | Branch name; requires `--project`. The HTTP param takes an opaque token from `GET /api/v1/branches`, which the flag encodes                                                       |
+| `--branch`            | `git_branch`           | Branch name; requires `--project` (the flag encodes an opaque token from `GET /api/v1/branches`) or `--project-key` (the flag sends the plain name)                                                       |
 | `--agent`             | `agent`                | string                                                                                                                                                                            |
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |

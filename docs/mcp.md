@@ -94,6 +94,7 @@ client sees these tools:
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `search_sessions`             | Full-text search across recorded sessions                                                                 |
 | `list_sessions`               | List recent or filtered sessions                                                                          |
+| `resolve_project`             | Resolve a working directory to its project and the `project_key` that scopes other tools                  |
 | `get_session_overview`        | Fetch metadata, a message preview, and whether the session may still be working                           |
 | `get_compaction_summaries`    | Read compaction summaries for one or more sessions                                                        |
 | `get_messages`                | Read paginated message bodies from one session                                                            |
@@ -165,8 +166,20 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and all optional tools, the full tool list is about 101.7 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
+`resolve_project` takes an absolute `cwd`, usually the agent's working
+directory, and returns `project`, `project_key`, `source`, and `has_sessions`. A
+linked Git worktree resolves to its repository's project, and a project mapping
+rule on this machine takes precedence. Pass `project_key` to `list_sessions`,
+`search_sessions`, or `search_content` instead of guessing a `project` name from
+a directory; the two cannot be combined. The path is read on the machine that
+owns the archive, so a daemon on another machine or a read-only mirror refuses
+the call. An HTTP listener that requires a bearer token, because it binds a
+non-loopback address or `require_auth` is set, does not offer the tool, since
+its callers may be on another machine. The tool is not part of the `memory`
+profile.
+
+With Docbank and all optional tools, the full tool list is about 102.8 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 102.9 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -200,8 +213,8 @@ on every successful `search_content` response, while older remote servers report
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 
-The memory profile's tool list is about 25.8 KB, and the same test holds it
-under 25.9 KB.
+The memory profile's tool list is about 25.9 KB, and the same test holds it
+under 26 KB.
 
 ### Choose an installation route
 
@@ -227,9 +240,9 @@ standalone `agentsview` entry opens two separate connections. Pass `--replace`
 to replace a different `agentsview` MCP entry while preserving edited skills.
 Setup reports those skills and leaves them unchanged unless you pass `--force`.
 You can also use `--force` to replace a different MCP entry. Other MCP entries
-stay unchanged. To install or check skills without touching
-your MCP configuration, run `agent setup` with `--mcp=false`. `--print` requires
-MCP setup.
+stay unchanged. To install or check skills without touching your MCP
+configuration, run `agent setup` with `--mcp=false`. `--print` requires MCP
+setup.
 
 ### Memory everywhere, full tools in some projects
 
