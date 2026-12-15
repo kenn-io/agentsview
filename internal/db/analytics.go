@@ -3109,30 +3109,9 @@ func ToolsDatePeriods(f AnalyticsFilter) []ToolsDatePeriod {
 	return periods
 }
 
-func analyticsSkillsQuery(
-	placeholders string,
-	modelPred string,
-	windowPred string,
-) string {
-	query := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*),
-			COALESCE(m.timestamp, '')
-		FROM tool_calls tc
-		LEFT JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id
-		WHERE tc.session_id IN ` + placeholders + `
-			AND TRIM(tc.skill_name) != ''`
-	if modelPred != "" {
-		query += `
-			AND ` + modelPred
-	}
-	if windowPred != "" {
-		query += ` AND ` + windowPred
-	}
-	query += `
-		GROUP BY tc.session_id, TRIM(tc.skill_name),
-			COALESCE(m.timestamp, '')`
-	return query
-}
+const analyticsSkillMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
+const analyticsSkillRowIDsSQL = `SELECT rowid FROM tool_calls WHERE skill_name IS NOT NULL`
+const analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsSkillMessageJoin + ` WHERE tc.id = ?`
 
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
@@ -3372,100 +3351,54 @@ func (db *DB) GetAnalyticsSkills(
 		where += " AND " + pred
 		args = append(args, windowArgs...)
 	}
-
-	sessQ := `SELECT id, ` + dateCol + `, agent, project
-		FROM sessions WHERE ` + where
-
-	sessRows, err := db.getReader().QueryContext(ctx, sessQ, args...)
+	named := f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != ""
+	if !named {
+		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
+	}
+	join := " JOIN "
+	if named {
+		// SQLite statistics describe average filter sizes, not rare projects or agents.
+		join = " CROSS JOIN "
+	}
+	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
+		FROM (SELECT id, ` + dateCol + ` AS ts, agent, project FROM sessions WHERE ` + where + `) s` + join + `tool_calls tc ON tc.session_id = s.id` + analyticsSkillMessageJoin + `
+		WHERE tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
+	modelPred, modelArgs := sqliteAnalyticsCSVPredicate("m.model", f.Model)
+	if modelPred != "" {
+		q += " AND " + modelPred
+		args = append(args, modelArgs...)
+	}
+	from, to := f.messageWindowBoundsUTC()
+	windowPred, windowArgs := analyticsMessageWindowPred("m.timestamp", from, to)
+	if windowPred != "" {
+		q += " AND " + windowPred
+		args = append(args, windowArgs...)
+	}
+	q += ` GROUP BY tc.session_id, TRIM(tc.skill_name), COALESCE(m.timestamp, '')
+		ORDER BY tc.session_id, TRIM(tc.skill_name), COALESCE(m.timestamp, '')`
+	observeAnalyticsQuery(q)
+	rows, err := db.getReader().QueryContext(ctx, q, args...)
 	if err != nil {
-		return SkillsAnalyticsResponse{},
-			fmt.Errorf("querying skill sessions: %w", err)
+		return SkillsAnalyticsResponse{}, fmt.Errorf("querying skill tool_calls: %w", err)
 	}
-	defer sessRows.Close()
-
-	type sessInfo struct {
-		ts      string
-		agent   string
-		project string
-	}
-	sessionMap := make(map[string]sessInfo)
-	var sessionIDs []string
-
-	for sessRows.Next() {
-		var id, ts, agent, project string
-		if err := sessRows.Scan(
-			&id, &ts, &agent, &project,
-		); err != nil {
-			return SkillsAnalyticsResponse{},
-				fmt.Errorf("scanning skill session: %w", err)
-		}
-		sessionMap[id] = sessInfo{
-			ts:      ts,
-			agent:   agent,
-			project: project,
-		}
-		sessionIDs = append(sessionIDs, id)
-	}
-	if err := sessRows.Err(); err != nil {
-		return SkillsAnalyticsResponse{},
-			fmt.Errorf("iterating skill sessions: %w", err)
-	}
-	if len(sessionIDs) == 0 {
-		return BuildSkillsAnalytics(nil, f.From, f.To, granularity), nil
-	}
-
+	defer rows.Close()
 	var skillRows []SkillAnalyticsRow
-	err = queryChunked(sessionIDs,
-		func(chunk []string) error {
-			ph, chunkArgs := InPlaceholders(chunk)
-			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
-				"m.model", f.Model,
-			)
-			chunkArgs = append(chunkArgs, modelArgs...)
-			from, to := f.messageWindowBoundsUTC()
-			windowPred, windowArgs := analyticsMessageWindowPred("m.timestamp", from, to)
-			chunkArgs = append(chunkArgs, windowArgs...)
-			q := analyticsSkillsQuery(ph, modelPred, windowPred)
-			observeAnalyticsQuery(q)
-			rows, qErr := db.getReader().QueryContext(
-				ctx, q, chunkArgs...,
-			)
-			if qErr != nil {
-				return fmt.Errorf(
-					"querying skill tool_calls: %w", qErr,
-				)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var sid, skill, lastTS string
-				var count int
-				if err := rows.Scan(
-					&sid, &skill, &count, &lastTS,
-				); err != nil {
-					return fmt.Errorf(
-						"scanning skill tool_call: %w", err,
-					)
-				}
-				info := sessionMap[sid]
-				usedTS, date, keep := f.ResolveSkillRowTime(
-					lastTS, info.ts,
-				)
-				if !keep {
-					continue
-				}
-				skillRows = append(skillRows, SkillAnalyticsRow{
-					SessionID:  sid,
-					SkillName:  skill,
-					Agent:      info.agent,
-					Project:    info.project,
-					Date:       date,
-					LastUsedAt: usedTS,
-					Count:      count,
-				})
-			}
-			return rows.Err()
+	for rows.Next() {
+		var sid, skill, lastTS, ts, agent, project string
+		var count int
+		if err := rows.Scan(&sid, &skill, &count, &lastTS, &ts, &agent, &project); err != nil {
+			return SkillsAnalyticsResponse{}, fmt.Errorf("scanning skill tool_call: %w", err)
+		}
+		usedTS, date, keep := f.ResolveSkillRowTime(lastTS, ts)
+		if !keep {
+			continue
+		}
+		skillRows = append(skillRows, SkillAnalyticsRow{
+			SessionID: sid, SkillName: skill, Agent: agent, Project: project,
+			Date: date, LastUsedAt: usedTS, Count: count,
 		})
-	if err != nil {
+	}
+	if err := rows.Err(); err != nil {
 		return SkillsAnalyticsResponse{}, err
 	}
 
