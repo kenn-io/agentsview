@@ -564,7 +564,7 @@ describe("CostTimeSeriesChart", () => {
       el.textContent!.trim(),
     );
     expect(legendText).toContain("agentsview/main");
-    expect(legendText).toContain("agentsview/(no branch)");
+    expect(legendText).toContain("agentsview/(unknown branch)");
     expect(document.body.textContent).not.toContain("\u001f");
 
     unmount(component);

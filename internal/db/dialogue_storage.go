@@ -16,10 +16,9 @@ import (
 // treats a NULL dialogue beside thinking text as a legacy row whose content
 // still contains the thinking.
 //
-// The SQLite archive records isContent in messages.dialogue_is_content and
-// the hosted raw dialogue table in raw_message_dialogue.is_content, so their
-// readers restore the projection. The mirrors only search the column and keep
-// no marker.
+// SQLite and PostgreSQL record isContent in messages.dialogue_is_content,
+// and the hosted raw archive also records it in raw_message_dialogue.is_content.
+// Their readers use the marker to distinguish known copies from unclassified rows.
 func StoredDialogue(content, thinking string, dialogue *string) (stored *string, isContent bool) {
 	if dialogue != nil && thinking == "" && *dialogue == content {
 		return nil, true

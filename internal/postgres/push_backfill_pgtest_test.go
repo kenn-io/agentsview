@@ -18,6 +18,7 @@ import (
 
 type backfillSnapshotRow struct {
 	ID                     string
+	DialogueIsContent      bool
 	ExternalParent         sql.NullString
 	ParserRelationshipType sql.NullString
 	RelationshipInferred   bool
@@ -29,6 +30,7 @@ func readBackfillSnapshot(t *testing.T, pg *sql.DB, ids []string) map[string]bac
 	t.Helper()
 	rows, err := pg.QueryContext(t.Context(), `
 		SELECT id,
+		       EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id AND m.dialogue_is_content),
 		       external_parent_session_id,
 		       parser_relationship_type,
 		       relationship_inferred,
@@ -43,7 +45,7 @@ func readBackfillSnapshot(t *testing.T, pg *sql.DB, ids []string) map[string]bac
 	for rows.Next() {
 		var r backfillSnapshotRow
 		require.NoError(t, rows.Scan(
-			&r.ID, &r.ExternalParent, &r.ParserRelationshipType,
+			&r.ID, &r.DialogueIsContent, &r.ExternalParent, &r.ParserRelationshipType,
 			&r.RelationshipInferred, &r.SpawnLinked, &r.RelationshipType,
 		))
 		out[r.ID] = r
@@ -75,6 +77,7 @@ func seedBackfillParityFixture(t *testing.T, schema string, projects []string) (
 		require.NoError(t, local.UpsertSession(ctx, s))
 		require.NoError(t, local.InsertMessages(ctx, []db.Message{{
 			SessionID: s.ID, Ordinal: 0, Role: "user", Content: "hi " + s.ID,
+			DialogueText:  new("hi " + s.ID),
 			ContentLength: len("hi " + s.ID), Timestamp: "2026-06-01T10:00:00Z",
 		}}))
 	}
@@ -268,12 +271,15 @@ func seedBackfillParityFixture(t *testing.T, schema string, projects []string) (
 		VALUES ('stale-ext', 'abc1234', 'main', 'legacy scraped', '/repo', '', '', 0, 0, 'tc-1', '2026-06-01T10:01:00Z', 'proj-a', FALSE)`)
 	require.NoError(t, err)
 
-	// Clear only the three v0.49/v0.50 targeted backfill markers.
+	// Older mirrors deduplicated these messages without retaining the marker.
+	_, err = pg.ExecContext(ctx, `UPDATE messages SET dialogue_is_content = FALSE`)
+	require.NoError(t, err)
 	state := syncer.effectiveSyncState()
 	for _, key := range []string{
 		externalParentBackfillStateKey,
 		relationshipProvenanceBackfillStateKey,
 		commitLinksBackfillStateKey,
+		dialogueCopyBackfillStateKey,
 	} {
 		require.NoError(t, state.SetSyncState(ctx, key, ""))
 	}
@@ -327,6 +333,7 @@ func TestTargetedBackfillsMatchFullPush(t *testing.T) {
 			gotRows := readBackfillSnapshot(t, targetedPG, tc.checkIDs)
 			wantRows := readBackfillSnapshot(t, fullPG, tc.checkIDs)
 			assert.Equal(t, wantRows, gotRows, "targeted backfills must match a forced full push row-for-row")
+			assert.True(t, gotRows["launcher"].DialogueIsContent)
 			assert.False(t, gotRows["empty-ext"].ExternalParent.Valid, "empty external_parent_session_id must normalize to NULL")
 
 			// Commit links: launcher origin restored + stray retained removed, stale-ext legacy scraped row removed.
@@ -342,6 +349,8 @@ func TestTargetedBackfillsMatchFullPush(t *testing.T) {
 			// receive targeted backfill writes.
 			excludedSnap := readBackfillSnapshot(t, targetedPG, []string{"resident-excluded", codexPageID})
 			assert.False(t, excludedSnap["resident-excluded"].ExternalParent.Valid)
+			assert.False(t, excludedSnap["resident-excluded"].DialogueIsContent)
+			assert.False(t, excludedSnap[codexPageID].DialogueIsContent)
 			assert.False(t, excludedSnap["resident-excluded"].ParserRelationshipType.Valid)
 			assert.False(t, excludedSnap[codexPageID].ExternalParent.Valid)
 			assert.False(t, excludedSnap[codexPageID].ParserRelationshipType.Valid)

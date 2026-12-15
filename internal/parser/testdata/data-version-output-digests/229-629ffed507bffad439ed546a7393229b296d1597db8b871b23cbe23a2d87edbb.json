@@ -1,7 +1,7 @@
 {
   "version": 229,
   "bump": true,
-  "digest": "c2065697f0ec20be4aacc2d4c7ff663c0398302364b32ed2bef49d4592305af5",
+  "digest": "629ffed507bffad439ed546a7393229b296d1597db8b871b23cbe23a2d87edbb",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -237,7 +237,6 @@
     },
     "pi": {
       "encoded-cwd/session-123.jsonl": "e42824b89c960addaf4a3eb3b3ad23b59fc0abffc066116f45d8763299b93441",
-      "encoded-cwd/session-cache-warm.jsonl": "d718c9811e37d05787c9caa57cb1c3c18e5c1812e383828d0b5128cdf59df5c6",
       "encoded-cwd/session-skill.jsonl": "2085fd5316d4eb870d7b760585f6b8c56399d301cfa2cdf452c90ab352288aa1"
     },
     "piebald": {

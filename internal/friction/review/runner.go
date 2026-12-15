@@ -219,16 +219,18 @@ func (r *Runner) BuildDate(ctx context.Context, date string, opts BuildOptions) 
 	return rep, nil
 }
 
-// reviewable keeps the subjects a report can include. It also returns
+// reviewable separates over-budget session IDs from reviewed subjects. It returns
 // ErrStaleSubjects when a writable store holds sessions saved under other
 // rules, saying to upgrade when they came from a newer AgentsView.
-func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, int, error) {
+func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.FrictionSubject, []string, int, error) {
+	var skipped []string
 	subjects := make([]db.FrictionSubject, 0, len(all))
 	stale, newer := 0, 0
 	for _, s := range all {
 		switch {
-		case s.RulesVersion == friction.SkippedRulesVersion:
-		case r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
+		case s.RulesVersion == friction.SkippedRulesVersion,
+			r.Store.ReadOnly() && strings.HasSuffix(s.RulesVersion, ":skipped"):
+			skipped = append(skipped, s.SubjectID)
 		case r.Store.ReadOnly() && s.RulesVersion == "":
 			// A replica cannot review sessions whose source has review disabled.
 		case !r.Store.ReadOnly() && s.RulesVersion != friction.RulesVersion:
@@ -241,13 +243,14 @@ func (r *Runner) reviewable(all []db.FrictionSubject, date string) ([]db.Frictio
 			subjects = append(subjects, s)
 		}
 	}
+	slices.Sort(skipped)
 	if newer > 0 {
-		return subjects, stale + newer, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
+		return subjects, skipped, stale + newer, fmt.Errorf("%w: %d session(s) on %s were saved by a newer AgentsView; upgrade it", ErrStaleSubjects, newer, date)
 	}
 	if stale > 0 {
-		return subjects, stale, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
+		return subjects, skipped, stale, fmt.Errorf("%w: %d session(s) on %s", ErrStaleSubjects, stale, date)
 	}
-	return subjects, 0, nil
+	return subjects, skipped, 0, nil
 }
 
 func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) (Report, error) {
@@ -275,7 +278,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		return Report{}, err
 	}
 	sortSubjects(all)
-	subjects, pending, err := r.reviewable(all, date)
+	subjects, skipped, pending, err := r.reviewable(all, date)
 	if err != nil && !opts.DryRun {
 		return Report{}, err
 	}
@@ -366,6 +369,7 @@ func (r *Runner) buildDate(ctx context.Context, date string, opts BuildOptions) 
 		Date: date, Signals: signals,
 		P0Alerts:        friction.DetectP0Alerts(errorSignals, func(id string) bool { return subAgent[id] }),
 		SessionsScanned: len(subjects),
+		SessionsSkipped: skipped,
 		Timezone:        loc.String(), RulesVersion: friction.RulesVersion,
 		Spend: fold.summary(), ArchiveSpend: archive,
 	}

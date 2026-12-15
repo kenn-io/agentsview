@@ -3396,7 +3396,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{
 		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode,
 		parser.AgentDirectAPI, parser.AgentPrimeAgent,
-	}, db.ScopedDataVersionProviders(228, 229))
+	}, db.ScopedDataVersionProviders(229, 230))
 
 	root := t.TempDir()
 	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-cache-warm.jsonl"))
@@ -3418,7 +3418,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 	engine.Close()
 
 	const warmID, plainID = "pi:pi-cache-warm-session", "pi:pi-plain-session"
-	// Put the archive back in the state the version 228 parser left: no row
+	// Put the archive back in the state the version 229 parser left: no row
 	// for the usage entry.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND source_uuid = 'cw-4'`, warmID)
@@ -3428,20 +3428,20 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return fmt.Errorf("deleted %d usage rows: %w", n, err)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 228; PRAGMA user_version = 228`)
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET data_version = 229; PRAGMA user_version = 229`)
 		return err
 	}))
 	dbPath := database.Path()
 	require.NoError(t, database.Close())
 
 	// Later versions may reparse every Pi session; empty them so this test
-	// sees only version 229's narrowing to transcripts with a usage entry.
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(229))
+	// sees only version 230's narrowing to transcripts with a usage entry.
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(230))
 	reopened, err := db.OpenIsolated(ctx, dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.Equal(t, db.CurrentDataVersion(), reopened.GetSessionDataVersion(ctx, plainID))
-	assert.Equal(t, 228, reopened.GetSessionDataVersion(ctx, warmID))
+	assert.Equal(t, 229, reopened.GetSessionDataVersion(ctx, warmID))
 
 	reopenedEngine := sync.NewEngine(ctx, reopened, cfg)
 	t.Cleanup(reopenedEngine.Close)
@@ -3468,6 +3468,7 @@ func TestPiUsageEntryUpgradeReparsesOnlyUsageSessions(t *testing.T) {
 }
 
 func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(228))
 	ctx := t.Context()
 	root := t.TempDir()
 	const patched = "eeeeeeee-1111-4111-8111-111111111111"

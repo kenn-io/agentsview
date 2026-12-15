@@ -4027,7 +4027,7 @@ schemas keep their existing ordering behavior.
   call, with the same `usage` shape as assistant messages. Agentsview stores
   each entry as a hidden usage-only row with the entry's model, timestamp,
   tokens, and recorded cost, and bridges later entries to the nearest visible
-  ancestor. It does not store `kind`. Data version 229 reparses Pi-family
+  ancestor. It does not store `kind`. Data version 230 reparses Pi-family
   sources whose transcripts hold a usage entry.
 - **Reasoning effort:** Assistant messages store the Pi thinking level as
   `message.thinkingLevel`, written since Pi v0.99.0 (2026-09-29, upstream

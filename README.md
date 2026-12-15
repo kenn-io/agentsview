@@ -4,19 +4,24 @@ Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.50.0**. Check the
+The latest release is **v0.52.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.50 adds
-[scan folder and sync timing controls in Settings](https://agentsview.io/docs/usage/#settings),
-[moving tool-result images to files and compacting the archive from Settings](https://agentsview.io/docs/data/#storage-maintenance),
-CodeBuddy 5.x support,
-[worktree mapping rules](https://agentsview.io/docs/data/#rules) that group
-every worktree under its repository, one-click
-[Friction Log](https://agentsview.io/docs/quality/#friction-log) activation,
-commit-to-session links from full `Agent-Session` trailers with
-[`agentsview why --origin`](https://agentsview.io/docs/commands/#agentsview-why),
-remote-host sync failures in the status bar, and faster startup and search.
+Version 0.52 adds
+Git branch filtering and grouping across sessions,
+[Activity](https://agentsview.io/docs/activity/), and
+[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard),
+Granite 30M as the built-in
+[semantic search](https://agentsview.io/docs/semantic-search/) model,
+[daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
+[saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
+Codex and retained-archive
+[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
+in-app setup for [Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
+and [Chrome Sync](https://agentsview.io/docs/chat-import/),
+Usage hidden-spend callouts, model filtering on session lists, selective
+[`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
+and major search and sidebar speedups.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
@@ -784,6 +789,7 @@ Requires Go 1.27.5+ (CGO), Node.js 24.22.1+.
 make dev            # Go server (dev mode)
 make frontend-dev   # Vite+ dev server (run alongside make dev)
 make build          # build binary with embedded frontend
+make build-go       # build Go binary without rebuilding frontend
 make install        # install to ~/.local/bin
 ```
 

@@ -126,6 +126,12 @@ actions:
       x-go-type-import:
         path: go.kenn.io/agentsview/internal/service
         name: service
+  - target: $.components.schemas.ServiceProjectResolution
+    update:
+      x-go-type: service.ProjectResolution
+      x-go-type-import:
+        path: go.kenn.io/agentsview/internal/service
+        name: service
   - target: $.components.schemas.ServiceRecallQueryResult
     update:
       x-go-type: service.RecallQueryResult

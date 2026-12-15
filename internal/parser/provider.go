@@ -1478,6 +1478,38 @@ func ProviderFactoryByType(t AgentType) (ProviderFactory, bool) {
 	return nil, false
 }
 
+// ProviderSupportsGitBranch reports whether the provider's parser extracts
+// git branch metadata directly from its source format.
+func ProviderSupportsGitBranch(t AgentType) bool {
+	factory, ok := ProviderFactoryByType(t)
+	if !ok && t == AgentFreebuff {
+		factory, ok = ProviderFactoryByType(AgentCodebuff)
+	}
+	if !ok || factory == nil {
+		return false
+	}
+	return factory.Capabilities().Content.GitBranch == CapabilitySupported
+}
+
+// GitBranchSupportingAgents returns every agent type whose parser extracts
+// git branch metadata directly from its source format.
+func GitBranchSupportingAgents() []AgentType {
+	var agents []AgentType
+	for _, factory := range ProviderFactories() {
+		if factory == nil {
+			continue
+		}
+		if factory.Capabilities().Content.GitBranch == CapabilitySupported {
+			t := factory.Definition().Type
+			agents = append(agents, t)
+			if t == AgentCodebuff {
+				agents = append(agents, AgentFreebuff)
+			}
+		}
+	}
+	return agents
+}
+
 // NewProvider constructs a config-bound provider for an agent type.
 func NewProvider(t AgentType, cfg ProviderConfig) (Provider, bool) {
 	factory, ok := ProviderFactoryByType(t)

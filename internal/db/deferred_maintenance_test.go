@@ -31,6 +31,7 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 	for _, signal := range []string{
 		conversationVisibleBackfillPendingKey,
 		conversationUsageKeyBackfillPendingKey,
+		sessionGitBranchBackfillStatsKey,
 		"missing cursor index",
 		"missing cursor cache index",
 		"missing session activity index",
@@ -47,6 +48,8 @@ func TestSettledMarkerQueuesDeferredMaintenance(t *testing.T) {
 			switch signal {
 			case conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey:
 				_, err = d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, signal)
+			case sessionGitBranchBackfillStatsKey:
+				_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key = ?`, signal)
 			case "missing message reporting hour index":
 				_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_reporting_hour`)
 			case "missing tool reporting hour index":

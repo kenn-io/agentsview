@@ -6,7 +6,9 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -178,6 +180,7 @@ type searchSessionsIn struct {
 	Query         string `json:"query,omitempty" jsonschema:"Search terms; required unless session_id is set. Every term must appear (AND); quote the whole query for an exact phrase. Punctuation is handled safely."`
 	SessionID     string `json:"session_id,omitempty" jsonschema:"Look up one session by its raw UUID, full stored session ID, or a T3 Code thread link or thread ID from this machine. Returns one metadata row, includes active sessions, and takes precedence over the other search arguments. Missing IDs and ambiguous raw UUIDs return errors."`
 	Project       string `json:"project,omitempty" jsonschema:"Restrict to one project (repo/directory name)."`
+	ProjectKey    string `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Sort          string `json:"sort,omitempty" jsonschema:"relevance (default) or recency."`
 	Limit         int    `json:"limit,omitempty" jsonschema:"Max results, default 10, max 30."`
 	Cursor        int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`
@@ -225,13 +228,14 @@ func (t *toolset) searchSessions(
 		}}}, nil
 	}
 	res, err := t.svc.Search(ctx, service.SearchRequest{
-		DateFrom: in.DateFrom,
-		DateTo:   in.DateTo,
-		Query:    in.Query,
-		Project:  in.Project,
-		Sort:     in.Sort,
-		Cursor:   in.Cursor,
-		Limit:    clampLimit(in.Limit, defaultSearchLimit, maxSearchLimit),
+		DateFrom:   in.DateFrom,
+		DateTo:     in.DateTo,
+		Query:      in.Query,
+		Project:    in.Project,
+		ProjectKey: in.ProjectKey,
+		Sort:       in.Sort,
+		Cursor:     in.Cursor,
+		Limit:      clampLimit(in.Limit, defaultSearchLimit, maxSearchLimit),
 	})
 	if err != nil {
 		return nil, searchSessionsOut{}, err
@@ -380,9 +384,10 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 
 type listSessionsIn struct {
 	Project          string   `json:"project,omitempty" jsonschema:"Filter by project name."`
+	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
 	Machine          string   `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
-	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project; the branch is scoped to that project."`
+	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project or project_key; the branch is scoped to that project."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo           string   `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
 	ActiveSince      string   `json:"active_since,omitempty" jsonschema:"Only sessions active since this RFC3339 timestamp."`
@@ -429,12 +434,19 @@ type listSessionsOut struct {
 func (t *toolset) listSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in listSessionsIn,
 ) (*mcp.CallToolResult, listSessionsOut, error) {
-	gitBranch, err := mcpBranchToken(in.Project, in.GitBranch)
+	// A project_key already selects one project, so the plain branch name
+	// narrows it to that branch.
+	gitBranch, err := in.GitBranch, error(nil)
+	// The service trims the key, so a blank key selects no project.
+	if in.Project != "" || strings.TrimSpace(in.ProjectKey) == "" {
+		gitBranch, err = mcpBranchToken(in.Project, in.GitBranch)
+	}
 	if err != nil {
 		return nil, listSessionsOut{}, err
 	}
 	res, err := t.svc.List(ctx, service.ListFilter{
 		Project:            in.Project,
+		ProjectKey:         in.ProjectKey,
 		Agent:              in.Agent,
 		Machine:            in.Machine,
 		GitBranch:          gitBranch,
@@ -642,6 +654,7 @@ type getMessagesIn struct {
 	Before             *int     `json:"before,omitempty" jsonschema:"Messages of context before the around anchor, default 5. Requires around; replaces limit on that path."`
 	After              *int     `json:"after,omitempty" jsonschema:"Messages of context after the around anchor, default 5. Requires around; replaces limit on that path."`
 	Roles              []string `json:"roles,omitempty" jsonschema:"Roles to include, e.g. tool. Default: user and assistant only. System messages are always excluded."`
+	TextMode           string   `json:"text_mode,omitempty" jsonschema:"stored (default) returns archived text. visible omits thinking and tool renderings when classified, otherwise returns stored text with gap visible_text_unavailable."`
 	MaxCharsPerMessage int      `json:"max_chars_per_message,omitempty" jsonschema:"Truncate each message to this many characters, default 2000, max 20000."`
 	ExpectedRevision   string   `json:"expected_revision,omitempty" jsonschema:"Revision from search, file references, or an earlier read. Search and file references require the full session ID. Returns source_changed on mismatch."`
 	BodyCursor         string   `json:"body_cursor,omitempty" jsonschema:"Opaque continuation for the remainder of one oversized message. Use before advancing next_from."`
@@ -654,16 +667,18 @@ type messageOut struct {
 	Timestamp  string `json:"timestamp,omitempty"`
 	Model      string `json:"model,omitempty"`
 	HasToolUse bool   `json:"has_tool_use,omitempty"`
+	Gap        string `json:"gap,omitempty" jsonschema:"visible_text_unavailable when visible mode falls back to stored text."`
 	FullLength int    `json:"full_length,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`
 	BodyCursor string `json:"body_cursor,omitempty"`
+	bodyHash   string
 }
 
 type getMessagesOut struct {
 	Messages     []messageOut `json:"messages"`
 	Omitted      int          `json:"omitted,omitempty"`
 	MessageCount int          `json:"message_count,omitempty" jsonschema:"Session message count when cut."`
-	Filtered     int          `json:"filtered,omitempty" jsonschema:"Scanned messages excluded by role/system filter. Across all pages, filtered plus returned messages equals message_count."`
+	Filtered     int          `json:"filtered,omitempty" jsonschema:"Scanned messages excluded by role/system filters or because visible text is empty. Across linear pages, filtered plus returned messages equals message_count."`
 	// NextFrom is set off the last scanned ordinal (not the last visible
 	// one), so paging stays reliable even though filtering can make a page
 	// return fewer than the limit.
@@ -680,6 +695,13 @@ type messageBodyCursor struct {
 	Offset         int      `json:"p"`
 	NextFrom       *int     `json:"n,omitempty"`
 	Roles          []string `json:"l,omitempty"`
+	TextMode       string   `json:"m,omitempty"` // Absent in stored-mode and legacy v2 cursors.
+	BodyHash       string   `json:"h,omitempty"` // Binds visible text independently of the transcript revision.
+}
+
+func messageBodyHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:12])
 }
 
 func encodeMessageBodyCursor(cursor messageBodyCursor) string {
@@ -695,7 +717,7 @@ func decodeMessageBodyCursor(raw string) (messageBodyCursor, error) {
 	var cursor messageBodyCursor
 	if err := json.Unmarshal(payload, &cursor); err != nil || cursor.Version != 2 ||
 		cursor.EvidenceSource == "" || cursor.SessionID == "" || cursor.Revision == "" ||
-		cursor.Ordinal < 0 || cursor.Offset <= 0 {
+		cursor.Ordinal < 0 || cursor.Offset <= 0 || !validMessageTextMode(cursor.TextMode) {
 		return messageBodyCursor{}, errors.New("invalid body_cursor")
 	}
 	return cursor, nil
@@ -719,17 +741,31 @@ func unbindMessageRevision(sessionID, revision string) (string, error) {
 	return value, nil
 }
 
-// filterAndMapMessage applies the get_messages role/system contract to one
-// message -- always drop system content (IsSystem or a legacy system
-// content prefix), then require its role to be in roles (nil/empty roles
-// falls back to user+assistant via roleAllowed) -- and shapes the survivor
-// into a messageOut truncated to maxChars. ok is false when the message was
-// filtered, so the caller can count it.
-func filterAndMapMessage(m db.Message, roles []string, maxChars int) (messageOut, bool) {
+func validMessageTextMode(mode string) bool {
+	return mode == "" || mode == "stored" || mode == "visible"
+}
+
+// messageText applies the same filters and chooses the same body for an
+// initial page, its byte-budget accounting, and a body continuation.
+func messageText(m db.Message, roles []string, mode string) (text, gap string, ok bool) {
 	if isSystemMessage(m) || !roleAllowed(m.Role, roles) {
+		return "", "", false
+	}
+	if mode != "visible" {
+		return m.Content, "", true
+	}
+	if m.DialogueText == nil {
+		return m.Content, "visible_text_unavailable", true
+	}
+	return *m.DialogueText, "", *m.DialogueText != ""
+}
+
+func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int) (messageOut, bool) {
+	text, gap, ok := messageText(m, roles, mode)
+	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(m.Content, maxChars)
+	content, cut := truncate(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,
@@ -737,10 +773,14 @@ func filterAndMapMessage(m db.Message, roles []string, maxChars int) (messageOut
 		Timestamp:  m.Timestamp,
 		Model:      m.Model,
 		HasToolUse: m.HasToolUse,
+		Gap:        gap,
 		Truncated:  cut,
 	}
+	if mode == "visible" {
+		mo.bodyHash = messageBodyHash(text)
+	}
 	if cut {
-		mo.FullLength = utf8.RuneCountInString(m.Content)
+		mo.FullLength = utf8.RuneCountInString(text)
 	}
 	return mo, true
 }
@@ -770,6 +810,12 @@ func (t *toolset) resolveMessageRead(ctx context.Context, in *getMessagesIn) err
 func (t *toolset) getMessages(
 	ctx context.Context, _ *mcp.CallToolRequest, in getMessagesIn,
 ) (*mcp.CallToolResult, getMessagesOut, error) {
+	if !validMessageTextMode(in.TextMode) {
+		return nil, getMessagesOut{}, errors.New("text_mode must be stored or visible")
+	}
+	if in.TextMode == "stored" {
+		in.TextMode = "" // Keep stored cursor encoding unchanged.
+	}
 	if in.BodyCursor != "" {
 		return t.getMessageBodyContinuation(ctx, in)
 	}
@@ -787,6 +833,7 @@ func (t *toolset) getMessages(
 	// around" when set without Around.
 	limit := clampLimit(in.Limit, defaultMessageLimit, maxMessageLimit)
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
+		IncludeDialogue:  in.TextMode == "visible",
 		From:             in.From,
 		Direction:        in.Direction,
 		Limit:            limit,
@@ -804,7 +851,7 @@ func (t *toolset) getMessages(
 		TranscriptRevision: res.TranscriptRevision,
 	}
 	for _, m := range res.Messages {
-		mo, ok := filterAndMapMessage(m, in.Roles, maxChars)
+		mo, ok := filterAndMapMessage(m, in.Roles, in.TextMode, maxChars)
 		if !ok {
 			out.Filtered++
 			continue
@@ -841,9 +888,8 @@ func (t *toolset) getMessages(
 // anchor row regardless of role, so it is subject to the same
 // filterAndMapMessage post-filter as every other message; a suppressed
 // anchor is counted in Filtered like any other dropped message. next_from
-// is anchored on the last returned ordinal (there is no scan direction in a
-// symmetric window), and Limit/Before/After select the window, not the
-// linear path's Limit.
+// is anchored on the last returned ordinal in stored mode. In visible mode
+// it skips past all scanned rows, including trailing empty projections.
 func (t *toolset) getMessagesAround(
 	ctx context.Context, in getMessagesIn,
 ) (*mcp.CallToolResult, getMessagesOut, error) {
@@ -852,6 +898,7 @@ func (t *toolset) getMessagesAround(
 		roles = []string{"user", "assistant"}
 	}
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
+		IncludeDialogue:  in.TextMode == "visible",
 		From:             in.From,
 		Direction:        in.Direction,
 		Around:           in.Around,
@@ -870,14 +917,17 @@ func (t *toolset) getMessagesAround(
 		TranscriptRevision: res.TranscriptRevision,
 	}
 	for _, m := range res.Messages {
-		mo, ok := filterAndMapMessage(m, roles, maxChars)
+		mo, ok := filterAndMapMessage(m, roles, in.TextMode, maxChars)
 		if !ok {
 			out.Filtered++
 			continue
 		}
 		out.Messages = append(out.Messages, mo)
 	}
-	if len(out.Messages) > 0 {
+	if in.TextMode == "visible" && len(res.Messages) > 0 {
+		next := res.Messages[len(res.Messages)-1].Ordinal + 1
+		out.NextFrom = &next
+	} else if len(out.Messages) > 0 {
 		next := out.Messages[len(out.Messages)-1].Ordinal + 1
 		out.NextFrom = &next
 	}
@@ -892,7 +942,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	revision := out.TranscriptRevision
 	out.TranscriptRevision = bindMessageRevision(in.SessionID, revision)
 	items, baseNext, filtered := out.Messages, out.NextFrom, out.Filtered
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -918,7 +968,7 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 				if m.Ordinal == last {
 					break
 				}
-				if isSystemMessage(m) || !roleAllowed(m.Role, in.Roles) {
+				if _, _, ok := messageText(m, in.Roles, in.TextMode); !ok {
 					out.Filtered++
 				}
 			}
@@ -926,15 +976,22 @@ func (t *toolset) fitMessagePage(ctx context.Context, out *getMessagesOut, scann
 	}
 	n := fitPrefix(len(items), func(k int) bool {
 		cut(k)
-		attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+		attachBodyCursors(out, source, revision, in)
 		return fitsResponse(ctx, out)
 	})
-	if i := anchorBeyond(items, in.Around, n); i >= 0 {
-		first := items[0].Ordinal
-		out.Omitted, out.Filtered = len(items)-1, 0
-		return fitSingle(ctx, out, items[i:i+1], &first, source, revision, in)
+	// Stored mode keeps its anchor-first fallback. Visible mode consumes an
+	// ordered scan prefix so following next_from never rereads the anchor.
+	if in.TextMode != "visible" {
+		if i := anchorBeyond(items, in.Around, n); i >= 0 {
+			first := items[0].Ordinal
+			out.Omitted, out.Filtered = len(items)-1, 0
+			return fitSingle(ctx, out, items[i:i+1], &first, source, revision, in)
+		}
 	}
 	if n == 0 {
+		if len(items) == 0 {
+			return errors.New("message metadata exceeds response budget")
+		}
 		cut(1)
 		return fitSingle(ctx, out, items[:1], out.NextFrom, source, revision, in)
 	}
@@ -958,7 +1015,7 @@ func anchorBeyond(items []messageOut, around *int, n int) int {
 // continues from next.
 func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next *int, source, revision string, in getMessagesIn) error {
 	out.Messages, out.NextFrom = msgs, next
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if fitsResponse(ctx, out) {
 		return nil
 	}
@@ -967,9 +1024,12 @@ func fitSingle(ctx context.Context, out *getMessagesOut, msgs []messageOut, next
 		roles = []string{msgs[0].Role}
 	}
 	out.Messages, out.NextFrom = msgs[:0], next
-	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{EvidenceSource: source, SessionID: in.SessionID, Revision: revision, Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles})
+	progress := fitOneMessage(ctx, out, &msgs[0], messageBodyCursor{
+		EvidenceSource: source, SessionID: in.SessionID, Revision: revision,
+		Ordinal: msgs[0].Ordinal, NextFrom: next, Roles: roles, TextMode: in.TextMode, BodyHash: msgs[0].bodyHash,
+	})
 	out.Messages = msgs
-	attachBodyCursors(out, source, in.SessionID, revision, in.Roles)
+	attachBodyCursors(out, source, revision, in)
 	if !progress || !fitsResponse(ctx, out) {
 		return errors.New("message metadata exceeds response budget")
 	}
@@ -995,7 +1055,7 @@ func fitOneMessage(ctx context.Context, out *getMessagesOut, item *messageOut, c
 }
 
 func attachBodyCursors(
-	out *getMessagesOut, evidenceSource, sessionID, revision string, roles []string,
+	out *getMessagesOut, evidenceSource, revision string, in getMessagesIn,
 ) {
 	nextFrom := out.NextFrom
 	hasBodyCursor := false
@@ -1013,15 +1073,15 @@ func attachBodyCursors(
 			continue
 		}
 		hasBodyCursor = true
-		cursorRoles := roles
-		if len(roles) > 0 {
+		cursorRoles := in.Roles
+		if len(in.Roles) > 0 {
 			cursorRoles = []string{out.Messages[i].Role}
 		}
 		out.Messages[i].BodyCursor = encodeMessageBodyCursor(messageBodyCursor{
-			Version: 2, EvidenceSource: evidenceSource, SessionID: sessionID,
+			Version: 2, EvidenceSource: evidenceSource, SessionID: in.SessionID,
 			Revision: revision, Ordinal: out.Messages[i].Ordinal,
 			Offset: utf8.RuneCountInString(out.Messages[i].Content), NextFrom: nextFrom,
-			Roles: cursorRoles,
+			Roles: cursorRoles, TextMode: in.TextMode, BodyHash: out.Messages[i].bodyHash,
 		})
 	}
 	if hasBodyCursor {
@@ -1047,7 +1107,8 @@ func (t *toolset) getMessageBodyContinuation(
 	in.SessionID = cursor.SessionID
 	zero := 0
 	res, err := t.svc.Messages(ctx, in.SessionID, service.MessageFilter{
-		Around: &cursor.Ordinal, Before: &zero, After: &zero,
+		IncludeDialogue: cursor.TextMode == "visible",
+		Around:          &cursor.Ordinal, Before: &zero, After: &zero,
 		ExpectedRevision: cursor.Revision, EvidenceSource: cursor.EvidenceSource,
 	})
 	if err != nil {
@@ -1058,17 +1119,20 @@ func (t *toolset) getMessageBodyContinuation(
 	}
 	message := res.Messages[0]
 	maxChars := clampLimit(in.MaxCharsPerMessage, defaultMaxCharsPerMessage, maxMaxCharsPerMessage)
-	// A body continuation must honor the same role/system visibility
-	// contract as the listing path: never surface content that
-	// filterAndMapMessage would have filtered, whatever the cursor
-	// claims. The issuing roles ride inside the cursor, so an
-	// explicit-role listing continues under exactly the roles that made
-	// the message visible. The message is still sliced from the raw
-	// content below, so the mapped output is intentionally discarded.
-	if _, ok := filterAndMapMessage(message, cursor.Roles, maxChars); !ok {
+	// The issuing roles and text mode keep the cursor's offset in the
+	// same projection as the initial read, even if the request omits them.
+	text, gap, ok := messageText(message, cursor.Roles, cursor.TextMode)
+	if !ok {
 		return nil, getMessagesOut{}, fmt.Errorf("%w: cited message is not available", service.ErrSourceChanged)
 	}
-	runes := []rune(message.Content)
+	if cursor.TextMode == "visible" {
+		hash := messageBodyHash(text)
+		if cursor.BodyHash != "" && cursor.BodyHash != hash {
+			return nil, getMessagesOut{}, fmt.Errorf("%w: cited visible body changed", service.ErrSourceChanged)
+		}
+		cursor.BodyHash = hash
+	}
+	runes := []rune(text)
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
@@ -1076,7 +1140,7 @@ func (t *toolset) getMessageBodyContinuation(
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,
-		FullLength: len(runes), Truncated: end < len(runes),
+		Gap: gap, FullLength: len(runes), Truncated: end < len(runes),
 	}
 	out := getMessagesOut{Messages: []messageOut{mo}, TranscriptRevision: bindMessageRevision(in.SessionID, res.TranscriptRevision)}
 	if end < len(runes) {
@@ -1108,6 +1172,7 @@ type searchContentIn struct {
 	Mode             string   `json:"mode,omitempty" jsonschema:"substring (default), regex, terms, semantic, or hybrid. Prefer hybrid for contextual questions. Hybrid returns keyword matches with a note when search by meaning is unavailable; semantic requires a ready index."`
 	Scope            string   `json:"scope,omitempty" jsonschema:"Substring/regex/terms/semantic/hybrid result scope: top, all (default), or subordinate."`
 	Project          string   `json:"project,omitempty" jsonschema:"Restrict to one project."`
+	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Restrict to one agent."`
 	SessionID        string   `json:"session_id,omitempty" jsonschema:"Full stored session ID or raw UUID matching one session. Without pattern, query, or concepts, list its messages, ignoring mode and include flags and including active, one-shot, and automated sessions."`
 	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Restrict to one exact git branch."`
@@ -1351,6 +1416,7 @@ func (t *toolset) searchContent(
 		KeywordFallback:    mode == "hybrid",
 		Scope:              scope,
 		Project:            in.Project,
+		ProjectKey:         in.ProjectKey,
 		Agent:              in.Agent,
 		SessionID:          in.SessionID,
 		GitBranchExact:     in.GitBranch,
@@ -1559,6 +1625,30 @@ func (t *toolset) fileReferences(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	result, err := service.FileReferences(ctx, t.svc, detail.ID)
 	return nil, result, err
+}
+
+type resolveProjectIn struct {
+	Cwd string `json:"cwd" jsonschema:"Absolute directory path."`
+}
+
+// resolveProjectOut keeps what an agent needs to scope its searches; the HTTP
+// API and CLI also report the cwd and the project's durable identity.
+type resolveProjectOut struct {
+	Project     string `json:"project"`
+	ProjectKey  string `json:"project_key"`
+	Source      string `json:"source"`
+	HasSessions bool   `json:"has_sessions"`
+}
+
+func (t *toolset) resolveProject(ctx context.Context, _ *mcp.CallToolRequest, in resolveProjectIn) (*mcp.CallToolResult, resolveProjectOut, error) {
+	result, err := service.ResolveProject(ctx, t.svc, in.Cwd)
+	if err != nil {
+		return nil, resolveProjectOut{}, err
+	}
+	return nil, resolveProjectOut{
+		Project: result.Project, ProjectKey: result.ProjectKey,
+		Source: result.Source, HasSessions: result.HasSessions,
+	}, nil
 }
 
 type compactionSummariesIn struct {

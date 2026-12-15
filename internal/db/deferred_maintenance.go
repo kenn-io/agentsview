@@ -202,7 +202,8 @@ var widenedArchiveIndexSpecs = []struct {
 		"idx_sessions_message_count",
 		sessionMessageCountIndexColumns,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_message_count
-		 ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count)`,
+		 ON sessions(message_count, is_automated, deleted_at, relationship_type, parent_session_id, user_message_count,
+		             project, agent, machine, started_at, created_at)`,
 	},
 	{
 		"idx_sessions_parent",
@@ -213,9 +214,10 @@ var widenedArchiveIndexSpecs = []struct {
 	},
 }
 
-// sessionMessageCountIndexColumns covers sidebar and Sessions-list root counts.
+// sessionMessageCountIndexColumns covers root counts, stats, projects, and agents.
 var sessionMessageCountIndexColumns = []string{
 	"message_count", "is_automated", "deleted_at", "relationship_type", "parent_session_id", "user_message_count",
+	"project", "agent", "machine", "started_at", "created_at",
 }
 
 // searchRecencyIndexColumns lists the named columns of the wide
@@ -422,6 +424,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 			return err
 		}
 		return db.markTokenCoverageRepairDoneLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
