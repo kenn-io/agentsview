@@ -2,9 +2,12 @@ package catalog
 
 import (
 	"encoding/json/jsontext"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -304,4 +307,50 @@ func TestGenAIPricesPriceChangesListsEveryRateBoundary(t *testing.T) {
 		}
 	}
 	assert.Empty(t, prices.PriceChanges(to, from))
+}
+
+func TestGenAIRegexMatchInSynctestBubbleLeavesNoClockGoroutine(t *testing.T) {
+	prices, err := ParseGenAIPrices([]byte(`[
+		{
+			"id": "mistral",
+			"name": "Mistral",
+			"api_pattern": "https://example.invalid",
+			"model_match": {"regex": "^(?![^/]+/)mistral"},
+			"models": [{
+				"id": "mistral-small",
+				"match": {"regex": "^mistral-small-\\d+$"},
+				"prices": {"input_mtok": 1}
+			}]
+		}
+	]`))
+	require.NoError(t, err)
+	// Stop the shared clock so the match below must start it again.
+	// synctest.Test panics when a goroutine started in the bubble is still
+	// blocked after the test function returns.
+	regexp2.StopTimeoutClock()
+	synctest.Test(t, func(t *testing.T) {
+		_, ok := prices.Resolve("", "mistral-small-2603", time.Time{})
+		assert.True(t, ok)
+	})
+}
+
+func TestGenAIRegexMatchStopsCatastrophicBacktracking(t *testing.T) {
+	prices, err := ParseGenAIPrices([]byte(`[
+		{
+			"id": "example",
+			"name": "Example",
+			"api_pattern": "https://example.invalid",
+			"model_match": {"regex": "^(a|aa)+$"},
+			"models": [{
+				"id": "example-model",
+				"match": {"starts_with": "a"},
+				"prices": {"input_mtok": 1}
+			}]
+		}
+	]`))
+	require.NoError(t, err)
+
+	// Without MatchTimeout this backtracks through Fibonacci(80) paths.
+	_, ok := prices.Resolve("", strings.Repeat("a", 80)+"b", time.Time{})
+	assert.False(t, ok)
 }
