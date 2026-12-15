@@ -303,11 +303,11 @@ func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot 
 		return
 	}
 	if hooks, err := agenthook.Check(ctx, agenthook.AgentClaude, sessionStartHookOptions()); err == nil {
-		switch {
-		case hooks.State == agenthook.CheckForeign:
+		if hooks.State == agenthook.CheckForeign {
 			fmt.Fprintln(out, "agentsview memory:", foreignMemoryHookReason)
-		case hooks.HookCount > 0 && hooks.State != agenthook.CheckDisabled:
-			fmt.Fprintln(out, "agentsview memory: standalone SessionStart hook found in Claude settings; remove it to avoid duplicate refreshes")
+		}
+		if hooks.HookCount > 0 && hooks.State != agenthook.CheckDisabled {
+			fmt.Fprintln(out, "agentsview memory: standalone SessionStart hook found in Claude settings; remove only the AgentsView-owned hook to avoid duplicate refreshes")
 		}
 	}
 	home, err := os.UserHomeDir()

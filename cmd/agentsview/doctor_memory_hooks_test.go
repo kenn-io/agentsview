@@ -63,6 +63,13 @@ func TestDoctorMemoryForeignHookDiagnostics(t *testing.T) {
 				assert.NotContains(t, output, "--replace")
 			}
 
+			if tc.ownedCount > 0 {
+				assert.Contains(t, plugin.String(), "remove only the AgentsView-owned hook to avoid duplicate refreshes")
+			} else {
+				assert.NotContains(t, plugin.String(), "duplicate refreshes")
+				assert.NotContains(t, plugin.String(), "remove")
+			}
+
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, before, after)
