@@ -175,7 +175,7 @@ func (d QueryDialect) orphanPredicateSQL(sessionAlias, parentAlias string) strin
 	}
 	if d.parentRelation != nil {
 		return "NOT EXISTS (SELECT 1 FROM sessions " + parentAlias + " WHERE " +
-			d.ParentRelation(sessionAlias, parentAlias) + ")"
+			d.ParentRelation(sessionAlias, parentAlias) + " AND " + parentAlias + ".deleted_at IS NULL)"
 	}
 	return SidebarOrphanPredicate(sessionAlias, parentAlias)
 }
@@ -353,7 +353,7 @@ func ClickHouseQueryDialect() QueryDialect {
 			// id is NULL would drop out of the sidebar. NOT EXISTS treats
 			// that row as an orphan; the IS NULL arm matches that.
 			return "(" + sessionAlias + ".parent_session_id IS NULL OR " +
-				sessionAlias + ".parent_session_id NOT IN (SELECT id FROM sessions))"
+				sessionAlias + ".parent_session_id NOT IN (SELECT id FROM sessions WHERE deleted_at IS NULL))"
 		},
 	}
 }
@@ -681,6 +681,7 @@ func SidebarOrphanPredicate(sessionAlias, parentAlias string) string {
 			SELECT 1
 			FROM sessions ` + parentAlias + `
 			WHERE ` + parentAlias + `.id = ` + sessionAlias + `.parent_session_id
+			  AND ` + parentAlias + `.deleted_at IS NULL
 		)`
 }
 

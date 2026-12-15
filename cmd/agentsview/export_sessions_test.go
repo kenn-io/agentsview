@@ -151,6 +151,47 @@ func TestExportSessionsIncludeEmptyAcrossPages(t *testing.T) {
 	assert.ElementsMatch(t, []string{"alpha-new", "alpha-old", "empty-usage", "empty-child"}, ids)
 }
 
+func TestExportSessionsIncludesChildrenWithoutLiveParents(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	insertExportSessionsTestSession(t, database, db.Session{
+		ID: "deleted-parent", Project: "alpha", Machine: "local", Agent: "codex", MessageCount: 2, UserMessageCount: 2,
+	})
+	require.NoError(t, database.SoftDeleteSession(t.Context(), "deleted-parent"))
+	for _, child := range []struct{ id, parent string }{
+		{"missing-child", "missing-parent"},
+		{"deleted-child", "deleted-parent"},
+		{"grandchild", "deleted-child"},
+	} {
+		insertExportSessionsTestSession(t, database, db.Session{
+			ID: child.id, Project: "alpha", Machine: "local", Agent: "codex",
+			MessageCount: 2, UserMessageCount: 2, ParentSessionID: &child.parent, RelationshipType: "subagent",
+		})
+		require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), child.id, []db.UsageEvent{{
+			SessionID: child.id, Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-06-01T08:01:00Z",
+		}}))
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"roots", nil, []string{"alpha-new", "alpha-old"}},
+		{"children", []string{"--include-children"}, []string{"alpha-new", "alpha-old", "missing-child", "deleted-child", "grandchild"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"export", "sessions", "--all", "--include-empty", "--include-one-shot", "--include-automated"}, tc.args...)
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+			require.NoError(t, err)
+			var ids []string
+			for _, session := range decodeExportSessionsDocument(t, stdout).Sessions {
+				ids = append(ids, session.ID)
+			}
+			assert.ElementsMatch(t, tc.want, ids)
+		})
+	}
+}
+
 func TestExportSessionsJSONAliasEmitsOneDocument(t *testing.T) {
 	seedExportSessionsArchive(t)
 

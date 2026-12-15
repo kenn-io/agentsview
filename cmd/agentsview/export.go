@@ -889,6 +889,7 @@ func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 		ExcludeOneShot:   !cfg.IncludeOneShot,
 		ExcludeAutomated: !cfg.IncludeAutomated,
 		IncludeChildren:  cfg.IncludeChildren,
+		IncludeOrphans:   cfg.IncludeChildren,
 		IncludeEmpty:     cfg.IncludeEmpty,
 		Outcome:          splitExportSessionsCSV(cfg.Outcome),
 		HealthGrade:      splitExportSessionsCSV(cfg.HealthGrade),
