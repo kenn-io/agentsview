@@ -342,6 +342,55 @@ func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {
 	assert.NotContains(t, missingStderr, "warning:")
 }
 
+func TestLocalSessionUsageDisabledProviderDiskMatches(t *testing.T) {
+	const raw = "33333333-3333-4333-8333-333333333333"
+	for _, tc := range []struct {
+		name      string
+		disabled  []parser.AgentType
+		archived  []string
+		input     string
+		wantID    string
+		ambiguous bool
+	}{
+		{name: "disabled pi file", disabled: []parser.AgentType{parser.AgentPi}, archived: []string{"codex:" + raw}, input: raw, wantID: "codex:" + raw},
+		{name: "enabled pi file", archived: []string{"codex:" + raw}, input: raw, ambiguous: true},
+		{name: "disabled pi archived", disabled: []parser.AgentType{parser.AgentPi}, archived: []string{"pi:" + raw}, input: raw, wantID: "pi:" + raw},
+		{name: "disabled pi archived canonical", disabled: []parser.AgentType{parser.AgentPi}, archived: []string{"pi:" + raw}, input: "pi:" + raw, wantID: "pi:" + raw},
+		{name: "disabled pi archived remains ambiguous", disabled: []parser.AgentType{parser.AgentPi}, archived: []string{"codex:" + raw, "pi:" + raw}, input: raw, ambiguous: true},
+		{name: "disabled claude exact file", disabled: []parser.AgentType{parser.AgentClaude, parser.AgentPi}, archived: []string{"codex:" + raw}, input: raw, wantID: "codex:" + raw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateAmbiguousUsageCLI(t)
+			database := newTestDB(t)
+			root := t.TempDir()
+			pi := filepath.Join(root, "pi")
+			claude := filepath.Join(root, "claude", "project")
+			require.NoError(t, os.MkdirAll(pi, 0o755))
+			require.NoError(t, os.MkdirAll(claude, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(pi, raw+".jsonl"), []byte("{}\n"), 0o600))
+			if tc.name == "disabled claude exact file" {
+				require.NoError(t, os.WriteFile(filepath.Join(claude, raw+".jsonl"), []byte("{}\n"), 0o600))
+			}
+			for _, id := range tc.archived {
+				upsertSession(t, database, id, "test", "2026-04-17T10:00:00Z")
+			}
+			backend := localArchiveQueryBackend{database: database, offline: true, skipFreshData: true, cfg: config.Config{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentPi: {pi}, parser.AgentClaude: {filepath.Dir(claude)}},
+				DisabledAgents: tc.disabled,
+			}}
+			out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: tc.input, NoSync: true})
+			if tc.ambiguous {
+				require.ErrorIs(t, err, errAmbiguousSessionID)
+				assert.Equal(t, tokenUseExitErr, code)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, tc.wantID, out.SessionID)
+		})
+	}
+}
+
 func staleSessionUsageBackend(t *testing.T) (*db.DB, localArchiveQueryBackend, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/service"
@@ -380,9 +381,14 @@ func (b localArchiveQueryBackend) SessionUsage(
 		ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
 	}
 
-	agentDirs := b.cfg.AgentDirs
-	if hosted {
-		agentDirs = nil
+	var agentDirs map[parser.AgentType][]string
+	if !hosted {
+		agentDirs = make(map[parser.AgentType][]string, len(b.cfg.AgentDirs))
+		for agent, dirs := range b.cfg.AgentDirs {
+			if !b.cfg.AgentDisabled(agent) {
+				agentDirs[agent] = dirs
+			}
+		}
 	}
 	resolvedID, known, err := resolveRawSessionID(
 		ctx, b.database, agentDirs, query.SessionID,
