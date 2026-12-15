@@ -5539,8 +5539,8 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120)
-		INSERT INTO sessions(id, project, agent, message_count) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' ELSE 'common' END, 'claude', 2 FROM n`)
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1100)
+		INSERT INTO sessions(id, project, agent, message_count) SELECT printf('s%04d', i), CASE WHEN i <= 6 THEN 'rare' WHEN i <= 1007 THEN 'medium' ELSE printf('project-%d', i) END, 'claude', 2 FROM n`)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1) INSERT INTO messages(id, session_id, ordinal, role, content) SELECT CAST(substr(s.id, 2) AS INTEGER)*2+n.i, s.id, n.i, 'assistant', '' FROM sessions s CROSS JOIN n`)
 	require.NoError(t, err)
@@ -5551,7 +5551,7 @@ func TestAnalyticsSkillQueryPlan(t *testing.T) {
 	var query string
 	analyticsQueryObserver = func(q string) { query = q }
 	t.Cleanup(func() { analyticsQueryObserver = nil })
-	for _, f := range []AnalyticsFilter{{}, {Project: "rare"}} {
+	for _, f := range []AnalyticsFilter{{}, {Project: "rare"}, {Project: "medium"}, {Agent: "claude"}} {
 		_, err := d.GetAnalyticsSkills(ctx, f, "week")
 		require.NoError(t, err)
 		_, args := f.buildWhereWithoutDate()

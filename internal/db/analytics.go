@@ -3369,9 +3369,6 @@ func (db *DB) GetAnalyticsSkills(
 		from = sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`
 	} else {
 		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
-		if named {
-			from = `tool_calls tc CROSS JOIN ` + sessions + ` ON tc.session_id = s.id`
-		}
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
 		FROM ` + from + analyticsSkillMessageJoin + `
