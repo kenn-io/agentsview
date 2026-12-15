@@ -76,7 +76,7 @@ func (s grokSourceSet) SourcesForChangedPath(
 	if IsGrokAgentHostSourcePath(src.DisplayPath) {
 		return []SourceRef{host}, nil
 	}
-	// A migrated session still reads billing from its 1.x directory.
+	// A migrated session still reads billing and prompt counts from 1.x.
 	name := filepath.Base(req.Path)
 	if host.Key == src.Key {
 		if name == "usage.json" {
@@ -85,7 +85,7 @@ func (s grokSourceSet) SourcesForChangedPath(
 		return sources, nil
 	}
 	dir := filepath.Dir(req.Path)
-	if name == "usage.json" || name == "updates.jsonl" ||
+	if name == "usage.json" || name == "updates.jsonl" || name == "signals.json" ||
 		(name == "summary.json" && IsRegularFile(filepath.Join(dir, "updates.jsonl")) &&
 			!IsRegularFile(filepath.Join(dir, "usage.json"))) {
 		return []SourceRef{host}, nil
@@ -347,6 +347,7 @@ func grokFingerprintSource(ctx context.Context, src singleFileSource, roots []st
 		if legacy := grokMigratedDir(ctx, roots, filepath.Base(dir), meta); legacy != "" {
 			companions = append(companions,
 				grokCompanionSpec{label: "legacy_summary", path: filepath.Join(legacy, "summary.json")},
+				grokCompanionSpec{label: "legacy_signals", path: filepath.Join(legacy, "signals.json")},
 				grokCompanionSpec{label: "legacy_usage", path: filepath.Join(legacy, "usage.json")},
 				grokCompanionSpec{label: "legacy_updates", path: filepath.Join(legacy, "updates.jsonl")},
 			)

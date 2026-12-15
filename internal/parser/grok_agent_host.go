@@ -93,7 +93,8 @@ func ParseGrokAgentHostSession(
 	legacyTurns := 0
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	keepLegacyTurns := keepLegacyUsage
-	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
+	legacy := grokMigratedDir(ctx, roots, rawID, data)
+	if legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
 			filepath.Join(legacy, "usage.json"), sessionID, startedAt, endedAt,
 		)
@@ -180,6 +181,16 @@ func ParseGrokAgentHostSession(
 	if countsAuthoritative {
 		transcriptFidelity = TranscriptFidelitySummary
 		sourceVersion = "grok-agent-host-summary-v1"
+		if keepLegacyTurns && legacy != "" {
+			signals, err := parseGrokSignals(filepath.Join(legacy, "signals.json"))
+			if err != nil {
+				return ParseResult{}, err
+			}
+			if signals.HasUserMessages {
+				legacyTurns = signals.UserMessageCount
+				keepLegacyTurns = false
+			}
+		}
 		userMessageCount = legacyTurns + usageMeta.TurnCount
 		messageCount = 2 * userMessageCount
 		if userMessageCount == 0 && firstPrompt != "" {

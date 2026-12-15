@@ -805,7 +805,8 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 		assert.Equal(t, 2*prompts, session.MessageCount)
 	}
 	// The first 2.x import may have only the archived 1.x summary.
-	require.NoError(t, os.WriteFile(filepath.Join(legacy, "signals.json"), []byte(`{"userMessageCount":3}`), 0o644))
+	signals := filepath.Join(legacy, "signals.json")
+	require.NoError(t, os.WriteFile(signals, []byte(`{"userMessageCount":3}`), 0o644))
 	const first = `{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":3}}}}
 `
 	require.NoError(t, os.WriteFile(updates, []byte(first), 0o644))
@@ -817,6 +818,7 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	check("Refreshed", 4)
 
 	require.NoError(t, os.Rename(away, legacy))
+	require.NoError(t, os.Remove(signals))
 	require.NoError(t, os.WriteFile(updates, []byte(first+`{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
 `), 0o644))
 	check("Migrated", 4)
@@ -846,6 +848,7 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	check("Legacy restored", 7)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[]}`), 0o644))
 	check("Unified cleared", 4)
+	require.NoError(t, os.WriteFile(signals, []byte(`{"userMessageCount":3}`), 0o644))
 	require.NoError(t, os.WriteFile(updates, []byte(first), 0o644))
 	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"turns":[]}`), 0o644))
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":1}}`), 0o644))
@@ -853,4 +856,14 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	events, err = database.GetUsageEvents(t.Context(), "grok:"+id)
 	require.NoError(t, err)
 	require.Len(t, events, 1)
+
+	// Without a saved count, the legacy signals include unbilled prompts.
+	require.NoError(t, os.Remove(oldUsage))
+	check("Legacy signals", 4)
+	require.NoError(t, os.WriteFile(signals, []byte(`{"userMessageCount":4}`), 0o644))
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{signals}))
+	session, err := database.GetSessionFull(t.Context(), "grok:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 5, session.UserMessageCount)
 }

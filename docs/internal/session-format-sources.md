@@ -2774,8 +2774,11 @@ fixtures retain this field; missing identities remain source-local.
   The original usage remained in the legacy directory, in both `usage.json`
   and `updates.jsonl`. AgentsView uses the legacy usage file once, reads the
   1.x update stream when it has no events, and keeps those turn keys separate
-  from unified turns. The fallback counts distinct prompts across models and
-  uses the legacy summary model for unattributed usage. If the legacy files
+  from unified turns. Both 1.0.112 sessions recorded `userMessageCount` in
+  `signals.json`. If the legacy usage file is missing, summary-only imports
+  use that count before falling back to distinct billed prompts across models.
+  A valid usage file takes precedence, even with zero turns. The fallback uses
+  the legacy summary model for unattributed usage. If the legacy files
   disappear, a refresh retains the archived 1.x usage events. For summary-only
   sessions, SQLite keeps the 1.x share of the total turn count so turns
   without billing rows still count as 2.x usage grows. AgentsView matches 1.x
