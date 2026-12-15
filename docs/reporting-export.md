@@ -194,22 +194,14 @@ remote URL, chats without a matching local repository resolve by root path with
 their project key is also selected or the export runs without `--project-key`.
 
 An archive can hold one chat more than once, such as its own copy and a copy
-imported from another computer. The account part then reports one copy's
-activity and one copy's usage. AgentsView chooses both from every copy in the
-archive, so a one-day export and a multi-day digest choose the same copies.
-
-- Activity comes from the copy with the newest message. When copies tie, the
-  archive's own copy wins.
-- Usage comes from the copy with the most captured tokens. Only a computer that
-  watched the chat run captures its token usage, so this copy can differ from
-  the activity copy. Ties follow the activity rule. The account part reports
-  that usage under the activity copy, so the `activity` and `usage` sections
-  agree.
-
-The other copies appear in no `machines` part. The hour's archive-wide totals
-still include every copy, so take Codex Cloud figures from the `machines` parts
-to count each chat once. The parts omit Cursor events; add those from
-`cursor_events` as described above.
+imported from another computer. The account part reports activity from the
+copy with the newest message across the archive; when copies tie, the archive's
+own copy wins. A one-day export and a multi-day digest choose the same copy.
+Usage includes the rows retained by the archive-wide usage deduplication and
+reports them under the activity copy when that copy is loaded in the period.
+Copies of the same turn with different deduplication keys can still be counted
+more than once. The parts omit Cursor events; add those from `cursor_events`
+as described above.
 
 A `codex-cloud-account:<key>` part is not a machine identity. Computers that
 sync the same login can hold different chats for an hour, for example when one

@@ -96,8 +96,7 @@ type reportingDaySource struct {
 
 // reportingCodexCloudRepeats records how a Codex cloud chat that the
 // archive holds more than once is reported. activity holds the copies whose
-// activity no origin reports. usageOwner maps every copy of such a chat to
-// the copy its usage reports under, or to empty when its usage is dropped.
+// activity no origin reports. usageOwner maps each copy to the activity copy.
 type reportingCodexCloudRepeats struct {
 	activity   map[string]bool
 	usageOwner map[string]string
@@ -585,10 +584,8 @@ func reportingCreatedAtFrom(
 // candidate, whatever range the export covers, so a daily export and a
 // multi-day digest choose the same copies. The account reports the
 // activity of the copy with the newest message, or the local copy when
-// they tie. Only the computer that watched a chat run captures its token
-// usage, and each copy's usage events add up to the running total that
-// computer saw. The account therefore reports the usage of the copy with
-// the most tokens, with the same tie-breaks, under the activity copy's ID.
+// they tie. Surviving usage rows report under the activity copy's ID when
+// that copy is loaded.
 func reportingCodexCloudAccountsFrom(
 	ctx context.Context,
 	q sessionExportQuerier,
@@ -640,15 +637,11 @@ func reportingCodexCloudAccountsFrom(
 		}
 	}
 	newest := make(map[string]time.Time, len(repeated))
-	tokens := make(map[string]int64, len(repeated))
 	err = queryChunked(repeated, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(ctx,
 			`SELECT s.id,
-				COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id), ''),
-				(SELECT COALESCE(SUM(ue.input_tokens + ue.output_tokens +
-					ue.cache_creation_input_tokens + ue.cache_read_input_tokens), 0)
-					FROM usage_events ue WHERE ue.session_id = s.id)
+				COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = s.id), '')
 			FROM sessions s WHERE s.id IN `+placeholders,
 			args...,
 		)
@@ -658,12 +651,10 @@ func reportingCodexCloudAccountsFrom(
 		defer rows.Close()
 		for rows.Next() {
 			var id, last string
-			var total int64
-			if err := rows.Scan(&id, &last, &total); err != nil {
+			if err := rows.Scan(&id, &last); err != nil {
 				return fmt.Errorf("scanning reporting Codex cloud copy: %w", err)
 			}
 			newest[id], _ = time.Parse(time.RFC3339Nano, last)
-			tokens[id] = total
 		}
 		return rows.Err()
 	})
@@ -678,9 +669,6 @@ func reportingCodexCloudAccountsFrom(
 			strings.Compare(b, a),
 		)
 	}
-	usageRank := func(a, b string) int {
-		return cmp.Or(cmp.Compare(tokens[a], tokens[b]), activityRank(a, b))
-	}
 	repeats := reportingCodexCloudRepeats{
 		activity:   make(map[string]bool),
 		usageOwner: make(map[string]string),
@@ -690,12 +678,10 @@ func reportingCodexCloudAccountsFrom(
 			continue
 		}
 		activityCopy := slices.MaxFunc(ids, activityRank)
-		usageCopy := slices.MaxFunc(ids, usageRank)
 		for _, id := range ids {
 			repeats.activity[id] = id != activityCopy
-			repeats.usageOwner[id] = ""
+			repeats.usageOwner[id] = activityCopy
 		}
-		repeats.usageOwner[usageCopy] = activityCopy
 	}
 	return accounts, repeats, nil
 }

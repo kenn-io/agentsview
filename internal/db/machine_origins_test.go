@@ -472,6 +472,21 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 			require.Len(t, cells, 1)
 			assert.Equal(t, tc.sessions[i], cells[0].SessionID)
 			assert.Equal(t, expected.tokens, cells[0].Usage.InputTokens)
+			account := day.Hours[expected.hour].Machines["codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"]
+			require.NotNil(t, account.Joint)
+			var accountCells []export.ReportingCell
+			for _, cell := range account.Joint.Cells {
+				if cell.Usage.InputTokens > 0 {
+					accountCells = append(accountCells, cell)
+				}
+			}
+			require.Len(t, accountCells, 1)
+			assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
+			if tc.schema == export.ReportingSessionSchemaVersion {
+				assert.Equal(t, "codex-cloud:thread-1", accountCells[0].SessionID)
+			} else {
+				assert.Empty(t, accountCells[0].SessionID)
+			}
 		}
 	}
 }
