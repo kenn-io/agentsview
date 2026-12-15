@@ -12,12 +12,12 @@ function render(code: string) {
 describe("diffToHtml", () => {
   it("pairs equal-length runs line by line when no words identify a pair", () => {
     const root = render("-value = 1\n-value = 2\n+value = 3\n+value = 4");
-    expect([...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent)).toEqual([
-      "1", "2",
-    ]);
-    expect([...root.querySelectorAll(".fence-diff-word-add")].map((word) => word.textContent)).toEqual([
-      "3", "4",
-    ]);
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent),
+    ).toEqual(["1", "2"]);
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-add")].map((word) => word.textContent),
+    ).toEqual(["3", "4"]);
   });
 
   it.each([
