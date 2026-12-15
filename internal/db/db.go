@@ -821,6 +821,8 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
+const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v1"
+
 const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 
 // Bump this key when new work is added to deferred archive maintenance.
@@ -4221,6 +4223,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := backfillToolCallReadFilePathsLocked(ctx, w); err != nil {
+		return err
+	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
 		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
@@ -5166,6 +5171,46 @@ func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *writerHandle) er
 		return fmt.Errorf(
 			"storing classifier hash: %w", err,
 		)
+	}
+	return nil
+}
+
+// The original field backfill covered only edits and writes. Recover reads
+// from archived input even when the provider's recording is gone.
+func backfillToolCallReadFilePathsLocked(ctx context.Context, w *writerHandle) error {
+	var done bool
+	if err := w.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
+		toolCallReadFilePathBackfillStatsKey).Scan(&done); err != nil {
+		return fmt.Errorf("checking read path backfill: %w", err)
+	}
+	if done {
+		return nil
+	}
+	// Match parser.ResolveFilePathFromJSON. Materialize before updating so
+	// rows with no usable path are not written, even when file_path is ''.
+	if _, err := w.Exec(ctx, `
+		WITH paths AS MATERIALIZED (
+			SELECT id, (
+				SELECT value FROM json_each(input_json)
+				WHERE type = 'text' AND value <> ''
+				  AND key IN ('file_path','path','filePath','file','dir_path')
+				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
+					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 ELSE 5 END
+				LIMIT 1
+			) AS path
+			FROM tool_calls
+			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
+			  AND input_json IS NOT NULL
+			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END
+		)
+		UPDATE tool_calls SET file_path = paths.path FROM paths
+		WHERE tool_calls.id = paths.id AND paths.path IS NOT NULL`); err != nil {
+		return fmt.Errorf("backfilling read paths: %w", err)
+	}
+	if _, err := w.Exec(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, toolCallReadFilePathBackfillStatsKey); err != nil {
+		return fmt.Errorf("marking read path backfill: %w", err)
 	}
 	return nil
 }

@@ -2,12 +2,14 @@ package mcp
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,6 +24,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
@@ -210,6 +214,84 @@ func TestGetRecentEdits_HTTPCountsSessions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetRecentReads_GeminiDirectory(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	dir := filepath.Join(root, "tmp", "project", "chats")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "session-directory.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"sessionId":"directory","messages":[
+		{"type":"user","timestamp":"2026-04-23T16:12:43Z","content":"List src"},
+		{"type":"gemini","timestamp":"2026-04-23T16:12:44Z","content":"Listing","toolCalls":[
+			{"id":"list-1","name":"list_directory","args":{"dir_path":"src"},"displayName":"ReadFolder"}]}
+	]}`), 0o600))
+	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	parsed, err := provider.Parse(ctx, parser.ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, parsed.Results, 1)
+	candidate, err := ingest.PrepareCandidate(ctx, parsed.Results[0].Result, ingest.ContentOptions{})
+	require.NoError(t, err)
+	prepared, err := ingest.Finalize(ctx, candidate, ingest.ContentOptions{})
+	require.NoError(t, err)
+	d := dbtest.OpenTestDB(t)
+	written, err := d.WriteSessionBatch([]db.SessionBatchWrite{{Session: prepared.Session, Messages: prepared.Messages}})
+	require.NoError(t, err)
+	require.Empty(t, written.Errors)
+	const sid = "gemini:directory"
+	checkReads := func(d *db.DB) {
+		t.Helper()
+		st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
+		defer func() {
+			require.NoError(t, ct.Close())
+			require.NoError(t, st.Wait())
+		}()
+		res, err := ct.CallTool(ctx, callParams(ToolGetRecentReads, map[string]any{}))
+		require.NoError(t, err)
+		out := decodeStructured[recentReadsOut](t, res)
+		require.Len(t, out.Files, 1)
+		f := out.Files[0]
+		assert.Equal(t, "src", f.FilePath)
+		assert.Equal(t, 1, f.ReadCount)
+		assert.Equal(t, 1, f.SessionCount)
+		assert.Equal(t, sid, f.LastSessionID)
+		require.Len(t, f.Reads, 1)
+		assert.Equal(t, sid, f.Reads[0].SessionID)
+	}
+	checkReads(d)
+
+	// Recreate a pre-fix archive after Gemini has removed the recording.
+	before, err := d.GetSession(ctx, sid)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	messages, err := d.GetMessages(ctx, sid, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	require.Len(t, messages[1].ToolCalls, 1)
+	require.Equal(t, "src", messages[1].ToolCalls[0].FilePath)
+	archive := d.Path()
+	require.NoError(t, d.Close())
+	require.NoError(t, os.Remove(path))
+	raw, err := sql.Open("sqlite3", archive)
+	require.NoError(t, err)
+	t.Cleanup(func() { raw.Close() })
+	_, err = raw.ExecContext(ctx, `UPDATE tool_calls SET file_path = NULL;
+		DELETE FROM stats WHERE key = 'tool_call_read_file_path_backfill_v1'`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	reopened := dbtest.OpenTestDBAt(t, archive)
+	after, err := reopened.GetSession(ctx, sid)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	restored, err := reopened.GetMessages(ctx, sid, 0, 10, true)
+	require.NoError(t, err)
+	assert.Equal(t, messages, restored)
+	checkReads(reopened)
 }
 
 func TestGetRecentReads_PagesByFile(t *testing.T) {

@@ -10040,6 +10040,75 @@ func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 	require.NoError(t, err, "clear tool_call backfill sentinel")
 }
 
+func TestBackfillToolCallReadFilePaths(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	path := d.Path()
+	seedSessionWithMessage(t, d, "archive")
+	cases := []struct {
+		category             string
+		input, initial, want any
+	}{
+		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"dir_path":"lib"}`, "", "lib"},
+		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
+		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
+		{"Read", `{"path":true,"filePath":"c","file":"f","dir_path":"d"}`, nil, "c"},
+		{"Read", `{"filePath":42,"file":"f","dir_path":"d"}`, nil, "f"},
+		{"Read", `{"file_path":{},"path":[],"filePath":null,"file":"","dir_path":"d"}`, nil, "d"},
+		{"Read", `{"dir_path":"src"}`, "existing", "existing"},
+		{"Write", `{"dir_path":"src"}`, nil, nil},
+		{"Read", `{"dir_path":"src"`, nil, nil},
+		{"Read", `[{"dir_path":"src"}]`, nil, nil},
+		{"Read", `"src"`, "", ""},
+		{"Read", `{"dir_path":false}`, nil, nil},
+		{"Read", `{"dir_path":""}`, nil, nil},
+		{"Read", `{}`, "", ""},
+		{"Read", nil, nil, nil},
+	}
+	w := d.getWriter()
+	for i, tc := range cases {
+		_, err := w.Exec(ctx, `INSERT INTO tool_calls
+			(message_id, session_id, tool_name, category, input_json, file_path, call_index)
+			SELECT id, session_id, 'list_directory', ?, ?, ?, ? FROM messages WHERE session_id = 'archive'`,
+			tc.category, tc.input, tc.initial, i)
+		require.NoError(t, err)
+	}
+	_, err := w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	require.NoError(t, err)
+	checkMarker := func(d *DB, key string) {
+		t.Helper()
+		var value int
+		require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key = ?`, key).Scan(&value))
+		require.Equal(t, 1, value)
+	}
+	checkMarker(d, toolCallFieldBackfillStatsKey)
+	reopen := func(d *DB) *DB {
+		t.Helper()
+		require.NoError(t, d.Close())
+		next, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, next.Close()) })
+		return next
+	}
+	d = reopen(d)
+	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
+	for i, tc := range cases {
+		var got any
+		require.NoError(t, d.getReader().QueryRowContext(ctx,
+			`SELECT file_path FROM tool_calls WHERE call_index = ?`, i).Scan(&got))
+		assert.Equal(t, tc.want, got, "case %d", i)
+	}
+	// A newly missing path would be repaired if the next Open reran the scan.
+	_, err = d.getWriter().Exec(ctx, `UPDATE tool_calls SET file_path = NULL WHERE call_index = 0`)
+	require.NoError(t, err)
+	d = reopen(d)
+	var missing bool
+	require.NoError(t, d.getReader().QueryRowContext(ctx,
+		`SELECT file_path IS NULL FROM tool_calls WHERE call_index = 0`).Scan(&missing))
+	assert.True(t, missing)
+}
+
 func TestBackfillToolCallFields(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
