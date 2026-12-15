@@ -59,7 +59,7 @@ func TestRenderPluginPackage(t *testing.T) {
 	assert.Equal(t, artifactByBase(t, standalone, licenseFileName).Content,
 		artifactByBase(t, plugin, licenseFileName).Content)
 	agent := artifactByBase(t, plugin, "agentsview-search-conversations.md").Content
-	assert.Contains(t, strings.Split(agent, "\n"), "tools: mcp__plugin_agentsview-memory_agentsview__search_content, mcp__plugin_agentsview-memory_agentsview__get_messages, mcp__agentsview__search_content, mcp__agentsview__get_messages")
+	assert.Contains(t, strings.Split(agent, "\n"), "tools: mcp__plugin_agentsview-memory_agentsview__search_content, mcp__plugin_agentsview-memory_agentsview__get_messages, mcp__plugin_agentsview-memory_agentsview__resolve_project, mcp__agentsview__search_content, mcp__agentsview__get_messages, mcp__agentsview__resolve_project")
 	assert.Contains(t, agent, "Choose exactly one server for this task")
 	assert.Contains(t, agent, "Use only the chosen server for every search and message read")
 	assert.Contains(t, agent, "`mcp__plugin_agentsview-memory_agentsview__search_content` when registered; otherwise use `mcp__agentsview__search_content`")
@@ -107,7 +107,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 	assert.Contains(t, skill, "include_one_shot: true")
 	assert.Contains(t, skill, "include_automated: true")
 	assert.Contains(t, skill, "current_session_id")
-	assert.Contains(t, skill, "Do not invent a project filter")
+	assert.Contains(t, skill, "Never invent a project filter")
 	assert.Contains(t, skill, "top 2-5")
 	assert.Contains(t, skill, "next_from")
 	assert.Contains(t, skill, "subordinate")
@@ -199,7 +199,7 @@ func TestRenderClaudeSearchAgentContract(t *testing.T) {
 	// and only its read-only search and message tools. A deny list would
 	// leave every other registered MCP server callable.
 	assert.Contains(t, agent,
-		"tools: mcp__agentsview__search_content, mcp__agentsview__get_messages")
+		"tools: mcp__agentsview__search_content, mcp__agentsview__get_messages, mcp__agentsview__resolve_project")
 	assert.NotContains(t, agent, "disallowedTools:")
 	assert.NotContains(t, agent, "Ignore tools from every other")
 	assert.Contains(t, agent, "`mcp__agentsview__search_content`")
@@ -217,7 +217,7 @@ func TestRenderClaudeSearchAgentContract(t *testing.T) {
 	assert.Contains(t, agent, "include_one_shot: true")
 	assert.Contains(t, agent, "include_automated: true")
 	assert.Contains(t, agent, "current_session_id")
-	assert.Contains(t, agent, "Do not invent a project filter")
+	assert.Contains(t, agent, "Never invent a project filter")
 	assert.NotContains(t, agent, "% match")
 	assert.NotContains(t, agent, "Copyright (c) 2025 Jesse Vincent")
 }

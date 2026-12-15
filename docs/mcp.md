@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-15
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -193,10 +193,13 @@ Call `agentsview_skills` with `{}` to list the bundled guides, or with
 workflow. The tool serves fixed shipped text without reading paths, querying the
 archive, or executing the guide. It is available in both profiles.
 
-### Focused memory profile
+### Memory profile for clients that preload tools
 
-If a client only needs AgentsView for conversation memory, you can use the
-focused profile instead:
+Every installation route below registers the full tool list. Clients such as
+Claude Code and Codex load MCP tool definitions on demand, so a longer list
+costs them little. If your client puts every tool definition into the model's
+context up front and you only need conversation memory, you can opt in to the
+smaller `memory` profile:
 
 ```json
 {
@@ -219,18 +222,25 @@ on every successful `search_content` response, while older remote servers report
 `unknown` with an `unsupported` reason. These tools use the same schemas and
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
+The `memory` profile leaves out `resolve_project`, so the recall agent searches
+every project instead of scoping to the current one.
+
+`AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
+`AGENTSVIEW_MEMORY_PG` select the archive for either profile when you pass no
+`--server`, `--server-token-file`, `--pg`, or `--local` flag. The profile only
+chooses which tools the client sees.
 
 The memory profile's tool list is about 25.9 KB, and the same test holds it
 under 26 KB.
 
 ### Choose an installation route
 
-| Route                       | Clients               | What you get                                                                                             | When to use it                                                                                                                                                |
-| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin                      | Claude Code           | Recall skill, search agent, memory-profile server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
-| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
-| Plain MCP entry             | MCP clients           | Full or memory-profile tools only                                                                        | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
-| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                       | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
+| Route                       | Clients               | What you get                                                                                       | When to use it                                                                                                                                                |
+| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin                      | Claude Code           | Recall skill, search agent, full MCP server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
+| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, full MCP server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
+| Plain MCP entry             | MCP clients           | Full tools, or the memory profile as an opt-in                                                     | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
+| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                 | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
 
 To install the Claude Code plugin, make sure `agentsview` is on your `PATH`,
 then run:
