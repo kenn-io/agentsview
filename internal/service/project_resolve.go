@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/kit/fsname"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -96,6 +98,12 @@ func (b *directBackend) ResolveProject(ctx context.Context, cwd string) (Project
 		return ProjectResolution{}, &ProjectFilterError{Msg: "cwd must be an absolute path"}
 	}
 	cwd = filepath.Clean(cwd)
+	// Resolution probes cwd for a Git root. On Windows a network share would
+	// make that probe send the user's credentials to another host, so kit's
+	// path rules must accept cwd before anything touches the file system.
+	if err := fsname.CheckPath(cwd); err != nil {
+		return ProjectResolution{}, &ProjectFilterError{Msg: "cwd is not a resolvable local path: " + err.Error()}
+	}
 	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
 	source := ProjectSourceInferred
 	if machine := b.mappingMachine(); machine != "" {

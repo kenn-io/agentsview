@@ -217,6 +217,12 @@ mapping rule on this machine takes precedence. The CLI equivalent is
 }
 ```
 
+`cwd` must be an absolute, portable path; otherwise the endpoint returns HTTP 400
+before it reads the file system. Directory names with trailing spaces or dots,
+or with characters Windows forbids, are refused. On Windows that refuses network shares (`\\server\share`),
+`\\?\` and device paths, so resolving a path cannot send your credentials to
+another host.
+
 `source` is `mapping_rule` when a project mapping rule decided the project.
 Pass `project_key` to `GET /api/v1/sessions`, `GET /api/v1/search`, or
 `GET /api/v1/search/content` (`--project-key` in the CLI) to select that

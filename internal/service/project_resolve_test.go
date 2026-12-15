@@ -184,14 +184,14 @@ func TestProjectKeyForEmptyLabelIsRefused(t *testing.T) {
 	require.ErrorAs(t, err, &filterErr)
 }
 
-// A directory name may end in a space; trimming it would resolve a
-// different directory than the one sync records.
-func TestResolveProjectKeepsTrailingSpaceInDirectoryName(t *testing.T) {
+// A directory name ending in a space is not a portable path. Resolution
+// refuses it rather than trimming it into a different directory.
+func TestResolveProjectRefusesNonPortableDirectoryName(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "widgets ")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	svc := service.NewDirectBackend(dbtest.OpenTestDB(t), nil)
 
-	resolution, err := service.ResolveProject(t.Context(), svc, dir)
-	require.NoError(t, err)
-	assert.Equal(t, dir, resolution.Cwd)
+	_, err := service.ResolveProject(t.Context(), svc, dir)
+	var filterErr *service.ProjectFilterError
+	require.ErrorAs(t, err, &filterErr)
 }

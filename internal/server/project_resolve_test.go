@@ -34,6 +34,9 @@ func TestResolveProjectRefusesNonLocalCallers(t *testing.T) {
 			srv := testServer(t, 0)
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 				"/api/v1/projects/resolve?cwd="+url.QueryEscape(t.TempDir()), nil)
+			// An allowed Host gets the request past DNS-rebinding protection,
+			// so the 403 must come from the resolver's own locality check.
+			req.Host = "127.0.0.1:0"
 			req.RemoteAddr = tt.remoteAddr
 			if tt.xff != "" {
 				req.Header.Set("X-Forwarded-For", tt.xff)
@@ -41,6 +44,7 @@ func TestResolveProjectRefusesNonLocalCallers(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.Handler().ServeHTTP(w, req)
 			assert.Equal(t, http.StatusForbidden, w.Code, "body: %s", w.Body.String())
+			assert.Contains(t, w.Body.String(), "project resolution is only permitted from localhost")
 		})
 	}
 }
