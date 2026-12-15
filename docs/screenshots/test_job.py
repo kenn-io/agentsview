@@ -25,6 +25,9 @@ class ComparisonTest(unittest.TestCase):
                 target = old / "docs" / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT.parent / name, target)
+            # This preparation predates the square social preview.
+            hydrator = old / "docs/assets/hydrate-assets.sh"
+            hydrator.write_text(hydrator.read_text().replace('  "og-image-square.png"\n', ''))
             (old / "docs/screenshots/expected-assets.txt").write_text("screenshots/retired.png\n")
             prepared = root / "prepared"
             (prepared / "bundle").mkdir(parents=True)
@@ -63,7 +66,7 @@ class ComparisonTest(unittest.TestCase):
             run(source, "git", "init", "--quiet", "--template=")
             static = root / "static"
             static.mkdir()
-            for name in ("architecture.svg", "og-image.png", "og-image-square.png"):
+            for name in ("architecture.svg", "og-image.png"):
                 (static / name).write_bytes(b"static asset")
             run(static, "git", "init", "--quiet", "--template=")
             run(static, "git", "add", ".")
@@ -78,6 +81,12 @@ class ComparisonTest(unittest.TestCase):
             for name in expected:
                 self.assertEqual((hydrated / name).read_bytes(), b"reviewed image")
             self.assertEqual(hashlib.sha256(archive_path.read_bytes()).hexdigest(), sealed)
+
+            # The same static branch must still fail for current documentation.
+            shutil.copyfile(ROOT.parent / "assets/hydrate-assets.sh", source / "docs/assets/hydrate-assets.sh")
+            rejected = run(source, "bash", "docs/assets/hydrate-assets.sh", check=False)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("docs-assets is missing expected assets", rejected.stderr)
 
     def test_changed_images_or_build_reject_the_job(self):
         first = {
