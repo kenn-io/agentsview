@@ -1649,9 +1649,23 @@ test.describe('Recall and Quality', () => {
       await page.goto('/recall?tab=generated&insight=460');
       const detail = page.locator('.generated-detail');
       await expect(detail.getByRole('heading', { name: 'Model assessment' })).toBeVisible();
-      await expect(detail.locator('.tool-sequences-panel')).toBeVisible();
-      await detail.locator('.conclusion').last().locator('.citation').click();
+      await expect(detail.locator('.report-title')).toBeVisible();
+      const sequencesPanel = detail.locator('.tool-sequences-panel');
+      await expect(sequencesPanel).toBeVisible();
+      await expect(sequencesPanel).toHaveAttribute('aria-busy', 'false');
+      await settle(page);
+      const citation = detail.locator('.conclusion').last().locator('.citation');
+      await citation.click();
       await expect(detail.locator('.conclusion.open .call')).toBeVisible();
+      await citation.blur();
+      await page.mouse.move(0, 0);
+      // Set an explicit scroll offset so framing does not depend on click auto-scroll.
+      await detail.evaluate((el) => {
+        const scroller = el.closest('.page-scroll');
+        if (!scroller) return;
+        const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        scroller.scrollTop = Math.max(0, Math.round(scroller.scrollTop + offset - 16));
+      });
       await snap(page, 'tool-effectiveness-report');
       return;
     }
