@@ -156,6 +156,7 @@ class SessionsStore {
   private liveRefreshStarted = false;
   private unsubEvents: (() => void) | null = null;
   private liveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private starredRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private safetyNetTimer: ReturnType<typeof setInterval> | null = null;
 
   activeSession = $derived.by(() => {
@@ -1610,6 +1611,7 @@ class SessionsStore {
     }
     if (event.scope === "sessions" || event.scope === "sync") {
       if (event.scope === "sessions") void this.refreshActiveSession();
+      this.scheduleStarredRefresh();
       this.invalidateProjectCache();
       this.scheduleIndexRefresh();
       this.bumpActiveSessionUsageVersion();
@@ -1630,6 +1632,15 @@ class SessionsStore {
       } else {
         void this.load();
       }
+    }, LIVE_REFRESH_DEBOUNCE_MS);
+  }
+
+  private scheduleStarredRefresh() {
+    // Lifecycle changes and reconnect catch-up also affect visible stars.
+    if (this.starredRefreshTimer !== null) clearTimeout(this.starredRefreshTimer);
+    this.starredRefreshTimer = setTimeout(() => {
+      this.starredRefreshTimer = null;
+      void starred.refresh();
     }, LIVE_REFRESH_DEBOUNCE_MS);
   }
 
@@ -1684,6 +1695,10 @@ class SessionsStore {
     if (this.liveRefreshTimer !== null) {
       clearTimeout(this.liveRefreshTimer);
       this.liveRefreshTimer = null;
+    }
+    if (this.starredRefreshTimer !== null) {
+      clearTimeout(this.starredRefreshTimer);
+      this.starredRefreshTimer = null;
     }
     if (this.safetyNetTimer !== null) {
       clearInterval(this.safetyNetTimer);

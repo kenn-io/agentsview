@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   batchDeleteSessions: vi.fn(),
   restoreSession: vi.fn(),
   getVisibleStars: vi.fn().mockResolvedValue({ session_ids: [] }),
+  unstarSession: vi.fn().mockResolvedValue(undefined),
   renameSession: vi.fn(),
   getStats: vi.fn().mockResolvedValue({
     session_count: 0,
@@ -90,7 +91,10 @@ vi.mock("../api/generated/index", () => ({
     patchApiV1SessionsByIdRename: vi.fn(({ id }, body) => api.renameSession(id, body.display_name)),
     getApiV1SessionsByIdChildren: vi.fn().mockResolvedValue([]),
   },
-  StarredService: { getApiV1Starred: api.getVisibleStars },
+  StarredService: {
+    getApiV1Starred: api.getVisibleStars,
+    deleteApiV1SessionsByIdStar: api.unstarSession,
+  },
   SettingsService: {
     putApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
     deleteApiV1SettingsSessionProjectAssignmentsBySessionId: vi.fn(),
@@ -4694,6 +4698,108 @@ describe("SessionsStore live refresh", () => {
     } finally {
       detach();
       spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["sessions", "sync"])(
+    "shows a session restored in another tab after a coalesced %s notification",
+    async (scope) => {
+      vi.useFakeTimers();
+      const previousIds = starred.ids;
+      const previousFilter = starred.filterOnly;
+      let receive!: (event: { scope: string }) => void;
+      const subscription = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+        receive = fn as (event: { scope: string }) => void;
+        return () => {};
+      });
+      events.settleStartup();
+      const store = createSessionsStore();
+      const detach = store.attachSidebar();
+      try {
+        // This tab starts after the session was trashed, so both reads omit it.
+        starred.filterOnly = true;
+        api.getVisibleStars.mockResolvedValueOnce({ session_ids: [] });
+        await starred.refresh();
+        await store.load();
+        expect(store.sessions).toEqual([]);
+        expect(starred.isStarred("restored")).toBe(false);
+
+        mockSidebarIndex([makeSkinnyRow({ id: "restored" })]);
+        api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restored"] });
+        receive({ scope });
+        receive({ scope });
+        receive({ scope: "messages" });
+        await vi.advanceTimersByTimeAsync(299);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+        expect(api.getSidebarSessionIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ starred: true }),
+        );
+        expect(api.restoreSession).not.toHaveBeenCalled();
+        expect(
+          store.sessions.filter((row) => starred.isStarred(row.id)).map((row) => row.id),
+        ).toEqual(["restored"]);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+
+        receive({ scope: "messages" });
+        await vi.advanceTimersByTimeAsync(300);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+        receive({ scope });
+        detach();
+        await vi.advanceTimersByTimeAsync(300);
+        expect(api.getVisibleStars).toHaveBeenCalledTimes(2);
+      } finally {
+        detach();
+        subscription.mockRestore();
+        api.getVisibleStars.mockReset().mockResolvedValue({ session_ids: [] });
+        starred.ids = previousIds;
+        starred.filterOnly = previousFilter;
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not let a sessions notification read through a pending optimistic unstar", async () => {
+    vi.useFakeTimers();
+    const previousIds = starred.ids;
+    let receive!: (event: { scope: string }) => void;
+    const subscription = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+      receive = fn as (event: { scope: string }) => void;
+      return () => {};
+    });
+    const store = createSessionsStore();
+    const detach = store.attachSidebar();
+    let finishUnstar!: () => void;
+    try {
+      starred.ids = new Set(["locally-unstarred"]);
+      api.unstarSession.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishUnstar = resolve;
+        }),
+      );
+      api.getVisibleStars.mockResolvedValueOnce({ session_ids: ["restored"] });
+      starred.unstar("locally-unstarred");
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getVisibleStars).not.toHaveBeenCalled();
+      expect(starred.isStarred("locally-unstarred")).toBe(false);
+
+      finishUnstar();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(api.getVisibleStars).toHaveBeenCalledTimes(1);
+      expect(starred.isStarred("restored")).toBe(true);
+      expect(starred.isStarred("locally-unstarred")).toBe(false);
+    } finally {
+      finishUnstar?.();
+      await vi.advanceTimersByTimeAsync(0);
+      detach();
+      subscription.mockRestore();
+      api.getVisibleStars.mockReset().mockResolvedValue({ session_ids: [] });
+      api.unstarSession.mockReset().mockResolvedValue(undefined);
+      starred.ids = previousIds;
       vi.useRealTimers();
     }
   });
