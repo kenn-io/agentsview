@@ -3351,8 +3351,9 @@ func (db *DB) GetAnalyticsSkills(
 		where += " AND " + pred
 		args = append(args, windowArgs...)
 	}
+	named := f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != ""
 	narrow := false
-	if f.Project != "" || f.GitBranch != "" || f.Machine != "" || f.Agent != "" {
+	if named {
 		// Limit the probe so broad filters don't need to count the entire archive.
 		const narrowSessionLimit = 1000
 		var count int
@@ -3363,10 +3364,14 @@ func (db *DB) GetAnalyticsSkills(
 		narrow = count <= narrowSessionLimit
 	}
 	sessions := `(SELECT id, ` + dateCol + ` AS ts, agent, project FROM sessions WHERE ` + where + `) s`
-	from := sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`
-	if !narrow {
+	from := sessions + ` JOIN tool_calls tc ON tc.session_id = s.id`
+	if narrow {
+		from = sessions + ` CROSS JOIN tool_calls tc ON tc.session_id = s.id`
+	} else {
 		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
-		from = `tool_calls tc CROSS JOIN ` + sessions + ` ON tc.session_id = s.id`
+		if named {
+			from = `tool_calls tc CROSS JOIN ` + sessions + ` ON tc.session_id = s.id`
+		}
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
 		FROM ` + from + analyticsSkillMessageJoin + `
