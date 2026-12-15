@@ -1192,7 +1192,7 @@ func TestReportingLocalRepositoryEditedFromElsewhere(t *testing.T) {
 	assert.Equal(t, int64(60), filtered.Hours[12].Usage.Totals.OutputTokens)
 	opts.ProjectKeys = nil
 	notes, solo := exactTouchRefs(t, d, repo("notes")), exactTouchRefs(t, d, repo("solo"))
-	seedTouchSession(t, d, "tour", "claude", "tour", "/work/tour", tour, [][]export.ProjectReference{notes, nil})
+	seedTouchSession(t, d, "tour", "claude", "tour", "/work/tour", tour, [][]export.ProjectReference{notes})
 	plain := export.ProjectIdentityObservation{Project: "plain", Machine: "local", RootPath: "/work/plain"}
 	seedTouchSession(t, d, "plain", "codex", "plain", "/work/plain", plain, [][]export.ProjectReference{solo})
 	day, err = d.ExportReportingDay(ctx, opts)
