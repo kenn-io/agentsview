@@ -483,7 +483,6 @@ func (v *liveVectorServing) setupEmbeddings(cfg config.Config, shared sharedChoi
 
 func embeddingsSetupStatus(ctx context.Context, status server.EmbeddingsSetupStatus, cfg config.Config) (server.EmbeddingsSetupStatus, error) {
 	status.Enabled = cfg.Vector.Enabled
-	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
 	if cfg.DeploymentEmbeddings != nil {
 		status.Action = ""
 		status.Provider = "configured"

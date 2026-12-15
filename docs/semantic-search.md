@@ -1181,8 +1181,9 @@ meaning** or the search palette enables semantic search, installs missing shared
 server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
-available. `setup.recall_auto_enabled` reports the configured value of
-`[vector.embed] recall`; `setup.enabled` reports whether vector search is on.
+available. `setup.recall_auto_enabled` (API version 75 or later) reports the
+configured value of `[vector.embed] recall`; `setup.enabled` reports whether
+vector search is on.
 `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
 download size disclosed to the user. It returns `202` with `{"started":true}`
 when setup is accepted, or `409` if another setup is already running.
