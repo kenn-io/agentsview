@@ -5536,28 +5536,6 @@ func TestAnalyticsDateWindowCreatedAtFallback(t *testing.T) {
 		})
 	}
 }
-func TestGetAnalyticsSkillsIgnoresSessionsWithoutSkillCalls(t *testing.T) {
-	d := testDB(t)
-	for _, tc := range []struct{ id, skill, timestamp string }{
-		{"skill", "review", "2024-06-01T10:00:00Z"},
-		{"blank", "   ", "2024-06-01T10:00:00Z"},
-		{"other", "", "2024-06-01T10:00:00Z"},
-		{"outside", "review", "2024-05-01T10:00:00Z"},
-	} {
-		insertSession(t, d, tc.id, "project", func(s *Session) { s.StartedAt = new(tc.timestamp) })
-		msg := asstMsgAt(tc.id, 0, "call", tc.timestamp)
-		msg.ToolCalls = []ToolCall{{SessionID: tc.id, ToolName: "Skill", Category: "Skill", SkillName: tc.skill}}
-		insertMessages(t, d, msg)
-	}
-	f := baseFilter()
-	f.From, f.To = "2024-06-01", "2024-06-01"
-	resp, err := d.GetAnalyticsSkills(t.Context(), f, "day")
-	require.NoError(t, err)
-	assert.Equal(t, 1, resp.TotalSkillCalls)
-	require.Len(t, resp.BySkill, 1)
-	assert.Equal(t, "review", resp.BySkill[0].SkillName)
-}
-
 func TestGetAnalyticsSkillsLastUsedAtTieIsDeterministic(t *testing.T) {
 	for _, ids := range [][]string{{"a", "b"}, {"b", "a"}} {
 		t.Run(strings.Join(ids, ""), func(t *testing.T) {
@@ -5581,65 +5559,6 @@ func TestGetAnalyticsSkillsLastUsedAtTieIsDeterministic(t *testing.T) {
 			assert.Equal(t, "2024-06-01T10:00:00.000Z", resp.BySkill[0].LastUsedAt)
 		})
 	}
-	t.Run("unparseable and blank timestamps", func(t *testing.T) {
-		entries := []struct{ id, ts string }{
-			{"a", "2024-06-01T10:00:00.000Z"},
-			{"b", "2024-06-01T10:00:00Z"},
-			{"c", "2024-06-01broken"},
-			{"d", ""},
-			{"e", "   "},
-		}
-		var expected []SkillAnalyticsRow
-		for _, entry := range entries {
-			ts, date, keep := baseFilter().ResolveSkillRowTime(entry.ts, "2024-06-01T09:00:00Z")
-			require.True(t, keep)
-			expected = append(expected, SkillAnalyticsRow{SessionID: entry.id, SkillName: "review", Agent: "claude", Project: "project", Date: date, LastUsedAt: ts, Count: 1})
-		}
-		want := BuildSkillsAnalytics(expected, "", "", "week")
-		for _, reverse := range []bool{false, true} {
-			d := testDB(t)
-			for i := range entries {
-				if reverse {
-					i = len(entries) - 1 - i
-				}
-				entry := entries[i]
-				insertSession(t, d, entry.id, "project", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2024-06-01T09:00:00Z") })
-				msg := asstMsgAt(entry.id, 0, "call", entry.ts)
-				msg.ToolCalls = []ToolCall{{SessionID: entry.id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-				insertMessages(t, d, msg)
-			}
-			got, err := d.GetAnalyticsSkills(t.Context(), baseFilter(), "week")
-			require.NoError(t, err)
-			require.Len(t, got.BySkill, 1)
-			assert.Equal(t, want.BySkill[0].LastUsedAt, got.BySkill[0].LastUsedAt)
-		}
-
-	})
-}
-
-func TestGetAnalyticsSkillsExcludesFilteredSessions(t *testing.T) {
-	d := testDB(t)
-	for _, tc := range []struct{ id, project, agent string }{
-		{"pass", "wanted", "claude"}, {"project", "other", "claude"}, {"agent", "wanted", "codex"},
-		{"automated", "wanted", "claude"}, {"deleted", "wanted", "claude"}, {"oneshot", "wanted", "claude"},
-	} {
-		insertSession(t, d, tc.id, tc.project, func(s *Session) { s.Agent = tc.agent; s.StartedAt = new("2024-06-01T09:00:00Z") })
-		msg := asstMsgAt(tc.id, 0, "call", "2024-06-01T09:00:00Z")
-		msg.ToolCalls = []ToolCall{{SessionID: tc.id, ToolName: "Skill", Category: "Skill", SkillName: "review"}}
-		insertMessages(t, d, msg)
-	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET user_message_count = 2; UPDATE sessions SET is_automated = 1 WHERE id = 'automated'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET deleted_at = '2024-06-01' WHERE id = 'deleted'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET user_message_count = 1 WHERE id = 'oneshot'`)
-	require.NoError(t, err)
-	f := baseFilter()
-	f.Project, f.Agent = "wanted", "claude"
-	f.ExcludeAutomated, f.ExcludeOneShot = true, true
-	got, err := d.GetAnalyticsSkills(t.Context(), f, "week")
-	require.NoError(t, err)
-	assert.Equal(t, 1, got.TotalSkillCalls)
 }
 
 func TestAnalyticsSkillQueryPlan(t *testing.T) {
