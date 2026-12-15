@@ -1018,7 +1018,7 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 }
 
 func sidebarUseRecentRoots(f SessionFilter) bool {
-	return f.Cursor == "" && !f.Starred && f.IDs == nil && f.SessionID == "" &&
+	return !f.Starred && f.IDs == nil && f.SessionID == "" &&
 		f.Project == "" && f.ProjectLabels == nil && f.ExcludeProject == "" && f.Machine == "" &&
 		len(f.StartFolders) == 0 && f.GitBranch == "" && f.GitBranchExact == "" && f.Agent == "" &&
 		f.Date == "" && f.DateFrom == "" && f.DateTo == "" && f.ActiveSince == "" &&
@@ -1088,9 +1088,15 @@ func sidebarRecentWhere(f SessionFilter) string {
 // ancestor. Keep up on the outside and seek sessions by primary key.
 func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
 	activity := SQLiteQueryDialect().cursorActivityExpr
+	bound, recentBound, rootBound := "", "", ""
+	if f.Cursor != "" {
+		bound = "bound(activity, id) AS (SELECT ?, ?),"
+		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
+		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
+	}
 	return fmt.Sprintf(`
-		WITH RECURSIVE recent(src_id, src_activity) AS MATERIALIZED (
-			SELECT id, %s FROM sessions WHERE %s
+		WITH RECURSIVE %s recent(src_id, src_activity) AS MATERIALIZED (
+			SELECT id, %s FROM sessions WHERE %s%s
 			ORDER BY %s DESC, id DESC LIMIT %d
 		),
 		boundary(activity) AS (
@@ -1122,17 +1128,22 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 			GROUP BY t.root_id
 		)
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
-		FROM boundary LEFT JOIN root_activity ON boundary.activity IS NULL OR root_activity.activity > boundary.activity
-		ORDER BY root_activity.activity DESC, root_activity.id DESC`, activity, sidebarRecentWhere(f), activity, window, window,
+		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
+		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
 		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
-		predicates.treeMemberWhere, sidebarActivityExprSQLiteS)
+		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
 }
 
 // A nil result asks the caller to use the full root query after two probes.
-func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
+func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, cur SessionCursor, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
+	args := []any{}
+	if f.Cursor != "" {
+		args = append(args, cur.EndedAt, cur.ID)
+	}
+	args = append(args, predicates.rootArgs...)
 	for range 2 {
 		roots, short, err := func() ([]sidebarRootRow, bool, error) {
-			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), predicates.rootArgs...)
+			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), args...)
 			if err != nil {
 				return nil, false, fmt.Errorf("querying recent sidebar roots: %w", err)
 			}
@@ -1275,7 +1286,7 @@ func (db *DB) getSidebarSessionIndexPage(
 	group.Go(func() error {
 		if sidebarUseRecentRoots(f) {
 			var err error
-			roots, err = db.sidebarFirstRootPage(groupCtx, f, predicates, 4*(f.Limit+1))
+			roots, err = db.sidebarFirstRootPage(groupCtx, f, cur, predicates, 4*(f.Limit+1))
 			if err != nil || roots != nil {
 				return err
 			}
