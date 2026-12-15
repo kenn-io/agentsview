@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { tick } from "svelte";
 
+import { getAuthToken, getServerUrl } from "../../api/runtime.js";
 import { initI18n } from "../../i18n/index.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { remoteChange } from "../../stores/remoteChange.svelte.js";
@@ -84,6 +85,7 @@ describe("RemoteSettings", () => {
   });
 
   it("reloads only after the desktop has recorded the new server", async () => {
+    localStorage.setItem("agentsview-auth-token", "local-token");
     const { invoke, reload, finishSave } = stubPendingDesktopSave();
     vi.useFakeTimers();
     try {
@@ -91,6 +93,7 @@ describe("RemoteSettings", () => {
       await fireEvent.input(view.getByLabelText("Server URL"), {
         target: { value: "https://remote.example.test/" },
       });
+      expect((view.getByLabelText("Auth token") as HTMLInputElement).value).toBe("");
       await fireEvent.input(view.getByLabelText("Auth token"), {
         target: { value: "remote-token" },
       });
@@ -101,7 +104,7 @@ describe("RemoteSettings", () => {
         selection: { serverUrl: "https://remote.example.test", token: "remote-token" },
       });
       expect(reload).not.toHaveBeenCalled();
-      expect(localStorage.getItem("agentsview-server-url")).toBeNull();
+      expect(getServerUrl()).toBe("");
 
       finishSave();
       await vi.advanceTimersByTimeAsync(0);
@@ -110,7 +113,8 @@ describe("RemoteSettings", () => {
       );
       await vi.advanceTimersByTimeAsync(500);
 
-      expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");
+      expect(getServerUrl()).toBe("https://remote.example.test");
+      expect(getAuthToken()).toBe("remote-token");
       expect(reload).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
@@ -133,7 +137,7 @@ describe("RemoteSettings", () => {
       expect((view.getByRole("button", { name: "Disconnect" }) as HTMLButtonElement).disabled).toBe(
         false,
       );
-      expect(localStorage.getItem("agentsview-server-url")).toBe("https://remote.example.test");
+      expect(getServerUrl()).toBe("https://remote.example.test");
       expect(reload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

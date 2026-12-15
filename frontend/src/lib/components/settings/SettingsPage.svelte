@@ -13,8 +13,7 @@
   import { sync } from "../../stores/sync.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
-  import { getAuthToken, isRemoteConnection } from "../../api/runtime.js";
-  import { commitAuthToken, commitRemoteSelection } from "../../api/desktopRemote.js";
+  import { isRemoteConnection, resetAuthentication } from "../../api/runtime.js";
   import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { m } from "../../i18n/index.js";
   import AppearanceSettings from "./AppearanceSettings.svelte";
@@ -33,7 +32,6 @@
   import { movedSettingsPanels, settingsPanels } from "./settingsPanels.js";
 
   let terminal: TerminalSettings | undefined = $state();
-  let authTokenInput: string = $state("");
   let active = $derived(movedSettingsPanels.get(router.params.panel ?? "") ?? router.params.panel ?? "appearance");
   let searchQuery = $state("");
   let pageElement: HTMLElement;
@@ -98,21 +96,7 @@
     if (scroller) scroller.scrollTop = 0;
   });
 
-  onMount(() => {
-    authTokenInput = getAuthToken();
-    settings.load();
-  });
-
-  async function handleAuthSubmit() {
-    const token = authTokenInput.trim();
-    if (token && (await remoteChange.save(() => commitAuthToken(token)))) {
-      window.location.reload();
-    }
-  }
-
-  /** Returns to the local backend; see `remoteChange.save` for the result. */
-  const disconnectRemote = () =>
-    remoteChange.save(() => commitRemoteSelection({ serverUrl: "", token: "" }));
+  onMount(() => void settings.load());
 </script>
 
 <div
@@ -134,7 +118,7 @@
               class="auth-disconnect"
               disabled={remoteChange.pending}
               onclick={async () => {
-                if (await disconnectRemote()) window.location.reload();
+                if (await remoteChange.save(resetAuthentication)) window.location.reload();
               }}
             >
               {m.app_auth_disconnect_reset()}
@@ -158,13 +142,13 @@
               size="md"
               type="password"
               placeholder={m.app_auth_placeholder()}
-              bind:value={authTokenInput}
-              onkeydown={(e) => { if (e.key === "Enter") handleAuthSubmit(); }}
+              bind:value={remoteChange.token}
+              onkeydown={(e) => { if (e.key === "Enter") remoteChange.authenticate(); }}
             />
             <button
               class="auth-btn"
-              disabled={remoteChange.pending || !authTokenInput.trim()}
-              onclick={handleAuthSubmit}
+              disabled={remoteChange.pending || !remoteChange.token.trim()}
+              onclick={remoteChange.authenticate}
             >
               {m.app_auth_authenticate()}
             </button>
@@ -175,12 +159,7 @@
           <button
             class="auth-disconnect"
             disabled={remoteChange.pending}
-            onclick={async () => {
-              if (!(await disconnectRemote())) return;
-              settings.needsAuth = false;
-              remoteChange.end();
-              settings.load();
-            }}
+            onclick={remoteChange.reset}
           >
             {m.app_auth_disconnect_reset()}
           </button>

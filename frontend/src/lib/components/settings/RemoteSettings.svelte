@@ -6,17 +6,16 @@
   import {
     ApiError,
     getServerUrl,
-    getAuthToken,
+    commitRemoteSelection,
     isRemoteConnection,
   } from "../../api/runtime.js";
-  import { commitRemoteSelection } from "../../api/desktopRemote.js";
   import { remoteChange } from "../../stores/remoteChange.svelte.js";
   import { MetadataService } from "../../api/generated/index.js";
   import { LIVE_SESSION_API_VERSION, supportsLiveSessionUpdates } from "../../api/remoteVersion.js";
   import { LatestRead } from "../../utils/latest-read.js";
 
   let serverUrl: string = $state(getServerUrl());
-  let tokenInput: string = $state(getAuthToken());
+  let tokenInput = $state("");
   let testing: boolean = $state(false);
   let testResults: { tone: "success" | "warning" | "error"; message: string }[] = $state([]);
   let saveMsg: string | null = $state(null);

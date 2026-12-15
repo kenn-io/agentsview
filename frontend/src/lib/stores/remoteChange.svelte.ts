@@ -1,24 +1,14 @@
+import { commitAuthToken, getAuthToken, resetAuthentication } from "../api/runtime.js";
 import { m } from "../i18n/index.js";
+import { settings } from "./settings.svelte.js";
 
-/**
- * Runs one change to the remote-server choice at a time across the page.
- *
- * Authenticating, connecting, and disconnecting each save the choice and then
- * reload the page or the settings. A handler keeps running after its view
- * closes, so without one shared lock a change started from another view could
- * finish first and then be overwritten by the slower one. Views disable these
- * actions while the lock is held.
- */
+// A save can outlive its view. Keep the other views locked through the reload
+// so an earlier save cannot overwrite a later disconnect.
 class RemoteChangeStore {
   pending = $state(false);
-  /** Why the last save failed, shown by whichever view is open. */
-  error: string | null = $state(null);
+  error = $state<string | null>(null);
+  token = $derived(settings.needsAuth ? getAuthToken() : "");
 
-  /**
-   * Saves a change under the lock. Returns false when another change holds the
-   * lock or the save fails. On success the caller keeps the lock, and releases
-   * it with `end()` unless the page reloads.
-   */
   async save(commit: () => Promise<void>): Promise<boolean> {
     if (this.pending) return false;
     this.pending = true;
@@ -32,6 +22,21 @@ class RemoteChangeStore {
       return false;
     }
   }
+
+  authenticate = async () => {
+    const token = this.token.trim();
+    if (token && (await this.save(() => commitAuthToken(token)))) window.location.reload();
+  };
+
+  reset = async () => {
+    if (!(await this.save(resetAuthentication))) return;
+    this.token = "";
+    try {
+      await settings.load();
+    } finally {
+      this.end();
+    }
+  };
 
   end(): void {
     this.pending = false;

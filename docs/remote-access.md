@@ -1,7 +1,7 @@
 ---
 title: Remote Access
 description: Access AgentsView from other devices on your network
-last_edited: 2026-11-22
+last_edited: 2026-12-16
 ---
 
 By default, AgentsView binds to `127.0.0.1`, so only your local machine can
@@ -776,8 +776,9 @@ If the UI flashes and then the dashboard or **Settings** page fails, inspect the
 | `/api/v1/settings` returns `403 Forbidden`    | The browser host or origin was rejected    | Restart with `agentsview serve --public-url <exact-browser-origin>`          |
 | `/api/v1/settings` goes to an unexpected host | The frontend has a saved remote server URL | Clear `localStorage.getItem("agentsview-server-url")` for this site          |
 
-To clear an unintended saved server URL, run this in the browser console and
-reload:
+In Desktop builds after 0.52.0, use **Settings → Remote access → Disconnect**
+to return to the local server. In a browser, you can also clear an unintended
+saved server URL in the console and reload:
 
 ```js
 localStorage.removeItem("agentsview-server-url")
@@ -898,6 +899,12 @@ You can also configure remote access from the **Settings** page. In the
 - toggle `require_auth`
 - view the auto-generated auth token
 - connect the frontend to another AgentsView server by URL and token
+
+Desktop builds after 0.52.0 remember the selected server and token across
+local port changes. On upgrade, Desktop can only import a choice saved for the
+current address and port. If the port has changed, connect once more. Browsers
+and older desktop builds keep the choice per site. The CLI's default remote
+target is independent of this setting.
 
 ![Settings remote access](/docs/assets/generated/screenshots/settings-remote.png)
 

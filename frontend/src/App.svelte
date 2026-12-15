@@ -52,8 +52,6 @@
   import { m } from "./lib/i18n/index.js";
   import { XIcon } from "./lib/icons.js";
   import { documentTitle } from "./lib/utils/documentTitle.js";
-  import { getAuthToken } from "./lib/api/runtime.js";
-  import { commitAuthToken, commitRemoteSelection } from "./lib/api/desktopRemote.js";
   import { remoteChange } from "./lib/stores/remoteChange.svelte.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
@@ -70,28 +68,12 @@
     sessionRouteParamsForFilters,
   } from "./lib/stores/sessionRouteParams.js";
 
-  let globalAuthToken: string = $state("");
   let remoteLiveAllowed = $derived(sync.remoteLiveAllowed);
   let title = $derived(documentTitle({
     route: router.route,
     needsAuth: settings.needsAuth,
     sessionId: router.sessionId,
   }));
-  async function handleGlobalAuth() {
-    const token = globalAuthToken.trim();
-    if (!token || !(await remoteChange.save(() => commitAuthToken(token)))) return;
-    // Full reload ensures all stores (settings, sessions, starred,
-    // sync, pins, etc.) reinitialize with the new credentials.
-    window.location.reload();
-  }
-  async function handleGlobalDisconnect() {
-    if (!(await remoteChange.save(() => commitRemoteSelection({ serverUrl: "", token: "" })))) {
-      return;
-    }
-    settings.needsAuth = false;
-    remoteChange.end();
-    settings.load();
-  }
   import {
     findUserPromptOrdinal,
     primaryOrdinal,
@@ -799,7 +781,6 @@
   let pageScrollHost: HTMLDivElement | undefined = $state(undefined);
 
   onMount(() => {
-    globalAuthToken = getAuthToken();
     settings.load();
     starred.load();
     sync.loadStatus();
@@ -842,13 +823,13 @@
           class="auth-card-input"
           type="password"
           placeholder={m.app_auth_placeholder()}
-          bind:value={globalAuthToken}
-          onkeydown={(e) => { if (e.key === "Enter") handleGlobalAuth(); }}
+          bind:value={remoteChange.token}
+          onkeydown={(e) => { if (e.key === "Enter") remoteChange.authenticate(); }}
         />
         <button
           class="auth-card-btn"
-          disabled={remoteChange.pending || !globalAuthToken.trim()}
-          onclick={handleGlobalAuth}
+          disabled={remoteChange.pending || !remoteChange.token.trim()}
+          onclick={remoteChange.authenticate}
         >
           {m.app_auth_authenticate()}
         </button>
@@ -859,7 +840,7 @@
       <button
         class="auth-card-disconnect"
         disabled={remoteChange.pending}
-        onclick={handleGlobalDisconnect}
+        onclick={remoteChange.reset}
       >
         {m.app_auth_disconnect_reset()}
       </button>

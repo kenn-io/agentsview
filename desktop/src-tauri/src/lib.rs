@@ -1084,6 +1084,8 @@ fn sidecar_args() -> Vec<String> {
         "--background".to_string(),
         "--host".to_string(),
         HOST.to_string(),
+        "--port".to_string(),
+        "0".to_string(),
     ]
 }
 
@@ -1176,6 +1178,11 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
 
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
+        // An older desktop can load a newer daemon's UI. Advertise the settings
+        // commands before any of that page's scripts run, only on the local UI.
+        .js_init_script(
+            "if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;",
+        )
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -4932,7 +4939,7 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_args_keep_configured_port_and_allow_fallback() {
+    fn sidecar_args_use_cobra_long_flags() {
         assert_eq!(
             sidecar_args(),
             vec![
@@ -4940,6 +4947,8 @@ mod tests {
                 "--background".to_string(),
                 "--host".to_string(),
                 HOST.to_string(),
+                "--port".to_string(),
+                "0".to_string(),
             ]
         );
     }

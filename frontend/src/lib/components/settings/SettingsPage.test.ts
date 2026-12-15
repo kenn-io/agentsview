@@ -11,18 +11,7 @@ import { router } from "../../stores/router.svelte.js";
 import { remoteChange } from "../../stores/remoteChange.svelte.js";
 import { stubPendingDesktopSave } from "../../test-support/desktop-save.js";
 import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
-import { ApiError } from "../../api/runtime.js";
-
-vi.mock("../../api/runtime.js", async (importOriginal) => {
-  const orig = await importOriginal<typeof import("../../api/runtime.js")>();
-  return {
-    ...orig,
-    getAuthToken: vi.fn(() => ""),
-    isRemoteConnection: vi.fn(() => false),
-    setAuthToken: vi.fn(),
-    setServerUrl: vi.fn(),
-  };
-});
+import { ApiError, getAuthToken } from "../../api/runtime.js";
 
 vi.mock("../../api/generated/index", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/generated/index")>();
@@ -758,81 +747,21 @@ describe("SettingsPage in Spanish", () => {
   });
 });
 
-describe("SettingsPage authentication prompt", () => {
-  it("saves a remote server's new auth token before reloading", async () => {
-    const runtime = await import("../../api/runtime.js");
-    vi.mocked(runtime.isRemoteConnection).mockReturnValue(true);
-    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-    settingsService.getApiV1Settings.mockRejectedValue(new ApiError(401, "unauthorized"));
-    const setAuthToken = vi.mocked(runtime.setAuthToken);
-    const { invoke, reload, finishSave } = stubPendingDesktopSave();
-    const component = mount(SettingsPage, { target: document.body });
-    try {
-      await vi.waitFor(() => expect(document.querySelector(".auth-btn")).not.toBeNull());
-      const input = document.querySelector<HTMLInputElement>(".auth-field input")!;
-      input.value = "fresh-token";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      await tick();
-      document.querySelector<HTMLButtonElement>(".auth-btn")!.click();
-
-      await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
-      expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
-        selection: { serverUrl: "https://remote.example.test", token: "fresh-token" },
-      });
-      await tick();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(reload).not.toHaveBeenCalled();
-      expect(setAuthToken).not.toHaveBeenCalled();
-      const disconnect = document.querySelector<HTMLButtonElement>(".auth-disconnect")!;
-      expect(document.querySelector<HTMLButtonElement>(".auth-btn")!.disabled).toBe(true);
-      expect(disconnect.disabled).toBe(true);
-      disconnect.click();
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      await tick();
-      expect(invoke).toHaveBeenCalledOnce();
-
-      finishSave();
-      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-      expect(setAuthToken).toHaveBeenCalledWith("fresh-token");
-    } finally {
-      unmount(component);
-      vi.mocked(runtime.isRemoteConnection).mockReturnValue(false);
-    }
-  });
-
-  it("ignores authentication while a disconnect is saving", async () => {
-    const runtime = await import("../../api/runtime.js");
-    vi.mocked(runtime.isRemoteConnection).mockReturnValue(true);
-    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
-    settingsService.getApiV1Settings.mockRejectedValue(new ApiError(401, "unauthorized"));
-    const { invoke, reload, finishSave } = stubPendingDesktopSave();
-    const component = mount(SettingsPage, { target: document.body });
-    try {
-      await vi.waitFor(() => expect(document.querySelector(".auth-btn")).not.toBeNull());
-      const input = document.querySelector<HTMLInputElement>(".auth-field input")!;
-      input.value = "fresh-token";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      await tick();
-      document.querySelector<HTMLButtonElement>(".auth-disconnect")!.click();
-      await tick();
-
-      const authenticate = document.querySelector<HTMLButtonElement>(".auth-btn")!;
-      expect(authenticate.disabled).toBe(true);
-      authenticate.click();
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      await tick();
-      expect(invoke).toHaveBeenCalledOnce();
-      expect(invoke).toHaveBeenCalledWith("persist_remote_selection", {
-        selection: { serverUrl: "", token: "" },
-      });
-
-      finishSave();
-      await vi.waitFor(() => expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2));
-      expect(invoke).toHaveBeenCalledOnce();
-      expect(reload).not.toHaveBeenCalled();
-    } finally {
-      unmount(component);
-      vi.mocked(runtime.isRemoteConnection).mockReturnValue(false);
-    }
-  });
+it("clears the rejected local token before retrying Settings and leaves the next prompt empty", async () => {
+  localStorage.setItem("agentsview-auth-token", "rejected-local");
+  settingsService.getApiV1Settings.mockRejectedValue(new ApiError(401, "unauthorized"));
+  const { invoke, reload } = stubPendingDesktopSave();
+  const component = mount(SettingsPage, { target: document.body });
+  try {
+    const input = () => document.querySelector<HTMLInputElement>(".auth-field input");
+    await vi.waitFor(() => expect(input()?.value).toBe("rejected-local"));
+    document.querySelector<HTMLButtonElement>(".auth-disconnect")!.click();
+    await vi.waitFor(() => expect(settingsService.getApiV1Settings).toHaveBeenCalledTimes(2));
+    expect(getAuthToken()).toBe("");
+    expect(input()?.value).toBe("");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  } finally {
+    unmount(component);
+  }
 });

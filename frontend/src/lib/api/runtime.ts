@@ -1,4 +1,5 @@
 import { isRecord } from "../utils/is-record.js";
+import { desktopSettings } from "./browserHost.js";
 
 export const SERVER_URL_KEY = "agentsview-server-url";
 /** Dispatched on window when this tab changes the selected server. */
@@ -16,8 +17,25 @@ export function getGeneratedBase(): string {
   return "";
 }
 
+interface RemoteSelection {
+  serverUrl: string;
+  token: string;
+}
+
+// Keep the desktop choice together in memory. Mirroring it in per-port storage
+// could split the URL and token when the WebView runs out of space.
+let desktopSelection: RemoteSelection | null = null;
+
+function stored(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function getServerUrl(): string {
-  return localStorage.getItem(SERVER_URL_KEY) ?? "";
+  return desktopSelection?.serverUrl ?? stored(SERVER_URL_KEY);
 }
 
 export function setServerUrl(url: string): void {
@@ -37,17 +55,97 @@ function authTokenKey(server = getServerUrl()): string {
 }
 
 export function getAuthToken(server = getServerUrl()): string {
-  return localStorage.getItem(authTokenKey(server)) ?? "";
+  if (desktopSelection && server) {
+    return desktopSelection.serverUrl === server ? desktopSelection.token : "";
+  }
+  return stored(authTokenKey(server));
 }
 
-export function setAuthToken(token: string): void {
-  const key = authTokenKey();
+function writeToken(server: string, token: string): void {
+  const key = authTokenKey(server);
   if (token) {
     localStorage.setItem(key, token);
   } else {
     localStorage.removeItem(key);
   }
+}
+
+export function setAuthToken(token: string): void {
+  writeToken(getServerUrl(), token);
   window.dispatchEvent(new Event(AUTH_TOKEN_CHANGE_EVENT));
+}
+
+// Remove only the legacy origin's remote pair, never its local token.
+function forgetLegacySelection(): void {
+  try {
+    const url = localStorage.getItem(SERVER_URL_KEY);
+    if (url) {
+      localStorage.removeItem(SERVER_URL_KEY);
+      localStorage.removeItem(authTokenKey(url));
+    }
+  } catch {
+    // The desktop record wins even when WebView storage is unavailable.
+  }
+}
+
+/** Run before importing stores that capture the current server at startup. */
+export async function restoreDesktopRemoteSelection(): Promise<void> {
+  desktopSelection = null;
+  const host = desktopSettings();
+  if (!host) return;
+  try {
+    desktopSelection = await host.invoke<RemoteSelection | null>("read_remote_selection");
+    if (!desktopSelection) {
+      // Migrate only this origin, and only if both legacy keys can be read.
+      const serverUrl = localStorage.getItem(SERVER_URL_KEY);
+      if (!serverUrl) return;
+      const token = localStorage.getItem(authTokenKey(serverUrl)) ?? "";
+      const selection = { serverUrl, token };
+      await host.invoke("persist_remote_selection", { selection });
+      desktopSelection = selection;
+    }
+    forgetLegacySelection();
+  } catch (error) {
+    console.warn("Could not restore the desktop remote server:", error);
+  }
+}
+
+export async function commitRemoteSelection(selection: RemoteSelection): Promise<void> {
+  const host = desktopSettings();
+  const previous = getServerUrl();
+  if (host) {
+    await host.invoke("persist_remote_selection", { selection });
+    desktopSelection = selection;
+    forgetLegacySelection();
+    if (previous !== selection.serverUrl) window.dispatchEvent(new Event(SERVER_URL_CHANGE_EVENT));
+  } else if (selection.serverUrl) {
+    // Publish the URL only after its token fits, including on older desktops.
+    const oldToken = getAuthToken(selection.serverUrl);
+    writeToken(selection.serverUrl, selection.token);
+    if (previous !== selection.serverUrl) {
+      try {
+        setServerUrl(selection.serverUrl);
+      } catch (error) {
+        writeToken(selection.serverUrl, oldToken);
+        throw error;
+      }
+    }
+  } else if (previous) {
+    writeToken(previous, "");
+    setServerUrl("");
+  }
+  window.dispatchEvent(new Event(AUTH_TOKEN_CHANGE_EVENT));
+}
+
+export async function commitAuthToken(token: string): Promise<void> {
+  const serverUrl = getServerUrl();
+  if (serverUrl) return commitRemoteSelection({ serverUrl, token });
+  setAuthToken(token);
+}
+
+export async function resetAuthentication(): Promise<void> {
+  if (isRemoteConnection()) return commitRemoteSelection({ serverUrl: "", token: "" });
+  setAuthToken("");
 }
 
 export function isRemoteConnection(): boolean {

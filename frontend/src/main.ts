@@ -10,7 +10,7 @@ import { initI18n } from "./lib/i18n/index.js";
 import { installPerfFetchInstrumentation } from "./lib/stores/perf.svelte.js";
 // Applies saved message colors before the first render.
 import "./lib/stores/messageColors.svelte.js";
-import { restoreDesktopRemoteSelection } from "./lib/api/desktopRemote.js";
+import { restoreDesktopRemoteSelection } from "./lib/api/runtime.js";
 
 const target = document.getElementById("app");
 
@@ -18,8 +18,7 @@ if (!target) {
   throw new Error("Root element 'app' not found. Cannot mount application.");
 }
 
-// The desktop's remote-server choice must be in localStorage before any store
-// reads it, so App and its stores load only after it is restored.
+// Some stores capture their initial server when the module loads.
 await restoreDesktopRemoteSelection();
 const { default: App } = await import("./App.svelte");
 
