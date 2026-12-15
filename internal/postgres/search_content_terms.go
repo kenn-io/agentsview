@@ -76,18 +76,18 @@ func (s *Store) searchContentTermsPG(
 	}
 	// CockroachDB has no trigram indexes, so the probe would scan messages
 	// once per term.
-	var hits []int64
+	var counts []db.TermsCountPG
 	var scopeMessages, archiveMessages int64
 	if !s.cockroach {
-		hits, scopeMessages, archiveMessages, err = s.termsProbe(ctx, f, terms)
+		counts, scopeMessages, archiveMessages, err = s.termsProbe(ctx, f, terms)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		if slices.Contains(hits, 0) {
+		if slices.ContainsFunc(counts, func(c db.TermsCountPG) bool { return c.Hits == 0 }) {
 			return f.Page([]db.ContentMatch{}), nil
 		}
 	}
-	plan := db.PlanTermsPG(terms, hits, scopeMessages, archiveMessages)
+	plan := db.PlanTermsPG(terms, counts, scopeMessages, archiveMessages)
 	span.SetAttributes(
 		attribute.Int("search.anchor_term", plan.Anchor),
 		attribute.Bool("search.scan_scope", plan.ScanScope),
@@ -122,7 +122,7 @@ func (s *Store) searchContentTermsPG(
 // archive.
 func (s *Store) termsProbe(
 	ctx context.Context, f db.ContentSearchFilter, terms []string,
-) (hits []int64, scopeMessages, archiveMessages int64, err error) {
+) (counts []db.TermsCountPG, scopeMessages, archiveMessages int64, err error) {
 	ctx, span := tracer().Start(ctx, "postgres.search_content_terms.probe")
 	defer func() {
 		if err != nil {
@@ -143,14 +143,14 @@ func (s *Store) termsProbe(
 	if scopeMessages <= db.TermsRareHitsPG || !indexed {
 		return nil, scopeMessages, archiveMessages, nil
 	}
-	hits = make([]int64, len(terms))
+	counts = make([]db.TermsCountPG, len(terms))
 	var probed []string
 	var dest []any
 	for i, term := range terms {
-		hits[i] = -1
+		counts[i].Hits = -1
 		if db.TermsIndexablePG(term) {
 			probed = append(probed, term)
-			dest = append(dest, &hits[i])
+			dest = append(dest, &counts[i].Hits)
 		}
 	}
 	if err := s.countTerms(ctx, probed, dest, db.TermsRareHitsPG); err != nil {
@@ -164,10 +164,11 @@ func (s *Store) termsProbe(
 	settled := false
 	for i, term := range terms {
 		switch {
-		case hits[i] > db.TermsRareHitsPG:
+		case counts[i].Hits > db.TermsRareHitsPG:
+			counts[i].Capped = true
 			capped = append(capped, term)
-			cappedDest = append(cappedDest, &hits[i])
-		case hits[i] >= 0:
+			cappedDest = append(cappedDest, &counts[i].Hits)
+		case counts[i].Hits >= 0:
 			settled = true
 		}
 	}
@@ -175,9 +176,18 @@ func (s *Store) termsProbe(
 		if err := s.countTerms(ctx, capped, cappedDest, db.TermsRecountCapPG); err != nil {
 			return nil, 0, 0, err
 		}
+		for i := range counts {
+			if counts[i].Capped {
+				counts[i].Capped = counts[i].Hits > db.TermsRecountCapPG
+			}
+		}
+	}
+	hits := make([]int64, len(counts))
+	for i, count := range counts {
+		hits[i] = count.Hits
 	}
 	span.SetAttributes(attribute.Int64Slice("search.term_hits", hits))
-	return hits, scopeMessages, archiveMessages, nil
+	return counts, scopeMessages, archiveMessages, nil
 }
 
 // countTerms scans db.BuildTermsProbeSQLPG's counts for terms into dest.

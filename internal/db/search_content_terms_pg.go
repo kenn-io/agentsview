@@ -129,27 +129,35 @@ type TermsPlanPG struct {
 	ScanScope bool
 }
 
+// TermsCountPG is one term's BuildTermsProbeSQLPG count.
+type TermsCountPG struct {
+	// Hits is the term's message count, or -1 when the probe skipped it.
+	Hits int64
+	// Capped reports that Hits reached the count's limit, so the true
+	// count may be larger.
+	Capped bool
+}
+
 // PlanTermsPG anchors on the term with the fewest probe hits, preferring the
-// longest term among ties, since a longer literal is usually rarer. hits
-// holds each term's BuildTermsProbeSQLPG count, or -1 for a term the probe
-// skipped; unprobed terms anchor only when no term was probed. With nil hits,
-// as for a small scope, without a trigram index, or on CockroachDB, which has
-// no trigram indexes, it anchors on the longest term. scopeMessages is the
-// scope's message count, or 0 when unknown, and archiveMessages the
-// archive's, or 0 when unknown.
+// longest term among ties, since a longer literal is usually rarer. Unprobed
+// terms anchor only when no term was probed. With nil counts, as for a small
+// scope, without a trigram index, or on CockroachDB, which has no trigram
+// indexes, it anchors on the longest term. scopeMessages is the scope's
+// message count, or 0 when unknown, and archiveMessages the archive's, or 0
+// when unknown.
 //
 // It reads the scope directly when the scope holds no more messages than the
-// anchor has hits. When the anchor's count passed the probe's cap or is
-// unknown, it reads the scope directly when the scope holds at most
-// termsScopeScanMaxPG messages or at most 1/termsScopeShareMaxPG of the
-// archive; it reads a larger scope from the archive-wide anchor, or in one
-// archive-wide scan, which beats a read per session.
-func PlanTermsPG(terms []string, hits []int64, scopeMessages, archiveMessages int64) TermsPlanPG {
+// anchor has hits. When the anchor's count was capped or is unknown, it reads
+// the scope directly when the scope holds at most termsScopeScanMaxPG
+// messages or at most 1/termsScopeShareMaxPG of the archive; it reads a
+// larger scope from the archive-wide anchor, or in one archive-wide scan,
+// which beats a read per session.
+func PlanTermsPG(terms []string, counts []TermsCountPG, scopeMessages, archiveMessages int64) TermsPlanPG {
 	rank := func(i int) int64 {
-		if hits == nil || hits[i] < 0 {
+		if counts == nil || counts[i].Hits < 0 {
 			return math.MaxInt64
 		}
-		return hits[i]
+		return counts[i].Hits
 	}
 	var plan TermsPlanPG
 	for i := 1; i < len(terms); i++ {
@@ -163,11 +171,10 @@ func PlanTermsPG(terms []string, hits []int64, scopeMessages, archiveMessages in
 			plan.Anchor = i
 		}
 	}
-	// A count that reached its cap is only a lower bound, as uncertain as
-	// no count. A recount below its cap is exact.
+	// A capped count is only a lower bound, as uncertain as no count.
 	anchorHits := rank(plan.Anchor)
-	uncertain := anchorHits == TermsRareHitsPG+1 || anchorHits > TermsRecountCapPG
-	plan.ScanScope = scopeMessages <= anchorHits && anchorHits != math.MaxInt64 ||
+	uncertain := counts == nil || counts[plan.Anchor].Hits < 0 || counts[plan.Anchor].Capped
+	plan.ScanScope = !uncertain && scopeMessages <= anchorHits ||
 		uncertain && (scopeMessages <= termsScopeScanMaxPG ||
 			scopeMessages <= archiveMessages/termsScopeShareMaxPG)
 	return plan
