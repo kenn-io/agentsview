@@ -173,9 +173,12 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
-Make sure `agentsview` is on your `PATH`. If the binary is missing or fails, or
-if the session is missing, invalid, or ambiguous, the hook leaves your commit
-message unchanged.
+By default, the hooks find `agentsview` on `PATH` when a commit runs. To use a
+specific executable instead, install them with
+`agentsview git-hook install --binary /path/to/agentsview`. Existing hooks need
+manual integration if their contents differ from the requested hooks. If the
+binary is missing or fails, or if the session is missing, invalid, or ambiguous,
+the hook leaves your commit message unchanged.
 
 Discovery reads the session environment variable that each supported harness
 sets for commands its agent runs:

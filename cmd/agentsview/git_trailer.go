@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/gittrailer"
@@ -47,6 +48,7 @@ func newGitTrailerPrepareCommand() *cobra.Command {
 }
 
 func newGitHookCommand() *cobra.Command {
+	var binary string
 	cmd := &cobra.Command{
 		Use: "git-hook", Short: "Manage the optional agent session trailer hook", GroupID: groupMeta,
 		Long: "Add an Agent-Session trailer that names the current agent session to commits " +
@@ -57,18 +59,27 @@ func newGitHookCommand() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use: "install", Short: "Install in the current repository", Args: cobra.NoArgs,
-			Long: "Write prepare-commit-msg and commit-msg hooks into the hooks directory Git uses " +
-				"for the current repository. A core.hooksPath setting makes them apply to every " +
-				"repository sharing that path. If either hook already exists with other content, " +
-				"nothing is installed and the command prints the steps for both hooks. " +
-				"A missing agentsview binary or session " +
-				"leaves commit messages unchanged.",
-			Example: "  agentsview git-hook install",
-			RunE:    func(_ *cobra.Command, _ []string) error { return gittrailer.Install(".") },
+	install := &cobra.Command{
+		Use: "install", Short: "Install in the current repository", Args: cobra.NoArgs,
+		Long: "Write prepare-commit-msg and commit-msg hooks into the hooks directory Git uses " +
+			"for the current repository. A core.hooksPath setting makes them apply to every " +
+			"repository sharing that path. If either hook already exists with other content, " +
+			"nothing is installed and the command prints the steps for both hooks. " +
+			"A missing agentsview binary or session " +
+			"leaves commit messages unchanged.",
+		Example: "  agentsview git-hook install",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if binary == "" {
+				return gittrailer.Install(".", "agentsview")
+			}
+			path, err := filepath.Abs(binary)
+			if err != nil {
+				return err
+			}
+			return gittrailer.Install(".", filepath.ToSlash(path))
 		},
-	)
+	}
+	install.Flags().StringVar(&binary, "binary", "", "Path to the agentsview executable for the hooks")
+	cmd.AddCommand(install)
 	return cmd
 }

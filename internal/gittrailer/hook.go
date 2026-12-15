@@ -8,19 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/shellquote"
 	gitcmd "go.kenn.io/kit/git/cmd"
-)
-
-const (
-	prepareHookLine   = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer-prepare "$@" || :; fi`
-	prepareHookScript = "#!/bin/sh\n" + prepareHookLine + "\n"
-	hookLine          = `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`
-	hookScript        = "#!/bin/sh\n" + hookLine + "\n"
-	// mergedHookLine ends an existing commit-msg hook. It stamps after the
-	// hook's own edits, then restores the previous command's status without
-	// exiting, so a fall-through keeps that status and a final exit still runs.
-	// The AND-list keeps set -e from treating the restored failure as an error.
-	mergedHookLine = `agentsview_status=$?; if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi; (exit "$agentsview_status") && :`
 )
 
 func hookPath(repoDir, name string) (string, error) {
@@ -43,7 +32,12 @@ func hookPath(repoDir, name string) (string, error) {
 // Install adds template tracking and session trailers without replacing hooks.
 // The hooks only work as a pair, so it writes nothing when either needs manual
 // integration and explains how to set up both.
-func Install(repoDir string) error {
+func Install(repoDir, binary string) error {
+	binary = shellquote.POSIX(binary)
+	prepareHookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer-prepare "$@" || :; fi`, binary)
+	hookLine := fmt.Sprintf(`if command -v %[1]s >/dev/null 2>&1; then %[1]s git-trailer "$1" || :; fi`, binary)
+	// Restore the existing hook's status, including under set -e.
+	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
 	type hookSpec struct {
 		name, line, script, path string
 		// placement says where line goes in an existing hook.
@@ -53,8 +47,8 @@ func Install(repoDir string) error {
 	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", line: prepareHookLine, script: prepareHookScript, placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", line: mergedHookLine, script: hookScript, placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
+		{name: "commit-msg", line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
 	}
 	conflict := false
 	for i := range hooks {

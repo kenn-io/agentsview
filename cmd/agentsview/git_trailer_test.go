@@ -273,6 +273,53 @@ func TestGitHookInstall(t *testing.T) {
 	}
 }
 
+func TestGitHookChosenBinary(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		t.Run(map[bool]string{false: "installed", true: "manual integration"}[manual], func(t *testing.T) {
+			f := newGitTrailerFixture(t)
+			chosen := filepath.Join(filepath.Dir(f.repo), "it's here", "agentsview")
+			require.NoError(t, os.Mkdir(filepath.Dir(chosen), 0o700))
+			require.NoError(t, os.Rename(f.bin, chosen))
+			f.bin = chosen
+			if manual {
+				path := filepath.Join(f.repo, ".git", "hooks", "commit-msg")
+				require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n:\n"), 0o755))
+			}
+			out, err := f.run(t, f.bin, "git-hook", "install", "--binary", f.bin)
+			if manual {
+				require.Error(t, err, out)
+				for _, step := range hookInstructions(t, out) {
+					switch step.action {
+					case "create":
+						require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
+					case "append":
+						file, err := os.OpenFile(step.path, os.O_APPEND|os.O_WRONLY, 0)
+						require.NoError(t, err)
+						_, err = file.WriteString(step.text + "\n")
+						require.NoError(t, err)
+						require.NoError(t, file.Close())
+					}
+				}
+			} else {
+				require.NoError(t, err, out)
+			}
+			old := filepath.Join(filepath.Dir(f.repo), "old")
+			require.NoError(t, os.Mkdir(old, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(old, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			f.setenv("PATH", old+string(os.PathListSeparator)+os.Getenv("PATH"))
+			f.git(t, "commit", "--allow-empty", "-m", "chosen binary")
+			assert.Equal(t, "chosen binary\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+			template := filepath.Join(f.repo, "template")
+			require.NoError(t, os.WriteFile(template, []byte("Template subject\n"), 0o600))
+			f.git(t, "config", "commit.template", template)
+			f.setenv("GIT_EDITOR", ":")
+			out, err = f.run(t, "git", "commit", "--allow-empty")
+			require.Error(t, err, out)
+			assert.Contains(t, out, "you did not edit the message")
+		})
+	}
+}
+
 func TestGitHookReinstall(t *testing.T) {
 	f := newGitTrailerFixture(t)
 	f.hook(t, "install")
