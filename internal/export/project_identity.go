@@ -1311,10 +1311,14 @@ func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScop
 // was observed, and its keys may stand for several spellings of a folder, so
 // nothing ties them to the folder the call ran in. A machine-root touch, or a
 // touch whose remote was marked unknown, loses its identity and, if resolved,
-// becomes unknown; any other remote touch keeps its remote.
+// becomes unknown; any other remote touch keeps its remote. A resolved
+// machine-root touch marked PathExact keeps its identity: its key names one
+// folder spelling, and a local repository is identified by its folder.
 func WithholdLocalTouchEvidence(refs []ProjectReference) {
 	for i := range refs {
-		if refs[i].Identity == nil || refs[i].Identity.Kind != ProjectKindMachineRoot && refs[i].Resolution != ProjectResolutionUnknown {
+		exact := refs[i].PathExact && refs[i].Resolution == ProjectResolutionResolved
+		if refs[i].Identity == nil || exact && refs[i].Identity.Kind == ProjectKindMachineRoot ||
+			refs[i].Identity.Kind != ProjectKindMachineRoot && refs[i].Resolution != ProjectResolutionUnknown {
 			continue
 		}
 		refs[i].LocalAncestorRootKeys = nil

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -73,11 +74,15 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 	t.Cleanup(cancel)
 	var done chan error
 	var process *os.Process
+	var output *syncBuffer
 	if mode == "background" {
 		out, err := exec.CommandContext(processCtx, os.Args[0], append(args, "--background")...).CombinedOutput()
 		require.NoError(t, err, "%s", out)
 	} else {
 		cmd := exec.CommandContext(processCtx, os.Args[0], args...)
+		output = &syncBuffer{}
+		cmd.Stdout = output
+		cmd.Stderr = output
 		configureRestartTestProcess(cmd)
 		require.NoError(t, cmd.Start())
 		process = cmd.Process
@@ -100,6 +105,11 @@ func startRestartFixtureAt(t *testing.T, dataDir, mode string, args ...string) (
 			case <-ctx.Done():
 				assert.Fail(t, "foreground server did not stop")
 			}
+			if t.Failed() && output != nil {
+				if out := output.String(); out != "" {
+					t.Logf("foreground server output:\n%s", out)
+				}
+			}
 		}
 	})
 	return process, done
@@ -120,8 +130,25 @@ func waitForBackgroundLaunchLock(t *testing.T, dataDir string) {
 
 func waitForRestartRuntime(t *testing.T, dataDir string, token ...string) *DaemonRuntime {
 	t.Helper()
+	return waitForFixtureRuntime(t, dataDir, nil, token...)
+}
+
+func waitForFixtureRuntime(t *testing.T, dataDir string, done <-chan error, token ...string) *DaemonRuntime {
+	t.Helper()
 	var rt *DaemonRuntime
-	require.Eventually(t, func() bool { rt = FindDaemonRuntime(t.Context(), dataDir, token...); return rt != nil }, 30*time.Second, 100*time.Millisecond)
+	var exitErr error
+	var exited bool
+	require.Eventually(t, func() bool {
+		select {
+		case exitErr = <-done:
+			exited = true
+			return true
+		default:
+		}
+		rt = FindDaemonRuntime(t.Context(), dataDir, token...)
+		return rt != nil
+	}, 30*time.Second, 100*time.Millisecond)
+	require.False(t, exited, "foreground server exited before publishing its runtime: %v", exitErr)
 	return rt
 }
 
@@ -389,25 +416,52 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 }
 
+// reserveBusyIPv6LoopbackPort holds a non-ephemeral port on IPv6 loopback
+// whose matching IPv4 loopback port is free. Picking below Linux's ephemeral
+// port range (32768-60999) and macOS/Windows's (49152-65535) keeps concurrent
+// test listeners and outbound client sockets from claiming 127.0.0.1:<port>
+// during subprocess startup or self-restart.
+func reserveBusyIPv6LoopbackPort(t *testing.T) int {
+	t.Helper()
+	ipv6Probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 loopback unavailable: %v", err)
+	}
+	require.NoError(t, ipv6Probe.Close())
+
+	const (
+		rangeStart = 20000
+		rangeSpan  = 12000
+	)
+	offset := rand.IntN(rangeSpan)
+	for i := range rangeSpan {
+		port := rangeStart + (offset+i)%rangeSpan
+		blocker, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			_ = blocker.Close()
+			continue
+		}
+		require.NoError(t, probe.Close())
+		t.Cleanup(func() { assert.NoError(t, blocker.Close()) })
+		return port
+	}
+	t.Skip("no non-ephemeral port available on IPv4 loopback while held on IPv6 loopback")
+	return 0
+}
+
 // A restart that moves an explicit port to a busy address must keep the
 // current server: it stops before the replacement binds, so nothing would
 // answer afterward.
 func TestServeRestartRefusesBusyExplicitPortOnNewHost(t *testing.T) {
-	blocker, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "[::1]:0")
-	if err != nil {
-		t.Skipf("IPv6 loopback unavailable: %v", err)
-	}
-	t.Cleanup(func() { assert.NoError(t, blocker.Close()) })
-	port := blocker.Addr().(*net.TCPAddr).Port
-	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err != nil {
-		t.Skipf("port %d is taken on IPv4 loopback: %v", port, err)
-	}
-	require.NoError(t, probe.Close())
+	port := reserveBusyIPv6LoopbackPort(t)
 
 	_, dataDir := isolateServeTestHome(t)
-	startRestartFixtureAt(t, dataDir, "foreground", "--port="+strconv.Itoa(port), "--no-sync")
-	rt := waitForRestartRuntime(t, dataDir)
+	_, done := startRestartFixtureAt(t, dataDir, "foreground", "--port="+strconv.Itoa(port), "--no-sync")
+	rt := waitForFixtureRuntime(t, dataDir, done)
 	require.Equal(t, port, rt.Port)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	path := filepath.Join(dataDir, "config.toml")

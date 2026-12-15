@@ -35,6 +35,7 @@ const (
 	projectIdentityPublicationStateKey     = "project_identity_publication_revision_v3"
 	commitLinksBackfillStateKey            = "pg_commit_links_backfill_v3"
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
+	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
 	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
@@ -417,6 +418,10 @@ func (s *Sync) pushWithOptions(
 		noteFull("backfilling transcript revisions")
 	}
 	commitLinksBackfillNeeded, err := backfillNeeded(ctx, state, commitLinksBackfillStateKey)
+	if err != nil {
+		return result, err
+	}
+	dialogueCopyBackfillNeeded, err := backfillNeeded(ctx, state, dialogueCopyBackfillStateKey)
 	if err != nil {
 		return result, err
 	}
@@ -834,6 +839,9 @@ func (s *Sync) pushWithOptions(
 			if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
 				return result, err
 			}
+			if err := completeBackfill(ctx, state, dialogueCopyBackfillStateKey, dialogueCopyBackfillNeeded, result); err != nil {
+				return result, err
+			}
 		}
 		if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 			return result, err
@@ -859,7 +867,7 @@ func (s *Sync) pushWithOptions(
 		if !full && result.Errors == 0 {
 			if err := s.runTargetedBackfills(
 				ctx, state, markerID, legacyMarkerMachines,
-				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded, dialogueCopyBackfillNeeded,
 				onProgress,
 			); err != nil {
 				return result, err
@@ -1011,6 +1019,9 @@ func (s *Sync) pushWithOptions(
 		if err := completeBackfill(ctx, state, commitLinksBackfillStateKey, commitLinksBackfillNeeded, result); err != nil {
 			return result, err
 		}
+		if err := completeBackfill(ctx, state, dialogueCopyBackfillStateKey, dialogueCopyBackfillNeeded, result); err != nil {
+			return result, err
+		}
 	}
 	if err := completeBackfill(ctx, state, messageDialogueBackfillStateKey, messageDialogueBackfillNeeded, result); err != nil {
 		return result, err
@@ -1037,7 +1048,7 @@ func (s *Sync) pushWithOptions(
 		if !full {
 			if err := s.runTargetedBackfills(
 				ctx, state, markerID, legacyMarkerMachines,
-				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded,
+				externalParentBackfillNeeded, relationshipProvenanceBackfillNeeded, commitLinksBackfillNeeded, dialogueCopyBackfillNeeded,
 				onProgress,
 			); err != nil {
 				return result, err
@@ -4206,21 +4217,22 @@ func bulkInsertMessages(
 			claude_message_id, claude_request_id,
 			source_type, source_subtype, prompt_source, source_uuid,
 			source_parent_uuid, is_sidechain,
-			is_compact_boundary) VALUES `)
-		args := make([]any, 0, len(batch)*30)
+			is_compact_boundary, dialogue_is_content) VALUES `)
+		const columns = 31
+		args := make([]any, 0, len(batch)*columns)
 		for j, m := range batch {
 			if j > 0 {
 				b.WriteByte(',')
 			}
-			p := j*30 + 1
+			p := j*columns + 1
 			fmt.Fprintf(&b,
-				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
+				"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
 				p, p+1, p+2, p+3, p+4,
 				p+5, p+6, p+7, p+8, p+9,
 				p+10, p+11, p+12, p+13, p+14, p+15,
 				p+16, p+17, p+18, p+19, p+20,
 				p+21, p+22, p+23, p+24, p+25, p+26, p+27,
-				p+28, p+29,
+				p+28, p+29, p+30,
 			)
 			ts, err := optionalSQLiteTimestamp(m.Timestamp)
 			if err != nil {
@@ -4235,7 +4247,8 @@ func bulkInsertMessages(
 			// bytes (e.g. raw protobuf fragments), which PG
 			// rejects with SQLSTATE 22021.
 			var dialogue any
-			if stored, _ := db.StoredDialogue(m.Content, m.ThinkingText, m.DialogueText); stored != nil {
+			stored, dialogueIsContent := db.StoredDialogue(m.Content, m.ThinkingText, m.DialogueText)
+			if stored != nil {
 				dialogue = sanitizePG(*stored)
 			}
 			tokenUsage := sanitizePG(string(m.TokenUsage))
@@ -4261,7 +4274,7 @@ func bulkInsertMessages(
 				sanitizePG(m.SourceUUID),
 				sanitizePG(m.SourceParentUUID),
 				m.IsSidechain,
-				m.IsCompactBoundary,
+				m.IsCompactBoundary, dialogueIsContent,
 			)
 		}
 		if _, err := tx.ExecContext(

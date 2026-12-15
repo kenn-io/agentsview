@@ -188,7 +188,6 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 			Primary:    "claude",
 		},
 		CacheEconomics: &db.StatsCacheEconomics{
-			ClaudeOnly: true,
 			CacheHitRatio: db.CacheHitRatioDistribution{
 				Overall: 0.78,
 			},
@@ -218,7 +217,6 @@ func TestPrintStatsHuman_Populated(t *testing.T) {
 			PRsMerged:    &prsMerged,
 		},
 		Outcomes: &db.StatsOutcomes{
-			ClaudeOnly:            true,
 			Success:               280,
 			Failure:               14,
 			Unknown:               28,

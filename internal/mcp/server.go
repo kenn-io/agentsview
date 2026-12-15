@@ -45,8 +45,11 @@ const (
 	ToolGetQualitySignals    = "get_quality_signals"
 	ToolGetTermTrends        = "get_term_trends"
 	ToolSearchDocs           = "search_docs"
+	ToolResolveProject       = "resolve_project"
 	ToolGetFrictionDigest    = "get_friction_digest"
 	ToolListFrictionPatterns = "list_friction_patterns"
+
+	ToolListFrictionErrorGroups = "list_friction_error_groups"
 )
 
 const ToolGetSessionFileReferences = "get_session_file_references"
@@ -241,6 +244,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 			Annotations: readOnly,
 		}, t.listSessions)
 
+		// A listener that requires a token may serve callers on other
+		// machines, and resolution reads this machine's filesystem.
+		if opts.Token == "" {
+			addResolveProjectTool(s, t, readOnly)
+		}
+
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionOverview,
 			Description: "Cheap summary of one session: metadata, the opening user message, and the last few " +
@@ -253,14 +262,9 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: ToolGetMessages,
-		Description: "Read a slice of one session's transcript. Choose linear pagination (from/direction/" +
-			"limit) or a symmetric window centered on an ordinal (around, with before/after sizing each " +
-			"side, default 5; mutually exclusive with from/direction). Defaults return only user and " +
-			"assistant messages, each truncated to 2000 characters; truncated messages are flagged so you " +
-			"can re-fetch with a higher max_chars_per_message. Each page reports how many scanned messages " +
-			"the role/system filter dropped as filtered, so across a full pagination sweep, returned plus " +
-			"filtered messages add up to the session's message_count (which counts all stored messages, " +
-			"system included).",
+		Description: "Read one session's transcript by page or around an ordinal. " +
+			"Use visible text mode to omit inline thinking and tool renderings where available. " +
+			"Follow body_cursor before advancing with next_from.",
 		Annotations: readOnly,
 	}, t.getMessages)
 
@@ -400,6 +404,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"Filter by kind or since (YYYY-MM-DD).",
 			Annotations: readOnly,
 		}, t.listFrictionPatterns)
+		mcp.AddTool(s, &mcp.Tool{
+			Name: ToolListFrictionErrorGroups,
+			Description: "Rank current stored tool failures grouped by normalized error text. Includes call and session counts " +
+				"and the latest failed call's location. Optionally restrict the counts to one session.",
+			Annotations: readOnly,
+		}, t.listFrictionErrorGroups)
 	}
 
 	return s
@@ -410,6 +420,17 @@ func addFileReferencesTool(s *mcp.Server, t *toolset, readOnly *mcp.ToolAnnotati
 	if service.SupportsFileReferences(t.svc) {
 		mcp.AddTool(s, &mcp.Tool{Name: ToolGetSessionFileReferences, Description: "Find exact bytes of session files and images in Docbank by SHA-256. Returns current, prior, and trashed versions, or explicit unavailable evidence.", Annotations: readOnly}, t.fileReferences)
 	}
+}
+
+func addResolveProjectTool(s *mcp.Server, t *toolset, readOnly *mcp.ToolAnnotations) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name: ToolResolveProject,
+		Description: "Resolve an absolute working directory to the project AgentsView records for sessions " +
+			"started there, following linked Git worktrees and this machine's project mapping rules. Pass the " +
+			"returned project_key to list_sessions, search_sessions, or search_content. has_sessions is false " +
+			"when none are recorded yet.",
+		Annotations: readOnly,
+	}, t.resolveProject)
 }
 
 // newHTTPHandler builds the StreamableHTTP handler with its protections.

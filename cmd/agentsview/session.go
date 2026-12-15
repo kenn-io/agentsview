@@ -226,6 +226,9 @@ func resolvePGReadConfig(
 			"pg url not configured; set AGENTSVIEW_PG_URL, use a legacy [pg].url, or configure default_pg with named [pg.NAME] targets",
 		)
 	}
+	if pgCfg.RawTenant != "" && commandPath(cmd.Root(), cmd) == "friction groups" {
+		return config.PGConfig{}, false, errors.New("friction groups does not support hosted PostgreSQL tenants")
+	}
 	return pgCfg, true, nil
 }
 

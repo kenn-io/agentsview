@@ -33,13 +33,15 @@ type testFrictionSignal struct {
 }
 
 type testFrictionDigest struct {
-	Date     string `json:"date"`
-	Revision int    `json:"revision"`
-	WebURL   string `json:"web_url"`
-	Summary  struct {
-		SchemaVersion int                 `json:"schema_version"`
-		Corrections   int                 `json:"corrections"`
-		P0Alerts      map[string][]string `json:"p0_alerts"`
+	Date            string   `json:"date"`
+	Revision        int      `json:"revision"`
+	WebURL          string   `json:"web_url"`
+	SessionsSkipped []string `json:"sessions_skipped"`
+	Summary         struct {
+		SessionsSkipped int                 `json:"sessions_skipped"`
+		SchemaVersion   int                 `json:"schema_version"`
+		Corrections     int                 `json:"corrections"`
+		P0Alerts        map[string][]string `json:"p0_alerts"`
 	} `json:"summary"`
 	Signals     []testFrictionSignal       `json:"signals"`
 	Diagnostics []friction.DiagnosticGroup `json:"diagnostics"`
@@ -70,6 +72,7 @@ func frictionTestSnapshot(date string) review.Snapshot {
 		}},
 		P0Alerts:        map[string][]string{"bash": {"claude:s3", "claude:s1", "claude:s2"}},
 		SessionsScanned: 1,
+		SessionsSkipped: []string{"claude:long"},
 	}
 }
 
@@ -173,9 +176,13 @@ func TestFrictionDigestRoutes(t *testing.T) {
 			s.Agent = "claude"
 			s.FirstMessage = dbtest.Ptr("Fix the flaky login test " + strings.Repeat("x", 400))
 		})
+		dbtest.SeedSession(t, te.db, "claude:long", "project-c", func(s *db.Session) { s.Agent = "claude" })
 		dbtest.SeedSession(t, te.db, "claude:s2", "project-b", func(s *db.Session) { s.Agent = "claude" })
 		require.NoError(t, te.db.RenameSession(t.Context(), "claude:s2", dbtest.Ptr("Renamed session")))
 		got := decode[testFrictionDigest](t, te.get(t, "/base/api/v1/friction/digests/2026-09-14"))
+		assert.Equal(t, []string{"claude:long"}, got.SessionsSkipped)
+		assert.Equal(t, 1, got.Summary.SessionsSkipped)
+		assert.Equal(t, "project-c", got.Sessions["claude:long"].Project)
 		require.Contains(t, got.Sessions, "claude:s1")
 		assert.Equal(t, "project-a", got.Sessions["claude:s1"].Project)
 		assert.True(t, strings.HasPrefix(got.Sessions["claude:s1"].FirstMessage, "Fix the flaky login test"))
@@ -465,6 +472,37 @@ func TestFrictionRunRouteDisabled(t *testing.T) {
 			w := te.post(t, "/api/v1/friction/run", `{}`)
 			assertStatus(t, w, http.StatusServiceUnavailable)
 			assertBodyContains(t, w, "Friction Log is off; "+tc.want)
+		})
+	}
+}
+
+type oldFrictionStore struct{ db.Store }
+
+func (oldFrictionStore) FrictionErrorGroups(context.Context, string, int) ([]db.FrictionErrorGroup, error) {
+	return nil, db.ErrFrictionGroupsUnavailable
+}
+
+func TestFrictionErrorGroupsRoute(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	for _, tt := range []struct {
+		name, query string
+		store       db.Store
+		wantStatus  int
+		wantBody    string
+	}{
+		{"empty", "", d, http.StatusOK, `"groups":[]`},
+		{"max_limit", "?limit=1000", d, http.StatusOK, `"groups":[]`},
+		{"invalid_limit", "?limit=1001", d, http.StatusBadRequest, "limit must be between 1 and 1000"},
+		{"unsupported_backend", "", readOnlyTestStore{d}, http.StatusNotImplemented, "friction error groups are not available from this backend"},
+		{"old_schema", "", oldFrictionStore{d}, http.StatusNotImplemented, db.ErrFrictionGroupsUnavailable.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Config{Host: "127.0.0.1", DataDir: t.TempDir()}
+			app := server.New(cfg, tt.store, nil)
+			te := testEnv{handler: wrapTestHandler(cfg, app.Handler())}
+			w := te.get(t, "/api/v1/friction/groups"+tt.query)
+			assertStatus(t, w, tt.wantStatus)
+			assertBodyContains(t, w, tt.wantBody)
 		})
 	}
 }

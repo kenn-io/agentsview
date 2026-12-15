@@ -97,6 +97,29 @@ describe("parseContent", () => {
     ]);
   });
 
+  function codeBlock(content: string) {
+    return parseContent(content).find((s) => s.type === "code");
+  }
+
+  it.each([
+    [
+      "spaces",
+      "  ```diff\n  -old\n  +new\n     kept\n \tkept\n  ```",
+      "diff",
+      "-old\n+new\n   kept\n\tkept\n",
+    ],
+    ["tabs", "\t```diff\n\t-old\n\t+new\n\t```", "diff", "-old\n+new\n"],
+    [
+      "an info string",
+      "  ```DIFF config.yml\n  -old\n  +new\n  ```",
+      "DIFF config.yml",
+      "-old\n+new\n",
+    ],
+    ["another language", "  ```python\n  print(1)\n  ```", "python", "  print(1)\n"],
+  ])("handles fence indentation with %s", (_name, source, label, content) => {
+    expect(codeBlock(source)).toMatchObject({ label, content });
+  });
+
   it("keeps nested shorter fences inside longer code blocks", () => {
     const content =
       '````markdown\nSome context paragraph.\n\n```qmd\nauthor: "Jane Doe"\n```\n\nMore context here.\n````';

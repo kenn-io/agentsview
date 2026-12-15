@@ -622,7 +622,7 @@
   "shared_no_sessions_in_range": "此範圍內無對話",
   "shared_none": "無",
   "shared_other": "其他",
-  "shared_no_branch": "（無分支）",
+  "shared_no_branch": "（未知分支）",
   "shared_unknown": "未知",
   "analytics_refresh": "重整分析",
   "analytics_export_csv": "匯出 CSV",
@@ -3121,6 +3121,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "超過檢閱上限而略過的工作階段：{count}",
   "friction_clean_title": "未發現摩擦",
   "friction_clean_hint": [
     {

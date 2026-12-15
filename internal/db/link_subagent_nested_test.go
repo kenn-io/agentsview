@@ -1418,6 +1418,11 @@ func TestLinkSubagentSessionsForSessionsPlanIsBatchBounded(t *testing.T) {
 // queryPlanOf returns the EXPLAIN QUERY PLAN detail lines for sql.
 func queryPlanOf(t *testing.T, d *DB, sql string, args ...any) string {
 	t.Helper()
+	return queryPlanDetails(t, d, false, sql, args...)
+}
+
+func queryPlanDetails(t *testing.T, d *DB, topLevelOnly bool, sql string, args ...any) string {
+	t.Helper()
 	rows, err := d.getReader().Query(t.Context(), "EXPLAIN QUERY PLAN "+sql, args...)
 	requireNoError(t, err, "EXPLAIN QUERY PLAN")
 	defer rows.Close()
@@ -1427,7 +1432,9 @@ func queryPlanOf(t *testing.T, d *DB, sql string, args ...any) string {
 		var id, parent, notused int
 		var detail string
 		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
-		details = append(details, detail)
+		if !topLevelOnly || parent == 0 {
+			details = append(details, detail)
+		}
 	}
 	require.NoError(t, rows.Err())
 	return strings.Join(details, "\n")

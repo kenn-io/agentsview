@@ -101,6 +101,7 @@ class SessionsStore {
   // without the id changing.
   activeSessionLoadVersion: number = $state(0);
   activeSessionUsageVersion: number = $state(0);
+  navigationEpoch: number = $state(0);
   childSessions: Map<string, Session> = $state(new Map<string, Session>());
   nextCursor: string | null = $state(null);
   total: number = $state(0);
@@ -245,6 +246,7 @@ class SessionsStore {
   private resetPagination() {
     this.sessions = [];
     this.sidebarIndexIds = new Set();
+    this.sidebarIndexIdsVersion = 0;
     this.invalidateHydratedSessionDetails();
     this.details.clear();
     this.nextCursor = null;
@@ -419,6 +421,7 @@ class SessionsStore {
       this.pruneSidebarHydrationVersions(indexVersion);
       const rows = index.sessions.map((row) => sidebarIndexRowToSession(row));
       this.sidebarIndexIds = new Set(index.sessions.map((row) => row.id));
+      this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
       if (kept && !this.sidebarIndexIds.has(kept.id) && this.activeSession) rows.push(kept);
@@ -468,9 +471,20 @@ class SessionsStore {
   // this.sessions outside this set were appended out of position
   // (see loadSidebarPage / loadMore).
   private sidebarIndexIds: Set<string> = new Set();
+  private sidebarIndexIdsVersion = 0;
   hydratedSessionsByVersion: Map<number, Map<string, Session>> = $state(
     new Map<number, Map<string, Session>>(),
   );
+
+  /** Whether `id` was appended outside the loaded sidebar index pages. */
+  isAppendedSession(id: string): boolean {
+    return (
+      this.sidebarIndexIdsVersion === this.sidebarIndexVersion &&
+      this.sidebarIndexIds.size > 0 &&
+      this.byId.has(id) &&
+      !this.sidebarIndexIds.has(id)
+    );
+  }
 
   private pruneSidebarHydrationVersions(retainVersion: number) {
     for (const version of this.hydratedSessionsByVersion.keys()) {
@@ -1055,6 +1069,7 @@ class SessionsStore {
   }
 
   navigateSession(delta: number, filter?: (s: Session) => boolean) {
+    this.navigationEpoch++;
     const list = filter ? this.sessions.filter(filter) : this.sessions;
     if (list.length === 0) return;
     const idx = list.findIndex((s) => s.id === this.activeSessionId);

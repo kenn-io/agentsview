@@ -640,7 +640,7 @@
   "shared_no_sessions_in_range": "Aralıqda sessiya yoxdur",
   "shared_none": "Yoxdur",
   "shared_other": "Digər",
-  "shared_no_branch": "(budaq yoxdur)",
+  "shared_no_branch": "(naməlum budaq)",
   "shared_unknown": "Naməlum",
   "analytics_refresh": "Analitikanı yenilə",
   "analytics_export_csv": "CSV formatında ixrac et",
@@ -3221,6 +3221,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Yoxlama limitini aşdığı üçün buraxılan sessiyalar: {count}",
   "friction_clean_title": "Sürtünmə tapılmadı",
   "friction_clean_hint": [
     {

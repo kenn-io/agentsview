@@ -2430,6 +2430,8 @@ func TestExtractCandidatesChangedSinceAvoidsSessionScan(t *testing.T) {
 		details = append(details, detail)
 	}
 	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(details, "\n"), "SEARCH s USING INDEX idx_sessions_local_modified",
+		"discovery must use the watermark to limit the session range")
 	for _, detail := range details {
 		assert.NotRegexp(t, `^SCAN s\b`, detail,
 			"a watermarked scan must not walk the whole sessions table; "+

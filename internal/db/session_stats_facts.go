@@ -204,7 +204,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 			facts[id] = f
 		}
 		hit := old[id]
-		root, claude := rootIDs[id], rootIDs[id] && agents[id] == "claude"
+		root := rootIDs[id]
 		if hit != nil && hit.revision == f.revision {
 			facts[id] = hit
 			publish = append(publish, hit)
@@ -217,7 +217,7 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 		if root {
 			rootMiss = append(rootMiss, id)
 		}
-		if claude {
+		if root && agents[id] == "claude" {
 			claudeMiss = append(claudeMiss, id)
 		}
 		publish = append(publish, f)
@@ -235,25 +235,30 @@ func (db *DB) readSessionStatsFacts(ctx context.Context, filter StatsFilter, fro
 			addSessionVelocity([]*velocityAccumulator{&facts.session(id).velocity}, ComputeSessionVelocity(msgs[id]), 0)
 		}
 	}
-	if len(claudeMiss) > 0 {
+	// Cache economics covers every agent's root sessions; adoption counts
+	// Claude Code tool names, so it reads only Claude sessions.
+	if len(rootMiss) > 0 {
 		pricing, e := db.loadPricingMapFrom(ctx, tx)
 		if e != nil {
 			return nil, nil, nil, e
 		}
 		resolver := export.NewPricingResolver(pricing)
 		cache := map[string]*sessionCacheTotals{}
-		err = queryChunked(claudeMiss, func(chunk []string) error {
-			if e := accumulateCacheTotals(ctx, tx, chunk, resolver, cache); e != nil {
-				return e
-			}
-			return accumulateAdoption(ctx, tx, chunk, facts)
+		err = queryChunked(rootMiss, func(chunk []string) error {
+			return accumulateCacheTotals(ctx, tx, chunk, resolver, cache)
 		})
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		for _, id := range claudeMiss {
+		for _, id := range rootMiss {
 			facts.session(id).cache = cache[id]
 		}
+	}
+	err = queryChunked(claudeMiss, func(chunk []string) error {
+		return accumulateAdoption(ctx, tx, chunk, facts)
+	})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, nil, nil, err

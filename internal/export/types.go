@@ -162,6 +162,9 @@ type ProjectReference struct {
 	Checkout              CheckoutReference `json:"checkout"`
 	LocalAncestorRootKeys []string          `json:"local_ancestor_root_keys,omitempty"`
 	ReadOnly              bool              `json:"read_only,omitzero"`
+	// PathExact marks a touch whose folder key keeps the folder's exact
+	// spelling, so reports can count it under its local repository.
+	PathExact bool `json:"path_exact,omitzero"`
 	// PathWithheld marks a session whose recorded folder was blanked because
 	// it is unverified. Reporting still treats it as the session's own evidence.
 	PathWithheld bool `json:"-"`
@@ -179,6 +182,9 @@ type ProjectMapEntry struct {
 	ProjectKey   string            `json:"-"`
 	Resolution   ProjectResolution `json:"resolution"`
 	Identity     *ProjectIdentity  `json:"identity,omitempty"`
+	// StartFolderOnly is set only on request: every contributor started in a
+	// requested folder. Absent means not proven.
+	StartFolderOnly bool `json:"start_folder_only,omitzero"`
 }
 
 type ProjectIdentityInput struct {

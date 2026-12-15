@@ -64,6 +64,7 @@ func jointReportingHour(
 	sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry,
 	references map[string]export.ProjectReference,
 	projectKeys []string,
+	startedHere func(id string) bool,
 ) (*export.ReportingJoint, error) {
 	states := make(map[reportingCellKey]*reportingCellState)
 	contributors := make(map[string]bool)
@@ -142,7 +143,7 @@ func jointReportingHour(
 	keys := slices.Clone(projectKeys)
 	slices.Sort(keys)
 	joint := &export.ReportingJoint{ProjectKeys: slices.Compact(keys), Cells: make([]export.ReportingCell, 0, len(states))}
-	joint.Projects = reportingProjectEvidence(contributors, sessions, projects, references)
+	joint.Projects = reportingProjectEvidence(contributors, sessions, projects, references, startedHere)
 	for _, state := range states {
 		state.cell.Usage = export.ReportingUsageTotals{
 			InputTokens: state.usage.inputTokens, OutputTokens: state.usage.outputTokens,

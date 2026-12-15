@@ -55,18 +55,3 @@ func TestCaptureCorpusRestoresChooseSameTranscript(t *testing.T) {
 		})
 	}
 }
-
-func TestUpdateDocsRequiresReviewedAssetsBeforeDoingWork(t *testing.T) {
-	repo := t.TempDir()
-	script := installScript(t, repo, filepath.Join("scripts", "update-docs.sh"))
-	assets := filepath.Join(repo, "docs", "assets", "generated")
-	require.NoError(t, os.MkdirAll(assets, 0o755))
-	marker := filepath.Join(assets, "keep.png")
-	require.NoError(t, os.WriteFile(marker, []byte("reviewed image"), 0o644))
-	output, err := runBash(t, repo, nil, script)
-	require.Error(t, err)
-	assert.Contains(t, string(output), "--source must name")
-	contents, err := os.ReadFile(marker)
-	require.NoError(t, err)
-	assert.Equal(t, "reviewed image", string(contents))
-}

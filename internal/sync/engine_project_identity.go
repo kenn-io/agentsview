@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,16 +123,29 @@ func (e *Engine) projectIdentityObservationForWrite(
 }
 
 // Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
-func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+func (e *Engine) projectIdentityObservationForFullParse(ctx context.Context, pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		obs = e.withSourceRecordedRoot(obs, pw, s)
+		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {
+			if reader, ok := e.archiveStore.(interface {
+				ListSessionProjectIdentitySnapshotsByID(context.Context, []string) (map[string]export.ProjectIdentityObservation, error)
+			}); ok {
+				if snaps, err := reader.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID}); err == nil {
+					if oldSnap, ok := snaps[s.ID]; ok && oldSnap.CheckoutState != "" && oldSnap.CheckoutState != export.CheckoutUnknown {
+						obs.CheckoutState = oldSnap.CheckoutState
+						obs.GitBranch = oldSnap.GitBranch
+					}
+				}
+			}
+		}
 	}
 	return obs, ok
 }
 
 // withSourceRecordedRoot marks the observation's root verified when the
-// source recorded that same folder. With no checkout on disk, the root the
+// source recorded that same folder, or for Claude, Codex, and Antigravity CLI
+// a folder inside it. With no checkout on disk, the root the
 // source recorded stands in for the repository. A Grok linked worktree keeps
 // its link only when its recorded root and checkout are the ones on disk.
 func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
@@ -155,27 +169,35 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 	if exact && !obs.PathExact && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, obs.RootPath) {
 		recorded, recordedErr := evalSymlinks(root)
 		discovered, discoveredErr := evalSymlinks(obs.RootPath)
-		obs.PathExact = recordedErr == nil && discoveredErr == nil && recorded == discovered
+		obs.PathExact = recordedErr == nil && discoveredErr == nil &&
+			(recorded == discovered || parser.AgentType(s.Agent) != parser.AgentGrok && lexicalPathContains(discovered, recorded))
 	}
 	return obs
 }
 
 // sourceRecordedRoot returns the root the source recorded for the stored cwd,
 // the repository it names, and whether the source proves that root. Grok
-// records the git root holding the cwd. Claude and Codex record only the cwd,
-// which can sit inside a checkout, so it stands as the root.
+// records the git root holding the cwd. Claude, Codex, and Antigravity CLI
+// record only the cwd, which can sit inside a checkout, so it stands as the
+// root. Antigravity CLI's cwd is recorded only when its source resolved it; a
+// folder guessed from history is not.
 func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
-	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+	agent := parser.AgentType(s.Agent)
+	recorded := pw.sourceCwdResolution.State == parser.SourceCwdUnspecified
+	if agent == parser.AgentAntigravityCLI {
+		recorded = pw.sourceCwdResolution.State == parser.SourceCwdResolved && pw.sourceCwdResolution.Path == s.Cwd
+	}
+	if !recorded || pw.sess.Cwd != s.Cwd {
 		return s.Cwd, "", false
 	}
-	switch parser.AgentType(s.Agent) {
+	switch agent {
 	case parser.AgentGrok:
 		root = pw.sess.SourceRootPath
 		rel, err := filepath.Rel(root, s.Cwd)
 		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return root, root, true
 		}
-	case parser.AgentClaude, parser.AgentCodex:
+	case parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI:
 		_, exact = export.NormalizeStoredRootPath(s.Cwd)
 	default:
 	}
@@ -598,6 +620,17 @@ func repositoryPathForGitContext(
 	return filepath.Clean(repositoryPath)
 }
 
+const maxGitHEADBytes = 4 << 10
+
+func hasASCIIControlByte(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func readGitCheckout(
 	gitDir string, mayProbe func(string) bool,
 ) (export.CheckoutState, string) {
@@ -610,17 +643,26 @@ func readGitCheckout(
 	if !mayProbe(headPath) {
 		return export.CheckoutUnknown, ""
 	}
-	data, err := os.ReadFile(headPath)
+	f, err := os.Open(headPath)
 	if err != nil {
+		return export.CheckoutUnknown, ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitHEADBytes+1))
+	if err != nil || len(data) > maxGitHEADBytes {
 		return export.CheckoutUnknown, ""
 	}
 	head := strings.TrimSpace(string(data))
 	const branchPrefix = "ref: refs/heads/"
 	if after, ok := strings.CutPrefix(head, branchPrefix); ok {
+		if hasASCIIControlByte(after) {
+			return export.CheckoutUnknown, ""
+		}
 		branch := strings.TrimSpace(after)
 		if branch != "" {
 			return export.CheckoutBranch, branch
 		}
+		return export.CheckoutUnknown, ""
 	}
 	if head != "" {
 		return export.CheckoutDetached, ""

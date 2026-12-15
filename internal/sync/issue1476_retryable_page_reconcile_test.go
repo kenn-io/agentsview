@@ -735,31 +735,16 @@ func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
 	assert.Equal(t, "archived message", messages[0].Content)
 }
 
-type yieldReconciliationSpool struct{ reconciliationSpoolStore }
-
-func (s *yieldReconciliationSpool) Page(ctx context.Context, cursor reconciliationCursor, limit int) ([]reconciliationCandidate, error) {
-	handoffPassFrom(ctx).yielded.Store(true)
-	return s.reconciliationSpoolStore.Page(ctx, cursor, limit)
-}
-
-func TestIssue1476YieldedFileAndDeferredRetriesRetainRoots(t *testing.T) {
+func TestIssue1476FailedAndDeferredRetriesUsePaths(t *testing.T) {
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	failed := fixture.sources[0].DisplayPath
 	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
-	factory := fixture.engine.reconciliationSpoolFactory
-	fixture.engine.reconciliationSpoolFactory = func(ctx context.Context, path string) (reconciliationSpoolStore, error) {
-		spool, err := factory(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		return &yieldReconciliationSpool{spool}, nil
-	}
 	err := fixture.engine.ReconcileStartupWatchRoots(t.Context(), []string{fixture.root}, false)
 	var incomplete *incompleteReconciliationError
 	require.ErrorAs(t, err, &incomplete)
-	assert.True(t, incomplete.ReconciliationRetryYieldOnly())
+	assert.False(t, incomplete.ReconciliationRetryYieldOnly())
 	assert.Positive(t, incomplete.deferred)
-	assert.Equal(t, []string{fixture.root}, incomplete.ReconciliationRetryRoots())
+	assert.Empty(t, incomplete.ReconciliationRetryRoots())
 	assert.Contains(t, incomplete.ReconciliationRetryPaths(), failed)
 	assert.Contains(t, incomplete.ReconciliationRetryPaths(), fixture.deferredPath)
 }

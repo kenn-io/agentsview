@@ -426,6 +426,7 @@ func frictionRunErrorText(body []byte) string {
 func frictionRunLine(r frictionRunReport) (string, error) {
 	var s struct {
 		SessionsScanned int                 `json:"sessions_scanned"`
+		SessionsSkipped int                 `json:"sessions_skipped"`
 		Corrections     int                 `json:"corrections"`
 		Errors          int                 `json:"errors"`
 		Workarounds     int                 `json:"workarounds"`
@@ -446,14 +447,18 @@ func frictionRunLine(r frictionRunReport) (string, error) {
 			state = "not written; " + frictionPendingNote(r.Pending)
 		}
 	}
+	skipped := ""
+	if s.SessionsSkipped > 0 {
+		skipped = fmt.Sprintf(", %d skipped (over review budget)", s.SessionsSkipped)
+	}
 	diagnosticCount := ""
 	if s.Diagnostics > 0 {
 		diagnosticCount = fmt.Sprintf(", %d diagnostic(s)", s.Diagnostics)
 	}
 	return fmt.Sprintf(
-		"%s: %d session(s) scanned;\n  %d correction(s), %d error(s), %d workaround(s), "+
+		"%s: %d session(s) scanned%s;\n  %d correction(s), %d error(s), %d workaround(s), "+
 			"%d deferral(s), %d pattern(s), %d frustration(s), %d interruption(s)%s; %d P0 alert(s) (%s)",
-		r.Date, s.SessionsScanned, s.Corrections, s.Errors, s.Workarounds,
+		r.Date, s.SessionsScanned, skipped, s.Corrections, s.Errors, s.Workarounds,
 		s.Deferrals, s.Patterns, s.Frustrations, s.Interruptions, diagnosticCount, len(s.P0Alerts), state,
 	), nil
 }

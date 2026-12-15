@@ -346,8 +346,9 @@ On the machine that owns the sessions, go to **Settings â†’ Search by meaning â†
 Turn on** to approve the download and build the local index without restarting.
 To set it up from the CLI instead, follow these steps:
 
-1. Build the local index. AgentsView discovers Ollama with Nomic or uses Kit's
-   shared local server. For other providers, see
+1. Build the local index. AgentsView uses Kit's shared local server with
+   Granite 30M by default; an explicit Nomic recipe can also use a running
+   Ollama server. For other providers, see
    [Enabling `[vector]`](/docs/semantic-search/#enabling-vector). The CLI asks
    before the first download, and declining stops the download and build.
    Passing `--yes` skips rebuild confirmation but does not approve this

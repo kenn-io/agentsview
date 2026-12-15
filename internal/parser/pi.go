@@ -252,6 +252,22 @@ func parsePiLikeSessionContext(
 			}
 			ordinal++
 
+		case "usage":
+			// Model requests outside the conversation, such as cache
+			// warming. Pi hides them from the tree but counts their usage.
+			sourceParentUUID := resolveVisibleAncestor(parentID)
+			if entryID != "" {
+				visibleAncestorByID[entryID] = sourceParentUUID
+			}
+			msg, ok := parsePiUsageEntry(
+				line, ordinal, entryID, sourceParentUUID,
+			)
+			if !ok {
+				continue
+			}
+			messages = append(messages, msg)
+			ordinal++
+
 		case "session_info":
 			if entryID != "" {
 				visibleAncestorByID[entryID] = resolveVisibleAncestor(
@@ -780,6 +796,23 @@ func parsePiToolResultMessage(
 			},
 		},
 	}
+}
+
+// parsePiUsageEntry returns the hidden usage row for a Pi usage entry, which
+// records a model request that is not an assistant message, such as a cache
+// warm. Pi writes the entry's model and usage on every entry.
+func parsePiUsageEntry(
+	line string, ordinal int, sourceUUID, sourceParentUUID string,
+) (ParsedMessage, bool) {
+	pm := ParsedMessage{
+		Ordinal:          ordinal,
+		SourceUUID:       sourceUUID,
+		SourceParentUUID: sourceParentUUID,
+		Timestamp:        piTimestamp(line),
+		Model:            gjson.Get(line, "model").Str,
+	}
+	applyPiUsage(&pm, gjson.Get(line, "usage"))
+	return usageOnlyMessage(pm)
 }
 
 func parsePiCompactionMessage(

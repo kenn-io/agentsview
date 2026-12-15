@@ -28,6 +28,7 @@ type snapshotWire struct {
 	Spend           *spendWire          `json:"spend"`
 	ArchiveSpend    *archiveWire        `json:"archive_spend"`
 	SessionsScanned int                 `json:"sessions_scanned"`
+	SessionsSkipped []string            `json:"sessions_skipped,omitempty"`
 }
 
 type signalWire struct {
@@ -138,6 +139,7 @@ func EncodeSnapshot(s Snapshot) ([]byte, error) {
 	w := snapshotWire{
 		Date: s.Date, Timezone: s.Timezone, RulesVersion: s.RulesVersion,
 		Signals: make([]signalWire, 0, len(s.Signals)), P0Alerts: s.P0Alerts, SessionsScanned: s.SessionsScanned,
+		SessionsSkipped: s.SessionsSkipped,
 	}
 	for _, sig := range s.Signals {
 		sw := signalWire{
@@ -182,7 +184,7 @@ func DecodeSnapshot(b []byte) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("decoding friction snapshot: %w", err)
 	}
 	s := Snapshot{
-		Date: w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, Timezone: w.Timezone, RulesVersion: w.RulesVersion,
+		Date: w.Date, P0Alerts: w.P0Alerts, SessionsScanned: w.SessionsScanned, SessionsSkipped: w.SessionsSkipped, Timezone: w.Timezone, RulesVersion: w.RulesVersion,
 	}
 	for _, sw := range w.Signals {
 		sig := friction.Signal{

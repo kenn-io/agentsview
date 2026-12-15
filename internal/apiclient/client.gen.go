@@ -1000,6 +1000,50 @@ func (o *GetAPIV1FrictionFindingsRequestOptions) GetHeader() (map[string]string,
 	return nil, nil
 }
 
+// GetAPIV1FrictionGroupsRequestOptions is the options needed to make a request to GetAPIV1FrictionGroups.
+type GetAPIV1FrictionGroupsRequestOptions struct {
+	Query *GetAPIV1FrictionGroupsQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1FrictionGroupsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetAPIV1FrictionPatternsRequestOptions is the options needed to make a request to GetAPIV1FrictionPatterns.
 type GetAPIV1FrictionPatternsRequestOptions struct {
 	Query *GetAPIV1FrictionPatternsQuery
@@ -1376,6 +1420,50 @@ func (o *GetAPIV1ProjectsRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *GetAPIV1ProjectsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// GetAPIV1ProjectsResolveRequestOptions is the options needed to make a request to GetAPIV1ProjectsResolve.
+type GetAPIV1ProjectsResolveRequestOptions struct {
+	Query *GetAPIV1ProjectsResolveQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1ProjectsResolveRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1ProjectsResolveRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
@@ -6474,6 +6562,7 @@ type ClientInterface interface {
 	GetAPIV1FrictionDigestsDateWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateResp, error)
 	GetAPIV1FrictionDigestsDateMdWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateMdRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateMdResp, error)
 	GetAPIV1FrictionFindingsWithResponse(ctx context.Context, options *GetAPIV1FrictionFindingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionFindingsResp, error)
+	GetAPIV1FrictionGroupsWithResponse(ctx context.Context, options *GetAPIV1FrictionGroupsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionGroupsResp, error)
 	GetAPIV1FrictionPatternsWithResponse(ctx context.Context, options *GetAPIV1FrictionPatternsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionPatternsResp, error)
 	DeleteAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *DeleteAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteAPIV1FrictionPatternsFingerprintIssueResp, error)
 	PostAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *PostAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionPatternsFingerprintIssueResp, error)
@@ -6485,6 +6574,7 @@ type ClientInterface interface {
 	GetAPIV1MachinesWithResponse(ctx context.Context, options *GetAPIV1MachinesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1MachinesResp, error)
 	GetAPIV1MemoryStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1MemoryStatusResp, error)
 	GetAPIV1ProjectsWithResponse(ctx context.Context, options *GetAPIV1ProjectsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResp, error)
+	GetAPIV1ProjectsResolveWithResponse(ctx context.Context, options *GetAPIV1ProjectsResolveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResolveResp, error)
 	PostAPIV1PushClickhouseWithResponse(ctx context.Context, options *PostAPIV1PushClickhouseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushClickhouseResp, error)
 	PostAPIV1PushClickhouseStreamWithResponse(ctx context.Context, options *PostAPIV1PushClickhouseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushClickhouseResp, error)
 	PostAPIV1PushPgWithResponse(ctx context.Context, options *PostAPIV1PushPgRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1PushPgResp, error)
@@ -12293,6 +12383,229 @@ func (c *Client) GetAPIV1FrictionFindingsWithResponse(ctx context.Context, optio
 	}
 }
 
+// GetAPIV1FrictionGroups List friction error groups
+func (c *Client) GetAPIV1FrictionGroupsWithResponse(ctx context.Context, options *GetAPIV1FrictionGroupsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionGroupsResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/friction/groups",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/friction/groups")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1FrictionGroupsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1FrictionGroupsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1FrictionGroupsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1FrictionGroupsErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1FrictionGroupsErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1FrictionGroupsErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1FrictionGroupsErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1FrictionGroupsErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1FrictionGroupsErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1FrictionGroupsErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1FrictionGroupsErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1FrictionGroupsErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1FrictionGroupsErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetAPIV1FrictionPatterns List friction patterns
 func (c *Client) GetAPIV1FrictionPatternsWithResponse(ctx context.Context, options *GetAPIV1FrictionPatternsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionPatternsResp, error) {
 	var err error
@@ -14453,6 +14766,229 @@ func (c *Client) GetAPIV1ProjectsWithResponse(ctx context.Context, options *GetA
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1ProjectsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetAPIV1ProjectsResolve Resolve a directory to its project
+func (c *Client) GetAPIV1ProjectsResolveWithResponse(ctx context.Context, options *GetAPIV1ProjectsResolveRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1ProjectsResolveResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/projects/resolve",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/projects/resolve")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1ProjectsResolveResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1ProjectsResolveResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1ProjectsResolveErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1ProjectsResolveErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1ProjectsResolveErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1ProjectsResolveErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1ProjectsResolveErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1ProjectsResolveErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1ProjectsResolveErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1ProjectsResolveErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1ProjectsResolveErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1ProjectsResolveErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1ProjectsResolveErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1ProjectsResolveErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -25876,6 +26412,14 @@ type GetAPIV1FrictionFindingsQuery struct {
 	Cursor *string `json:"cursor,omitempty"`
 }
 
+type GetAPIV1FrictionGroupsQuery struct {
+	// SessionID Only count calls in this session
+	SessionID *string `json:"session_id,omitempty"`
+
+	// Limit Maximum groups, 1-1000 (default 100)
+	Limit *int64 `json:"limit,omitempty"`
+}
+
 type GetAPIV1FrictionPatternsQuery struct {
 	// Kind correction, error, workaround, deferral, pattern, frustration or interruption
 	Kind *string `json:"kind,omitempty"`
@@ -25927,6 +26471,15 @@ type GetAPIV1ProjectsQuery struct {
 
 	// IncludeAutomated Include automated sessions
 	IncludeAutomated *bool `json:"include_automated,omitempty"`
+}
+
+type GetAPIV1ProjectsResolveQuery struct {
+	// Cwd Absolute directory on the server's machine
+	Cwd string `json:"cwd" validate:"required"`
+}
+
+func (g GetAPIV1ProjectsResolveQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
 type GetAPIV1RecallEntriesQuery struct {
@@ -25989,6 +26542,9 @@ type GetAPIV1SearchQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
 
 	// Sort Sort order
 	Sort *GetAPIV1SearchQuerySort `json:"sort,omitempty"`
@@ -26075,6 +26631,9 @@ type GetAPIV1SearchContentQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
 
 	// ExcludeProject Exclude a project
 	ExcludeProject *string `json:"exclude_project,omitempty"`
@@ -26431,6 +26990,9 @@ type GetAPIV1SessionsQuery struct {
 	// Descending Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix
 	Descending *bool `json:"descending,omitempty"`
 
+	// ProjectKey Filter by an opaque project key from /api/v1/projects/resolve; cannot be combined with project
+	ProjectKey *string `json:"project_key,omitempty"`
+
 	// Model Keep sessions with a message or usage event recorded under this exact model name at any time in the session; date filters select sessions by activity, not by when the model was used; applies to /api/v1/sessions, not /api/v1/sessions/sidebar-index
 	Model *string `json:"model,omitempty"`
 
@@ -26493,6 +27055,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDialogue Include classified dialogue text keyed by message ordinal
+	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
+
 	// CompactBoundary Only compact boundary messages
 	CompactBoundary *bool `json:"compact_boundary,omitempty"`
 
@@ -27648,6 +28213,30 @@ type GetAPIV1FrictionFindingsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1FrictionFindingsErrorResponseJSON504 = APIErrorResponse
 
+type GetAPIV1FrictionGroupsResponse = FrictionErrorGroupsResponse
+
+type GetAPIV1FrictionGroupsErrorResponse = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON504 = APIErrorResponse
+
 type GetAPIV1FrictionPatternsResponse = FrictionPatternsResponse
 
 type GetAPIV1FrictionPatternsErrorResponse = APIErrorResponse
@@ -27882,6 +28471,30 @@ type GetAPIV1ProjectsErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1ProjectsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1ProjectsErrorResponseJSON504 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveResponse = service.ProjectResolution
+
+type GetAPIV1ProjectsResolveErrorResponse = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1ProjectsResolveErrorResponseJSON504 = APIErrorResponse
 
 type PostAPIV1PushClickhouseResponse = map[string]any
 
@@ -29524,6 +30137,24 @@ type GetAPIV1FrictionFindingsResp struct {
 	JSON504      *GetAPIV1FrictionFindingsErrorResponseJSON504
 }
 
+type GetAPIV1FrictionGroupsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1FrictionGroupsResponse
+	JSON400      *GetAPIV1FrictionGroupsErrorResponse
+	JSON401      *GetAPIV1FrictionGroupsErrorResponseJSON
+	JSON403      *GetAPIV1FrictionGroupsErrorResponseJSON403
+	JSON404      *GetAPIV1FrictionGroupsErrorResponseJSON404
+	JSON409      *GetAPIV1FrictionGroupsErrorResponseJSON409
+	JSON422      *GetAPIV1FrictionGroupsErrorResponseJSON422
+	JSON500      *GetAPIV1FrictionGroupsErrorResponseJSON500
+	JSON501      *GetAPIV1FrictionGroupsErrorResponseJSON501
+	JSON502      *GetAPIV1FrictionGroupsErrorResponseJSON502
+	JSON503      *GetAPIV1FrictionGroupsErrorResponseJSON503
+	JSON504      *GetAPIV1FrictionGroupsErrorResponseJSON504
+}
+
 type GetAPIV1FrictionPatternsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -29699,6 +30330,24 @@ type GetAPIV1ProjectsResp struct {
 	JSON502      *GetAPIV1ProjectsErrorResponseJSON502
 	JSON503      *GetAPIV1ProjectsErrorResponseJSON503
 	JSON504      *GetAPIV1ProjectsErrorResponseJSON504
+}
+
+type GetAPIV1ProjectsResolveResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1ProjectsResolveResponse
+	JSON400      *GetAPIV1ProjectsResolveErrorResponse
+	JSON401      *GetAPIV1ProjectsResolveErrorResponseJSON
+	JSON403      *GetAPIV1ProjectsResolveErrorResponseJSON403
+	JSON404      *GetAPIV1ProjectsResolveErrorResponseJSON404
+	JSON409      *GetAPIV1ProjectsResolveErrorResponseJSON409
+	JSON422      *GetAPIV1ProjectsResolveErrorResponseJSON422
+	JSON500      *GetAPIV1ProjectsResolveErrorResponseJSON500
+	JSON501      *GetAPIV1ProjectsResolveErrorResponseJSON501
+	JSON502      *GetAPIV1ProjectsResolveErrorResponseJSON502
+	JSON503      *GetAPIV1ProjectsResolveErrorResponseJSON503
+	JSON504      *GetAPIV1ProjectsResolveErrorResponseJSON504
 }
 
 type PostAPIV1PushClickhouseResp struct {
@@ -31488,6 +32137,8 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
+type DBFrictionErrorGroup = db.FrictionErrorGroup
+
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`
 	MessageOrdinal int64 `json:"message_ordinal"`
@@ -32837,6 +33488,7 @@ type FrictionDigestResponse struct {
 	RulesVersion    string                     `json:"rules_version" validate:"required"`
 	Sessions        map[string]FrictionSession `json:"sessions"`
 	SessionsScanned int64                      `json:"sessions_scanned"`
+	SessionsSkipped []string                   `json:"sessions_skipped,omitempty"`
 	Signals         []FrictionSignal           `json:"signals" validate:"required"`
 	Summary         FrictionSummary            `json:"summary"`
 	Timezone        string                     `json:"timezone" validate:"required"`
@@ -32933,6 +33585,28 @@ func (f FrictionDigestsResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Digests[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type FrictionErrorGroupsResponse struct {
+	Groups []DBFrictionErrorGroup `json:"groups" validate:"required"`
+}
+
+func (f FrictionErrorGroupsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.Groups, "required"); err != nil {
+		errors = errors.Append("Groups", err)
+	}
+	for i, item := range f.Groups {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Groups[%d]", i), err)
 			}
 		}
 	}
@@ -33341,6 +34015,7 @@ type FrictionSummary struct {
 	Patterns        int64               `json:"patterns"`
 	SchemaVersion   int64               `json:"schema_version"`
 	SessionsScanned int64               `json:"sessions_scanned"`
+	SessionsSkipped *int64              `json:"sessions_skipped,omitempty"`
 	Workarounds     int64               `json:"workarounds"`
 }
 
@@ -34245,6 +34920,8 @@ func (s ServiceMemoryVectorStatus) Validate() error {
 }
 
 type ServiceMessageList = service.MessageList
+
+type ServiceProjectResolution = service.ProjectResolution
 
 type ServiceRecallContextMeta struct {
 	EntryCount                        int64               `json:"entry_count"`

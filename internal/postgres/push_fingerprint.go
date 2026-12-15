@@ -905,8 +905,8 @@ func pushMessageDialogueQuery(
 	out map[string]string,
 ) pgBatchQuery {
 	return pgBatchQuery{
-		sql: `SELECT session_id, ordinal, sha256(convert_to(dialogue_text, 'UTF8'))
-        FROM messages WHERE session_id = ANY($1) AND dialogue_text IS NOT NULL
+		sql: `SELECT session_id, ordinal, sha256(convert_to(COALESCE(dialogue_text, content), 'UTF8'))
+        FROM messages WHERE session_id = ANY($1) AND (dialogue_text IS NOT NULL OR dialogue_is_content)
         ORDER BY session_id, ordinal`,
 		args: []any{sessionIDs},
 		scan: func(rows pgRows) error {

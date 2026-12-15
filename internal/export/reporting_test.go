@@ -233,3 +233,39 @@ func TestReportingCursorEventsSortByConversation(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, first.Digest, changed.Digest)
 }
+
+func TestReportingStartFolderCanonicalProject(t *testing.T) {
+	entry := ProjectMapEntry{DisplayLabel: "example", Resolution: ProjectResolutionUnknown}
+	got, err := MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown"}`, string(got))
+	entry.StartFolderOnly = true
+	got, err = MarshalCanonical(entry)
+	require.NoError(t, err)
+	assert.Equal(t, `{"display_label":"example","resolution":"unknown","start_folder_only":true}`, string(got))
+}
+
+func TestReportingStartFolderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		schema  int
+		machine bool
+		folders []string
+		message string
+	}{
+		{"schema", 8, true, []string{"/home/example"}, "requires --schema-version 9 and --by-machine"},
+		{"machine", 9, false, []string{"/home/example"}, "requires --schema-version 9 and --by-machine"},
+		{"empty", 9, true, []string{""}, "non-empty UTF-8 path"},
+		{"invalid", 9, true, []string{string([]byte{0xff})}, "non-empty UTF-8 path"},
+		{"valid", 9, true, []string{"/home/example"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateReportingStartFolders(tc.schema, tc.machine, tc.folders)
+			if tc.message == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.message)
+			}
+		})
+	}
+}
