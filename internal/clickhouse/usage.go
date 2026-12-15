@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/readbase"
+	"go.kenn.io/agentsview/internal/timeutil"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/ext"
@@ -439,11 +440,34 @@ func chUsageLocalDateSQL(f db.UsageFilter) (string, any) {
 	return chUsageLocalDateOf(f, "ts IS NULL", "ts")
 }
 
-// chUsageLocalDateOf renders the local calendar date of the timestamp tsExpr
-// under f, or ” where isNull holds.
+// chUsageLocalDateOf dates both raw rows and UTC rollup buckets. A wall
+// date needs correction only between a rollback across midnight and the
+// second midnight. Keep the normal expression for all other instants.
 func chUsageLocalDateOf(f db.UsageFilter, isNull, tsExpr string) (string, any) {
 	if f.Timezone != "" {
-		return "if(" + isNull + ", '', formatDateTime(" + tsExpr + ", '%Y-%m-%d', ?))", f.Timezone
+		wall := "formatDateTime(" + tsExpr + ", '%Y-%m-%d', ?)"
+		var cases strings.Builder
+		loc := f.Location()
+		// Walk the transition table over ClickHouse's DateTime64 range.
+		for at := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC); at.Year() < 2300; {
+			_, start := at.In(loc).ZoneBounds()
+			if start.IsZero() || !start.After(at) {
+				break
+			}
+			at = start
+			report := timeutil.ReportDate(start, loc)
+			if report.String() == start.Format(time.DateOnly) {
+				continue
+			}
+			// The second midnight uses the offset after the rollback.
+			_, offset := start.Zone()
+			end := report.In(time.UTC).Unix() - int64(offset)
+			fmt.Fprintf(&cases, "%[1]s >= toDateTime64(%[2]d, 0, 'UTC') AND %[1]s < toDateTime64(%[3]d, 0, 'UTC'), '%[4]s', ", tsExpr, start.Unix(), end, report.String())
+		}
+		if cases.Len() > 0 {
+			wall = "multiIf(" + cases.String() + wall + ")"
+		}
+		return "if(" + isNull + ", '', " + wall + ")", f.Timezone
 	}
 	return "if(" + isNull + ", '', formatDateTime(" + tsExpr + " + toIntervalSecond(?), '%Y-%m-%d', 'UTC'))", chUsageFixedOffset(f)
 }

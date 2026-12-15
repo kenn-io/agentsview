@@ -6065,3 +6065,27 @@ func TestCursorUsageConversationsUsesIndex(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup"), plan)
 	assert.NotContains(t, plan, "SCAN cursor_usage_events", plan)
 }
+
+func TestGetDailyUsageAcrossMidnightRollback(t *testing.T) {
+	d := testDB(t)
+	// At 00:01 the clock returned to 23:01. The second message still
+	// belongs to the day that started at the first midnight (02:30 UTC).
+	insertSession(t, d, "rollback", "test", func(s *Session) {
+		s.StartedAt = new("2010-11-07T02:29:59Z")
+	})
+	insertMessages(t, d,
+		Message{SessionID: "rollback", Ordinal: 0, Role: "assistant", Timestamp: "2010-11-07T02:29:59Z", Model: "test", TokenUsage: []byte(`{"input_tokens":3}`)},
+		Message{SessionID: "rollback", Ordinal: 1, Role: "assistant", Timestamp: "2010-11-07T02:45:00Z", Model: "test", TokenUsage: []byte(`{"input_tokens":7}`)},
+	)
+	for _, tc := range []struct {
+		date   string
+		tokens int
+	}{{"2010-11-07", 7}, {"2010-11-06", 3}} {
+		f := UsageFilter{From: tc.date, To: tc.date, Timezone: "America/St_Johns"}
+		got, err := d.GetDailyUsage(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, got.Daily, 1)
+		assert.Equal(t, tc.date, got.Daily[0].Date)
+		assert.Equal(t, tc.tokens, got.Daily[0].InputTokens)
+	}
+}

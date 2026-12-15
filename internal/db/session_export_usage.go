@@ -22,7 +22,7 @@ const (
 )
 
 // sessionExportUsageCache holds a read-only snapshot of an existing persistent
-// usage cache (usage-cache-v24) verified against the export's archive read
+// usage cache (usage-cache-v26) verified against the export's archive read
 // transaction. It never creates or modifies files on disk.
 type sessionExportUsageCache struct {
 	tx                *sql.Tx
@@ -58,7 +58,7 @@ func (c *sessionExportUsageCache) Close() {
 	}
 }
 
-// sessionExportUsageCachePin is a read snapshot of usage-cache-v24 taken
+// sessionExportUsageCachePin is a read snapshot of usage-cache-v26 taken
 // before the export's archive transaction. The daemon commits archive writes
 // before advancing the cache, so an archive snapshot taken after this pin has
 // absorbed every mutation and deletion revision the pinned cache reflects.
@@ -119,7 +119,7 @@ func (db *DB) beginSessionExportSnapshot(
 	return tx, pin, nil
 }
 
-// pinSessionExportUsageCache opens an existing compatible usage-cache-v24
+// pinSessionExportUsageCache opens an existing compatible usage-cache-v26
 // generation read-only and starts its read snapshot by reading its revisions.
 // It returns nil whenever no usable cache exists. It never creates or
 // modifies files on disk.
@@ -900,7 +900,7 @@ func sessionExportRollupSelectSQL(exceptionExpr string) string {
 }
 
 // loadBulkUsageCache sequentially preloads Tier 1 rollup metadata, daily rows,
-// and zero-token adjustments for the whole rollup zone from usage-cache-v24.db.
+// and zero-token adjustments for the whole rollup zone from usage-cache-v26.db.
 // It uses only c.tx on the separate usage-cache database, so
 // ExportAllSessionSummaries can run it concurrently with archive queries.
 func (c *sessionExportUsageCache) loadBulkUsageCache(

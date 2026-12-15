@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -872,7 +873,7 @@ func usageRollupActivityContributions(
 
 func usageRollupLocalDate(fact usageRollupFact, location *time.Location) string {
 	if millis := fact.effectiveMillis(); millis != nil {
-		return time.UnixMilli(*millis).In(location).Format(time.DateOnly)
+		return timeutil.ReportDate(time.UnixMilli(*millis), location).String()
 	}
 	raw := fact.DedupTimestamp
 	if raw == "" {

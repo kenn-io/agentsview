@@ -6,6 +6,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/readbase"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 // chPlanUsageSessions selects the sessions that have a plan usage row.
@@ -88,7 +89,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 		}
 		date := ""
 		if t, ok := readbase.ParseAnalyticsTime(formatDBTime(ts)); ok {
-			date = t.In(loc).Format("2006-01-02")
+			date = timeutil.ReportDate(t, loc).String()
 		}
 		if err := tally.Add(kind, sessionID, model, date); err != nil {
 			return db.PlanUsageSessionCounts{}, err

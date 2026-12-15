@@ -107,13 +107,19 @@ func TestUsageCacheFormat(t *testing.T) {
 		}
 		return result
 	}
+	rollback := UsageFilter{From: "2010-11-07", To: "2010-11-07", Timezone: "America/St_Johns"}
+	insertSession(t, database, "rollback", "project", func(s *Session) { s.StartedAt = new("2010-11-07T02:45:00Z") })
+	insertMessages(t, database, Message{SessionID: "rollback", Role: "assistant", Timestamp: "2010-11-07T02:45:00Z", Model: "format-model", TokenUsage: []byte(`{"input_tokens":7}`)})
+	daily, err := database.GetDailyUsage(t.Context(), rollback)
+	require.NoError(t, err)
+	require.Len(t, daily.Daily, 1)
 	before := read()
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{SessionID: "computed", Ordinal: 4, Role: "assistant", Timestamp: "2026-08-10T12:00:00Z", Model: "format-model", TokenUsage: []byte(`{"input_tokens":75,"output_tokens":5}`), ClaudeMessageID: "append", ClaudeRequestID: "request"}}))
 	prepared, err := database.prepareUsageWindow(t.Context(), filter, usageQueryKindToken, false, true, nil)
 	require.NoError(t, err)
 	require.True(t, prepared.journaled)
 	after := read()
-	encoded, err := json.Marshal([][][][]any{before, after})
+	encoded, err := json.Marshal([]any{before, after, daily.Daily[0].Date})
 	require.NoError(t, err)
 	digest := hexSHA256(encoded)
 	require.NoError(t, checkUsageCacheFormatRecords(os.DirFS("testdata/usage-cache-format-digests"), usageCacheFormatVersion, digest))

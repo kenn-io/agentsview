@@ -375,7 +375,16 @@ func TestUsableCopiedUsageCache(t *testing.T) {
 	}
 }
 
-func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testing.T) {
+func TestUsageCacheUpgradeKeepsIndexesAndWarmRollups(t *testing.T) {
+	for _, from := range []int{24, 25} {
+		t.Run(fmt.Sprintf("v%d", from), func(t *testing.T) {
+			testUsageCacheUpgradeWarmRollups(t, from)
+		})
+	}
+}
+
+func testUsageCacheUpgradeWarmRollups(t *testing.T, from int) {
+	t.Helper()
 	archivePath := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(t.Context(), archivePath)
 	require.NoError(t, err)
@@ -387,11 +396,15 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
-	v25Path := usageCacheGenerationPath(archivePath, usageCacheFormatVersion, id)
-	v24Path := usageCacheGenerationPath(archivePath, 24, id)
-	require.NoError(t, os.Rename(v25Path, v24Path))
-	raw := openRawUsageCacheTestDB(t, v24Path)
-	_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; DROP INDEX cursor_usage_facts_timestamp; UPDATE usage_cache_metadata SET value='24' WHERE key='format_version'`)
+	currentPath := usageCacheGenerationPath(archivePath, usageCacheFormatVersion, id)
+	oldPath := usageCacheGenerationPath(archivePath, from, id)
+	require.NoError(t, os.Rename(currentPath, oldPath))
+	raw := openRawUsageCacheTestDB(t, oldPath)
+	if from == 24 {
+		_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; DROP INDEX cursor_usage_facts_timestamp;`)
+		require.NoError(t, err)
+	}
+	_, err = raw.ExecContext(t.Context(), `UPDATE usage_cache_metadata SET value=? WHERE key='format_version'`, strconv.Itoa(from))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
@@ -408,8 +421,8 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	got, err := reopened.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	assert.Zero(t, extracted, "v24 -> v25 upgrade must not re-extract usage facts")
-	assert.Zero(t, installed, "v24 -> v25 upgrade must not rebuild rollups")
+	assert.Zero(t, extracted, "upgrade must not re-extract usage facts")
+	assert.Zero(t, installed, "upgrade must not rebuild rollups")
 	for _, idx := range []string{"usage_rollup_installs_authoritative", "cursor_usage_facts_timestamp"} {
 		var hasIndex bool
 		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`, idx).Scan(&hasIndex))

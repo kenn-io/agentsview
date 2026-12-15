@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -1300,7 +1301,7 @@ func usageDate(ts sql.NullTime, loc *time.Location) string {
 	if !ts.Valid {
 		return ""
 	}
-	return ts.Time.In(loc).Format("2006-01-02")
+	return timeutil.ReportDate(ts.Time, loc).String()
 }
 
 func startedAtString(ts sql.NullTime) string {

@@ -150,3 +150,21 @@ func TestSessionUsageReadsOnlyItsSession(t *testing.T) {
 	assert.Equal(t, uint64(1), queries)
 	assert.Less(t, read, uint64(otherSessions/2))
 }
+
+func TestUsageDateAcrossMidnightRollback(t *testing.T) {
+	store := newClonedReadStore(t)
+	f := db.UsageFilter{Timezone: "America/St_Johns"}
+	for _, precision := range []string{"0", "6"} {
+		expr, arg := chUsageLocalDateSQL(f)
+		for _, tc := range []struct{ at, date string }{
+			{"2010-11-07 02:29:59", "2010-11-06"},
+			{"2010-11-07 02:45:00", "2010-11-07"},
+			{"2010-11-07 03:30:00", "2010-11-07"},
+		} {
+			var got string
+			err := store.queryRowContext(t.Context(), "SELECT "+expr+" FROM (SELECT toDateTime64(?, "+precision+", 'UTC') AS ts)", arg, tc.at).Scan(&got)
+			require.NoError(t, err)
+			assert.Equal(t, tc.date, got)
+		}
+	}
+}

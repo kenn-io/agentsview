@@ -995,3 +995,11 @@ func TestPGCompactActivityUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageDateAcrossMidnightRollback(t *testing.T) {
+	loc, err := time.LoadLocation("America/St_Johns")
+	require.NoError(t, err)
+	at := time.Date(2010, 11, 7, 2, 45, 0, 0, time.UTC)
+	assert.Equal(t, "2010-11-07", usageDate(sql.NullTime{Time: at, Valid: true}, loc))
+	assert.Equal(t, "2010-11-06", usageDate(sql.NullTime{Time: at.Add(-16 * time.Minute), Valid: true}, loc))
+}

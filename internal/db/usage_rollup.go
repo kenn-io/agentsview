@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 const usageRollupCursorSessionID = "\x00cursor"
@@ -98,6 +99,10 @@ func usageTimezoneRuleFingerprint(name string, location *time.Location) string {
 	end := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
 	for cursor := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC); cursor.Before(end); {
 		localized := cursor.In(location)
+		// Keep warm rollups in zones unaffected by across-midnight rollbacks.
+		if report := timeutil.ReportDate(cursor, location).String(); report != localized.Format(time.DateOnly) {
+			writeUsageHashString(digest, report)
+		}
 		zone, offset := localized.Zone()
 		writeUsageHashString(digest, zone)
 		writeUsageHashInt64(digest, int64(offset))
@@ -1058,11 +1063,10 @@ func installUsageRollupDays(
 		location = time.Local //nolint:forbidigo // The report cache identifies the local calendar timezone used for date buckets.
 	}
 	for date := range dates {
-		day, err := time.ParseInLocation(time.DateOnly, date, location)
+		day, next, err := timeutil.DateBounds(date, location)
 		if err != nil {
 			continue
 		}
-		next := day.AddDate(0, 0, 1)
 		if _, err := conn.ExecContext(ctx, `INSERT INTO usage_rollup_days VALUES(?, ?, ?, ?)
 			ON CONFLICT(timezone_id, local_date) DO UPDATE SET
 			from_ms=excluded.from_ms, to_ms=excluded.to_ms`, timezoneID, date,

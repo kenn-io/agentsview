@@ -235,7 +235,7 @@ func TestSessionExportWarmCacheParityWithUncached(t *testing.T) {
 	wantV8 := collectPaginatedSessionExport(t, roCold, v8Opts)
 	require.NoError(t, roCold.Close())
 
-	// Warm the persistent usage cache (usage-cache-v24).
+	// Warm the persistent usage cache (usage-cache-v26).
 	warmSessionExportUsageCache(t, d)
 
 	// Reopen read-only and verify openSessionExportUsageCache activates and
@@ -353,7 +353,7 @@ func TestSessionExportUsageCacheInvalidationAndPricingChanges(t *testing.T) {
 
 		// Close d and reopen without opening a cache generation so mutations
 		// write only to sessions.db + usage_session_changes and leave the
-		// on-disk usage-cache-v24 file untouched.
+		// on-disk usage-cache-v26 file untouched.
 		dbID, err := d.GetDatabaseID(ctx)
 		require.NoError(t, err)
 		require.NoError(t, d.Close())
@@ -1246,7 +1246,7 @@ func TestSessionExportWorktreeIndexMatching(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// A live daemon commits archive writes and then advances usage-cache-v24 while
+// A live daemon commits archive writes and then advances usage-cache-v26 while
 // an export opens. Pinning the cache before the archive snapshot keeps the
 // cache at or behind the archive, so the export still uses it wherever the
 // writes land.

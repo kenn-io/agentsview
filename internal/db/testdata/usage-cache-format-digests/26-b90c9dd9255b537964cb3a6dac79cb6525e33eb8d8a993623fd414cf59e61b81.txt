@@ -1,0 +1,1 @@
+Assign usage during midnight rollbacks to the report day.

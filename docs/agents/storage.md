@@ -1056,9 +1056,10 @@ than warm reads. Native PostgreSQL serves its direct read instead whenever the
 cache lacks current coverage for the timezone, the catalog or account generation
 changed, or more than 64 sessions changed. A background worker then reads all
 history in that timezone to rebuild the cache and claim coverage; see
-[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 24
-converts SQLite caches from cache formats 21 through 23 and keeps their facts.
-Formats 21 and 22 rebuild daily rollups once; format 23 keeps them. Older
+[Usage cache backfill](background-work.md#usage-cache-backfill). Cache format 26
+converts SQLite caches from formats 21 through 25 and keeps their facts.
+Formats 21 and 22 rebuild daily rollups once. Formats 23 through 25 reuse them
+except in zones where the clock rolled back across midnight. Older
 formats and corrupt or incompatible caches rebuild. A copy failure leaves the
 old cache for a retry on the next launch. Both implementations are co-maintained
 under the same behavior contract: daily usage, top sessions, billed session

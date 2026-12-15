@@ -574,7 +574,7 @@ func addSessionExportProjectEntry(
 
 // exportAllSessionSummariesBulk serves ExportAllSessionSummaries in one pass
 // without materializing a temporary sort table or looping 500-row SQL queries.
-// When a snapshot-consistent usage-cache-v24 exists and the filter is broad,
+// When a snapshot-consistent usage-cache-v26 exists and the filter is broad,
 // it preloads the separate usage-cache database concurrently alongside the
 // archive reads on sessions.db.
 func (db *DB) exportAllSessionSummariesBulk(
