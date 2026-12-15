@@ -316,9 +316,10 @@ func reconcileGrokAgentHostTranscript(
 	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, func(m db.Message) bool { return m.SourceUUID == "" })
 	// Match the stored rendering (which may omit tool arguments), but
 	// keep the original rows for ingestion and pin restoration.
-	match := fresh[:cut]
+	match, stored := fresh[:cut], prefix
 	if legacy {
 		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, match, options.ArchiveContent)
+		_, stored = db.ProjectSessionForStoragePolicy(prior.Session, prefix, options.ArchiveContent)
 	}
 	for i, m := range match {
 		byID[m.SourceUUID] = i
@@ -332,13 +333,13 @@ func reconcileGrokAgentHostTranscript(
 		merged = make([]db.Message, 0, len(fresh))
 	}
 	next := 0
-	for _, old := range prefix {
+	for i, old := range prefix {
 		at, found := byID[old.SourceUUID]
 		if old.SourceUUID == "" {
 			if options.ArchiveContent.UsageOnly() && cut > 0 {
 				continue // 1.x usage rows have neither text nor identity.
 			}
-			key := textKey{old.Role, old.Content}
+			key := textKey{old.Role, stored[i].Content}
 			positions := byText[key]
 			for len(positions) > 0 && positions[0] < next {
 				positions = positions[1:]
@@ -352,6 +353,9 @@ func reconcileGrokAgentHostTranscript(
 		if found && at >= next {
 			if old.SourceUUID == "" && !old.IsSystem {
 				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if old.Content != stored[i].Content {
+					fresh[at].PriorContent = old.Content
+				}
 			}
 			if compacted {
 				merged = append(merged, fresh[next:at+1]...)

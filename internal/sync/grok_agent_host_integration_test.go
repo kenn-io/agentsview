@@ -703,12 +703,14 @@ func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 
 func TestGrokAgentHostMigratedPin(t *testing.T) {
 	t.Parallel()
-	t.Run("full", func(t *testing.T) { checkGrokMigratedPin(t, false, config.ArchiveContentFull) })
-	t.Run("compacted", func(t *testing.T) { checkGrokMigratedPin(t, true, config.ArchiveContentFull) })
-	t.Run("redacted tools", func(t *testing.T) { checkGrokMigratedPin(t, true, config.ArchiveContentTranscripts) })
+	const full, transcripts = config.ArchiveContentFull, config.ArchiveContentTranscripts
+	t.Run("full", func(t *testing.T) { checkGrokMigratedPin(t, false, full, full) })
+	t.Run("compacted", func(t *testing.T) { checkGrokMigratedPin(t, true, full, full) })
+	t.Run("redacted tools", func(t *testing.T) { checkGrokMigratedPin(t, true, transcripts, transcripts) })
+	t.Run("tightened policy", func(t *testing.T) { checkGrokMigratedPin(t, true, full, transcripts) })
 }
 
-func checkGrokMigratedPin(t *testing.T, compacted bool, policy config.ArchiveContent) {
+func checkGrokMigratedPin(t *testing.T, compacted bool, initial, policy config.ArchiveContent) {
 	t.Helper()
 	t.Parallel()
 	const id = "00000000-0000-4000-8000-000000001300"
@@ -723,7 +725,7 @@ func checkGrokMigratedPin(t *testing.T, compacted bool, policy config.ArchiveCon
 `), 0o644))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		ArchiveContent: policy,
+		ArchiveContent: initial,
 		AgentDirs:      map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
 	})
 	t.Cleanup(engine.Close)
@@ -735,6 +737,7 @@ func checkGrokMigratedPin(t *testing.T, compacted bool, policy config.ArchiveCon
 	_, err = database.PinMessage(t.Context(), sid, msgs[1].ID, new("original note"))
 	require.NoError(t, err)
 
+	database.SetArchiveContent(policy)
 	dir := filepath.Join(root, id)
 	store := grokfixture.Open(t, filepath.Join(dir, "session.sqlite"), false)
 	snapshot := []string{
@@ -816,11 +819,11 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	require.NoError(t, os.Rename(away, legacy))
 	require.NoError(t, os.WriteFile(updates, []byte(first+`{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
 `), 0o644))
-	check("Migrated", 3)
+	check("Migrated", 4)
 	require.NoError(t, os.Remove(updates))
-	check("Renamed", 3)
+	check("Renamed", 4)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":2}}`), 0o644))
-	check("Continued", 4)
+	check("Continued", 5)
 
 	// Only one of three legacy turns has billing rows.
 	oldUsage := filepath.Join(legacy, "usage.json")
@@ -829,7 +832,12 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	]}`), 0o644))
 	check("Recovered", 5)
 	require.NoError(t, os.Remove(oldUsage))
+	require.NoError(t, os.WriteFile(updates, []byte(first), 0o644))
 	check("Archived", 5)
+	events, err := database.GetUsageEvents(t.Context(), "grok:"+id)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.NoError(t, os.Remove(updates))
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":3}}`), 0o644))
 	check("More turns", 6)
 	require.NoError(t, os.Remove(usage))
@@ -838,4 +846,7 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	check("Legacy restored", 7)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[]}`), 0o644))
 	check("Unified cleared", 4)
+	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"turns":[]}`), 0o644))
+	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":1}}`), 0o644))
+	check("Legacy cleared", 1)
 }

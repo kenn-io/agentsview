@@ -37,9 +37,11 @@ type grokAgentHostMeta struct {
 	WorkspacePaths []string `json:"workspacePaths"`
 }
 
-// GrokMissingUsage identifies which usage sources need archived events.
+// GrokMissingUsage identifies missing billing rows and turn totals.
+// The legacy update stream can supply billing without a full turn count.
 type GrokMissingUsage struct {
 	Legacy, Unified bool
+	LegacyTurns     bool
 	UnifiedTurns    int
 }
 
@@ -90,6 +92,7 @@ func ParseGrokAgentHostSession(
 
 	legacyTurns := 0
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
+	keepLegacyTurns := keepLegacyUsage
 	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
 			filepath.Join(legacy, "usage.json"), sessionID, startedAt, endedAt,
@@ -111,7 +114,8 @@ func ParseGrokAgentHostSession(
 				return ParseResult{}, err
 			}
 		}
-		keepLegacyUsage = !oldMeta.Available && len(previous) == 0
+		keepLegacyTurns = !oldMeta.Available
+		keepLegacyUsage = keepLegacyTurns && len(previous) == 0
 		turns := make(map[string]struct{})
 		for i := range previous {
 			turns[strings.TrimSuffix(previous[i].DedupKey, ":"+previous[i].Model)] = struct{}{}
@@ -218,9 +222,10 @@ func ParseGrokAgentHostSession(
 	if countsAuthoritative {
 		result.Session.GrokLegacyTurns = legacyTurns
 	}
-	if keepLegacyUsage || !usageMeta.Available {
+	if keepLegacyUsage || !usageMeta.Available || (countsAuthoritative && keepLegacyTurns) {
 		result.Session.GrokMissingUsage = &GrokMissingUsage{
-			Legacy: keepLegacyUsage, Unified: !usageMeta.Available, UnifiedTurns: usageMeta.TurnCount,
+			Legacy: keepLegacyUsage, LegacyTurns: keepLegacyTurns,
+			Unified: !usageMeta.Available, UnifiedTurns: usageMeta.TurnCount,
 		}
 	}
 	totalOutput, hasOutput, _, _ := UsageEventTokenAggregate(result.UsageEvents)
