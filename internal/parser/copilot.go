@@ -817,11 +817,17 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		b.markUsageCoveredAt(parseTimestamp(event.OccurredAt))
 		b.usageEvents = append(b.usageEvents, event)
 	}
+	// Recover missing child output before splitting cost. A covered child
+	// with no recorded charge must not add a second catalog estimate.
+	if len(b.children) > 0 {
+		b.retainStoreOutputRemainder(nil, shared)
+	}
 	for _, event := range shutdowns {
 		if event.Cost == nil || event.CostSource != copilotReportedCostSource {
 			continue
 		}
-		if len(b.children) > 0 && b.usageCoveredAt.After(parseTimestamp(event.OccurredAt)) {
+		shutdownAt := parseTimestamp(event.OccurredAt)
+		if len(b.children) > 0 && b.usageCoveredAt.After(shutdownAt) {
 			break
 		}
 		// The shutdown amount includes children. Move only their recorded
@@ -838,7 +844,7 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 			Cost: &parentCost, CostStatus: event.CostStatus, CostSource: event.CostSource,
 		}
 		for _, child := range b.children {
-			if len(child.usageEvents) == 0 {
+			if len(child.usageEvents) == 0 || parseTimestamp(child.usageEvents[0].OccurredAt).After(shutdownAt) {
 				continue
 			}
 			cost := copilotCost(child.nanoAIU)
@@ -851,12 +857,9 @@ func (b *copilotSessionBuilder) applyRequests(requests []copilotRequest) {
 		break
 	}
 	b.shutdownCoveredMessages = 0
-	// Interleaved receipts can precede the messages they cover.
-	var cutoff *time.Time
 	if len(b.children) == 0 {
-		cutoff = &b.usageCoveredAt
+		b.retainStoreOutputRemainder(&b.usageCoveredAt, false)
 	}
-	b.retainStoreOutputRemainder(cutoff, shared)
 }
 
 func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo, useUsageTotals bool) ParseResult {

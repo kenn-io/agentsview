@@ -1693,24 +1693,46 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 	root := t.TempDir()
 	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "copilot", "session-state", "delegated.jsonl"))
 	require.NoError(t, err)
-	var transcript bytes.Buffer
-	for line := range bytes.Lines(body) {
-		if !bytes.Contains(line, []byte(`"session.usage_record"`)) {
-			transcript.Write(line)
-		}
-	}
-	dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), transcript.Bytes())
 	database := dbtest.OpenTestDB(t)
+	body = bytes.ReplaceAll(body, []byte("gpt-5.4"), []byte("test-delegated"))
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern: "test-delegated", OutputPerMTok: money.Money{Microdollars: 2_000_000},
+	}}))
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCopilot: {root}}})
 	t.Cleanup(engine.Close)
-	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
-	usage, err := service.SessionUsageWithSubagents(ctx, database, "copilot:delegated", true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	assert.Equal(t, 1, usage.SubagentCount)
-	assert.Equal(t, 12, usage.TotalOutputTokens)
-	assert.True(t, usage.HasCost)
-	assert.Equal(t, int64(1000), usage.Cost.Microdollars)
+	const childReceipt = `"session.usage_record","agentId":"worker"`
+	const later = `{"type":"subagent.started","agentId":"later","timestamp":"2026-12-01T11:00:00Z","data":{"toolCallId":"next","model":"test-delegated"}}
+{"type":"assistant.message","agentId":"later","timestamp":"2026-12-01T11:00:01Z","data":{"content":"Later","outputTokens":5}}
+`
+	for _, tc := range []struct {
+		remove, extra    string
+		children, output int
+		cost             int64
+	}{
+		{`"session.usage_record"`, "", 1, 12, 1000},
+		{childReceipt, "", 1, 12, 1000},
+		{childReceipt, later, 2, 17, 1010},
+	} {
+		var transcript bytes.Buffer
+		for line := range bytes.Lines(body) {
+			if !bytes.Contains(line, []byte(tc.remove)) {
+				transcript.Write(line)
+			}
+		}
+		transcript.WriteString(tc.extra)
+		dbtest.WriteTestFile(t, filepath.Join(root, "session-state", "delegated.jsonl"), transcript.Bytes())
+		require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+		usage, err := service.SessionUsageWithSubagents(ctx, database, "copilot:delegated", true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		assert.Equal(t, tc.children, usage.SubagentCount)
+		assert.Equal(t, tc.output, usage.TotalOutputTokens)
+		assert.True(t, usage.HasCost)
+		assert.Equal(t, tc.cost, usage.Cost.Microdollars)
+		daily, err := database.GetDailyUsage(ctx, db.UsageFilter{From: "2026-12-01", To: "2026-12-01", Timezone: "UTC"})
+		require.NoError(t, err)
+		assert.Equal(t, tc.cost, daily.Totals.TotalCost.Microdollars)
+	}
 }
 
 func TestCopilotUsageRecordUpgradeReparsesInPlace(t *testing.T) {
