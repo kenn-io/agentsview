@@ -97,6 +97,14 @@ describe("parseContent", () => {
     ]);
   });
 
+  it("drops a fence's own indent from each of its lines", () => {
+    const content = "- item\n\n  ```diff\n  -old\n  +new\n     kept\n \tkept\n  ```";
+
+    expect(parseContent(content).find((s) => s.type === "code")?.content).toBe(
+      "-old\n+new\n   kept\n\tkept\n",
+    );
+  });
+
   it("keeps nested shorter fences inside longer code blocks", () => {
     const content =
       '````markdown\nSome context paragraph.\n\n```qmd\nauthor: "Jane Doe"\n```\n\nMore context here.\n````';

@@ -428,6 +428,23 @@ mark {
 /* Diff code fences. Global because fences inside rendered Markdown are
    injected HTML. Colors mix with currentColor so text stays readable on both
    the dark message fence and lighter tool-output blocks. */
+/* A line block would size tabs and line height by the code's font, which on
+   phones differs from the fence's. Pass the fence's own measures down. */
+@property --fence-line-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+:is(.code-content, .markdown pre) {
+  tab-size: 8ch;
+  --fence-line-height: 1lh;
+}
+
+.markdown .fence-diff-line {
+  line-height: var(--fence-line-height);
+}
+
 .fence-diff-line {
   display: block;
   /* The wash reaches past the text without moving it, and covers a space
