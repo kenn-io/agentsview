@@ -145,6 +145,22 @@ func TestHTTPBackend_UsageHourly_RoundtripAndVersionGate(t *testing.T) {
 	assert.Equal(t, int64(7_000), byAgent["codex"].Cost.Microdollars)
 	assert.Equal(t, 2000, byAgent["codex"].InputTokens)
 
+	// Independent range-wide per-agent summaries:
+	// claude: 1500 input, 300 output, 6,000 microdollars; codex: 2000 input, 300 output, 7,000 microdollars.
+	require.Len(t, res.AgentTotals, 2)
+	totalsByAgent := make(map[string]service.AgentTotal, len(res.AgentTotals))
+	for _, at := range res.AgentTotals {
+		totalsByAgent[at.Agent] = at
+	}
+	assert.Equal(t, service.AgentTotal{
+		Agent: "claude", InputTokens: 1500, OutputTokens: 300,
+		Cost: money.Money{Microdollars: 6_000},
+	}, totalsByAgent["claude"])
+	assert.Equal(t, service.AgentTotal{
+		Agent: "codex", InputTokens: 2000, OutputTokens: 300,
+		Cost: money.Money{Microdollars: 7_000},
+	}, totalsByAgent["codex"])
+
 	var requests int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
