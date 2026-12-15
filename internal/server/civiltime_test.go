@@ -26,17 +26,24 @@ func TestCannedCoachBoundsAcrossMidnightGap(t *testing.T) {
 }
 
 func TestActivityRangeSummarySkipsMissingMidnightGap(t *testing.T) {
-	srv := testServer(t, 0)
-	for _, row := range []struct{ id, at string }{
-		{"previous", "2026-09-06T03:30:00Z"},
-		{"current", "2026-09-06T04:00:00Z"},
-		{"late", "2026-09-07T02:30:00Z"},
+	for _, row := range []struct {
+		name string
+		at   string
+		want int
+	}{
+		{name: "previous", at: "2026-09-06T03:30:00Z", want: 0},
+		{name: "current", at: "2026-09-06T04:00:00Z", want: 1},
+		{name: "late", at: "2026-09-07T02:30:00Z", want: 1},
 	} {
-		require.NoError(t, srv.db.UpsertSession(t.Context(), db.Session{ID: row.id, Project: "p", Machine: "test", Agent: "claude", StartedAt: &row.at, EndedAt: &row.at, MessageCount: 1, RelationshipType: "root", DataVersion: 1}))
-		require.NoError(t, srv.db.ReplaceSessionMessages(t.Context(), row.id, []db.Message{{SessionID: row.id, Ordinal: 0, Role: "assistant", Content: "x", Timestamp: row.at, Model: "m1"}}))
+		t.Run(row.name, func(t *testing.T) {
+			srv := testServer(t, 0)
+			require.NoError(t, srv.db.UpsertSession(t.Context(), db.Session{ID: row.name, Project: "p", Machine: "test", Agent: "claude", StartedAt: &row.at, EndedAt: &row.at, MessageCount: 1, RelationshipType: "root", DataVersion: 1}))
+			require.NoError(t, srv.db.ReplaceSessionMessages(t.Context(), row.name, []db.Message{{SessionID: row.name, Ordinal: 0, Role: "assistant", Content: "x", Timestamp: row.at, Model: "m1"}}))
+
+			summary, err := srv.activityRangeSummary(t.Context(), generateInsightRequest{Type: "daily_activity", DateFrom: "2026-09-06", DateTo: "2026-09-06", Timezone: "America/Santiago"})
+			require.NoError(t, err)
+			require.NotNil(t, summary)
+			assert.Equal(t, row.want, summary.Sessions)
+		})
 	}
-	summary, err := srv.activityRangeSummary(t.Context(), generateInsightRequest{Type: "daily_activity", DateFrom: "2026-09-06", DateTo: "2026-09-06", Timezone: "America/Santiago"})
-	require.NoError(t, err)
-	require.NotNil(t, summary)
-	assert.Equal(t, 2, summary.Sessions, "exclude yesterday's 23:30 and include today's final hour")
 }
