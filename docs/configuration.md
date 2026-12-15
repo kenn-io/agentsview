@@ -2776,8 +2776,10 @@ with `probe` and `query` children. They record the number of terms, the page
 limit, cursor and scope, the number of messages in scope, each term's capped
 message count, which term anchored the search, whether it read the scope's
 messages directly, and the match count. A failed search records the error's
-type and PostgreSQL error code, not its message. Spans hold no search text,
-session IDs or message contents. A command that exits on a fatal error can
+type and PostgreSQL error code, not its message. These spans hold no search
+text, session IDs or message contents. Libraries AgentsView uses can add their
+own spans to the same export, such as HTTP calls to a Google embedding
+endpoint, which carry the request URL. A command that exits on a fatal error can
 exit before its spans are sent.
 
 ### Friction Log

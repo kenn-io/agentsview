@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,15 @@ func otlpCollector(t *testing.T) (string, func() []string) {
 	var mu sync.Mutex
 	var bodies []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
+		reader := io.Reader(r.Body)
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			gz, err := gzip.NewReader(r.Body)
+			if !assert.NoError(t, err) {
+				return
+			}
+			reader = gz
+		}
+		body, err := io.ReadAll(reader)
 		assert.NoError(t, err)
 		if r.URL.Path == "/v1/traces" {
 			mu.Lock()
@@ -51,9 +60,9 @@ func keepOTelGlobals(t *testing.T) {
 
 func TestStartOpenTelemetry(t *testing.T) {
 	for _, tc := range []struct {
-		name, enabled, exporter, metrics, serviceName string
-		wantExport                                    bool
-		wantWarning                                   string
+		name, enabled, exporter, metrics, serviceName, disabled string
+		wantExport                                              bool
+		wantWarning                                             string
 	}{
 		{name: "standard variables alone export nothing", exporter: "otlp"},
 		{name: "opt-in exports as agentsview", enabled: "1", exporter: "otlp", wantExport: true},
@@ -61,6 +70,7 @@ func TestStartOpenTelemetry(t *testing.T) {
 		{name: "console exporter is refused", enabled: "1", exporter: "console", wantWarning: "OTEL_TRACES_EXPORTER=console"},
 		{name: "console metrics exporter is refused", enabled: "1", exporter: "otlp", metrics: "console", wantWarning: "OTEL_METRICS_EXPORTER=console"},
 		{name: "unknown exporter is reported", enabled: "1", exporter: "bogus", wantWarning: "OpenTelemetry export disabled"},
+		{name: "a disabled SDK exports nothing", enabled: "1", exporter: "otlp", disabled: "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keepOTelGlobals(t)
@@ -78,7 +88,7 @@ func TestStartOpenTelemetry(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint+"/v1/traces")
 			t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-			t.Setenv("OTEL_SDK_DISABLED", "false")
+			t.Setenv("OTEL_SDK_DISABLED", tc.disabled)
 			t.Setenv("OTEL_SERVICE_NAME", tc.serviceName)
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 			var stderr bytes.Buffer
@@ -115,6 +125,8 @@ func TestResourceNamesService(t *testing.T) {
 		"service.name=x": true,
 		"deployment.environment=dev, service.name = x": true,
 		"foo.service.name=x":                           false,
+		"service.name=":                                false,
+		"service.name":                                 false,
 		"service.namespace=x":                          false,
 	} {
 		assert.Equal(t, want, resourceNamesService(attributes), attributes)

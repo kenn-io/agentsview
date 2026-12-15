@@ -21,16 +21,20 @@ const termsScopeScanMaxPG = 50000
 // BuildTermsScopeSizeSQLPG renders a PostgreSQL query returning how many
 // messages the sessions in a terms search's scope hold, the planner's
 // estimate of how many messages the archive holds (0 before the first
-// ANALYZE), and whether the trigram index on message text exists and is
-// valid. Schema setup may fail to build that index, and without it every
-// term count reads the archive.
+// ANALYZE), and whether term counts can use the trigram index on message
+// text. They cannot when schema setup failed to build that index, or when a
+// row security policy applies to messages, as on hosted mirrors: ILIKE is
+// not leakproof, so PostgreSQL then tests it only after the policy, on every
+// row. Without the index each term count reads the archive.
 func BuildTermsScopeSizeSQLPG(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
 	where, args := termsScopeSQL(f, dialect)
 	return `SELECT COALESCE(SUM(message_count), 0),
 		COALESCE((SELECT GREATEST(reltuples, 0)::bigint FROM pg_class
 			WHERE oid = to_regclass('messages')), 0),
 		COALESCE((SELECT indisvalid FROM pg_index
-			WHERE indexrelid = to_regclass('idx_messages_dialogue_trgm')), FALSE)
+			WHERE indexrelid = to_regclass('idx_messages_dialogue_trgm')
+			  AND indrelid = to_regclass('messages')), FALSE)
+			AND NOT COALESCE(row_security_active(to_regclass('messages')), FALSE)
 		FROM sessions WHERE ` + where, args
 }
 
@@ -44,15 +48,20 @@ const termsScopeShareMaxPG = 8
 // containing term, which ILIKE matches anywhere in the text. pg_trgm splits
 // the term into words of letters and digits and pads a word with two spaces
 // before and one after where punctuation inside the term bounds it, but not
-// at the term's ends, where the pattern's wildcards are. A word yields
-// trigrams once it and its padding span three characters; with no such word,
-// ILIKE reads every message. The database locale decides which characters
-// are letters: a C locale counts only ASCII ones. A term counts as indexable
-// only when it is under both readings.
+// at the term's ends, where the pattern's wildcards are. A word of at least
+// two characters yields a useful trigram once it and its padding span three
+// characters; with no such word, ILIKE reads every message or nearly every
+// one. The database locale decides which non-ASCII
+// characters are letters: a C locale counts none, other locales count many,
+// including symbols such as Roman numerals. A term counts as indexable only
+// when it is both with no non-ASCII letters and with every non-ASCII
+// character a letter.
 func TermsIndexablePG(term string) bool {
-	unicodeWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
-	asciiWord := func(r rune) bool { return r < unicode.MaxASCII && unicodeWord(r) }
-	return trigramWord([]rune(term), unicodeWord) && trigramWord([]rune(term), asciiWord)
+	asciiWord := func(r rune) bool {
+		return r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r))
+	}
+	anyWord := func(r rune) bool { return r >= unicode.MaxASCII || asciiWord(r) }
+	return trigramWord([]rune(term), asciiWord) && trigramWord([]rune(term), anyWord)
 }
 
 // trigramWord reports whether runes hold a word that yields a pg_trgm
@@ -68,6 +77,12 @@ func trigramWord(runes []rune, word func(rune) bool) bool {
 			end++
 		}
 		span := end - start
+		// A one-character word yields only a trigram of padding and that
+		// character, which matches most messages.
+		if span < 2 {
+			start = end
+			continue
+		}
 		if start > 0 {
 			span += 2
 		}
@@ -124,11 +139,11 @@ type TermsPlanPG struct {
 // archive's, or 0 when unknown.
 //
 // It reads the scope directly when the scope holds no more messages than the
-// anchor has hits, or at most termsScopeScanMaxPG messages when the anchor's
-// count passed the probe's cap or is unknown. With an unknown count it also
-// reads a scope holding at most 1/termsScopeShareMaxPG of the archive; a
-// larger one is read archive-wide in one scan, which beats a read per
-// session.
+// anchor has hits. When the anchor's count passed the probe's cap or is
+// unknown, it reads the scope directly when the scope holds at most
+// termsScopeScanMaxPG messages or at most 1/termsScopeShareMaxPG of the
+// archive; it reads a larger scope from the archive-wide anchor, or in one
+// archive-wide scan, which beats a read per session.
 func PlanTermsPG(terms []string, hits []int64, scopeMessages, archiveMessages int64) TermsPlanPG {
 	rank := func(i int) int64 {
 		if hits == nil || hits[i] < 0 {
@@ -148,10 +163,12 @@ func PlanTermsPG(terms []string, hits []int64, scopeMessages, archiveMessages in
 			plan.Anchor = i
 		}
 	}
+	// A count past the cap is only a lower bound, as uncertain as no count.
 	anchorHits := rank(plan.Anchor)
+	uncertain := anchorHits > TermsRareHitsPG
 	plan.ScanScope = scopeMessages <= anchorHits && anchorHits != math.MaxInt64 ||
-		(anchorHits > TermsRareHitsPG && scopeMessages <= termsScopeScanMaxPG) ||
-		(anchorHits == math.MaxInt64 && scopeMessages*termsScopeShareMaxPG <= archiveMessages)
+		uncertain && (scopeMessages <= termsScopeScanMaxPG ||
+			scopeMessages*termsScopeShareMaxPG <= archiveMessages)
 	return plan
 }
 
@@ -242,19 +259,25 @@ func BuildTermsSearchSQLPG(
 			WHERE ` + contains + `
 			  AND ` + member("m")
 		if !TermsIndexablePG(terms[anchor]) {
-			// A term without trigrams is scanned alone, which the planner
-			// does in parallel across the archive. With the eligibility
-			// test beside it, the planner has read the whole trigram index
-			// instead. A term with trigrams keeps the single scan, since
-			// rejoining its hits costs a lookup per hit.
+			// A term without trigrams is scanned with only the cheap
+			// eligibility tests, which the planner runs in parallel across
+			// the archive. The system-message test holds a subplan that
+			// keeps a scan serial, and beside it the planner has read the
+			// whole trigram index instead. Only user rows need that test,
+			// so only they are looked up again. A term with trigrams keeps
+			// the single scan, since a lookup per hit costs more there.
 			hit = `WITH found AS MATERIALIZED (
-				SELECT m.session_id, m.ordinal FROM messages m
+				SELECT m.session_id, m.is_sidechain, m.ordinal, m.role FROM messages m
 				WHERE ` + contains + `
+				  AND m.role IN ('user','assistant') AND m.is_system = FALSE
 			)
+			SELECT session_id, is_sidechain, ordinal, role FROM found
+			WHERE role = 'assistant'
+			UNION ALL
 			SELECT m.session_id, m.is_sidechain, m.ordinal, m.role
 			FROM found
 			JOIN messages m ON m.session_id = found.session_id AND m.ordinal = found.ordinal
-			WHERE ` + member("m")
+			WHERE found.role = 'user' AND ` + member("m")
 		}
 	} else {
 		// OFFSET 0 keeps the planner from turning the per-session reads

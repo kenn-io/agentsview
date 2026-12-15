@@ -24,11 +24,11 @@ const otelShutdownBudget = 5 * time.Second
 
 // startOpenTelemetry starts the trace export the standard OTEL_* variables
 // select, for diagnosing agentsview's own performance, when otelEnabledEnv
-// is 1. A configuration error, including a console exporter, is reported and
+// is 1 and OTEL_SDK_DISABLED is not true. A configuration error, including a console exporter, is reported and
 // leaves export off rather than failing the command. The returned function
 // flushes and stops the export.
 func startOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
-	if os.Getenv(otelEnabledEnv) != "1" {
+	if os.Getenv(otelEnabledEnv) != "1" || strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
 		return func() {}
 	}
 	// The console exporters write to stdout, which carries command output
@@ -60,11 +60,11 @@ func startOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
 }
 
 // resourceNamesService reports whether an OTEL_RESOURCE_ATTRIBUTES value
-// sets service.name.
+// sets a non-empty service.name.
 func resourceNamesService(attributes string) bool {
 	for pair := range strings.SplitSeq(attributes, ",") {
-		key, _, _ := strings.Cut(pair, "=")
-		if strings.TrimSpace(key) == "service.name" {
+		key, value, ok := strings.Cut(pair, "=")
+		if ok && strings.TrimSpace(key) == "service.name" && strings.TrimSpace(value) != "" {
 			return true
 		}
 	}

@@ -3,8 +3,10 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -29,8 +31,8 @@ func TestPGTermsSearchParity(t *testing.T) {
 	t.Parallel()
 	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview_terms_parity")
 	type msg struct {
-		role, text, dialogue string
-		sidechain, sys       bool
+		role, text, dialogue          string
+		sidechain, sys, emptyDialogue bool
 	}
 	seed := func(id, ended string, msgs []msg, opts ...func(*db.Session)) {
 		t.Helper()
@@ -46,7 +48,7 @@ func TestPGTermsSearchParity(t *testing.T) {
 				Timestamp:   fmt.Sprintf("2026-05-20T10:%02d:00Z", i),
 				IsSidechain: m.sidechain, IsSystem: m.sys,
 			}
-			if m.dialogue != "" {
+			if m.dialogue != "" || m.emptyDialogue {
 				rows[i].DialogueText = &m.dialogue
 			}
 		}
@@ -79,6 +81,10 @@ func TestPGTermsSearchParity(t *testing.T) {
 	seed("dialogue", "2026-05-20T12:00:11Z", []msg{
 		{role: "user", text: "plain question"},
 		{role: "assistant", text: "spoken answer [tool: toolword]", dialogue: "spoken answer"},
+		{role: "assistant", text: "[tool: silentword]", emptyDialogue: true},
+	}, func(s *db.Session) {
+		name := "Dialogue session"
+		s.DisplayName = &name
 	})
 	long := []msg{{role: "user", text: "opening question"}}
 	for i := range 30 {
@@ -162,7 +168,7 @@ func TestPGTermsSearchParity(t *testing.T) {
 		"alpha beta", "beta alpha", "ALPHA Beta", "beta gamma", "alpha gamma",
 		"gamma command", "alpha delta", "delta asks", "zeta alpha", "zeta opening",
 		"alpha beta gamma", "alpha absent", "alpha", "theta kappa", "theta question",
-		"plain toolword", "plain spoken", "step opening", "step zeta", "step 4",
+		"plain toolword", "plain spoken", "plain silentword", "step opening", "step zeta", "step 4",
 	} {
 		for _, scope := range []string{"", "top", "subordinate", "all"} {
 			for _, cursor := range []int{0, 2, 5} {
@@ -287,6 +293,41 @@ func TestPGTermsSearchProbesOnlyWithTrigramIndex(t *testing.T) {
 	with := probe()
 	assert.True(t, with["search.trigram_index"].AsBool())
 	assert.Equal(t, []int64{1, 1}, with["search.term_hits"].AsInt64Slice())
+
+	// Under a row security policy, as on hosted mirrors, ILIKE cannot use
+	// the index, so the scope query reports it unusable. Superusers bypass
+	// policies, so a plain role reads it.
+	role := fmt.Sprintf("terms_probe_%x", rand.Uint64())
+	_, err = store.DB().ExecContext(t.Context(), `CREATE ROLE "`+role+`" NOSUPERUSER NOBYPASSRLS;
+		GRANT USAGE ON SCHEMA `+contentSearchSchema+` TO "`+role+`";
+		GRANT SELECT ON ALL TABLES IN SCHEMA `+contentSearchSchema+` TO "`+role+`";
+		ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+		CREATE POLICY terms_probe_test ON messages USING (true)`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		_, err := store.DB().ExecContext(ctx, `DROP OWNED BY "`+role+`"`)
+		assert.NoError(t, err)
+		_, err = store.DB().ExecContext(ctx, `DROP ROLE "`+role+`"`)
+		assert.NoError(t, err)
+	})
+	usable := func(asRole bool) bool {
+		t.Helper()
+		tx, err := store.DB().BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback() }()
+		if asRole {
+			_, err = tx.ExecContext(t.Context(), `SET LOCAL ROLE "`+role+`"`)
+			require.NoError(t, err)
+		}
+		query, args := db.BuildTermsScopeSizeSQLPG(f, store.sessionDialect())
+		var scope, archive int64
+		var indexed bool
+		require.NoError(t, tx.QueryRowContext(t.Context(), query, args...).Scan(&scope, &archive, &indexed))
+		return indexed
+	}
+	assert.True(t, usable(false), "the policy does not apply to the owner")
+	assert.False(t, usable(true), "the policy applies to a plain role")
 
 	// A term the probe finds nowhere ends the search with an empty page.
 	recorder.Reset()

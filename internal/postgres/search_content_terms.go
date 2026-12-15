@@ -18,15 +18,19 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-var tracer = otel.Tracer("go.kenn.io/agentsview/internal/postgres")
+// tracer returns the tracer of the current global provider, which
+// OpenTelemetry setup may replace after this package loads.
+func tracer() trace.Tracer {
+	return otel.Tracer("go.kenn.io/agentsview/internal/postgres")
+}
 
 // jitResetTimeout bounds restoring a borrowed transaction's JIT setting.
 const jitResetTimeout = 5 * time.Second
 
 // searchContentTermsPG runs terms mode against PostgreSQL. A probe counts
 // the messages in scope and, for a large scope, each term's messages to plan
-// db.BuildTermsSearchSQLPG, and ends the search early when nothing can
-// match.
+// db.BuildTermsSearchSQLPG, and ends the search early when a term occurs
+// nowhere.
 func (s *Store) searchContentTermsPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (page db.ContentSearchPage, err error) {
@@ -37,7 +41,7 @@ func (s *Store) searchContentTermsPG(
 	if len(terms) == 0 {
 		return db.ContentSearchPage{}, nil
 	}
-	ctx, span := tracer.Start(ctx, "postgres.search_content_terms", trace.WithAttributes(
+	ctx, span := tracer().Start(ctx, "postgres.search_content_terms", trace.WithAttributes(
 		attribute.Int("search.terms", len(terms)),
 		attribute.Int("search.limit", f.Limit),
 		attribute.Int("search.cursor", f.Cursor),
@@ -66,7 +70,7 @@ func (s *Store) searchContentTermsPG(
 			return db.ContentSearchPage{}, err
 		}
 		if borrowed {
-			defer restore()
+			defer restore(ctx)
 		}
 	}
 	// CockroachDB has no trigram indexes, so the probe would scan messages
@@ -78,7 +82,7 @@ func (s *Store) searchContentTermsPG(
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		if scopeMessages == 0 || slices.Contains(hits, 0) {
+		if slices.Contains(hits, 0) {
 			return f.Page([]db.ContentMatch{}), nil
 		}
 	}
@@ -88,7 +92,7 @@ func (s *Store) searchContentTermsPG(
 		attribute.Bool("search.scan_scope", plan.ScanScope),
 	)
 	query, args := db.BuildTermsSearchSQLPG(f, terms, plan, s.sessionDialect())
-	ctx, querySpan := tracer.Start(ctx, "postgres.search_content_terms.query")
+	ctx, querySpan := tracer().Start(ctx, "postgres.search_content_terms.query")
 	defer func() {
 		if err != nil {
 			recordSpanError(querySpan, err)
@@ -118,7 +122,7 @@ func (s *Store) searchContentTermsPG(
 func (s *Store) termsProbe(
 	ctx context.Context, f db.ContentSearchFilter, terms []string,
 ) (hits []int64, scopeMessages, archiveMessages int64, err error) {
-	ctx, span := tracer.Start(ctx, "postgres.search_content_terms.probe")
+	ctx, span := tracer().Start(ctx, "postgres.search_content_terms.probe")
 	defer func() {
 		if err != nil {
 			recordSpanError(span, err)
@@ -193,14 +197,17 @@ func (s *Store) countTerms(ctx context.Context, terms []string, dest []any, limi
 // estimates rest on ILIKE row counts pg_trgm cannot estimate, and its message
 // eligibility expressions are large, so JIT compilation can cost more than
 // the query itself.
-func (s *Store) disableJIT(ctx context.Context) (func(), error) {
+func (s *Store) disableJIT(ctx context.Context) (func(context.Context), error) {
 	var previous string
 	if err := s.pg.QueryRowContext(ctx,
 		"SELECT current_setting('jit'), set_config('jit', 'off', true)",
 	).Scan(&previous, new(string)); err != nil {
 		return nil, fmt.Errorf("pg terms search: disable jit: %w", err)
 	}
-	return func() {
+	if previous == "off" {
+		return func(context.Context) {}, nil
+	}
+	return func(ctx context.Context) {
 		// The reset belongs to the shared transaction, which outlives this
 		// search, so it runs even when the search's context has ended. The
 		// timeout keeps a stalled connection from holding the caller.
@@ -210,11 +217,16 @@ func (s *Store) disableJIT(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-// recordSpanError marks span failed. It records the error's type and any
-// PostgreSQL error code but not its message, which can quote search text.
+// recordSpanError marks span failed. It records the type of the error's
+// innermost cause and any PostgreSQL error code but not the message, which
+// can quote search text.
 func recordSpanError(span trace.Span, err error) {
 	span.SetStatus(codes.Error, "")
-	attrs := []attribute.KeyValue{attribute.String("error.type", fmt.Sprintf("%T", err))}
+	cause := err
+	for inner := errors.Unwrap(cause); inner != nil; inner = errors.Unwrap(cause) {
+		cause = inner
+	}
+	attrs := []attribute.KeyValue{attribute.String("error.type", fmt.Sprintf("%T", cause))}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		attrs = append(attrs, attribute.String("db.response.status_code", pgErr.Code))
 	}

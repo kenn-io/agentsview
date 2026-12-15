@@ -33,7 +33,7 @@ func TestRecordSpanErrorOmitsMessage(t *testing.T) {
 		attrs[string(kv.Key)] = kv.Value.String()
 	}
 	assert.Equal(t, "22021", attrs["db.response.status_code"])
-	assert.Equal(t, "*fmt.wrapError", attrs["error.type"])
+	assert.Equal(t, "*pgconn.PgError", attrs["error.type"])
 	for key, value := range attrs {
 		assert.NotContains(t, value, "secretterm", key)
 	}

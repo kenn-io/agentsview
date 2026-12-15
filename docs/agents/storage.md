@@ -1536,18 +1536,18 @@ Candidate selection and body checks share one snapshot. The message and thinking
 branches keep candidate lists of up to 16,384 IDs in temporary tables. Above
 1,024 IDs, `+m.id IN` directs SQLite to read each session batch before testing
 the candidate list. Larger lists use a `+m.id IN` index subquery if they contain
-at most a quarter of scoped messages; otherwise the branch scans. Tool
-branches use lists with at most 4 million IDs and at most a quarter of their
-scoped source rows. A fill may include one extra ID to detect overflow. The
-index only narrows candidates. A search intersects the listed IDs for the
-pattern's sequences, up to 32 of them. Substring search uses `LIKE` to check
-each row. Regex search intersects index lists for required literals and filters
-every source with NUL-safe `instr`; Go's regex engine decides the final match.
-The filter folds case only for case-insensitive literals. Alternation branches
-keep scanning when no literal outside them is required. The tokenizer folds case
-for every script while `LIKE` and `lower()` fold only ASCII, so the index
-returns a superset and results stay identical to a scan. Patterns shorter than
-three characters and single-session searches keep the scan. Message and thinking
+at most a quarter of scoped messages; otherwise the branch scans. Tool branches
+use lists with at most 4 million IDs and at most a quarter of their scoped
+source rows. A fill may include one extra ID to detect overflow. The index only
+narrows candidates. A search intersects the listed IDs for the pattern's
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. Alternation branches keep
+scanning when no literal outside them is required. The tokenizer folds case for
+every script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
 branches also scan when their index lists more than a quarter of the messages in
 the scope's sessions. A capped count of the listed IDs makes that choice; it
 stops as soon as the share is passed. Substring search also indexes tool input,
@@ -1650,39 +1650,49 @@ term scans swing by orders of magnitude between `ANALYZE` runs. The query
 therefore never lets those estimates choose an order that can repeat work per
 message:
 
-- A probe first sums `message_count` over the scope and checks that the
-  optional `idx_messages_dialogue_trgm` index exists and is valid. A scope of
-  at most 5,000 messages, or any scope without the index, skips the term
-  counts. Otherwise each term that pg_trgm can index in any locale (a word
-  that, with the padding pg_trgm adds at punctuation inside the term, spans
-  three characters, whether or not non-ASCII letters count as letters)
-  gets a count capped at 5,001, recounted up to 50,001 when every counted term
-  hit the cap and the scope holds more than 50,000 messages. A zero count ends the search. The rarest term anchors; the scope
-  is read directly when it holds no more messages than the anchor has hits, or
-  at most 50,000 when the anchor's count passed the cap or is unknown. With an
-  unknown count it also reads a scope holding at most an eighth of the
-  archive's estimated messages (`pg_class.reltuples`); a larger one is read in
-  one archive-wide scan, since reading session by session costs about eight
-  times as much per message as a parallel scan.
+- A probe first sums `message_count` over the scope and checks that the optional
+  `idx_messages_dialogue_trgm` index on `messages` exists and is valid and
+  that no row security policy applies to `messages`, as on hosted mirrors
+  (`ILIKE` is not leakproof, so a policy keeps it out of the index). A scope
+  of at most 5,000 messages, or any scope where the index cannot serve
+  `ILIKE`, skips the term counts. Otherwise each term that pg_trgm can index
+  in every locale gets a count capped at 5,001: it needs a word of at least
+  two characters that, with the padding pg_trgm adds at punctuation inside the
+  term, spans three characters, whether non-ASCII characters count as letters
+  or not. When at least two terms were counted, all hit the cap, and the scope
+  holds more than 50,000 messages, those terms are recounted up to 50,001. A
+  zero count ends the search.
+- The rarest term anchors. The scope is read directly when it holds no more
+  messages than the anchor has hits. When the anchor's count passed the cap or
+  is unknown, the scope is read directly when it holds at most 50,000 messages
+  or at most an eighth of the archive's estimated messages
+  (`pg_class.reltuples`); reading session by session costs about eight times
+  as much per message as a parallel scan. A larger scope is read through the
+  archive-wide anchor scan.
+- A term without trigrams that anchors an archive-wide scan is scanned with only
+  the cheap eligibility tests, which run in parallel; only its user rows are
+  looked up again for the system-message test, whose subplan would keep the
+  scan serial.
 - The steps are fenced with `MATERIALIZED` or `OFFSET 0`. The archive-wide
   anchor scan stays out of the scope join, the direct scope read keeps
   `OFFSET 0` in its per-session `LATERAL`, the exchange start lookup keeps
   `OFFSET 0` so it runs once per hit, and the direct scope read and the
-  per-exchange term checks wrap the text as `COALESCE(dialogue_text, content,
-  '')`, which no trigram index matches. Without these, the planner intersects
-  each session's or exchange's rows with a term's whole posting list, or turns
-  the per-session reads into one archive-wide scan.
-- Every statement runs with `pgx.QueryExecModeDescribeExec`, so PostgreSQL
-  plans it for its actual arguments. A cached generic plan cannot see that a
-  term has no trigrams and may read the whole trigram index for it.
+  per-exchange term checks wrap the text as
+  `COALESCE(dialogue_text, content, '')`, which no trigram index matches.
+  Without these, the planner intersects each session's or exchange's rows with
+  a term's whole posting list, or turns the per-session reads into one
+  archive-wide scan.
+- Every statement runs with `pgx.QueryExecModeDescribeExec`, so PostgreSQL plans
+  it for its actual arguments. A cached generic plan cannot see that a term
+  has no trigrams and may read the whole trigram index for it.
 - A hit walks back to its exchange's start only as far as the previous hit on
   its branch, so a long assistant run full of hits is walked once. Exchange
   upper bounds use `COALESCE`, not `OR`, so they stay index conditions.
-- Candidates are sorted into page order and checked one at a time until the
-  page fills; bodies are built only for the page.
-- PostgreSQL turns JIT off for the search and restores the previous setting
-  when the transaction is borrowed, as hosted reads borrow it. CockroachDB has no trigram indexes, so it skips the
-  probe and always reads the scope.
+- Candidates are sorted into page order and checked one at a time until the page
+  fills; bodies are built only for the page.
+- PostgreSQL turns JIT off for the search and restores the previous setting when
+  the transaction is borrowed, as hosted reads borrow it. CockroachDB has no
+  trigram indexes, so it skips the probe and always reads the scope.
 
 ### PostgreSQL usage change journal
 
