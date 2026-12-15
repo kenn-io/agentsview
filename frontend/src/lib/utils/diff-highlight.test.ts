@@ -10,6 +10,39 @@ function render(code: string) {
 }
 
 describe("diffToHtml", () => {
+  it("pairs equal-length runs line by line when no words identify a pair", () => {
+    const root = render("-value = 1\n-value = 2\n+value = 3\n+value = 4");
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent),
+    ).toEqual(["1", "2"]);
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-add")].map((word) => word.textContent),
+    ).toEqual(["3", "4"]);
+  });
+
+  it.each([
+    "-unused = true\n-timeout = 30\n+timeout = 60",
+    "-timeout = 30\n+unused = true\n+timeout = 60",
+  ])("pairs corresponding lines when an extra line precedes them", (code) => {
+    const root = render(code);
+    const removed = root.querySelector(".fence-diff-word-del");
+    const added = root.querySelector(".fence-diff-word-add");
+    expect(removed?.textContent).toBe("30");
+    expect(added?.textContent).toBe("60");
+    expect(removed?.parentElement?.classList.contains("fence-diff-del")).toBe(true);
+    expect(added?.parentElement?.classList.contains("fence-diff-add")).toBe(true);
+  });
+
+  it("leaves unrelated lines unpaired when they share only common words", () => {
+    const root = render(
+      "-const unused = true\n-const timeout = 30\n+const timeout = 60\n+const added = false",
+    );
+    expect(root.querySelectorAll(".fence-diff-word-del")).toHaveLength(1);
+    expect(root.querySelector(".fence-diff-word-del")?.textContent).toBe("30");
+    expect(root.querySelectorAll(".fence-diff-word-add")).toHaveLength(1);
+    expect(root.querySelector(".fence-diff-word-add")?.textContent).toBe("60");
+  });
+
   it("marks changed words and leaves extra lines unpaired", () => {
     const root = render("-timeout: 30\n-extra\n+timeout: 60");
     expect(root.querySelector(".fence-diff-word-del")?.textContent).toBe("30");
@@ -27,6 +60,7 @@ describe("diffToHtml", () => {
     expect(
       root.querySelectorAll(".fence-diff-del")[1]?.querySelector(".fence-diff-word-del"),
     ).toBeNull();
+    // The first pair uses the equal-length fallback.
     expect(root.querySelectorAll(".fence-diff-word-add")).toHaveLength(1);
   });
 
