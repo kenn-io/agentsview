@@ -27,6 +27,8 @@ export function diffToHtml(code: string): string {
     lines.push({ text, ending: parts[i + 1] ?? "", kind });
   }
 
+  // Share a time budget across pairs so a large fence can't monopolize the worker.
+  const deadline = Date.now() + 100;
   for (let i = 0; i < lines.length; i++) {
     if (lines[i]!.kind !== "del") continue;
     let end = i;
@@ -36,7 +38,13 @@ export function diffToHtml(code: string): string {
     for (let j = 0; j < Math.min(end - i, addedEnd - end); j++) {
       const removed = lines[i + j]!;
       const added = lines[end + j]!;
-      const changes = diffWordsWithSpace(removed.text.slice(1), added.text.slice(1));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const changes = diffWordsWithSpace(removed.text.slice(1), added.text.slice(1), {
+        maxEditLength: 1000,
+        timeout: remaining,
+      });
+      if (!changes) continue;
       removed.html =
         "-" +
         changes
