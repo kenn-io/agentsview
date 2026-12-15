@@ -42,8 +42,8 @@
   let listFrameRef: HTMLDivElement | undefined = $state(undefined);
   let scrollTop = $state(0);
   // Suppress infinite-scroll loadMore() at the offset landed by programmatic
-  // active-session reveal so deep-linking to an appended session near the end
-  // of page 1 does not auto-page newer rows above it and push it off screen.
+  // reveal of an appended deep-linked session so pagination does not insert
+  // newer rows above it and push it off screen before the user scrolls.
   let revealScrollTop: number | null = $state(null);
   let viewportHeight = $state(0);
   let scrollRaf: number | null = $state(null);
@@ -58,6 +58,7 @@
   let detachSidebar: (() => void) | null = null;
 
   function navigateVisibleSession(delta: number) {
+    clearRevealScrollHold();
     const id = adjacentVisibleSessionId(
       displayItems,
       sessions.activeSessionId,
@@ -266,6 +267,7 @@
     if (!activeId) {
       prevRevealedId = null;
       prevRevealedIndexed = false;
+      revealScrollTop = null;
       return;
     }
     const indexed = sessions.sidebarIndexVersion > 0;
@@ -337,10 +339,14 @@
     // displayItems rebuilds don't re-trigger.
     prevRevealedId = activeId;
     prevRevealedIndexed = indexed;
+    const holdRevealScroll = sessions.isAppendedSession(activeId);
     const itemBottom = item.top + item.height;
     const viewTop = containerRef.scrollTop;
     const viewBottom = viewTop + clientHeight;
-    if (item.top >= viewTop && itemBottom <= viewBottom) return;
+    if (item.top >= viewTop && itemBottom <= viewBottom) {
+      if (!holdRevealScroll) revealScrollTop = null;
+      return;
+    }
     const maxTop = Math.max(0, totalSize - clientHeight);
     const nextTop = Math.min(
       maxTop,
@@ -348,7 +354,7 @@
     );
     containerRef.scrollTop = nextTop;
     const landedTop = containerRef.scrollTop;
-    revealScrollTop = landedTop;
+    revealScrollTop = holdRevealScroll ? landedTop : null;
     scrollTop = landedTop;
   });
 
