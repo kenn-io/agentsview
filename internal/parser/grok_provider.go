@@ -68,13 +68,16 @@ func (s grokSourceSet) SourcesForChangedPath(
 	ctx context.Context, req ChangedPathRequest,
 ) ([]SourceRef, error) {
 	sources, err := s.singleFileSourceSet.SourcesForChangedPath(ctx, req)
-	if err != nil || len(sources) == 0 || IsGrokAgentHostSourcePath(sources[0].DisplayPath) {
+	if err != nil || len(sources) == 0 {
 		return sources, err
+	}
+	src := sources[0]
+	host := s.preferredSource(grokRawIDFromSourcePath(src.DisplayPath), src)
+	if IsGrokAgentHostSourcePath(src.DisplayPath) {
+		return []SourceRef{host}, nil
 	}
 	// A migrated session still reads billing from its 1.x directory.
 	name := filepath.Base(req.Path)
-	src := sources[0]
-	host := s.preferredSource(grokRawIDFromSourcePath(src.DisplayPath), src)
 	if host.Key == src.Key {
 		if name == "usage.json" {
 			return nil, nil

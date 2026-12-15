@@ -414,10 +414,14 @@ func TestGrokAgentHostDiscoveryAndPrecedence(t *testing.T) {
 	unifiedMeta := filepath.Join(agentHostRoot, unifiedOnlyID, "meta.json")
 	writeGrokFixtureFile(t, sharedMeta, `{"schemaVersion":1,"title":"Unified copy","workspacePaths":["/workspace/app"]}`)
 	writeGrokFixtureFile(t, unifiedMeta, `{"schemaVersion":1,"title":"Unified only","workspacePaths":["/workspace/app"]}`)
+	secondary := t.TempDir()
+	writeGrokFixtureFile(t, filepath.Join(secondary, sharedID, "meta.json"), `{"title":"Older copy"}`)
+	secondaryWAL := filepath.Join(secondary, sharedID, "session.sqlite-wal")
+	writeGrokFixtureFile(t, secondaryWAL, strings.Repeat("w", 64))
 
 	for _, roots := range [][]string{
-		{legacyRoot, agentHostRoot},
-		{agentHostRoot, legacyRoot},
+		{legacyRoot, agentHostRoot, secondary},
+		{agentHostRoot, legacyRoot, secondary},
 	} {
 		provider, ok := NewProvider(AgentGrok, ProviderConfig{Roots: roots})
 		require.True(t, ok)
@@ -439,6 +443,14 @@ func TestGrokAgentHostDiscoveryAndPrecedence(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		assert.Equal(t, filepath.Clean(sharedMeta), filepath.Clean(found.DisplayPath))
+
+		// A WAL event in a later 2.x root must select the same copy.
+		wal, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+			WatchRoot: secondary, Path: secondaryWAL, EventKind: "write",
+		})
+		require.NoError(t, err)
+		require.Len(t, wal, 1)
+		assert.Equal(t, sharedMeta, wal[0].DisplayPath)
 
 		// FindSource by shadowed legacy StoredFilePath upgrades to 2.x.
 		upgraded, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: legacyShared})
