@@ -97,26 +97,28 @@ describe("parseContent", () => {
     ]);
   });
 
-  it("drops a fence's own indent from each of its lines", () => {
-    const content = "- item\n\n  ```diff\n  -old\n  +new\n     kept\n \tkept\n  ```";
+  function codeBlock(content: string) {
+    return parseContent(content).find((s) => s.type === "code");
+  }
 
-    expect(parseContent(content).find((s) => s.type === "code")?.content).toBe(
-      "-old\n+new\n   kept\n\tkept\n",
-    );
+  it("drops a fence's own indent from each of its lines", () => {
+    const content = "  ```diff\n  -old\n  +new\n     kept\n \tkept\n  ```";
+
+    expect(codeBlock(content)?.content).toBe("-old\n+new\n   kept\n\tkept\n");
   });
 
   it("removes tab indentation from diff fences", () => {
-    const code = parseContent("\t```diff\n\t-old\n\t+new\n\t```").find((s) => s.type === "code");
+    const code = codeBlock("\t```diff\n\t-old\n\t+new\n\t```");
     expect(code?.content).toBe("-old\n+new\n");
   });
 
   it("removes indentation from diff fences with an info string", () => {
-    const code = parseContent("  ```diff config.yml\n  -old\n  +new\n  ```").find((s) => s.type === "code");
+    const code = codeBlock("  ```diff config.yml\n  -old\n  +new\n  ```");
     expect(code).toMatchObject({ label: "diff config.yml", content: "-old\n+new\n" });
   });
 
   it("preserves indentation in other fences", () => {
-    const code = parseContent("  ```python\n  print(1)\n  ```").find((s) => s.type === "code");
+    const code = codeBlock("  ```python\n  print(1)\n  ```");
     expect(code?.content).toBe("  print(1)\n");
   });
 

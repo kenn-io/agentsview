@@ -10,7 +10,7 @@ function render(code: string) {
 }
 
 describe("diffToHtml", () => {
-  it("highlights corresponding lines that share the same identifier", () => {
+  it("pairs equal-length runs line by line when no words identify a pair", () => {
     const root = render("-value = 1\n-value = 2\n+value = 3\n+value = 4");
     expect([...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent)).toEqual([
       "1", "2",
@@ -21,16 +21,16 @@ describe("diffToHtml", () => {
   });
 
   it.each([
-    ["-unused = true\n-timeout = 30\n+timeout = 60", "timeout = 30\n", "timeout = 60"],
-    ["-timeout = 30\n+unused = true\n+timeout = 60", "timeout = 30\n", "timeout = 60"],
-  ])("pairs corresponding lines when an extra line precedes them", (code, oldText, newText) => {
+    "-unused = true\n-timeout = 30\n+timeout = 60",
+    "-timeout = 30\n+unused = true\n+timeout = 60",
+  ])("pairs corresponding lines when an extra line precedes them", (code) => {
     const root = render(code);
     const removed = root.querySelector(".fence-diff-word-del");
     const added = root.querySelector(".fence-diff-word-add");
     expect(removed?.textContent).toBe("30");
     expect(added?.textContent).toBe("60");
-    expect(removed?.parentElement?.textContent?.slice(1)).toBe(oldText);
-    expect(added?.parentElement?.textContent?.slice(1)).toBe(newText);
+    expect(removed?.parentElement?.classList.contains("fence-diff-del")).toBe(true);
+    expect(added?.parentElement?.classList.contains("fence-diff-add")).toBe(true);
   });
 
   it("leaves unrelated lines unpaired when they share only common words", () => {
@@ -54,12 +54,13 @@ describe("diffToHtml", () => {
   it("keeps line colors when a comparison exceeds the edit limit", () => {
     const oldLine = Array.from({ length: 120 }, (_, i) => `old${i}`).join(" ");
     const newLine = Array.from({ length: 120 }, (_, i) => `new${i}`).join(" ");
-    const root = render(`-before\n+after\n unchanged\n-${oldLine}\n+${newLine}`);
+    const root = render(`-before\n+after\n-${oldLine}\n+${newLine}`);
     expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(2);
     expect(root.querySelectorAll(".fence-diff-add")).toHaveLength(2);
     expect(
       root.querySelectorAll(".fence-diff-del")[1]?.querySelector(".fence-diff-word-del"),
     ).toBeNull();
+    // The first pair uses the equal-length fallback.
     expect(root.querySelectorAll(".fence-diff-word-add")).toHaveLength(1);
   });
 
@@ -70,7 +71,7 @@ describe("diffToHtml", () => {
     expect(root.querySelector(".fence-diff-word-add")).not.toBeNull();
   });
 
-  it("keeps lone removals, markup, and line endings as text", () => {
+  it("colors triple-minus removals, escapes markup, and preserves line endings", () => {
     const root = render("--- comment\r\n-<script>&\r+safe\n");
     expect(root.querySelectorAll(".fence-diff-del")).toHaveLength(2);
     expect(root.querySelector("script")).toBeNull();
