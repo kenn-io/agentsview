@@ -32,7 +32,6 @@ func ConvertSessionContext(
 		SourceSessionID:      parsed.SourceSessionID,
 		SourceVersion:        parsed.SourceVersion,
 		GroupKey:             parsed.GroupKey,
-		GrokLegacyTurns:      parsed.GrokLegacyTurns,
 		TranscriptFidelity:   parsed.TranscriptFidelity,
 		ParserMalformedLines: parsed.MalformedLines,
 		IsTruncated:          parsed.IsTruncated,
@@ -51,6 +50,7 @@ func ConvertSessionContext(
 		session.StartCwd = parsed.StartCwd
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
+	session.SetGrokLegacyTurns(parsed.GrokLegacyTurns)
 	if parsed.FirstMessage != "" {
 		session.FirstMessage = &parsed.FirstMessage
 	}

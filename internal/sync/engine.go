@@ -13232,13 +13232,17 @@ func (e *Engine) keepGrokUsage(
 		// Billing rows omit unattributed turns. A 2.x summary stores two
 		// messages per turn (a title alone contributes just one message).
 		if missing.Legacy {
-			s.GrokLegacyTurns = max(prior.GrokLegacyTurns, len(legacyTurns))
+			if legacyOnly {
+				s.SetGrokLegacyTurns(max(prior.UserMessageCount, len(legacyTurns)))
+			} else {
+				s.SetGrokLegacyTurns(prior.GrokLegacyTurns())
+			}
 		}
 		unified := missing.UnifiedTurns
 		if missing.Unified && !legacyOnly && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
-			unified = prior.MessageCount/2 - prior.GrokLegacyTurns
+			unified = prior.MessageCount/2 - prior.GrokLegacyTurns()
 		}
-		if turns := s.GrokLegacyTurns + unified; turns > 0 {
+		if turns := s.GrokLegacyTurns() + unified; turns > 0 {
 			s.UserMessageCount, s.MessageCount = turns, 2*turns
 		}
 	}

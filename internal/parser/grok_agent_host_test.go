@@ -111,6 +111,7 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 
 	store := grokfixture.Open(t, sqlitePath, false)
 
+	sessionStart := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	promptTime := time.Date(2026, 12, 1, 12, 0, 10, 0, time.UTC).UnixMilli()
 	readStart := time.Date(2026, 12, 1, 12, 0, 12, 0, time.UTC).UnixMilli()
 	readDone := time.Date(2026, 12, 1, 12, 0, 14, 0, time.UTC).UnixMilli()
@@ -126,7 +127,7 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 		store.PutToolStep("call-cmd-1", cmdStart, cmdDone),
 		store.PutAssistantStep("All issues fixed.", finalTextTime),
 	})
-	store.WriteSnapshot("grok-4.7-turn-default", promptTime, []string{
+	store.WriteSnapshot("grok-4.7-turn-default", sessionStart, []string{
 		`{"role":"system","content":"You are a coding assistant."}`,
 		`{"role":"user","content":"<user_info>OS: linux\nWorkspace: /workspace/demo</user_info>"}`,
 		`{"role":"user","providerOptions":{"cursor":{"requestId":"req-1"}},"content":[
@@ -159,7 +160,7 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 		"updatedAtMs": %d,
 		"title": "Inspect parser.go",
 		"workspacePaths": ["/workspace/sqlite-project"]
-	}`, promptTime, finalTextTime))
+	}`, sessionStart, finalTextTime))
 
 	result, err := ParseGrokAgentHostSession(t.Context(), metaPath, "test-machine")
 	require.NoError(t, err)
@@ -175,7 +176,7 @@ func TestGrokAgentHostParseSQLiteTranscript(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, 7, sess.MessageCount)
 	assert.True(t, result.replacesStored)
-	assert.Equal(t, time.UnixMilli(promptTime).UTC(), sess.StartedAt)
+	assert.Equal(t, time.UnixMilli(sessionStart).UTC(), sess.StartedAt)
 	assert.Equal(t, time.UnixMilli(finalTextTime).UTC(), sess.EndedAt)
 
 	require.Len(t, result.Messages, 7)

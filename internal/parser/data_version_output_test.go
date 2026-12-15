@@ -51,10 +51,6 @@ func storedFields(v reflect.Value, root string) any {
 			if field.Name == "ForkedFromSessionID" && v.Field(i).Len() == 0 {
 				continue
 			}
-			// Only migrated Grok summaries have a legacy share of the turn count.
-			if field.Name == "GrokLegacyTurns" && v.Field(i).IsZero() {
-				continue
-			}
 			// Session.Models is derived from messages and usage events when sessions are listed.
 			if field.Name == "Models" && v.Type() == reflect.TypeFor[db.Session]() {
 				continue

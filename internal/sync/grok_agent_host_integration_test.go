@@ -784,9 +784,6 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example","cwd":"/example"}`), 0o644))
 	updates := filepath.Join(legacy, "updates.jsonl")
-	require.NoError(t, os.WriteFile(updates, []byte(`{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":3}}}}
-{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
-`), 0o644))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
@@ -804,7 +801,21 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 		assert.Equal(t, prompts, session.UserMessageCount)
 		assert.Equal(t, 2*prompts, session.MessageCount)
 	}
+	// The first 2.x import may have only the archived 1.x summary.
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "signals.json"), []byte(`{"userMessageCount":3}`), 0o644))
+	const first = `{"params":{"update":{"prompt_id":"a","usage":{"outputTokens":3}}}}
+`
+	require.NoError(t, os.WriteFile(updates, []byte(first), 0o644))
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	away := filepath.Join(t.TempDir(), id)
+	require.NoError(t, os.Rename(legacy, away))
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":1}}`), 0o644))
+	check("First import", 4)
+	check("Refreshed", 4)
+
+	require.NoError(t, os.Rename(away, legacy))
+	require.NoError(t, os.WriteFile(updates, []byte(first+`{"params":{"update":{"prompt_id":"b","usage":{"modelUsage":{"one":{"outputTokens":1},"two":{"outputTokens":2}}}}}}
+`), 0o644))
 	check("Migrated", 3)
 	require.NoError(t, os.Remove(updates))
 	check("Renamed", 3)
