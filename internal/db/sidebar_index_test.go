@@ -436,3 +436,26 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 		}()
 	}
 }
+
+func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
+	d := testDB(t)
+	for i := range 4 {
+		insertSession(t, d, fmt.Sprintf("session-%03d", i), fmt.Sprintf("project-%d", i%4))
+	}
+	_, err := d.getWriter().Exec(t.Context(), `ANALYZE`)
+	require.NoError(t, err)
+	for _, oneShot := range []bool{false, true} {
+		for _, automated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("oneShot=%t/automated=%t", oneShot, automated), func(t *testing.T) {
+				query, args := statsSQL(oneShot, automated, "NULL")
+				for _, plan := range []string{
+					queryPlanDetails(t, d, true, query, args...),
+					queryPlanDetails(t, d, true, projectsSQL(oneShot, automated)),
+					queryPlanDetails(t, d, true, agentsSQL(oneShot, automated)),
+				} {
+					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_message_count")
+				}
+			})
+		}
+	}
+}
