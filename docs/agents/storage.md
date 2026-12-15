@@ -1653,21 +1653,28 @@ message:
 - A probe first sums `message_count` over the scope and checks that the
   optional `idx_messages_dialogue_trgm` index exists and is valid. A scope of
   at most 5,000 messages, or any scope without the index, skips the term
-  counts. Otherwise each term that pg_trgm can index (a word that, with the
-  padding pg_trgm adds at punctuation inside the term, spans three characters)
+  counts. Otherwise each term that pg_trgm can index in any locale (a word
+  that, with the padding pg_trgm adds at punctuation inside the term, spans
+  three characters, whether or not non-ASCII letters count as letters)
   gets a count capped at 5,001, recounted up to 50,001 when every counted term
-  hit the cap. A zero count ends the search. The rarest term anchors; the scope
+  hit the cap and the scope holds more than 50,000 messages. A zero count ends the search. The rarest term anchors; the scope
   is read directly when it holds no more messages than the anchor has hits, or
-  at most 50,000 when the anchor's count passed the cap or is unknown. A larger
-  scope with an unknown count is read in one archive-wide scan.
+  at most 50,000 when the anchor's count passed the cap or is unknown. With an
+  unknown count it also reads a scope holding at most an eighth of the
+  archive's estimated messages (`pg_class.reltuples`); a larger one is read in
+  one archive-wide scan, since reading session by session costs about eight
+  times as much per message as a parallel scan.
 - The steps are fenced with `MATERIALIZED` or `OFFSET 0`. The archive-wide
   anchor scan stays out of the scope join, the direct scope read keeps
   `OFFSET 0` in its per-session `LATERAL`, the exchange start lookup keeps
-  `OFFSET 0` so it runs once per hit, and per-exchange term checks append
-  `|| ''` to the text, as does an archive-wide scan for a term the index cannot
-  serve. Without these, the planner intersects each session's or exchange's
-  rows with a term's whole posting list, turns the per-session reads into one
-  archive-wide scan, or reads the whole index.
+  `OFFSET 0` so it runs once per hit, and the direct scope read and the
+  per-exchange term checks wrap the text as `COALESCE(dialogue_text, content,
+  '')`, which no trigram index matches. Without these, the planner intersects
+  each session's or exchange's rows with a term's whole posting list, or turns
+  the per-session reads into one archive-wide scan.
+- Every statement runs with `pgx.QueryExecModeDescribeExec`, so PostgreSQL
+  plans it for its actual arguments. A cached generic plan cannot see that a
+  term has no trigrams and may read the whole trigram index for it.
 - A hit walks back to its exchange's start only as far as the previous hit on
   its branch, so a long assistant run full of hits is walked once. Exchange
   upper bounds use `COALESCE`, not `OR`, so they stay index conditions.

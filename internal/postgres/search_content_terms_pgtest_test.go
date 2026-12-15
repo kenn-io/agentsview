@@ -162,7 +162,7 @@ func TestPGTermsSearchParity(t *testing.T) {
 		"alpha beta", "beta alpha", "ALPHA Beta", "beta gamma", "alpha gamma",
 		"gamma command", "alpha delta", "delta asks", "zeta alpha", "zeta opening",
 		"alpha beta gamma", "alpha absent", "alpha", "theta kappa", "theta question",
-		"plain toolword", "plain spoken", "step opening", "step zeta",
+		"plain toolword", "plain spoken", "step opening", "step zeta", "step 4",
 	} {
 		for _, scope := range []string{"", "top", "subordinate", "all"} {
 			for _, cursor := range []int{0, 2, 5} {
@@ -276,7 +276,14 @@ func TestPGTermsSearchProbesOnlyWithTrigramIndex(t *testing.T) {
 	assert.False(t, without["search.trigram_index"].AsBool())
 	assert.NotContains(t, without, "search.term_hits")
 
-	require.NoError(t, createContentSearchIndexesPG(t.Context(), store.DB()))
+	if err := createContentSearchIndexesPG(t.Context(), store.DB()); err != nil {
+		var hasExtension bool
+		require.NoError(t, store.DB().QueryRowContext(t.Context(),
+			`SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')`,
+		).Scan(&hasExtension))
+		require.False(t, hasExtension, "index build failed with pg_trgm installed: %v", err)
+		t.Skip("pg_trgm not installable on this instance; the index is best-effort")
+	}
 	with := probe()
 	assert.True(t, with["search.trigram_index"].AsBool())
 	assert.Equal(t, []int64{1, 1}, with["search.term_hits"].AsInt64Slice())

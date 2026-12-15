@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -71,9 +72,9 @@ func (s *Store) searchContentTermsPG(
 	// CockroachDB has no trigram indexes, so the probe would scan messages
 	// once per term.
 	var hits []int64
-	var scopeMessages int64
+	var scopeMessages, archiveMessages int64
 	if !s.cockroach {
-		hits, scopeMessages, err = s.termsProbe(ctx, f, terms)
+		hits, scopeMessages, archiveMessages, err = s.termsProbe(ctx, f, terms)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
@@ -81,7 +82,7 @@ func (s *Store) searchContentTermsPG(
 			return f.Page([]db.ContentMatch{}), nil
 		}
 	}
-	plan := db.PlanTermsPG(terms, hits, scopeMessages)
+	plan := db.PlanTermsPG(terms, hits, scopeMessages, archiveMessages)
 	span.SetAttributes(
 		attribute.Int("search.anchor_term", plan.Anchor),
 		attribute.Bool("search.scan_scope", plan.ScanScope),
@@ -94,7 +95,7 @@ func (s *Store) searchContentTermsPG(
 		}
 		querySpan.End()
 	}()
-	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), args...)
+	rows, err := s.pg.QueryContext(ctx, s.latin1SearchSQL(query), oneShotPlan(args)...)
 	if err != nil {
 		return db.ContentSearchPage{}, fmt.Errorf("pg terms search: %w", err)
 	}
@@ -116,7 +117,7 @@ func (s *Store) searchContentTermsPG(
 // archive.
 func (s *Store) termsProbe(
 	ctx context.Context, f db.ContentSearchFilter, terms []string,
-) (hits []int64, scopeMessages int64, err error) {
+) (hits []int64, scopeMessages, archiveMessages int64, err error) {
 	ctx, span := tracer.Start(ctx, "postgres.search_content_terms.probe")
 	defer func() {
 		if err != nil {
@@ -126,15 +127,16 @@ func (s *Store) termsProbe(
 	}()
 	query, args := db.BuildTermsScopeSizeSQLPG(f, s.sessionDialect())
 	var indexed bool
-	if err := s.pg.QueryRowContext(ctx, query, args...).Scan(&scopeMessages, &indexed); err != nil {
-		return nil, 0, fmt.Errorf("pg terms scope size: %w", err)
+	if err := s.pg.QueryRowContext(ctx, query, oneShotPlan(args)...).Scan(&scopeMessages, &archiveMessages, &indexed); err != nil {
+		return nil, 0, 0, fmt.Errorf("pg terms scope size: %w", err)
 	}
 	span.SetAttributes(
 		attribute.Int64("search.scope_messages", scopeMessages),
+		attribute.Int64("search.archive_messages", archiveMessages),
 		attribute.Bool("search.trigram_index", indexed),
 	)
 	if scopeMessages <= db.TermsRareHitsPG || !indexed {
-		return nil, scopeMessages, nil
+		return nil, scopeMessages, archiveMessages, nil
 	}
 	hits = make([]int64, len(terms))
 	var probed []string
@@ -147,7 +149,7 @@ func (s *Store) termsProbe(
 		}
 	}
 	if err := s.countTerms(ctx, probed, dest, db.TermsRareHitsPG); err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	// Terms tied at the cap may differ by orders of magnitude, and the
 	// scope is too large to read directly, so count them again further.
@@ -166,11 +168,11 @@ func (s *Store) termsProbe(
 	}
 	if !settled && len(capped) > 1 && scopeMessages > db.TermsRecountCapPG {
 		if err := s.countTerms(ctx, capped, cappedDest, db.TermsRecountCapPG); err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 	}
 	span.SetAttributes(attribute.Int64Slice("search.term_hits", hits))
-	return hits, scopeMessages, nil
+	return hits, scopeMessages, archiveMessages, nil
 }
 
 // countTerms scans db.BuildTermsProbeSQLPG's counts for terms into dest.
@@ -179,7 +181,7 @@ func (s *Store) countTerms(ctx context.Context, terms []string, dest []any, limi
 		return nil
 	}
 	query, args := db.BuildTermsProbeSQLPG(terms, limit)
-	if err := s.pg.QueryRowContext(ctx, s.latin1SearchSQL(query), args...).Scan(dest...); err != nil {
+	if err := s.pg.QueryRowContext(ctx, s.latin1SearchSQL(query), oneShotPlan(args)...).Scan(dest...); err != nil {
 		return fmt.Errorf("pg terms probe: %w", err)
 	}
 	return nil
@@ -217,4 +219,12 @@ func recordSpanError(span trace.Span, err error) {
 		attrs = append(attrs, attribute.String("db.response.status_code", pgErr.Code))
 	}
 	span.SetAttributes(attrs...)
+}
+
+// oneShotPlan makes pgx plan a terms search query for its actual arguments.
+// pgx otherwise caches prepared statements, and after five runs PostgreSQL
+// may switch to a generic plan, which cannot see whether a search term has
+// trigrams or how many messages a scope holds.
+func oneShotPlan(args []any) []any {
+	return append([]any{pgx.QueryExecModeDescribeExec}, args...)
 }
