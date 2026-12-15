@@ -5,55 +5,6 @@ const escapeHtml = (text: string) =>
 
 type Line = { text: string; ending: string; kind: "plain" | "meta" | "del" | "add"; html?: string };
 
-function pairLines(removed: Line[], added: Line[]): [Line, Line][] {
-  const words = (line: Line) => new Set(line.text.slice(1).match(/[\p{L}\p{N}_]+/gu) ?? []);
-  const removedWords = removed.map(words);
-  const counts = new Map<string, number>();
-  for (const line of removedWords) {
-    for (const word of line) counts.set(word, (counts.get(word) ?? 0) + 1);
-  }
-  const index = new Map<string, { lines: number[]; next: number }>();
-  added.forEach((line, i) => {
-    for (const word of words(line)) {
-      if (!index.has(word)) index.set(word, { lines: [], next: 0 });
-      index.get(word)!.lines.push(i);
-    }
-  });
-
-  // Match distinctive shared words first; a word repeated on both sides can't identify a pair.
-  const candidates = removedWords.flatMap((line, i) => {
-    let best: string | undefined;
-    let score = Infinity;
-    for (const word of line) {
-      const matches = index.get(word);
-      if (
-        matches &&
-        (counts.get(word) === 1 || matches.lines.length === 1) &&
-        counts.get(word)! + matches.lines.length < score
-      ) {
-        best = word;
-        score = counts.get(word)! + matches.lines.length;
-      }
-    }
-    return best === undefined ? [] : [{ i, word: best, score }];
-  });
-  candidates.sort((a, b) => a.score - b.score);
-  const used = new Set<number>();
-  const pairs: [Line, Line][] = [];
-  for (const candidate of candidates) {
-    const matches = index.get(candidate.word)!;
-    while (matches.next < matches.lines.length && used.has(matches.lines[matches.next]!))
-      matches.next++;
-    const j = matches.lines[matches.next++];
-    if (j === undefined) continue;
-    used.add(j);
-    pairs.push([removed[candidate.i]!, added[j]!]);
-  }
-  // With nothing distinctive to go on, runs of equal length correspond line for line.
-  if (pairs.length || removed.length !== added.length) return pairs;
-  return removed.map((line, i) => [line, added[i]!]);
-}
-
 export function diffToHtml(code: string): string {
   const parts = code.split(/(\r\n|\r|\n)/);
   const lines: Line[] = [];
@@ -76,7 +27,9 @@ export function diffToHtml(code: string): string {
     while (end < lines.length && lines[end]!.kind === "del") end++;
     let addedEnd = end;
     while (addedEnd < lines.length && lines[addedEnd]!.kind === "add") addedEnd++;
-    for (const [removed, added] of pairLines(lines.slice(i, end), lines.slice(end, addedEnd))) {
+    for (let j = 0; j < Math.min(end - i, addedEnd - end); j++) {
+      const removed = lines[i + j]!;
+      const added = lines[end + j]!;
       const changes = diffWordsWithSpace(removed.text.slice(1), added.text.slice(1), {
         maxEditLength: 200,
       });
