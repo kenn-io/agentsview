@@ -322,8 +322,12 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	commit := filepath.Join(f.repo, ".git", "hooks", "commit-msg")
 	before, err := os.ReadFile(commit)
 	require.NoError(t, err)
-	assert.Contains(t, string(before), "command -v agentsview ")
-	line := strings.TrimSpace(strings.TrimPrefix(string(before), "#!/bin/sh\n"))
+	line := `if command -v agentsview >/dev/null 2>&1; then agentsview git-trailer "$1" || :; fi`
+	prepareData, err := os.ReadFile(prepare)
+	require.NoError(t, err)
+	legacyPrepare := strings.ReplaceAll(string(prepareData), f.bin, "agentsview")
+	require.NoError(t, os.WriteFile(prepare, []byte(legacyPrepare), 0o755))
+	assert.Contains(t, string(before), f.bin)
 	require.NoError(t, os.WriteFile(commit, []byte("#!/bin/sh\n:\nagentsview_status=$?; "+line+`; (exit "$agentsview_status") && :`+"\n"), 0o755))
 
 	old := filepath.Join(filepath.Dir(f.repo), "old")
@@ -341,6 +345,81 @@ func TestGitHookUpgradeBinary(t *testing.T) {
 	}
 	f.git(t, "commit", "--allow-empty", "-m", "upgraded hook")
 	assert.Equal(t, "upgraded hook\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
+func TestGitHookReinstallIntegratedPrepare(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	prepare := filepath.Join(f.repo, ".git", "hooks", "prepare-commit-msg")
+	require.NoError(t, os.WriteFile(prepare, []byte("#!/bin/sh\n:\n"), 0o755))
+	out, err := f.run(t, f.bin, "git-hook", "install")
+	require.Error(t, err, out)
+	for _, step := range hookInstructions(t, out) {
+		switch step.action {
+		case "add":
+			require.NoError(t, os.WriteFile(step.path, []byte("#!/bin/sh\n"+step.text+"\n:\n"), 0o755))
+		case "create":
+			require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
+		}
+	}
+	f.hook(t, "install")
+	chosen := filepath.Join(filepath.Dir(f.repo), "new agentsview")
+	data, err := os.ReadFile(f.bin)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(chosen, data, 0o755))
+	f.bin = chosen
+	f.hook(t, "install")
+	f.git(t, "commit", "--allow-empty", "-m", "integrated prepare")
+	assert.Equal(t, "integrated prepare\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
+func TestGitHookConflictReportsOldBinary(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	f.hook(t, "install")
+	prepare := filepath.Join(f.repo, ".git", "hooks", "prepare-commit-msg")
+	commit := filepath.Join(f.repo, ".git", "hooks", "commit-msg")
+	require.NoError(t, os.WriteFile(commit, []byte("#!/bin/sh\n:\n"), 0o755))
+	chosen := filepath.Join(filepath.Dir(f.repo), "new agentsview")
+	data, err := os.ReadFile(f.bin)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(chosen, data, 0o755))
+	f.bin = chosen
+	out, err := f.run(t, f.bin, "git-hook", "install")
+	require.Error(t, err, out)
+	assert.Contains(t, out, "replace this line in "+prepare+":")
+	assert.Contains(t, out, "with:\nif command -v '"+chosen+"'")
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		if line == "replace this line in "+prepare+":" {
+			require.Greater(t, len(lines), i+3)
+			original, err := os.ReadFile(prepare)
+			require.NoError(t, err)
+			require.Contains(t, string(original), lines[i+1])
+			require.NoError(t, os.WriteFile(prepare, []byte(strings.Replace(string(original), lines[i+1], lines[i+3], 1)), 0o755))
+		}
+	}
+	for _, step := range hookInstructions(t, out) {
+		if step.action == "append" {
+			file, err := os.OpenFile(step.path, os.O_APPEND|os.O_WRONLY, 0)
+			require.NoError(t, err)
+			_, err = file.WriteString(step.text + "\n")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+		}
+	}
+	f.hook(t, "install")
+	f.git(t, "commit", "--allow-empty", "-m", "recovered hooks")
+	assert.Equal(t, "recovered hooks\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
+}
+
+func TestGitHookUsesSelectedBinaryAfterPathChanges(t *testing.T) {
+	f := newGitTrailerFixture(t)
+	f.hook(t, "install")
+	old := filepath.Join(filepath.Dir(f.repo), "old")
+	require.NoError(t, os.Mkdir(old, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "agentsview"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	f.setenv("PATH", old+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f.git(t, "commit", "--allow-empty", "-m", "changed path")
+	assert.Equal(t, "changed path\n\n"+trailerLine, f.git(t, "log", "-1", "--format=%B"))
 }
 
 func TestGitHookReinstall(t *testing.T) {

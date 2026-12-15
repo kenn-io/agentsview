@@ -69,7 +69,7 @@ func newGitHookCommand() *cobra.Command {
 			"leaves commit messages unchanged.",
 		Example: "  agentsview git-hook install",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return gittrailer.Install(".", filepath.ToSlash(agentsviewCommand(os.Executable, exec.LookPath)))
+			return gittrailer.Install(".", filepath.ToSlash(hookCommand(os.Executable, exec.LookPath)))
 		},
 	}
 	cmd.AddCommand(install)
