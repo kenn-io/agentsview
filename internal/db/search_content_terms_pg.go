@@ -171,10 +171,12 @@ func PlanTermsPG(terms []string, counts []TermsCountPG, scopeMessages, archiveMe
 			plan.Anchor = i
 		}
 	}
-	// A capped count is only a lower bound, as uncertain as no count.
+	// A capped count is a lower bound: a scope no larger is still cheaper,
+	// but a larger one is as uncertain as with no count.
 	anchorHits := rank(plan.Anchor)
-	uncertain := counts == nil || counts[plan.Anchor].Hits < 0 || counts[plan.Anchor].Capped
-	plan.ScanScope = !uncertain && scopeMessages <= anchorHits ||
+	known := counts != nil && counts[plan.Anchor].Hits >= 0
+	uncertain := !known || counts[plan.Anchor].Capped
+	plan.ScanScope = known && scopeMessages <= anchorHits ||
 		uncertain && (scopeMessages <= termsScopeScanMaxPG ||
 			scopeMessages <= archiveMessages/termsScopeShareMaxPG)
 	return plan

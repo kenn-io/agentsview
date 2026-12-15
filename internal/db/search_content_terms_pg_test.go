@@ -44,6 +44,7 @@ func TestPlanTermsPG(t *testing.T) {
 			[]TermsCountPG{{Hits: capped}, {Hits: 7000}},
 		},
 		{"capped anchor in a selective large scope", []string{"mpiiffnj", "clkpjj"}, []int64{50001, 50001}, 68896, TermsPlanPG{Anchor: 0, ScanScope: true}, 741911, nil},
+		{"capped anchor at least as large as the scope", []string{"nelca", "nikl"}, []int64{50001, 50001}, 50001, TermsPlanPG{Anchor: 0, ScanScope: true}, 300000, nil},
 		{"capped anchor in a large scope", []string{"nelca", "nikl"}, []int64{capped, capped}, termsScopeScanMaxPG + 1, TermsPlanPG{Anchor: 0}, 300000, nil},
 		{"probed term outranks an unprobed one", []string{"xy", "nelca"}, []int64{-1, capped}, 600000, TermsPlanPG{Anchor: 1}, 720000, nil},
 		{"no indexable term reads a small scope", []string{"xy", "zq."}, []int64{-1, -1}, 20000, TermsPlanPG{Anchor: 1, ScanScope: true}, 720000, nil},
