@@ -10,6 +10,16 @@ function render(code: string) {
 }
 
 describe("diffToHtml", () => {
+  it("highlights corresponding lines that share the same identifier", () => {
+    const root = render("-value = 1\n-value = 2\n+value = 3\n+value = 4");
+    expect([...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent)).toEqual([
+      "1", "2",
+    ]);
+    expect([...root.querySelectorAll(".fence-diff-word-add")].map((word) => word.textContent)).toEqual([
+      "3", "4",
+    ]);
+  });
+
   it.each([
     ["-unused = true\n-timeout = 30\n+timeout = 60", "timeout = 30\n", "timeout = 60"],
     ["-timeout = 30\n+unused = true\n+timeout = 60", "timeout = 30\n", "timeout = 60"],

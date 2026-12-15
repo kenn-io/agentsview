@@ -6,8 +6,6 @@ const escapeHtml = (text: string) =>
 type Line = { text: string; ending: string; kind: "plain" | "meta" | "del" | "add"; html?: string };
 
 function pairLines(removed: Line[], added: Line[]): [Line, Line][] {
-  if (removed.length === 1 && added.length === 1) return [[removed[0]!, added[0]!]];
-
   const words = (line: Line) => new Set(line.text.slice(1).match(/[\p{L}\p{N}_]+/gu) ?? []);
   const removedWords = removed.map(words);
   const counts = new Map<string, number>();
@@ -51,7 +49,9 @@ function pairLines(removed: Line[], added: Line[]): [Line, Line][] {
     used.add(j);
     pairs.push([removed[candidate.i]!, added[j]!]);
   }
-  return pairs;
+  // With nothing distinctive to go on, runs of equal length correspond line for line.
+  if (pairs.length || removed.length !== added.length) return pairs;
+  return removed.map((line, i) => [line, added[i]!]);
 }
 
 export function diffToHtml(code: string): string {
