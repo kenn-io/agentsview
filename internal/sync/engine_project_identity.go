@@ -131,7 +131,8 @@ func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Se
 }
 
 // withSourceRecordedRoot marks the observation's root verified when the
-// source recorded that same folder. With no checkout on disk, the root the
+// source recorded that same folder, or for Claude, Codex, and Antigravity CLI
+// a folder inside it. With no checkout on disk, the root the
 // source recorded stands in for the repository. A Grok linked worktree keeps
 // its link only when its recorded root and checkout are the ones on disk.
 func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, pw pendingWrite, s db.Session) export.ProjectIdentityObservation {
@@ -155,27 +156,35 @@ func (e *Engine) withSourceRecordedRoot(obs export.ProjectIdentityObservation, p
 	if exact && !obs.PathExact && e.mayDiscoverLocalProject(s.Machine, root) && e.mayDiscoverLocalProject(s.Machine, obs.RootPath) {
 		recorded, recordedErr := evalSymlinks(root)
 		discovered, discoveredErr := evalSymlinks(obs.RootPath)
-		obs.PathExact = recordedErr == nil && discoveredErr == nil && recorded == discovered
+		obs.PathExact = recordedErr == nil && discoveredErr == nil &&
+			(recorded == discovered || parser.AgentType(s.Agent) != parser.AgentGrok && lexicalPathContains(discovered, recorded))
 	}
 	return obs
 }
 
 // sourceRecordedRoot returns the root the source recorded for the stored cwd,
 // the repository it names, and whether the source proves that root. Grok
-// records the git root holding the cwd. Claude and Codex record only the cwd,
-// which can sit inside a checkout, so it stands as the root.
+// records the git root holding the cwd. Claude, Codex, and Antigravity CLI
+// record only the cwd, which can sit inside a checkout, so it stands as the
+// root. Antigravity CLI's cwd is recorded only when its source resolved it; a
+// folder guessed from history is not.
 func sourceRecordedRoot(pw pendingWrite, s db.Session) (root, repo string, exact bool) {
-	if pw.sourceCwdResolution.State != parser.SourceCwdUnspecified || pw.sess.Cwd != s.Cwd {
+	agent := parser.AgentType(s.Agent)
+	recorded := pw.sourceCwdResolution.State == parser.SourceCwdUnspecified
+	if agent == parser.AgentAntigravityCLI {
+		recorded = pw.sourceCwdResolution.State == parser.SourceCwdResolved && pw.sourceCwdResolution.Path == s.Cwd
+	}
+	if !recorded || pw.sess.Cwd != s.Cwd {
 		return s.Cwd, "", false
 	}
-	switch parser.AgentType(s.Agent) {
+	switch agent {
 	case parser.AgentGrok:
 		root = pw.sess.SourceRootPath
 		rel, err := filepath.Rel(root, s.Cwd)
 		if root != "" && err == nil && filepath.IsAbs(s.Cwd) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return root, root, true
 		}
-	case parser.AgentClaude, parser.AgentCodex:
+	case parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI:
 		_, exact = export.NormalizeStoredRootPath(s.Cwd)
 	default:
 	}

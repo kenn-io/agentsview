@@ -58,8 +58,10 @@ project.
   replies contributing to it, even when they have no charged cell.
 - Verified session repositories without a configured remote appear as
   "Local repository" with opaque project keys. An ambiguous remote remains
-  ambiguous, and unverified local touches remain unknown. A unique local saved
-  name and identity retain the schema 7 project key. Schema 8 cannot restore a
+  ambiguous. A local touch saved since data version 229 counts under its
+  repository; one not re-read since, including one whose transcript is gone,
+  remains unknown. A unique local saved name and identity retain the schema 7
+  project key. Schema 8 cannot restore a
   missing name-to-identity pair for old data or checkouts deleted before sync.
   Ambiguous names, imported identities, and repositories without a saved match
   use a generic key; a checkout that later gains a remote has a new identity.

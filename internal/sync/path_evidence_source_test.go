@@ -59,7 +59,29 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
 			require.True(t, ok)
 			require.Equal(t, checkout, obs.RootPath)
-			require.Equal(t, agent == "grok" || !nested, obs.PathExact, "%s nested=%v", agent, nested)
+			require.True(t, obs.PathExact, "%s nested=%v", agent, nested)
 		}
+	}
+}
+
+// Antigravity CLI verifies only a workspace its source recorded.
+func TestAntigravityCLIRecordedWorkspaceEvidence(t *testing.T) {
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
+	for _, tc := range []struct {
+		name     string
+		resolved parser.SourceCwdResolution
+		want     bool
+	}{
+		{name: "recorded", resolved: parser.SourceCwdResolution{State: parser.SourceCwdResolved, Path: checkout}, want: true},
+		{name: "guessed from history", want: false},
+	} {
+		e := &Engine{machine: "local"}
+		s := db.Session{ID: "s", Project: "project", Machine: "local", Agent: string(parser.AgentAntigravityCLI), Cwd: checkout}
+		pw := pendingWrite{sess: parser.ParsedSession{Cwd: checkout}, sourceCwdResolution: tc.resolved}
+		obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+		require.True(t, ok)
+		require.Equal(t, tc.want, obs.PathExact, tc.name)
 	}
 }

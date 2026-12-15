@@ -405,7 +405,7 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
 	replies := reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
 	projects := map[string]export.ProjectMapEntry{}
-	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil)
+	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil, nil)
 	entry := projects[partitioned["a"][0].touches[0].project]
 	require.NotNil(t, entry.Identity)
 	assert.Equal(t, main.Identity.RootKey, entry.Identity.RootKey)
@@ -1135,6 +1135,91 @@ func TestReportingReadOnlyUnchangedRemotePreservesExplicitProjectLabel(t *testin
 	require.Len(t, hour.Usage.ByProject, 1)
 	assert.Equal(t, int64(30), hour.Usage.ByProject[0].OutputTokens)
 	assert.Equal(t, "custom-label", hour.Joint.Projects[hour.Usage.ByProject[0].ProjectKey].DisplayLabel)
+}
+
+func exactTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
+	t.Helper()
+	refs := repositoryTouchRefs(t, d, observations...)
+	for i := range refs {
+		refs[i].PathExact = true
+	}
+	return refs
+}
+
+// reportingRowsByIdentity sums output tokens per identity key and counts
+// unknown local entries.
+func reportingRowsByIdentity(hour export.ReportingHour) (map[string]int64, map[string]string, int) {
+	tokens, keys, unknown := map[string]int64{}, map[string]string{}, 0
+	for key, entry := range hour.Joint.Projects {
+		if entry.Resolution == export.ProjectResolutionUnknown && entry.DisplayLabel == export.LocalRepositoryLabel {
+			unknown++
+		}
+		if entry.Identity != nil {
+			keys[entry.Identity.Key] = key
+		}
+	}
+	for _, row := range hour.Usage.ByProject {
+		if entry := hour.Joint.Projects[row.ProjectKey]; entry.Identity != nil {
+			tokens[entry.Identity.Key] += row.OutputTokens
+		}
+	}
+	return tokens, keys, unknown
+}
+
+func TestReportingLocalRepositoryKeepsItsEdits(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	tour := export.ProjectIdentityObservation{Project: "tour", Machine: "local", RootPath: "/work/tour", RepositoryPath: "/work/tour", PathExact: true}
+	worktree := export.ProjectIdentityObservation{Project: "tour", Machine: "local", RootPath: "/work/tour-branch", RepositoryPath: "/work/tour", WorktreeRelationship: export.WorktreeLinked}
+	edit, worktreeEdit := exactTouchRefs(t, d, tour), exactTouchRefs(t, d, worktree)
+	seedTouchSession(t, d, "s", "claude", "tour", "/work/tour", tour, [][]export.ProjectReference{edit, nil, worktreeEdit})
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	day, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	tokens, keys, unknown := reportingRowsByIdentity(hour)
+	assert.Zero(t, unknown, "no edit lands on an unidentified local repository")
+	require.Len(t, hour.Usage.ByProject, 1)
+	assert.Equal(t, map[string]int64{edit[0].Identity.Key: 60}, tokens)
+	opts.ProjectKeys = []string{keys[edit[0].Identity.Key]}
+	filtered, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, int64(60), filtered.Hours[12].Usage.Totals.OutputTokens)
+}
+
+func TestReportingLocalRepositoryEditedFromElsewhere(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	repo := func(name string) export.ProjectIdentityObservation {
+		return export.ProjectIdentityObservation{Project: name, Machine: "local", RootPath: "/work/" + name, RepositoryPath: "/work/" + name, PathExact: true}
+	}
+	tour, notes, solo := repo("tour"), exactTouchRefs(t, d, repo("notes")), exactTouchRefs(t, d, repo("solo"))
+	seedTouchSession(t, d, "tour", "claude", "tour", "/work/tour", tour, [][]export.ProjectReference{notes, nil})
+	plain := export.ProjectIdentityObservation{Project: "plain", Machine: "local", RootPath: "/work/plain"}
+	seedTouchSession(t, d, "plain", "codex", "plain", "/work/plain", plain, [][]export.ProjectReference{solo})
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	day, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	tokens, _, unknown := reportingRowsByIdentity(day.Hours[12])
+	assert.Zero(t, unknown)
+	assert.Equal(t, int64(10), tokens[notes[0].Identity.Key], "an edit of another local repository counts there")
+	assert.Equal(t, int64(10), tokens[solo[0].Identity.Key], "a session outside any repository still counts its edit")
+
+	seedTouchSession(t, d, "solo", "codex", "solo", "/work/solo", repo("solo"), [][]export.ProjectReference{nil})
+	day, err = d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	hour := day.Hours[12]
+	tokens, keys, unknown := reportingRowsByIdentity(hour)
+	assert.Zero(t, unknown)
+	scope, err := d.RepositoryTouchScope(ctx)
+	require.NoError(t, err)
+	soloKey := export.BuildProjectsMapWithScope([]string{"solo"}, nil, scope)["solo"].ProjectKey
+	assert.Contains(t, keys[solo[0].Identity.Key], soloKey+"/", "a unique saved name keeps its schema 7 key")
+	assert.Equal(t, int64(20), tokens[solo[0].Identity.Key], "the touch joins the repository's own session")
 }
 
 // An archive upgraded from a build that folded `/work/a\b` into `/work/a/b`

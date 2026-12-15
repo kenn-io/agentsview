@@ -124,6 +124,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	226:                    {parser.AgentGrok},                                                                                                                                                                                               // Verify Grok worktree repositories.
 	227:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentGrok},                                                                                                                                                        // Verify checkout roots recorded through symlinks.
 	228:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	229:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentAntigravityCLI}, // Mark local repository touches and subfolder sessions.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions

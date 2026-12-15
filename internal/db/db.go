@@ -809,7 +809,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // the Codex parser's providers in place.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 228
+	dataVersion                         = 229
 )
 
 const archiveOnlyVersionBase = 1 << 20
