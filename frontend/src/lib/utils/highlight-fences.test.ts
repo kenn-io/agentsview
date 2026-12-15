@@ -60,7 +60,7 @@ describe("highlightCodeFences", () => {
     await vi.waitFor(() => expect(root.querySelector("span")).not.toBeNull(), { timeout: 10000 });
     expect(root.textContent).toBe('const greeting = "hello";\n');
   });
-  it.each(["", ' class="language-diff"'])(
+  it.each(["", ' class="language-unsupported"'])(
     "leaves unlabeled or unsupported fences literal: %s",
     async (attribute) => {
       const root = fixture(`<pre><code${attribute}>-old\n+new\n</code></pre>`);
@@ -70,6 +70,12 @@ describe("highlightCodeFences", () => {
       expect(root.innerHTML).toBe(before);
     },
   );
+  it("colors diff fences and preserves their text", async () => {
+    const root = fixture('<pre><code class="language-diff">-old\n+new\n</code></pre>');
+    color(root);
+    await vi.waitFor(() => expect(root.querySelector(".fence-diff-add")).not.toBeNull());
+    expect(root.textContent).toBe("-old\n+new\n");
+  });
   it("cancels a stale async replacement after content changes", async () => {
     const root = fixture('<pre><code class="language-ts">const old = 1;</code></pre>');
     const action = color(root);

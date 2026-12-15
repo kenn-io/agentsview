@@ -161,9 +161,13 @@ describe("highlightToHtml", () => {
       expect(result).toBeNull();
     });
 
-    it("returns null for diff (not in the preloaded grammar set)", async () => {
-      const result = await highlightToHtml("-old\n+new", "diff");
-      expect(result).toBeNull();
+    it("highlights diff and preserves CRLF", async () => {
+      const code = "-old\r\n+new\r\n";
+      const result = await highlightToHtml(code, "diff");
+      const root = document.createElement("div");
+      root.innerHTML = result!;
+      expect(root.querySelector(".fence-diff-add")).not.toBeNull();
+      expect(root.textContent).toBe(code);
     });
 
     it("returns null for an empty language string", async () => {
