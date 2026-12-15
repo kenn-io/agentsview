@@ -314,7 +314,13 @@ func reconcileGrokAgentHostTranscript(
 	type textKey struct{ role, content string }
 	byText := make(map[textKey][]int)
 	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, func(m db.Message) bool { return m.SourceUUID == "" })
-	for i, m := range fresh[:cut] {
+	// Match the stored rendering (which may omit tool arguments), but
+	// keep the original rows for ingestion and pin restoration.
+	match := fresh[:cut]
+	if legacy {
+		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, match, options.ArchiveContent)
+	}
+	for i, m := range match {
 		byID[m.SourceUUID] = i
 		if legacy {
 			key := textKey{m.Role, db.SanitizeUTF8(m.Content)}

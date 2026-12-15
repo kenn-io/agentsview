@@ -703,11 +703,12 @@ func checkGrokCompaction(t *testing.T, policy config.ArchiveContent) {
 
 func TestGrokAgentHostMigratedPin(t *testing.T) {
 	t.Parallel()
-	t.Run("full", func(t *testing.T) { checkGrokMigratedPin(t, false) })
-	t.Run("compacted", func(t *testing.T) { checkGrokMigratedPin(t, true) })
+	t.Run("full", func(t *testing.T) { checkGrokMigratedPin(t, false, config.ArchiveContentFull) })
+	t.Run("compacted", func(t *testing.T) { checkGrokMigratedPin(t, true, config.ArchiveContentFull) })
+	t.Run("redacted tools", func(t *testing.T) { checkGrokMigratedPin(t, true, config.ArchiveContentTranscripts) })
 }
 
-func checkGrokMigratedPin(t *testing.T, compacted bool) {
+func checkGrokMigratedPin(t *testing.T, compacted bool, policy config.ArchiveContent) {
 	t.Helper()
 	t.Parallel()
 	const id = "00000000-0000-4000-8000-000000001300"
@@ -717,12 +718,13 @@ func checkGrokMigratedPin(t *testing.T, compacted bool) {
 	require.NoError(t, os.MkdirAll(legacy, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example","firstPrompt":"inspect","cwd":"/example"}`), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "chat_history.jsonl"), []byte(`{"type":"user","content":"inspect"}
-{"type":"assistant","content":"okay","model_id":"old"}
+{"type":"assistant","content":"okay","model_id":"old","tool_calls":[{"id":"a","name":"run_terminal_command","arguments":"{\"command\":\"echo sample\"}"}]}
 {"type":"user","content":"legacy only"}
 `), 0o644))
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
+		ArchiveContent: policy,
+		AgentDirs:      map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
 	})
 	t.Cleanup(engine.Close)
 	engine.SetSoleArchiveWriter(true)
@@ -737,10 +739,10 @@ func checkGrokMigratedPin(t *testing.T, compacted bool) {
 	store := grokfixture.Open(t, filepath.Join(dir, "session.sqlite"), false)
 	snapshot := []string{
 		`{"role":"user","content":"<user_query>inspect</user_query>"}`,
-		`{"role":"assistant","content":"okay","id":"first"}`,
+		`{"role":"assistant","content":[{"type":"text","text":"okay"},{"type":"tool-call","toolCallId":"a","toolName":"run_terminal_command","args":{"command":"echo sample"}}],"id":"first"}`,
 		`{"role":"user","content":"[Previous conversation summary]: Earlier work"}`,
 		`{"role":"user","content":"<user_query>next</user_query>"}`,
-		`{"role":"assistant","content":"okay","id":"second"}`,
+		`{"role":"assistant","content":[{"type":"text","text":"okay"},{"type":"tool-call","toolCallId":"b","toolName":"run_terminal_command","args":{"command":"echo sample"}}],"id":"second"}`,
 	}
 	if !compacted {
 		snapshot = append(snapshot[:2], snapshot[3:]...)
@@ -759,6 +761,12 @@ func checkGrokMigratedPin(t *testing.T, compacted bool) {
 		assert.Equal(t, "next", msgs[2].Content)
 	}
 	require.NotEmpty(t, msgs[1].SourceUUID)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "a", msgs[1].ToolCalls[0].ToolUseID)
+	if policy == config.ArchiveContentTranscripts {
+		assert.NotContains(t, msgs[1].Content, "echo sample")
+		assert.Empty(t, msgs[1].ToolCalls[0].InputJSON)
+	}
 	pins, err := database.ListPinnedMessages(t.Context(), sid, "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
@@ -802,4 +810,21 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	check("Renamed", 3)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":2}}`), 0o644))
 	check("Continued", 4)
+
+	// Only one of three legacy turns has billing rows.
+	oldUsage := filepath.Join(legacy, "usage.json")
+	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"session":{"turnCount":3},"turns":[
+		{"turnNumber":1,"modelUsage":{"old":{"outputTokens":3}}},{"turnNumber":2},{"turnNumber":3}
+	]}`), 0o644))
+	check("Recovered", 5)
+	require.NoError(t, os.Remove(oldUsage))
+	check("Archived", 5)
+	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":3}}`), 0o644))
+	check("More turns", 6)
+	require.NoError(t, os.Remove(usage))
+	check("Both archived", 6)
+	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"session":{"turnCount":4}}`), 0o644))
+	check("Legacy restored", 7)
+	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[]}`), 0o644))
+	check("Unified cleared", 4)
 }

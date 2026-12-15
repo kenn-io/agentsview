@@ -13212,7 +13212,7 @@ func (e *Engine) keepGrokUsage(
 	}
 	// Before migration the archive holds only unprefixed 1.x keys.
 	legacyOnly := prior.FilePath != nil && !parser.IsGrokAgentHostSourcePath(*prior.FilePath)
-	turns := make(map[string]struct{})
+	legacyTurns := make(map[string]struct{})
 	for _, event := range events {
 		if legacyOnly {
 			event.DedupKey = "legacy:" + event.DedupKey
@@ -13221,20 +13221,25 @@ func (e *Engine) keepGrokUsage(
 		if (legacy && !missing.Legacy) || (!legacy && !missing.Unified) {
 			continue
 		}
-		turns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+		if legacyOnly {
+			legacyTurns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+		}
 		prepared.UsageEvents = append(prepared.UsageEvents, event)
 		s.TotalOutputTokens += event.OutputTokens
 		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
 	}
 	if s.TranscriptFidelity == parser.TranscriptFidelitySummary {
-		// Unattributed turns have no billing rows to count.
-		if missing.Unified && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
-			s.UserMessageCount = max(s.UserMessageCount, prior.UserMessageCount)
-			s.MessageCount = max(s.MessageCount, prior.MessageCount)
+		// Billing rows omit unattributed turns. A 2.x summary stores two
+		// messages per turn (a title alone contributes just one message).
+		if missing.Legacy {
+			s.GrokLegacyTurns = max(prior.GrokLegacyTurns, len(legacyTurns))
 		}
-		if len(turns) > 0 {
-			s.UserMessageCount = max(s.UserMessageCount, missing.Turns+len(turns))
-			s.MessageCount = max(s.MessageCount, 2*s.UserMessageCount)
+		unified := missing.UnifiedTurns
+		if missing.Unified && !legacyOnly && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			unified = prior.MessageCount/2 - prior.GrokLegacyTurns
+		}
+		if turns := s.GrokLegacyTurns + unified; turns > 0 {
+			s.UserMessageCount, s.MessageCount = turns, 2*turns
 		}
 	}
 	return nil

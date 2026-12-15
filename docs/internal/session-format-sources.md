@@ -2774,12 +2774,14 @@ fixtures retain this field; missing identities remain source-local.
   The original usage remained in the legacy directory, in both `usage.json`
   and `updates.jsonl`. AgentsView uses the legacy usage file once, reads the
   1.x update stream when it has no events, and keeps those turn keys separate
-  from unified turns. The fallback counts distinct prompts across models
-  and uses the legacy summary model for unattributed usage. If the legacy
-  files disappear, a refresh retains the archived 1.x usage events.
-  AgentsView matches 1.x messages in order to keep pins on the original
-  replies when a later reply has identical text, even before compaction.
-  See `TestGrokAgentHostDeduplicatesMigratedLegacySession` and
+  from unified turns. The fallback counts distinct prompts across models and
+  uses the legacy summary model for unattributed usage. If the legacy files
+  disappear, a refresh retains the archived 1.x usage events. For summary-only
+  sessions, SQLite keeps the 1.x share of the total turn count so turns
+  without billing rows still count as 2.x usage grows. AgentsView matches 1.x
+  messages in order using the archive's tool redaction policy. This keeps pins
+  on the original replies when later replies have identical text, even before
+  compaction. See `TestGrokAgentHostDeduplicatesMigratedLegacySession` and
   `TestGrokAgentHostMigratedUpdateCounts`.
 
 - **Agentsview:** `internal/parser/grok.go`,

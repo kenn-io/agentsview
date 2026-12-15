@@ -38,10 +38,9 @@ type grokAgentHostMeta struct {
 }
 
 // GrokMissingUsage identifies which usage sources need archived events.
-// Turns counts the available sources only, excluding a title-only placeholder.
 type GrokMissingUsage struct {
 	Legacy, Unified bool
-	Turns           int
+	UnifiedTurns    int
 }
 
 type grokAgentHostUsageMeta struct {
@@ -89,6 +88,7 @@ func ParseGrokAgentHostSession(
 		return ParseResult{}, err
 	}
 
+	legacyTurns := 0
 	keepLegacyUsage := meta.Origin == "migrated-from-renderer-cas"
 	if legacy := grokMigratedDir(ctx, roots, rawID, data); legacy != "" {
 		previous, oldMeta, err := parseGrokAgentHostUsageFile(
@@ -111,7 +111,7 @@ func ParseGrokAgentHostSession(
 				return ParseResult{}, err
 			}
 		}
-		keepLegacyUsage = len(previous) == 0
+		keepLegacyUsage = !oldMeta.Available && len(previous) == 0
 		turns := make(map[string]struct{})
 		for i := range previous {
 			turns[strings.TrimSuffix(previous[i].DedupKey, ":"+previous[i].Model)] = struct{}{}
@@ -122,7 +122,7 @@ func ParseGrokAgentHostSession(
 			}
 		}
 		usageEvents = append(previous, usageEvents...)
-		usageMeta.TurnCount += max(oldMeta.TurnCount, len(turns))
+		legacyTurns = max(oldMeta.TurnCount, len(turns))
 	}
 
 	messages, hasCompaction, err := parseGrokAgentHostSQLite(
@@ -171,13 +171,11 @@ func ParseGrokAgentHostSession(
 	if countsAuthoritative {
 		transcriptFidelity = TranscriptFidelitySummary
 		sourceVersion = "grok-agent-host-summary-v1"
-		switch {
-		case usageMeta.TurnCount > 0:
-			userMessageCount = usageMeta.TurnCount
-		case firstPrompt != "":
-			userMessageCount = 1
+		userMessageCount = legacyTurns + usageMeta.TurnCount
+		messageCount = 2 * userMessageCount
+		if userMessageCount == 0 && firstPrompt != "" {
+			userMessageCount, messageCount = 1, 1
 		}
-		messageCount = max(usageMeta.TurnCount*2, userMessageCount)
 		if firstPrompt != "" {
 			messages = []ParsedMessage{{
 				Ordinal:       0,
@@ -217,9 +215,12 @@ func ParseGrokAgentHostSession(
 		replacesStored: replacesStored,
 	}
 
+	if countsAuthoritative {
+		result.Session.GrokLegacyTurns = legacyTurns
+	}
 	if keepLegacyUsage || !usageMeta.Available {
 		result.Session.GrokMissingUsage = &GrokMissingUsage{
-			Legacy: keepLegacyUsage, Unified: !usageMeta.Available, Turns: usageMeta.TurnCount,
+			Legacy: keepLegacyUsage, Unified: !usageMeta.Available, UnifiedTurns: usageMeta.TurnCount,
 		}
 	}
 	totalOutput, hasOutput, _, _ := UsageEventTokenAggregate(result.UsageEvents)
