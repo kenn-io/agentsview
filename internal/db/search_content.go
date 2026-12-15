@@ -2370,6 +2370,8 @@ const maxHybridFTSBatches = 4
 // fetching until it holds k entries, the stream is exhausted, or
 // maxHybridFTSBatches is hit. The display seen-check dedups across batches;
 // earlier batches rank better, so the best-ranked hit per unit always wins.
+// Word searches try one batch first and, when it under-fills, restart from
+// one snapshot of all batches.
 func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
@@ -2378,7 +2380,17 @@ func (db *DB) hybridFTSLeg(
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
 	if words {
-		var err error
+		hits, err := db.hybridWordHits(ctx, f, q, k)
+		if err != nil {
+			return hybridLeg{}, err
+		}
+		if err := db.appendHybridFTSHits(ctx, searcher, f.Scope, hits, &leg); err != nil {
+			return hybridLeg{}, err
+		}
+		if len(hits) < k || len(leg.ranked) >= k {
+			return leg, nil
+		}
+		leg = hybridLeg{display: make(map[string]hybridDisplay, k)}
 		if ranked, err = db.hybridWordHits(ctx, f, q, k*maxHybridFTSBatches); err != nil {
 			return hybridLeg{}, err
 		}

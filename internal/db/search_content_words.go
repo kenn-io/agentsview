@@ -764,7 +764,7 @@ func selectContentWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilte
 		return nil, nil
 	}
 	ranked := f.Mode == "fts" || f.Mode == "hybrid"
-	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && (len(q.terms) == 1 || (f.Mode == "hybrid" && len(q.terms) == 2))
+	eligible := ranked && q.match == "" && len(q.phrases) == 0 && f.SessionID == "" && len(q.terms) >= 1 && len(q.terms) <= 2
 	var capMessages int64
 	if eligible {
 		capMessages = wordScopedIndexMaxMessages
@@ -838,16 +838,17 @@ func streamRankedWordPage(ctx context.Context, tx *sql.Tx, f ContentSearchFilter
 }
 
 func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where string, args []any, n, want int, skip map[int64]struct{}) ([]wordCandidate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ? ORDER BY rank`, match)
+	order := ` ORDER BY rank`
+	if mode == "hybrid" {
+		order += `, rowid`
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT rowid, rank FROM messages_fts WHERE content MATCH ?`+order, match)
 	if err != nil {
 		return nil, fmt.Errorf("ranking word matches: %w", err)
 	}
 	defer rows.Close()
 	var picked, group []wordCandidate
 	consume := func() error {
-		if mode == "hybrid" {
-			slices.SortFunc(group, func(a, b wordCandidate) int { return cmp.Compare(a.id, b.id) })
-		}
 		limit := 0
 		if mode == "hybrid" {
 			limit = want - len(picked)
@@ -876,7 +877,7 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			continue
 		}
 		c.n = n
-		if len(group) > 0 && c.rank != group[0].rank {
+		if mode != "hybrid" && len(group) > 0 && c.rank != group[0].rank {
 			if err := consume(); err != nil {
 				return nil, err
 			}
@@ -886,6 +887,15 @@ func streamRankedCandidates(ctx context.Context, tx *sql.Tx, mode, match, where 
 			group = group[:0]
 		}
 		group = append(group, c)
+		if mode == "hybrid" && len(group) >= max(want, 32) {
+			if err := consume(); err != nil {
+				return nil, err
+			}
+			if len(picked) >= want {
+				break
+			}
+			group = group[:0]
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reading ranked word matches: %w", err)
@@ -1895,9 +1905,13 @@ func hydrateContentWordPage(
 	if err != nil {
 		return nil, err
 	}
+	body := "COALESCE(m.dialogue_text, m.content)"
+	if f.Mode == "hybrid" {
+		body = "''"
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT m.id, m.session_id, s.project, s.agent, s.transcript_revision,
-			m.role, m.ordinal, COALESCE(m.timestamp,''), COALESCE(m.dialogue_text, m.content)
+			m.role, m.ordinal, COALESCE(m.timestamp,''), `+body+`
 		FROM json_each(?) j
 		CROSS JOIN messages m ON m.id = j.value
 		CROSS JOIN sessions s ON s.id = m.session_id`,
