@@ -61,7 +61,7 @@ func TestSourcePathEvidenceThroughSymlink(t *testing.T) {
 			if agent == string(parser.AgentAntigravityCLI) {
 				pw.sourceCwdResolution = parser.SourceCwdResolution{State: parser.SourceCwdResolved, Path: cwd}
 			}
-			obs, ok := e.projectIdentityObservationForFullParse(pw, s)
+			obs, ok := e.projectIdentityObservationForFullParse(t.Context(), pw, s)
 			require.True(t, ok)
 			require.Equal(t, checkout, obs.RootPath)
 			require.True(t, obs.PathExact, "%s nested=%v", agent, nested)

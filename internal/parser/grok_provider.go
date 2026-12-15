@@ -303,6 +303,7 @@ func grokProviderCapabilities() Capabilities {
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
+			GitBranch:            CapabilitySupported,
 			ToolResultEvents:     CapabilitySupported,
 			TerminationStatus:    CapabilityNotApplicable,
 			MalformedLineCount:   CapabilityNotApplicable,

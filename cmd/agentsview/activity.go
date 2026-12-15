@@ -676,7 +676,7 @@ func printBranchKeyMinutes(
 	for _, row := range firstN(rows, 5) {
 		branch := row.Branch
 		if branch == "" {
-			branch = "(no branch)"
+			branch = "(unknown branch)"
 		}
 		key := branch
 		if row.Project != "" {

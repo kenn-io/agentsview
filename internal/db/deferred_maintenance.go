@@ -427,6 +427,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
 
 	// 4. Batched dialogue deduplication.
 	for done := false; !done; {

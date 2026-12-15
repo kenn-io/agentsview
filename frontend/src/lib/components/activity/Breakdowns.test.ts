@@ -424,7 +424,7 @@ describe("Breakdowns", () => {
       (el) => el.textContent?.trim() ?? "",
     );
     expect(labels).toContain("alpha/main");
-    expect(labels).toContain("alpha/(no branch)");
+    expect(labels).toContain("alpha/(unknown branch)");
     expect(labels.some((l) => l.includes(BRANCH_TOKEN_SEP))).toBe(false);
     unmount(c);
     target.remove();

@@ -818,6 +818,8 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
+const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
+
 // Bump this key when new work is added to deferred archive maintenance.
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 
@@ -4442,6 +4444,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			return err
 		}
 	}
+	if err := db.backfillSessionGitBranchFromSnapshotsLocked(ctx, w); err != nil {
+		return err
+	}
 	return db.markDeferredMaintenanceDoneLocked(ctx, w)
 }
 
@@ -5441,13 +5446,14 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	var needed bool
 	if err := w.QueryRow(ctx, `SELECT
 		NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
+		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
 		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
 		OR NOT `+reportingHourIndexesPresent,
-		deferredMaintenanceStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	if needed {
@@ -5459,6 +5465,77 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 	}
 	wide, err = indexHasColumns(ctx, w, "idx_sessions_message_count", sessionMessageCountIndexColumns)
 	return !wide, err
+}
+
+func (db *DB) backfillSessionGitBranchFromSnapshotsLocked(ctx context.Context,
+	w *writerHandle,
+) error {
+	var done int
+	if err := w.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM stats
+		 WHERE key = ? AND value != 0`,
+		sessionGitBranchBackfillStatsKey,
+	).Scan(&done); err != nil {
+		return fmt.Errorf("probing session git_branch backfill marker: %w", err)
+	}
+	if done != 0 {
+		return nil
+	}
+
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning session git_branch backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Only backfill branchless providers: branch-emitting providers own
+	// sessions.git_branch directly from their parser. Bump local_modified_at so
+	// sync_marker advances and replica push targets (PostgreSQL and ClickHouse)
+	// re-select the backfilled sessions.
+	supportedAgents := parser.GitBranchSupportingAgents()
+	args := make([]any, 0, len(supportedAgents))
+	agentExclusion := ""
+	if len(supportedAgents) > 0 {
+		placeholders := make([]string, len(supportedAgents))
+		for i, a := range supportedAgents {
+			placeholders[i] = "?"
+			args = append(args, string(a))
+		}
+		agentExclusion = " AND agent NOT IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET git_branch = (
+				SELECT snap.git_branch
+				FROM session_project_identity_snapshots snap
+				WHERE snap.session_id = sessions.id
+			),
+			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE git_branch = ''`+agentExclusion+`
+		  AND EXISTS (
+			SELECT 1
+			FROM session_project_identity_snapshots snap
+			WHERE snap.session_id = sessions.id
+			  AND snap.git_branch != ''
+		  )`, args...)
+	if err != nil {
+		return fmt.Errorf("backfilling session git_branch from snapshots: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		sessionGitBranchBackfillStatsKey,
+	); err != nil {
+		return fmt.Errorf("storing session git_branch backfill marker: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing session git_branch backfill: %w", err)
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		log.Printf("migration: backfilled git_branch from project identity snapshots (%d sessions)", n)
+	}
+	return nil
 }
 
 func (db *DB) markDeferredMaintenanceDoneLocked(ctx context.Context, w *writerHandle) error {

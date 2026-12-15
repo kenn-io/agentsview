@@ -2119,12 +2119,18 @@ func (db *DB) UpsertSession(ctx context.Context, s Session) error {
 // The returned bool reports whether the row was source-missing before the
 // upsert, so callers can replace rather than append its retained content.
 func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
-	result, err := db.upsertSession(ctx, s, false)
+	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
 	return result.sourceMissing, err
 }
 
 func (db *DB) upsertSession(ctx context.Context,
 	s Session, reviveSourceMissing bool,
+) (sessionUpsertResult, error) {
+	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
+}
+
+func (db *DB) upsertSessionWithOptions(ctx context.Context,
+	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
 ) (sessionUpsertResult, error) {
 	s = db.sessionForStorage(s)
 	db.mu.Lock()
@@ -2138,6 +2144,11 @@ func (db *DB) upsertSession(ctx context.Context,
 		return sessionUpsertResult{}, fmt.Errorf("beginning session upsert: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if preserveSnapshotBranch && strings.TrimSpace(s.GitBranch) == "" {
+		if s.GitBranch, err = resolveSessionGitBranchTx(ctx, tx, s.ID, s.Agent, ""); err != nil {
+			return sessionUpsertResult{}, err
+		}
+	}
 	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
 	if err != nil {
 		return result, err

@@ -122,10 +122,22 @@ func (e *Engine) projectIdentityObservationForWrite(
 }
 
 // Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
-func (e *Engine) projectIdentityObservationForFullParse(pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
+func (e *Engine) projectIdentityObservationForFullParse(ctx context.Context, pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
 	obs, ok := e.projectIdentityObservationForWrite(pw, s)
 	if ok && !obs.OriginImported {
 		obs = e.withSourceRecordedRoot(obs, pw, s)
+		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {
+			if reader, ok := e.archiveStore.(interface {
+				ListSessionProjectIdentitySnapshotsByID(context.Context, []string) (map[string]export.ProjectIdentityObservation, error)
+			}); ok {
+				if snaps, err := reader.ListSessionProjectIdentitySnapshotsByID(ctx, []string{s.ID}); err == nil {
+					if oldSnap, ok := snaps[s.ID]; ok && oldSnap.CheckoutState != "" && oldSnap.CheckoutState != export.CheckoutUnknown {
+						obs.CheckoutState = oldSnap.CheckoutState
+						obs.GitBranch = oldSnap.GitBranch
+					}
+				}
+			}
+		}
 	}
 	return obs, ok
 }
