@@ -1650,6 +1650,7 @@ agentsview report activity [flags]
 | `--timezone`          | system    | IANA timezone for range bucketing                             |
 | `--bucket`            | automatic | Bucket size: `5m`, `15m`, `1h`, `1d`, or `1w`                 |
 | `--project`           |           | Filter by project                                             |
+| `--branch`            |           | Filter by Git branch name (requires `--project`)              |
 | `--agent`             |           | Filter by agent name                                          |
 | `--machine`           |           | ID, alias, ID/alias list, or unique display name              |
 | `--format`            | `human`   | Output format: `human` or `json`                              |
@@ -1671,9 +1672,9 @@ agentsview report activity --preset custom \
   --bucket 15m
 ```
 
-Human output prints totals, peak concurrency, top project, model, and agent
-breakdowns, and top sessions. JSON output includes the dense bucket timeline
-and session rows used by the web UI.
+Human output prints totals, peak concurrency, top project, model, agent, and
+branch breakdowns, and top sessions. JSON output includes the dense bucket
+timeline and session rows used by the web UI.
 
 ______________________________________________________________________
 
@@ -2474,7 +2475,7 @@ agentsview session retries --since 1h --error capacity --group-by-error
 agentsview session commits <id>          # commits and their prompts
 agentsview session tool-calls <id>       # flat tool-call list
 agentsview session export <id>           # stream raw source, secrets masked
-agentsview session materialize <id> --cwd <path>  # install Claude source into a checkout
+agentsview session materialize <id> --cwd <path>  # install Claude, Codex, or Pi source into a checkout
 agentsview session sync <path-or-id>     # parse + insert
 agentsview session watch <id>            # NDJSON event stream
 agentsview session search <pattern>      # content search across sessions
@@ -2570,10 +2571,15 @@ already-running thread, a path from its own index, or a newer rollout of the
 thread before the installed files; materialization does not update its index.
 
 In `session compactions`, `--limit` counts sessions per page rather than
-response bytes, and `--limit 0` uses the default of 20. Keep the same
-`--active-since` when resuming with `--cursor`, even if a page has no
-summaries. Ambiguous older Evener labels appear separately with their session
-ID and ordinal.
+response bytes, and `--limit 0` uses the default of 20. With `--active-since`,
+you can also filter by session class (`--include-automated=false`,
+`--include-one-shot=false`, `--include-children=false`), exclude exact labels
+(repeatable `--exclude-label`), keep only the newest summary per session
+(`--latest-only`), or cap response size by whole sessions (`--max-bytes`,
+reporting dropped IDs in `omitted_sessions`). Keep the same `--active-since`
+and filters when resuming with `--cursor`, even if a page has no summaries.
+Ambiguous older Evener labels appear separately with their session ID and
+ordinal.
 
 `session retries` reads Codex reconnect reasons from the local SQLite archive
 without starting a daemon. The daemon reads retry warnings from
@@ -2619,9 +2625,11 @@ retention and lookup limits, see
 Archives that retain full or transcript content keep trailer links, while
 usage-only archives have no links. Hosted PostgreSQL returns HTTP 501.
 
-Pass `session list --label k=v` and `--pr owner/repo#123` to filter by
-[labels](/docs/session-api/#agentsview-session-label) and
-[pull request links](/docs/session-api/#pull-request-links).
+Pass `session list --label k=v`, `--pr owner/repo#123`, `--model <name>`, and
+`--branch <name>` (with `--project`) to filter by
+[labels](/docs/session-api/#agentsview-session-label),
+[pull request links](/docs/session-api/#pull-request-links), exact model name,
+and Git branch (`session search` also accepts `--branch` with `--project`).
 
 `session usage` includes archived subagent spend in the parent total. With
 `--wait`, the 30-second deadline extends while a scoped upgrade reports

@@ -4,23 +4,24 @@ Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.51.0**. Check the
+The latest release is **v0.52.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
 
-Version 0.51 adds
-[Privacy & storage controls in Settings](https://agentsview.io/docs/usage/#settings),
-[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session)
-for resuming archived Claude Code and Pi sessions in a local checkout,
-[`agentsview session retries`](https://agentsview.io/docs/commands/#agentsview-session)
-for Codex reconnect diagnostics, Freebuff Desktop sync,
-[ChatGPT Project sync](https://agentsview.io/docs/chat-import/#sync-chatgpt-chats),
-[`--failed` and `--tool` content search](https://agentsview.io/docs/session-api/#agentsview-session-search),
-[`agentsview friction groups`](https://agentsview.io/docs/commands/#agentsview-friction),
-[Recall project filters](https://agentsview.io/docs/recall/#limit-extraction-to-selected-projects),
-[`agentsview push`](https://agentsview.io/docs/remote-access/#push-one-archived-session),
-[Rex](https://agentsview.io/docs/usage/#resuming-in-rex) and Antigravity CLI
-session resume, inline Markdown sidebar titles with agent logos, and faster
-search, usage, and exports.
+Version 0.52 adds
+Git branch filtering and grouping across sessions,
+[Activity](https://agentsview.io/docs/activity/), and
+[Usage](https://agentsview.io/docs/token-usage/#usage-dashboard),
+Granite 30M as the built-in
+[semantic search](https://agentsview.io/docs/semantic-search/) model,
+[daemon-managed hosted raw capture and upload](https://agentsview.io/docs/hosted-raw-sync/#laptop-raw-watch-daemon),
+[saved default remote hub routing](https://agentsview.io/docs/configuration/#default-remote-reads),
+Codex and retained-archive
+[`agentsview session materialize`](https://agentsview.io/docs/commands/#agentsview-session),
+in-app setup for [Recall extraction](https://agentsview.io/docs/recall/#turn-on-extraction-in-settings)
+and [Chrome Sync](https://agentsview.io/docs/chat-import/),
+Usage hidden-spend callouts, model filtering on session lists, selective
+[`--fields` and `--start-folder` session exports](https://agentsview.io/docs/session-export/),
+and major search and sidebar speedups.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">

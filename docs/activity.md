@@ -4,7 +4,7 @@ description: Activity, concurrency, and session-time reporting in AgentsView
 ---
 
 Use **Activity** to see when agents ran, how much work overlapped, and what it
-cost, and break down a period by project, model, agent, machine, or session.
+cost, and break down a period by project, model, agent, branch, or session.
 Open it from the **Activity** button in the header or go directly to
 `/activity`.
 
@@ -37,13 +37,15 @@ wider than Activity can represent.
 You can also scope the report with these filters:
 
 - **Project.** Typeahead project filter.
+- **Branch.** Searchable Git branch filter. Selecting a branch name matches that
+  branch across projects unless a **Project** filter is also active.
 - **Agent.** Dropdown of all agents present in the activity data.
 - **Machine.** Dropdown of synced machine names.
 - **Automation.** **All Sessions**, **Interactive**, or **Automated**.
 
 AgentsView writes your filter and range state to the URL using query parameters
-such as `preset`, `date`, `from`, `to`, `window_days`, `project`, `agent`,
-`machine`, and `automation`.
+such as `preset`, `date`, `from`, `to`, `window_days`, `project`, `git_branch`,
+`agent`, `machine`, and `automation`.
 
 ## Summary cards
 
@@ -199,10 +201,13 @@ but timestamped activity was unavailable.
 
 ## Breakdowns
 
-The **Breakdown** panel ranks activity by **Project**, **Model**, and **Agent**.
-Toggle between **Agent-min** and **Cost** to change the metric, and use the
-stacked bars to compare interactive, subagent, and automated contributions. Each
-session contributes to exactly one segment.
+The **Breakdown** panel ranks activity by **Project**, **Model**, **Agent**, and
+**Branch**. Toggle between **Agent-min** and **Cost** to change the metric, and
+use the stacked bars to compare interactive, subagent, and automated
+contributions. Each session contributes to exactly one segment. The **Branch**
+breakdown lists each `(project, branch)` pair, naming the top 39 pairs and
+summing the rest under **Other**; use the **Branch** filter to inspect any
+branch outside the top 39.
 
 ![Weekly Activity breakdowns](/docs/assets/generated/screenshots/activity-breakdowns.png)
 

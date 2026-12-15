@@ -110,7 +110,7 @@
         <p class="eyebrow">Five-minute guide</p>
         <h1>The session intelligence loop</h1>
         <p class="lede">Your agents already write the raw session data. AgentsView turns it into a searchable archive, and turns that archive into answers your agents can use on their next run.</p>
-          <p>Updated for <a href="/docs/changelog/#0510">v0.51.0</a> with Privacy &amp; storage controls in Settings, <code>session materialize</code> for Claude Code and Pi, Codex <code>session retries</code>, Freebuff Desktop and ChatGPT Project sync, <code>--failed</code> and <code>--tool</code> content search, <code>friction groups</code>, and faster search, usage, and exports.</p>
+          <p>Updated for <a href="/docs/changelog/#0520">v0.52.0</a> with Git branch filtering and grouping across sessions, Activity, and Usage, Granite 30M built-in semantic search, daemon-managed hosted raw sync, saved remote hub routing, Codex <code>session materialize</code>, in-app Recall and Chrome Sync setup, and major search and sidebar speedups.</p>
         <ol class="guide-nav" aria-label="Guide stops">
           <li><a href="#capture">01 Capture</a></li>
           <li><a href="#browse">02 Browse</a></li>
@@ -145,7 +145,7 @@
         <li class="guide-stop" id="browse">
           <div class="guide-copy">
             <h2>Browse the full conversation</h2>
-            <p>Read the prompts, responses, reasoning, and tool calls each agent recorded. Filter sessions by project, agent, date, and message count, press Ctrl/Cmd+G to open a session by ID, or press <code>t</code> inside a session to search typed prompts and jump straight to one. From the Resume menu, supported agents, including Pi, can pick up where they left off.</p>
+            <p>Read the prompts, responses, reasoning, and tool calls each agent recorded. Filter sessions by project, branch, agent, date, and message count, press Ctrl/Cmd+G to open a session by ID or T3 Code thread, or press <code>t</code> inside a session to search typed prompts and jump straight to one. From the Resume menu, supported agents, including Pi, can pick up where they left off.</p>
             <p>Find related work using exact labels and pull-request links, including pull requests named in prompts or pushed to a PR branch. Copy a direct link to any message, or pick Default, Wider, or Full reading width from the View menu. Launcher links group independently started <code>claude -p</code> and <code>codex exec</code> runs under their launching session and fold their costs into its total.</p>
             <p>To fix project names, turn on the opt-in <a href="/docs/data/#enable-the-project-workspace">project workspace</a> for folder suggestions, transcript previews, and bulk corrections.</p>
             <a href="/docs/usage/">Usage guide</a>
@@ -180,7 +180,7 @@
           <div class="guide-copy">
             <h2>Meter tokens and cost</h2>
             <p>Usage reports track recorded tokens and estimated costs, including prompt-cache writes and reads. They reuse saved archive data, though the first request after an upgrade or sync may take a moment to prepare its cache. You can check usage from the terminal, see today's spend in your editor through the statusline, and use one-shot capture to report recorded usage for a single Claude or Codex CI run. Total Input includes prompt-cache reads and writes, while Uncached Input keeps those tokens separate. For the cost chart, choose Smooth, Lines, or Bars.</p>
-            <p>Select a project, model, or agent in the cost breakdown to narrow the page. Open hermes-cron to compare individual jobs. Model aliases combine variants after each variant has been priced.</p>
+            <p>Select a project, model, agent, or branch in the cost breakdown to narrow the page. Open hermes-cron to compare individual jobs. Model aliases combine variants after each variant has been priced.</p>
             <a href="/docs/token-usage/">Token usage and costs</a>
             <figure class="terminal">
               <code><span class="prompt">$</span> agentsview report usage daily --breakdown

@@ -93,7 +93,7 @@ you can see when totals are partial.
 ![Git and pull-request totals on the dashboard](/docs/assets/generated/screenshots/dashboard-outcomes.png)
 
 If the backend or your current filters prevent AgentsView from calculating
-outcome totals, the panel tells you. To use it, clear machine, model,
+outcome totals, the panel tells you. To use it, clear branch, machine, model,
 termination, minimum-message, recent-activity, and time-of-day filters. You can
 also get the same metrics from the CLI with
 [`agentsview report stats`](/docs/stats/).
@@ -524,6 +524,8 @@ costs.
   [PostgreSQL sync](/docs/pg-sync/) deployments. The section appears whenever
   the machine list is not empty, and a search box appears inside it when more
   than five machines are listed.
+- **Branch.** Searchable Git branch filter that narrows the session list,
+  dashboard, and Usage page to matching branches.
 - **Status.** Three-pill multi-select of the [status](#session-status-indicator)
   recency tiers (**Active**, **Stale**, **Unclean**), tinted to match the
   indicator colors. The underlying `?termination=` URL parameter and API also
@@ -551,12 +553,12 @@ A green dot appears on the filter button while any filter is active. To reset
 every filter at once, click **Clear filters** at the bottom of the dropdown.
 
 As of 0.27.0, the sidebar shares its filter store with the analytics dashboard
-and the Usage page. Agent, machine, project, minimum user-message threshold,
-hide-single-turn, and include-automated selections carry across to the dashboard
-panels and the Usage page header, which mounts the same filter widget. The
-**Status** filter applies only to the sidebar and dashboard; the Usage page does
-not currently filter by termination status. AgentsView persists filter state in
-localStorage and serializes it into the URL.
+and the Usage page. Agent, machine, branch, project, minimum user-message
+threshold, hide-single-turn, and include-automated selections carry across to
+the dashboard panels and the Usage page header, which mounts the same filter
+widget. The **Status** filter applies only to the sidebar and dashboard; the
+Usage page does not currently filter by termination status. AgentsView persists
+filter state in localStorage and serializes it into the URL.
 
 ### Direct session links
 
@@ -610,6 +612,7 @@ Available URL filters:
 | Parameter                      | Value                                                                                                                     |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `project`                      | comma-separated project names                                                                                             |
+| `git_branch`                   | Git branch name or opaque project/branch token                                                                            |
 | `agent`                        | comma-separated agent ids                                                                                                 |
 | `machine`                      | exact IDs or aliases, comma-separated ID/alias lists, or one unique whole display label                                   |
 | `termination`                  | comma-separated [status](#session-status-indicator) tiers — any of `active`, `stale`, `unclean`, `clean`, `awaiting_user` |
@@ -716,6 +719,11 @@ A colored left border identifies each message's role:
 Each message header displays the role label, a timestamp, and a **copy button**
 that appears on hover. Click the copy button to copy the full message content to
 your clipboard; a checkmark confirms the copy for 1.5 seconds.
+
+File links in message text, skill blocks, and pinned messages render as
+non-clickable inline code (with differing link targets shown beside them in
+gray), while web links and AgentsView session and message links remain
+clickable.
 
 Inline `<teammate-message>` content and messages from teammate session ancestry
 carry a **Teammate** label, keeping peer-agent replies separate from user
@@ -1212,10 +1220,15 @@ message in its session.
 
 Select a session and open **Resume** in the detail header. For supported local
 agents, you can launch the configured terminal, use the default terminal, or
-copy the exact resume command. Cursor resume resolves the original workspace
-path and passes it as `--workspace` to `cursor agent --resume`. From the same
-menu, you can copy the session directory and open it in detected editors, file
-browsers, or Windows Terminal.
+copy the exact resume command. On Windows, **Default terminal** opens a
+PowerShell window in the session's folder for both **Resume** and Claude **Fork
+from here**. Cursor resume resolves the original workspace path and passes it as
+`--workspace` to `cursor agent --resume`. From the same menu, you can copy the
+session directory and open it under **Open in**: on Windows, **Explorer** and
+**Windows Terminal** (when `wt.exe` is on `PATH`); on macOS, detected editors on
+`PATH` as well as VS Code, Cursor (including `Grok Build.app`), Zed, and Sublime
+Text installed in `/Applications` (launched with `open -a`); and on Linux,
+detected editors and file browsers.
 
 Pi sessions use `pi --session` with the transcript path when available, or the
 native session ID. For Pi, **Copy command** includes the working directory so
@@ -1468,7 +1481,7 @@ ______________________________________________________________________
 
 ## Keyboard shortcuts
 
-Press `?` to open a modal listing all keyboard shortcuts.
+Press `?` to open a searchable modal listing all keyboard shortcuts.
 
 | Key       | Action                            |
 | --------- | --------------------------------- |
@@ -1512,7 +1525,8 @@ into three groups:
 | Data        | Sync               | Choose sync intervals **While open** and **When nobody is watching** without editing `config.toml` or restarting                                          |
 | Data        | Privacy & storage | Choose stored content, project folders, and blocked tool results; manage tool-result images and compact the archive |
 | Data        | Search by meaning  | Turn on local semantic search, inspect current build phase, progress, throughput, ETA, last result, and local generations                                 |
-| Connections | GitHub             | Personal access token for Gist publishing                                                                                                                 |
+| Data        | Recall             | Turn on automatic Recall extraction, configure a model server, test available models, and choose a model (applies after restart)                          |
+| Connections | GitHub             | Personal access token for Gist publishing and Outcomes pull-request totals                                                                                |
 | Connections | Remote access      | Remote connections toggle (`require_auth`), auth token, and connecting the frontend to another AgentsView server                                          |
 
 Older Settings URLs (`/settings?panel=language`, `/settings?panel=date-ranges`,
