@@ -161,7 +161,7 @@ describe("highlightToHtml", () => {
       expect(result).toBeNull();
     });
 
-    it.each(["diff", "patch", "udiff"])("highlights %s and preserves CRLF", async (lang) => {
+    it.each(["diff", "DIFF config.yml"])("highlights %s and preserves CRLF", async (lang) => {
       const code = "-old\r\n+new\r\n";
       const result = await highlightToHtml(code, lang);
       const root = document.createElement("div");

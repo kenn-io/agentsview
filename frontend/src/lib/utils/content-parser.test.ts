@@ -111,6 +111,21 @@ describe("parseContent", () => {
     );
   });
 
+  it("removes tab indentation from diff fences", () => {
+    const code = parseContent("\t```diff\n\t-old\n\t+new\n\t```").find((s) => s.type === "code");
+    expect(code?.content).toBe("-old\n+new\n");
+  });
+
+  it("removes indentation from diff fences with an info string", () => {
+    const code = parseContent("  ```diff config.yml\n  -old\n  +new\n  ```").find((s) => s.type === "code");
+    expect(code).toMatchObject({ label: "diff config.yml", content: "-old\n+new\n" });
+  });
+
+  it("preserves indentation in other fences", () => {
+    const code = parseContent("  ```python\n  print(1)\n  ```").find((s) => s.type === "code");
+    expect(code?.content).toBe("  print(1)\n");
+  });
+
   it("keeps nested shorter fences inside longer code blocks", () => {
     const content =
       '````markdown\nSome context paragraph.\n\n```qmd\nauthor: "Jane Doe"\n```\n\nMore context here.\n````';

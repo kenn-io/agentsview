@@ -19,8 +19,6 @@ const LANG_ALIASES: Record<string, string> = {
   golang: "go",
   md: "markdown",
   htm: "html",
-  patch: "diff",
-  udiff: "diff",
 };
 
 // Each entry must be a literal import() string so Vite can statically analyze
@@ -83,6 +81,7 @@ function getHighlighter(): Promise<HighlighterCore> {
 function resolveLanguage(lang: string): string | null {
   const trimmed = lang.trim().toLowerCase();
   if (!trimmed) return null;
+  if (trimmed.split(/\s/, 1)[0] === "diff") return "diff";
   const resolved = LANG_ALIASES[trimmed] ?? trimmed;
   return resolved === "diff" || PRELOADED_LANGS.includes(resolved) ? resolved : null;
 }
