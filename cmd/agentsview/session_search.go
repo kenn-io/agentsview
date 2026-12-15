@@ -74,7 +74,7 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			gitBranch, err := branchFilterToken(project, branch)
+			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
 			}

@@ -68,7 +68,7 @@ func newSessionListCommand() *cobra.Command {
 			}
 			activeSince = resolvedActiveSince
 
-			gitBranch, err := branchFilterToken(project, branch)
+			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
 			}

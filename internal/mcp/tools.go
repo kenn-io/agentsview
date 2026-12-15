@@ -387,7 +387,7 @@ type listSessionsIn struct {
 	ProjectKey       string   `json:"project_key,omitempty" jsonschema:"Key from resolve_project; replaces project."`
 	Agent            string   `json:"agent,omitempty" jsonschema:"Filter by agent (e.g. claude, codex, gemini, antigravity)."`
 	Machine          string   `json:"machine,omitempty" jsonschema:"Exact ID or alias, comma-separated IDs or aliases, or one unique whole display name. IDs and aliases take precedence; unknown or ambiguous selectors return an error."`
-	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project; the branch is scoped to that project."`
+	GitBranch        string   `json:"git_branch,omitempty" jsonschema:"Filter by git branch name. Requires project or project_key; the branch is scoped to that project."`
 	DateFrom         string   `json:"date_from,omitempty" jsonschema:"Only sessions on or after this date (YYYY-MM-DD)."`
 	DateTo           string   `json:"date_to,omitempty" jsonschema:"Only sessions on or before this date (YYYY-MM-DD)."`
 	ActiveSince      string   `json:"active_since,omitempty" jsonschema:"Only sessions active since this RFC3339 timestamp."`
@@ -434,7 +434,12 @@ type listSessionsOut struct {
 func (t *toolset) listSessions(
 	ctx context.Context, _ *mcp.CallToolRequest, in listSessionsIn,
 ) (*mcp.CallToolResult, listSessionsOut, error) {
-	gitBranch, err := mcpBranchToken(in.Project, in.GitBranch)
+	// A project_key already selects one project, so the plain branch name
+	// narrows it to that branch.
+	gitBranch, err := in.GitBranch, error(nil)
+	if in.Project != "" || in.ProjectKey == "" {
+		gitBranch, err = mcpBranchToken(in.Project, in.GitBranch)
+	}
 	if err != nil {
 		return nil, listSessionsOut{}, err
 	}
