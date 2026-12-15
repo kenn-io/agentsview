@@ -577,6 +577,87 @@ func TestVerifyHourlyCandidateFactRevisionsDetectsStaleFacts(t *testing.T) {
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
+func TestGetHourlyUsageWarmCacheActiveSinceAndTerminationFilters(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.UpsertModelPricing([]ModelPricing{
+		{
+			ModelPattern:  "hourly-filter-model",
+			InputPerMTok:  money.Money{Microdollars: 1_000_000},
+			OutputPerMTok: money.Money{Microdollars: 2_000_000},
+		},
+	}))
+
+	// Session 1: active early (09:00..09:30), clean termination.
+	earlyStart := "2026-08-10T09:00:00Z"
+	earlyEnd := "2026-08-10T09:30:00Z"
+	insertSession(t, database, "sess-early-clean", "proj-a", func(s *Session) {
+		s.Agent = "claude"
+		s.StartedAt = &earlyStart
+		s.EndedAt = &earlyEnd
+		s.TerminationStatus = new("clean")
+		s.UserMessageCount = 2
+	})
+	insertMessages(t, database,
+		Message{
+			SessionID: "sess-early-clean", Ordinal: 0, Role: "assistant",
+			Timestamp: "2026-08-10T09:15:00Z", Model: "hourly-filter-model",
+			TokenUsage: []byte(`{"input_tokens":1000,"output_tokens":100}`),
+		},
+	)
+
+	// Session 2: active later (14:00..14:30), unclean termination.
+	lateStart := "2026-08-10T14:00:00Z"
+	insertSession(t, database, "sess-late-open", "proj-a", func(s *Session) {
+		s.Agent = "codex"
+		s.StartedAt = &lateStart
+		s.TerminationStatus = new("tool_call_pending")
+		s.UserMessageCount = 2
+	})
+	insertMessages(t, database,
+		Message{
+			SessionID: "sess-late-open", Ordinal: 0, Role: "assistant",
+			Timestamp: "2026-08-10T14:15:00Z", Model: "hourly-filter-model",
+			TokenUsage: []byte(`{"input_tokens":2000,"output_tokens":300}`),
+		},
+	)
+
+	// Explicitly warm journaled usage cache coverage before issuing token-kind
+	// filters (active_since, termination) that rely on archive-only session columns.
+	warmJournaledUsage(t, database, UsageFilter{
+		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true,
+	})
+
+	t.Run("active_since excludes earlier session on warm cache", func(t *testing.T) {
+		f := UsageFilter{
+			From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+			ActiveSince: "2026-08-10T12:00:00Z", Breakdowns: true,
+		}
+		daily, err := database.GetDailyUsage(t.Context(), f)
+		require.NoError(t, err)
+		hourly, err := database.GetHourlyUsage(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, hourly.Hourly, 1)
+		assert.Equal(t, "2026-08-10T14:00:00Z", hourly.Hourly[0].Start)
+		assert.Equal(t, 2000, hourly.Totals.InputTokens)
+		assertHourlyMatchesDaily(t, daily, hourly)
+	})
+
+	t.Run("termination=clean excludes open session on warm cache", func(t *testing.T) {
+		f := UsageFilter{
+			From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+			Termination: "clean", Breakdowns: true,
+		}
+		daily, err := database.GetDailyUsage(t.Context(), f)
+		require.NoError(t, err)
+		hourly, err := database.GetHourlyUsage(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, hourly.Hourly, 1)
+		assert.Equal(t, "2026-08-10T09:00:00Z", hourly.Hourly[0].Start)
+		assert.Equal(t, 1000, hourly.Totals.InputTokens)
+		assertHourlyMatchesDaily(t, daily, hourly)
+	})
+}
+
 func TestGetHourlyUsageWarmReadUsesCacheWithoutExtracting(t *testing.T) {
 	database := testDB(t)
 	seedHourlyUsageArchive(t, database)

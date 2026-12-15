@@ -485,7 +485,7 @@ func (cache *usageCache) readHourlyUsageFacts(
 	var sessions map[string]*usageQuerySession
 	var candidateIDs []string
 	var expectedFactRevs map[string]int64
-	if prepared.journaled {
+	if prepared.journaled && prepared.kind == usageQueryKindDayTotals {
 		sessions, candidateIDs, expectedFactRevs, err = readHourlyCandidateSessions(ctx, conn, timezoneID, from, to, filter)
 	} else {
 		sessions = usageRollupSessionMap(snapshot)
