@@ -147,6 +147,14 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	}
 	assert.InDelta(t, 1, minutes["app"], 1e-9)
 	assert.InDelta(t, 1, minutes["lib"], 1e-9)
+	sessionDay, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	keys := map[string]bool{}
+	for _, cell := range sessionDay.Hours[12].Joint.Cells {
+		assert.Equal(t, "s", cell.SessionID)
+		keys[cell.ProjectKey] = true
+	}
+	assert.Len(t, keys, 2)
 }
 
 func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
@@ -533,10 +541,15 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 				Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:06:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "request", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}, {ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
 			)
 			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-			opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+			opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true}
 			full, err := d.ExportReportingDay(ctx, opts)
 			require.NoError(t, err)
 			require.Equal(t, int64(10), full.Hours[12].Usage.Totals.OutputTokens)
+			for _, cell := range full.Hours[12].Joint.Cells {
+				if cell.Usage.OutputTokens > 0 {
+					assert.Equal(t, "parent", cell.SessionID)
+				}
+			}
 			if scoped {
 				var key string
 				for k, entry := range full.Hours[12].Joint.Projects {

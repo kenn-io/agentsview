@@ -64,11 +64,12 @@ type ReportingJoint struct {
 	Projects map[string]ProjectMapEntry `json:"projects"`
 }
 
-// ReportingCell preserves dimension relationships; it contains no session data.
+// ReportingCell preserves dimension relationships and optionally identifies a session.
 // Usage may exist without activity. Unknown automation uses "unknown", not an
 // inferred interactive classification. Empty ProjectKey means unattributed.
 type ReportingCell struct {
 	BucketStart  string               `json:"bucket_start"`
+	SessionID    string               `json:"session_id,omitzero"`
 	Project      string               `json:"project"`
 	ProjectKey   string               `json:"project_key"`
 	Agent        string               `json:"agent"`
@@ -133,6 +134,9 @@ func normalizeReportingJoint(hour ReportingHour) (*ReportingJoint, error) {
 		return nil, err
 	}
 	for i, cell := range joint.Cells {
+		if cell.SessionID != "" && !IsSessionReportingSchema(hour.SchemaVersion) {
+			return nil, errors.New("session attribution requires reporting schema 10")
+		}
 		at, err := time.Parse(time.RFC3339, cell.BucketStart)
 		if err != nil || at.Before(start) || !at.Before(start.Add(time.Hour)) ||
 			at.Sub(start)%bucket != 0 || cell.BucketStart != at.UTC().Format(time.RFC3339) {
@@ -152,7 +156,7 @@ func compareReportingCells(a, b ReportingCell) int {
 	for _, order := range []int{
 		cmp.Compare(a.BucketStart, b.BucketStart),
 		cmp.Compare(a.ProjectKey, b.ProjectKey), cmp.Compare(a.Agent, b.Agent),
-		cmp.Compare(a.Model, b.Model), cmp.Compare(a.Automation, b.Automation),
+		cmp.Compare(a.Model, b.Model), cmp.Compare(a.Automation, b.Automation), cmp.Compare(a.SessionID, b.SessionID),
 	} {
 		if order != 0 {
 			return order

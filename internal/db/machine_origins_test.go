@@ -443,16 +443,30 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 	from := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 	digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
-		From: from, To: from.Add(24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true,
+		From: from, To: from.Add(24 * time.Hour), Now: now, SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true,
 	})
 	require.NoError(t, err)
 	require.Len(t, digests, 2)
 	for i, digest := range digests {
 		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
-			Date: from.Add(time.Duration(i) * 24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true,
+			Date: from.Add(time.Duration(i) * 24 * time.Hour), Now: now, SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, reportingDigestDayFromDay(day), digest)
+		hour := 5
+		want := imported
+		if i == 1 {
+			hour = 0
+			want = "codex-cloud:thread-1"
+		}
+		var tokens int64
+		for _, cell := range day.Hours[hour].Joint.Cells {
+			if cell.Usage.InputTokens > 0 {
+				assert.Equal(t, want, cell.SessionID)
+				tokens += cell.Usage.InputTokens
+			}
+		}
+		assert.Positive(t, tokens)
 	}
 }
 

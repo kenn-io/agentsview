@@ -374,7 +374,7 @@ func reportingHoursFromSource(
 			start := date.Add(time.Duration(key.index) * time.Hour)
 			part := quietReportingHour(start, schemaVersion, bucket)
 			part.BucketSeconds = int(bucket / time.Second)
-			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil, nil)
+			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil, nil, false)
 			if err != nil {
 				return nil, err
 			}
@@ -594,12 +594,13 @@ func reportingHoursFromMachineSource(
 			aggregate = activity.AggregateCandidatesWithJointActivity
 		}
 		report, aggregateErr := aggregate(ctx, activity.Params{
-			RangeStart:    hourStart,
-			RangeEnd:      hourEnd,
-			Loc:           time.UTC,
-			EffectiveEnd:  hourEnd,
-			GapCapSeconds: query.GapCapSeconds,
-			Bucket:        query.Bucket,
+			JointBySession: export.IsSessionReportingSchema(schemaVersion),
+			RangeStart:     hourStart,
+			RangeEnd:       hourEnd,
+			Loc:            time.UTC,
+			EffectiveEnd:   hourEnd,
+			GapCapSeconds:  query.GapCapSeconds,
+			Bucket:         query.Bucket,
 		}, append([]activity.SessionMeta(nil), hourSessions...), hourCandidates, hourActivityUsage)
 		if aggregateErr != nil {
 			return nil, fmt.Errorf(
@@ -648,7 +649,7 @@ func reportingHoursFromMachineSource(
 				originalStarted := started
 				started = func(id string) bool { return !uncertainSessions[id] && originalStarted(id) }
 			}
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, started)
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, started, export.IsSessionReportingSchema(schemaVersion))
 			if err != nil {
 				return nil, err
 			}

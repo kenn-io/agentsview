@@ -1427,6 +1427,16 @@ func TestReportingExportReportedCostByMachine(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, day.Hours[1].Machines, "remote")
 		assert.Equal(t, money.MustParseDollars("20"), day.Hours[1].Machines["remote"].Usage.Totals.Cost)
+		sessionDay, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start.AddDate(0, 0, i), Now: start.AddDate(0, 0, 3), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
+		require.NoError(t, err)
+		var allocated money.Money
+		for _, cell := range sessionDay.Hours[1].Joint.Cells {
+			if cell.Usage.InputTokens > 0 {
+				assert.Equal(t, "reported", cell.SessionID)
+				allocated = money.MustAdd(allocated, cell.Pricing.AllocatedCost)
+			}
+		}
+		assert.Equal(t, money.MustParseDollars("20"), allocated)
 		assert.Zero(t, day.Hours[1].Machines[testLocalInstallation].Usage.Totals.Cost.Microdollars)
 	}
 }

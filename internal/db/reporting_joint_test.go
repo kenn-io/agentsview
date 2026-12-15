@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -367,4 +368,91 @@ func TestReportingJointStandaloneUsageDoesNotInheritEmptyLabelProject(t *testing
 	assert.Zero(t, scoped.Hours[9].Usage.Totals.Cost.Microdollars)
 	require.Len(t, scoped.Hours[9].Joint.Cells, 1)
 	assert.Equal(t, sessionProjectKey, scoped.Hours[9].Joint.Cells[0].ProjectKey)
+}
+
+func TestReportingSessionCells(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
+	for _, id := range []string{"session-a", "session-b"} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "agent-a"
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+		})
+		insertMessages(t, d, Message{SessionID: id, Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, Message{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)})
+	}
+	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingStartFolderSchemaVersion, ByMachine: true}
+	old, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	opts.SchemaVersion = export.ReportingSessionSchemaVersion
+	day, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	before, after := old.Hours[12].Joint.Cells, day.Hours[12].Joint.Cells
+	require.Len(t, before, 1)
+	require.Len(t, after, 2)
+	assert.Equal(t, "session-a", after[0].SessionID)
+	assert.Equal(t, "session-b", after[1].SessionID)
+	assert.Equal(t, before[0].Usage.OutputTokens, after[0].Usage.OutputTokens+after[1].Usage.OutputTokens)
+	assert.Equal(t, before[0].Usage.Cost.Microdollars, after[0].Usage.Cost.Microdollars+after[1].Usage.Cost.Microdollars)
+	assert.Equal(t, before[0].Pricing.ComputedCost.Microdollars, after[0].Pricing.ComputedCost.Microdollars+after[1].Pricing.ComputedCost.Microdollars)
+	assert.InDelta(t, before[0].AgentMinutes, after[0].AgentMinutes+after[1].AgentMinutes, 1e-9)
+}
+
+func TestReportingSessionCellUnknownSession(t *testing.T) {
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	rows := []activity.UsageRow{{SessionID: "missing", Timestamp: "2026-07-28T12:01:00Z", OutputTokens: 3}, {Timestamp: "2026-07-28T12:01:00Z", OutputTokens: 5}}
+	joint, err := jointReportingHour(start, 5*time.Minute, nil, nil, rows, nil, nil, nil, nil, nil, true)
+	require.NoError(t, err)
+	require.Len(t, joint.Cells, 2)
+	values := map[string]int64{}
+	for _, cell := range joint.Cells {
+		values[cell.SessionID] = cell.Usage.OutputTokens
+		assert.Empty(t, cell.ProjectKey)
+		assert.Equal(t, "unknown", cell.Automation)
+	}
+	assert.EqualValues(t, 3, values["missing"])
+	assert.EqualValues(t, 5, values[""])
+	_, _, _, scoped := scopeJointReporting(nil, nil, rows, nil, nil, []string{"project"})
+	assert.Empty(t, scoped)
+}
+
+func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
+	for _, tc := range []struct{ name, parentAt, childAt, want string }{
+		{"earliest", "2026-07-28T12:01:00Z", "2026-07-28T12:02:00Z", "parent"},
+		{"equal timestamps", "2026-07-28T12:01:00Z", "2026-07-28T12:01:00Z", "child"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+			for _, id := range []string{"parent", "child"} {
+				insertSession(t, d, id, "project", func(s *Session) {
+					s.Agent = "claude"
+					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:03:00Z")
+					if id == "child" {
+						s.ParentSessionID = new("parent")
+						s.RelationshipType = "subagent"
+					}
+				})
+			}
+			insertMessages(t, d,
+				Message{SessionID: "parent", Ordinal: 0, Role: "assistant", Timestamp: tc.parentAt, Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+				Message{SessionID: "child", Ordinal: 0, Role: "assistant", Timestamp: tc.childAt, Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "req"},
+				Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model", TokenUsage: jsontext.Value(`{"output_tokens":3}`), ClaudeMessageID: "unique", ClaudeRequestID: "req2"},
+			)
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			got := map[string]int64{}
+			for _, cell := range day.Hours[12].Joint.Cells {
+				got[cell.SessionID] += cell.Usage.OutputTokens
+			}
+			if tc.want == "child" {
+				assert.EqualValues(t, 13, got["child"])
+				assert.Zero(t, got["parent"])
+			} else {
+				assert.EqualValues(t, 10, got["parent"])
+				assert.EqualValues(t, 3, got["child"])
+			}
+		})
+	}
 }

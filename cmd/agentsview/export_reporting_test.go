@@ -90,7 +90,7 @@ func TestExportMarkedDayRefresh(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionUsageEvents(t.Context(), "folder-session", []db.UsageEvent{{SessionID: "folder-session", Source: "test", Model: "model", InputTokens: 1, OccurredAt: "2026-07-28T12:01:00Z"}}))
 	require.NoError(t, database.Close())
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
-	args := []string{"--schema-version", "9", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example"}
+	args := []string{"--schema-version", "10", "--by-machine", "--mark-start-folder", "/home/example", "--mark-start-folder", "/other/example"}
 	run := func(t *testing.T, command ...string) string {
 		t.Helper()
 		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), append(command, args...)...)
@@ -263,6 +263,12 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, touchErrOut)
 			assert.Contains(t, touchOut, `"schema_version":8`)
+			sessionArgs := append(append([]string(nil), tt.common...), "--schema-version", "10")
+			_, _, err = executeExportSessionsCommand(newExportReportingTestRoot(now), sessionArgs...)
+			require.ErrorContains(t, err, "requires --by-machine")
+			sessionOut, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), append(sessionArgs, "--by-machine")...)
+			require.NoError(t, err)
+			assert.Contains(t, sessionOut, `"schema_version":10`)
 		})
 	}
 }
