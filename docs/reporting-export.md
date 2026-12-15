@@ -174,7 +174,7 @@ conversation IDs separately. Mirrors apply the same reconciliation rule, and
 `key` remains the fingerprint for every conversation. A later fetch fills a
 missing conversation ID.
 
-Schemas 7 through 9 report Codex Cloud chats under `codex-cloud-account:<key>`.
+Schemas 7 through 10 report Codex Cloud chats under `codex-cloud-account:<key>`.
 These chats run on OpenAI's servers, and every computer that syncs the same
 ChatGPT login downloads the same chats. `<key>` is the 32-character hex account
 key that AgentsView derives from the login's workspace and user IDs, and it
@@ -364,7 +364,13 @@ Join `session_id` to `id` in a sessions export for the project, agent, times, pa
 agentsview export sessions --all --include-empty --include-children --include-automated --include-one-shot --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
 ```
 
-`--fields` accepts the listed field names. Without `--all`, use `--cursor` to fetch subsequent pages of at most 500 sessions. Schema 10 also accepts `--mark-start-folder` as described below.
+`--fields` accepts the listed field names. Without `--all`, use `--cursor` to fetch subsequent pages of at most 500 sessions, repeating `--fields` on each page:
+
+```sh
+agentsview export sessions --cursor '<cursor>' --fields id,project,agent,started_at,ended_at,parent_session_id,start_folder
+```
+
+Schema 10 also accepts `--mark-start-folder` as described below.
 
 ## Joint bucket cells (version 5)
 
