@@ -41,6 +41,10 @@
   let containerRef: HTMLDivElement | undefined = $state(undefined);
   let listFrameRef: HTMLDivElement | undefined = $state(undefined);
   let scrollTop = $state(0);
+  // Suppress infinite-scroll loadMore() at the offset landed by programmatic
+  // active-session reveal so deep-linking to an appended session near the end
+  // of page 1 does not auto-page newer rows above it and push it off screen.
+  let revealScrollTop: number | null = $state(null);
   let viewportHeight = $state(0);
   let scrollRaf: number | null = $state(null);
 
@@ -343,7 +347,9 @@
       Math.max(0, item.top - clientHeight / 2 + item.height / 2),
     );
     containerRef.scrollTop = nextTop;
-    scrollTop = containerRef.scrollTop;
+    const landedTop = containerRef.scrollTop;
+    revealScrollTop = landedTop;
+    scrollTop = landedTop;
   });
 
   $effect(() => {
@@ -358,7 +364,8 @@
       sessions.loading ||
       scrollTop <= 0 ||
       viewportHeight <= 0 ||
-      totalSize <= viewportHeight
+      totalSize <= viewportHeight ||
+      (revealScrollTop !== null && Math.abs(scrollTop - revealScrollTop) <= 1)
     ) {
       return;
     }
@@ -378,6 +385,7 @@
     if (scrollTop > maxTop) {
       scrollTop = maxTop;
       containerRef.scrollTop = maxTop;
+      if (revealScrollTop !== null) revealScrollTop = maxTop;
     }
   });
 
@@ -425,13 +433,34 @@
     }
   }
 
+  function clearRevealScrollHold() {
+    if (revealScrollTop !== null) revealScrollTop = null;
+  }
+
+  $effect(() => {
+    const el = containerRef;
+    if (!el) return;
+    el.addEventListener("wheel", clearRevealScrollHold, { passive: true });
+    el.addEventListener("pointerdown", clearRevealScrollHold, { passive: true });
+    el.addEventListener("touchmove", clearRevealScrollHold, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", clearRevealScrollHold);
+      el.removeEventListener("pointerdown", clearRevealScrollHold);
+      el.removeEventListener("touchmove", clearRevealScrollHold);
+    };
+  });
+
   function handleScroll() {
     if (!containerRef) return;
     if (scrollRaf !== null) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = null;
       if (!containerRef) return;
-      scrollTop = containerRef.scrollTop;
+      const next = containerRef.scrollTop;
+      if (revealScrollTop !== null && Math.abs(next - revealScrollTop) > 1) {
+        revealScrollTop = null;
+      }
+      scrollTop = next;
     });
   }
 

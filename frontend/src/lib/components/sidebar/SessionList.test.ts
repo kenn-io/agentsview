@@ -1258,6 +1258,74 @@ describe("SessionList visible hydration", () => {
     expect(scroller.scrollTop).toBe(expectedScrollTop);
     expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
   });
+
+  it("keeps a deep-linked session appended after page 1 visible without triggering loadMore until user scrolls", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    const page2Rows = Array.from({ length: 20 }, (_, i) =>
+      makeSession({
+        id: `p2-${i}`,
+        started_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    const loadMore = vi.spyOn(sessions, "loadMore").mockImplementation(async () => {
+      // Simulates loadNextPage inserting page 2 before the appended target row.
+      const appended = sessions.sessions.filter((s) => s.id === "old-target");
+      const paged = sessions.sessions.filter((s) => s.id !== "old-target");
+      sessions.sessions = [...paged, ...page2Rows, ...appended];
+      sessions.nextCursor = null;
+    });
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    // navigateToSession resolves first with an older session not in page 1.
+    const oldTarget = makeSession({
+      id: "old-target",
+      display_name: "Older target session",
+      started_at: "2023-12-01T00:00:00Z",
+      ended_at: "2023-12-01T00:00:00Z",
+      is_index_only: false,
+    });
+    sessions.activeSessionId = "old-target";
+    sessions.details.set("old-target", oldTarget);
+    sessions.sessions = [oldTarget];
+    await tick();
+
+    // Page 1 lands with nextCursor set and old-target appended at the tail.
+    const page1Rows = Array.from({ length: 20 }, (_, i) =>
+      makeSession({
+        id: `p1-${i}`,
+        started_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = [...page1Rows, oldTarget];
+    sessions.nextCursor = "page-2";
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+
+    // Browser fires the scroll event caused by the programmatic reveal.
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    scroller.dispatchEvent(new Event("scroll"));
+    await Promise.resolve();
+    await tick();
+
+    expect(loadMore).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-session-id="old-target"].active')).not.toBeNull();
+
+    // User wheel input at the bottom releases the hold and loads page 2.
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }));
+    await tick();
+
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
 });
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
