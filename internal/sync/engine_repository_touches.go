@@ -281,8 +281,7 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 		return export.ProjectReference{}, false
 	}
 	// The nearest existing ancestor locates the checkout of a file created or
-	// deleted later. A missing parent may have been a nested checkout of its own.
-	missing := 0
+	// deleted later.
 	for {
 		if !o.e.mayDiscoverLocalProject(session.Machine, path) {
 			return export.ProjectReference{}, false
@@ -298,7 +297,6 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 		if !errors.Is(err, os.ErrNotExist) || parent == path {
 			return export.ProjectReference{}, false
 		}
-		missing++
 		path = parent
 	}
 	identity := o.e.cachedProjectIdentity(session.Machine, path)
@@ -327,7 +325,7 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 				break
 			}
 		}
-		ref.PathExact = missing <= 1
+		ref.PathExact = true
 	}
 	return ref, ok
 }

@@ -217,15 +217,13 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	}
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer e.Close()
-	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}, {ToolName: "Edit", InputJSON: `{"path":"app/deleted-file"}`}}}}
+	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
 	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
-	assert.False(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact, "a missing folder could have been a nested checkout")
+	assert.True(t, msgs[0].ToolCalls[0].RepositoryTouches[0].PathExact)
 	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
-	require.Len(t, msgs[0].ToolCalls[4].RepositoryTouches, 1)
-	assert.True(t, msgs[0].ToolCalls[4].RepositoryTouches[0].PathExact, "a deleted file in an existing repository is exact")
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
