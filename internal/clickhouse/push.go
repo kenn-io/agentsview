@@ -445,11 +445,12 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		// Reads prepare the rows of the sessions pushed since the last
-		// refresh themselves, so refresh prepared usage now once that
-		// work grows past its limit instead of waiting for the schedule.
+		// refresh themselves, so refresh prepared usage once that work
+		// grows past its limit and the last refresh is old enough, instead
+		// of waiting for the schedule.
 		// A failed trigger is retried by the next push that writes, and
 		// where the view refreshes it, by the view's daily refresh.
-		started, err := refreshPreparedUsage(ctx, conn, s.usageWritten)
+		started, err := refreshPreparedUsage(ctx, conn, s.usageWritten, s.preparedUsageSpacing)
 		if err != nil {
 			log.Printf("clickhouse push: prepared usage is behind; usage reads stay correct but slower: %v", err)
 		}
@@ -1369,34 +1370,87 @@ func sessionsOf(payloads []sessionPayload) []db.Session {
 // the sessions under keys this push did not write. In an ordinal-keyed table
 // it leaves alone the rows at or below each appended session's last kept
 // ordinal in keptThrough.
+//
+// Each DELETE runs as a mutation that writes a new version of every part of
+// its table, even when no row matches. A push that only appends to its
+// sessions vanishes nothing, so one read first finds the tables that hold
+// such rows, and only those get a DELETE.
 func (s *Sync) deleteVanishedRows(
 	ctx context.Context, ids, tables []string, keptThrough map[string]int, version uint64,
 ) error {
+	type tableDelete struct {
+		table, condition string
+		args             []any
+	}
 	for batchIDs := range idBatches(ids) {
 		placeholders, idArgs := inArgs(batchIDs)
+		deletes := make([]tableDelete, 0, len(tables))
 		for _, table := range tables {
 			var bound string
 			var boundArgs []any
 			if column, ok := messageOrdinalColumn[table]; ok {
 				bound, boundArgs = keptOrdinalBound(column, ">", batchIDs, keptThrough)
 			}
-			query, err := vanishedRowsDeleteSQL(table, placeholders, bound)
+			condition, err := vanishedRowsCondition(table, placeholders, bound)
 			if err != nil {
 				return err
 			}
-			args := slices.Concat(idArgs, []any{version}, boundArgs, idArgs, []any{version})
-			if _, err := s.conn.ExecContext(ctx, query, args...); err != nil {
-				return fmt.Errorf("deleting older clickhouse %s rows: %w", table, err)
+			deletes = append(deletes, tableDelete{
+				table: table, condition: condition,
+				args: slices.Concat(idArgs, []any{version}, boundArgs, idArgs, []any{version}),
+			})
+		}
+		probes := make([]string, len(deletes))
+		var probeArgs []any
+		for i, d := range deletes {
+			// final=0 so the probe sees every row the DELETE would,
+			// superseded versions included.
+			probes[i] = "SELECT " + chSQLString(d.table) + " FROM (SELECT 1 FROM " + d.table +
+				" WHERE " + d.condition + " LIMIT 1 SETTINGS final = 0)"
+			probeArgs = append(probeArgs, d.args...)
+		}
+		vanished, err := s.tablesWithVanishedRows(ctx, strings.Join(probes, " UNION ALL "), probeArgs)
+		if err != nil {
+			return err
+		}
+		for _, d := range deletes {
+			if !vanished[d.table] {
+				continue
+			}
+			if _, err := s.conn.ExecContext(ctx, "DELETE FROM "+d.table+" WHERE "+d.condition, d.args...); err != nil {
+				return fmt.Errorf("deleting older clickhouse %s rows: %w", d.table, err)
 			}
 		}
 	}
 	return nil
 }
 
-// vanishedRowsDeleteSQL returns the DELETE that removes the rows an older push
-// wrote to table for the sessions in placeholders under keys this push did not
-// write, further limited by bound. It takes the session IDs, the push version,
-// bound's arguments, then the session IDs and the push version again.
+// tablesWithVanishedRows runs probe, which lists the tables that hold rows
+// to delete, and returns them as a set.
+func (s *Sync) tablesWithVanishedRows(ctx context.Context, probe string, args []any) (map[string]bool, error) {
+	rows, err := s.conn.QueryContext(ctx, probe, args...)
+	if err != nil {
+		return nil, fmt.Errorf("finding older clickhouse rows to delete: %w", err)
+	}
+	defer rows.Close()
+	tables := map[string]bool{}
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return nil, fmt.Errorf("scanning older clickhouse rows to delete: %w", err)
+		}
+		tables[table] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("finding older clickhouse rows to delete: %w", err)
+	}
+	return tables, nil
+}
+
+// vanishedRowsCondition returns the condition that selects the rows an older
+// push wrote to table for the sessions in placeholders under keys this push
+// did not write, further limited by bound. It takes the session IDs, the push
+// version, bound's arguments, then the session IDs and the push version again.
 //
 // A key this push rewrote keeps its older row until ReplacingMergeTree
 // collapses it, which every final=1 read already does. Deleting those rows too
@@ -1404,7 +1458,7 @@ func (s *Sync) deleteVanishedRows(
 // for every row it has, and every later read of the table pays to apply patch
 // rows until merges fold them in. The subquery reads without FINAL because
 // any row at or above the version marks its key as current.
-func vanishedRowsDeleteSQL(table, placeholders, bound string) (string, error) {
+func vanishedRowsCondition(table, placeholders, bound string) (string, error) {
 	var key []string
 	if table == "usage_messages" {
 		key = usageMessagesOrderBy
@@ -1416,7 +1470,7 @@ func vanishedRowsDeleteSQL(table, placeholders, bound string) (string, error) {
 		key = spec.orderBy
 	}
 	columns := strings.Join(key, ", ")
-	return "DELETE FROM " + table + " WHERE session_id IN (" + placeholders + ") AND push_version < ?" + bound +
+	return "session_id IN (" + placeholders + ") AND push_version < ?" + bound +
 		" AND (" + columns + ") NOT IN (SELECT " + columns + " FROM " + table +
 		" WHERE session_id IN (" + placeholders + ") AND push_version >= ? SETTINGS final = 0)", nil
 }

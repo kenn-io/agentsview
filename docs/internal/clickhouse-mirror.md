@@ -265,7 +265,10 @@ same time. Then the push:
    the usage total, secret findings, pins, and commit links), which are small.
 1. Deletes rows older pushes left in the ordinal-keyed tables after the last
    kept ordinal under keys this push did not write, such as rows an interrupted
-   push wrote before it stopped. Rows at or below that ordinal stay.
+   push wrote before it stopped. Rows at or below that ordinal stay. A
+   lightweight `DELETE` writes a new version of every part of its table even
+   when it matches no row, so one read first lists the tables that hold such
+   rows, and only those get a `DELETE`. An append usually leaves none.
 1. Publishes the session row with the old `content_version`, the new message
    rows fingerprints, and the push's version as both `rows_version` and
    `push_version`.
@@ -968,7 +971,9 @@ refresh, only when one of these holds:
 - The pricing digest changed, or the price record count fell below the stored
   one, so the stored price copies no longer serve reads.
 - The rows reads prepare themselves reach one `chPreparedUsageBehindShare`
-  (one-fiftieth) of the stored rows.
+  (one-fiftieth) of the stored rows, and at least
+  `chPreparedUsageRefreshSpacing` (an hour) has passed since the last refresh
+  or rebuild.
 
 The push counts those rows over the snapshots that no stored row was derived
 from, with the delta query's message and event eligibility, so a snapshot that
@@ -979,6 +984,20 @@ changed, and reads prepare at most a fiftieth of what they read. On a
 300,000-row test table, a 5,000-row delta added about 0.13 seconds to the first
 read after a push. Deleted sessions' rows stay until the next
 rebuild, and reads skip them.
+
+The count covers every usage row of each session pushed since the refresh, so a
+session in active use counts in full however few rows it gained. On a mirror of
+1.7 million prepared rows, a few long sessions in use passed the limit again
+within a push or two of each refresh, and pushes 35 seconds apart started about
+250 refreshes a day. Each rewrote the whole table, and none lowered the count
+for long. The spacing caps those refreshes at one an hour. It counts from the
+newest active part of `prepared_usage`, which dates a refresh or rebuild that
+finished, or from the server time a push last started the view's refresh,
+recorded under `agentsview_prepared_usage_refresh_requested` in
+`sync_metadata`, whichever is later. A refresh still running therefore counts
+from its start, and pushes during it queue no other. Reading
+`system.view_refreshes` instead would need a grant the push role does not
+otherwise have. An empty table or changed prices skip the spacing.
 
 **What the check reads.** A push compares the stamp stored on the rows with the
 stamp a refresh would store now, and counts rows only when the two differ. It

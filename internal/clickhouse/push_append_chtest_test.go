@@ -38,11 +38,21 @@ func TestPushAppendsMessagesToGrownSession(t *testing.T) {
 	require.Len(t, grown, 2)
 	require.Equal(t, msgs[0].ID, grown[0].ID, "the archive keeps the earlier message's row")
 
+	start := mirrorClock(t, conn)
 	res, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.SessionsPushed)
 	assert.Equal(t, 1, res.SessionsAppended)
 	assert.Equal(t, 1, res.MessagesPushed, "only the new message is written")
+	// Each DELETE rewrites every part of its table even when it matches
+	// nothing, and an append leaves no rows behind.
+	dependents := make([]string, 0, len(dependentTables)+1)
+	for _, table := range append(slices.Clone(dependentTables), "usage_messages") {
+		dependents = append(dependents, "currentDatabase() || '."+table+"'")
+	}
+	assert.Zero(t, mirrorQueriesSince(t, conn, start,
+		"query_kind = 'Delete' AND hasAny(tables, ["+strings.Join(dependents, ", ")+"])"),
+		"an append deletes nothing from the dependent tables")
 
 	after := readPushVersions(t, conn, fixtureBetaID)
 	assert.Greater(t, after.published, before.published)

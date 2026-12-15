@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -58,6 +59,11 @@ type Sync struct {
 	// none of them skips the prepared usage check; see
 	// preparedUsageRebuildDue.
 	usageWritten bool
+	// preparedUsageSpacing is how long after the last prepared usage refresh
+	// a push waits before it starts another for rows alone; see
+	// chPreparedUsageRefreshSpacing. Tests that need a refresh on every push
+	// set it to zero.
+	preparedUsageSpacing time.Duration
 
 	// unownedPruned records that this Sync already removed this machine's
 	// mirror sessions without an archive id that the archive no longer
@@ -148,6 +154,8 @@ func New(
 		conn:            conn,
 		archiveID:       archiveID,
 		schemaKey:       schemaKey,
+
+		preparedUsageSpacing: chPreparedUsageRefreshSpacing,
 	}, nil
 }
 

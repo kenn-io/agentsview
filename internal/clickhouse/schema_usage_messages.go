@@ -341,6 +341,34 @@ const chPreparedUsageRefresh = "EVERY 1 DAY"
 // added about 0.13 seconds to the first read after a push.
 const chPreparedUsageBehindShare = 50
 
+// chPreparedUsageRefreshSpacing is the least time between a refresh or
+// rebuild and the next one a push starts because reads prepare too many rows;
+// see preparedUsageRebuildDue. The count covers every usage row of each
+// session pushed since the refresh, so a few long sessions in active use
+// pass the limit again within a push or two of any refresh. On a mirror of
+// 1.7 million prepared rows, pushes 35 seconds apart started about 250
+// refreshes a day that way, each rewriting the whole table, and the push
+// after each one found the count over the limit again. An empty table or
+// changed prices still start one at once.
+const chPreparedUsageRefreshSpacing = time.Hour
+
+// chPreparedUsageRefreshRequestedKey is the sync_metadata key that records
+// the server time, in Unix seconds, at which a push last started a refresh
+// of the view.
+const chPreparedUsageRefreshRequestedKey = "agentsview_prepared_usage_refresh_requested"
+
+// chPreparedUsageAgeSQL returns how many seconds ago prepared_usage last got
+// new rows or a push last started the view's refresh, whichever is later. A
+// refresh still running counts from the push that started it, so pushes
+// during the refresh do not queue another behind it. A rebuild publishes its
+// parts at once, so the newest active part dates it. It takes
+// chPreparedUsageRefreshRequestedKey. Reading system.view_refreshes instead
+// would take a grant the push role does not otherwise need.
+const chPreparedUsageAgeSQL = `SELECT toInt64(toUnixTimestamp(now())) - toInt64(greatest(
+	(SELECT toUnixTimestamp(max(modification_time)) FROM system.parts
+		WHERE database = currentDatabase() AND table = 'prepared_usage' AND active),
+	(SELECT max(toUInt32OrZero(value)) FROM sync_metadata WHERE key = ? SETTINGS final = 0)))`
+
 // chPreparedUsageRefreshSettings apply to every query that fills
 // prepared_usage, whether the view runs it or a push does.
 const chPreparedUsageRefreshSettings = "final=1,max_threads=4"
@@ -960,10 +988,11 @@ func chExchangeSupported(ctx context.Context, conn *sql.DB) (supported bool, err
 // found that the database cannot swap tables, it dropped the view and left a
 // rebuild lock, and the push rebuilds the table before it returns.
 //
-// wrote reports whether the push changed what the stamp covers; see
-// preparedUsageRebuildDue. started reports that the push started the view's
-// refresh, which runs on after it returns.
-func refreshPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool) (started bool, err error) {
+// wrote reports whether the push changed what the stamp covers, and spacing
+// how long after the last refresh too many rows prepared at read time make
+// one due; see preparedUsageRebuildDue. started reports that the push started
+// the view's refresh, which runs on after it returns.
+func refreshPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool, spacing time.Duration) (started bool, err error) {
 	hasView, err := preparedUsageViewExists(ctx, conn)
 	if err != nil {
 		return false, err
@@ -998,18 +1027,25 @@ func refreshPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool) (starte
 				return false, err
 			}
 		}
-		if err := rebuildPreparedUsage(ctx, conn, wrote); err != nil {
+		if err := rebuildPreparedUsage(ctx, conn, wrote, spacing); err != nil {
 			return false, fmt.Errorf("rebuilding prepared usage (the next push retries): %w", err)
 		}
 		return false, nil
 	}
-	due, reason, err := preparedUsageRebuildDue(ctx, conn, wrote)
+	due, reason, err := preparedUsageRebuildDue(ctx, conn, wrote, spacing)
 	if err != nil || !due {
 		return false, err
 	}
 	log.Printf("clickhouse push: starting prepared usage refresh: %s", reason)
 	if _, err := conn.ExecContext(ctx, "SYSTEM REFRESH VIEW prepare_usage"); err != nil {
 		return false, fmt.Errorf("starting prepared usage refresh (the next push that writes retries): %w", err)
+	}
+	var now string
+	if err := conn.QueryRowContext(ctx, "SELECT toString(toUnixTimestamp(now()))").Scan(&now); err != nil {
+		return true, fmt.Errorf("reading the prepared usage refresh start time: %w", err)
+	}
+	if err := writeMetadata(ctx, conn, map[string]string{chPreparedUsageRefreshRequestedKey: now}); err != nil {
+		return true, fmt.Errorf("recording the prepared usage refresh start: %w", err)
 	}
 	return true, nil
 }
@@ -1050,9 +1086,11 @@ func finishScheduledRefreshSwitch(ctx context.Context, conn *sql.DB) error {
 // refresh.
 //
 // wrote applies to the first check only; the checks after taking the lock
-// look for changes other pushes made.
-func rebuildPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool) (err error) {
-	due, _, err := preparedUsageRebuildDue(ctx, conn, wrote)
+// look for changes other pushes made. spacing applies to every check, so a
+// rebuild that just published waits for it before rebuilding again for rows
+// alone.
+func rebuildPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool, spacing time.Duration) (err error) {
+	due, _, err := preparedUsageRebuildDue(ctx, conn, wrote, spacing)
 	if err != nil || !due {
 		return err
 	}
@@ -1088,7 +1126,7 @@ func rebuildPreparedUsage(ctx context.Context, conn *sql.DB, wrote bool) (err er
 	// The first pass checks again because the previous holder may have
 	// published these snapshots while this push waited for the lock.
 	for pass := range 3 {
-		due, reason, err := preparedUsageRebuildDue(ctx, conn, true)
+		due, reason, err := preparedUsageRebuildDue(ctx, conn, true, spacing)
 		if err != nil || !due {
 			return err
 		}
@@ -1360,7 +1398,9 @@ func chPreparedUsageBehindSQL() string {
 // or start the view's refresh, and why. Reads stay exact either way, so a
 // rebuild is due only when it changes what reads cost: the table is empty, the
 // stored price copies no longer serve reads, or reads prepare too many rows
-// themselves; see chPreparedUsageBehindShare.
+// themselves; see chPreparedUsageBehindShare. The last reason waits until
+// spacing has passed since the last refresh or rebuild; see
+// chPreparedUsageRefreshSpacing.
 //
 // A push that wrote no snapshots, deletions, price records, or pricing digest
 // passes wrote=false and checks only that the table is not empty. Any push
@@ -1369,7 +1409,9 @@ func chPreparedUsageBehindSQL() string {
 // before its check, or a rebuild leaves the next push to rebuild, reads stay
 // exact but slower until a push writes again or the view's daily refresh
 // runs.
-func preparedUsageRebuildDue(ctx context.Context, conn *sql.DB, wrote bool) (due bool, reason string, err error) {
+func preparedUsageRebuildDue(
+	ctx context.Context, conn *sql.DB, wrote bool, spacing time.Duration,
+) (due bool, reason string, err error) {
 	var stored, live usageStamp
 	var prepared uint64
 	err = conn.QueryRowContext(ctx, `SELECT snapshot_count, snapshot_hash, pricing_digest, price_count,
@@ -1395,6 +1437,17 @@ func preparedUsageRebuildDue(ctx context.Context, conn *sql.DB, wrote bool) (due
 		// Until the stored price copies match the price records again, reads
 		// price every row through the per-request join.
 		return true, "prices changed", nil
+	}
+	if spacing > 0 {
+		// Checked before the count, which reads the usage arrays of every
+		// snapshot pushed since the refresh.
+		var age int64
+		if err := conn.QueryRowContext(ctx, chPreparedUsageAgeSQL, chPreparedUsageRefreshRequestedKey).Scan(&age); err != nil {
+			return false, "", fmt.Errorf("reading prepared usage age: %w", err)
+		}
+		if time.Duration(age)*time.Second < spacing {
+			return false, "", nil
+		}
 	}
 	var behind uint64
 	if err := conn.QueryRowContext(ctx, chPreparedUsageBehindSQL()).Scan(&behind); err != nil {
