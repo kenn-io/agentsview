@@ -38,7 +38,8 @@ type pgHybridLeg struct {
 // to their containing units, and the two rank-ordered leg lists fused at unit
 // granularity with db.RRFMerge. Returned matches are enriched with
 // session/message metadata via the same lookup semantic search uses, ordered
-// by fused score descending, truncated to f.Limit. The caller (SearchContent)
+// by fused score descending, up to f.Limit. A unit whose message no longer
+// exists gives its place to the next one. The caller (SearchContent)
 // has already run db.ValidateSemanticFilter before selecting either hybrid leg.
 func (s *Store) searchContentHybridPG(
 	ctx context.Context, f db.ContentSearchFilter,
@@ -74,8 +75,15 @@ func (s *Store) searchContentHybridPG(
 		return db.ContentSearchPage{}, nil
 	}
 
-	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked}, f.Limit)
-	return s.enrichHybridMatchesPG(ctx, f, words, merged, vecLeg.display, kwLeg.display)
+	merged := db.RRFMerge([][]db.RankedUnit{vecLeg.ranked, kwLeg.ranked})
+	matches, err := db.FillFusedMatches(ctx, merged, f.Limit,
+		func(ctx context.Context, units []db.FusedUnit) ([]db.ContentMatch, error) {
+			return s.enrichHybridMatchesPG(ctx, f, words, units, vecLeg.display, kwLeg.display)
+		})
+	if err != nil {
+		return db.ContentSearchPage{}, err
+	}
+	return db.ContentSearchPage{Matches: matches}, nil
 }
 
 // hybridVectorLegPG over-fetches k semantic unit hits, drops any whose session
@@ -349,9 +357,10 @@ func (s *Store) classifyUnitlessHybridHitsPG(
 	return nil
 }
 
-// enrichHybridMatchesPG looks up session/message metadata for the fused units
-// (reusing enrichSemanticHitsPG) and assembles the final page in fused-score
-// order. When the keyword leg contributed a unit, its display wins: the match
+// enrichHybridMatchesPG looks up session/message metadata for one window of
+// fused units (reusing enrichSemanticHitsPG) and returns their matches in
+// fused-score order, leaving out units whose anchor message no longer exists.
+// When the keyword leg contributed a unit, its display wins: the match
 // anchors on the keyword-matched message's ordinal and centers on the keyword
 // snippet (the vector leg's chunk anchor may be a different run member). Either
 // way the returned snippet is built (and redacted) from the anchor message's
@@ -361,7 +370,7 @@ func (s *Store) classifyUnitlessHybridHitsPG(
 func (s *Store) enrichHybridMatchesPG(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, merged []db.FusedUnit,
 	vecDisplay, kwDisplay map[string]pgHybridDisplay,
-) (db.ContentSearchPage, error) {
+) ([]db.ContentMatch, error) {
 	displays := make([]pgHybridDisplay, len(merged))
 	asHits := make([]db.VectorHit, len(merged))
 	for i, m := range merged {
@@ -374,7 +383,7 @@ func (s *Store) enrichHybridMatchesPG(
 	}
 	meta, err := s.enrichSemanticHitsPG(ctx, asHits)
 	if err != nil {
-		return db.ContentSearchPage{}, err
+		return nil, err
 	}
 
 	out := make([]db.ContentMatch, 0, len(merged))
@@ -412,5 +421,5 @@ func (s *Store) enrichHybridMatchesPG(
 			MatchedWords:       d.matchedWords,
 		})
 	}
-	return db.ContentSearchPage{Matches: out}, nil
+	return out, nil
 }

@@ -1223,7 +1223,7 @@ func (db *DB) queryRecallEntriesHybrid(
 		recallResultRankedUnits(lexical.RecallEntries),
 		recallResultRankedUnits(vector.RecallEntries),
 	}
-	merged := RRFMerge(legs, 0)
+	merged := RRFMerge(legs)
 	byID := make(map[string]RecallResult,
 		len(lexical.RecallEntries)+len(vector.RecallEntries))
 	for _, result := range lexical.RecallEntries {

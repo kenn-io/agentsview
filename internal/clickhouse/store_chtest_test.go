@@ -364,6 +364,33 @@ func TestSearchContentExcludeActiveSince(t *testing.T) {
 	}
 }
 
+// TestHybridFillsPastDeletedMessages matches the SQLite contract: a vector
+// hit on a message the mirror no longer holds gives its place to the next
+// unit, as it does in semantic mode, instead of leaving the page short.
+func TestHybridFillsPastDeletedMessages(t *testing.T) {
+	t.Parallel()
+	store := newClonedReadStore(t)
+	store.SetVectorSearcher(&activityVectorSearcher{hits: []db.VectorHit{
+		{SessionID: fixtureAlphaID, Ordinal: 99, OrdinalStart: 99, OrdinalEnd: 99},
+		{SessionID: fixtureBetaID},
+		{SessionID: fixtureAlphaID},
+		{SessionID: fixtureAlphaID, Ordinal: 1, OrdinalStart: 1, OrdinalEnd: 1},
+	}})
+
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "absent keyword", Mode: "hybrid", Limit: 2, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	got := make([]db.MessageRef, len(page.Matches))
+	for i, m := range page.Matches {
+		got[i] = db.MessageRef{SessionID: m.SessionID, Ordinal: m.Ordinal}
+	}
+	assert.Equal(t, []db.MessageRef{
+		{SessionID: fixtureBetaID, Ordinal: 0},
+		{SessionID: fixtureAlphaID, Ordinal: 0},
+	}, got)
+}
+
 func TestSearchTreatsUnderscoreAsLiteral(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newPushedStore(t)
