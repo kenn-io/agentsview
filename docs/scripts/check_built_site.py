@@ -56,10 +56,16 @@ REQUIRED_FRAGMENTS = [
     "/docs/session-api/#agentsview-session-usage",
 ]
 
+REQUIRED_OG_IMAGES = [
+    ("og:image", "https://agentsview.io/docs/assets/static/og-image.png"),
+    ("og:image:width", "1200"),
+    ("og:image:height", "630"),
+    ("og:image", "https://agentsview.io/docs/assets/static/og-image-square.png"),
+    ("og:image:width", "1200"),
+    ("og:image:height", "1200"),
+]
+
 REQUIRED_META = {
-    ("property", "og:image"): "https://agentsview.io/docs/assets/static/og-image.png",
-    ("property", "og:image:width"): "1200",
-    ("property", "og:image:height"): "630",
     ("property", "og:type"): "website",
     ("property", "og:site_name"): "AgentsView",
     ("name", "twitter:card"): "summary_large_image",
@@ -323,6 +329,13 @@ def html_unescape_variants(text: str) -> list[str]:
 
 
 def check_global_metadata(current: pathlib.Path, parser: LinkParser) -> None:
+    images = [
+        (meta["property"], meta.get("content"))
+        for meta in parser.meta
+        if meta.get("property", "").startswith("og:image")
+    ]
+    if images != REQUIRED_OG_IMAGES:
+        fail(f"expected wide then square Open Graph images with dimensions in {current}, got {images}")
     for (kind, name), value in REQUIRED_META.items():
         found = any(
             meta.get(kind) == name and meta.get("content") == value for meta in parser.meta

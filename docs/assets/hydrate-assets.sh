@@ -15,6 +15,7 @@ generated_target="$docs_root/assets/generated"
 static_assets=(
   "architecture.svg"
   "og-image.png"
+  "og-image-square.png"
 )
 
 generated_assets=()

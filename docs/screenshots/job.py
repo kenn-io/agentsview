@@ -31,14 +31,12 @@ def preview_source(prepared, source):
     source.mkdir()
     with tarfile.open(prepared / "bundle/docs-source.tar") as archive:
         archive.extractall(source, filter="data")
-    # Publication and hydration belong to the capture revision. The retained
-    # application supplies the docs content and dependencies, which may be older.
-    for name in ("screenshots/expected-assets.txt",
-                 "screenshots/update-generated-assets-branch.sh",
-                 "assets/hydrate-assets.sh"):
-        target = source / "docs" / name
+    # Keep the prepared hydrator with its static assets. It reads the capture
+    # revision's inventory to validate the newly generated screenshots.
+    for name in ("expected-assets.txt", "update-generated-assets-branch.sh"):
+        target = source / "docs/screenshots" / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT.parent / name, target)
+        shutil.copyfile(ROOT / name, target)
 
 
 def preview(prepared, assets, output, reference_now, label=""):
