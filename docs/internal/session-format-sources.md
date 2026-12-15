@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-15
 ---
 
 # Session Format Source Inventory
@@ -890,6 +890,13 @@ fixtures retain this field; missing identities remain source-local.
   does not read; it was not present on the macOS machine checked.
 
 ## Codex (`codex`)
+
+- **Completed patch events (checked 2026-12-13):** Codex records completed
+  `FileChange` items with an ID, status, and a path-keyed change map; legacy
+  `patch_apply_end` events carry the call ID, success, and the same map.
+  The [item definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/items.rs)
+  and [event definition](https://github.com/openai/codex/blob/52c2762786b45d64fad34cde2c0611208e4af008/codex-rs/protocol/src/protocol.rs)
+  describe their fields and statuses. Data version 227 reparses affected sessions.
 
 - **Code-mode tool paths (checked 2026-12-08):** Local Codex code-mode rollouts
   record `exec` `custom_tool_call` inputs as JavaScript scripts calling
@@ -7280,12 +7287,13 @@ schemas keep their existing ordering behavior.
   step, matching the producer's block model; markdown with a different step ID
   remains a separate message. The index supplies session creation and update
   times; events supply message times. Tool calls, tool results, and file edits
-  are not imported. Malformed event lines are counted and skipped, including a
-  truncated final line, so complete earlier messages remain available.
-  Agentsview rejects event streams and index snapshots containing a record
-  over 64 MiB, preserving the archived session and cached index. This is an
-  Agentsview limit, not a producer limit. When the index is absent, both full
-  and direct session syncs remove cached index metadata and use event data.
+  are not imported. AgentsView counts and skips malformed event lines,
+  including truncated JSON and records over its 64 MiB limit. It keeps messages
+  on either side of a skipped record. If an oversized record leaves no
+  recoverable messages, sync preserves any archived transcript. A record over
+  the limit in `index.jsonl` still invalidates the entire snapshot and leaves
+  the cached index intact. When the index is absent, both full and direct
+  session syncs remove cached index metadata and use event data.
 
 - **IDE boundary:** The JetBrains ACP registry and local `junie-chronicles.csv`
   files were inspected on 2026-09-24. Chronicles contain project edit

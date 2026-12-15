@@ -431,7 +431,9 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 	}
 	message.ContentLength = 0
 	message.SourceType = ""
-	message.SourceSubtype = ""
+	if !keepCodexType || message.SourceSubtype != parser.SourceSubtypeCodexPatchEvent {
+		message.SourceSubtype = ""
+	}
 	message.PromptSource = ""
 	message.SourceParentUUID = ""
 	message.IsSidechain = false
@@ -909,7 +911,7 @@ func compactCopiedSessionsForUsageTx(
 			    content_length = 0, is_system = CASE WHEN session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' AND NOT ` + grokBlob + ` THEN '' ELSE source_uuid END,
 			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `) THEN 'usage_reply_boundary' ELSE '' END,
-			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype ELSE '' END, prompt_source = '',
+			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype WHEN source_subtype='` + parser.SourceSubtypeCodexPatchEvent + `' AND session_id IN (` + codexSessions + `) THEN source_subtype ELSE '' END, prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = CASE WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END
 			WHERE session_id` + inCopied},

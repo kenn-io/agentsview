@@ -414,3 +414,72 @@ func TestProjectIdentityBackfillPersistsUnknownSnapshotForEmptyProject(
 	require.NoError(t, err)
 	assert.Equal(t, "completed", status.State)
 }
+
+func TestResyncWorktreeLinkRemoteEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, archivedRemote, rebuiltRemote, machine, root, repo, worktree string
+		resolution                                                         export.ProjectResolution
+		relationship                                                       export.WorktreeRelationship
+		exact, linked                                                      bool
+	}{
+		{name: "no remote", machine: "local", root: "/work", repo: "/work", exact: true, linked: true},
+		{name: "same remote", machine: "local", root: "/work", repo: "/work", exact: true, archivedRemote: "https://example.com/org/app.git", rebuiltRemote: "https://example.com/org/app.git", linked: true},
+		{name: "different remote", machine: "local", root: "/work", repo: "/work", exact: true, archivedRemote: "https://example.com/org/other.git", rebuiltRemote: "https://example.com/org/app.git"},
+		{name: "missing rebuilt remote", machine: "local", root: "/work", repo: "/work", exact: true, archivedRemote: "https://example.com/org/other.git"},
+		{name: "different machine", machine: "other", root: "/work", repo: "/work", exact: true},
+		{name: "different root", machine: "local", root: "/other", repo: "/other", exact: true},
+		{name: "different repository", machine: "local", root: "/work", repo: "/other", exact: true},
+		{name: "different worktree", machine: "local", root: "/work", repo: "/work", worktree: "/other", exact: true},
+		{name: "nested cwd", machine: "local", root: "/work/sub", worktree: "/work/sub", linked: true},
+		{name: "nested remote", machine: "local", root: "/work/sub", worktree: "/work/sub", archivedRemote: "https://example.com/org/app.git", rebuiltRemote: "https://example.com/org/app.git"},
+		{name: "outside root", machine: "local", root: "/outside/sub", worktree: "/outside/sub"},
+		{name: "nested exact", machine: "local", root: "/work/sub", worktree: "/work/sub", exact: true},
+		{name: "nested repository", machine: "local", root: "/work/sub", repo: "/other", worktree: "/work/sub"},
+		{name: "nested worktree", machine: "local", root: "/work/sub", worktree: "/other"},
+		{name: "archived linked", machine: "local", root: "/work", repo: "/work", worktree: "/work", relationship: export.WorktreeLinked, exact: true},
+		{name: "ambiguous", machine: "local", root: "/work", resolution: export.ProjectResolutionAmbiguous, rebuiltRemote: "https://example.com/org/app.git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "source.db")
+			source, err := Open(ctx, path)
+			require.NoError(t, err)
+			s := Session{ID: "grok", Project: "app", Machine: "local", Agent: "grok", Cwd: tc.root}
+			old := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, WorktreeRootPath: tc.worktree, WorktreeRelationship: tc.relationship, PathExact: tc.exact, GitRemote: tc.archivedRemote, RemoteResolution: tc.resolution, ObservedAt: time.Now()}
+			if tc.archivedRemote != "" {
+				old.RemoteResolution = export.ProjectResolutionResolved
+			}
+			if tc.resolution == export.ProjectResolutionAmbiguous {
+				old.RemoteCandidateCount = 2
+			}
+			require.NoError(t, source.UpsertSessionWithProjectIdentity(ctx, s, old, s.Project))
+			require.NoError(t, source.Close())
+			destination := testDB(t)
+			linked := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: "local", RootPath: "/work", RepositoryPath: "/repo", WorktreeRootPath: "/work", WorktreeRelationship: export.WorktreeLinked, PathExact: true, GitRemote: tc.rebuiltRemote, RemoteResolution: export.ProjectResolutionResolved, ObservedAt: old.ObservedAt}
+			if tc.rebuiltRemote != "" {
+				linked.GitRemoteName = "origin"
+			}
+			require.NoError(t, destination.UpsertSessionWithProjectIdentity(ctx, s, linked, s.Project))
+			require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
+			snapshots, err := destination.listSessionProjectIdentitySnapshots(ctx, []string{s.ID})
+			require.NoError(t, err)
+			if tc.linked {
+				assert.Equal(t, export.WorktreeLinked, snapshots[s.ID].WorktreeRelationship)
+				assert.Equal(t, "/repo", snapshots[s.ID].RepositoryPath)
+			} else {
+				wantRelationship := tc.relationship
+				if wantRelationship == "" {
+					wantRelationship = export.WorktreeUnknown
+				}
+				assert.Equal(t, wantRelationship, snapshots[s.ID].WorktreeRelationship)
+				assert.Equal(t, tc.repo, snapshots[s.ID].RepositoryPath)
+				assert.Equal(t, tc.archivedRemote, snapshots[s.ID].GitRemote)
+				if tc.resolution == export.ProjectResolutionAmbiguous {
+					assert.Equal(t, tc.resolution, snapshots[s.ID].RemoteResolution)
+					assert.Equal(t, 2, snapshots[s.ID].RemoteCandidateCount)
+					assert.False(t, snapshots[s.ID].PathExact)
+				}
+			}
+		})
+	}
+}

@@ -20,6 +20,7 @@ import { router } from "../../stores/router.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { testMoney } from "../../test/money.js";
+import { matchesWidth, stubMatchMediaWidth } from "../../test/media.js";
 import type { Money } from "../../money.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { formatTimestamp } from "../../utils/format.js";
@@ -1171,25 +1172,6 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
-  it("shows the transcript controls beside the title only on wide screens", async () => {
-    ui.isMobileViewport = false;
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: { session: makeSession("claude"), onBack: () => {} },
-    });
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).not.toBeNull();
-    expect(
-      document.querySelector('.session-breadcrumb button[aria-label="Follow latest messages"]'),
-    ).not.toBeNull();
-
-    ui.isMobileViewport = true;
-    await tick();
-    expect(document.querySelector(".session-breadcrumb .view-trigger")).toBeNull();
-    ui.isMobileViewport = false;
-    unmount(component);
-  });
-
   it("keeps the transcript controls when the session details are missing", async () => {
     ui.isMobileViewport = false;
     const component = mount(SessionBreadcrumb, {
@@ -1208,22 +1190,9 @@ describe("SessionBreadcrumb", () => {
   describe("focus order follows the visual rows", () => {
     const original = window.matchMedia;
 
-    function stubWidth(width: number) {
-      window.matchMedia = ((query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        const matches = (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-        return {
-          matches,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        } as unknown as MediaQueryList;
-      }) as typeof window.matchMedia;
-    }
-
     afterEach(() => {
       window.matchMedia = original;
+      ui.isMobileViewport = false;
     });
 
     // Document order is the Tab order; return each landmark's position in it.
@@ -1245,51 +1214,63 @@ describe("SessionBreadcrumb", () => {
       });
     }
 
-    it("puts the title-row controls before the metadata from 1100px", async () => {
-      stubWidth(1280);
+    it.each([
+      {
+        row: "title-row controls before the metadata",
+        width: 1280,
+        mobile: false,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "actions first and the transcript controls ahead of the metadata",
+        width: 900,
+        mobile: false,
+        order: ["actions", "view", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the actions on a mobile two-row header",
+        width: 700,
+        mobile: true,
+        order: ["view", "actions", "grade", "id"],
+      },
+      {
+        row: "transcript controls ahead of the metadata and actions on a phone",
+        width: 400,
+        mobile: true,
+        order: ["view", "grade", "id", "actions"],
+      },
+    ])("at width $width puts the $row", async ({ width, mobile, order }) => {
+      stubMatchMediaWidth(width);
+      ui.isMobileViewport = mobile;
       mount(SessionBreadcrumb, {
         target: document.body,
         props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
       });
       await tick();
-      expect(tabOrder()).toEqual(["view", "actions", "grade", "id"]);
-    });
+      expect(tabOrder()).toEqual(order);
 
-    it("puts the actions first and the transcript controls ahead of the metadata below 1100px", async () => {
-      stubWidth(900);
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
+      const followLatest = ui.followLatest;
+      onTestFinished(() => {
+        ui.followLatest = followLatest;
       });
+      document
+        .querySelector<HTMLButtonElement>(
+          '.session-breadcrumb button[aria-label="Follow latest messages"]',
+        )!
+        .click();
       await tick();
-      expect(tabOrder()).toEqual(["actions", "view", "grade", "id"]);
-    });
-
-    it("keeps the phone strip order with the actions last", async () => {
-      stubWidth(400);
-      ui.isMobileViewport = true;
-      mount(SessionBreadcrumb, {
-        target: document.body,
-        props: { session: makeSession("claude", { health_grade: "B" }), onBack: () => {} },
-      });
-      await tick();
-      expect(tabOrder()).toEqual(["grade", "id", "actions"]);
+      expect(ui.followLatest).toBe(!followLatest);
     });
 
     it("keeps the open menu open when the header moves it to the other row", async () => {
       let width = 1280;
       const lists: Array<{ query: string; listeners: Array<(event: Event) => void> }> = [];
-      const matchesWidth = (query: string) => {
-        const min = /min-width:\s*(\d+)px/.exec(query);
-        const max = /max-width:\s*(\d+)px/.exec(query);
-        return (!min || width >= Number(min[1])) && (!max || width <= Number(max[1]));
-      };
       window.matchMedia = ((query: string) => {
         const entry = { query, listeners: [] as Array<(event: Event) => void> };
         lists.push(entry);
         return {
           get matches() {
-            return matchesWidth(query);
+            return matchesWidth(query, width);
           },
           media: query,
           addEventListener: (_type: string, listener: (event: Event) => void) =>
@@ -1311,7 +1292,7 @@ describe("SessionBreadcrumb", () => {
       });
       await flushPromises();
       // From 641px the actions share the title row, ahead of the metadata.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeNull();
+      expect(document.querySelector(".phone-actions")).toBeNull();
       document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
       await tick();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
@@ -1322,8 +1303,8 @@ describe("SessionBreadcrumb", () => {
       }
       await tick();
 
-      // Below 641px the actions move into the metadata strip.
-      expect(document.querySelector(".breadcrumb-meta .open-group")).toBeTruthy();
+      // Below 641px the actions move to the second row.
+      expect(document.querySelector(".phone-actions .open-group")).toBeTruthy();
       expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
       unmount(component);
     });

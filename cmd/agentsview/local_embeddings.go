@@ -24,11 +24,11 @@ var (
 	errLocalDownloadNotApproved = errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
 )
 
-func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
+func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
 	}
-	opts := embedlocal.Options{SkipOllama: server.Local}
+	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
 	endpoint, err := localEmbeddingEndpoint(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
@@ -40,7 +40,7 @@ func resolveLocalEmbeddings(ctx context.Context, server config.VectorEmbeddingsS
 	if approve == nil {
 		approve = func(context.Context, int64) (bool, error) { return false, errLocalApprovalRequired }
 	}
-	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Confirm: approve, Progress: progress}
+	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress}
 	installation, err := installLocalEmbeddings(ctx, installOpts)
 	if err != nil {
 		if errors.Is(err, errLocalApprovalRequired) {
@@ -61,7 +61,7 @@ func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string,
 		return err
 	}
 	setupPending := false
-	_, err = resolveLocalEmbeddings(ctx, server, func(ctx context.Context, size int64) (bool, error) {
+	_, err = resolveLocalEmbeddings(ctx, cfg.Vector.Embeddings.BuiltinModel(), server, func(ctx context.Context, size int64) (bool, error) {
 		_, setupPending = daemonSetupClient(ctx, cfg)
 		return !setupPending && confirmScanned(in, out, fmt.Sprintf("Download approximately %d MB for local semantic search?", downloadMegabytes(size))), nil
 	}, nil)
@@ -97,7 +97,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current, nil
 		}
-		endpoint, err := resolveLocalEmbeddings(ctx, server, nil, nil)
+		endpoint, err := resolveLocalEmbeddings(ctx, c.BuiltinModel(), server, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -140,11 +140,11 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return nil
 		}
-		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{SkipOllama: server.Local})
+		status, err := inspectLocalEmbeddings(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return err
 		}
-		if status.OllamaAvailable || status.Installing || status.DownloadBytes == 0 {
+		if status.OllamaAvailable || status.DownloadBytes == 0 {
 			return nil
 		}
 		_, err = resolve(ctx)
@@ -158,7 +158,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current.Endpoint(ctx)
 		}
-		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
+		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{Model: c.BuiltinModel(), SkipOllama: server.Local})
 		if err != nil {
 			return "", err
 		}

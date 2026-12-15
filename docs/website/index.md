@@ -19,7 +19,7 @@ On Windows:
 powershell -ExecutionPolicy ByPass -c "irm https://agentsview.io/install.ps1 | iex"
 ```
 
-Desktop app, pip/uvx, and Docker installs are covered in the
+Desktop app, PyPI, and Docker installs are covered in the
 [quick start](/docs/quickstart/). Then [follow the guide](/guide/) or read the
 [documentation](/docs/).
 

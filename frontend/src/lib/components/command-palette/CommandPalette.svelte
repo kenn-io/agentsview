@@ -3,6 +3,7 @@
   import {
     Button,
     CopyValue,
+    EmptyState,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -500,7 +501,12 @@
             </div>
           </div>
         {:else if searchStore.results.length === 0}
-          <div class="palette-empty">{m.command_palette_no_results()}</div>
+          <EmptyState
+            align="top"
+            class="palette-empty"
+            title={m.command_palette_no_results()}
+            description={m.command_palette_no_results_hint()}
+          />
         {:else}
           <!-- Cells are virtual-focus targets of the input (aria-activedescendant),
                so they stay out of the tab order and keep focus in the input
@@ -904,11 +910,9 @@
     }
   }
 
-  .palette-empty {
-    padding: 16px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 13px;
+  /* The meaning-search hint follows, so kit-ui's page-sized top gap is too big. */
+  :global(.kit-empty-state.palette-empty) {
+    padding: var(--space-6) var(--space-4);
   }
 
   .palette-error {

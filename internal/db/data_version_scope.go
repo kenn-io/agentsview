@@ -120,6 +120,10 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	222:                    {parser.AgentFx}, // Preserve complete local file-result evidence.
 	223:                    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
 	224:                    {parser.AgentClaude},
+	225:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate, parser.AgentCrush, parser.AgentDevin, parser.AgentAntigravityCLI, parser.AgentGrok}, // Recover exact project paths.
+	226:                    {parser.AgentGrok},                                                                                                                                                                                               // Verify Grok worktree repositories.
+	227:                    {parser.AgentClaude, parser.AgentCodex, parser.AgentGrok},                                                                                                                                                        // Verify checkout roots recorded through symlinks.
+	228:                    {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -131,6 +135,8 @@ var dataVersionSessionScopes = map[int]string{
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
 	224: transcriptContains("<synthetic>"),
+	// A split tool name can still produce either completed patch event.
+	228: "(" + transcriptContains("apply_patch") + " OR " + transcriptContains("FileChange") + " OR " + transcriptContains("patch_apply_end") + ")",
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

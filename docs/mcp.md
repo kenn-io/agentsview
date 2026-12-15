@@ -45,12 +45,12 @@ arguments.
 Each tool declares read-only, non-destructive, and idempotent hints to help
 clients classify calls, though those hints do not authorize access. The
 read-only hint stays even though a lookup may index a new session, because that
-adds only what AgentsView's own sync would add.
-`search_content` and `query_recall` declare open-world hints because their
-semantic search modes can send queries to your configured embedding provider,
-and `get_session_file_references` does the same because it queries your
-configured Docbank service. All other tools advertise a closed environment of
-archived data and bundled guides.
+adds only what AgentsView's own sync would add. `search_content` and
+`query_recall` declare open-world hints because their semantic search modes can
+send queries to your configured embedding provider, and
+`get_session_file_references` does the same because it queries your configured
+Docbank service. All other tools advertise a closed environment of archived data
+and bundled guides.
 
 ### Discover running HTTP listeners
 
@@ -121,11 +121,26 @@ Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
 version 29 or later.
 
-`get_compaction_summaries` accepts either a session ID or an `active_since`
-timestamp. Its limit counts sessions, and passing 0 uses the default of 20. When
-you paginate with `next_cursor`, keep the same `active_since` value even if a
-page returns no summaries. Ambiguous older Evener labels appear separately with
-their session ID and ordinal.
+`get_compaction_summaries` accepts either `session_id` or an RFC3339
+`active_since` timestamp. Ambiguous older Evener labels appear separately with
+their session ID and ordinal. With `active_since`, you can narrow the results:
+
+- Set `include_automated`, `include_one_shot`, or `include_children` to `false`
+  to skip those sessions. All three default to `true`.
+- Pass `exclude_labels` to skip sessions with any of the exact labels in the
+  array. AgentsView applies this filter after fetching the session page.
+- Set `latest_only` to `true` for the newest valid summary per session.
+- Set `max_bytes` to a positive JSON byte budget (0 means unlimited). The tool
+  returns whole sessions in order and sets `truncated` if the page exceeds the
+  budget. It always keeps the first session with summaries, even if that takes
+  the result over budget. Sessions with only ambiguous labels use the
+  remaining space. Dropping their labels sets `truncated` but does not add
+  their IDs to `omitted_sessions`.
+
+`limit` counts sessions before label exclusions (0 uses the default 20, max
+100). `next_cursor` advances past the entire page, including `omitted_sessions`.
+Read those IDs individually with `session_id`. When you resume with `cursor`,
+keep the same `active_since` and filters, even if a page has no summaries.
 
 When your backend stores the Friction Log, the server also exposes
 `get_friction_digest` and `list_friction_patterns`. `get_friction_digest`
@@ -150,8 +165,8 @@ the session's labels, pull request links, and parent session. For details, see
 so an empty `models` list there means unknown. Connection instructions use the
 `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 99 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 99.5 KB.
+With Docbank and all optional tools, the full tool list is about 101.7 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 101.7 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
@@ -185,8 +200,8 @@ on every successful `search_content` response, while older remote servers report
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
 
-The memory profile's tool list is about 24 KB, and the same test holds it under
-25 KB.
+The memory profile's tool list is about 25.8 KB, and the same test holds it
+under 25.9 KB.
 
 ### Choose an installation route
 
@@ -208,10 +223,11 @@ then run:
 Restart Claude Code and open `/mcp` to confirm the server is connected. Pick one
 installation route per client. The startup diagnostic flags a standalone skill
 installed alongside the plugin, and running both the plugin's server and a
-standalone `agentsview` entry opens two separate connections. Without `--force`,
-`agentsview agent setup` refuses to replace an existing `agentsview` MCP entry
-that differs from its own and leaves other entries alone; passing `--force` also
-overwrites any skills you edited. To install or check skills without touching
+standalone `agentsview` entry opens two separate connections. Pass `--replace`
+to replace a different `agentsview` MCP entry while preserving edited skills.
+Setup reports those skills and leaves them unchanged unless you pass `--force`.
+You can also use `--force` to replace a different MCP entry. Other MCP entries
+stay unchanged. To install or check skills without touching
 your MCP configuration, run `agent setup` with `--mcp=false`. `--print` requires
 MCP setup.
 
@@ -255,8 +271,8 @@ omitted, and omitting both keeps date matching unrestricted. Malformed dates or
 a `date_from` after `date_to` return an error.
 
 `search_sessions` also takes a T3 Code thread link or thread ID as `session_id`
-on the machine that ran T3 Code, and returns the session that ran in that
-thread (the latest one for a resumed delegated thread).
+on the machine that ran T3 Code, and returns the session that ran in that thread
+(the latest one for a resumed delegated thread).
 
 When a browser address is available, HTTP-backed session and search results
 include a `web_url` field that preserves the server's base path. Use that URL
@@ -492,6 +508,13 @@ provide. The response returns each side's cost, tokens, and session count along
 with the differences, and like `get_usage_summary`, it includes one-shot
 sessions.
 
+`get_usage_summary` and `list_sessions` accept `git_branch` with `project` to
+narrow results to one branch of one project; a branch name alone returns an
+error. Pass `by_branch: true` to `get_usage_summary` to get cost per
+`(project, branch)` in `branchTotals` and in each day's `branchBreakdowns`. Both
+lists are empty without it. Usage that no session owns, such as account-level
+billing rows, appears in the totals but under no branch.
+
 `get_session_usage` reports tokens and cost for one session, matching the
 figures from
 [`agentsview session usage`](/docs/session-api/#agentsview-session-usage). It
@@ -511,11 +534,11 @@ expensive session. Pass a full stored ID or raw UUID as `session_id` to get:
 Totals include any subagent sessions that the session started; pass
 `own_only: true` to report only its own transcript, matching `--own-only`. If
 any model lacks a known price, `has_cost` is false and `unpriced_models` lists
-those models, while `by_model` still shows the cost of every priced model.
-A session not yet indexed is indexed first. An indexed session is read as
-stored, without the CLI's refresh, like `agentsview session usage --no-sync`.
-It omits the CLI's deprecated `cost_usd`, `server_running`, and
-`refresh_incomplete` fields.
+those models, while `by_model` still shows the cost of every priced model. A
+session not yet indexed is indexed first. An indexed session is read as stored,
+without the CLI's refresh, like `agentsview session usage --no-sync`. It omits
+the CLI's deprecated `cost_usd`, `server_running`, and `refresh_incomplete`
+fields.
 
 `get_activity_report` returns the same totals as `agentsview report activity`:
 agent minutes, sessions, tokens, and cost, peak concurrent agents, and
@@ -589,12 +612,12 @@ reads under the same daemon policy as the desktop app and prevents a
 long-running MCP process from holding its own archive handle.
 
 Native conversation-memory packages can run `agentsview memory session-start` on
-startup, resume, clear, and compact events. It makes sure the writable local daemon is
-available, queues a debounced background reconciliation, and returns within two
-seconds without waiting for the archive pass. With `--hook`, it skips the
-request when no server is running and still records the launcher link. Parallel
-starts coalesce in the daemon, while the file watcher keeps ingesting changed
-transcripts normally.
+startup, resume, clear, and compact events. It makes sure the writable local
+daemon is available, queues a debounced background reconciliation, and returns
+within two seconds without waiting for the archive pass. With `--hook`, it skips
+the request when no server is running and still records the launcher link.
+Parallel starts coalesce in the daemon, while the file watcher keeps ingesting
+changed transcripts normally.
 
 Packages configured as hosted contributors run the same command with
 `--mode hosted-contributor` and an optional named PostgreSQL target. That wakes

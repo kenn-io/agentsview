@@ -343,17 +343,17 @@ func TestProjectIdentityWindowsDriveRootPathsAreLocal(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestProjectIdentityStoredRootPathAcceptsPOSIXAbsolutePath(t *testing.T) {
+func TestStoredRootPathNormalizesParentAfterLiteralBackslash(t *testing.T) {
 	got, ok := NormalizeStoredRootPath(`/fixtures\repo/../repo/worktree/`)
 	require.True(t, ok)
-	assert.Equal(t, "/fixtures/repo/worktree", got)
+	assert.Equal(t, "/repo/worktree", got)
 
 	identity := BuildStoredProjectIdentity(ProjectIdentityInput{
 		RootPath: `/fixtures\repo/../repo/worktree/`,
 	})
 	require.NotEmpty(t, identity.Key)
 	assert.Equal(t, ProjectIdentityKeySourceRootPath, identity.KeySource)
-	assert.Equal(t, "/fixtures/repo/worktree", identity.RootPath)
+	assert.Equal(t, "/repo/worktree", identity.RootPath)
 }
 
 func TestProjectIdentityKeysUseTypedSHA256Inputs(t *testing.T) {
@@ -1217,6 +1217,58 @@ func marshalProjectJSON(t *testing.T, value any) string {
 	data, err := json.Marshal(value)
 	require.NoError(t, err)
 	return string(data)
+}
+
+func TestStoredRootPathPreservesFolderNames(t *testing.T) {
+	scope := IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt", MachineID: "machine"}
+	for _, pair := range [][2]string{{`/work/a\b`, `/work/a/b`}, {`/work/proj `, `/work/proj`}} {
+		a := BuildStoredProjectIdentity(ProjectIdentityInput{RootPath: pair[0]})
+		b := BuildStoredProjectIdentity(ProjectIdentityInput{RootPath: pair[1]})
+		require.NotEqual(t, a.Key, b.Key)
+		for _, remote := range []string{"", "https://example.com/team/repo.git"} {
+			first := ResolveProjectReference(ProjectIdentityInput{RootPath: pair[0], RepositoryPath: pair[0], GitRemote: remote}, scope)
+			second := ResolveProjectReference(ProjectIdentityInput{RootPath: pair[1], RepositoryPath: pair[1], GitRemote: remote}, scope)
+			require.NotNil(t, first.Identity)
+			require.NotNil(t, second.Identity)
+			assert.NotEqual(t, first.Identity.RootKey, second.Identity.RootKey)
+			if remote == "" {
+				assert.NotEqual(t, first.Identity.Key, second.Identity.Key)
+				assert.NotEqual(t, first.Identity.RepositoryKey, second.Identity.RepositoryKey)
+			} else {
+				assert.Equal(t, first.Identity.Key, second.Identity.Key)
+				assert.Equal(t, first.Identity.RepositoryKey, second.Identity.RepositoryKey)
+			}
+		}
+	}
+	for _, p := range []string{" ", " /work/a"} {
+		_, ok := NormalizeStoredRootPath(p)
+		require.False(t, ok)
+	}
+	remote := ResolveProjectReference(ProjectIdentityInput{RootPath: " /work/a", GitRemote: "https://example.com/team/repo.git"}, scope)
+	require.NotNil(t, remote.Identity)
+	assert.Empty(t, remote.Identity.RootKey)
+	assert.NotEmpty(t, remote.Identity.RepositoryKey)
+}
+
+func TestWithholdLocalTouchEvidence(t *testing.T) {
+	local := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindMachineRoot, Key: "key", RootKey: "root"}}
+	ambiguous := local
+	ambiguous.Resolution = ProjectResolutionAmbiguous
+	remote := ProjectReference{Resolution: ProjectResolutionResolved, LocalAncestorRootKeys: []string{"ancestor"}, Identity: &ProjectIdentity{Kind: ProjectKindGitRemote, Key: "key", RootKey: "root", NormalizedRemote: "example.com/app"}}
+	unverifiedRemote := remote
+	unverifiedRemote.Resolution = ProjectResolutionUnknown
+	refs := []ProjectReference{local, ambiguous, remote, unverifiedRemote}
+	WithholdLocalTouchEvidence(refs)
+	assert.Nil(t, refs[0].Identity)
+	assert.Equal(t, ProjectResolutionUnknown, refs[0].Resolution)
+	assert.Empty(t, refs[0].LocalAncestorRootKeys)
+	assert.Nil(t, refs[1].Identity)
+	assert.Equal(t, ProjectResolutionAmbiguous, refs[1].Resolution)
+	assert.Equal(t, remote, refs[2])
+	assert.Nil(t, refs[3].Identity)
+	assert.Equal(t, ProjectResolutionUnknown, refs[3].Resolution)
+	assert.Equal(t, LocalRepositoryLabel, refs[3].DisplayLabel)
+	assert.Empty(t, refs[3].LocalAncestorRootKeys)
 }
 
 func TestProjectRepositoryPathMatchesIdentity(t *testing.T) {

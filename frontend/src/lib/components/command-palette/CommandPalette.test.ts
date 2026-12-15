@@ -1237,6 +1237,9 @@ describe("CommandPalette", () => {
     const empty = mount(CommandPalette, { target: document.body });
     await enterSearchQuery();
     expect(document.querySelector(".palette-empty")?.textContent).toContain("No results");
+    expect(document.querySelector(".palette-empty")?.textContent).toContain(
+      "Adjust the search or clear filters.",
+    );
     unmount(empty);
 
     mockSearchStore.results = [makeSearchResult({ snippet: "visible result" })];

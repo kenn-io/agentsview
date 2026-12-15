@@ -433,6 +433,7 @@ func (c *lockOrderCleanupError) RetryCleanup() error {
 }
 
 func TestRunRemoteSyncRequestHTTPPathsAcquireCleanupBeforeEngine(t *testing.T) {
+	t.Setenv("T3CODE_HOME", t.TempDir())
 	f := newSyncRouteFixture(t)
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	owner := &lockOrderCleanupError{

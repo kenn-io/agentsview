@@ -157,7 +157,22 @@ func TestVectorConfigValidate(t *testing.T) {
 				c.Embeddings.Model = "other-model"
 				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
 			},
-			wantErr: "changing models requires rebuilding",
+			wantErr: "local requires a supported built-in model",
+		},
+		{
+			name: "local Granite accepts its width",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model, c.Embeddings.Dimension = embedlocal.Granite30MModel, 384
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+		},
+		{
+			name: "local Granite rejects a reduced width",
+			mutate: func(c *VectorConfig) {
+				c.Embeddings.Model, c.Embeddings.Dimension, c.Embeddings.RequestDimensions = embedlocal.Granite30MModel, 256, true
+				mutateServer(c, "local", func(s *VectorEmbeddingsServerConfig) { s.Local, s.Endpoint = true, "" })
+			},
+			wantErr: "dimension must match the built-in model width",
 		},
 		{
 			name: "local server preserves nomic-embed-text",
@@ -432,7 +447,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	keyDir := testutil.PrivateTempDir(t)
 	require.NoError(t, os.Chmod(keyDir, 0o700))
 	keyPath := filepath.Join(keyDir, "embedding-api-key")
-	writePrivateFile(t, keyPath, "private test key")
+	testutil.WritePrivateFile(t, keyPath, "private test key")
 	cfg := f.LoadFile(t)
 	require.NoError(t, cfg.SaveVectorEmbeddingsServer(
 		"https://embed.example/v1", "embeddinggemma", 768, keyPath,
@@ -479,6 +494,23 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		assert.Equal(t, 2048, got.ModelContextTokens)
 		assert.Equal(t, "search_query: ", got.QueryPrefix)
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
+	})
+
+	t.Run("disabled implicit Nomic keeps custom settings when selecting a server", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = false\n[vector.embeddings]\ndimension = 768\nquery_prefix = 'custom query: '\ndocument_prefix = 'custom document: '\ninput_suffix = ' suffix'\nmax_input_chars = 1234\nmodel_context_tokens = 1024\nrequest_dimensions = true\n")
+		cfg := f.LoadFile(t)
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text", 768, "", "", false)
+		require.NoError(t, err)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 768, "", "", false))
+		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
+			assert.Equal(t, "custom query: ", got.QueryPrefix)
+			assert.Equal(t, "custom document: ", got.DocumentPrefix)
+			assert.Equal(t, " suffix", got.InputSuffix)
+			assert.Equal(t, 1234, got.MaxInputChars)
+			assert.Equal(t, 1024, got.ModelContextTokens)
+			assert.True(t, got.RequestDimensions)
+		}
 	})
 
 	t.Run("explicit Nomic keeps effective recipe", func(t *testing.T) {
@@ -643,32 +675,63 @@ func minimalServers() map[string]any {
 	}
 }
 
+func TestGraniteSwitchInputLimit(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n")
+	cfg := f.LoadFile(t)
+	candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", embedlocal.Granite30MModel, 384, "", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1500, candidate.MaxInputChars)
+}
+
 // TestVectorConfigTOMLLoad exercises the full config-file load path so the
 // default-merge logic in applyConfigTOML (not just the section types in
 // isolation) is covered, including per-server defaults and the ability to
 // explicitly override a zero-value field like max_retries.
 func TestVectorConfigTOMLLoad(t *testing.T) {
-	t.Run("enabled only selects the Nomic recipe", func(t *testing.T) {
+	t.Run("enabled only selects the Granite recipe", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{"enabled": true}})
 		c := cfg.Vector.Embeddings
-		assert.Equal(t, "nomic-embed-text", c.Model)
-		assert.Equal(t, 768, c.Dimension)
-		assert.Equal(t, 4000, c.MaxInputChars)
-		assert.Equal(t, 2048, c.ModelContextTokens)
-		assert.Equal(t, "search_query: ", c.QueryPrefix)
-		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+		assert.Equal(t, embedlocal.Granite30MModel, c.Model)
+		assert.Equal(t, 384, c.Dimension)
+		assert.Equal(t, 1500, c.MaxInputChars)
+		assert.Equal(t, 512, c.ModelContextTokens)
+		assert.Empty(t, c.QueryPrefix)
+		assert.Empty(t, c.DocumentPrefix)
 	})
-	t.Run("default recipe preserves explicit overrides", func(t *testing.T) {
+	t.Run("implicit Nomic recipe preserves explicit overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
 			"enabled": true, "embeddings": map[string]any{
 				"max_input_chars": 3000, "model_context_tokens": 0,
 				"query_prefix": "", "document_prefix": "custom: ",
 			},
 		}})
+		assert.Equal(t, defaultNomicModel, cfg.Vector.Embeddings.Model)
 		assert.Equal(t, 3000, cfg.Vector.Embeddings.MaxInputChars)
 		assert.Zero(t, cfg.Vector.Embeddings.ModelContextTokens)
 		assert.Empty(t, cfg.Vector.Embeddings.QueryPrefix)
 		assert.Equal(t, "custom: ", cfg.Vector.Embeddings.DocumentPrefix)
+	})
+	t.Run("implicit Nomic with a reduced dimension keeps the Nomic recipe", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": false, "embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
+		}})
+		c := cfg.Vector.Embeddings
+		assert.Equal(t, "nomic-embed-text", c.Model)
+		assert.Equal(t, 512, c.Dimension)
+		assert.True(t, c.RequestDimensions)
+		assert.Equal(t, 4000, c.MaxInputChars)
+		assert.Equal(t, 2048, c.ModelContextTokens)
+		assert.Equal(t, "search_query: ", c.QueryPrefix)
+		assert.Equal(t, "search_document: ", c.DocumentPrefix)
+	})
+	t.Run("request dimensions without a model selects Nomic", func(t *testing.T) {
+		cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+			"enabled": false, "embeddings": map[string]any{"request_dimensions": true},
+		}})
+		assert.Equal(t, "nomic-embed-text", cfg.Vector.Embeddings.Model)
+		assert.Equal(t, 768, cfg.Vector.Embeddings.Dimension)
+		assert.True(t, cfg.Vector.Embeddings.RequestDimensions)
 	})
 	t.Run("unset server fields keep defaults, explicit zero overrides", func(t *testing.T) {
 		cfg := loadMinimalWithConfig(t, map[string]any{
@@ -1321,4 +1384,30 @@ func TestVectorConfigTOMLLoadBackstopOff(t *testing.T) {
 	backstop, err := ParseBackstopInterval(cfg.Vector.Embed.BackstopInterval)
 	require.NoError(t, err)
 	assert.Zero(t, backstop, "backstop_interval = \"off\" disables the periodic rebuild")
+}
+
+func TestReviewSharedServerPreservesExplicitGranite(t *testing.T) {
+	for _, clearLoadedModel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clear loaded model=%t", clearLoadedModel), func(t *testing.T) {
+			cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+				"embeddings": map[string]any{"model": embedlocal.Granite30MModel, "dimension": 384},
+			}})
+			if clearLoadedModel {
+				cfg.Vector.Embeddings.Model = ""
+			}
+			named := &embedlocal.Server{URL: "https://embed.example/v1", Model: "other-model", Dimensions: 4}
+			_, eligible, err := cfg.SharedVectorSetup(named)
+			require.NoError(t, err)
+			assert.False(t, eligible, "an explicit Granite model must not be replaced by the shared server")
+		})
+	}
+}
+
+func TestSharedVectorSetupAcceptsImplicitNomicRecipe(t *testing.T) {
+	cfg := loadMinimalWithConfig(t, map[string]any{"vector": map[string]any{
+		"embeddings": map[string]any{"dimension": 512, "request_dimensions": true},
+	}})
+	_, eligible, err := cfg.SharedVectorSetup(nil)
+	require.NoError(t, err)
+	assert.True(t, eligible)
 }

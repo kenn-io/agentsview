@@ -257,7 +257,7 @@ func seedExportGoldenArchive(t *testing.T, database *db.DB) {
 		},
 	}), "seed golden pricing")
 	seedGoldenExportSession(t, database, goldenExportSessionSpec{
-		id: "path-current", project: "path-project", agent: "claude",
+		id: "path-current", project: "path-project", agent: "grok",
 		startedAt: "2026-07-03T11:00:00Z",
 		endedAt:   "2026-07-03T11:10:00Z",
 		model:     goldenReportedModel,
@@ -299,21 +299,22 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 	t.Helper()
 
 	ctx := t.Context()
-	for _, sessionID := range []string{"remote-current", "remote-yesterday"} {
+	for _, session := range []struct{ id, cwd string }{
+		{"remote-current", "/fixtures/remote-project/worktrees/feature/app"},
+		{"remote-yesterday", "/fixtures/remote-project/worktrees/feature/cli"},
+	} {
 		require.NoError(t, database.UpsertProjectIdentityObservation(ctx,
 			export.ProjectIdentityObservation{
-				SessionID:            sessionID,
+				SessionID:            session.id,
 				Project:              "remote-project",
 				Machine:              "golden-host",
-				RootPath:             "/fixtures/remote-project/worktrees/feature",
+				RootPath:             session.cwd,
 				GitRemote:            "https://github.com/acme/remote-project.git",
-				GitRemoteName:        "origin",
-				RepositoryPath:       "/fixtures/remote-project",
-				WorktreeName:         "feature",
-				WorktreeRootPath:     "/fixtures/remote-project/worktrees/feature",
-				WorktreeRelationship: export.WorktreeLinked,
+				SourceRecorded:       true,
+				WorktreeRelationship: export.WorktreeUnknown,
 				CheckoutState:        export.CheckoutBranch,
 				GitBranch:            "feature/golden",
+				PathExact:            true,
 				ObservedAt:           goldenFixtureNow,
 			}), "seed remote project identity")
 	}
@@ -324,9 +325,9 @@ func seedGoldenProjectIdentities(t *testing.T, database *db.DB) {
 			Machine:              "golden-host",
 			RootPath:             "/fixtures/path-project",
 			RepositoryPath:       "/fixtures/path-project",
-			WorktreeRootPath:     "/fixtures/path-project",
-			WorktreeRelationship: export.WorktreeMain,
+			WorktreeRelationship: export.WorktreeUnknown,
 			CheckoutState:        export.CheckoutUnknown,
+			PathExact:            true,
 			ObservedAt:           goldenFixtureNow,
 		}), "seed path project identity")
 	require.NoError(t, database.UpsertProjectIdentityObservation(ctx,

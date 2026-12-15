@@ -53,7 +53,6 @@ asset objects:
 python3 docs/screenshots/prepare.py prepare \
   --source /managed/source/agentsview \
   --revision "$APPLICATION_REVISION" \
-  --version "$APPLICATION_VERSION" \
   --build-date "$BUILD_DATE" \
   --static-assets-revision "$STATIC_ASSETS_REVISION" \
   --builder-image "$BUILDER_IMAGE" \
@@ -62,7 +61,9 @@ python3 docs/screenshots/prepare.py prepare \
 ```
 
 Use full Git commit IDs, an explicit UTC build date, and image references of the
-form `sha256:...` or `registry/image@sha256:...`. `AGENTSVIEW_SRC` supplies the
+form `sha256:...` or `registry/image@sha256:...`. Screenshot builds keep the
+application's default version and commit, `dev` and `unknown`, so the status bar
+and About dialog look the same at every commit. `AGENTSVIEW_SRC` supplies the
 application checkout when `--source` is omitted. Documentation comes from the
 application revision; the preparation-tool checkout is recorded separately.
 Capture jobs pin their own script revision, so a capture-only change can reuse

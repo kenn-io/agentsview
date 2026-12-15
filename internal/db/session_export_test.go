@@ -322,8 +322,8 @@ func TestSessionSummaryExportKeepsFirstConclusiveProjectIdentity(t *testing.T) {
 	require.NotNil(t, result.Rows[0].ProjectReference.Identity)
 	assert.Equal(t, "gitlab.com/acme/other",
 		result.Rows[0].ProjectReference.Identity.NormalizedRemote)
-	assert.NotEmpty(t, result.Rows[0].ProjectReference.Identity.RootKey,
-		"session row retains its machine-local root")
+	assert.Empty(t, result.Rows[0].ProjectReference.Identity.RootKey,
+		"a checkout-derived path remains unverified")
 	assert.Equal(t, export.WorktreeMain,
 		result.Rows[0].ProjectReference.Worktree.Relationship)
 	assert.Equal(t, export.CheckoutBranch,
@@ -395,7 +395,8 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 		SessionID: "machine-root-session", Project: "local-app",
 		Machine: "laptop", RootPath: "/workspace/local-app",
 		RepositoryPath:   "/workspace/local-app",
-		RemoteResolution: export.ProjectResolutionResolved,
+		RemoteResolution: export.ProjectResolutionUnknown,
+		PathExact:        true,
 		ObservedAt:       time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, first))
@@ -403,6 +404,7 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	// A subsequent unknown refresh does not discard a resolved machine_root snapshot.
 	missing := first
 	missing.RepositoryPath = ""
+	missing.PathExact = false
 	missing.RemoteResolution = export.ProjectResolutionUnknown
 	missing.ObservedAt = first.ObservedAt.Add(30 * time.Minute)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, missing))
@@ -410,13 +412,16 @@ func TestSessionSummaryExportKeepsConclusiveMachineRootSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, beforeRemote.Rows, 1)
 	require.NotNil(t, beforeRemote.Rows[0].ProjectReference.Identity)
-	assert.Equal(t, export.ProjectKindMachineRoot,
-		beforeRemote.Rows[0].ProjectReference.Identity.Kind)
+	assert.Equal(t, export.ProjectKindMachineRoot, beforeRemote.Rows[0].ProjectReference.Identity.Kind)
 	assert.Empty(t, beforeRemote.Rows[0].ProjectReference.Identity.NormalizedRemote)
 
 	// Adding a live remote to the same checkout promotes machine_root to git_remote.
 	changed := first
 	changed.GitRemote = "https://github.com/acme/local-app.git"
+	changed.GitRemoteName = "origin"
+	changed.WorktreeRootPath = first.RootPath
+	changed.PathExact = false
+	changed.RemoteResolution = export.ProjectResolutionResolved
 	changed.ObservedAt = first.ObservedAt.Add(time.Hour)
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, changed))
 
@@ -2757,6 +2762,130 @@ func TestSessionExportStartFolders(t *testing.T) {
 	}
 }
 
+func TestSessionExportFilterStartingFolder(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "this-machine"))
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", StartCwd: "/a", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+		{ID: "b", Machine: "local", StartCwd: "/b", StartedAt: Ptr("2026-01-02T00:00:00Z"), MessageCount: 1},
+		{ID: "foreign", Machine: "other-machine", StartCwd: "/a", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
+	} {
+		insertExportSession(t, d, s)
+	}
+	opts := SessionExportOptions{Filter: SessionFilter{StartFolders: []string{"/b", "/a", "/a"}}, Limit: 1}
+	t.Run("unmapped machine", func(t *testing.T) {
+		result, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assert.Empty(t, result.Rows)
+	})
+	d.SetReportingMachine("this-machine")
+	for _, schema := range []int{export.SessionSummarySchemaVersion, export.SessionSummaryIDOrderSchemaVersion} {
+		opts.SchemaVersion = schema
+		t.Run(fmt.Sprintf("schema %d", schema), func(t *testing.T) {
+			t.Run("cursor versions", func(t *testing.T) {
+				legacyOpts := opts
+				legacyOpts.Filter.StartFolders = nil
+				legacy, err := d.ExportSessionSummaries(ctx, legacyOpts)
+				require.NoError(t, err)
+				legacyPayload, err := d.decodeSessionExportCursor(legacy.NextCursor)
+				require.NoError(t, err)
+				folder, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				folderPayload, err := d.decodeSessionExportCursor(folder.NextCursor)
+				require.NoError(t, err)
+				assert.NotEqual(t, legacyPayload.SchemaVersion, folderPayload.SchemaVersion)
+				folderPayload.SchemaVersion = -1
+				folderPayload.Filters.StartFolders = nil
+				_, err = d.decodeSessionExportCursor(d.encodeSessionExportCursor(folderPayload))
+				require.Error(t, err)
+			})
+			t.Run("filter results", func(t *testing.T) {
+				pages, err := d.ExportAllSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				var ids []string
+				for _, page := range pages {
+					ids = append(ids, sessionExportRowIDs(page.Rows)...)
+				}
+				assert.ElementsMatch(t, []string{"a", "b"}, ids)
+				first, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				require.Len(t, first.Rows, 1)
+			})
+			t.Run("cursor resumes equivalent filter", func(t *testing.T) {
+				first, err := d.ExportSessionSummaries(ctx, opts)
+				require.NoError(t, err)
+				require.NotEmpty(t, first.NextCursor)
+				nextOpts := opts
+				nextOpts.Cursor = first.NextCursor
+				nextOpts.Filter.StartFolders = []string{"/a", "/b"}
+				next, err := d.ExportSessionSummaries(ctx, nextOpts)
+				require.NoError(t, err)
+				require.Len(t, next.Rows, 1)
+				assert.ElementsMatch(t, []string{"a", "b"}, []string{first.Rows[0].ID, next.Rows[0].ID})
+				fromCursor, err := d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: first.NextCursor, UseCursorFilter: true, Limit: 1})
+				require.NoError(t, err)
+				assert.Equal(t, sessionExportRowIDs(next.Rows), sessionExportRowIDs(fromCursor.Rows))
+			})
+		})
+	}
+}
+
+func TestSessionExportFilterStartingFolderIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, legacyFolder, legacyProject string
+		identity                          bool
+		wantErr                           bool
+		want                              []string
+	}{
+		{name: "matching legacy", legacyFolder: "/home", wantErr: true},
+		{name: "unrelated legacy", legacyFolder: "/other", want: []string{"current", "former", "uppercase"}},
+		{name: "legacy excluded by project", legacyFolder: "/home", legacyProject: "other", want: []string{"current", "former", "uppercase"}},
+		{name: "known identity", legacyFolder: "/home", identity: true, want: []string{"current", "former", "uppercase"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testSessionExportDB(t)
+			ctx := t.Context()
+			d.SetReportingMachine("abcdef0123456789abcdef0123456789")
+			require.NoError(t, d.SetSyncState(ctx, "machine_alias:former", "abcdef0123456789abcdef0123456789"))
+			if tc.identity {
+				require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "11111111111111111111111111111111"))
+			}
+			for _, s := range []Session{
+				{ID: "current", Machine: "abcdef0123456789abcdef0123456789", StartCwd: "/home"},
+				{ID: "former", Machine: "former", StartCwd: "/home"},
+				{ID: "uppercase", Machine: "ABCDEF0123456789ABCDEF0123456789", StartCwd: "/home"},
+				{ID: "foreign", Machine: "foreign", StartCwd: "/home"},
+				{ID: "legacy", Machine: "local", StartCwd: tc.legacyFolder},
+			} {
+				s.Project = "p"
+				if s.ID == "legacy" && tc.legacyProject != "" {
+					s.Project = tc.legacyProject
+				}
+				s.StartedAt = Ptr("2026-01-01T00:00:00Z")
+				s.MessageCount = 1
+				insertExportSession(t, d, s)
+			}
+			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Filter: SessionFilter{Project: "p", StartFolders: []string{"/home"}}})
+			if tc.wantErr {
+				require.ErrorContains(t, err, "archive local installation identity")
+				return
+			}
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, sessionExportRowIDs(result.Rows))
+			for _, row := range result.Rows {
+				assert.Equal(t, "/home", row.StartFolder, row.ID)
+			}
+		})
+	}
+}
+
+func TestSessionExportRejectsInvalidUTF8StartFolder(t *testing.T) {
+	d := testSessionExportDB(t)
+	_, err := d.ExportSessionSummaries(t.Context(), SessionExportOptions{Filter: SessionFilter{StartFolders: []string{string([]byte{0xff})}}})
+	require.ErrorContains(t, err, "valid UTF-8")
+}
+
 func TestSessionExportProjectRoot(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
@@ -2768,13 +2897,16 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		kind                                         export.WorktreeRelationship
 		resolution                                   export.ProjectResolution
 	}{
-		{id: "local", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
-		{id: "literal-backslash", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
-		{id: "linked", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
+		{id: "local", agent: "grok", machine: "local", root: "/b/project", repo: "/b/project", want: "/b/project"},
+		{id: "uppercase", agent: "grok", machine: "THIS-MACHINE", root: "/uppercase", repo: "/uppercase", want: "/uppercase"},
+		{id: "uppercase-unverified", machine: "THIS-MACHINE", root: "/uppercase-unverified", repo: "/uppercase-unverified"},
+		{id: "literal-backslash", agent: "grok", machine: "local", root: `/work/a\b`, repo: `/work/a\b`, want: `/work/a\b`},
+		{id: "linked", agent: "grok", machine: "local", root: "/linked", repo: "/main", kind: export.WorktreeLinked, want: "/main"},
 		{id: "cloud", agent: "codex-cloud", machine: "local", root: "/cloud", repo: "/cloud"},
 		{id: "remote", machine: "local", root: "/remote", repo: "/remote", remote: "https://github.com/example/repo"},
-		{id: "foreign", machine: "other-machine", root: "/foreign", repo: "/foreign"},
+		{id: "foreign", agent: "grok", machine: "other-machine", root: "/foreign", repo: "/foreign"},
 		{id: "ambiguous", machine: "local", root: "/ambiguous", repo: "/ambiguous", resolution: export.ProjectResolutionAmbiguous},
+		{id: "unverified", machine: "local", root: "/unverified", repo: "/unverified"},
 		{id: "missing", machine: "local"},
 	}
 	for _, tc := range cases {
@@ -2784,7 +2916,14 @@ func TestSessionExportProjectRoot(t *testing.T) {
 		}
 		insertExportSession(t, d, Session{ID: tc.id, Project: tc.id, Machine: tc.machine, Agent: agent, StartCwd: "/a/start", Cwd: tc.root, StartedAt: Ptr("2026-07-28T12:00:00Z")})
 		if tc.root != "" {
-			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution}))
+			obs := export.ProjectIdentityObservation{SessionID: tc.id, Project: tc.id, Machine: tc.machine, RootPath: tc.root, RepositoryPath: tc.repo, GitRemote: tc.remote, WorktreeRelationship: tc.kind, RemoteResolution: tc.resolution, PathExact: agent == "grok"}
+			if tc.id == "linked" {
+				obs.WorktreeRootPath = tc.root
+			}
+			if tc.id == "remote" {
+				obs.RepositoryPath, obs.PathExact, obs.SourceRecorded = "", true, true
+			}
+			require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 		}
 	}
 	for _, mode := range []string{"bulk", "paginated"} {
@@ -2820,10 +2959,27 @@ func TestSessionExportProjectRoot(t *testing.T) {
 				for _, tc := range cases {
 					assert.Equal(t, tc.want, got[tc.id].ProjectRoot, tc.id)
 				}
+				if slices.Contains(fields, "project") {
+					// A path-only unverified snapshot may have no identity at all.
+					if identity := got["unverified"].ProjectReference.Identity; identity != nil {
+						assert.Empty(t, identity.RootKey)
+					}
+					if identity := got["uppercase-unverified"].ProjectReference.Identity; identity != nil {
+						assert.Empty(t, identity.RootKey)
+					}
+					if assert.NotNil(t, got["local"].ProjectReference.Identity) {
+						assert.NotEmpty(t, got["local"].ProjectReference.Identity.RootKey)
+					}
+					if assert.NotNil(t, got["uppercase"].ProjectReference.Identity) {
+						assert.NotEmpty(t, got["uppercase"].ProjectReference.Identity.RootKey)
+					}
+					if assert.NotNil(t, got["remote"].ProjectReference.Identity) {
+						assert.NotEmpty(t, got["remote"].ProjectReference.Identity.RootKey)
+					}
+				}
 				if mode == "paginated" && slices.Contains(fields, "start_folder") {
 					assert.Equal(t, "/a/start", got["local"].StartFolder)
-					require.NotNil(t, got["cloud"].ProjectReference.Identity)
-					assert.Equal(t, export.ProjectKindMachineRoot, got["cloud"].ProjectReference.Identity.Kind)
+					assert.Nil(t, got["cloud"].ProjectReference.Identity)
 				}
 			})
 		}

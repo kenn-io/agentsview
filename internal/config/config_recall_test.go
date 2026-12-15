@@ -571,3 +571,22 @@ func TestRecallExtractConfigAllowCandidateFindings(t *testing.T) {
 	cfg.CandidateFindings = RecallCandidateFindingsAllow
 	assert.True(t, cfg.AllowCandidateFindings())
 }
+
+func TestDisplayEndpointHidesPathQueryAndFragment(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct{ in, want string }{
+		"bare host":            {"http://127.0.0.1:11434", "http://127.0.0.1:11434"},
+		"root path":            {"http://127.0.0.1:11434/", "http://127.0.0.1:11434"},
+		"path token hidden":    {"https://models.example/cap-4bcdefgh1jklmn/v1", "https://models.example/…"},
+		"query hidden":         {"https://models.example?api_key=sekret", "https://models.example/…"},
+		"fragment hidden":      {"https://models.example#access_token=abc", "https://models.example/…"},
+		"userinfo dropped":     {"https://user:pass@models.example:8443/v1", "https://models.example:8443/…"},
+		"invalid fails closed": {"https:/sekret-token/v1", "<invalid endpoint>"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, DisplayEndpoint(tc.in))
+		})
+	}
+}

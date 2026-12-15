@@ -5,7 +5,11 @@ or frontend dependencies. Use the `Makefile` as the command reference.
 
 ## CI path filters
 
-Update the CI path filters when adding a reader of files in another lane.
+Update the CI path filters when adding a reader of files in another lane. Pushes
+to `main` compare against the last passing `main` push run (falling back to all
+lanes when unavailable or on forced pushes), so frontend-only and docs-only
+merges skip unchanged Go and Windows shards without hiding an earlier failing or
+cancelled push.
 
 ## Merge queue checks
 
@@ -90,18 +94,20 @@ ancestor permissions satisfy their checks.
   that needs a newer CPU at startup fails CI. Check a new cgo or prebuilt
   native library against that baseline before adding it.
 - Keep the Makefile's release-only link settings out of test and e2e builds.
-- The Linux test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to `CGO_CFLAGS`, which
-  turns SQLite's fsync calls into no-ops. Add it only where every build is a
-  test build, never where a job or step builds a binary someone runs, such as
-  the x86-64-v2 startup check. It does not speed up macOS, where `fsync`
-  returns without flushing the disk cache.
+- The Linux and Windows test steps in `ci.yml` add `-DSQLITE_NO_SYNC` to
+  `CGO_CFLAGS`, which turns SQLite's `fsync` and `FlushFileBuffers` calls into
+  no-ops. Restate `-O2 -g` on Windows, where `CGO_CFLAGS` is otherwise unset
+  and setting it replaces Go's default. Add the flag only where every build is
+  a test build, never where a job or step builds a binary someone runs, such
+  as the x86-64-v2 startup check or desktop sidecar. It does not speed up
+  macOS, where `fsync` returns without flushing the disk cache.
 - Keep the flag out of the race detector job. Slow checkpoints make other
   connections hit busy retries and cancellation while SQLite holds its lock,
   and the race detector can only check code paths that run.
 - The flag changes the cache key of every cgo package and the packages that
   import them. A cache owner whose tests use the flag must also build with the
-  default flags before saving, as the Other packages shard does, or jobs that
-  restore its cache rebuild SQLite.
+  default flags before saving, as the Linux Other packages and Windows test
+  shards do, or jobs that restore its cache rebuild SQLite.
 - `DISTRIBUTION` identifies who ships the binary. Official direct downloads use
   `kenn` and keep self-updating, like builds with no value. Any other value
   names a package manager: those builds refuse `agentsview update` installs

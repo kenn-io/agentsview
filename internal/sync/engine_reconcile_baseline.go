@@ -12,6 +12,7 @@ import (
 type reconciliationBaselineTracker struct {
 	sources                 map[machineSessionSource]struct{}
 	rejectedSources         map[machineSessionSource]struct{}
+	failedPaths             map[string]struct{}
 	exactOwnerships         map[db.SessionSourceOwnership]struct{}
 	rejectedExactOwnerships map[db.SessionSourceOwnership]struct{}
 	cacheWrites             map[string]skipCacheWrite

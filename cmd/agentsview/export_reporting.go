@@ -33,24 +33,26 @@ type reportingExportFlags struct {
 	projectKeys   []string
 	bucket        string
 	byMachine     bool
+	startFolders  []string
 }
 
 func bindReportingExportFlags(command *cobra.Command) *reportingExportFlags {
 	flags := &reportingExportFlags{
 		profile: bindExportProfile(command),
 	}
+	command.Flags().StringArrayVar(&flags.startFolders, "mark-start-folder", nil, "mark projects whose work all started in this folder (repeatable)")
 	command.Flags().IntVar(
 		&flags.schemaVersion,
 		"schema-version",
 		export.ReportingSchemaVersion,
-		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion),
+		fmt.Sprintf("Reporting export schema version (%d, %d, %d, %d, %d, or %d)", export.ReportingSchemaVersion, export.ReportingJointSchemaVersion, export.ReportingAccountSchemaVersion, export.ReportingCursorSchemaVersion, export.ReportingTouchSchemaVersion, export.ReportingStartFolderSchemaVersion),
 	)
 	command.Flags().StringArrayVar(&flags.projectKeys, "project-key", nil,
-		"Limit the complete export to an archive project key (repeatable; schemas 5 through 8)")
+		"Limit the complete export to an archive project key (repeatable; schemas 5 through 9)")
 	command.Flags().StringVar(&flags.bucket, "bucket", "",
 		"Bucket duration: whole-minute divisor of one hour (schemas 5 and 6; default 5m)")
 	command.Flags().BoolVar(&flags.byMachine, "by-machine", false,
-		"Include snapshots by originating machine (schemas 5 through 8)")
+		"Include snapshots by originating machine (schemas 5 through 9)")
 	return flags
 }
 
@@ -59,6 +61,9 @@ func (f *reportingExportFlags) validate() (time.Duration, error) {
 		return 0, fmt.Errorf("unsupported reporting schema version %d", f.schemaVersion)
 	}
 	if err := export.ValidateReportingProjectScope(f.schemaVersion, f.projectKeys); err != nil {
+		return 0, err
+	}
+	if err := export.ValidateReportingStartFolders(f.schemaVersion, f.byMachine, f.startFolders); err != nil {
 		return 0, err
 	}
 	return export.ParseReportingBucket(f.schemaVersion, f.bucket)
@@ -95,6 +100,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 					ProjectKeys:   flags.projectKeys,
 					Bucket:        flags.bucket,
 					ByMachine:     flags.byMachine,
+					StartFolders:  flags.startFolders,
 				},
 			)
 			if err != nil {
@@ -140,6 +146,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 				db.ReportingExportOptions{
 					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
+					StartFolders: flags.startFolders,
 				},
 			)
 			if err != nil {
@@ -200,7 +207,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 				cmd.Context(),
 				db.ReportingDigestExportOptions{
 					From: from, To: to, Now: now, SchemaVersion: flags.schemaVersion,
-					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
+					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine, StartFolders: flags.startFolders,
 				},
 			)
 			if err != nil {

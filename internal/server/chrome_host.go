@@ -33,23 +33,32 @@ type chromeHost struct {
 	// stop closes the endpoint and removes its files; nil until served.
 	stop   func()
 	closed bool
+	setup  func() (string, error)
 }
 
 // ServeChromeHost binds the private endpoint before starting its accept loop.
 // The endpoint closes when ctx ends or the server shuts down. Closing removes
 // the socket, its lock file, and the socket directory if this call created it.
+// A later call keeps the endpoint already serving.
 func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 	if _, local := s.db.(*db.DB); !local || s.db.ReadOnly() {
+		return nil
+	}
+	s.chrome.mu.Lock()
+	if s.chrome.stop != nil {
+		s.chrome.mu.Unlock()
 		return nil
 	}
 	dir := filepath.Dir(socketPath)
 	_, err := os.Lstat(dir)
 	createdDir := errors.Is(err, fs.ErrNotExist)
 	if err := safefileio.EnsurePrivateDir(dir); err != nil {
+		s.chrome.mu.Unlock()
 		return err
 	}
 	listener, err := daemon.Listen(ctx, daemon.Endpoint{Network: daemon.NetworkUnix, Address: socketPath})
 	if err != nil {
+		s.chrome.mu.Unlock()
 		return err
 	}
 	stop := sync.OnceFunc(func() {
@@ -65,7 +74,6 @@ func (s *Server) ServeChromeHost(ctx context.Context, socketPath string) error {
 		}
 		removeChromeHostFiles(socketPath, createdDir)
 	})
-	s.chrome.mu.Lock()
 	s.chrome.stop = stop
 	s.chrome.mu.Unlock()
 	context.AfterFunc(ctx, stop)

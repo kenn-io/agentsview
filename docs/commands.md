@@ -2260,6 +2260,7 @@ agentsview export sessions [flags]
 | `--include-locality`  | `false` | Deprecated: add `locality` to `--fields`                  |
 | `--fields`            |         | Comma-separated session fields to write; excludes start_folder, project_root, and locality by default |
 | `--project`           |         | Filter by exact project name                              |
+| `--start-folder`      |         | Match an exact local start folder; repeatable             |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |
 | `--git-branch`        |         | Filter by project/branch token                            |
@@ -2293,6 +2294,8 @@ identities.
 Because one-shot and automated sessions are excluded by default, token and cost
 totals can be lower than the full archive unless you pass the corresponding
 include flags.
+
+`--start-folder` matches the exact stored path for local sessions. Sessions without a stored folder do not match. With `--include-children`, children of matching sessions are included regardless of their folder.
 
 `--fields` writes only the listed row keys and skips the work behind the rest,
 such as usage and pricing when `model_usage` is not listed. See
@@ -2388,6 +2391,7 @@ agentsview export hour 2026-07-28-13
 agentsview export day 2026-07-28
 agentsview export day --schema-version 5 --bucket 1m 2026-07-28
 agentsview export day --schema-version 5 --by-machine 2026-07-28
+agentsview export day --schema-version 9 --by-machine --mark-start-folder /path/to/folder 2026-07-28
 agentsview export digest --from 2026-06-28 --to 2026-07-27
 ```
 
@@ -2401,6 +2405,8 @@ repositories that share a project name separate. Version 5 also accepts
 repeatable `--project-key` filters and a `--bucket` duration such as `1m`,
 `5m`, or `15m`, which must be a positive whole-minute divisor of one hour;
 version 3 rejects both options. Versions 1, 2, and 4 are no longer available.
+For schema 9 exports, repeat `--mark-start-folder PATH` with `--by-machine` to mark projects whose contributing work started in the specified local folders and was charged to its own project. Paths must match exactly, including case and trailing slashes. The folders change hour and day digests, so pass the same ones to `hour`, `day`, and `digest`.
+Start-folder evidence currently comes from Claude Code and Codex sessions. Projects with contributions from other agents or sessions without stored start folders, including older sessions awaiting reparse, remain unmarked.
 Validate your chosen `schema_version` and content digest before accepting a
 document, and refresh saved digests whenever you change versions.
 
@@ -2803,12 +2809,14 @@ Install the conversation search skill, a SessionStart hook, and the focused
 MCP profile for installed Claude Code and Codex clients:
 
 ```bash
-agentsview agent setup [--agent claude|codex]... [--check] [--force] [--mcp=false] [--print] [--format json]
+agentsview agent setup [--agent claude|codex]... [--check] [--replace] [--force] [--mcp=false] [--print] [--format json]
 ```
 
-Setup refuses to replace a different `agentsview` MCP entry unless you pass
-`--force`, and leaves other entries intact. Pass `--force` to replace the
-entry and overwrite edited skill files. `--check` makes no changes, `--print`
+Pass `--replace` to replace a different `agentsview` MCP entry or foreign
+hooks while preserving edited skill files. Setup reports edited skills and
+leaves them unchanged unless you pass `--force`. You can also use `--force`
+to replace a different MCP entry. Setup leaves other MCP entries intact.
+`--check` makes no changes, `--print`
 shows the MCP commands to run by hand, and `--mcp=false` installs or checks
 the skill without inspecting or changing the MCP entry.
 

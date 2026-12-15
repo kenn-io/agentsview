@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"log"
 	"os"
 	"path/filepath"
@@ -1137,4 +1138,19 @@ func TestSkippedToolCallIndexesPreserveResultEventsAndObservations(t *testing.T)
 	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 0, ToolName: "Read", Category: "Read", ToolUseID: "a"}.appendTo(&wantLegacy)
 	ToolCallFingerprintFields{MessageOrdinal: 0, CallIndex: 1, ToolName: "Edit", Category: "Edit", ToolUseID: "b"}.appendTo(&wantLegacy)
 	assert.Equal(t, wantLegacy.String(), legacySingle)
+}
+
+func TestToolCallJSONCommands(t *testing.T) {
+	encode := func(call ToolCall) []string {
+		data, err := json.Marshal(call)
+		require.NoError(t, err)
+		var decoded ToolCall
+		require.NoError(t, json.Unmarshal(data, &decoded))
+		assert.Equal(t, call.InputJSON, decoded.InputJSON)
+		return decoded.Commands
+	}
+
+	assert.Equal(t, []string{"go test ./..."}, encode(ToolCall{
+		ToolName: "exec", InputJSON: `await tools.exec_command({cmd: "go test ./..."});`,
+	}))
 }

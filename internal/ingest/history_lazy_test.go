@@ -148,6 +148,25 @@ func TestReconcileProviderHistoryLazyClaudeToolResult(t *testing.T) {
 			lazy.LoadMessages = func(context.Context) ([]db.Message, error) { return nil, readErr }
 			_, err = ingest.ReconcileProviderHistory(t.Context(), candidate(), lazy, ingest.ContentOptions{})
 			require.ErrorIs(t, err, readErr)
+
+			// When a truncated candidate falls through to persisted tool-result
+			// restoration, the lazy loader must still be invoked at most once.
+			truncated := candidate()
+			truncated.Session.IsTruncated = true
+			truncated.Parsed.Session.IsTruncated = true
+			truncated.Messages = append(truncated.Messages, db.Message{
+				Ordinal: 1, Role: "assistant", Timestamp: stamp, Content: "new reply",
+			})
+			calls = 0
+			lazy = &ingest.PriorSession{LoadMessages: func(context.Context) ([]db.Message, error) {
+				calls++
+				return priorRows, nil
+			}}
+			got, err = ingest.ReconcileProviderHistory(t.Context(), truncated, lazy, ingest.ContentOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, calls)
+			assert.Equal(t, ingest.HistoryMerge, got.Action)
+			assert.Equal(t, archived, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
 		})
 	}
 }

@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
@@ -242,7 +243,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 7 stops calls without retained input from counting as retries.
 // Version 8 skips token-drop compaction heuristics on stateless direct-api
 // sessions and adds 2026 model context windows.
-const CurrentQualitySignalVersion = 8
+// Version 9 excludes Codex patch presentation rows from compaction windows.
+const CurrentQualitySignalVersion = 9
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -615,6 +617,9 @@ type SessionFilter struct {
 	ProjectLabels  []string
 	ExcludeProject string // exclude sessions with this project name
 	Machine        string
+	// StartFolders matches exact stored paths on the supplied local machines.
+	StartFolders        []string
+	StartFolderMachines []string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch string
 	// GitBranchExact matches one raw branch name in any project. It is ANDed
@@ -699,11 +704,14 @@ const activeWindow = 10 * time.Minute
 // idle duration with an orphan tool call, the session is "unclean".
 const staleWindow = 60 * time.Minute
 
+const activityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
+	"NULLIF(started_at, ''), created_at)"
+
 // activityExprSQLite computes seconds-since-epoch of the most
 // recent activity timestamp. Used by both sessions and analytics
 // filters when classifying by status.
 const activityExprSQLite = "CAST(strftime('%s', " +
-	"COALESCE(NULLIF(ended_at, ''), NULLIF(started_at, ''), created_at)) AS INTEGER)"
+	activityCoalesceSQLite + ") AS INTEGER)"
 
 const sidebarActivityExprSQLiteS = "COALESCE(" +
 	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)"
@@ -1009,6 +1017,17 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 	}
 }
 
+func sidebarUseRecentRoots(f SessionFilter) bool {
+	return f.Cursor == "" && !f.Starred && f.IDs == nil && f.SessionID == "" &&
+		f.Project == "" && f.ProjectLabels == nil && f.ExcludeProject == "" && f.Machine == "" &&
+		len(f.StartFolders) == 0 && f.GitBranch == "" && f.GitBranchExact == "" && f.Agent == "" &&
+		f.Date == "" && f.DateFrom == "" && f.DateTo == "" && f.ActiveSince == "" &&
+		f.MinMessages == 0 && f.MaxMessages == 0 && f.MinUserMessages == 0 && f.ExcludeActiveSince.IsZero() &&
+		(f.AutomatedScope == "" || f.AutomatedScope == "all") && len(f.Outcome) == 0 &&
+		len(f.HealthGrade) == 0 && f.MinToolFailures == nil && !f.HasSecret && len(f.Labels) == 0 &&
+		f.Model == "" && f.PR.IsZero() && (f.Termination == "" || f.Termination == "all")
+}
+
 func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebarPredicates) (string, []any) {
 	pageBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(predicates.rootArgs))
 	cursorWhere := ""
@@ -1048,6 +1067,104 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 	args := append([]any{}, predicates.rootArgs...)
 	args = append(args, pageBuilder.Args()...)
 	return query, args
+}
+
+type sidebarRootRow struct {
+	id       string
+	activity string
+}
+
+func sidebarRecentWhere(f SessionFilter) string {
+	where := "deleted_at IS NULL"
+	if !f.IncludeEmpty {
+		// Keep SQLite on the activity index instead of sorting the message-count index.
+		where += " AND NOT (message_count <= 0)"
+	}
+	return where
+}
+
+// Exclude the boundary tie: unseen sessions may change its roots or their order.
+// Stale parent-index statistics can make SQLite scan all children once per
+// ancestor. Keep up on the outside and seek sessions by primary key.
+func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
+	activity := SQLiteQueryDialect().cursorActivityExpr
+	return fmt.Sprintf(`
+		WITH RECURSIVE recent(src_id, src_activity) AS MATERIALIZED (
+			SELECT id, %s FROM sessions WHERE %s
+			ORDER BY %s DESC, id DESC LIMIT %d
+		),
+		boundary(activity) AS (
+			SELECT CASE WHEN COUNT(*) < %d THEN NULL ELSE MIN(src_activity) END FROM recent
+		),
+		up(node_id) AS (
+			SELECT src_id FROM recent
+			UNION
+			SELECT s.parent_session_id
+			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
+			WHERE s.parent_session_id IS NOT NULL AND %s
+		),
+		root_candidates(id) AS (
+			SELECT sessions.id
+			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
+			WHERE %s AND %s
+		),
+		tree(root_id, id) AS (
+			SELECT id, id FROM root_candidates
+			UNION
+			SELECT t.root_id, s.id
+			FROM tree t
+			CROSS JOIN sessions s ON s.parent_session_id = t.id
+			WHERE %s
+		),
+		root_activity(id, activity) AS (
+			SELECT t.root_id, MAX(%s)
+			FROM tree t JOIN sessions s ON s.id = t.id
+			GROUP BY t.root_id
+		)
+		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
+		FROM boundary LEFT JOIN root_activity ON boundary.activity IS NULL OR root_activity.activity > boundary.activity
+		ORDER BY root_activity.activity DESC, root_activity.id DESC`, activity, sidebarRecentWhere(f), activity, window, window,
+		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
+		predicates.treeMemberWhere, sidebarActivityExprSQLiteS)
+}
+
+// A nil result asks the caller to use the full root query after two probes.
+func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
+	for range 2 {
+		roots, short, err := func() ([]sidebarRootRow, bool, error) {
+			rows, err := db.getReader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), predicates.rootArgs...)
+			if err != nil {
+				return nil, false, fmt.Errorf("querying recent sidebar roots: %w", err)
+			}
+			defer rows.Close()
+			roots := []sidebarRootRow{}
+			var short bool
+			for rows.Next() {
+				var id, activity sql.NullString
+				if err := rows.Scan(&id, &activity, &short); err != nil {
+					return nil, false, fmt.Errorf("scanning recent sidebar roots: %w", err)
+				}
+				if id.Valid {
+					roots = append(roots, sidebarRootRow{id: id.String, activity: activity.String})
+					if len(roots) == f.Limit+1 {
+						break
+					}
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return nil, false, fmt.Errorf("iterating recent sidebar roots: %w", err)
+			}
+			return roots, short, nil
+		}()
+		if err != nil {
+			return nil, err
+		}
+		if short || len(roots) >= f.Limit+1 {
+			return roots, nil
+		}
+		window *= 4
+	}
+	return nil, nil
 }
 
 func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
@@ -1141,52 +1258,51 @@ func (db *DB) getSidebarSessionIndexPage(
 		}
 		total = cur.Total
 	}
+	var roots []sidebarRootRow
+	group, groupCtx := errgroup.WithContext(ctx)
 	if total <= 0 {
-		if f.Starred {
-			countQuery := sidebarStarredRootCountQuery(predicates)
-			if err := db.getReader().QueryRowContext(
-				ctx, countQuery, predicates.rootArgs...,
-			).Scan(&total); err != nil {
-				return SidebarSessionIndex{},
-					fmt.Errorf("counting sidebar roots: %w", err)
+		group.Go(func() error {
+			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+			if f.Starred {
+				countQuery = sidebarStarredRootCountQuery(predicates)
 			}
-		} else {
-			countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-				predicates.rootWhere + " AND " + predicates.canonicalRootWhere
-			if err := db.getReader().QueryRowContext(
-				ctx, countQuery, predicates.rootArgs...,
-			).Scan(&total); err != nil {
-				return SidebarSessionIndex{},
-					fmt.Errorf("counting sidebar roots: %w", err)
+			if err := db.getReader().QueryRowContext(groupCtx, countQuery, predicates.rootArgs...).Scan(&total); err != nil {
+				return fmt.Errorf("counting sidebar roots: %w", err)
+			}
+			return nil
+		})
+	}
+	group.Go(func() error {
+		if sidebarUseRecentRoots(f) {
+			var err error
+			roots, err = db.sidebarFirstRootPage(groupCtx, f, predicates, 4*(f.Limit+1))
+			if err != nil || roots != nil {
+				return err
 			}
 		}
-	}
-
-	rootQuery, rootQueryArgs := sidebarRootPageQuery(f, cur, predicates)
-
-	rows, err := db.getReader().QueryContext(ctx, rootQuery, rootQueryArgs...)
-	if err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("querying sidebar root page: %w", err)
-	}
-	defer rows.Close()
-
-	type rootRow struct {
-		id       string
-		activity string
-	}
-	roots := []rootRow{}
-	for rows.Next() {
-		var row rootRow
-		if err := rows.Scan(&row.id, &row.activity); err != nil {
-			return SidebarSessionIndex{},
-				fmt.Errorf("scanning sidebar root page: %w", err)
+		rootQuery, rootQueryArgs := sidebarRootPageQuery(f, cur, predicates)
+		rows, err := db.getReader().QueryContext(groupCtx, rootQuery, rootQueryArgs...)
+		if err != nil {
+			return fmt.Errorf("querying sidebar root page: %w", err)
 		}
-		roots = append(roots, row)
+		defer rows.Close()
+		for rows.Next() {
+			var row sidebarRootRow
+			if err := rows.Scan(&row.id, &row.activity); err != nil {
+				return fmt.Errorf("scanning sidebar root page: %w", err)
+			}
+			roots = append(roots, row)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterating sidebar root page: %w", err)
+		}
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		return SidebarSessionIndex{}, err
 	}
-	if err := rows.Err(); err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("iterating sidebar root page: %w", err)
+	if f.Cursor == "" && len(roots) <= f.Limit {
+		total = len(roots)
 	}
 
 	index := SidebarSessionIndex{
@@ -1218,7 +1334,7 @@ func (db *DB) getSidebarSessionIndexPage(
 
 	treeQuery := sidebarTreePageQuery(predicates, cteParts)
 
-	rows, err = db.getReader().QueryContext(ctx, treeQuery, treeArgs...)
+	rows, err := db.getReader().QueryContext(ctx, treeQuery, treeArgs...)
 	if err != nil {
 		return SidebarSessionIndex{},
 			fmt.Errorf("querying sidebar tree page: %w", err)
@@ -3505,6 +3621,7 @@ type IncrementalInfo struct {
 	PeakContextTokens    int
 	HasTotalOutputTokens bool
 	HasPeakContextTokens bool
+	IsTruncated          bool
 	// PendingUsageOrdinal is the newest usage-less non-reasoning assistant in the current turn.
 	// Reasoning can take usage only while it is the newest assistant; see CodexCollectingSink.
 	PendingUsageOrdinal *int
@@ -3629,12 +3746,13 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			message_count, user_message_count,
 			first_message,
 			total_output_tokens, peak_context_tokens,
-			has_total_output_tokens, has_peak_context_tokens, s.data_version,
+			has_total_output_tokens, has_peak_context_tokens, s.is_truncated, s.data_version,
 			(SELECT m.ordinal
 			 FROM messages m
 			 WHERE m.session_id = s.id
 			   AND m.role = 'assistant'
 			   AND m.is_system = 0
+			   AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND NOT (m.has_thinking = 1 AND m.has_tool_use = 0)
 			   AND (m.token_usage IS NULL OR length(m.token_usage) = 0)
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
@@ -3643,7 +3761,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			(SELECT ordinal FROM (
 			 SELECT m.ordinal, m.has_thinking, m.has_tool_use, m.token_usage
 			 FROM messages m
-			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0
+			 WHERE m.session_id = s.id AND m.role = 'assistant' AND m.is_system = 0 AND m.source_subtype <> '`+parser.SourceSubtypeCodexPatchEvent+`'
 			   AND m.ordinal > COALESCE((SELECT ordinal FROM turn_boundary), -1)
 			 ORDER BY m.ordinal DESC LIMIT 1
 			) WHERE has_thinking = 1 AND has_tool_use = 0
@@ -3666,7 +3784,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&info.MsgCount, &info.UserMsgCount,
 		&firstMsg,
 		&info.TotalOutputTokens, &info.PeakContextTokens,
-		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &storedDataVersion,
+		&info.HasTotalOutputTokens, &info.HasPeakContextTokens, &info.IsTruncated, &storedDataVersion,
 		&pendingUsageOrdinal, &reasoningOrdinal,
 	)
 	if err != nil {
@@ -6573,9 +6691,8 @@ type BranchInfo struct {
 }
 
 // GetBranches returns distinct (project, git_branch) pairs, including the empty
-// branch used for sessions with no recorded branch. Scoping matches
-// GetProjects/GetAgents (root sessions with messages) so the dropdown reflects
-// real work rather than subagents.
+// branch used for sessions with no recorded branch. This is the stable metadata
+// contract consumed by clients that need opaque project-qualified tokens.
 func (db *DB) GetBranches(
 	ctx context.Context,
 	excludeOneShot, excludeAutomated bool,
@@ -6604,14 +6721,140 @@ func (db *DB) GetBranches(
 
 	branches := []BranchInfo{}
 	for rows.Next() {
-		var bi BranchInfo
-		if err := rows.Scan(&bi.Project, &bi.Branch); err != nil {
+		var branch BranchInfo
+		if err := rows.Scan(&branch.Project, &branch.Branch); err != nil {
 			return nil, fmt.Errorf("scanning branch: %w", err)
 		}
-		bi.Token = EncodeBranchFilterToken(bi.Project, bi.Branch)
-		branches = append(branches, bi)
+		branch.Token = EncodeBranchFilterToken(branch.Project, branch.Branch)
+		branches = append(branches, branch)
 	}
 	return branches, rows.Err()
+}
+
+// BranchScope selects which session relationships contribute (project,
+// branch) pairs to SearchBranchNames.
+type BranchScope int
+
+const (
+	// BranchScopeRoots counts only root sessions, matching
+	// GetProjects/GetAgents, so sidebar dropdowns reflect real work
+	// rather than subagents.
+	BranchScopeRoots BranchScope = iota
+	// BranchScopeAll also counts subagent and fork sessions, matching the
+	// activity report and usage aggregation scope, so every branch that
+	// can appear in those rollups is offered (and un-hidable) in their
+	// filter controls.
+	BranchScopeAll
+)
+
+const MaxBranchLimit = 100
+
+// BranchQuery controls the branch-name picker query. Project filtering is
+// applied before branch names are deduplicated across projects.
+type BranchQuery struct {
+	Projects []string
+	// ExcludeProjects drops these projects before branch names are
+	// deduplicated, so a name used only in an excluded project is not offered.
+	ExcludeProjects  []string
+	Search           string
+	Limit            int
+	Scope            BranchScope
+	ExcludeOneShot   bool
+	ExcludeAutomated bool
+}
+
+// BranchOption is one unqualified branch name offered by the picker.
+type BranchOption struct {
+	Branch string `json:"branch"`
+}
+
+// BranchResult is one bounded page of branch picker metadata.
+type BranchResult struct {
+	Branches []BranchOption `json:"branches"`
+	HasMore  bool           `json:"has_more"`
+}
+
+// NormalizeBranchQuery applies the picker limit contract consistently across
+// storage backends.
+func NormalizeBranchQuery(q BranchQuery) BranchQuery {
+	q.Search = strings.TrimSpace(q.Search)
+	if q.Limit <= 0 || q.Limit > MaxBranchLimit {
+		q.Limit = MaxBranchLimit
+	}
+	return q
+}
+
+// ScanBranchResult scans a limit+1 query and applies the shared has_more
+// truncation contract. Rows must contain only git_branch in result order.
+func ScanBranchResult(rows *sql.Rows, q BranchQuery) (BranchResult, error) {
+	q = NormalizeBranchQuery(q)
+	branches := []BranchOption{}
+	for rows.Next() {
+		var branch BranchOption
+		if err := rows.Scan(&branch.Branch); err != nil {
+			return BranchResult{}, fmt.Errorf("scanning branch: %w", err)
+		}
+		branches = append(branches, branch)
+	}
+	if err := rows.Err(); err != nil {
+		return BranchResult{}, fmt.Errorf("iterating branches: %w", err)
+	}
+	hasMore := len(branches) > q.Limit
+	if hasMore {
+		branches = branches[:q.Limit]
+	}
+	return BranchResult{Branches: branches, HasMore: hasMore}, nil
+}
+
+// SearchBranchNames returns distinct git_branch values, including the empty
+// branch, ordered by the latest matching session activity and then branch name.
+func (db *DB) SearchBranchNames(
+	ctx context.Context, query BranchQuery,
+) (BranchResult, error) {
+	query = NormalizeBranchQuery(query)
+	q := `SELECT git_branch
+		FROM sessions
+		WHERE message_count > 0
+		  AND deleted_at IS NULL`
+	args := []any{}
+	if query.Scope == BranchScopeRoots {
+		q += " AND relationship_type NOT IN ('subagent', 'fork')"
+	}
+	if query.ExcludeOneShot {
+		if !query.ExcludeAutomated {
+			q += " AND (user_message_count > 1 OR is_automated = 1)"
+		} else {
+			q += " AND user_message_count > 1"
+		}
+	}
+	if query.ExcludeAutomated {
+		q += " AND is_automated = 0"
+	}
+	if len(query.Projects) > 0 {
+		placeholders, projectArgs := InPlaceholders(query.Projects)
+		q += " AND project IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if len(query.ExcludeProjects) > 0 {
+		placeholders, projectArgs := InPlaceholders(query.ExcludeProjects)
+		q += " AND project NOT IN " + placeholders
+		args = append(args, projectArgs...)
+	}
+	if query.Search != "" {
+		q += ` AND git_branch LIKE ? ESCAPE '\'`
+		args = append(args, "%"+EscapeLikePattern(query.Search)+"%")
+	}
+	q += ` GROUP BY git_branch
+		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,
+			git_branch
+		LIMIT ?`
+	args = append(args, query.Limit+1)
+	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	if err != nil {
+		return BranchResult{}, fmt.Errorf("querying branches: %w", err)
+	}
+	defer rows.Close()
+	return ScanBranchResult(rows, query)
 }
 
 // scanSessionRows iterates rows and scans each using

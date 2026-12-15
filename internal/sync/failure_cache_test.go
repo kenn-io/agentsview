@@ -1025,8 +1025,8 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
 			case "watch":
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-				require.Error(t, err)
-				assert.Equal(t, 1, stats.Failed)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Failed)
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
@@ -1049,7 +1049,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			session, err := database.GetSessionFull(t.Context(), "session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
-			if tc.entry == "watch" || tc.entry == "sync" || tc.filtered {
+			if tc.entry == "sync" || tc.filtered {
 				assert.Nil(t, session.SourceMissingAt)
 			} else if tc.duplicate {
 				assert.Nil(t, session.SourceMissingAt)

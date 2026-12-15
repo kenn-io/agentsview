@@ -22,6 +22,11 @@ type pushFrictionComparison struct {
 	Hash         string
 }
 
+type pushSessionOwner struct {
+	Machine     string
+	OwnerMarker string
+}
+
 type pushMessageComparison struct {
 	MessageContentHash      map[string]string
 	MessageRoleTime         map[string]string
@@ -32,6 +37,7 @@ type pushMessageComparison struct {
 	ToolResultFingerprint   map[string]string
 	UsageEventFingerprint   map[string]string
 	Friction                map[string]pushFrictionComparison
+	Owners                  map[string]pushSessionOwner
 }
 
 type pushLocalMessageFingerprint struct {
@@ -347,6 +353,16 @@ func readPushSessionMessageComparisons(
 	sessionIDs []string,
 	includeFriction bool,
 ) (*pushMessageComparison, error) {
+	return readPushSessionMessageComparisonsWithConn(ctx, nil, tx, sessionIDs, includeFriction)
+}
+
+func readPushSessionMessageComparisonsWithConn(
+	ctx context.Context,
+	conn *sql.Conn,
+	tx *sql.Tx,
+	sessionIDs []string,
+	includeFriction bool,
+) (*pushMessageComparison, error) {
 	comparisons := &pushMessageComparison{
 		MessageContentHash:      make(map[string]string, len(sessionIDs)),
 		MessageRoleTime:         make(map[string]string, len(sessionIDs)),
@@ -357,61 +373,43 @@ func readPushSessionMessageComparisons(
 		ToolResultFingerprint:   make(map[string]string, len(sessionIDs)),
 		UsageEventFingerprint:   make(map[string]string, len(sessionIDs)),
 		Friction:                make(map[string]pushFrictionComparison, len(sessionIDs)),
+		Owners:                  make(map[string]pushSessionOwner, len(sessionIDs)),
 	}
 
 	for i := 0; i < len(sessionIDs); i += pushComparisonBatchSize {
 		end := min(i+pushComparisonBatchSize, len(sessionIDs))
 		chunk := sessionIDs[i:end]
 
+		wave1 := make([]pgBatchQuery, 0, 3)
 		if includeFriction {
-			if err := loadPushFrictionComparisons(ctx, tx, chunk, comparisons.Friction); err != nil {
-				return nil, err
-			}
+			wave1 = append(wave1, pushFrictionComparisonQuery(chunk, comparisons.Friction, comparisons.Owners))
 		}
-		if err := loadPushMessageContentHashFingerprints(
-			ctx, tx, chunk, comparisons.MessageContentHash,
-		); err != nil {
+		wave1 = append(wave1,
+			pushMessageContentHashQuery(chunk, comparisons.MessageContentHash),
+			pushUsageEventFingerprintQuery(chunk, comparisons.UsageEventFingerprint),
+		)
+		if err := runPGBatchQueries(ctx, conn, tx, wave1); err != nil {
 			return nil, err
 		}
+
 		eligible := make([]string, 0, len(chunk))
 		for _, id := range chunk {
 			if comparisons.MessageContentHash[id] != "" {
 				eligible = append(eligible, id)
 			}
 		}
-		if err := loadPushUsageEventFingerprints(ctx, tx, chunk, comparisons.UsageEventFingerprint); err != nil {
-			return nil, err
-		}
-		chunk = eligible
-		if len(chunk) == 0 {
+		if len(eligible) == 0 {
 			continue
 		}
-		if err := loadPushMessageRoleTimeFingerprints(
-			ctx, tx, chunk, comparisons.MessageRoleTime,
-		); err != nil {
-			return nil, err
+		wave2 := []pgBatchQuery{
+			pushMessageRoleTimeQuery(eligible, comparisons.MessageRoleTime),
+			pushMessageFlagQuery(eligible, comparisons.MessageFlags),
+			pushMessageDialogueQuery(eligible, comparisons.MessageDialogue),
+			pushMessageTokenQuery(eligible, comparisons.MessageTokenFingerprint),
+			pushToolCallFingerprintQuery(eligible, comparisons.ToolCallFingerprint),
+			pushToolResultEventFingerprintQuery(eligible, comparisons.ToolResultFingerprint),
 		}
-		if err := loadPushMessageFlagFingerprints(
-			ctx, tx, chunk, comparisons.MessageFlags,
-		); err != nil {
-			return nil, err
-		}
-		if err := loadPushMessageDialogueFingerprints(ctx, tx, chunk, comparisons.MessageDialogue); err != nil {
-			return nil, err
-		}
-		if err := loadPushMessageTokenFingerprints(
-			ctx, tx, chunk, comparisons.MessageTokenFingerprint,
-		); err != nil {
-			return nil, err
-		}
-		if err := loadPushToolCallFingerprints(
-			ctx, tx, chunk, comparisons.ToolCallFingerprint,
-		); err != nil {
-			return nil, err
-		}
-		if err := loadPushToolResultEventFingerprints(
-			ctx, tx, chunk, comparisons.ToolResultFingerprint,
-		); err != nil {
+		if err := runPGBatchQueries(ctx, conn, tx, wave2); err != nil {
 			return nil, err
 		}
 	}
@@ -419,26 +417,47 @@ func readPushSessionMessageComparisons(
 	return comparisons, nil
 }
 
+func pushFrictionComparisonQuery(
+	sessionIDs []string,
+	out map[string]pushFrictionComparison,
+	owners map[string]pushSessionOwner,
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
+		SELECT id, machine, owner_marker, friction_count, friction_rules_version, friction_hash
+		FROM sessions WHERE id = ANY($1)`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			for rows.Next() {
+				var id string
+				var machine, ownerMarker sql.NullString
+				var friction pushFrictionComparison
+				if err := rows.Scan(&id, &machine, &ownerMarker, &friction.Count, &friction.RulesVersion, &friction.Hash); err != nil {
+					return err
+				}
+				out[id] = friction
+				if owners != nil {
+					owners[id] = pushSessionOwner{
+						Machine:     machine.String,
+						OwnerMarker: ownerMarker.String,
+					}
+				}
+			}
+			return rows.Err()
+		},
+	}
+}
+
 func loadPushFrictionComparisons(
 	ctx context.Context, tx *sql.Tx, sessionIDs []string,
 	out map[string]pushFrictionComparison,
 ) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, friction_count, friction_rules_version, friction_hash
-		FROM sessions WHERE id = ANY($1)`, sessionIDs)
-	if err != nil {
+	if err := runPGBatchQueries(ctx, nil, tx, []pgBatchQuery{
+		pushFrictionComparisonQuery(sessionIDs, out, nil),
+	}); err != nil {
 		return fmt.Errorf("reading pg friction metadata: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var friction pushFrictionComparison
-		if err := rows.Scan(&id, &friction.Count, &friction.RulesVersion, &friction.Hash); err != nil {
-			return err
-		}
-		out[id] = friction
-	}
-	return rows.Err()
+	return nil
 }
 
 // sessionFrictionUnchanged must run before pushSession replaces the metadata.
@@ -461,155 +480,148 @@ func sessionFrictionUnchanged(
 	}), nil
 }
 
-func loadPushMessageContentHashFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushMessageContentHashQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, ordinal, sha256(convert_to(content, 'UTF8')),
 			content_length
 		FROM messages
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, ordinal ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var ordinal, contentLength int
+				var content pushDigest
+				if err := rows.Scan(&sessionID, &ordinal, &content, &contentLength); err != nil {
+					return err
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				fmt.Fprintf(b, "%d|%d|%s;", ordinal, contentLength, content)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var ordinal, contentLength int
-		var content pushDigest
-		if err := rows.Scan(&sessionID, &ordinal, &content, &contentLength); err != nil {
-			return err
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		fmt.Fprintf(b, "%d|%d|%s;", ordinal, contentLength, content)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
-func loadPushMessageRoleTimeFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushMessageRoleTimeQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, ordinal, role, timestamp
 		 FROM messages
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, ordinal ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var ordinal int
+				var role string
+				var timestamp sql.NullTime
+				if err := rows.Scan(&sessionID, &ordinal, &role, &timestamp); err != nil {
+					return err
+				}
+				timestampText := ""
+				if timestamp.Valid {
+					timestampText = pgPushTimestampFingerprintText(
+						FormatISO8601(timestamp.Time),
+					)
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				fmt.Fprintf(
+					b, "%d|%d:%s|%d:%s;",
+					ordinal, len(role), role, len(timestampText), timestampText,
+				)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var ordinal int
-		var role string
-		var timestamp sql.NullTime
-		if err := rows.Scan(&sessionID, &ordinal, &role, &timestamp); err != nil {
-			return err
-		}
-		timestampText := ""
-		if timestamp.Valid {
-			timestampText = pgPushTimestampFingerprintText(
-				FormatISO8601(timestamp.Time),
-			)
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		fmt.Fprintf(
-			b, "%d|%d:%s|%d:%s;",
-			ordinal, len(role), role, len(timestampText), timestampText,
-		)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
-func loadPushMessageFlagFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushMessageFlagQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, ordinal, is_system, has_thinking, has_tool_use,
 			sha256(convert_to(thinking_text, 'UTF8'))
 		 FROM messages
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, ordinal ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var ordinal int
+				var isSystem, hasThinking, hasToolUse bool
+				var thinkingText pushDigest
+				if err := rows.Scan(
+					&sessionID, &ordinal, &isSystem, &hasThinking, &hasToolUse,
+					&thinkingText,
+				); err != nil {
+					return err
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				fmt.Fprintf(
+					b, "%d|%t|%t|%t|%s;", ordinal, isSystem, hasThinking,
+					hasToolUse, thinkingText,
+				)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var ordinal int
-		var isSystem, hasThinking, hasToolUse bool
-		var thinkingText pushDigest
-		if err := rows.Scan(
-			&sessionID, &ordinal, &isSystem, &hasThinking, &hasToolUse,
-			&thinkingText,
-		); err != nil {
-			return err
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		fmt.Fprintf(
-			b, "%d|%t|%t|%t|%s;", ordinal, isSystem, hasThinking,
-			hasToolUse, thinkingText,
-		)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
-func loadPushMessageTokenFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushMessageTokenQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, ordinal, model, reasoning_effort, provider_id, token_usage, context_tokens,
 			output_tokens, has_context_tokens, has_output_tokens,
 			claude_message_id, claude_request_id,
@@ -618,71 +630,69 @@ func loadPushMessageTokenFingerprints(
 		 FROM messages
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, ordinal ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var ordinal, contextTokens, outputTokens int
+				var model, reasoningEffort, providerID, tokenUsage string
+				var hasContextTokens, hasOutputTokens bool
+				var claudeMsgID, claudeReqID string
+				var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
+				var isSidechain, isCompactBoundary bool
+				if err := rows.Scan(
+					&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
+					&outputTokens, &hasContextTokens, &hasOutputTokens,
+					&claudeMsgID, &claudeReqID,
+					&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
+					&isSidechain, &isCompactBoundary,
+				); err != nil {
+					return err
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				fmt.Fprintf(
+					b,
+					"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
+						"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
+					ordinal,
+					len(model), model,
+					len(reasoningEffort), reasoningEffort,
+					len(providerID), providerID,
+					len(tokenUsage), tokenUsage,
+					contextTokens, outputTokens,
+					hasContextTokens, hasOutputTokens,
+					claudeMsgID, claudeReqID,
+					len(srcType), srcType,
+					len(srcSubtype), srcSubtype,
+					len(promptSource), promptSource,
+					len(srcUUID), srcUUID,
+					len(srcParentUUID), srcParentUUID,
+					isSidechain, isCompactBoundary,
+				)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var ordinal, contextTokens, outputTokens int
-		var model, reasoningEffort, providerID, tokenUsage string
-		var hasContextTokens, hasOutputTokens bool
-		var claudeMsgID, claudeReqID string
-		var srcType, srcSubtype, promptSource, srcUUID, srcParentUUID string
-		var isSidechain, isCompactBoundary bool
-		if err := rows.Scan(
-			&sessionID, &ordinal, &model, &reasoningEffort, &providerID, &tokenUsage, &contextTokens,
-			&outputTokens, &hasContextTokens, &hasOutputTokens,
-			&claudeMsgID, &claudeReqID,
-			&srcType, &srcSubtype, &promptSource, &srcUUID, &srcParentUUID,
-			&isSidechain, &isCompactBoundary,
-		); err != nil {
-			return err
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		fmt.Fprintf(
-			b,
-			"%d|%d:%s|%d:%s|%d:%s|%d:%s|%d|%d|%t|%t|%s|%s|"+
-				"%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%t|%t;",
-			ordinal,
-			len(model), model,
-			len(reasoningEffort), reasoningEffort,
-			len(providerID), providerID,
-			len(tokenUsage), tokenUsage,
-			contextTokens, outputTokens,
-			hasContextTokens, hasOutputTokens,
-			claudeMsgID, claudeReqID,
-			len(srcType), srcType,
-			len(srcSubtype), srcSubtype,
-			len(promptSource), promptSource,
-			len(srcUUID), srcUUID,
-			len(srcParentUUID), srcParentUUID,
-			isSidechain, isCompactBoundary,
-		)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
-func loadPushToolCallFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushToolCallFingerprintQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, message_ordinal, call_index, tool_name, category,
 			tool_use_id, sha256(convert_to(COALESCE(input_json, ''), 'UTF8')),
 			COALESCE(skill_name, ''), COALESCE(subagent_session_id, ''),
@@ -692,69 +702,67 @@ func loadPushToolCallFingerprints(
 		 FROM tool_calls
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, message_ordinal ASC, call_index ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var messageOrdinal, callIndex, resultContentLength int
+				var toolName, category, toolUseID string
+				var inputJSON, resultContent, filePath pushDigest
+				var skillName, subagentSessionID string
+				var observedOutcome, observedRepeat, sequenceEnding string
+				if err := rows.Scan(
+					&sessionID, &messageOrdinal, &callIndex, &toolName,
+					&category, &toolUseID, &inputJSON,
+					&skillName, &subagentSessionID, &resultContentLength,
+					&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding,
+				); err != nil {
+					return err
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				db.AppendToolCallFingerprintFields(b, db.ToolCallFingerprintFields{
+					MessageOrdinal:      messageOrdinal,
+					CallIndex:           callIndex,
+					ToolName:            toolName,
+					Category:            category,
+					ToolUseID:           toolUseID,
+					InputValue:          string(inputJSON),
+					SkillName:           skillName,
+					SubagentSessionID:   subagentSessionID,
+					ResultContentLength: resultContentLength,
+					ResultValue:         string(resultContent),
+					FilePathValue:       string(filePath),
+					ObservedOutcome:     observedOutcome,
+					ObservedRepeat:      observedRepeat,
+					SequenceEnding:      sequenceEnding,
+				})
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var messageOrdinal, callIndex, resultContentLength int
-		var toolName, category, toolUseID string
-		var inputJSON, resultContent, filePath pushDigest
-		var skillName, subagentSessionID string
-		var observedOutcome, observedRepeat, sequenceEnding string
-		if err := rows.Scan(
-			&sessionID, &messageOrdinal, &callIndex, &toolName,
-			&category, &toolUseID, &inputJSON,
-			&skillName, &subagentSessionID, &resultContentLength,
-			&resultContent, &filePath, &observedOutcome, &observedRepeat, &sequenceEnding,
-		); err != nil {
-			return err
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		db.AppendToolCallFingerprintFields(b, db.ToolCallFingerprintFields{
-			MessageOrdinal:      messageOrdinal,
-			CallIndex:           callIndex,
-			ToolName:            toolName,
-			Category:            category,
-			ToolUseID:           toolUseID,
-			InputValue:          string(inputJSON),
-			SkillName:           skillName,
-			SubagentSessionID:   subagentSessionID,
-			ResultContentLength: resultContentLength,
-			ResultValue:         string(resultContent),
-			FilePathValue:       string(filePath),
-			ObservedOutcome:     observedOutcome,
-			ObservedRepeat:      observedRepeat,
-			SequenceEnding:      sequenceEnding,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
-// loadPushUsageEventFingerprints sorts each session's encoded records, so
+// pushUsageEventFingerprintQuery sorts each session's encoded records, so
 // the local side must come from db.SortedUsageEventFingerprints with
 // pgUsageEventTimestampFingerprintText.
-func loadPushUsageEventFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushUsageEventFingerprintQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, message_ordinal, source, model, provider_id,
 			input_tokens, output_tokens,
 			cache_creation_input_tokens, cache_read_input_tokens,
@@ -762,74 +770,72 @@ func loadPushUsageEventFingerprints(
 			occurred_at, dedup_key
 		 FROM usage_events
 		WHERE session_id = ANY($1)
-`, sessionIDs)
-	if err != nil {
-		return err
+`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			records := make(map[string][]string, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var ordinal sql.NullInt64
+				var source, model, providerID, costStatus, costSource string
+				var inputTokens, outputTokens int
+				var cacheCreationInputTokens, cacheReadInputTokens int
+				var reasoningTokens int
+				var cost sql.NullInt64
+				var occurredAt sql.NullTime
+				var dedupKey sql.NullString
+				if err := rows.Scan(
+					&sessionID, &ordinal, &source, &model, &providerID,
+					&inputTokens, &outputTokens,
+					&cacheCreationInputTokens, &cacheReadInputTokens,
+					&reasoningTokens, &cost, &costStatus, &costSource,
+					&occurredAt, &dedupKey,
+				); err != nil {
+					return err
+				}
+				occurred := ""
+				if occurredAt.Valid {
+					occurred = FormatISO8601(occurredAt.Time)
+				}
+				record := fmt.Sprintf(
+					"%t|%d|%d:%s|%d:%s|%d:%s|%d|%d|%d|%d|%d|%t|%d|%d:%s|%d:%s|%d:%s|%d:%s;",
+					ordinal.Valid,
+					ordinal.Int64,
+					len(source), source,
+					len(model), model,
+					len(providerID), providerID,
+					inputTokens,
+					outputTokens,
+					cacheCreationInputTokens,
+					cacheReadInputTokens,
+					reasoningTokens,
+					cost.Valid,
+					cost.Int64,
+					len(costStatus), costStatus,
+					len(costSource), costSource,
+					len(occurred), occurred,
+					len(dedupKey.String), dedupKey.String,
+				)
+				records[sessionID] = append(records[sessionID], record)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, events := range records {
+				slices.Sort(events)
+				out[sessionID] = strings.Join(events, "")
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
-
-	records := make(map[string][]string, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var ordinal sql.NullInt64
-		var source, model, providerID, costStatus, costSource string
-		var inputTokens, outputTokens int
-		var cacheCreationInputTokens, cacheReadInputTokens int
-		var reasoningTokens int
-		var cost sql.NullInt64
-		var occurredAt sql.NullTime
-		var dedupKey sql.NullString
-		if err := rows.Scan(
-			&sessionID, &ordinal, &source, &model, &providerID,
-			&inputTokens, &outputTokens,
-			&cacheCreationInputTokens, &cacheReadInputTokens,
-			&reasoningTokens, &cost, &costStatus, &costSource,
-			&occurredAt, &dedupKey,
-		); err != nil {
-			return err
-		}
-		occurred := ""
-		if occurredAt.Valid {
-			occurred = FormatISO8601(occurredAt.Time)
-		}
-		record := fmt.Sprintf(
-			"%t|%d|%d:%s|%d:%s|%d:%s|%d|%d|%d|%d|%d|%t|%d|%d:%s|%d:%s|%d:%s|%d:%s;",
-			ordinal.Valid,
-			ordinal.Int64,
-			len(source), source,
-			len(model), model,
-			len(providerID), providerID,
-			inputTokens,
-			outputTokens,
-			cacheCreationInputTokens,
-			cacheReadInputTokens,
-			reasoningTokens,
-			cost.Valid,
-			cost.Int64,
-			len(costStatus), costStatus,
-			len(costSource), costSource,
-			len(occurred), occurred,
-			len(dedupKey.String), dedupKey.String,
-		)
-		records[sessionID] = append(records[sessionID], record)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, events := range records {
-		slices.Sort(events)
-		out[sessionID] = strings.Join(events, "")
-	}
-	return nil
 }
 
-func loadPushToolResultEventFingerprints(
-	ctx context.Context,
-	tx *sql.Tx,
+func pushToolResultEventFingerprintQuery(
 	sessionIDs []string,
 	out map[string]string,
-) error {
-	rows, err := tx.QueryContext(ctx, `
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `
 		SELECT session_id, tool_call_message_ordinal, call_index, event_index,
 			COALESCE(tool_use_id, ''), COALESCE(agent_id, ''),
 			COALESCE(subagent_session_id, ''), source, status,
@@ -837,62 +843,97 @@ func loadPushToolResultEventFingerprints(
 		 FROM tool_result_events
 		WHERE session_id = ANY($1)
 		ORDER BY session_id, tool_call_message_ordinal ASC, call_index ASC, event_index ASC
-	`, sessionIDs)
-	if err != nil {
-		return err
+	`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var sessionID string
+				var messageOrdinal, callIndex, eventIndex, contentLength int
+				var toolUseID, agentID, subagentSessionID string
+				var source, status string
+				var content pushDigest
+				var timestamp sql.NullTime
+				if err := rows.Scan(
+					&sessionID, &messageOrdinal, &callIndex, &eventIndex,
+					&toolUseID, &agentID, &subagentSessionID,
+					&source, &status, &content, &contentLength, &timestamp,
+				); err != nil {
+					return err
+				}
+				b := builders[sessionID]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[sessionID] = b
+				}
+				timestampText := ""
+				if timestamp.Valid {
+					timestampText = FormatISO8601(timestamp.Time)
+				}
+				toolUseID = db.SanitizeUTF8(toolUseID)
+				agentID = db.SanitizeUTF8(agentID)
+				subagentSessionID = db.SanitizeUTF8(subagentSessionID)
+				source = db.SanitizeUTF8(source)
+				status = db.SanitizeUTF8(status)
+				fmt.Fprintf(
+					b,
+					"%d|%d|%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%s|%d:%s;",
+					messageOrdinal, callIndex, eventIndex,
+					len(toolUseID), toolUseID,
+					len(agentID), agentID,
+					len(subagentSessionID), subagentSessionID,
+					len(source), source,
+					len(status), status,
+					contentLength,
+					content,
+					len(timestampText), timestampText,
+				)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for sessionID, b := range builders {
+				out[sessionID] = b.String()
+			}
+			return nil
+		},
 	}
-	defer rows.Close()
+}
 
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var sessionID string
-		var messageOrdinal, callIndex, eventIndex, contentLength int
-		var toolUseID, agentID, subagentSessionID string
-		var source, status string
-		var content pushDigest
-		var timestamp sql.NullTime
-		if err := rows.Scan(
-			&sessionID, &messageOrdinal, &callIndex, &eventIndex,
-			&toolUseID, &agentID, &subagentSessionID,
-			&source, &status, &content, &contentLength, &timestamp,
-		); err != nil {
-			return err
-		}
-		b := builders[sessionID]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[sessionID] = b
-		}
-		timestampText := ""
-		if timestamp.Valid {
-			timestampText = FormatISO8601(timestamp.Time)
-		}
-		toolUseID = db.SanitizeUTF8(toolUseID)
-		agentID = db.SanitizeUTF8(agentID)
-		subagentSessionID = db.SanitizeUTF8(subagentSessionID)
-		source = db.SanitizeUTF8(source)
-		status = db.SanitizeUTF8(status)
-		fmt.Fprintf(
-			b,
-			"%d|%d|%d|%d:%s|%d:%s|%d:%s|%d:%s|%d:%s|%d|%s|%d:%s;",
-			messageOrdinal, callIndex, eventIndex,
-			len(toolUseID), toolUseID,
-			len(agentID), agentID,
-			len(subagentSessionID), subagentSessionID,
-			len(source), source,
-			len(status), status,
-			contentLength,
-			content,
-			len(timestampText), timestampText,
-		)
+func pushMessageDialogueQuery(
+	sessionIDs []string,
+	out map[string]string,
+) pgBatchQuery {
+	return pgBatchQuery{
+		sql: `SELECT session_id, ordinal, sha256(convert_to(dialogue_text, 'UTF8'))
+        FROM messages WHERE session_id = ANY($1) AND dialogue_text IS NOT NULL
+        ORDER BY session_id, ordinal`,
+		args: []any{sessionIDs},
+		scan: func(rows pgRows) error {
+			builders := make(map[string]*strings.Builder, len(sessionIDs))
+			for rows.Next() {
+				var id string
+				var dialogue pushDigest
+				var ordinal int
+				if err := rows.Scan(&id, &ordinal, &dialogue); err != nil {
+					return err
+				}
+				b := builders[id]
+				if b == nil {
+					b = &strings.Builder{}
+					builders[id] = b
+				}
+				fmt.Fprintf(b, "%d|%s;", ordinal, dialogue)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			for id, b := range builders {
+				out[id] = b.String()
+			}
+			return nil
+		},
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for sessionID, b := range builders {
-		out[sessionID] = b.String()
-	}
-	return nil
 }
 
 func localToolResultEventPGFingerprint(ctx context.Context,
@@ -931,38 +972,6 @@ func pgUsageEventTimestampFingerprintText(value string) string {
 		return value
 	}
 	return normalized
-}
-
-func loadPushMessageDialogueFingerprints(ctx context.Context, tx *sql.Tx, sessionIDs []string, out map[string]string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id, ordinal, sha256(convert_to(dialogue_text, 'UTF8'))
-        FROM messages WHERE session_id = ANY($1) AND dialogue_text IS NOT NULL
-        ORDER BY session_id, ordinal`, sessionIDs)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	builders := make(map[string]*strings.Builder, len(sessionIDs))
-	for rows.Next() {
-		var id string
-		var dialogue pushDigest
-		var ordinal int
-		if err := rows.Scan(&id, &ordinal, &dialogue); err != nil {
-			return err
-		}
-		b := builders[id]
-		if b == nil {
-			b = &strings.Builder{}
-			builders[id] = b
-		}
-		fmt.Fprintf(b, "%d|%s;", ordinal, dialogue)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for id, b := range builders {
-		out[id] = b.String()
-	}
-	return nil
 }
 
 // pushDigest accepts PostgreSQL bytea and CockroachDB hexadecimal text.

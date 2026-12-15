@@ -9,8 +9,8 @@
   import TranscriptViewMenu from "./TranscriptViewMenu.svelte";
 
   // Controls that act on the open transcript: what it shows, whether it
-  // follows new messages, and its order. They sit beside the session title
-  // on wide screens and in the top bar on narrow ones.
+  // follows new messages, and its order. SessionBreadcrumb places them in
+  // the session header.
 </script>
 
 <span class="transcript-controls">

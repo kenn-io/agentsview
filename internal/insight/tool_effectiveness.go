@@ -263,7 +263,7 @@ func buildToolEffectivenessPrompt(
 		return "", ev, ErrNoCitableMessages
 	}
 
-	rows := ingest.ExtractToolCallRows(in.msgs)
+	rows := signals.ProviderCalls(ingest.ExtractToolCallRows(in.msgs))
 	observed := signals.ExtractToolSequences(rows, parser.TerminationComplete(in.sess.TerminationStatus))
 	states := recordToolCalls(&ev, rows, observed)
 	kept, omissions := fitToolEvidence(&ev, rows, states, budget)

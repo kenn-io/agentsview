@@ -26,6 +26,7 @@ type ReportingExportOptions struct {
 	SchemaVersion int
 	ProjectKeys   []string
 	Bucket        string
+	StartFolders  []string
 
 	// afterSnapshot is a deterministic test seam for proving that every source
 	// read uses the transaction established before this callback.
@@ -43,6 +44,7 @@ type ReportingDigestExportOptions struct {
 	SchemaVersion int
 	ProjectKeys   []string
 	Bucket        string
+	StartFolders  []string
 
 	afterSnapshot   func()
 	afterSourceLoad func(reportingSourceLoadStats)
@@ -83,6 +85,7 @@ func (db *DB) loadReportingExportSnapshot(
 	schemaVersion int,
 	byMachine bool,
 	projectKeys []string,
+	startFolders []string,
 	afterSnapshot func(),
 	afterSourceLoad func(reportingSourceLoadStats),
 ) (reportingExportSource, error) {
@@ -105,7 +108,7 @@ func (db *DB) loadReportingExportSnapshot(
 	}
 
 	source, err := db.loadReportingExportSource(
-		ctx, tx, start, end, schemaVersion, projectKeys,
+		ctx, tx, start, end, schemaVersion, projectKeys, startFolders,
 	)
 	if err != nil {
 		return reportingExportSource{}, err
@@ -179,7 +182,7 @@ func (db *DB) ExportReportingDay(
 	end := date.Add(time.Duration(hourCount) * time.Hour)
 	source, err := db.loadReportingExportSnapshot(
 		ctx, date, end, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -241,7 +244,7 @@ func (db *DB) ExportReportingDigest(
 
 	source, err := db.loadReportingExportSnapshot(
 		ctx, from, unionEnd, schemaVersion, opts.ByMachine, opts.ProjectKeys,
-		opts.afterSnapshot, opts.afterSourceLoad,
+		opts.StartFolders, opts.afterSnapshot, opts.afterSourceLoad,
 	)
 	if err != nil {
 		return nil, err
@@ -371,7 +374,7 @@ func reportingHoursFromSource(
 			start := date.Add(time.Duration(key.index) * time.Hour)
 			part := quietReportingHour(start, schemaVersion, bucket)
 			part.BucketSeconds = int(bucket / time.Second)
-			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil)
+			part.Joint, err = jointReportingHour(start, bucket, nil, nil, rows, nil, nil, nil, nil, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -454,6 +457,20 @@ func reportingHoursFromMachineSource(
 	for _, session := range allSessions {
 		sessionByID[session.SessionID] = session
 	}
+	// A session started here when it belongs to this installation and its
+	// saved start folder is one of the requested folders.
+	var startedHere func(id string) bool
+	if source.startedInFolder != nil {
+		localMachineID := source.machineID("local", schemaVersion)
+		if source.reportingMachineID != "" {
+			localMachineID = source.reportingMachineID
+		}
+		startedHere = func(id string) bool {
+			session, ok := sessionByID[id]
+			return ok && source.sessionOrigin(session, schemaVersion) == localMachineID && source.startedInFolder[id]
+		}
+	}
+	copies := usage
 	usage, err = finalizeReportingUsage(
 		query, usage, sessionByID,
 	)
@@ -478,8 +495,8 @@ func reportingHoursFromMachineSource(
 	var groupLabels map[string]string
 	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
-		if schemaVersion == export.ReportingTouchSchemaVersion {
-			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.repoRootKeys, source.replies, source.archiveScope, source.localProjectKeys)
+		if export.IsTouchReportingSchema(schemaVersion) {
+			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.replies, source.archiveScope, source.localProjectKeys)
 		} else {
 			projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
 		}
@@ -487,12 +504,16 @@ func reportingHoursFromMachineSource(
 		for i := range sessions {
 			sessions[i] = sessionByID[sessions[i].SessionID]
 		}
-		if schemaVersion != export.ReportingTouchSchemaVersion {
+		if !export.IsTouchReportingSchema(schemaVersion) {
 			sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
 		}
 		for i := range sessions {
 			sessions[i].ProjectKey = export.ProjectKeyForEntry(projects[sessions[i].Project])
 		}
+	}
+	var uncertainSnapshots map[reportingSnapshot]bool
+	if startedHere != nil {
+		uncertainSnapshots = uncertainReportingSnapshots(query, copies, sessionByID, startedHere)
 	}
 	activityIDs := reportingSessionIDSet(ids)
 	activityUsage := reportingActivityUsage(usage, activityIDs)
@@ -517,12 +538,23 @@ func reportingHoursFromMachineSource(
 	for _, key := range projectKeys {
 		selectedProjects[key] = true
 	}
-	if schemaVersion == export.ReportingTouchSchemaVersion && len(projectKeys) > 0 {
+	if export.IsTouchReportingSchema(schemaVersion) && len(projectKeys) > 0 {
 		_, scopedCandidates, scopedUsage, virtual := virtualReportingContributions(query, sessionByID, dayCandidates, activityUsage, replies, selectedProjects)
 		firstSeen = scopedReplyFirstSeen(date, end, sessionByID, virtual, scopedCandidates, scopedUsage, groupLabels)
 	}
 	candidateStartsAt := func(c activity.IntervalCandidate, at time.Time) int {
 		return c.Start.Compare(at)
+	}
+	// A virtual session (one reply charged to a touched project) counts only
+	// for its own project.
+	startedFor := func(byID map[string]activity.SessionMeta) func(string) bool {
+		if startedHere == nil {
+			return nil
+		}
+		return func(id string) bool {
+			original, _, virtual := strings.Cut(id, "\x00")
+			return startedHere(original) && (!virtual || byID[id].Project == sessionByID[original].Project)
+		}
 	}
 	for i := range hours {
 		if err := ctx.Err(); err != nil {
@@ -538,7 +570,7 @@ func reportingHoursFromMachineSource(
 		}
 		hourSessions, hourCandidates, hourUsage, hourActivityUsage := sessions, candidates, usage, activityUsage
 		hourByID, hourReferences := sessionByID, references
-		if schemaVersion == export.ReportingTouchSchemaVersion {
+		if export.IsTouchReportingSchema(schemaVersion) {
 			// One attributed pass: each reply's contributions run under a
 			// virtual session per charged project.
 			hourQuery := query
@@ -604,11 +636,23 @@ func reportingHoursFromMachineSource(
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys)
+			started := startedFor(hourByID)
+			if started != nil {
+				uncertainSessions := make(map[string]bool)
+				for _, row := range hourUsage {
+					at, parseErr := parseTimestamp(row.Timestamp)
+					if parseErr == nil && !at.Before(hourStart) && at.Before(hourEnd) && uncertainSnapshots[reportingSnapshot{row.ClaudeMessageID, row.ClaudeRequestID}] {
+						uncertainSessions[row.SessionID] = true
+					}
+				}
+				originalStarted := started
+				started = func(id string) bool { return !uncertainSessions[id] && originalStarted(id) }
+			}
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys, started)
 			if err != nil {
 				return nil, err
 			}
-			if schemaVersion == export.ReportingTouchSchemaVersion {
+			if export.IsTouchReportingSchema(schemaVersion) {
 				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, references, selectedProjects, candidates, usage, source, machine, touchHours[i])
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
@@ -616,6 +660,37 @@ func reportingHoursFromMachineSource(
 		hours[i] = hour
 	}
 	return hours, nil
+}
+
+type reportingSnapshot struct{ message, request string }
+
+// uncertainReportingSnapshots finds shared Claude snapshots that cannot support
+// a start-folder marker. Accounting keeps one transcript's row, so every copy
+// in range, including discarded ones, must have started in a requested folder
+// and belong to the same project.
+func uncertainReportingSnapshots(
+	query activity.Query, copies []activity.UsageRow,
+	sessionByID map[string]activity.SessionMeta, startedHere func(string) bool,
+) map[reportingSnapshot]bool {
+	uncertain := make(map[reportingSnapshot]bool)
+	projects := make(map[reportingSnapshot]string)
+	for _, row := range copies {
+		at, err := parseTimestamp(row.Timestamp)
+		if row.ClaudeMessageID == "" || err != nil || at.Before(query.RangeStart) || !at.Before(query.EffectiveEnd) || !at.Before(query.RangeEnd) {
+			continue
+		}
+		key := reportingSnapshot{row.ClaudeMessageID, row.ClaudeRequestID}
+		project := sessionByID[row.SessionID].Project
+		if first, seen := projects[key]; !seen {
+			projects[key] = project
+		} else if first != project {
+			uncertain[key] = true
+		}
+		if !startedHere(row.SessionID) {
+			uncertain[key] = true
+		}
+	}
+	return uncertain
 }
 
 func (db *DB) reportingUsageSessionsFrom(

@@ -431,14 +431,14 @@ func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
 			metrics := &reconciliationRuntimeMetrics{}
 			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
 
-			require.ErrorContains(t, reconcile(ctx), "failed processing page: 1 failures")
+			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			requireGroupedChildParent(t, database, true,
 				"an unrelated unreadable source must not block the pending link")
 			assert.Equal(t, []string{"sessions"}, emitter.got())
 			if !grouped {
 				assert.Equal(t, 1, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			}
-			require.ErrorContains(t, reconcile(ctx), "failed processing page: 1 failures")
+			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			if grouped {
 				assert.Equal(t, 1, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses)
 			} else {

@@ -15,6 +15,8 @@ import type {
   DbProjectInfo as ProjectInfo,
   DbAgentInfo as AgentInfo,
 } from "../api/generated/index.js";
+import { BRANCH_LIST_SEP } from "../branchFilters.js";
+import { toggleListValue } from "../utils/lists.js";
 import { sync } from "./sync.svelte.js";
 import { events } from "./events.svelte.js";
 import { starred } from "./starred.svelte.js";
@@ -52,6 +54,7 @@ import {
   sessionLookupPartial,
 } from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
+import { panelReads } from "../utils/limit.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -72,7 +75,6 @@ type MachineResolution = {
 };
 
 const SESSION_PAGE_SIZE = 500;
-const SIDEBAR_HYDRATION_CONCURRENCY = 6;
 const LIVE_REFRESH_DEBOUNCE_MS = 300;
 const SAFETY_NET_REFRESH_MS = 5 * 60 * 1000;
 const RECENTLY_DELETED_TTL_MS = 10_000;
@@ -141,8 +143,6 @@ class SessionsStore {
   private machineResolution = $state<MachineResolution | null>(null);
   private sidebarHydrationInflightByVersion = new Map<number, Map<string, Promise<void>>>();
   private sidebarHydrationEpochByVersion = new Map<number, number>();
-  private sidebarHydrationQueue: Array<() => void> = [];
-  private sidebarHydrationActive = 0;
   private sidebarConsumers = 0;
   private sidebarLoadPromise: Promise<void> | null = null;
   private sidebarLoadSignature: string | null = null;
@@ -220,6 +220,7 @@ class SessionsStore {
       project: f.project || undefined,
       exclude_project: exclude,
       machine: f.machine || undefined,
+      git_branch: f.branch || undefined,
       agent: f.agent || undefined,
       termination: f.termination || undefined,
       date: f.date || undefined,
@@ -489,6 +490,7 @@ class SessionsStore {
     }
   }
 
+  /** Visible rows share the background read limit, ahead of dashboard panels. */
   async hydrateVisibleSessions(ids: string[], version: number = this.sidebarIndexVersion) {
     const uniqueIds = [...new Set(ids)];
     const cache = this.hydratedSessionsByVersion.get(version) ?? new Map<string, Session>();
@@ -505,7 +507,7 @@ class SessionsStore {
         const existing = inflight.get(id);
         if (existing) return existing;
 
-        const promise = this.runSidebarHydration(async () => {
+        const request = async () => {
           if (signal.aborted) return;
           try {
             const hydrated = await SessionsService.getApiV1SessionsById({ id }, { signal });
@@ -531,30 +533,18 @@ class SessionsStore {
             ) {
               this.markActiveSessionMissing(id, err);
             }
-          } finally {
-            inflight.delete(id);
           }
-        });
+        };
+        const promise = panelReads
+          .run(request, signal, { front: true })
+          .catch((err: unknown) => {
+            if (!signal.aborted) throw err;
+          })
+          .finally(() => inflight.delete(id));
         inflight.set(id, promise);
         return promise;
       }),
     );
-  }
-
-  private async runSidebarHydration(task: () => Promise<void>): Promise<void> {
-    if (this.sidebarHydrationActive >= SIDEBAR_HYDRATION_CONCURRENCY) {
-      await new Promise<void>((resolve) => {
-        this.sidebarHydrationQueue.push(resolve);
-      });
-    }
-
-    this.sidebarHydrationActive++;
-    try {
-      await task();
-    } finally {
-      this.sidebarHydrationActive--;
-      this.sidebarHydrationQueue.shift()?.();
-    }
   }
 
   private invalidateHydratedSessionDetails() {
@@ -1147,6 +1137,25 @@ class SessionsStore {
       : [this.filters.machine];
   }
 
+  setBranchFilters(values: string[]) {
+    this.filters.branch = values.join(BRANCH_LIST_SEP);
+    this.setActiveSession(null);
+    void this.load();
+  }
+
+  toggleBranchFilter(token: string) {
+    this.setBranchFilters(
+      toggleListValue(this.filters.branch, token, BRANCH_LIST_SEP)
+        .split(BRANCH_LIST_SEP)
+        .filter(Boolean),
+    );
+  }
+
+  get selectedBranches(): string[] {
+    if (!this.filters.branch) return [];
+    return this.filters.branch.split(BRANCH_LIST_SEP);
+  }
+
   setAgentFilter(agent: string) {
     if (this.filters.agent === agent) {
       this.filters.agent = "";
@@ -1293,6 +1302,7 @@ class SessionsStore {
     const f = this.filters;
     return !!(
       f.machine ||
+      f.branch ||
       f.agent ||
       f.termination ||
       f.recentlyActive ||
@@ -1654,7 +1664,6 @@ class SessionsStore {
         (this.sidebarHydrationEpochByVersion.get(version) ?? 0) + 1,
       );
     }
-    for (const resume of this.sidebarHydrationQueue.splice(0)) resume();
   }
 
   dispose() {

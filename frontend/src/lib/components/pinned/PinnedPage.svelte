@@ -183,6 +183,7 @@
                 >
                   {@html renderMarkdown(pin.content, {
                     renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+                    fileLinksAsText: true,
                   })}
                 </div>
               {:else}
@@ -363,6 +364,9 @@
     border: 1px solid var(--border-muted);
     border-radius: 4px;
     padding: 0.15em 0.4em;
+  }
+  .pin-content-full :global(code.file-link-target) {
+    color: var(--text-muted);
   }
   .pin-content-full :global(pre:not(.unknown-xml-block)) {
     background: var(--code-bg);

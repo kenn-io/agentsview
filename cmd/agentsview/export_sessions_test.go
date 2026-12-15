@@ -1385,7 +1385,7 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 	seedExportSessionsArchive(t)
 	cursor := firstExportSessionsCursor(t)
 
-	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"schema-version", "8"}} {
+	for _, tc := range []struct{ flag, value string }{{"project", "alpha"}, {"start-folder", "/work/a"}, {"schema-version", "8"}} {
 		t.Run(tc.flag, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--"+tc.flag, tc.value)
 			require.Error(t, err)
@@ -1395,6 +1395,33 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 			assert.Contains(t, err.Error(), "--cursor cannot be combined with --"+tc.flag)
 		})
 	}
+}
+
+func TestExportSessionsStartFolderFilter(t *testing.T) {
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folder", "")
+	require.ErrorContains(t, err, "--start-folder cannot be empty")
+	database := seedExportSessionsArchive(t)
+	const host = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
+	for _, session := range []db.Session{
+		{ID: "comma", Machine: host, StartCwd: "/work/a,one"},
+		{ID: "second", Machine: host, StartCwd: "/work/b"},
+	} {
+		session.Project = "alpha"
+		session.Agent = "codex"
+		session.StartedAt = dbtest.Ptr("2026-06-01T09:30:00Z")
+		session.MessageCount = 2
+		session.UserMessageCount = 2
+		insertExportSessionsTestSession(t, database, session)
+	}
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--start-folder", "/work/a,one", "--start-folder", "/work/b")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	var ids []string
+	for _, row := range decodeExportSessionsDocument(t, stdout).Sessions {
+		ids = append(ids, row.ID)
+	}
+	assert.ElementsMatch(t, []string{"comma", "second"}, ids)
 }
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
@@ -1844,8 +1871,9 @@ func TestExportSessionsFields(t *testing.T) {
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "host-new", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/new", Cwd: "/work/new", StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2}))
-	require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: "host-new", Project: "alpha", Machine: host, RootPath: "/work/new", RepositoryPath: "/work/new"}))
+	root := filepath.ToSlash(filepath.Join(filepath.VolumeName(t.TempDir())+string(filepath.Separator), "work", "new"))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "host-new", Project: "alpha", Machine: host, Agent: "grok", StartCwd: root, Cwd: root, StartedAt: dbtest.Ptr("2026-06-02T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T10:10:00Z"), MessageCount: 2, UserMessageCount: 2}))
+	require.NoError(t, database.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{SessionID: "host-new", Project: "alpha", Machine: host, RootPath: root, RepositoryPath: root, PathExact: true}))
 	insertExportSessionsTestSession(t, database, db.Session{ID: "foreign", Project: "alpha", Machine: "fedcba9876543210fedcba9876543210", Agent: "codex", StartCwd: "/elsewhere", StartedAt: dbtest.Ptr("2026-06-02T11:00:00Z"), EndedAt: dbtest.Ptr("2026-06-02T11:10:00Z"), MessageCount: 2, UserMessageCount: 2})
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions",
 		"--format", "ndjson", "--all", "--fields", "last_activity_at,id,start_folder,project_root",
@@ -1860,9 +1888,11 @@ func TestExportSessionsFields(t *testing.T) {
 	assert.NotContains(t, meta, "pricing", "pricing describes model_usage, which was not requested")
 	assert.NotContains(t, meta, "projects", "projects describe project, which was not requested")
 	assert.Contains(t, meta, "cursor")
+	rootJSON, err := json.Marshal(root)
+	require.NoError(t, err)
 	assert.Equal(t, []string{
 		`{"id":"foreign","last_activity_at":"2026-06-02T11:10:00Z"}`,
-		`{"id":"host-new","start_folder":"/work/new","project_root":"/work/new","last_activity_at":"2026-06-02T10:10:00Z"}`,
+		fmt.Sprintf(`{"id":"host-new","start_folder":%s,"project_root":%s,"last_activity_at":"2026-06-02T10:10:00Z"}`, rootJSON, rootJSON),
 		`{"id":"alpha-new","last_activity_at":"2026-06-01T10:10:00Z"}`,
 		`{"id":"alpha-old","last_activity_at":"2026-06-01T09:10:00Z"}`,
 	}, lines[1:])

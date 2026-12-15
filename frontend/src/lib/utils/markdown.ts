@@ -10,6 +10,7 @@ import {
 // kit-ui-check-ignore: app renderer sanitizes the custom marked output above; migrating to kit-ui createMarkdownRenderer needs a dedicated behavior-preserving pass.
 import DOMPurify from "dompurify";
 import { LRUCache } from "./cache.js";
+import { replaceFileLinks } from "./file-links.js";
 import { escapeHtml as escapeHTML } from "@kenn-io/kit-ui";
 import { AssetsService } from "../api/generated/index.js";
 
@@ -783,7 +784,7 @@ function createParser(renderUnknownXmlBlocksAsPreformatted: boolean): Marked {
 const parser = createParser(false);
 const preformattedParser = createParser(true);
 
-type RenderCacheEntry = [string | undefined, string | undefined];
+type RenderCacheEntry = (string | undefined)[];
 
 const cache = new LRUCache<string, RenderCacheEntry>(6000);
 
@@ -972,6 +973,17 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
+  /** Show links that name files as plain code instead of links. */
+  fileLinksAsText?: boolean;
+}
+
+function showFileLinksAsText(html: string): string {
+  // A template parses without loading anything. File links are replaced before
+  // sanitizing, which would drop `file:`, drive-path, and `name:line` targets.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  replaceFileLinks(template.content);
+  return template.innerHTML;
 }
 
 export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}): string {
@@ -979,7 +991,8 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
 
   const renderUnknownXmlBlocksAsPreformatted =
     options.renderUnknownXmlBlocksAsPreformatted === true;
-  const modeIndex = renderUnknownXmlBlocksAsPreformatted ? 1 : 0;
+  const fileLinksAsText = options.fileLinksAsText === true;
+  const modeIndex = (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (fileLinksAsText ? 2 : 0);
   const cached = cache.get(text)?.[modeIndex];
   if (cached !== undefined) return cached;
 
@@ -987,9 +1000,9 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
   const html = markdownParser.parser(resolved) as string;
-  const safe = DOMPurify.sanitize(html);
+  const safe = DOMPurify.sanitize(fileLinksAsText ? showFileLinksAsText(html) : html);
 
-  const entry: RenderCacheEntry = cache.get(text) ?? [undefined, undefined];
+  const entry: RenderCacheEntry = cache.get(text) ?? [];
   entry[modeIndex] = safe;
   cache.set(text, entry);
   return safe;
