@@ -213,6 +213,12 @@ func inspectDoctorAgentSetup(ctx context.Context, client doctorMemoryClientStatu
 	client.Hook = doctorMemoryComponentStatus{}
 	for i := range report.Rows {
 		row := &report.Rows[i]
+		if row.Piece == "hooks" && row.State == agentsetup.StateForeign {
+			// Kit's foreign reason and advice can contain the command or config path.
+			row.Reason = foreignMemoryHookReason
+			row.NextStep = ""
+			row.ConfigPath = ""
+		}
 		if row.Piece == "mcp agentsview" {
 			row.ConfigPath = ""
 			if row.State == agentsetup.StateFailed || row.State == agentsetup.StateUnknown {
