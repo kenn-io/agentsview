@@ -9024,11 +9024,13 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
+	// Cancel once the batch commits, as a shutdown arriving mid-pass does.
 	stats := engine.collectAndBatchWithOptions(
 		ctx, results, 1, 1, nil, syncWriteDefault,
-		collectAndBatchOptions{observeResult: func(syncJob) { cancel() }},
+		collectAndBatchOptions{afterWrite: cancel},
 	)
 
+	require.Error(t, ctx.Err(), "the pass must be canceled before its post-write links")
 	assert.Equal(t, 1, stats.Synced)
 	linked, err := database.GetSession(t.Context(), "link-child")
 	require.NoError(t, err)
@@ -9045,6 +9047,95 @@ func TestCollectAndBatchCompletesPostWriteLinksAfterCancellation(t *testing.T) {
 		"SELECT count(*) FROM subagent_parent_repair_queue",
 	).Scan(&queued))
 	assert.Zero(t, queued)
+}
+
+func TestCollectAndBatchCancellationStartsNoNewWrite(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	dir := t.TempDir()
+	results := make(chan syncJob, 2)
+	for _, id := range []string{"collected-one", "collected-two"} {
+		path := filepath.Join(dir, id+".jsonl")
+		results <- syncJob{
+			results: []parser.ParseResult{{
+				Session: parser.ParsedSession{
+					ID: id, Project: "project", Machine: "local",
+					Agent: parser.AgentZencoder,
+					File:  parser.FileInfo{Path: path, Size: 1, Mtime: 1},
+				},
+			}},
+			agent: parser.AgentZencoder, path: path, machine: "local",
+		}
+	}
+	close(results)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// Both results are collected but unwritten when the pass is canceled, as
+	// when a daemon receives SIGTERM mid-sync. Writing them would hold
+	// shutdown for a whole batch.
+	observed := 0
+	stats := engine.collectAndBatchWithOptions(
+		ctx, results, 2, 2, nil, syncWriteDefault,
+		collectAndBatchOptions{observeResult: func(syncJob) {
+			observed++
+			if observed == 2 {
+				cancel()
+			}
+		}},
+	)
+
+	assert.True(t, stats.Aborted)
+	assert.Zero(t, stats.Synced)
+	for _, id := range []string{"collected-one", "collected-two"} {
+		session, err := database.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		assert.Nil(t, session, "a canceled pass must leave %s to the next pass", id)
+	}
+}
+
+func TestCollectAndBatchCancellationDoesNotSkipCacheUnwrittenContainer(t *testing.T) {
+	t.Parallel()
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	// A container source is skip-cached only after its member writes commit.
+	// Its member has no baseline source, so only the write outcome can keep
+	// the cache entry back.
+	containerPath := filepath.Join(t.TempDir(), "state.vscdb")
+	results := make(chan syncJob, 1)
+	results <- syncJob{
+		results: []parser.ParseResult{{
+			Session: parser.ParsedSession{
+				ID: "container-member", Project: "project", Machine: "local",
+				Agent: parser.AgentZencoder,
+			},
+		}},
+		cacheAfterWrite: true,
+		mtime:           7,
+		agent:           parser.AgentZencoder, path: containerPath, machine: "local",
+	}
+	close(results)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	stats := engine.collectAndBatchWithOptions(
+		ctx, results, 1, 1, nil, syncWriteDefault,
+		collectAndBatchOptions{observeResult: func(syncJob) { cancel() }},
+	)
+
+	assert.True(t, stats.Aborted)
+	session, err := database.GetSession(t.Context(), "container-member")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	engine.skipMu.RLock()
+	_, cached := engine.skipCache[containerPath]
+	engine.skipMu.RUnlock()
+	assert.False(t, cached, "an unwritten container must sync again on the next pass")
 }
 
 func TestShouldSkipByPathWithRewriter(t *testing.T) {

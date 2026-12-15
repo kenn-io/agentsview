@@ -559,7 +559,7 @@ func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
 		"unchanged polling must not scan archive-wide spawn edges")
 }
 
-func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
+func TestCanceledChangedPathBatchLeavesCollectedSourceToNextPoll(t *testing.T) {
 	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		name := "plan"
@@ -626,20 +626,19 @@ func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
 				cancel()
 				require.ErrorIs(t, <-done, context.Canceled)
 				require.True(t, engine.LastSyncStats().Aborted)
-				require.Equal(t, 1, engine.LastSyncStats().Synced)
-				var edgeCount int
-				require.NoError(t, database.Reader().QueryRow(t.Context(), `
-					SELECT count(*) FROM tool_calls
-					WHERE session_id='parent' AND subagent_session_id='agent-child'
-				`).Scan(&edgeCount))
-				require.Equal(t, 1, edgeCount, "cancellation must preserve the committed spawn edge")
+				// Cancellation starts no new write, so the collected parent is
+				// left unwritten and must not be skip-cached.
+				require.Zero(t, engine.LastSyncStats().Synced)
+				parent, err := database.GetSession(t.Context(), "parent")
+				require.NoError(t, err)
+				require.Nil(t, parent)
 				require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), []ProviderRootsGroup{
 					{Agent: parser.AgentClaude, Roots: []string{root}},
 				}))
 				child, err := database.GetSession(t.Context(), "agent-child")
 				require.NoError(t, err)
 				require.NotNil(t, child)
-				assert.Equal(t, new("parent"), child.ParentSessionID, "an unchanged poll must finish links from the canceled batch")
+				assert.Equal(t, new("parent"), child.ParentSessionID, "the next poll must write the parent the canceled batch left and link its child")
 			})
 		})
 	}

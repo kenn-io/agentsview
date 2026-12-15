@@ -9228,12 +9228,32 @@ func (e *Engine) collectAndBatchWithOptions(
 					}
 				}
 			} else {
+				writeCtx := completionCtx
+				if !e.discardWritesOnCancel {
+					// Finish the transaction in flight when the pass is
+					// canceled, but start no more, so shutdown waits for one
+					// transaction instead of the whole batch.
+					writeCtx = withSessionWriteStop(completionCtx, ctx.Done())
+				}
 				outcome = e.writeBatchWithOutcomeContext(
-					completionCtx, pending, writeMode, false,
+					writeCtx, pending, writeMode, false,
 				)
 			}
 			if ctx.Err() != nil && e.discardWritesOnCancel {
 				return
+			}
+			// A canceled write leaves rows unwritten without failing them.
+			// Their sources must not be skip-cached, or no later pass would
+			// write them.
+			writeStopped := false
+			if ctx.Err() != nil {
+				for i := range pending {
+					if i >= len(outcome.resolved) || !outcome.resolved[i] {
+						writeStopped = true
+						stats.Aborted = true
+						break
+					}
+				}
 			}
 			// Claude can emit several session rows from one DAG transcript.
 			// Those rows are initially written below the current data version,
@@ -9298,7 +9318,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				log.Printf("baseline parsed session sources: %v", baselineErr)
 				outcome.failedSessions++
 			}
-			if outcome.failedSessions == 0 && outcome.cwdFiltered == 0 {
+			if outcome.failedSessions == 0 && outcome.cwdFiltered == 0 && !writeStopped {
 				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 					tracker.stageCacheWrites(pendingCacheWrites)
 				} else {
@@ -12623,7 +12643,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		written:  make([]bool, len(batch)),
 		resolved: make([]bool, len(batch)),
 	}
-	if ctx.Err() != nil {
+	if sessionWritesStopped(ctx) {
 		return outcome
 	}
 	var err error
@@ -12663,7 +12683,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		outcome.failedSessions = len(batch)
 		return outcome
 	}
-	if ctx.Err() != nil {
+	if sessionWritesStopped(ctx) {
 		return outcome
 	}
 	if writeMode == syncWriteBulk || writeMode == syncWriteBatched || writeMode == syncWriteFirstImport || e.discardWritesOnCancel {
@@ -12676,7 +12696,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.resolved[i] = true
 			continue
 		}
-		if ctx.Err() != nil {
+		if sessionWritesStopped(ctx) {
 			return outcome
 		}
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
@@ -13569,7 +13589,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(writes) == 0 {
 			return true
 		}
-		if ctx.Err() != nil {
+		if sessionWritesStopped(ctx) {
 			return false
 		}
 		tWrite := time.Now()
@@ -13792,7 +13812,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	chunkItems := make([]preparedBatchItem, maxChunkSize)
 
 	for chunkStart := 0; chunkStart < len(batch); {
-		if ctx.Err() != nil {
+		if sessionWritesStopped(ctx) {
 			return outcome
 		}
 		// Sessions that may restore large archived tool payloads or fork history
