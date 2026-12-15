@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -607,6 +608,17 @@ func repositoryPathForGitContext(
 	return filepath.Clean(repositoryPath)
 }
 
+const maxGitHEADBytes = 4 << 10
+
+func hasASCIIControlByte(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func readGitCheckout(
 	gitDir string, mayProbe func(string) bool,
 ) (export.CheckoutState, string) {
@@ -619,17 +631,26 @@ func readGitCheckout(
 	if !mayProbe(headPath) {
 		return export.CheckoutUnknown, ""
 	}
-	data, err := os.ReadFile(headPath)
+	f, err := os.Open(headPath)
 	if err != nil {
+		return export.CheckoutUnknown, ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitHEADBytes+1))
+	if err != nil || len(data) > maxGitHEADBytes {
 		return export.CheckoutUnknown, ""
 	}
 	head := strings.TrimSpace(string(data))
 	const branchPrefix = "ref: refs/heads/"
 	if after, ok := strings.CutPrefix(head, branchPrefix); ok {
+		if hasASCIIControlByte(after) {
+			return export.CheckoutUnknown, ""
+		}
 		branch := strings.TrimSpace(after)
 		if branch != "" {
 			return export.CheckoutBranch, branch
 		}
+		return export.CheckoutUnknown, ""
 	}
 	if head != "" {
 		return export.CheckoutDetached, ""
