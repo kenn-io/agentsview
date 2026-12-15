@@ -46,6 +46,9 @@ cleanup() {
     run="${profile#"$work"/job/}"
     cp "$profile" "$output/logs/${run%%/*}-sync-cpu.pprof" || true
   done
+  if [[ -d "$work/job/logs/diffs" ]]; then
+    cp -R "$work/job/logs/diffs" "$output/logs/diffs" || true
+  fi
   if [[ -f "$work/job/trace.json" ]]; then
     cp "$work/job/trace.json" "$output/logs/trace.json"
   elif [[ -f "$work/spans.tsv" ]]; then

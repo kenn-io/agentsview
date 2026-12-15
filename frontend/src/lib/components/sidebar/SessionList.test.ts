@@ -7,9 +7,11 @@ import { readProgress } from "../../stores/read-progress.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
 import type { Session } from "../../api/types.js";
 import { SessionsService } from "../../api/generated/index.js";
+import { events } from "../../stores/events.svelte.js";
 import { starred } from "../../stores/starred.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { m, setLocale } from "../../i18n/index.js";
+import { navigateRegisteredSessionList } from "../../utils/arrow-target.js";
 import { ITEM_HEIGHT, OVERSCAN, STORAGE_KEY_GROUP } from "./session-list-utils.js";
 
 vi.mock("../../api/client.js", () => ({
@@ -401,6 +403,7 @@ describe("SessionList visible hydration", () => {
     readProgress.reset();
     starred.filterOnly = false;
     starred.ids = new Set();
+    ui.sidebarOpen = true;
     setLocale("en");
     localStorage.clear();
   });
@@ -419,6 +422,7 @@ describe("SessionList visible hydration", () => {
     clientHeightSpy?.mockRestore();
     rafSpy?.mockRestore();
     readProgress.reset();
+    ui.sidebarOpen = true;
     vi.restoreAllMocks();
   });
 
@@ -991,6 +995,490 @@ describe("SessionList visible hydration", () => {
 
     expect(loadMore).not.toHaveBeenCalled();
   });
+
+  it("scrolls to the deep-linked session when navigateToSession finishes before sidebar load", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    const hydrate = vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    // navigateToSession resolves first with a 1-row list while sidebar-index is still loading.
+    const target = makeSession({
+      id: "s25",
+      display_name: "Session 25",
+      started_at: "2024-01-01T00:25:00Z",
+      ended_at: "2024-01-01T00:25:00Z",
+      is_index_only: false,
+    });
+    sessions.activeSessionId = "s25";
+    sessions.details.set("s25", target);
+    sessions.sessions = [target];
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.dataset.sidebarLoaded).toBe("false");
+    expect(scroller.scrollTop).toBe(0);
+
+    // Full sidebar index lands with s25 below the fold.
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.dataset.sidebarLoaded).toBe("true");
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+    expect(hydrate.mock.calls.some(([ids]) => ids.includes("s24") || ids.includes("s26"))).toBe(
+      true,
+    );
+  });
+
+  it("lands at the same scroll position when sidebar load finishes before navigateToSession", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+
+    // navigateToSession hydrates detail afterward; scroll position stays identical.
+    sessions.details.set(
+      "s25",
+      makeSession({ id: "s25", first_message: "Hydrated title", is_index_only: false }),
+    );
+    await tick();
+
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+  });
+
+  it("expands a deep-linked child group when navigateToSession finishes before sidebar load", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const worker = makeSession({
+      id: "worker",
+      first_message: "Worker",
+      parent_session_id: "launcher",
+      relationship_type: "subagent",
+      started_at: "2024-01-01T00:00:30Z",
+      is_index_only: false,
+    });
+    sessions.activeSessionId = "worker";
+    sessions.details.set("worker", worker);
+    sessions.sessions = [worker];
+    await tick();
+
+    sessions.sessions = [
+      makeSession({ id: "launcher", first_message: "Launcher", is_index_only: true }),
+      { ...worker, is_index_only: true },
+    ];
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+    await tick();
+
+    expect(document.querySelector('[data-session-id="worker"].active')).not.toBeNull();
+  });
+
+  it("does not re-scroll on later sidebar refreshes after the user scrolls away", async () => {
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+
+    // User scrolls back to top.
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    await Promise.resolve();
+    await tick();
+    expect(scroller.scrollTop).toBe(0);
+
+    // Live refresh reloads the sidebar index.
+    sessions.loading = true;
+    await tick();
+    sessions.sidebarIndexVersion++;
+    sessions.loading = false;
+    await tick();
+
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it("marks visible rows hydrated only after sidebar load and visible detail hydration finish", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = true;
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.dataset.sidebarLoaded).toBe("false");
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.sessions = [
+      makeSession({ id: "row-a", is_index_only: true }),
+      makeSession({ id: "row-b", is_index_only: true }),
+    ];
+    sessions.sidebarIndexVersion = 1;
+    sessions.loading = false;
+    await tick();
+
+    expect(scroller.dataset.sidebarLoaded).toBe("true");
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.details.set("row-a", makeSession({ id: "row-a", first_message: "Row A" }));
+    await tick();
+    expect(scroller.dataset.visibleHydrated).toBe("false");
+
+    sessions.details.set("row-b", makeSession({ id: "row-b", first_message: "Row B" }));
+    await tick();
+    expect(scroller.dataset.visibleHydrated).toBe("true");
+  });
+
+  it("defers active-session reveal while the sidebar is closed and reveals on reopen", async () => {
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    ui.sidebarOpen = false;
+    clientHeightSpy!.mockReturnValue(0);
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(0);
+    expect(document.querySelector('[data-session-id="s25"]')).toBeNull();
+
+    // Reopen the sidebar: viewport becomes visible and reveals the active row.
+    clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 3);
+    ui.sidebarOpen = true;
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+  });
+
+  it("defers active-session reveal while viewport height is zero until ResizeObserver reports height", async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    class CapturingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb);
+      }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    }
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: CapturingResizeObserver,
+    });
+
+    const fullList = Array.from({ length: 50 }, (_, i) =>
+      makeSession({
+        id: `s${i}`,
+        started_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(50 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+    );
+    ui.sidebarOpen = true;
+    clientHeightSpy!.mockReturnValue(0);
+    sessions.sessions = fullList;
+    sessions.activeSessionId = "s25";
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    expect(scroller.scrollTop).toBe(0);
+    expect(document.querySelector('[data-session-id="s25"]')).toBeNull();
+
+    clientHeightSpy!.mockReturnValue(ITEM_HEIGHT * 3);
+    for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+    await tick();
+
+    const expectedScrollTop = 25 * ITEM_HEIGHT - (ITEM_HEIGHT * 3) / 2 + ITEM_HEIGHT / 2;
+    expect(scroller.scrollTop).toBe(expectedScrollTop);
+    expect(document.querySelector('[data-session-id="s25"].active')).not.toBeNull();
+  });
+
+  it("keeps a deep-linked session appended after page 1 visible without triggering loadMore until user scrolls", async () => {
+    sessions.sidebarIndexVersion = 0;
+    sessions.loading = false;
+    vi.spyOn(events, "whenReady").mockResolvedValue(undefined);
+    vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+    const oldTarget = makeSession({
+      id: "old-target",
+      display_name: "Older target session",
+      started_at: "2023-12-01T00:00:00Z",
+      ended_at: "2023-12-01T00:00:00Z",
+      is_index_only: false,
+    });
+    const page1Rows = Array.from({ length: 20 }, (_, i) => ({
+      ...makeSession({
+        id: `p1-${i}`,
+        started_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+      is_teammate: false,
+    }));
+    const page2Rows = Array.from({ length: 20 }, (_, i) => ({
+      ...makeSession({
+        id: `p2-${i}`,
+        started_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        ended_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+        is_index_only: true,
+      }),
+      is_teammate: false,
+    }));
+
+    vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue(oldTarget);
+    const getSidebarIndex = vi
+      .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+      .mockImplementation(async (params) => {
+        if (params?.cursor === "page-2") {
+          return { sessions: page2Rows, total: 41 };
+        }
+        return { sessions: page1Rows, next_cursor: "page-2", total: 41 };
+      });
+
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    // navigateToSession resolves first with an older session not in page 1.
+    await sessions.navigateToSession("old-target");
+    await tick();
+
+    // Page 1 lands with next_cursor set and old-target kept appended at the tail.
+    await sessions.load({ force: true });
+    await tick();
+
+    expect(sessions.isAppendedSession("old-target")).toBe(true);
+    expect(sessions.isAppendedSession("p1-0")).toBe(false);
+
+    // Browser fires the scroll event caused by the programmatic reveal.
+    const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+    scroller.dispatchEvent(new Event("scroll"));
+    await Promise.resolve();
+    await tick();
+
+    expect(getSidebarIndex).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-session-id="old-target"].active')).not.toBeNull();
+
+    // User wheel input at the bottom releases the hold and loads page 2.
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 120 }));
+    await tick();
+    await Promise.resolve();
+    await tick();
+
+    expect(getSidebarIndex).toHaveBeenCalledTimes(2);
+    expect(getSidebarIndex).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: "page-2" }),
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    { key: "]", stepDown: () => sessions.navigateSession(1) },
+    { key: "ArrowDown", stepDown: () => navigateRegisteredSessionList(1) },
+  ])(
+    "releases an appended deep-link reveal hold and resumes pagination on $key at the loaded tail",
+    async ({ stepDown }) => {
+      sessions.sidebarIndexVersion = 0;
+      sessions.loading = false;
+      vi.spyOn(events, "whenReady").mockResolvedValue(undefined);
+      vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+      const oldTarget = makeSession({
+        id: "old-target",
+        display_name: "Older target session",
+        started_at: "2023-12-01T00:00:00Z",
+        ended_at: "2023-12-01T00:00:00Z",
+        is_index_only: false,
+      });
+      const page1Rows = Array.from({ length: 20 }, (_, i) => ({
+        ...makeSession({
+          id: `p1-${i}`,
+          started_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-02T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+      const page2Rows = Array.from({ length: 20 }, (_, i) => ({
+        ...makeSession({
+          id: `p2-${i}`,
+          started_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-01T00:${String(20 - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+
+      vi.spyOn(SessionsService, "getApiV1SessionsById").mockResolvedValue(oldTarget);
+      const getSidebarIndex = vi
+        .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+        .mockImplementation(async (params) => {
+          if (params?.cursor === "page-2") {
+            return { sessions: page2Rows, total: 41 };
+          }
+          return { sessions: page1Rows, next_cursor: "page-2", total: 41 };
+        });
+
+      component = mount(SessionList, { target: document.body });
+      await tick();
+
+      await sessions.navigateToSession("old-target");
+      await tick();
+      await sessions.load({ force: true });
+      await tick();
+
+      const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+      scroller.dispatchEvent(new Event("scroll"));
+      await Promise.resolve();
+      await tick();
+
+      // Suppression holds before explicit user interaction.
+      expect(getSidebarIndex).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-session-id="old-target"].active')).not.toBeNull();
+
+      // Explicit downward keyboard navigation at the tail releases the hold and loads page 2.
+      stepDown();
+      await tick();
+      await Promise.resolve();
+      await tick();
+
+      expect(getSidebarIndex).toHaveBeenCalledTimes(2);
+      expect(getSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: "page-2" }),
+        expect.anything(),
+      );
+    },
+  );
+
+  it.each([
+    { key: "ArrowDown", stepDown: () => navigateRegisteredSessionList(1) },
+    { key: "]", stepDown: () => sessions.navigateSession(1) },
+  ])(
+    "loads the next page when navigating across the page boundary with $key",
+    async ({ stepDown }) => {
+      vi.spyOn(events, "whenReady").mockResolvedValue(undefined);
+      vi.spyOn(sessions, "hydrateVisibleSessions").mockResolvedValue(undefined);
+
+      const pageSize = 10;
+      const page1Rows = Array.from({ length: pageSize }, (_, i) => ({
+        ...makeSession({
+          id: `p1-${i}`,
+          started_at: `2024-01-02T00:${String(pageSize - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-02T00:${String(pageSize - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+      const page2Rows = Array.from({ length: pageSize }, (_, i) => ({
+        ...makeSession({
+          id: `p2-${i}`,
+          started_at: `2024-01-01T00:${String(pageSize - i).padStart(2, "0")}:00Z`,
+          ended_at: `2024-01-01T00:${String(pageSize - i).padStart(2, "0")}:00Z`,
+          is_index_only: true,
+        }),
+        is_teammate: false,
+      }));
+
+      const getSidebarIndex = vi
+        .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+        .mockImplementation(async (params) => {
+          if (params?.cursor === "page-2") {
+            return { sessions: page2Rows, total: pageSize * 2 };
+          }
+          return { sessions: page1Rows, next_cursor: "page-2", total: pageSize * 2 };
+        });
+
+      await sessions.load({ force: true });
+      sessions.selectSession("p1-0");
+
+      component = mount(SessionList, { target: document.body });
+      await tick();
+
+      const scroller = document.querySelector<HTMLElement>(".session-list-scroll")!;
+      for (let i = 0; i < pageSize; i++) {
+        stepDown();
+        await tick();
+        scroller.dispatchEvent(new Event("scroll"));
+        await Promise.resolve();
+        await tick();
+      }
+
+      expect(getSidebarIndex).toHaveBeenCalledTimes(2);
+      expect(getSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: "page-2" }),
+        expect.anything(),
+      );
+      expect(sessions.activeSessionId).toBe("p2-0");
+      expect(document.querySelector('[data-session-id="p2-0"].active')).not.toBeNull();
+    },
+  );
 });
 
 function makeSession(overrides: Partial<Session> & { id: string }): Session {
