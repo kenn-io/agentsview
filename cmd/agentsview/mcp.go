@@ -623,6 +623,14 @@ func (s *mcpDaemonService) UsageSummary(
 	})
 }
 
+func (s *mcpDaemonService) UsageHourly(
+	ctx context.Context, req service.UsageRequest,
+) (*service.UsageHourlyResult, error) {
+	return mcpDaemonCall(ctx, s, func(svc service.SessionService) (*service.UsageHourlyResult, error) {
+		return svc.UsageHourly(ctx, req)
+	})
+}
+
 func (s *mcpDaemonService) SessionUsage(
 	ctx context.Context, req service.SessionUsageRequest,
 ) (*service.SessionUsageReport, error) {

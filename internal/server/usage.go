@@ -76,6 +76,33 @@ type UnsupportedUsage struct {
 	Kind string `json:"kind"`
 }
 
+// UsageHourlyResponse is the public OpenAPI schema for GET /api/v1/usage/hourly.
+type UsageHourlyResponse struct {
+	SchemaVersion int                   `json:"schema_version,omitempty,omitzero"`
+	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
+	From          string                `json:"from"`
+	To            string                `json:"to"`
+	Timezone      string                `json:"timezone"`
+	Totals        db.UsageTotals        `json:"totals"`
+	Hourly        []db.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal          `json:"agentTotals"`
+}
+
+func usageHourlyResponseFromService(
+	res *service.UsageHourlyResult,
+) UsageHourlyResponse {
+	return UsageHourlyResponse{
+		SchemaVersion: res.SchemaVersion,
+		Pricing:       res.Pricing,
+		From:          res.From,
+		To:            res.To,
+		Timezone:      res.Timezone,
+		Totals:        res.Totals,
+		Hourly:        res.Hourly,
+		AgentTotals:   agentTotalsFromService(res.AgentTotals),
+	}
+}
+
 // UsageSummaryResponse preserves the public OpenAPI schema for
 // GET /api/v1/usage/summary while the handler delegates assembly to
 // the transport-neutral service layer.

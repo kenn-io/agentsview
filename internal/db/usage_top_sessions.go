@@ -10,7 +10,7 @@ import (
 // readUsageTopSessionOwners loads only the daily contributions that need the
 // shared exception fold before they can enter SQL ranking.
 func readUsageTopSessionOwners(ctx context.Context, conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot, filter UsageFilter) (usageFactsResult, error) {
-	if err := readUsageOwners(ctx, conn, timezoneID, snapshot, filter); err != nil {
+	if _, err := readUsageOwners(ctx, conn, timezoneID, snapshot, filter); err != nil {
 		return usageFactsResult{}, err
 	}
 	ids := make([]string, 0, len(snapshot.Sessions))
@@ -24,7 +24,7 @@ func readUsageTopSessionOwners(ctx context.Context, conn *sql.Conn, timezoneID i
 	if err != nil {
 		return usageFactsResult{}, err
 	}
-	return readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, " AND i.session_id IN (SELECT value FROM json_each(?))", string(raw))
+	return readUsageDailyRollups(ctx, conn, timezoneID, *snapshot, filter, nil, " AND i.session_id IN (SELECT value FROM json_each(?))", string(raw))
 }
 
 // readUsageTopSessions ranks ordinary and resolved owner contributions together.
@@ -48,7 +48,7 @@ func readUsageTopSessions(ctx context.Context, conn *sql.Conn, timezoneID int64,
 		return nil, err
 	}
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	where, owner := usageOrdinaryWindowWhere(b, timezoneID, snapshot, filter, true)
+	where, owner := usageOrdinaryWindowWhere(b, timezoneID, snapshot, filter, true, true)
 	where = `NOT (` + owner + `) AND ` + where
 	contributions := `WITH sessions AS MATERIALIZED (
         SELECT s.session_id, s.project, s.machine, s.group_key, s.group_label, s.agent, s.baked_started_at AS started_at,

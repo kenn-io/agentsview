@@ -88,6 +88,13 @@ func assertPreparedUsageMatchesSQLite(t *testing.T, local *db.DB, store *Store, 
 		require.NoError(t, err, msg)
 		assert.Equal(t, dailyUsageWire(t, want, true), dailyUsageWire(t, got, false), msg)
 
+		wantHourly, err := local.GetHourlyUsage(ctx, filter)
+		require.NoError(t, err, msg)
+		gotHourly, err := store.GetHourlyUsage(ctx, filter)
+		require.NoError(t, err, msg)
+		assert.Equal(t, wantHourly.Hourly, gotHourly.Hourly, "%s: hourly buckets", msg)
+		assert.Equal(t, wantHourly.Totals, gotHourly.Totals, "%s: hourly totals", msg)
+
 		wantTop, err := local.GetTopSessionsByCost(ctx, filter, 10)
 		require.NoError(t, err, msg)
 		normalizeSQLiteTopSessions(t, wantTop)

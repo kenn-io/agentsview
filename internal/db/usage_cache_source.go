@@ -306,6 +306,14 @@ func (reader *UsageCacheReader) GetDailyUsage(ctx context.Context, filter UsageF
 	return result, reader.deferred(filter, err)
 }
 
+func (reader *UsageCacheReader) GetHourlyUsage(ctx context.Context, filter UsageFilter) (HourlyUsageResult, error) {
+	if reader.DeferRead(filter) {
+		return HourlyUsageResult{}, ErrUsageCacheWarming
+	}
+	result, err := reader.engine.getHourlyUsageUncached(reader.readContext(ctx), filter)
+	return result, reader.deferred(filter, err)
+}
+
 func (reader *UsageCacheReader) GetTopSessionsByCost(ctx context.Context, filter UsageFilter, limit int) ([]TopSessionEntry, error) {
 	if reader.DeferRead(filter) {
 		return nil, ErrUsageCacheWarming
