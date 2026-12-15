@@ -2732,6 +2732,7 @@ func TestSessionExportIncludeEmptyCursorVersions(t *testing.T) {
 	for _, s := range []Session{
 		{ID: "a", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1},
 		{ID: "b", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-02T00:00:00Z")},
+		{ID: "child", Machine: "local", Agent: "codex", ParentSessionID: Ptr("a"), RelationshipType: "subagent", StartedAt: Ptr("2026-01-04T00:00:00Z")},
 		{ID: "c", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-03T00:00:00Z"), MessageCount: 1},
 	} {
 		require.NoError(t, d.UpsertSession(ctx, s))
@@ -2740,7 +2741,7 @@ func TestSessionExportIncludeEmptyCursorVersions(t *testing.T) {
 		export.SessionSummarySchemaVersion:        sessionExportEmptyCursorVersion,
 		export.SessionSummaryIDOrderSchemaVersion: sessionExportIDEmptyCursorVersion,
 	} {
-		first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: schema, Filter: SessionFilter{IncludeEmpty: true}, Limit: 1})
+		first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: schema, Filter: SessionFilter{IncludeEmpty: true, IncludeChildren: true}, Limit: 1})
 		require.NoError(t, err)
 		payload, err := d.decodeSessionExportCursor(first.NextCursor)
 		require.NoError(t, err)
@@ -2752,7 +2753,7 @@ func TestSessionExportIncludeEmptyCursorVersions(t *testing.T) {
 			ids = append(ids, sessionExportRowIDs(page.Rows)...)
 			cursor = page.NextCursor
 		}
-		assert.ElementsMatch(t, []string{"a", "b", "c"}, ids)
+		assert.ElementsMatch(t, []string{"a", "b", "c", "child"}, ids)
 	}
 }
 

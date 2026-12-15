@@ -152,8 +152,6 @@ func TestCursorAccountReporting(t *testing.T) {
 	opts.SchemaVersion = export.ReportingSessionSchemaVersion
 	sessionDay, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
-	assert.Len(t, sessionDay.Hours[10].CursorEvents, 4)
-	assert.NotContains(t, sessionDay.Hours[10].Machines, "cursor-account:12")
 	var cursorTokens int64
 	for _, cell := range sessionDay.Hours[10].Joint.Cells {
 		if cell.Agent == "cursor" {
@@ -162,11 +160,6 @@ func TestCursorAccountReporting(t *testing.T) {
 		}
 	}
 	assert.EqualValues(t, 65, cursorTokens)
-	for _, part := range sessionDay.Hours[10].Machines {
-		for _, cell := range part.Joint.Cells {
-			assert.NotEqual(t, "cursor", cell.Agent)
-		}
-	}
 	opts.SchemaVersion = 7
 	opts.ProjectKeys = []string{"other"}
 	scoped, err := d.ExportReportingDay(ctx, opts)

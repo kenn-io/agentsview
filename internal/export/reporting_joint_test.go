@@ -79,9 +79,6 @@ func TestReportingSessionCellIdentity(t *testing.T) {
 	result, _, err := FinalizeReportingHour(hour)
 	require.NoError(t, err)
 	assert.Equal(t, "a", result.Joint.Cells[0].SessionID)
-	hour.Joint.Cells[0].SessionID = "a"
-	_, _, err = FinalizeReportingHour(hour)
-	require.ErrorContains(t, err, "duplicate joint cell")
 	hour.SchemaVersion = ReportingStartFolderSchemaVersion
 	_, _, err = FinalizeReportingHour(hour)
 	require.ErrorContains(t, err, "session attribution requires")

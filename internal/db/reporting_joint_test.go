@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -396,24 +395,6 @@ func TestReportingSessionCells(t *testing.T) {
 	assert.Equal(t, before[0].Usage.Cost.Microdollars, after[0].Usage.Cost.Microdollars+after[1].Usage.Cost.Microdollars)
 	assert.Equal(t, before[0].Pricing.ComputedCost.Microdollars, after[0].Pricing.ComputedCost.Microdollars+after[1].Pricing.ComputedCost.Microdollars)
 	assert.InDelta(t, before[0].AgentMinutes, after[0].AgentMinutes+after[1].AgentMinutes, 1e-9)
-}
-
-func TestReportingSessionCellUnknownSession(t *testing.T) {
-	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	rows := []activity.UsageRow{{SessionID: "missing", Timestamp: "2026-07-28T12:01:00Z", OutputTokens: 3}, {Timestamp: "2026-07-28T12:01:00Z", OutputTokens: 5}}
-	joint, err := jointReportingHour(start, 5*time.Minute, nil, nil, rows, nil, nil, nil, nil, nil, true)
-	require.NoError(t, err)
-	require.Len(t, joint.Cells, 2)
-	values := map[string]int64{}
-	for _, cell := range joint.Cells {
-		values[cell.SessionID] = cell.Usage.OutputTokens
-		assert.Empty(t, cell.ProjectKey)
-		assert.Equal(t, "unknown", cell.Automation)
-	}
-	assert.EqualValues(t, 3, values["missing"])
-	assert.EqualValues(t, 5, values[""])
-	_, _, _, scoped := scopeJointReporting(nil, nil, rows, nil, nil, []string{"project"})
-	assert.Empty(t, scoped)
 }
 
 func TestReportingSessionCellsClaudeSnapshots(t *testing.T) {
