@@ -151,21 +151,26 @@ func (s reportingDaySource) sessionOrigin(session activity.SessionMeta, schema i
 }
 
 // usageOrigin returns the key a usage row's session reports under. Usage
-// of a repeated Codex cloud chat reports under its account.
+// of a repeated Codex cloud chat has already been narrowed to one copy by
+// codexCloudUsage, so that copy reports under its account.
 func (s reportingDaySource) usageOrigin(session activity.SessionMeta, schema int) string {
 	return s.origin(session, schema, nil)
 }
 
-// codexCloudUsage reports surviving usage under the copy chosen for activity
-// when this range loaded that copy.
-func (s reportingDaySource) codexCloudUsage(rows []activity.UsageRow, sessions map[string]activity.SessionMeta) []activity.UsageRow {
+// codexCloudUsage keeps the usage of one copy of each repeated Codex cloud
+// chat. Older schemas report it under the activity copy when loaded; session
+// schemas retain its original ID to match the archive-wide usage cells.
+func (s reportingDaySource) codexCloudUsage(rows []activity.UsageRow, sessions map[string]activity.SessionMeta, bySession bool) []activity.UsageRow {
 	if len(s.codexCloudRepeats.usageOwner) == 0 {
 		return rows
 	}
 	out := make([]activity.UsageRow, 0, len(rows))
 	for _, row := range rows {
 		owner, repeated := s.codexCloudRepeats.usageOwner[row.SessionID]
-		if _, loaded := sessions[owner]; repeated && loaded {
+		if repeated && owner == "" {
+			continue
+		}
+		if _, loaded := sessions[owner]; repeated && loaded && !bySession {
 			row.SessionID = owner
 		}
 		out = append(out, row)

@@ -447,6 +447,8 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 		sessions [2]string
 	}{
 		{7, [2]string{"", ""}},
+		{8, [2]string{"", ""}},
+		{9, [2]string{"", ""}},
 		{export.ReportingSessionSchemaVersion, [2]string{imported, "codex-cloud:thread-1"}},
 	} {
 		digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
@@ -480,15 +482,44 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 					accountCells = append(accountCells, cell)
 				}
 			}
-			require.Len(t, accountCells, 1)
-			assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
-			if tc.schema == export.ReportingSessionSchemaVersion {
-				assert.Equal(t, "codex-cloud:thread-1", accountCells[0].SessionID)
+			if i == 0 {
+				require.Len(t, accountCells, 1)
+				assert.Equal(t, cells[0].Usage, accountCells[0].Usage)
+				if tc.schema == export.ReportingSessionSchemaVersion {
+					assert.Equal(t, cells[0].SessionID, accountCells[0].SessionID)
+				} else {
+					assert.Empty(t, accountCells[0].SessionID)
+				}
 			} else {
-				assert.Empty(t, accountCells[0].SessionID)
+				assert.Empty(t, accountCells)
 			}
 		}
 	}
+
+	// The activity copy can lie outside the day being exported.
+	_, err = d.rawWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = 'codex-cloud:thread-1' AND ordinal < 2`)
+	require.NoError(t, err)
+	_, err = d.rawWriter().ExecContext(ctx, `UPDATE sessions SET started_at = '2026-07-29T00:10:00Z' WHERE id = 'codex-cloud:thread-1'`)
+	require.NoError(t, err)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
+		Date: from, Now: now, SchemaVersion: export.ReportingSessionSchemaVersion, ByMachine: true,
+	})
+	require.NoError(t, err)
+	account := day.Hours[5].Machines["codex-cloud-account:0f1e2d3c4b5a69788796a5b4c3d2e1f0"]
+	require.NotNil(t, account.Joint)
+	var combinedID, accountID string
+	for _, cell := range day.Hours[5].Joint.Cells {
+		if cell.Usage.InputTokens == 200 {
+			combinedID = cell.SessionID
+		}
+	}
+	for _, cell := range account.Joint.Cells {
+		if cell.Usage.InputTokens == 200 {
+			accountID = cell.SessionID
+		}
+	}
+	assert.Equal(t, imported, combinedID)
+	assert.Equal(t, combinedID, accountID)
 }
 
 // An archive restored on another computer keeps its installation identity,
