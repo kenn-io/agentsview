@@ -161,7 +161,7 @@ const sessionFullColsAfterRelationship = `,
 	cwd, git_branch, source_session_id, forked_from_session_id, source_version,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
-	last_write_incremental,
+	last_write_incremental, grok_legacy_turns,
 	deleted_at, deletion_cause, source_missing_at, trash_includes_codex_pages,
 	termination_status, file_path, file_size, file_mtime,
 	next_ordinal, last_entry_uuid,
@@ -452,6 +452,7 @@ type Session struct {
 	// across appends, so the incremental parser skips fork detection
 	// for linear-bound transcripts. Not pushed to replicas.
 	ClaudeLinearParse *bool `json:"-"`
+	grokLegacyTurns   int
 	// LastWriteIncremental is SQLite-only sync bookkeeping (like
 	// NextOrdinal): true when the last write to this row went through
 	// the incremental-append path (updateSessionIncrementalTx) instead
@@ -1515,7 +1516,7 @@ func scanSessionFullRow(row interface{ Scan(...any) error }, id string) (*Sessio
 		&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 		&s.GroupKey, &s.TranscriptFidelity,
 		&s.ParserMalformedLines, &s.IsTruncated,
-		&s.LastWriteIncremental,
+		&s.LastWriteIncremental, &s.grokLegacyTurns,
 		&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 		&s.TerminationStatus, &s.FilePath, &s.FileSize,
 		&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,
@@ -1861,13 +1862,13 @@ const insertSessionSQL = `
 			source_version, group_key, transcript_fidelity,
 			parser_malformed_lines,
 			is_truncated,
-			last_write_incremental,
+			last_write_incremental, grok_legacy_turns,
 			file_path, file_size, file_mtime,
 			next_ordinal, last_entry_uuid, claude_linear_parse,
 			file_inode, file_device, file_hash,
 			pr_links, structured_pr_links, parser_relationship_type,
 			relationship_inferred
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertSessionIfAbsentSQL inserts a session only when its id does not already
 // exist, leaving an existing row untouched.
@@ -1932,6 +1933,7 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 			file_mtime = excluded.file_mtime,
 			next_ordinal = excluded.next_ordinal,
 			last_entry_uuid = excluded.last_entry_uuid,
+			grok_legacy_turns = excluded.grok_legacy_turns,
 			-- COALESCE keeps a known linearity verdict when a caller
 			-- upserts without one (e.g. non-parse session writers).
 			claude_linear_parse = COALESCE(
@@ -1943,6 +1945,12 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 
 const upsertSessionSQL = upsertSessionBaseSQL + `,
 			source_missing_at = NULL`
+
+// GrokLegacyTurns is SQLite-only import state. Keep it out of the
+// exported session fields used to identify raw content across stores.
+func (s *Session) GrokLegacyTurns() int { return s.grokLegacyTurns }
+
+func (s *Session) SetGrokLegacyTurns(turns int) { s.grokLegacyTurns = turns }
 
 // SetAcceptedPlanPrompt records that the session's first prompt is an
 // accepted plan, so its first-message preview skips the built-in automation
@@ -2025,7 +2033,7 @@ func upsertSessionArgs(s Session) []any {
 		// row starts fully normalized. On conflict the column is left as-is
 		// (see upsertSessionSQL) because a bare upsert does not re-normalize
 		// the stored messages; only a full message replacement clears it.
-		false,
+		false, s.grokLegacyTurns,
 		s.FilePath, s.FileSize, s.FileMtime,
 		s.NextOrdinal, s.LastEntryUUID, s.ClaudeLinearParse,
 		s.FileInode, s.FileDevice, s.FileHash,
@@ -7430,7 +7438,7 @@ func (db *DB) ListSessionsModifiedBetween(
 			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
-			&s.LastWriteIncremental,
+			&s.LastWriteIncremental, &s.grokLegacyTurns,
 			&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 			&s.TerminationStatus, &s.FilePath, &s.FileSize,
 			&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,
@@ -7639,7 +7647,7 @@ func (db *DB) ListSessionsForMirrorWindow(
 			&s.SourceSessionID, &s.ForkedFromSessionID, &s.SourceVersion,
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
-			&s.LastWriteIncremental,
+			&s.LastWriteIncremental, &s.grokLegacyTurns,
 			&s.DeletedAt, &s.DeletionCause, &s.SourceMissingAt, &s.TrashIncludesCodexPages,
 			&s.TerminationStatus, &s.FilePath, &s.FileSize,
 			&s.FileMtime, &s.NextOrdinal, &s.LastEntryUUID,

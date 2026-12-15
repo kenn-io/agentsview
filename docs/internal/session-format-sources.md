@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-12
+last_edited: 2026-12-15
 ---
 
 # Session Format Source Inventory
@@ -2701,11 +2701,100 @@ fixtures retain this field; missing identities remain source-local.
   [copied-fork](https://github.com/xai-org/grok-build/blob/d71f6e0c1f5acc5469e503e192fe14824e6f8c90/crates/codegen/xai-grok-shell/src/agent/subagent/mod.rs#L1291-L1306)
   summary writes in `subagent/mod.rs` at the commit above.
 
+- **Grok CLI 2.x unified agent-host layout (checked 2026-12-13):** Grok CLI 2.x
+  ("unified" build, reported on `grok 2.0.15` in
+  [#3888](https://github.com/kenn-io/agentsview/issues/3888)) stores sessions
+  under `~/.grok/agent-host/sessions/<session-uuid>/` (re-rooted by
+  `GROK_HOME`) with `meta.json`, `usage.json`, and `session.sqlite` (WAL
+  mode). `usage.json` follows the `SessionUsageFile` schema pinned in
+  [`usage_file.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/usage_file.rs)
+  (first-party `source` evidence): per-turn deltas in `turns[]` carry unique
+  `turnNumber`, `endedAt`, and per-model `modelUsage` (the sample in #3888
+  also includes an optional `turnId`), where both `cachedReadTokens` and
+  `cacheCreationTokens` are subsets of `inputTokens` per
+  [`notification.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/notification.rs)
+  and `reasoningTokens` is not added on top of `outputTokens`. Turns with an
+  empty `modelUsage` object (`{}`) carry no model attribution and are skipped.
+  A manual `/compact` in 2.0.15 wrote a zero-token turn without `modelUsage`.
+  If `usage.json` is missing or blank, a refresh keeps archived billing
+  while updating the transcript and title. A valid snapshot replaces those
+  records even when its turn list is empty.
+
+- **Unified transcripts (verified 2026-12-13):** Local Linux captures from
+  Grok CLI 2.0.15 and 2.0.21 confirm the `meta.json` fields `createdAtMs`,
+  `updatedAtMs`, `title`, `origin`, and `workspacePaths`. In `session.sqlite`,
+  `ItemTable` holds `agentHost:sessionManifest` and `agentHost:turnModel`.
+  The manifest's `latestRootBlobIdHex` selects a protobuf root under
+  `cursorDiskKV` key `agentKv:blob:<sha256>`. Root field 1 references AI-SDK
+  JSON messages, and field 8 references turns. Identical native replies had
+  distinct message IDs. Earlier consumer observations are in
+  [Grok Build for VS Code](https://github.com/phuryn/grok-build-vscode/blob/ccb977c2b47a77e169759e0236829021c89aacd9/research/grok-unified-history.md)
+  and
+  [Atuin](https://github.com/atuinsh/atuin/blob/8af7607e42b622ffe7a07b0e7eeebd8ebe41c125/crates/atuin-common/src/harnesstools/grok/host/store.rs).
+  AgentsView keeps the title and usage when SQLite is absent or the root is
+  empty. If a referenced message is missing or unreadable, the refresh
+  fails before it can replace the archived transcript or its pins.
+
+- **Turn timing (verified 2026-12-15):** In seven snapshots the JSON messages
+  carried no timestamps. Grok recorded times on protobuf prompts and steps.
+  Request IDs link prompts to turns and call IDs link tools to results.
+  Three requests produced the same answer with distinct message IDs and
+  times. Within one request, AgentsView consumes matching text steps in
+  order. Parallel tools keep their recorded finish times even if their
+  result rows appear in a different order. A message with no recorded
+  time inherits the previous message time or the session start.
+
+- **Protobuf bindings (checked 2026-12-15):** The Linux Grok 2.0.15 and
+  2.0.21 binaries contain the generated Rust path
+  `xai-cursor-proto/.../out/agent.v1.rs` and message names including
+  `ConversationStateStructure` and `ConversationSummaryArchive`. No complete
+  descriptor was found. All 21 fields in `internal/parser/grokpb/store.proto`
+  occur across seven Grok SQLite snapshots. We followed the SHA-256 references,
+  matched request IDs, replies and tool IDs against the JSON messages, and
+  checked 54 millisecond timestamps against Grok's microsecond fields.
+  Grok writes `providerOptions.cursor` in those messages, including
+  `requestId`, `modelName` and `highLevelToolCallResult`.
+  The Cursor CLI `2026.09.18-9a7762b` bundle's `index.js` supplied matching
+  names and type information that wire bytes alone cannot establish, such
+  as unsigned integer types. Regeneration uses only the checked-in schema,
+  `protoc` and `protoc-gen-go`. The decoder discards unused fields.
+
+- **Unified compaction:** Running `/compact` in 2.0.15, continuing the
+  session and compacting it again in 2.0.21 produced two ordered field-13
+  references on the root. Each record lists the displaced message hashes
+  in field 1 and its summary message hash in field 4. The live list starts
+  its conversation with the latest summary and replays the preceding user
+  prompt with the same hash. Restoring the records in order recovers the
+  prompts, replies and tool calls shown by `grok export` on first import.
+  See `TestGrokAgentHostFirstImportAfterTwoCompactions`.
+
+- **Migration:** Resuming separate 1.0.112 sessions with 2.0.15 and 2.0.21
+  preserved their UUIDs and transcripts. Both builds wrote
+  `origin: "migrated-from-renderer-cas"` and restarted `usage.json` at turn 1.
+  The original usage remained in the legacy directory, in both `usage.json`
+  and `updates.jsonl`. AgentsView uses the legacy usage file once, reads the
+  1.x update stream when it has no events, and keeps those turn keys separate
+  from unified turns. Both 1.0.112 sessions recorded `userMessageCount` in
+  `signals.json`. If the legacy usage file is missing, summary-only imports
+  use that count before falling back to distinct billed prompts across models.
+  A valid usage file takes precedence, even with zero turns. The fallback uses
+  the legacy summary model for unattributed usage. If the legacy files
+  disappear, a refresh retains the archived 1.x usage events. Without a legacy
+  usage file or detailed output rows, imports use the output total from
+  `signals.json` or the saved 1.x total if the file is gone. For summary-only
+  sessions, SQLite keeps the 1.x share of the total turn count so turns
+  without billing rows still count as 2.x usage grows. AgentsView matches 1.x
+  messages in order using the archive's tool redaction policy. This keeps pins
+  on the original replies when later replies have identical text, even before
+  compaction. See `TestGrokAgentHostDeduplicatesMigratedLegacySession` and
+  `TestGrokAgentHostMigratedUpdateCounts`.
+
 - **Agentsview:** `internal/parser/grok.go`,
-  `internal/parser/grok_compaction.go`, `internal/parser/grok_provider.go`,
-  colocated tests, and the sanitized fixtures in
-  `internal/parser/testdata/grok-build`. The `compacted` fixture follows the
-  record shapes of local Grok Build sessions with invented content.
+  `internal/parser/grok_agent_host.go`, `internal/parser/grok_compaction.go`,
+  `internal/parser/grok_provider.go`, colocated tests, and the sanitized
+  fixtures in `internal/parser/testdata/grok-build`. The `compacted` fixture
+  follows the record shapes of local Grok Build sessions with invented
+  content.
 
 - **Watcher evidence (2026-09-20):** Rechecked the pinned session guide above:
   `summary.json` indexes the session, while transcript and signal files are

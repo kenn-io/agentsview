@@ -852,7 +852,7 @@ keeps the default directories.
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                     | JSONL in `tmp/` subdirectory                                                                                                                                  |
 | Goose                 | (platform-specific, see below)                                                                                                                                   | SQLite `sessions.db` with transcripts, tool activity, relationships, usage, and recorded costs                                                                |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                     | JSONL logs                                                                                                                                                    |
-| Grok                  | `~/.grok/sessions/`                                                                                                                                              | `summary.json` + optional `signals.json` + `chat_history.jsonl` transcript when present                                                                       |
+| Grok                  | `~/.grok/agent-host/sessions/` and `~/.grok/sessions/`                                                                                                           | 2.x `meta.json` + `usage.json` + `session.sqlite` when present; legacy 1.x `summary.json` + `chat_history.jsonl`                                              |
 | Hermes Agent          | `~/.hermes/sessions/` (macOS and Linux), `~/AppData/Local/hermes/sessions/` (Windows)                                                                            | SQLite `state.db`; JSONL / JSON transcripts remain supported                                                                                                 |
 | iFlow                 | `~/.iflow/projects/`                                                                                                                                             | JSONL per session                                                                                                                                             |
 | IcodeMate             | `~/.local/share/icodemate/` and `~/.icodemate/cli/projects/`                                                                                                     | OpenCode-family storage, including per-session usage events                                                                                                   |
@@ -1037,14 +1037,19 @@ store, and the current IDE store:
 To replace these defaults with one or more explicit roots, set
 `QODER_PROJECTS_DIR` or `agents.qoder.dirs`.
 
-**Grok.** AgentsView reads Grok sessions from `summary.json` (title, timestamps,
-and project), optional `signals.json` (token counters), and `chat_history.jsonl`
-when present for the full transcript (user turns, assistant replies, thinking,
-and tool calls). Because Grok trims `chat_history.jsonl` each time it compacts a
-session, AgentsView rebuilds the turns before each compaction from
-`updates.jsonl` and marks each compaction in the transcript. If
-`chat_history.jsonl` is missing, AgentsView falls back to summary-only mode. To
-override the default directory, set `GROK_DIR` or `agents.grok.dirs`.
+**Grok.** AgentsView reads Grok CLI 2.x sessions under
+`~/.grok/agent-host/sessions/` from `meta.json` (title, timestamps, and
+workspace), `usage.json` (per-turn token usage and models), and `session.sqlite`
+when present for the full transcript (falling back to summary-only mode when
+`session.sqlite` is absent). Legacy Grok 1.x sessions under `~/.grok/sessions/`
+remain supported from `summary.json`, optional `signals.json`,
+`chat_history.jsonl`, and `updates.jsonl` (rebuilding pre-compaction turns and
+marking compactions). For migrated sessions, AgentsView uses the 2.x
+transcript and includes pre-migration usage from the matching 1.x directory.
+Keep both directories configured for the initial import. If Grok later removes
+the 1.x usage files, refreshing the session retains the archived usage. Set
+`GROK_HOME` to relocate both defaults, or `GROK_DIR` / `agents.grok.dirs` to
+select session directories.
 
 **Goose default directories.**
 
