@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -18,9 +20,9 @@ import (
 var tracer = otel.Tracer("go.kenn.io/agentsview/internal/postgres")
 
 // searchContentTermsPG runs terms mode against PostgreSQL. A probe counts
-// each term's messages and the messages in scope to plan
-// db.BuildTermsSearchSQLPG, and ends the search early when a term occurs
-// nowhere.
+// the messages in scope and, for a large scope, each term's messages to plan
+// db.BuildTermsSearchSQLPG, and ends the search early when nothing can
+// match.
 func (s *Store) searchContentTermsPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (page db.ContentSearchPage, err error) {
@@ -40,8 +42,7 @@ func (s *Store) searchContentTermsPG(
 	))
 	defer func() {
 		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+			recordSpanError(span, err)
 		}
 		span.SetAttributes(attribute.Int("search.matches", len(page.Matches)))
 		span.End()
@@ -52,30 +53,29 @@ func (s *Store) searchContentTermsPG(
 			return db.ContentSearchPage{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
-		if !s.cockroach {
-			// The planner's cost estimates for this query rest on ILIKE
-			// row counts pg_trgm cannot estimate, and its message
-			// eligibility expressions are large, so JIT compilation
-			// can cost more than the query itself.
-			if _, err := tx.ExecContext(ctx, "SET LOCAL jit = off"); err != nil {
-				return db.ContentSearchPage{}, fmt.Errorf("pg terms search: %w", err)
-			}
-		}
 		s = s.readView(tx)
+	}
+	if !s.cockroach {
+		restore, err := s.disableJIT(ctx)
+		if err != nil {
+			return db.ContentSearchPage{}, err
+		}
+		defer restore()
 	}
 	// CockroachDB has no trigram indexes, so the probe would scan messages
 	// once per term.
 	var hits []int64
+	var scopeMessages int64
 	if !s.cockroach {
-		hits, err = s.termsProbeHits(ctx, f, terms)
+		hits, scopeMessages, err = s.termsProbe(ctx, f, terms)
 		if err != nil {
 			return db.ContentSearchPage{}, err
 		}
-		if slices.Contains(hits[:len(terms)], 0) {
+		if scopeMessages == 0 || slices.Contains(hits, 0) {
 			return f.Page([]db.ContentMatch{}), nil
 		}
 	}
-	plan := db.PlanTermsPG(terms, hits)
+	plan := db.PlanTermsPG(terms, hits, scopeMessages)
 	span.SetAttributes(
 		attribute.Int("search.anchor_term", plan.Anchor),
 		attribute.Bool("search.scan_scope", plan.ScanScope),
@@ -97,27 +97,100 @@ func (s *Store) searchContentTermsPG(
 	})
 }
 
-// termsProbeHits returns db.BuildTermsProbeSQLPG's capped hit count per
-// term followed by the scope's message count.
-func (s *Store) termsProbeHits(
+// termsProbe returns how many messages the scope holds and, when the scope
+// holds more than db.TermsRareHitsPG, each indexable term's capped hit count
+// (-1 for a term the trigram index cannot serve). It skips the archive-wide
+// counts for a small scope, which is cheaper to read than to probe.
+func (s *Store) termsProbe(
 	ctx context.Context, f db.ContentSearchFilter, terms []string,
-) ([]int64, error) {
+) (hits []int64, scopeMessages int64, err error) {
 	ctx, span := tracer.Start(ctx, "postgres.search_content_terms.probe")
-	defer span.End()
-	query, args := db.BuildTermsProbeSQLPG(f, terms, s.sessionDialect())
-	hits := make([]int64, len(terms)+1)
-	dest := make([]any, len(hits))
-	for i := range hits {
-		dest[i] = &hits[i]
+	defer func() {
+		if err != nil {
+			recordSpanError(span, err)
+		}
+		span.End()
+	}()
+	query, args := db.BuildTermsScopeSizeSQLPG(f, s.sessionDialect())
+	if err := s.pg.QueryRowContext(ctx, query, args...).Scan(&scopeMessages); err != nil {
+		return nil, 0, fmt.Errorf("pg terms scope size: %w", err)
 	}
+	span.SetAttributes(attribute.Int64("search.scope_messages", scopeMessages))
+	if scopeMessages <= db.TermsRareHitsPG {
+		return nil, scopeMessages, nil
+	}
+	hits = make([]int64, len(terms))
+	var probed []string
+	var dest []any
+	for i, term := range terms {
+		hits[i] = -1
+		if db.TermsIndexablePG(term) {
+			probed = append(probed, term)
+			dest = append(dest, &hits[i])
+		}
+	}
+	if err := s.countTerms(ctx, probed, dest, db.TermsRareHitsPG); err != nil {
+		return nil, 0, err
+	}
+	// Terms tied at the cap may differ by orders of magnitude, and the
+	// scope is too large to read directly, so count them again further.
+	var capped []string
+	var cappedDest []any
+	for i, term := range terms {
+		if hits[i] > db.TermsRareHitsPG {
+			capped = append(capped, term)
+			cappedDest = append(cappedDest, &hits[i])
+		}
+	}
+	if len(capped) > 1 && scopeMessages > db.TermsRecountCapPG {
+		if err := s.countTerms(ctx, capped, cappedDest, db.TermsRecountCapPG); err != nil {
+			return nil, 0, err
+		}
+	}
+	span.SetAttributes(attribute.Int64Slice("search.term_hits", hits))
+	return hits, scopeMessages, nil
+}
+
+// countTerms scans db.BuildTermsProbeSQLPG's counts for terms into dest.
+func (s *Store) countTerms(ctx context.Context, terms []string, dest []any, limit int) error {
+	if len(terms) == 0 {
+		return nil
+	}
+	query, args := db.BuildTermsProbeSQLPG(terms, limit)
 	if err := s.pg.QueryRowContext(ctx, s.latin1SearchSQL(query), args...).Scan(dest...); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("pg terms probe: %w", err)
+		return fmt.Errorf("pg terms probe: %w", err)
 	}
-	span.SetAttributes(
-		attribute.Int64Slice("search.term_hits", hits[:len(terms)]),
-		attribute.Int64("search.scope_messages", hits[len(terms)]),
-	)
-	return hits, nil
+	return nil
+}
+
+// disableJIT turns off JIT compilation for the rest of the read transaction
+// and returns a function that restores the previous setting, for a
+// transaction the caller shares with other reads. The terms query's cost
+// estimates rest on ILIKE row counts pg_trgm cannot estimate, and its message
+// eligibility expressions are large, so JIT compilation can cost more than
+// the query itself.
+func (s *Store) disableJIT(ctx context.Context) (func(), error) {
+	var previous string
+	if err := s.pg.QueryRowContext(ctx,
+		"SELECT current_setting('jit'), set_config('jit', 'off', true)",
+	).Scan(&previous, new(string)); err != nil {
+		return nil, fmt.Errorf("pg terms search: disable jit: %w", err)
+	}
+	return func() {
+		// The caller's context may have ended; the reset belongs to the
+		// transaction, which outlives this search when it is shared.
+		_, _ = s.pg.ExecContext(context.WithoutCancel(ctx),
+			"SELECT set_config('jit', $1, true)", previous)
+	}, nil
+}
+
+// recordSpanError marks span failed. It records the error's type and any
+// PostgreSQL error code but not its message, which can quote search text.
+func recordSpanError(span trace.Span, err error) {
+	span.SetStatus(codes.Error, "")
+	attrs := []attribute.KeyValue{attribute.String("error.type", fmt.Sprintf("%T", err))}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		attrs = append(attrs, attribute.String("db.response.status_code", pgErr.Code))
+	}
+	span.SetAttributes(attrs...)
 }

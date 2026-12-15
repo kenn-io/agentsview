@@ -3,8 +3,10 @@
 package postgres
 
 import (
+	"database/sql"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,8 +25,8 @@ func TestPGTermsSearchParity(t *testing.T) {
 	t.Parallel()
 	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview_terms_parity")
 	type msg struct {
-		role, text     string
-		sidechain, sys bool
+		role, text, dialogue string
+		sidechain, sys       bool
 	}
 	seed := func(id, ended string, msgs []msg, opts ...func(*db.Session)) {
 		t.Helper()
@@ -39,6 +41,9 @@ func TestPGTermsSearchParity(t *testing.T) {
 				SessionID: id, Ordinal: i, Role: m.role, Content: m.text,
 				Timestamp:   fmt.Sprintf("2026-05-20T10:%02d:00Z", i),
 				IsSidechain: m.sidechain, IsSystem: m.sys,
+			}
+			if m.dialogue != "" {
+				rows[i].DialogueText = &m.dialogue
 			}
 		}
 		require.NoError(t, local.ReplaceSessionMessages(ctx, id, rows))
@@ -64,6 +69,12 @@ func TestPGTermsSearchParity(t *testing.T) {
 		{role: "assistant", text: "kappa flagged system", sys: true},
 		{role: "user", text: "<command-name>kappa</command-name>"},
 		{role: "assistant", text: "plain answer"},
+	})
+	// The assistant's content holds a tool rendering its dialogue text
+	// omits; terms match dialogue text where a message has it.
+	seed("dialogue", "2026-05-20T12:00:11Z", []msg{
+		{role: "user", text: "plain question"},
+		{role: "assistant", text: "spoken answer [tool: toolword]", dialogue: "spoken answer"},
 	})
 	long := []msg{{role: "user", text: "opening question"}}
 	for i := range 30 {
@@ -100,27 +111,52 @@ func TestPGTermsSearchParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
+	// Machine is left out: push renames the local machine.
 	type match struct {
-		Session        string
-		Ordinal        int
-		Range          [2]int
-		Snippet        string
-		Subordinate    bool
-		Sidechain      bool
-		Role, Location string
+		Session, Project, Agent      string
+		Ordinal                      int
+		Range                        [2]int
+		Timestamp, Snippet           string
+		Subordinate, Sidechain       bool
+		Role, Location, Relationship string
+		Parent                       string
 	}
 	page := func(p db.ContentSearchPage) ([]match, int) {
 		out := make([]match, len(p.Matches))
 		for i, m := range p.Matches {
-			out[i] = match{m.SessionID, m.Ordinal, m.OrdinalRange, m.Snippet, m.Subordinate, m.Sidechain, m.Role, m.Location}
+			out[i] = match{
+				m.SessionID, m.Project, m.Agent, m.Ordinal, m.OrdinalRange,
+				m.Timestamp, m.Snippet, m.Subordinate, m.Sidechain, m.Role, m.Location,
+				m.Relationship, m.ParentSessionID,
+			}
 		}
 		return out, p.NextCursor
+	}
+	// direct runs the PostgreSQL query with a given plan, since the probe
+	// picks one plan per search and this fixture's scope is small.
+	direct := func(t *testing.T, f db.ContentSearchFilter, plan db.TermsPlanPG) db.ContentSearchPage {
+		t.Helper()
+		terms := db.ParseContentSearchTerms(f.Pattern)
+		query, args := db.BuildTermsSearchSQLPG(f, terms, plan, store.sessionDialect())
+		rows, err := store.DB().QueryContext(t.Context(), query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var timestamp *time.Time
+		got, err := db.ScanTermsMatches(rows, f, terms, &timestamp, func() string {
+			if timestamp == nil {
+				return ""
+			}
+			return FormatISO8601(*timestamp)
+		})
+		require.NoError(t, err)
+		return got
 	}
 	found := 0
 	for _, pattern := range []string{
 		"alpha beta", "beta alpha", "ALPHA Beta", "beta gamma", "alpha gamma",
 		"gamma command", "alpha delta", "delta asks", "zeta alpha", "zeta opening",
 		"alpha beta gamma", "alpha absent", "alpha", "theta kappa", "theta question",
+		"plain toolword", "plain spoken", "step opening", "step zeta",
 	} {
 		for _, scope := range []string{"", "top", "subordinate", "all"} {
 			for _, cursor := range []int{0, 2, 5} {
@@ -131,12 +167,22 @@ func TestPGTermsSearchParity(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/%d", pattern, scope, cursor), func(t *testing.T) {
 					want, err := local.SearchContent(t.Context(), f)
 					require.NoError(t, err)
+					wantMatches, wantNext := page(want)
 					got, err := store.SearchContent(t.Context(), f)
 					require.NoError(t, err)
-					wantMatches, wantNext := page(want)
 					gotMatches, gotNext := page(got)
 					assert.Equal(t, wantMatches, gotMatches)
 					assert.Equal(t, wantNext, gotNext)
+					// Every anchor and both ways of reading it return
+					// the same rows.
+					for anchor := range db.ParseContentSearchTerms(pattern) {
+						for _, scan := range []bool{false, true} {
+							plan := db.TermsPlanPG{Anchor: anchor, ScanScope: scan}
+							gotMatches, gotNext := page(direct(t, f, plan))
+							assert.Equal(t, wantMatches, gotMatches, "plan %+v", plan)
+							assert.Equal(t, wantNext, gotNext, "plan %+v", plan)
+						}
+					}
 					found += len(wantMatches)
 				})
 			}
@@ -144,4 +190,33 @@ func TestPGTermsSearchParity(t *testing.T) {
 	}
 	// Guard against a fixture that matches nothing on either backend.
 	assert.Greater(t, found, 40)
+}
+
+// TestPGTermsSearchLeavesBorrowedTransactionSettings checks that a terms
+// search inside a caller's read transaction, as hosted reads run it, restores
+// the JIT setting it turns off for its own query.
+func TestPGTermsSearchLeavesBorrowedTransactionSettings(t *testing.T) {
+	t.Parallel()
+	store := setupContentSearch(t)
+	if store.cockroach {
+		t.Skip("CockroachDB has no jit setting")
+	}
+	insertCSSession(t, store, "cs-terms-tx", "proj", "claude",
+		"2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+	insertCSMessage(t, store, "cs-terms-tx", 0, "user", "alpha", "2026-05-01T10:00:00Z", false)
+	insertCSMessage(t, store, "cs-terms-tx", 1, "assistant", "beta", "2026-05-01T10:01:00Z", false)
+	tx, err := store.DB().BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), "SET LOCAL jit = on")
+	require.NoError(t, err)
+
+	got, err := store.readView(tx).SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "alpha beta", Mode: "terms", Limit: 50, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, got.Matches, 1)
+	var jit string
+	require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW jit").Scan(&jit))
+	assert.Equal(t, "on", jit)
 }

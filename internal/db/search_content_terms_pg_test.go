@@ -12,20 +12,32 @@ func TestPlanTermsPG(t *testing.T) {
 		name  string
 		terms []string
 		hits  []int64
+		scope int64
 		want  TermsPlanPG
 	}{
-		{"rarest term anchors", []string{"color", "correction"}, []int64{capped, 3004, 600000}, TermsPlanPG{Anchor: 1}},
-		{"longest term breaks a tie", []string{"nelca", "mpiiffnj"}, []int64{capped, capped, 600000}, TermsPlanPG{Anchor: 1}},
-		{"first term wins an even tie", []string{"alpha", "gamma"}, []int64{7, 7, 600000}, TermsPlanPG{Anchor: 0}},
-		{"scope smaller than anchor hits", []string{"alpha", "beta"}, []int64{40, 90, 12}, TermsPlanPG{Anchor: 0, ScanScope: true}},
-		{"anchor hits smaller than scope", []string{"alpha", "beta"}, []int64{40, 90, 16787}, TermsPlanPG{Anchor: 0}},
-		{"capped anchor in a small scope", []string{"nelca", "nikl"}, []int64{capped, capped, 16787}, TermsPlanPG{Anchor: 0, ScanScope: true}},
-		{"capped anchor in a large scope", []string{"nelca", "nikl"}, []int64{capped, capped, termsScopeScanMaxPG + 1}, TermsPlanPG{Anchor: 0}},
-		{"no probe scans the scope", []string{"alpha", "gamma"}, nil, TermsPlanPG{Anchor: 0, ScanScope: true}},
-		{"no probe anchors on the longest term", []string{"alpha", "correction"}, nil, TermsPlanPG{Anchor: 1, ScanScope: true}},
+		{"rarest term anchors", []string{"color", "correction"}, []int64{capped, 3004}, 600000, TermsPlanPG{Anchor: 1}},
+		{"longest term breaks a tie", []string{"nelca", "mpiiffnj"}, []int64{capped, capped}, 600000, TermsPlanPG{Anchor: 1}},
+		{"first term wins an even tie", []string{"alpha", "gamma"}, []int64{7, 7}, 600000, TermsPlanPG{Anchor: 0}},
+		{"scope smaller than anchor hits", []string{"alpha", "beta"}, []int64{40, 90}, 12, TermsPlanPG{Anchor: 0, ScanScope: true}},
+		{"anchor hits smaller than scope", []string{"alpha", "beta"}, []int64{40, 90}, 16787, TermsPlanPG{Anchor: 0}},
+		{"capped anchor in a small scope", []string{"nelca", "nikl"}, []int64{capped, capped}, 16787, TermsPlanPG{Anchor: 0, ScanScope: true}},
+		{"capped anchor in a large scope", []string{"nelca", "nikl"}, []int64{capped, capped}, termsScopeScanMaxPG + 1, TermsPlanPG{Anchor: 0}},
+		{"probed term outranks an unprobed one", []string{"xy", "nelca"}, []int64{-1, capped}, 600000, TermsPlanPG{Anchor: 1}},
+		{"no indexable term reads the scope", []string{"xy", "a.b"}, []int64{-1, -1}, 600000, TermsPlanPG{Anchor: 1, ScanScope: true}},
+		{"no probe reads the scope", []string{"alpha", "gamma"}, nil, 0, TermsPlanPG{Anchor: 0, ScanScope: true}},
+		{"no probe anchors on the longest term", []string{"alpha", "correction"}, nil, 0, TermsPlanPG{Anchor: 1, ScanScope: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, PlanTermsPG(tc.terms, tc.hits))
+			assert.Equal(t, tc.want, PlanTermsPG(tc.terms, tc.hits, tc.scope))
 		})
+	}
+}
+
+func TestTermsIndexablePG(t *testing.T) {
+	for term, want := range map[string]bool{
+		"abc": true, "xy": false, "a.b.c": false, "ab_cd": false,
+		"x2y": true, "--abc--": true, "über": true, "日本語": true, "日本": false,
+	} {
+		assert.Equal(t, want, TermsIndexablePG(term), term)
 	}
 }

@@ -13,18 +13,34 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 )
 
+// otelEnabledEnv opts agentsview into OpenTelemetry export. The standard
+// OTEL_* variables alone are not enough, because agents that start
+// agentsview, such as an MCP host, often set them for their own telemetry.
+const otelEnabledEnv = "AGENTSVIEW_OTEL"
+
 // otelShutdownBudget bounds the final span flush so an unreachable collector
 // cannot hold the process open.
 const otelShutdownBudget = 5 * time.Second
 
-// startOpenTelemetry starts the OpenTelemetry export the standard OTEL_*
-// environment selects, for diagnosing agentsview's own performance. Export
-// stays off unless OTEL_TRACES_EXPORTER or OTEL_METRICS_EXPORTER is set. A
-// configuration error is reported and leaves export off rather than failing
-// the command. The returned function flushes and stops the export.
+// startOpenTelemetry starts the trace export the standard OTEL_* variables
+// select, for diagnosing agentsview's own performance, when otelEnabledEnv
+// is 1. A configuration error, including a console exporter, is reported and
+// leaves export off rather than failing the command. The returned function
+// flushes and stops the export.
 func startOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
+	if os.Getenv(otelEnabledEnv) != "1" {
+		return func() {}
+	}
+	// The console exporters write to stdout, which carries command output
+	// and the MCP stdio protocol.
+	for _, name := range []string{"OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER"} {
+		if strings.Contains(os.Getenv(name), "console") {
+			fmt.Fprintf(stderr, "warning: OpenTelemetry export disabled: %s=console would write to stdout; use otlp\n", name)
+			return func() {}
+		}
+	}
 	var options []oteltelemetry.Option
-	if os.Getenv("OTEL_SERVICE_NAME") == "" && !strings.Contains(os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), "service.name=") {
+	if os.Getenv("OTEL_SERVICE_NAME") == "" && !resourceNamesService(os.Getenv("OTEL_RESOURCE_ATTRIBUTES")) {
 		options = append(options, oteltelemetry.WithResourceOptions(
 			resource.WithAttributes(attribute.String("service.name", "agentsview"))))
 	}
@@ -41,4 +57,16 @@ func startOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
 			fmt.Fprintf(stderr, "warning: OpenTelemetry shutdown: %v\n", err)
 		}
 	}
+}
+
+// resourceNamesService reports whether an OTEL_RESOURCE_ATTRIBUTES value
+// sets service.name.
+func resourceNamesService(attributes string) bool {
+	for pair := range strings.SplitSeq(attributes, ",") {
+		key, _, _ := strings.Cut(pair, "=")
+		if strings.TrimSpace(key) == "service.name" {
+			return true
+		}
+	}
+	return false
 }

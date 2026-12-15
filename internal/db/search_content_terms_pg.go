@@ -2,37 +2,66 @@ package db
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"unicode"
 )
 
 // TermsRareHitsPG caps how many messages BuildTermsProbeSQLPG counts per
-// term. Terms with more hits than this tie for anchoring.
+// term. Terms with more hits than this tie for anchoring. A scope holding at
+// most this many messages is read directly without a probe, since reading it
+// costs no more than probing one term.
 const TermsRareHitsPG = 5000
 
-// termsScopeScanMaxPG is the most messages in scope that PlanTermsPG scans
+// termsScopeScanMaxPG is the most messages in scope that PlanTermsPG reads
 // directly when the anchor has more than TermsRareHitsPG hits and so its
 // true count is unknown.
 const termsScopeScanMaxPG = 50000
 
+// BuildTermsScopeSizeSQLPG renders a PostgreSQL query returning how many
+// messages the sessions in a terms search's scope hold.
+func BuildTermsScopeSizeSQLPG(f ContentSearchFilter, dialect QueryDialect) (string, []any) {
+	where, args := termsScopeSQL(f, dialect)
+	return "SELECT COALESCE(SUM(message_count), 0) FROM sessions WHERE " + where, args
+}
+
+// TermsIndexablePG reports whether the pg_trgm index can find messages
+// containing term. pg_trgm extracts trigrams only from runs of at least three
+// letters or digits; for any other term, ILIKE reads every message.
+func TermsIndexablePG(term string) bool {
+	run := 0
+	for _, r := range term {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			run = 0
+			continue
+		}
+		if run++; run >= 3 {
+			return true
+		}
+	}
+	return false
+}
+
+// TermsRecountCapPG caps the second count of terms that tied at
+// TermsRareHitsPG+1 hits in a scope too large to read directly, so a common
+// term does not anchor in place of a rarer one that also passed the first
+// cap.
+const TermsRecountCapPG = termsScopeScanMaxPG
+
 // BuildTermsProbeSQLPG renders a PostgreSQL query returning, for each term
-// in order, how many messages contain it, counting at most TermsRareHitsPG+1,
-// then how many messages the sessions in scope hold. The term counts read
-// the trigram index on message text and skip the scope and the eligibility
-// checks, so they stay cheap and are upper bounds; a zero means nothing can
-// match.
-func BuildTermsProbeSQLPG(
-	f ContentSearchFilter, terms []string, dialect QueryDialect,
-) (string, []any) {
-	where, scopeArgs := termsScopeSQL(f, dialect)
-	b := NewQueryBuilder(dialect, len(scopeArgs))
-	counts := make([]string, len(terms), len(terms)+1)
+// in order, how many messages contain it, counting at most limit+1. Callers
+// pass only terms TermsIndexablePG accepts, so each count reads the trigram
+// index and stays cheap. The counts skip the scope and the eligibility
+// checks, so they are upper bounds; a zero means nothing can match.
+func BuildTermsProbeSQLPG(terms []string, limit int) (string, []any) {
+	b := NewQueryBuilder(PostgresQueryDialect(), 0)
+	counts := make([]string, len(terms))
 	for i, term := range terms {
 		counts[i] = fmt.Sprintf(`(SELECT COUNT(*) FROM (
 			SELECT 1 FROM messages m WHERE %s LIMIT %d) hits)`,
-			b.ContainsPredicate(termsTextPG("m"), term), TermsRareHitsPG+1)
+			b.ContainsPredicate(termsTextPG("m"), term), limit+1)
 	}
-	counts = append(counts, "(SELECT COALESCE(SUM(message_count), 0) FROM sessions WHERE "+where+")")
-	return "SELECT " + strings.Join(counts, ", "), append(scopeArgs, b.Args()...)
+	return "SELECT " + strings.Join(counts, ", "), b.Args()
 }
 
 // TermsPlanPG says how BuildTermsSearchSQLPG finds the anchor term's
@@ -46,17 +75,27 @@ type TermsPlanPG struct {
 }
 
 // PlanTermsPG anchors on the term with the fewest probe hits, preferring the
-// longest term among ties, since a longer literal is usually rarer. It scans
-// the scope when that reads fewer messages than the anchor has hits, or when
-// the anchor's hits passed the probe's cap and the scope is small. hits ends
-// with the scope's message count, as BuildTermsProbeSQLPG returns it. With
-// nil hits, as on CockroachDB, which has no trigram index for the probe or
-// the anchor to read, it anchors on the longest term and scans the scope.
-func PlanTermsPG(terms []string, hits []int64) TermsPlanPG {
-	plan := TermsPlanPG{ScanScope: hits == nil}
+// longest term among ties, since a longer literal is usually rarer. hits
+// holds each term's BuildTermsProbeSQLPG count, or -1 for a term the probe
+// skipped; unprobed terms anchor only when no term was probed. With nil hits,
+// as for a small scope or on CockroachDB, which has no trigram indexes, it
+// anchors on the longest term and reads the scope.
+//
+// It reads the scope when the anchor has no index to use, when the scope
+// holds no more messages than the anchor has hits, or when the anchor's hits
+// passed the probe's cap and the scope holds at most termsScopeScanMaxPG
+// messages.
+func PlanTermsPG(terms []string, hits []int64, scopeMessages int64) TermsPlanPG {
+	rank := func(i int) int64 {
+		if hits == nil || hits[i] < 0 {
+			return math.MaxInt64
+		}
+		return hits[i]
+	}
+	var plan TermsPlanPG
 	for i := 1; i < len(terms); i++ {
-		if hits != nil && hits[i] != hits[plan.Anchor] {
-			if hits[i] < hits[plan.Anchor] {
+		if r, best := rank(i), rank(plan.Anchor); r != best {
+			if r < best {
 				plan.Anchor = i
 			}
 			continue
@@ -65,11 +104,9 @@ func PlanTermsPG(terms []string, hits []int64) TermsPlanPG {
 			plan.Anchor = i
 		}
 	}
-	if hits != nil {
-		scoped, anchorHits := hits[len(terms)], hits[plan.Anchor]
-		plan.ScanScope = scoped <= anchorHits ||
-			(anchorHits > TermsRareHitsPG && scoped <= termsScopeScanMaxPG)
-	}
+	anchorHits := rank(plan.Anchor)
+	plan.ScanScope = anchorHits == math.MaxInt64 || scopeMessages <= anchorHits ||
+		(anchorHits > TermsRareHitsPG && scopeMessages <= termsScopeScanMaxPG)
 	return plan
 }
 
@@ -83,19 +120,22 @@ func termsTextPG(alias string) string {
 // holds the terms.
 //
 // The anchor's messages come from the trigram index, or, when plan.ScanScope
-// is set, from reading every message in scope. Each belongs to the
-// exchange that starts at the nearest eligible user message at or before it
-// on the same session and sidechain branch and ends before the next one, both
-// found by walking the primary key from the hit. The candidate exchanges are
-// sorted into page order and checked one at a time for the other terms, each
-// check scanning only that exchange's messages, until the page is full.
+// is set, from reading every message in scope. Each belongs to the exchange
+// that starts at the nearest eligible user message at or before it on the
+// same session and sidechain branch and ends before the next one. A hit looks
+// for that start by walking the primary key back only as far as the previous
+// hit on its branch: with no user message in between, the two hits share an
+// exchange the earlier hit already found. A long assistant run full of hits
+// is therefore walked once rather than once per hit. The candidate exchanges
+// are sorted into page order and checked one at a time for the other terms,
+// each check scanning only that exchange's messages, until the page is full.
 // Bodies are built only for the page.
 //
-// Every step does bounded work per anchor hit or per checked exchange, so no
-// plan choice makes the work grow with the square of a session's length
-// (issue #3942). pg_trgm keeps no statistics for ILIKE, so the planner's row
-// estimates for these scans can be off by orders of magnitude; the
-// materialized steps keep those estimates from choosing the join order.
+// The work grows with the anchor's hits and the messages of the exchanges
+// checked, never with the square of a session's length (issue #3942).
+// pg_trgm keeps no statistics for ILIKE, so the planner's row estimates for
+// these scans can be off by orders of magnitude; the materialized steps keep
+// those estimates from choosing the join order.
 func BuildTermsSearchSQLPG(
 	f ContentSearchFilter, terms []string, plan TermsPlanPG, dialect QueryDialect,
 ) (string, []any) {
@@ -110,13 +150,13 @@ func BuildTermsSearchSQLPG(
 		return alias + ".role = 'user' AND " + alias + ".is_system = FALSE AND " +
 			PostgresSystemPrefixSQL(alias+".content", alias+".role")
 	}
-	// The exchange's messages: ordinal upper bounds use COALESCE rather than
-	// OR so they stay index conditions on the primary key range.
+	// The exchange's messages: the upper bound uses COALESCE rather than OR
+	// so it stays an index condition on the primary key range.
 	within := func(alias, exchange string) string {
 		return alias + ".session_id = " + exchange + ".session_id" +
 			" AND " + alias + ".is_sidechain = " + exchange + ".is_sidechain" +
 			" AND " + alias + ".ordinal >= " + exchange + ".start_ordinal" +
-			" AND " + alias + ".ordinal < COALESCE(" + exchange + ".next_start, 2147483647)"
+			" AND " + alias + ".ordinal <= COALESCE(" + exchange + ".next_start - 1, 9223372036854775807)"
 	}
 
 	var checks strings.Builder
@@ -130,38 +170,41 @@ func BuildTermsSearchSQLPG(
 		fmt.Fprintf(&checks, `
 			CROSS JOIN LATERAL (
 				SELECT 1 FROM messages x
-				WHERE %s AND %s
-				  AND (%s || '') %s %s %s
+				WHERE %s AND %s AND %s
 				LIMIT 1
-			) has_%d`, within("x", "e"), member("x"), termsTextPG("x"),
-			dialect.caseInsensitiveLike, b.Add("%"+EscapeLikePattern(term)+"%"),
-			dialect.caseInsensitiveLikeEsc, i)
+			) has_%d`, within("x", "e"), member("x"),
+			b.ContainsPredicate("("+termsTextPG("x")+" || '')", term), i)
 	}
 	// The archive-wide trigram scan keeps the scope out of the scan: with
 	// it, an underestimated scope makes the planner intersect each scoped
 	// session's rows with the term's whole posting list.
-	anchorPattern := b.Add("%" + EscapeLikePattern(terms[anchor]) + "%")
-	hit := `SELECT m.session_id, m.is_sidechain, m.ordinal, m.role
+	var hit string
+	if !plan.ScanScope {
+		hit = `SELECT m.session_id, m.is_sidechain, m.ordinal, m.role
 			FROM messages m
-			WHERE ` + termsTextPG("m") + ` ` + dialect.caseInsensitiveLike + ` ` + anchorPattern + ` ` + dialect.caseInsensitiveLikeEsc + `
+			WHERE ` + b.ContainsPredicate(termsTextPG("m"), terms[anchor]) + `
 			  AND ` + member("m")
-	if plan.ScanScope {
+	} else {
+		// OFFSET 0 keeps the planner from turning the per-session reads
+		// into one join against every message in the archive.
 		hit = `SELECT m.session_id, m.is_sidechain, m.ordinal, m.role
 			FROM scoped sc
 			CROSS JOIN LATERAL (
 				SELECT x.session_id, x.is_sidechain, x.ordinal, x.role
 				FROM messages x
 				WHERE x.session_id = sc.id AND ` + member("x") + `
-				  AND (` + termsTextPG("x") + ` || '') ` + dialect.caseInsensitiveLike + ` ` +
-			anchorPattern + ` ` + dialect.caseInsensitiveLikeEsc + `
+				  AND ` + b.ContainsPredicate("("+termsTextPG("x")+" || '')", terms[anchor]) + `
+				OFFSET 0
 			) m`
 	}
+	// Scope classifies whole branches, so filtering hits by it leaves each
+	// remaining branch's hits, and the walk between them, intact.
 	scope := ""
 	switch f.Scope {
 	case "top":
-		scope = " AND NOT (st.is_sidechain OR sc.subordinate)"
+		scope = "\n\t\t\tWHERE NOT (h.is_sidechain OR sc.subordinate)"
 	case "subordinate":
-		scope = " AND (st.is_sidechain OR sc.subordinate)"
+		scope = "\n\t\t\tWHERE (h.is_sidechain OR sc.subordinate)"
 	}
 
 	query := `
@@ -175,16 +218,27 @@ func BuildTermsSearchSQLPG(
 			FROM sessions WHERE ` + where + `
 		), hit AS MATERIALIZED (
 			` + hit + `
-		), started AS MATERIALIZED (
-			SELECT DISTINCT h.session_id, h.is_sidechain,
-				CASE WHEN h.role = 'user' THEN h.ordinal ELSE (
-					SELECT u.ordinal FROM messages u
-					WHERE u.session_id = h.session_id AND u.is_sidechain = h.is_sidechain
-					  AND u.ordinal < h.ordinal AND ` + turn("u") + `
-					ORDER BY u.ordinal DESC LIMIT 1
-				) END AS start_ordinal
+		), ordered AS MATERIALIZED (
+			SELECT h.session_id, h.is_sidechain, h.ordinal, h.role,
+				LAG(h.ordinal) OVER (
+					PARTITION BY h.session_id, h.is_sidechain ORDER BY h.ordinal
+				) AS prev_hit
 			FROM hit h
-			JOIN scoped sc ON sc.id = h.session_id
+			JOIN scoped sc ON sc.id = h.session_id` + scope + `
+		), started AS MATERIALIZED (
+			SELECT DISTINCT session_id, is_sidechain, start_ordinal
+			FROM (
+				SELECT o.session_id, o.is_sidechain,
+					CASE WHEN o.role = 'user' THEN o.ordinal ELSE (
+						SELECT u.ordinal FROM messages u
+						WHERE u.session_id = o.session_id AND u.is_sidechain = o.is_sidechain
+						  AND u.ordinal < o.ordinal AND u.ordinal > COALESCE(o.prev_hit, -1)
+						  AND ` + turn("u") + `
+						ORDER BY u.ordinal DESC LIMIT 1
+					) END AS start_ordinal
+				FROM ordered o
+			) found
+			WHERE start_ordinal IS NOT NULL
 		), candidates AS (
 			SELECT st.session_id, st.is_sidechain, st.start_ordinal,
 				sc.project, sc.agent, sc.machine, sc.display_name,
@@ -192,7 +246,6 @@ func BuildTermsSearchSQLPG(
 				sc.sort_ts, (st.is_sidechain OR sc.subordinate) AS subordinate
 			FROM started st
 			JOIN scoped sc ON sc.id = st.session_id
-			WHERE st.start_ordinal IS NOT NULL` + scope + `
 			ORDER BY subordinate ASC, sc.sort_ts DESC NULLS LAST, st.session_id ASC, st.start_ordinal ASC
 			OFFSET 0
 		), page AS MATERIALIZED (
