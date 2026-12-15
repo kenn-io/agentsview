@@ -693,6 +693,7 @@ func TestGrokAgentHostMigratedPin(t *testing.T) {
 
 func checkGrokMigratedPin(t *testing.T, compacted bool) {
 	t.Helper()
+	t.Parallel()
 	const id = "00000000-0000-4000-8000-000000001300"
 	const sid = "grok:" + id
 	root := t.TempDir()
