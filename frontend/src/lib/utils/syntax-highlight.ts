@@ -83,7 +83,7 @@ function resolveLanguage(lang: string): string | null {
   if (!trimmed) return null;
   if (trimmed.split(/\s/, 1)[0] === "diff") return "diff";
   const resolved = LANG_ALIASES[trimmed] ?? trimmed;
-  return resolved === "diff" || PRELOADED_LANGS.includes(resolved) ? resolved : null;
+  return PRELOADED_LANGS.includes(resolved) ? resolved : null;
 }
 
 export interface HighlightOptions {

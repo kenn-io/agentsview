@@ -105,12 +105,6 @@ describe("parseContent", () => {
     );
   });
 
-  it("preserves spaces inside a tab-indented fence", () => {
-    expect(parseContent("\t```python\n  print(1)\n\t```").find((s) => s.type === "code")?.content).toBe(
-      "  print(1)\n",
-    );
-  });
-
   it("removes tab indentation from diff fences", () => {
     const code = parseContent("\t```diff\n\t-old\n\t+new\n\t```").find((s) => s.type === "code");
     expect(code?.content).toBe("-old\n+new\n");

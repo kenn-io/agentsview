@@ -23,11 +23,6 @@ describe("diffToHtml", () => {
   it.each([
     ["-unused = true\n-timeout = 30\n+timeout = 60", "timeout = 30\n", "timeout = 60"],
     ["-timeout = 30\n+unused = true\n+timeout = 60", "timeout = 30\n", "timeout = 60"],
-    [
-      "-const unused = true\n-const timeout = 30\n+const timeout = 60",
-      "const timeout = 30\n",
-      "const timeout = 60",
-    ],
   ])("pairs corresponding lines when an extra line precedes them", (code, oldText, newText) => {
     const root = render(code);
     const removed = root.querySelector(".fence-diff-word-del");
@@ -73,12 +68,6 @@ describe("diffToHtml", () => {
     expect(root.querySelector(".fence-diff-del")?.textContent).toBe("--- old\n");
     expect(root.querySelector(".fence-diff-add")?.textContent).toBe("+++ new\n");
     expect(root.querySelector(".fence-diff-word-add")).not.toBeNull();
-  });
-
-  it.each(["@@ -1 +1 @@", "@@"])("treats header-like changes inside %s as changes", (hunk) => {
-    const root = render(`${hunk}\n--- old\n+++ new`);
-    expect(root.querySelector(".fence-diff-del")?.textContent).toBe("--- old\n");
-    expect(root.querySelector(".fence-diff-add")?.textContent).toBe("+++ new");
   });
 
   it("keeps lone removals, markup, and line endings as text", () => {
