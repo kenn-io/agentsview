@@ -807,9 +807,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (227: verify checkout roots recorded through symlinks.)
 // (228: add an Edit call per file a Codex code-mode script patches; reparse
 // the Codex parser's providers in place.)
+// (230: count Pi usage entries, such as cache warms, as hidden usage rows.
+// Re-parse Pi-family sources whose transcripts hold a usage entry in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 229
+	dataVersion                         = 230
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3488,6 +3491,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			// fork detection on linear-bound transcripts.
 			"sessions", "claude_linear_parse",
 			"ALTER TABLE sessions ADD COLUMN claude_linear_parse INTEGER",
+		},
+		{
+			"sessions", "grok_legacy_turns",
+			"ALTER TABLE sessions ADD COLUMN grok_legacy_turns INTEGER NOT NULL DEFAULT 0",
 		},
 		{
 			"messages", "thinking_text",

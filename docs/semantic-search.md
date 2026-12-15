@@ -26,17 +26,17 @@ Semantic search is off by default. To turn it on in the UI, open **Settings →
 Search by meaning** and select **Turn on**, or select it from the search
 palette. AgentsView shows an estimated download size and indexing progress, and
 starts semantic search without a restart. If installation needs a larger
-download than the estimate, approve the revised amount to retry.
-Full-text search stays available while indexing runs.
+download than the estimate, approve the revised amount to retry. Full-text
+search stays available while indexing runs.
 
 To set it up from the CLI, run `agentsview index embeddings build` while a
-writable daemon is running. AgentsView uses Kit's shared local server by default;
-an explicit Nomic recipe can also use a running Ollama server. If the local
-server needs installation, the CLI asks before downloading its files. A running
-shared server can download a missing text model on its first request. Outside
-the default model migration, an automatic build that needs a server installation
-points you to the CLI to approve the download. If you decline, the download and
-build stop.
+writable daemon is running. AgentsView uses Kit's shared local server by
+default; an explicit Nomic recipe can also use a running Ollama server. If the
+local server needs installation, the CLI asks before downloading its files. A
+running shared server can download a missing text model on its first request.
+Outside the default model migration, an automatic build that needs a server
+installation points you to the CLI to approve the download. If you decline, the
+download and build stop.
 
 ### Turned on in another app
 
@@ -61,14 +61,14 @@ off its list, or that AgentsView can't read, changes nothing.
 
 The default recipe uses Granite 30M with 384 dimensions, 1,500 input characters,
 512 context tokens, and empty query and document prefixes. The model download is
-about 63 MB. Users of the default Nomic recipe get Granite 30M in the background;
-keyword search remains available while the new index builds. Besides the model,
-this automatic migration may download the local server and, on supported NVIDIA
-machines, a GPU pack of up to about 825 MB. Configs that name a
+about 63 MB. Users of the default Nomic recipe get Granite 30M in the
+background; keyword search remains available while the new index builds. Besides
+the model, this automatic migration may download the local server and, on
+supported NVIDIA machines, a GPU pack of up to about 825 MB. Configs that name a
 model or customize the recipe keep their settings, including empty prefixes.
-Granite 30M and untagged `nomic-embed-text` use automatic discovery without a server table. Tagged recipes such as
-`nomic-embed-text:latest` and `nomic-embed-text:v1.5` need a named server with
-`endpoint` or `local = true`.
+Granite 30M and untagged `nomic-embed-text` use automatic discovery without a
+server table. Tagged recipes such as `nomic-embed-text:latest` and
+`nomic-embed-text:v1.5` need a named server with `endpoint` or `local = true`.
 
 To use an explicit model or endpoint, configure the recipe and named servers in
 `config.toml`:
@@ -171,10 +171,9 @@ Pass `--api kit` for a Kit embedding server; the default is `--api openai`. Pass
 `input_suffix` before the model's defaults apply, even when the model stays the
 same. A default fills only a setting that is not set. `nomic-embed-text`,
 `nomic-embed-text:latest`, `nomic-embed-text:v1.5`, `nomic-embed-text-v1.5`, and
-`nomic-ai/nomic-embed-text-v1.5` get Nomic's prefixes, and on a
-model change its input limits. `gemini-embedding-2` and
-`gemini-embedding-2-preview` get `task: search result | query: ` and
-`title: none | text: `.
+`nomic-ai/nomic-embed-text-v1.5` get Nomic's prefixes, and on a model change its
+input limits. `gemini-embedding-2` and `gemini-embedding-2-preview` get
+`task: search result | query: ` and `title: none | text: `.
 
 To use Kit's local server while Ollama stays running, add a named server:
 
@@ -311,11 +310,11 @@ server with `local = true`. It runs one of two programs:
 
 - **Kit's shared local server.** Runs Granite 30M or `nomic-embed-text` with
   llama.cpp. On the CPU, it embeds one input at a time across all requests, so
-  `batch_size` and `concurrency` change how long each request waits. A full Nomic
-  2,048-token chunk can take a few seconds on a laptop CPU.
-- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a
-  GPU when one is available, such as Metal on Apple Silicon. It can process several
-  inputs in one request together, so larger batches help it.
+  `batch_size` and `concurrency` change how long each request waits. A full
+  Nomic 2,048-token chunk can take a few seconds on a laptop CPU.
+- **Ollama.** When automatic discovery finds Ollama serving Nomic, it uses a GPU
+  when one is available, such as Metal on Apple Silicon. It can process
+  several inputs in one request together, so larger batches help it.
 
 #### Built-in defaults
 
@@ -324,16 +323,16 @@ A built-in server defaults to `batch_size = 8`, `concurrency = 1`, and
 
 A loopback Ollama endpoint (`localhost` or a loopback IP address such as
 `127.0.0.1` or `[::1]`, on port 11434) that sets none of `batch_size`,
-`concurrency`, or `ollama_cpu_fallback` also fills 8 inputs per call,
-one request at a time. On a CPU, that keeps a search question from waiting
-behind a queue of large requests. With automatic Recall embedding on, the
-Recall fill runs on its own and may send another 8-input request to the same
-Ollama while the message index fills, so a search question can also wait
-behind one Recall batch. On a GPU, it makes builds slower, because
-Ollama can embed bigger batches together. `ollama_cpu_fallback` exists only for
-Ollama on Apple Metal, so a server with `ollama_cpu_fallback = true` keeps the
-endpoint defaults of 32 and 4. If your Ollama uses a GPU without that option,
-write both values on its server to restore the endpoint defaults:
+`concurrency`, or `ollama_cpu_fallback` also fills 8 inputs per call, one
+request at a time. On a CPU, that keeps a search question from waiting behind a
+queue of large requests. With automatic Recall embedding on, the Recall fill
+runs on its own and may send another 8-input request to the same Ollama while
+the message index fills, so a search question can also wait behind one Recall
+batch. On a GPU, it makes builds slower, because Ollama can embed bigger batches
+together. `ollama_cpu_fallback` exists only for Ollama on Apple Metal, so a
+server with `ollama_cpu_fallback = true` keeps the endpoint defaults of 32 and
+4\. If your Ollama uses a GPU without that option, write both values on its
+server to restore the endpoint defaults:
 
 ```toml
 [vector.embeddings.servers.ollama]
@@ -365,8 +364,8 @@ Those defaults come with a few trade-offs:
 
 - **Ollama runs slower than it could.** Automatic discovery may pick up Ollama
   instead of Kit's server, and the built-in defaults leave its GPU underused.
-  A named server at `http://localhost:11434/v1` gets the same 8 and 1 unless it
-  sets `batch_size` and `concurrency`, as shown above.
+  A named server at `http://localhost:11434/v1` gets the same 8 and 1 unless
+  it sets `batch_size` and `concurrency`, as shown above.
 - **A hung server takes a long time to fail.** The 5-minute timeout applies to
   each attempt, and retries and batch splits add more attempts. A search makes
   up to `max_retries` attempts (3 by default), so it can wait about 15
@@ -642,6 +641,12 @@ five minutes, AgentsView refreshes the loaded model before it expires without
 sending its own `keep_alive`, so the model unloads within five minutes after
 AgentsView exits. A longer setting stays in effect. After AgentsView restarts,
 another successful query starts the checks again.
+
+The checks read Ollama's `/api/ps`. If another server on that loopback port,
+such as LM Studio or llama-swap, answers with anything other than Ollama's
+reply, AgentsView stops checking until the endpoint or model changes or
+AgentsView restarts. Connection failures and server errors are retried at the
+next check.
 
 The encoder POSTs `{"model": ..., "input": [...]}` to `<endpoint>/embeddings`
 and expects `{"data": [{"index": 0, "embedding": [...]}]}` in response. That
@@ -1176,15 +1181,18 @@ meaning** or the search palette enables semantic search, installs missing shared
 server files, and starts indexing. Replica servers have no local setup control.
 
 `GET /api/v1/embeddings/status` includes `setup` when browser setup is
-available. `POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
+available. `setup.recall_auto_enabled` (API version 76 or later) reports the
+configured value of `[vector.embed] recall`; `setup.enabled` reports whether
+vector search is on.
+`POST /api/v1/embeddings/setup` accepts `approved_bytes`, the
 download size disclosed to the user. It returns `202` with `{"started":true}`
 when setup is accepted, or `409` if another setup is already running.
 
 The initial estimate covers pinned files and may omit the text model. Installer
 approval covers at most `approved_bytes`. If installation needs a larger
 download, it declines and reports a larger estimate in `setup.missing_bytes`. A
-retry must disclose and approve that amount. A running shared server can fetch
-a missing text model on its first request.
+retry must disclose and approve that amount. A running shared server can fetch a
+missing text model on its first request.
 
 ## Error taxonomy
 
@@ -1516,6 +1524,6 @@ The recall text is adapted from `obra/episodic-memory` at pinned commit
 `7e06519357777badd7a115d2014a7ef845904310` under the MIT License; see the
 [adaptation record](https://github.com/kenn-io/agentsview/blob/main/docs/internal/episodic-memory-adaptation.md).
 The native AgentsView Memory package bundles these recall artifacts with the
-[focused MCP profile](/docs/mcp/#focused-memory-profile), a SessionStart
-lifecycle hook, and readiness diagnostics through `agentsview doctor memory`.
-Use one installation route per client to avoid duplicate skills.
+AgentsView MCP server, a SessionStart lifecycle hook, and readiness diagnostics
+through `agentsview doctor memory`. Use one installation route per client to
+avoid duplicate skills.

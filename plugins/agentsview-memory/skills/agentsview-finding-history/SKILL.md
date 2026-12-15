@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.1 hash:6fbb60684aab4dfa5ff0c885c9d8b9eb40f74dcb2d5a5f8462f55be4502fab4f — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.3 hash:84f198e4a6f55d75680bdcbfb48472181a3419bfe619015bd46bcad390ecc6c6 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -28,9 +28,12 @@ why the code exists; the repository is the authority for what it contains now.
    `include_one_shot: true`, and `include_automated: true`. When the current
    session identity is available, pass it as `current_session_id`. The full tool
    name has a client-specific prefix supplied by MCP registration; do not guess
-   or hard-code that prefix. Do not invent a project filter from a display name
-   or directory; apply one only when the exact archived project identifier is
-   known.
+   or hard-code that prefix. To limit the search to a project, pass its
+   absolute working directory to the registered tool whose leaf name is
+   `resolve_project`, and pass the returned `project_key` to `search_content`
+   when `has_sessions` is true. If `has_sessions` is false, or that tool is not
+   registered or fails, search without a project filter.
+   Never invent a project filter from a display name.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.

@@ -1591,7 +1591,16 @@ func (s *Store) dailyUsageGroupSQL(
 	if evidence {
 		evidenceSelect = ", groupUniqArrayArray(inexact_models), groupUniqArrayArray(inexact_projects)"
 	}
-	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) + `
+	query := cte + pricedSQL + chUsageClassifiedCTE(machineSelect, customPred) +
+		chUsageGroupSelectCols + evidenceSelect + `
+		FROM usage_classified
+		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
+			explicit_key, group_kind, group_context, group_band
+		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
+	return query, args, nil
+}
+
+const chUsageGroupSelectCols = `
 		SELECT session_id, local_date, project, agent, group_machine, model, provider_id,
 			` + chUsageGroupKeySelect + `,
 			toInt64(count()) AS events,
@@ -1612,13 +1621,7 @@ func (s *Store) dailyUsageGroupSQL(
 			any(billable_cache_creation_1h_tokens), any(billable_cache_read_tokens),
 			toInt64(any(reported_cost_rows)),
 			any(authoritative_cost), toInt64(any(authoritative_cost_rows)),
-			any(recorded_cost_microdollars)` + evidenceSelect + `
-		FROM usage_classified
-		GROUP BY session_id, local_date, project, agent, group_machine, model, provider_id,
-			explicit_key, group_kind, group_context, group_band
-		` + chUsageGroupOrder(top, "any(usage_dedup_key)")
-	return query, args, nil
-}
+			any(recorded_cost_microdollars)`
 
 // chUsageGroupOrder orders usage groups so Go visits each session's rows in
 // time order, and the last Copilot-reported total is the session cost.

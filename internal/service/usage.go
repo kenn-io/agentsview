@@ -383,6 +383,75 @@ type UnsupportedUsage struct {
 	Kind string `json:"kind"`
 }
 
+// MaxHourlyUsageDays caps the inclusive calendar-day span of a single
+// GET /api/v1/usage/hourly request to bound per-fact reads.
+const MaxHourlyUsageDays = 31
+
+// BuildHourlyUsageFilter validates a UsageRequest for hourly aggregation and
+// maps it to a bounded db.UsageFilter. Omitted from/to default to today in the
+// requested timezone; ranges exceeding MaxHourlyUsageDays return UsageInputError.
+func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
+	normalized := req
+	switch {
+	case normalized.From == "" && normalized.To == "":
+		tz := normalized.Timezone
+		if tz == "" {
+			tz = "UTC"
+		}
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
+		}
+		today := time.Now().In(loc).Format(time.DateOnly)
+		normalized.From, normalized.To = today, today
+	case normalized.From == "":
+		normalized.From = normalized.To
+	case normalized.To == "":
+		normalized.To = normalized.From
+	}
+	normalized.NoDefaultRange = true
+	normalized.Breakdowns, normalized.BranchBreakdowns, normalized.SessionCounts = new(true), new(false), new(false)
+	f, err := BuildUsageFilter(normalized, groups)
+	if err != nil {
+		return db.UsageFilter{}, err
+	}
+	fromT, _ := time.Parse(time.DateOnly, f.From)
+	toT, _ := time.Parse(time.DateOnly, f.To)
+	if int(toT.Sub(fromT).Hours()/24)+1 > MaxHourlyUsageDays {
+		return db.UsageFilter{}, &UsageInputError{Msg: fmt.Sprintf("hourly usage range cannot exceed %d days", MaxHourlyUsageDays)}
+	}
+	return f, nil
+}
+
+// UsageHourlyResult is the transport-neutral hourly-usage response, the
+// JSON shape served by GET /api/v1/usage/hourly.
+type UsageHourlyResult struct {
+	SchemaVersion int                   `json:"schema_version,omitempty"`
+	Pricing       *export.PricingBlock  `json:"pricing,omitempty"`
+	From          string                `json:"from"`
+	To            string                `json:"to"`
+	Timezone      string                `json:"timezone"`
+	Totals        db.UsageTotals        `json:"totals"`
+	Hourly        []db.HourlyUsageEntry `json:"hourly"`
+	AgentTotals   []AgentTotal          `json:"agentTotals"`
+}
+
+func buildUsageHourly(f db.UsageFilter, result db.HourlyUsageResult) (*UsageHourlyResult, error) {
+	hourly := result.Hourly
+	if hourly == nil {
+		hourly = []db.HourlyUsageEntry{}
+	}
+	agentTotals, err := foldAgentBreakdownTotals(len(hourly), func(i int) []db.AgentBreakdown { return hourly[i].AgentBreakdowns })
+	if err != nil {
+		return nil, err
+	}
+	return &UsageHourlyResult{
+		SchemaVersion: result.SchemaVersion, Pricing: result.Pricing,
+		From: f.From, To: f.To, Timezone: f.Timezone,
+		Totals: result.Totals, Hourly: hourly, AgentTotals: agentTotals,
+	}, nil
+}
+
 // UsageSummaryResult is the transport-neutral usage-summary response, the
 // JSON shape served by GET /api/v1/usage/summary. The prior-period
 // comparison is a separate endpoint, so it is intentionally absent here.
@@ -651,21 +720,24 @@ func foldModelTotals(
 // foldAgentTotals sums daily agent breakdowns into range-wide totals
 // sorted by cost descending.
 func foldAgentTotals(daily []db.DailyUsageEntry) ([]AgentTotal, error) {
+	return foldAgentBreakdownTotals(len(daily), func(i int) []db.AgentBreakdown { return daily[i].AgentBreakdowns })
+}
+
+func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentTotal, error) {
 	m := make(map[string]*AgentTotal)
-	for _, d := range daily {
-		for _, ab := range d.AgentBreakdowns {
-			at, ok := m[ab.Agent]
+	for i := range n {
+		for _, ab := range at(i) {
+			entry, ok := m[ab.Agent]
 			if !ok {
-				at = &AgentTotal{Agent: ab.Agent}
-				m[ab.Agent] = at
+				entry = &AgentTotal{Agent: ab.Agent}
+				m[ab.Agent] = entry
 			}
-			at.InputTokens += ab.InputTokens
-			at.OutputTokens += ab.OutputTokens
-			at.CacheCreationTokens += ab.CacheCreationTokens
-			at.CacheReadTokens += ab.CacheReadTokens
+			entry.InputTokens += ab.InputTokens
+			entry.OutputTokens += ab.OutputTokens
+			entry.CacheCreationTokens += ab.CacheCreationTokens
+			entry.CacheReadTokens += ab.CacheReadTokens
 			var err error
-			at.Cost, err = money.Add(at.Cost, ab.Cost)
-			if err != nil {
+			if entry.Cost, err = money.Add(entry.Cost, ab.Cost); err != nil {
 				return nil, fmt.Errorf("summing usage agent cost: %w", err)
 			}
 		}

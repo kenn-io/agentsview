@@ -529,7 +529,10 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	if retry {
 		page, _, _, err = db.searchAttempt(ctx, f, cjk, 0)
 	}
-	return page, err
+	// A query that starts with a quote reaches FTS5 unchanged, so an unclosed
+	// quote or a dangling operator fails in whichever statement first reads
+	// the index. The service checks HasFTS first, as content search does.
+	return page, classifyFTSError(err)
 }
 
 // searchNameSelect is one UNION ALL select of display_name, session_name, and

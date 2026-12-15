@@ -1000,6 +1000,50 @@ func (o *GetAPIV1FrictionFindingsRequestOptions) GetHeader() (map[string]string,
 	return nil, nil
 }
 
+// GetAPIV1FrictionGroupsRequestOptions is the options needed to make a request to GetAPIV1FrictionGroups.
+type GetAPIV1FrictionGroupsRequestOptions struct {
+	Query *GetAPIV1FrictionGroupsQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1FrictionGroupsRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1FrictionGroupsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetAPIV1FrictionPatternsRequestOptions is the options needed to make a request to GetAPIV1FrictionPatterns.
 type GetAPIV1FrictionPatternsRequestOptions struct {
 	Query *GetAPIV1FrictionPatternsQuery
@@ -3421,6 +3465,50 @@ func (o *GetAPIV1TrendsTermsRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *GetAPIV1TrendsTermsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// GetAPIV1UsageHourlyRequestOptions is the options needed to make a request to GetAPIV1UsageHourly.
+type GetAPIV1UsageHourlyRequestOptions struct {
+	Query *GetAPIV1UsageHourlyQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetAPIV1UsageHourlyRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetAPIV1UsageHourlyRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetAPIV1UsageHourlyRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetAPIV1UsageHourlyRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetAPIV1UsageHourlyRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
@@ -6518,6 +6606,7 @@ type ClientInterface interface {
 	GetAPIV1FrictionDigestsDateWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateResp, error)
 	GetAPIV1FrictionDigestsDateMdWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateMdRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateMdResp, error)
 	GetAPIV1FrictionFindingsWithResponse(ctx context.Context, options *GetAPIV1FrictionFindingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionFindingsResp, error)
+	GetAPIV1FrictionGroupsWithResponse(ctx context.Context, options *GetAPIV1FrictionGroupsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionGroupsResp, error)
 	GetAPIV1FrictionPatternsWithResponse(ctx context.Context, options *GetAPIV1FrictionPatternsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionPatternsResp, error)
 	DeleteAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *DeleteAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteAPIV1FrictionPatternsFingerprintIssueResp, error)
 	PostAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *PostAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionPatternsFingerprintIssueResp, error)
@@ -6581,6 +6670,7 @@ type ClientInterface interface {
 	PostAPIV1SyncRemotesStreamWithResponse(ctx context.Context, options *PostAPIV1SyncRemotesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1SyncRemotesResp, error)
 	GetAPIV1SyncStatusWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1SyncStatusResp, error)
 	GetAPIV1TrendsTermsWithResponse(ctx context.Context, options *GetAPIV1TrendsTermsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1TrendsTermsResp, error)
+	GetAPIV1UsageHourlyWithResponse(ctx context.Context, options *GetAPIV1UsageHourlyRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsageHourlyResp, error)
 	GetAPIV1UsagePairwiseComparisonWithResponse(ctx context.Context, options *GetAPIV1UsagePairwiseComparisonRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsagePairwiseComparisonResp, error)
 	GetAPIV1UsageSummaryWithResponse(ctx context.Context, options *GetAPIV1UsageSummaryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsageSummaryResp, error)
 	GetAPIV1UsageSummaryStreamWithResponse(ctx context.Context, options *GetAPIV1UsageSummaryStreamRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsageSummaryStreamResp, error)
@@ -12327,6 +12417,229 @@ func (c *Client) GetAPIV1FrictionFindingsWithResponse(ctx context.Context, optio
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1FrictionFindingsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// GetAPIV1FrictionGroups List friction error groups
+func (c *Client) GetAPIV1FrictionGroupsWithResponse(ctx context.Context, options *GetAPIV1FrictionGroupsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionGroupsResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/friction/groups",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/friction/groups")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1FrictionGroupsResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1FrictionGroupsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1FrictionGroupsErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1FrictionGroupsErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1FrictionGroupsErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1FrictionGroupsErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1FrictionGroupsErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1FrictionGroupsErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1FrictionGroupsErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1FrictionGroupsErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1FrictionGroupsErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1FrictionGroupsErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1FrictionGroupsErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1FrictionGroupsErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -23816,6 +24129,229 @@ func (c *Client) GetAPIV1TrendsTermsWithResponse(ctx context.Context, options *G
 	}
 }
 
+// GetAPIV1UsageHourly Get hourly usage
+func (c *Client) GetAPIV1UsageHourlyWithResponse(ctx context.Context, options *GetAPIV1UsageHourlyRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsageHourlyResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/usage/hourly",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/usage/hourly")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &GetAPIV1UsageHourlyResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(GetAPIV1UsageHourlyResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(GetAPIV1UsageHourlyErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(GetAPIV1UsageHourlyErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(GetAPIV1UsageHourlyErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(GetAPIV1UsageHourlyErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(GetAPIV1UsageHourlyErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(GetAPIV1UsageHourlyErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(GetAPIV1UsageHourlyErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(GetAPIV1UsageHourlyErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(GetAPIV1UsageHourlyErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetAPIV1UsageHourlyErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(GetAPIV1UsageHourlyErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetAPIV1UsageHourlyErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
 // GetAPIV1UsagePairwiseComparison Get usage pairwise comparison
 func (c *Client) GetAPIV1UsagePairwiseComparisonWithResponse(ctx context.Context, options *GetAPIV1UsagePairwiseComparisonRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1UsagePairwiseComparisonResp, error) {
 	var err error
@@ -26144,6 +26680,14 @@ type GetAPIV1FrictionFindingsQuery struct {
 	Cursor *string `json:"cursor,omitempty"`
 }
 
+type GetAPIV1FrictionGroupsQuery struct {
+	// SessionID Only count calls in this session
+	SessionID *string `json:"session_id,omitempty"`
+
+	// Limit Maximum groups, 1-1000 (default 100)
+	Limit *int64 `json:"limit,omitempty"`
+}
+
 type GetAPIV1FrictionPatternsQuery struct {
 	// Kind correction, error, workaround, deferral, pattern, frustration or interruption
 	Kind *string `json:"kind,omitempty"`
@@ -26974,6 +27518,92 @@ func (g GetAPIV1TrendsTermsQuery) Validate() error {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Granularity", err)
 			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type GetAPIV1UsageHourlyQuery struct {
+	// From Range start date (defaults to to, or today in timezone when both omitted)
+	From *runtime.Date `json:"from,omitempty"`
+
+	// To Range end date (defaults to from, or today in timezone when both omitted; max 31 days inclusive)
+	To *runtime.Date `json:"to,omitempty"`
+
+	// Timezone IANA timezone name
+	Timezone *string `json:"timezone,omitempty"`
+
+	// Agent Filter by agent
+	Agent *string `json:"agent,omitempty"`
+
+	// Project Filter by project
+	Project *string `json:"project,omitempty"`
+
+	// ProjectKey Filter by an opaque project key
+	ProjectKey *string `json:"project_key,omitempty"`
+
+	// Machine Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400.
+	Machine *string `json:"machine,omitempty"`
+
+	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
+	GitBranch *string `json:"git_branch,omitempty"`
+
+	// SelectedGitBranch Second branch include list, matched against git_branch by branch name and project; project-qualified values may use opaque project keys
+	SelectedGitBranch *string `json:"selected_git_branch,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
+	// ExcludeProjectKey Exclude an opaque project key
+	ExcludeProjectKey *string `json:"exclude_project_key,omitempty"`
+
+	// ExcludeAgent Exclude an agent
+	ExcludeAgent *string `json:"exclude_agent,omitempty"`
+
+	// ExcludeModel Exclude a model
+	ExcludeModel *string `json:"exclude_model,omitempty"`
+
+	// Model Filter by model
+	Model *string `json:"model,omitempty"`
+
+	// MinUserMessages Minimum user message count
+	MinUserMessages *int64 `json:"min_user_messages,omitempty" validate:"omitempty,gte=0"`
+
+	// ActiveSince Filter sessions active since this RFC3339 timestamp
+	ActiveSince *time.Time `json:"active_since,omitempty"`
+
+	// Termination Filter by termination status
+	Termination *string `json:"termination,omitempty"`
+
+	// IncludeOneShot Include one-shot sessions
+	IncludeOneShot *bool `json:"include_one_shot,omitempty"`
+
+	// IncludeAutomated Include automated sessions
+	IncludeAutomated *bool `json:"include_automated,omitempty"`
+}
+
+func (g GetAPIV1UsageHourlyQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if g.From != nil {
+		if v, ok := any(g.From).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("From", err)
+			}
+		}
+	}
+	if g.To != nil {
+		if v, ok := any(g.To).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("To", err)
+			}
+		}
+	}
+	if g.MinUserMessages != nil {
+		if err := typesValidator.Var(g.MinUserMessages, "omitempty,gte=0"); err != nil {
+			errors = errors.Append("MinUserMessages", err)
 		}
 	}
 	if len(errors) == 0 {
@@ -27936,6 +28566,30 @@ type GetAPIV1FrictionFindingsErrorResponseJSON502 = APIErrorResponse
 type GetAPIV1FrictionFindingsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1FrictionFindingsErrorResponseJSON504 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsResponse = FrictionErrorGroupsResponse
+
+type GetAPIV1FrictionGroupsErrorResponse = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1FrictionGroupsErrorResponseJSON504 = APIErrorResponse
 
 type GetAPIV1FrictionPatternsResponse = FrictionPatternsResponse
 
@@ -29246,6 +29900,30 @@ type GetAPIV1TrendsTermsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1TrendsTermsErrorResponseJSON504 = APIErrorResponse
 
+type GetAPIV1UsageHourlyResponse = UsageHourlyResponse
+
+type GetAPIV1UsageHourlyErrorResponse = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON403 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON404 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON409 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON422 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON500 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON501 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON502 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON503 = APIErrorResponse
+
+type GetAPIV1UsageHourlyErrorResponseJSON504 = APIErrorResponse
+
 type GetAPIV1UsagePairwiseComparisonResponse = service.UsagePairwiseComparisonResponse
 
 type GetAPIV1UsagePairwiseComparisonErrorResponse = APIErrorResponse
@@ -29835,6 +30513,24 @@ type GetAPIV1FrictionFindingsResp struct {
 	JSON502      *GetAPIV1FrictionFindingsErrorResponseJSON502
 	JSON503      *GetAPIV1FrictionFindingsErrorResponseJSON503
 	JSON504      *GetAPIV1FrictionFindingsErrorResponseJSON504
+}
+
+type GetAPIV1FrictionGroupsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1FrictionGroupsResponse
+	JSON400      *GetAPIV1FrictionGroupsErrorResponse
+	JSON401      *GetAPIV1FrictionGroupsErrorResponseJSON
+	JSON403      *GetAPIV1FrictionGroupsErrorResponseJSON403
+	JSON404      *GetAPIV1FrictionGroupsErrorResponseJSON404
+	JSON409      *GetAPIV1FrictionGroupsErrorResponseJSON409
+	JSON422      *GetAPIV1FrictionGroupsErrorResponseJSON422
+	JSON500      *GetAPIV1FrictionGroupsErrorResponseJSON500
+	JSON501      *GetAPIV1FrictionGroupsErrorResponseJSON501
+	JSON502      *GetAPIV1FrictionGroupsErrorResponseJSON502
+	JSON503      *GetAPIV1FrictionGroupsErrorResponseJSON503
+	JSON504      *GetAPIV1FrictionGroupsErrorResponseJSON504
 }
 
 type GetAPIV1FrictionPatternsResp struct {
@@ -30859,6 +31555,24 @@ type GetAPIV1TrendsTermsResp struct {
 	JSON504      *GetAPIV1TrendsTermsErrorResponseJSON504
 }
 
+type GetAPIV1UsageHourlyResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetAPIV1UsageHourlyResponse
+	JSON400      *GetAPIV1UsageHourlyErrorResponse
+	JSON401      *GetAPIV1UsageHourlyErrorResponseJSON
+	JSON403      *GetAPIV1UsageHourlyErrorResponseJSON403
+	JSON404      *GetAPIV1UsageHourlyErrorResponseJSON404
+	JSON409      *GetAPIV1UsageHourlyErrorResponseJSON409
+	JSON422      *GetAPIV1UsageHourlyErrorResponseJSON422
+	JSON500      *GetAPIV1UsageHourlyErrorResponseJSON500
+	JSON501      *GetAPIV1UsageHourlyErrorResponseJSON501
+	JSON502      *GetAPIV1UsageHourlyErrorResponseJSON502
+	JSON503      *GetAPIV1UsageHourlyErrorResponseJSON503
+	JSON504      *GetAPIV1UsageHourlyErrorResponseJSON504
+}
+
 type GetAPIV1UsagePairwiseComparisonResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -31819,10 +32533,14 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
+type DBFrictionErrorGroup = db.FrictionErrorGroup
+
 type DBFrictionRetry struct {
 	CallIndex      int64 `json:"call_index"`
 	MessageOrdinal int64 `json:"message_ordinal"`
 }
+
+type DBHourlyUsageEntry = db.HourlyUsageEntry
 
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`
@@ -33265,6 +33983,28 @@ func (f FrictionDigestsResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Digests[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type FrictionErrorGroupsResponse struct {
+	Groups []DBFrictionErrorGroup `json:"groups" validate:"required"`
+}
+
+func (f FrictionErrorGroupsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(f.Groups, "required"); err != nil {
+		errors = errors.Append("Groups", err)
+	}
+	for i, item := range f.Groups {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Groups[%d]", i), err)
 			}
 		}
 	}
@@ -35444,6 +36184,66 @@ type UpdateSessionLabelsInputBody struct {
 	Remove []string `json:"remove,omitempty"`
 }
 
+type UsageHourlyResponse struct {
+	AgentTotals   []AgentTotal         `json:"agentTotals" validate:"required"`
+	From          string               `json:"from" validate:"required"`
+	Hourly        []DBHourlyUsageEntry `json:"hourly" validate:"required"`
+	Pricing       *ExportPricingBlock  `json:"pricing,omitempty"`
+	SchemaVersion *int64               `json:"schema_version,omitempty"`
+	Timezone      string               `json:"timezone" validate:"required"`
+	To            string               `json:"to" validate:"required"`
+	Totals        DBUsageTotals        `json:"totals"`
+}
+
+func (u UsageHourlyResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.AgentTotals, "required"); err != nil {
+		errors = errors.Append("AgentTotals", err)
+	}
+	for i, item := range u.AgentTotals {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("AgentTotals[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.From, "required"); err != nil {
+		errors = errors.Append("From", err)
+	}
+	if err := typesValidator.Var(u.Hourly, "required"); err != nil {
+		errors = errors.Append("Hourly", err)
+	}
+	for i, item := range u.Hourly {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Hourly[%d]", i), err)
+			}
+		}
+	}
+	if u.Pricing != nil {
+		if v, ok := any(u.Pricing).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Pricing", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Timezone, "required"); err != nil {
+		errors = errors.Append("Timezone", err)
+	}
+	if err := typesValidator.Var(u.To, "required"); err != nil {
+		errors = errors.Append("To", err)
+	}
+	if v, ok := any(u.Totals).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Totals", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type UsageSummaryResponse struct {
 	AgentTotals            []AgentTotal                     `json:"agentTotals" validate:"required"`
 	BranchTotals           []BranchTotal                    `json:"branchTotals" validate:"required"`
@@ -35628,16 +36428,17 @@ type VectorRepairStats struct {
 }
 
 type VectorSetupStatus struct {
-	Action          string  `json:"action" validate:"required"`
-	Busy            bool    `json:"busy"`
-	DownloadedBytes int64   `json:"downloaded_bytes"`
-	Enabled         bool    `json:"enabled"`
-	ErrorData       *string `json:"error,omitempty"`
-	Installing      bool    `json:"installing"`
-	MissingBytes    int64   `json:"missing_bytes"`
-	Provider        string  `json:"provider" validate:"required"`
-	Server          *string `json:"server,omitempty"`
-	TotalBytes      int64   `json:"total_bytes"`
+	Action            string  `json:"action" validate:"required"`
+	Busy              bool    `json:"busy"`
+	DownloadedBytes   int64   `json:"downloaded_bytes"`
+	Enabled           bool    `json:"enabled"`
+	ErrorData         *string `json:"error,omitempty"`
+	Installing        bool    `json:"installing"`
+	MissingBytes      int64   `json:"missing_bytes"`
+	Provider          string  `json:"provider" validate:"required"`
+	RecallAutoEnabled bool    `json:"recall_auto_enabled"`
+	Server            *string `json:"server,omitempty"`
+	TotalBytes        int64   `json:"total_bytes"`
 }
 
 func (v VectorSetupStatus) Validate() error {

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-15
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -117,6 +117,7 @@ client sees these tools:
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
+| `list_friction_error_groups`  | Rank groups of current tool failures by call count                                                        |
 
 Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server API
@@ -144,12 +145,18 @@ Read those IDs individually with `session_id`. When you resume with `cursor`,
 keep the same `active_since` and filters, even if a page has no summaries.
 
 When your backend stores the Friction Log, the server also exposes
-`get_friction_digest` and `list_friction_patterns`. `get_friction_digest`
-returns the latest digest by default, or you can pass `date` (YYYY-MM-DD) and
-`format` (`markdown` or `summary`). `list_friction_patterns` accepts `kind`,
-`since`, and `limit` (default 20, max 100). Each returned pattern includes its
-linked [Kata](/docs/kata/) issue as `issue`, or explains why automatic filing
-has not linked it in `filing`. Both tools report
+`get_friction_digest`, `list_friction_patterns`, and
+`list_friction_error_groups`. These tools are outside the `memory` profile.
+`get_friction_digest` returns the latest digest by default, or you can pass
+`date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
+`list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
+100). Each returned pattern includes its linked [Kata](/docs/kata/) issue as
+`issue`, or explains why automatic filing has not linked it in `filing`.
+`list_friction_error_groups` returns current error groups with call and session
+counts and the most recent failed call's location. Set `session_id` to count
+only calls in that session. `limit` accepts 1–100 and defaults to 20 when
+omitted or out of range. Daemon-backed reads of error groups require API version
+74 or later. These tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
@@ -178,18 +185,21 @@ non-loopback address or `require_auth` is set, does not offer the tool, since
 its callers may be on another machine. The tool is not part of the `memory`
 profile.
 
-With Docbank and all optional tools, the full tool list is about 102.8 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 102.9 KB.
+With Docbank and all optional tools, the full tool list is about 104 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 104 KB.
 
 Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
 workflow. The tool serves fixed shipped text without reading paths, querying the
 archive, or executing the guide. It is available in both profiles.
 
-### Focused memory profile
+### Memory profile for clients that preload tools
 
-If a client only needs AgentsView for conversation memory, you can use the
-focused profile instead:
+Every installation route below registers the full tool list. Clients such as
+Claude Code and Codex load MCP tool definitions on demand, so a longer list
+costs them little. If your client puts every tool definition into the model's
+context up front and you only need conversation memory, you can opt in to the
+smaller `memory` profile:
 
 ```json
 {
@@ -212,18 +222,25 @@ on every successful `search_content` response, while older remote servers report
 `unknown` with an `unsupported` reason. These tools use the same schemas and
 backend selection as the full profile over both stdio and StreamableHTTP. If you
 omit `--profile` or pass `--profile full`, you get the complete tool list above.
+The `memory` profile leaves out `resolve_project`, so the recall agent searches
+every project instead of scoping to the current one.
+
+`AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
+`AGENTSVIEW_MEMORY_PG` select the archive for either profile when you pass no
+`--server`, `--server-token-file`, `--pg`, or `--local` flag. The profile only
+chooses which tools the client sees.
 
 The memory profile's tool list is about 25.9 KB, and the same test holds it
 under 26 KB.
 
 ### Choose an installation route
 
-| Route                       | Clients               | What you get                                                                                             | When to use it                                                                                                                                                |
-| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin                      | Claude Code           | Recall skill, search agent, memory-profile server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
-| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, memory-profile server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
-| Plain MCP entry             | MCP clients           | Full or memory-profile tools only                                                                        | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
-| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                       | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
+| Route                       | Clients               | What you get                                                                                       | When to use it                                                                                                                                                |
+| --------------------------- | --------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin                      | Claude Code           | Recall skill, search agent, full MCP server, and SessionStart sync hook; updates through `/plugin` | Use the complete memory package in Claude Code.                                                                                                               |
+| `agentsview agent setup`    | Claude Code and Codex | Recall skill, Claude search agent, full MCP server, and SessionStart hook                          | Set up memory for installed clients. Use `--agent claude` or `--agent codex` to select one, and `--check` to inspect setup.                                   |
+| Plain MCP entry             | MCP clients           | Full tools, or the memory profile as an opt-in                                                     | Use the [Quick Start](#quick-start) entry for tools without a recall skill guiding proactive search.                                                          |
+| `agentsview skills install` | Claude Code and Codex | Skill and Claude search agent only                                                                 | Install a skill with `--project` or `--server` and register a server named `agentsview` yourself. See the [CLI reference](/docs/commands/#agentsview-skills). |
 
 To install the Claude Code plugin, make sure `agentsview` is on your `PATH`,
 then run:

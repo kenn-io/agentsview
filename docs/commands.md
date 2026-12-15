@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-28
+last_edited: 2026-12-15
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -2879,10 +2879,12 @@ links nothing, a resumed run (`codex exec resume`, `claude --resume` or
 
 A ClickHouse sidebar hides automated launched runs.
 
-Setup registers `agentsview mcp --profile memory` without server flags. The
-MCP entry runs the bare `agentsview` when `PATH` finds the binary that ran
-setup, and that binary's full path otherwise. Setup switches its own memory
-entry between those two commands without `--force`. The hook always runs an
+Setup registers `agentsview mcp` with the full tool list and no server flags.
+The MCP entry runs the bare `agentsview` when `PATH` finds the binary that ran
+setup, and that binary's full path otherwise. Setup switches its own entry
+between those two commands without `--force`, and moves an
+`agentsview mcp --profile memory` entry that an earlier release wrote to the
+full tool list, keeping any options you added to it. The hook always runs an
 absolute path: the `PATH` link to this binary when `PATH` finds it, else the
 binary itself. Rerunning setup from a different binary repoints the hook, and
 Codex then asks you to trust hooks again. To use a remote
@@ -2913,8 +2915,8 @@ archive.
 
 By default, the client section checks installed Claude Code and Codex
 integrations. When `--plugin-root`, `PLUGIN_ROOT`, or `CLAUDE_PLUGIN_ROOT`
-identifies a native package, it checks that package's recall skill, focused
-MCP configuration, and SessionStart hook. It also detects standalone
+identifies a native package, it checks that package's recall skill, MCP
+configuration, and SessionStart hook. It also detects standalone
 AgentsView skills and warns when their baked target differs from the selected
 archive. Both human and JSON output omit plugin paths, server URLs, and token
 values.
@@ -2926,7 +2928,7 @@ can create its own runtime state. The diagnostic does not probe an embedding
 provider or modify client configuration. `--server`, `--pg`, and the
 `AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
 `AGENTSVIEW_MEMORY_PG` environment variables select the same read target used
-by `agentsview mcp --profile memory`.
+by `agentsview mcp`.
 
 ______________________________________________________________________
 
@@ -3032,7 +3034,7 @@ first:
 agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format human|json | --json]
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
-agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg]
+agentsview friction groups [--session ID] [--limit N] [--format table|json | --json] [--pg | --server URL]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
@@ -3081,11 +3083,12 @@ agentsview friction unlink <fingerprint>
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
 
-`friction groups` reads the local SQLite archive or the configured ordinary
-PostgreSQL replica (`--pg`) directly. It does not start a daemon, run a review,
-or use `--server`. After an upgrade, the writable archive backfills from saved
-transcripts with Friction Log enabled. Run a push to publish the new findings to
-your replica.
+`friction groups` reads stored findings without running a review. It supports
+the local archive, an ordinary PostgreSQL replica (`--pg`), or an AgentsView
+server (`--server URL`, API version 74 or later). Hosted PostgreSQL tenants and
+restricted ingress do not serve error groups. After an upgrade, the writable
+archive backfills from saved transcripts with Friction Log enabled. Run a push
+to publish the new findings to your replica.
 
 Groups keep tool names exact. They ignore source coordinates in recognized
 leading TypeScript diagnostics and measured wall time in Codex's `apply_patch`
@@ -3094,7 +3097,7 @@ Other error text matches byte for byte. Failures without readable full text or a
 known tool appear separately. The group keys are independent of the pattern
 fingerprints used by Kata.
 
-The other read commands use the running daemon, starting one when needed, or an
+The read commands use the running daemon, starting one when needed, or an
 explicit `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a
 `--server` token with `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>`.
 `friction run`, `friction file`, `friction link`, and `friction unlink` use the
@@ -3140,13 +3143,18 @@ reuses the connection across tool calls without opening the local SQLite
 archive directly. See [daemon-backed reads](/docs/mcp/#daemon-backed-reads)
 for when it rediscovers the daemon.
 
-Pass `--profile memory` when you want the client to see only the
-`agentsview_skills`, `get_memory_status`, `search_content`, `get_messages`, and
+The default `full` profile advertises the complete MCP tool set. Pass
+`--profile memory` only for a client that loads every tool definition into the
+model's context up front; it then sees only the `agentsview_skills`,
+`get_memory_status`, `search_content`, `get_messages`, and
 `get_compaction_summaries` conversation-memory tools. `get_memory_status`
 reports archive, lexical, semantic, vector coverage, and source-telemetry
-readiness without running a search probe. The default `full` profile keeps the
-complete MCP tool set. Profile selection works with both stdio and
-StreamableHTTP and does not change backend selection.
+readiness without running a search probe. Profile selection works with both
+stdio and StreamableHTTP and does not change backend selection.
+
+Without a `--server`, `--server-token-file`, `--pg`, or `--local` flag,
+`AGENTSVIEW_MEMORY_SERVER`, `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and
+`AGENTSVIEW_MEMORY_PG` select the archive under either profile.
 
 To point at an explicit running daemon, pass `--server <url>`, and provide
 `AGENTSVIEW_SERVER_TOKEN` or `--server-token-file <path>` when that daemon
@@ -3161,7 +3169,7 @@ its URL with `--server`.
 | `--server <url>`             |         | Explicit daemon URL for MCP tool calls              |
 | `--server-token-file <path>` |         | Bearer token file for an explicit daemon URL        |
 | `--pg`                       | `false` | Read from configured PostgreSQL                     |
-| `--profile <name>`           | `full`  | Advertise the `full` or focused `memory` tool set    |
+| `--profile <name>`           | `full`  | Advertise the `full` or reduced `memory` tool set    |
 
 ______________________________________________________________________
 
@@ -3353,7 +3361,8 @@ agentsview help
 | `GEMINI_DIR`                          | `~/.gemini`                                                                     | Gemini CLI directory                                                                                            |
 | `GOOSE_PATH_ROOT`                     | (platform-specific)                                                             | Goose path root; sessions are read from `<root>/data/sessions/sessions.db`                                      |
 | `GPTME_DIR`                           | `~/.local/share/gptme/logs`                                                     | gptme logs directory                                                                                            |
-| `GROK_DIR`                            | `~/.grok/sessions`                                                              | Grok sessions directory                                                                                         |
+| `GROK_DIR`                            | `~/.grok/agent-host/sessions` and `~/.grok/sessions`                            | Grok sessions directory (2.x `agent-host/sessions` or legacy 1.x `sessions`; use `GROK_HOME` for a Grok home)   |
+| `GROK_HOME`                           | `~/.grok`                                                                       | Grok home that re-roots the default `agent-host/sessions/` and `sessions/` discovery paths                      |
 | `HERMES_SESSIONS_DIR`                 | `~/.hermes/sessions` (macOS/Linux), `~/AppData/Local/hermes/sessions` (Windows) | Hermes Agent sessions root; sibling SQLite `state.db` is discovered even when `sessions/` is absent             |
 | `IFLOW_DIR`                           | `~/.iflow/projects`                                                             | iFlow projects directory                                                                                        |
 | `FX_SESSIONS_DIR`                     | `~/.fx/sessions`                                                                | fx sessions directory                                                                                           |

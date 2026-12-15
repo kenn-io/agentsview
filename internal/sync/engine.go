@@ -13128,6 +13128,11 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
+	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
+		if err := e.keepGrokUsage(ctx, &prepared.PreparedSession, *missing); err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+	}
 	if candidate.Parsed.Session.Agent == parser.AgentCodexCloud {
 		if err := e.keepCodexCloudUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
@@ -13183,6 +13188,83 @@ func hasUnresolvedPersistedToolResult(messages []parser.ParsedMessage) bool {
 	return false
 }
 
+func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.UsageEvent, error) {
+	reader, ok := e.historyStore().(interface {
+		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
+	})
+	if !ok {
+		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
+	}
+	return reader.GetUsageEvents(ctx, id)
+}
+
+func (e *Engine) keepGrokUsage(
+	ctx context.Context, prepared *ingest.PreparedSession, missing parser.GrokMissingUsage,
+) error {
+	s := &prepared.Session
+	prior, err := e.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || prior == nil {
+		return err
+	}
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	// Before migration the archive holds only unprefixed 1.x keys.
+	legacyOnly := prior.FilePath != nil && !parser.IsGrokAgentHostSourcePath(*prior.FilePath)
+	legacyTurns := make(map[string]struct{})
+	// A 1.x signals.json total can survive without any billing rows. Remove
+	// all archived events first, including 2.x turns the new snapshot replaces.
+	signalOutput := prior.TotalOutputTokens
+	restoredLegacyOutput := false
+	for _, event := range events {
+		signalOutput -= event.OutputTokens
+		if legacyOnly {
+			event.DedupKey = "legacy:" + event.DedupKey
+		}
+		legacy := strings.HasPrefix(event.DedupKey, "legacy:")
+		if (legacy && !missing.Legacy) || (!legacy && !missing.Unified) {
+			continue
+		}
+		if legacy && event.OutputTokens > 0 {
+			restoredLegacyOutput = true
+		}
+		if legacyOnly {
+			legacyTurns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	// Detailed rows replace the signal fallback. Otherwise prefer the live
+	// signals.json total over the archived one.
+	if restoredLegacyOutput {
+		s.TotalOutputTokens -= missing.SignalOutput
+	} else if missing.Legacy && missing.SignalOutput == 0 && signalOutput > 0 {
+		s.TotalOutputTokens += signalOutput
+		s.HasTotalOutputTokens = true
+	}
+	if s.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		// Billing rows omit unattributed turns. A 2.x summary stores two
+		// messages per turn (a title alone contributes just one message).
+		if missing.LegacyTurns {
+			saved := prior.GrokLegacyTurns()
+			if legacyOnly {
+				saved = max(prior.UserMessageCount, len(legacyTurns))
+			}
+			s.SetGrokLegacyTurns(max(saved, s.GrokLegacyTurns()))
+		}
+		unified := missing.UnifiedTurns
+		if missing.Unified && !legacyOnly && prior.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			unified = prior.MessageCount/2 - prior.GrokLegacyTurns()
+		}
+		if turns := s.GrokLegacyTurns() + unified; turns > 0 {
+			s.UserMessageCount, s.MessageCount = turns, 2*turns
+		}
+	}
+	return nil
+}
+
 // keepCodexCloudUsage copies onto prepared the token counts and plan usage
 // its mirror file lost; see ingest.CarryCodexCloudUsage.
 func (e *Engine) keepCodexCloudUsage(
@@ -13193,13 +13275,7 @@ func (e *Engine) keepCodexCloudUsage(
 	if err != nil || stored == nil {
 		return err
 	}
-	reader, ok := store.(interface {
-		GetUsageEvents(context.Context, string) ([]db.UsageEvent, error)
-	})
-	if !ok {
-		return fmt.Errorf("keep token counts of %s: the archive cannot read usage events", prepared.Session.ID)
-	}
-	events, err := reader.GetUsageEvents(ctx, prepared.Session.ID)
+	events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 	if err != nil {
 		return err
 	}
@@ -13284,6 +13360,20 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// transcript with the same session ID, even after the 5.x file
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
+		case parser.AgentGrok:
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				prior = &ingest.PriorSession{
+					Session: *stored,
+					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+						return store.GetAllMessages(ctx, candidate.Session.ID)
+					},
+				}
 			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
@@ -13778,6 +13868,12 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		if agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
+			return true
+		}
 		return false
 	}
 
@@ -14026,7 +14122,13 @@ func shouldReplaceFullParseMessages(
 		pw.sess.Agent == parser.AgentReasonix ||
 		// Resuming Command Code v2 rewrites it as v3 and merges tool/user
 		// turns. Ordinals shrink, so appending would lose new turns.
-		pw.sess.Agent == parser.AgentCommandCode
+		pw.sess.Agent == parser.AgentCommandCode ||
+		// Grok CLI 2.x (agent-host) sessions emit a complete reconciled
+		// projection from ReconcileProviderHistory: summary-only refreshes and
+		// compacted snapshots merge retained archive rows, while complete
+		// transcripts and renamed summary stubs replace stored rows cleanly.
+		(pw.sess.Agent == parser.AgentGrok &&
+			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
 }
 
 // writeSessionFull upserts a session and does a full

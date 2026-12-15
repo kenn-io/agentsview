@@ -115,6 +115,10 @@ func (h *HostedStore) GetDailyUsage(ctx context.Context, f db.UsageFilter) (db.D
 	return h.physical.GetDailyUsage(ctx, f)
 }
 
+func (h *HostedStore) GetHourlyUsage(ctx context.Context, f db.UsageFilter) (db.HourlyUsageResult, error) {
+	return h.physical.GetHourlyUsage(ctx, f)
+}
+
 func (h *HostedStore) GetUsageSessionCounts(ctx context.Context, f db.UsageFilter) (db.UsageSessionCounts, error) {
 	return h.physical.GetUsageSessionCounts(ctx, f)
 }

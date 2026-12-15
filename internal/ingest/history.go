@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"slices"
+	"strconv"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -143,6 +145,21 @@ func ReconcileProviderHistory(
 			result.PriorContributed = true
 		}
 		return result, ctx.Err()
+	case parser.AgentGrok:
+		if !parser.IsGrokAgentHostSourcePath(candidate.Parsed.Session.File.Path) {
+			if prior.Session.FilePath != nil &&
+				parser.IsGrokAgentHostSourcePath(*prior.Session.FilePath) {
+				result.Candidate.Session = prior.Session
+				result.Candidate.Messages = prior.Messages
+				result.Action = HistoryPreserve
+				result.PriorContributed = true
+			}
+			return result, ctx.Err()
+		}
+		if candidate.Parsed.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+			return reconcileGrokAgentHostSummaryArchive(ctx, candidate, *prior, options, result)
+		}
+		return reconcileGrokAgentHostTranscript(ctx, candidate, *prior, options, result)
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 		if len(candidate.Messages) != 0 {
 			return result, ctx.Err()
@@ -194,6 +211,240 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+// reconcileGrokAgentHostSummaryArchive retains an archived Grok CLI 2.x
+// transcript when a later parse falls back to summary-only metadata (for
+// example during refreshes or forced reparses after session.sqlite is absent
+// or holds an empty root). Fresh metadata and usage from meta.json/usage.json
+// still apply, while retained rows keep transcript fidelity, counts, signals,
+// and secret findings intact.
+func reconcileGrokAgentHostSummaryArchive(
+	ctx context.Context,
+	candidate Candidate,
+	prior PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 &&
+		(!options.ArchiveContent.UsageOnly() ||
+			prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary ||
+			prior.Session.MessageCount == 0) {
+		return result, ctx.Err()
+	}
+	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary &&
+		len(prior.Messages) <= len(candidate.Messages) {
+		return result, ctx.Err()
+	}
+
+	merged, _ := ApplyBlockedResultCategories(prior.Messages, options.BlockedResultCategories)
+	merged = dropToolResultImagesIfPolicy(merged, options)
+	candidate.Messages = merged
+	preserveCounts := options.ArchiveContent.UsageOnly() || prior.Session.MessageCount > len(merged)
+	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, true)
+	if preserveCounts {
+		candidate.Session.MessageCount = prior.Session.MessageCount
+		candidate.Session.UserMessageCount = prior.Session.UserMessageCount
+		candidate.Parsed.Session.CountsAuthoritative = true
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(
+		ctx, &candidate.Session, merged, preserveCounts,
+	); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+// reconcileGrokAgentHostTranscript matches legacy pins on migration. Only
+// compacted snapshots need to retain unmatched pre-compaction messages.
+func reconcileGrokAgentHostTranscript(
+	ctx context.Context,
+	candidate Candidate,
+	prior PriorSession,
+	options ContentOptions,
+	result HistoryResult,
+) (HistoryResult, error) {
+	if prior.Session.TranscriptFidelity == parser.TranscriptFidelitySummary {
+		return result, ctx.Err()
+	}
+	compacted := slices.ContainsFunc(candidate.Messages, func(m db.Message) bool { return m.IsCompactBoundary })
+	if !compacted && prior.Session.SourceVersion != "grok-chat-v1" {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	if len(prior.Messages) == 0 {
+		return result, ctx.Err()
+	}
+
+	// A previous import may start at a later summary. Replace the tail
+	// from the first shared summary, including anything newly recovered
+	// before it. Without a shared summary only the first segment overlaps.
+	fresh := candidate.Messages
+	boundaries := make(map[string]int)
+	cut := len(fresh)
+	for i, m := range fresh {
+		if m.IsCompactBoundary {
+			cut = min(cut, i)
+			boundaries[m.SourceUUID] = i
+		}
+	}
+	prefix := prior.Messages
+	for i, m := range prefix {
+		if at, ok := boundaries[m.SourceUUID]; m.IsCompactBoundary && ok {
+			prefix, cut = prefix[:i], at
+			break
+		}
+	}
+	if len(prefix) == 0 {
+		return result, ctx.Err()
+	}
+
+	// Prefer fresh rows (including completed tools) at each overlap.
+	// Legacy rows lack blob IDs. Match their stored text in order, once
+	// per occurrence, retaining any archive-only rows between matches.
+	byID := make(map[string]int, cut)
+	type textKey struct{ role, content string }
+	byText := make(map[textKey][]int)
+	legacy := !options.ArchiveContent.UsageOnly() && slices.ContainsFunc(prefix, func(m db.Message) bool { return m.SourceUUID == "" })
+	// Match the stored rendering (which may omit tool arguments), but
+	// keep the original rows for ingestion and pin restoration.
+	match, stored := fresh[:cut], prefix
+	if legacy {
+		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, match, options.ArchiveContent)
+		_, stored = db.ProjectSessionForStoragePolicy(prior.Session, prefix, options.ArchiveContent)
+	}
+	for i, m := range match {
+		byID[m.SourceUUID] = i
+		if legacy {
+			key := textKey{m.Role, db.SanitizeUTF8(m.Content)}
+			byText[key] = append(byText[key], i)
+		}
+	}
+	var merged []db.Message
+	if compacted {
+		merged = make([]db.Message, 0, len(fresh))
+	}
+	next := 0
+	for i := range stored {
+		old := prefix[i]
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			if options.ArchiveContent.UsageOnly() && cut > 0 {
+				continue // 1.x usage rows have neither text nor identity.
+			}
+			key := textKey{old.Role, stored[i].Content}
+			positions := byText[key]
+			for len(positions) > 0 && positions[0] < next {
+				positions = positions[1:]
+			}
+			byText[key] = positions
+			found = false
+			if len(positions) > 0 {
+				at, found = positions[0], true
+			}
+		}
+		if found && at >= next {
+			if old.SourceUUID == "" && !old.IsSystem {
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if old.Content != stored[i].Content {
+					fresh[at].PriorContent = old.Content
+				}
+			}
+			if compacted {
+				merged = append(merged, fresh[next:at+1]...)
+			}
+			next = at + 1
+		} else if compacted {
+			merged = append(merged, old)
+		}
+	}
+	if !compacted {
+		return result, ctx.Err()
+	}
+	merged = append(merged, fresh[next:cut]...)
+
+	// A shortened snapshot can replay an old prompt after the summary.
+	// Identical replies are separate occurrences, including across a join.
+	prompts := make(map[string]bool)
+	replies := make(map[string]int)
+	for _, m := range merged {
+		if m.Role == "user" && !m.IsSystem {
+			prompts[m.SourceUUID] = true
+		} else if m.Role == "assistant" {
+			base, _, _ := strings.Cut(m.SourceUUID, "#")
+			replies[base]++
+		}
+	}
+	for _, m := range fresh[cut:] {
+		if m.Role == "user" && !m.IsSystem && prompts[m.SourceUUID] {
+			continue
+		}
+		if m.Role == "assistant" && m.SourceUUID != "" {
+			base, _, _ := strings.Cut(m.SourceUUID, "#")
+			replies[base]++
+			if n := replies[base]; n > 1 {
+				m.SourceUUID = base + "#" + strconv.Itoa(n)
+			}
+		}
+		merged = append(merged, m)
+	}
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	merged = dropToolResultImagesIfPolicy(merged, options)
+	for i := range merged {
+		merged[i].Ordinal = i
+		merged[i].SessionID = candidate.Session.ID
+	}
+
+	candidate.Messages = merged
+	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, false)
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, &candidate.Session, merged, false); err != nil {
+		return HistoryResult{}, err
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
+}
+
+func applyGrokAgentHostMergedSessionFields(
+	candidate *Candidate, prior *db.Session, merged []db.Message, preserveVersion bool,
+) {
+	if preserveVersion {
+		candidate.Session.TranscriptFidelity = prior.TranscriptFidelity
+		if prior.SourceVersion != "" {
+			candidate.Session.SourceVersion = prior.SourceVersion
+		}
+	}
+	if prior.FirstMessage != nil {
+		candidate.Session.FirstMessage = cloneStringPtr(prior.FirstMessage)
+	}
+	if stringPtrEmpty(candidate.Session.SessionName) && prior.SessionName != nil {
+		candidate.Session.SessionName = cloneStringPtr(prior.SessionName)
+	}
+	if candidate.Session.Cwd == "" && prior.Cwd != "" {
+		candidate.Session.Cwd = prior.Cwd
+		if candidate.Session.Project == "" || candidate.Session.Project == "unknown" {
+			candidate.Session.Project = prior.Project
+		}
+	}
+	candidate.Session.NextOrdinal = max(prior.NextOrdinal, len(merged))
+	for _, m := range slices.Backward(merged) {
+		if m.SourceUUID != "" {
+			candidate.Session.LastEntryUUID = new(m.SourceUUID)
+			break
+		}
+	}
+	candidate.Session.StartedAt = earlierSessionTime(prior.StartedAt, candidate.Session.StartedAt)
+	candidate.Session.EndedAt = laterSessionTime(prior.EndedAt, candidate.Session.EndedAt)
+	candidate.Parsed.Session.CountsAuthoritative = false
 }
 
 // toolResultEventIdentity ties a current tool_result event to its archived

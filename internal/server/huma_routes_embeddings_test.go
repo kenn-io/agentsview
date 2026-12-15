@@ -448,9 +448,10 @@ func TestEmbeddingsRetireUnknownGenerationReturnsNotFound(t *testing.T) {
 }
 
 type fakeEmbeddingsRuntime struct {
-	messages, recall EmbeddingsManager
-	includeAutomated bool
-	busy             bool
+	messages, recall  EmbeddingsManager
+	includeAutomated  bool
+	busy              bool
+	recallAutoEnabled bool
 }
 
 func (r fakeEmbeddingsRuntime) Manager(store string) EmbeddingsManager {
@@ -465,9 +466,29 @@ func (r fakeEmbeddingsRuntime) Manager(store string) EmbeddingsManager {
 }
 func (r fakeEmbeddingsRuntime) IncludeAutomated() bool { return r.includeAutomated }
 func (r fakeEmbeddingsRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
-	return EmbeddingsSetupStatus{Enabled: true, Busy: r.busy}, nil
+	return EmbeddingsSetupStatus{Enabled: true, Busy: r.busy, RecallAutoEnabled: r.recallAutoEnabled}, nil
 }
 func (fakeEmbeddingsRuntime) Setup(int64) error { return nil }
+
+func TestEmbeddingsStatusReportsRecallAutoSetting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		s := testServer(t, 0, WithEmbeddingsRuntime(fakeEmbeddingsRuntime{
+			messages: &fakeEmbeddingsManager{}, recall: &fakeEmbeddingsManager{}, recallAutoEnabled: enabled,
+		}))
+		for _, store := range []string{"messages", "recall"} {
+			w := serveGet(t, s, "/api/v1/embeddings/status?store="+store)
+			assertRecorderStatus(t, w, http.StatusOK)
+			var body struct {
+				Setup struct {
+					RecallAutoEnabled *bool `json:"recall_auto_enabled"`
+				} `json:"setup"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			require.NotNil(t, body.Setup.RecallAutoEnabled)
+			assert.Equal(t, enabled, *body.Setup.RecallAutoEnabled)
+		}
+	}
+}
 
 func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	manager := &fakeEmbeddingsManager{status: vector.BuildStatus{
