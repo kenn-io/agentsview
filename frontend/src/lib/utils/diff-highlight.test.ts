@@ -10,6 +10,16 @@ function render(code: string) {
 }
 
 describe("diffToHtml", () => {
+  it("highlights remaining equal-length lines after a distinctive match", () => {
+    const root = render("-alpha = 1\n-x = 1\n+alpha = 2\n+y = 2");
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-del")].map((word) => word.textContent),
+    ).toEqual(["1", "x", "1"]);
+    expect(
+      [...root.querySelectorAll(".fence-diff-word-add")].map((word) => word.textContent),
+    ).toEqual(["2", "y", "2"]);
+  });
+
   it("pairs equal-length runs line by line when no words identify a pair", () => {
     const root = render("-value = 1\n-value = 2\n+value = 3\n+value = 4");
     expect(
