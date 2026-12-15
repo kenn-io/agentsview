@@ -536,25 +536,20 @@ func loadGrokAgentHostTiming(
 			if err := grokProto.Unmarshal(records[grokBlobID(hash)], &step); err != nil {
 				continue
 			}
-			switch msg := step.GetMessage().(type) {
-			case *grokpb.ConversationStep_ThinkingMessage:
-				pending = append(pending, msg.ThinkingMessage)
+			if thought := step.GetThinkingMessage(); thought != nil {
+				pending = append(pending, thought)
 				continue
-			case *grokpb.ConversationStep_AssistantMessage:
-				reply := msg.AssistantMessage
-				if strings.TrimSpace(reply.Text) == "" {
-					continue
-				}
+			}
+			if reply := step.GetAssistantMessage(); reply != nil && strings.TrimSpace(reply.Text) != "" {
 				key := grokReplyKey{turn.RequestId, reply.Text}
 				timeline.replies[key] = append(timeline.replies[key], grokStep{
 					start: grokStepTime(reply.StartedAtMs), thoughts: pending,
 				})
-			case *grokpb.ConversationStep_ToolCall:
-				call := msg.ToolCall
+			} else if call := step.GetToolCall(); call != nil {
 				timeline.calls[call.ToolCallId] = grokStep{
 					start: grokStepTime(call.StartedAtMs), end: grokStepTime(call.CompletedAtMs), thoughts: pending,
 				}
-			default:
+			} else {
 				continue
 			}
 			pending = nil
