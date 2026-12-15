@@ -42,6 +42,7 @@ func TestSyncChangedPathPlanGrokDeletedSession(t *testing.T) {
 	livePath := filepath.Join(filepath.Dir(liveSummary), "updates.jsonl")
 	plan, err := engine.PlanChangedPathsContext(t.Context(), []string{path, livePath})
 	require.NoError(t, err)
+	assert.Empty(t, plan.FallbackProviders)
 	result, err := engine.SyncChangedPathPlanContext(t.Context(), plan, nil)
 	require.NoError(t, err)
 	assert.Zero(t, result.Stats.Failed)
