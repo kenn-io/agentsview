@@ -64,7 +64,7 @@ func newDoctorMemoryCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := applyMemoryTargetEnv(cmd, "memory"); err != nil {
+			if err := applyMemoryTargetEnv(cmd); err != nil {
 				return err
 			}
 			selection := doctorMemorySelection(cmd)
@@ -273,11 +273,13 @@ func inspectDoctorMemoryPluginMCP(root string) doctorMemoryComponentStatus {
 		relative string
 		required []string
 	}{
+		// Either tool profile serves memory; older packages ran the memory
+		// profile and current ones run the full one.
 		{relative: ".mcp.json", required: []string{
-			`"mcpServers"`, `"agentsview"`, `"--profile"`, `"memory"`,
+			`"mcpServers"`, `"agentsview"`, `"mcp"`,
 		}},
 		{relative: ".claude-plugin/plugin.json", required: []string{
-			`"mcpServers"`, `"agentsview"`, `"--profile"`, `"memory"`,
+			`"mcpServers"`, `"agentsview"`, `"mcp"`,
 		}},
 		{relative: ".codex-plugin/plugin.json", required: []string{
 			`"mcpServers"`, `"./.mcp.json"`,
@@ -292,7 +294,7 @@ func inspectDoctorMemoryPluginMCP(root string) doctorMemoryComponentStatus {
 		}
 		for _, required := range check.required {
 			if !bytes.Contains(body, []byte(required)) {
-				return doctorMemoryComponentStatus{Status: service.MemoryPartial, Reason: "wrong_profile"}
+				return doctorMemoryComponentStatus{Status: service.MemoryPartial, Reason: "invalid"}
 			}
 		}
 	}

@@ -1,13 +1,14 @@
 ---
-last_edited: 2026-11-16
+last_edited: 2026-12-15
 ---
 
 # AgentsView Memory
 
 This native Claude Code and Codex package recalls relevant conversation history
-through the focused AgentsView MCP profile. It bundles the same generated skill
-used by `agentsview skills install`, plus Claude's bounded search agent and a
-fail-open `SessionStart` hook for `startup`, `resume`, `clear`, and `compact`.
+through the AgentsView MCP server's full tool list. It bundles the same
+generated skill used by `agentsview skills install`, plus Claude's bounded
+search agent and a fail-open `SessionStart` hook for `startup`, `resume`,
+`clear`, and `compact`.
 
 ## Install
 
@@ -45,9 +46,9 @@ same target; `AGENTSVIEW_MEMORY_TARGET` selects the lifecycle owner but does not
 retarget MCP reads.
 
 Run `agentsview doctor memory --plugin-root <package-root>` to check the
-selected archive and this package's skill, focused MCP configuration, and
-SessionStart hook. The diagnostic reads metadata only and omits package paths,
-server URLs, and tokens from its output.
+selected archive and this package's skill, MCP configuration, and SessionStart
+hook. The diagnostic reads metadata only and omits package paths, server URLs,
+and tokens from its output.
 
 The startup diagnostic reports a standalone AgentsView skill installed in the
 same client home because loading both routes would duplicate the skill. It never

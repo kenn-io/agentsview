@@ -337,7 +337,7 @@ agentsview report stats --include-git-outcomes
   knowledge and jump from entries to their supporting transcript evidence
 - **Conversation memory** -- Claude Code and Codex setup lets agents search past
   decisions and cite source messages; see
-  [MCP memory setup](https://agentsview.io/docs/mcp/#focused-memory-profile)
+  [MCP memory setup](https://agentsview.io/docs/mcp/#choose-an-installation-route)
 - **Eight interface languages** -- Azerbaijani, English, French, Japanese,
   Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
