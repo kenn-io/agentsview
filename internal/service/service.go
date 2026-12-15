@@ -547,13 +547,14 @@ func SessionIDsRequireCSVEncoding(ids []string) bool {
 // From/Direction (see directBackend.Messages). Roles filters the result to
 // the given roles (empty = all roles) in either mode.
 type MessageFilter struct {
-	From      *int     `json:"from,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
-	Direction string   `json:"direction,omitempty"` // "asc" (default) or "desc"
-	Around    *int     `json:"around,omitempty"`
-	Before    *int     `json:"before,omitempty"` // default 5 when Around set
-	After     *int     `json:"after,omitempty"`  // default 5 when Around set
-	Roles     []string `json:"roles,omitempty"`
+	IncludeDialogue bool     `json:"include_dialogue,omitempty"`
+	From            *int     `json:"from,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
+	Direction       string   `json:"direction,omitempty"` // "asc" (default) or "desc"
+	Around          *int     `json:"around,omitempty"`
+	Before          *int     `json:"before,omitempty"` // default 5 when Around set
+	After           *int     `json:"after,omitempty"`  // default 5 when Around set
+	Roles           []string `json:"roles,omitempty"`
 	// ExpectedRevision rejects a read when the session no longer has the
 	// transcript revision cited by search or an earlier read.
 	ExpectedRevision string `json:"expected_revision,omitempty"`
@@ -569,12 +570,13 @@ type MessageFilter struct {
 // returned window's bounds (nil when Messages is empty) so callers can page
 // on with from = last_ordinal + 1.
 type MessageList struct {
-	Messages           []db.Message `json:"messages"`
-	Count              int          `json:"count"`
-	FirstOrdinal       *int         `json:"first_ordinal,omitempty"`
-	LastOrdinal        *int         `json:"last_ordinal,omitempty"`
-	TranscriptRevision string       `json:"transcript_revision,omitempty"`
-	EvidenceSource     string       `json:"evidence_source,omitempty"`
+	Messages           []db.Message   `json:"messages"`
+	DialogueText       map[int]string `json:"dialogue_text,omitempty" doc:"Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification."`
+	Count              int            `json:"count"`
+	FirstOrdinal       *int           `json:"first_ordinal,omitempty"`
+	LastOrdinal        *int           `json:"last_ordinal,omitempty"`
+	TranscriptRevision string         `json:"transcript_revision,omitempty"`
+	EvidenceSource     string         `json:"evidence_source,omitempty"`
 }
 
 // ErrSourceChanged marks a revision-bound evidence read whose archive,

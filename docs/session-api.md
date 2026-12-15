@@ -525,6 +525,13 @@ keep paging with `--from <last_ordinal + 1>`.
 emitted. It is separate from the flattened `content`, which keeps inline
 `[Thinking]...[/Thinking]` markers for UI rendering.
 
+With API version 72 or later, add `include_dialogue=true` to the HTTP request
+to get a `dialogue_text` object keyed by message ordinal. Each value contains
+the dialogue without inline thinking or tool renderings. An empty string means
+the message has no dialogue. An absent key means the archive has no
+classification for that message. The server omits the object when no messages
+have a classification. The original `messages` array stays unchanged.
+
 On `is_system: true` messages, promoted `source_subtype` values include
 `continuation`, `resume`, `interrupted`, `task_notification`, `stop_hook`,
 `peer_message`, `compact_boundary`, `hook_success`, `hook_additional_context`,
@@ -1030,14 +1037,16 @@ dialogue and reasoning beside the existing `content` index. The dialogue index
 is close to the size of the `content` index, the reasoning index grows with
 stored reasoning, and both slow message writes. Building them on an existing
 mirror blocks writes to `messages` until each index finishes. The first push
-after upgrading publishes every session in its scope once to fill existing
-rows. A restricted hosted runtime role needs `UPDATE(dialogue_text)` on
-`messages`. For hosted raw uploads, run
-`agentsview replica pg raw-reparse hosted --run-id <id>` after upgrading the
-server, repeating the same run ID until it reports `complete=true`. Changing
-dialogue derivation alone keeps session IDs, content revisions, and embeddings
-intact. A parser upgrade that changes other fields, such as Pi reasoning text,
-produces a new content revision and session ID.
+to a mirror without dialogue publishes every session in its scope once.
+For mirrors that already store dialogue, the next push restores missing
+dialogue markers once per scope after syncing new and changed sessions. It
+marks only copies that match the source archive. A restricted hosted runtime
+role needs `UPDATE (dialogue_text, dialogue_is_content)` on `messages`. For hosted raw
+uploads, run `agentsview replica pg raw-reparse hosted --run-id <id>` after
+upgrading the server, repeating the same run ID until it reports
+`complete=true`. Changing dialogue derivation alone keeps session IDs, content
+revisions, and embeddings intact. A parser upgrade that changes other fields,
+such as Pi reasoning text, produces a new content revision and session ID.
 
 Artifact transport is a separate follow-up. Transcript display, block order,
 and artifact format v4 remain unchanged.

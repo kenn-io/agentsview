@@ -832,7 +832,8 @@ const (
 	quickReadReserve         = 2
 	ftsSearchSlots           = 3
 	contentScanSlots         = 3
-	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve
+	readAheadSlots           = 16
+	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
 	usageCacheReaderConns    = 4
 	readerConnMaxIdleTime    = 5 * time.Minute
 )
@@ -1179,6 +1180,7 @@ type DB struct {
 	bulkReads    readerLane
 	ftsSearches  readerLane
 	contentScans readerLane
+	readAheads   readerLane
 
 	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
@@ -1336,6 +1338,16 @@ func (r *readerHandle) Conn(ctx context.Context) (*sql.Conn, error) {
 	}
 	defer unlock()
 	return pool.Conn(ctx)
+}
+
+// tryConn returns nil during a swap instead of waiting for it to end.
+func (r *readerHandle) tryConn(ctx context.Context) (*sql.Conn, error) {
+	r.owner.connMu.RLock()
+	defer r.owner.connMu.RUnlock()
+	if r.owner.readPause.Load() != nil {
+		return nil, nil
+	}
+	return r.current().Conn(ctx)
 }
 
 func (w *writerHandle) current() (*sql.DB, error) {
@@ -1588,7 +1600,7 @@ func configureReaderPool(reader *sql.DB) {
 	// Keep burst readers warm. The database/sql default retains only two,
 	// which makes concurrent sync checks repeatedly reopen SQLite and parse
 	// the full schema.
-	reader.SetMaxIdleConns(readerMaxOpenConns)
+	reader.SetMaxIdleConns(readerMaxOpenConns - readAheadSlots)
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 

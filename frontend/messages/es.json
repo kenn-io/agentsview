@@ -3258,6 +3258,7 @@
       }
     }
   ],
+  "friction_skipped_budget": "Sesiones omitidas por superar el límite de revisión: {count}",
   "friction_clean_title": "No se encontró fricción",
   "friction_clean_hint": [
     {

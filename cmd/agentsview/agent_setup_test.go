@@ -266,7 +266,9 @@ func TestAgentSetupRefusesForeignMCPUntilReplaced(t *testing.T) {
 						next = row.NextStep
 					}
 				}
-				args := strings.Fields(next)
+				_, command, _ := strings.Cut(next, "or run ")
+				command, _, _ = strings.Cut(command, " to replace")
+				args := strings.Fields(command)
 				require.Greater(t, len(args), 1, out)
 				require.Equal(t, "agentsview", args[0])
 				data, err := os.ReadFile(path)
@@ -919,4 +921,106 @@ func hookCommands(v any) string {
 	}
 	walk(v)
 	return strings.Join(out, "\n")
+}
+
+// Use the installed binary's name when exercising legacy hook adoption.
+func setupNamedHookExecutable(t *testing.T, home string) {
+	t.Helper()
+	executable := filepath.Join(home, "agentsview"+exeSuffix())
+	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
+	setupHooks = func(agent string, opts agenthook.InstallOptions) agentsetup.Item {
+		opts.Executable = executable
+		return agentsetup.Hooks(agent, opts)
+	}
+}
+
+func writeUnrecordedHook(t *testing.T, home, command string) (path string, data []byte) {
+	t.Helper()
+	setDoctorMemoryTestEnvironment(t, home)
+	setupNamedHookExecutable(t, home)
+	fakeAgent(t, "claude", "")
+	path = filepath.Join(home, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return path, data
+}
+
+func TestAgentSetupAdoptsUnrecordedHook(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-form hook fixture")
+	}
+	home := t.TempDir()
+	path, data := writeUnrecordedHook(t, home, "/tmp/other/agentsview memory session-start --hook")
+	out, _ := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
+	require.Contains(t, out, `"outdated"`)
+	unchanged, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, data, unchanged)
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	require.NoError(t, err, out)
+	updated, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var decoded any
+	require.NoError(t, json.Unmarshal(updated, &decoded))
+	commands := hookCommands(decoded)
+	require.Contains(t, commands, filepath.Join(home, "agentsview"+exeSuffix()))
+	require.NotContains(t, commands, "/tmp/other")
+	require.Equal(t, 1, strings.Count(string(updated), `"timeout"`), string(updated))
+}
+
+func TestAgentSetupRefusesForeignHookUntilReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-form hook fixture")
+	}
+	home := t.TempDir()
+	path, data := writeUnrecordedHook(t, home, "/tmp/other memory session-start --hook")
+	out, _ := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--check", "--json")
+	require.Contains(t, out, `"foreign"`)
+	require.Contains(t, out, "agentsview agent setup --agent claude --replace --mcp=false")
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	require.Error(t, err, out)
+	unchanged, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, data, unchanged)
+}
+
+func TestAgentSetupReplaceForeignHookKeepsEditedSkill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-form hook fixture")
+	}
+	home := t.TempDir()
+	setDoctorMemoryTestEnvironment(t, home)
+	setupNamedHookExecutable(t, home)
+	fakeAgent(t, "claude", "")
+	path := filepath.Join(home, ".claude", "settings.json")
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--json")
+	require.NoError(t, err, out)
+	skill := filepath.Join(skills.TargetDir(skills.HarnessClaude, home), skillFileName)
+	originalSkill, err := os.ReadFile(skill)
+	require.NoError(t, err)
+	editedSkill := slices.Concat(originalSkill, []byte("\ncustom edit\n"))
+	require.NoError(t, os.WriteFile(skill, editedSkill, 0o600))
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(path), ".settings.json.agenthook")))
+	data, err := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{map[string]any{"hooks": []any{
+		map[string]any{"type": "command", "command": "agentsview memory session-start --hook", "timeout": 10},
+		map[string]any{"type": "command", "command": "/tmp/other memory session-start --hook", "timeout": 10},
+	}}}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	out, err = executeCommand(newRootCommand(), "agent", "setup", "--mcp=false", "--agent", "claude", "--replace", "--json")
+	require.Error(t, err, out)
+	require.Contains(t, out, "skill files were edited")
+	require.NotContains(t, out, `"foreign"`)
+	updated, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var decoded any
+	require.NoError(t, json.Unmarshal(updated, &decoded))
+	commands := hookCommands(decoded)
+	require.NotContains(t, commands, "/tmp/other")
+	require.Contains(t, commands, filepath.Join(home, "agentsview"+exeSuffix()))
+	gotSkill, err := os.ReadFile(skill)
+	require.NoError(t, err)
+	require.Equal(t, editedSkill, gotSkill)
 }

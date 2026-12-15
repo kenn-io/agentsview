@@ -368,8 +368,9 @@ Each session item shows:
   [Session status indicator](#session-status-indicator) for the full state set.
 - **Session name.** The name you gave the session in AgentsView comes first. If
   there is none, AgentsView uses the agent's own title for it, and if there is
-  no title, the first message. As of 0.33.0, labels are no longer hard-truncated
-  at 50 characters and instead clip to fit the sidebar width.
+  no title, the first message. Titles render as one line of inline Markdown
+  (with inline code, emphasis, and skill/command chips) and clip to fit the
+  sidebar width.
 - **Agent-provided session names.** AgentsView shows the title each agent keeps
   for a session. When an agent records both a name you chose (for example, with
   `/rename`) and a title it generated, your name wins. Agents with titles:
@@ -387,8 +388,9 @@ Each session item shows:
   names, and keeping titles out of the first message are included in 0.45.0.
 - **Star button.** Click the star icon or press `s` to star a session. Starred
   sessions are stored in the SQLite database so they survive server restarts.
-- **Agent tag.** The agent name on the right side, tinted with the agent's
-  accent color.
+- **Agent logo.** Each row shows the agent's brand logo (or a letter tile when
+  the agent has no logo). Collapsed groups show up to three agent logos and a
+  `+N` tile for the rest.
 - **Machine label.** In shared multi-host deployments using
   [PostgreSQL sync](/docs/pg-sync/), sessions from other machines show a machine
   name tag.
@@ -794,7 +796,8 @@ timestamps.
 
 Consecutive tool-only assistant messages collapse into compact "N tool calls"
 sections with a gear icon and timestamp. Click a group to expand its individual
-tool blocks.
+tool blocks. Long runs show the first 8 calls with buttons to **show 8 more**,
+**show all**, or **show fewer**; in-session find still searches hidden calls.
 
 ![Tool call groups](/docs/assets/generated/screenshots/tool-groups.png)
 

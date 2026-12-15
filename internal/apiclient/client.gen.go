@@ -26493,6 +26493,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDialogue Include classified dialogue text keyed by message ordinal
+	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
+
 	// CompactBoundary Only compact boundary messages
 	CompactBoundary *bool `json:"compact_boundary,omitempty"`
 
@@ -32837,6 +32840,7 @@ type FrictionDigestResponse struct {
 	RulesVersion    string                     `json:"rules_version" validate:"required"`
 	Sessions        map[string]FrictionSession `json:"sessions"`
 	SessionsScanned int64                      `json:"sessions_scanned"`
+	SessionsSkipped []string                   `json:"sessions_skipped,omitempty"`
 	Signals         []FrictionSignal           `json:"signals" validate:"required"`
 	Summary         FrictionSummary            `json:"summary"`
 	Timezone        string                     `json:"timezone" validate:"required"`
@@ -33341,6 +33345,7 @@ type FrictionSummary struct {
 	Patterns        int64               `json:"patterns"`
 	SchemaVersion   int64               `json:"schema_version"`
 	SessionsScanned int64               `json:"sessions_scanned"`
+	SessionsSkipped *int64              `json:"sessions_skipped,omitempty"`
 	Workarounds     int64               `json:"workarounds"`
 }
 

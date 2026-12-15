@@ -9,6 +9,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type deletingHybridSearcher struct {
+	fakeVectorSearcher
+	db      *DB
+	deleted bool
+}
+
+func (s *deletingHybridSearcher) ResolveMessageUnits(ctx context.Context, refs []MessageRef) ([]UnitRef, error) {
+	if !s.deleted {
+		_, err := s.db.getWriter().ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND ordinal = ?`, refs[0].SessionID, refs[0].Ordinal)
+		if err != nil {
+			return nil, err
+		}
+		s.deleted = true
+	}
+	return s.fakeVectorSearcher.ResolveMessageUnits(ctx, refs)
+}
+
+func TestHybridFTSLegRestartDiscardsStaleRows(t *testing.T) {
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "session", "project", [][2]string{
+		{"assistant", "alpha bravo"},
+		{"assistant", "alpha bravo"},
+		{"assistant", "alpha bravo"},
+	})
+	searcher := &deletingHybridSearcher{db: d, units: []UnitRef{{
+		DocKey: "first", SessionID: "session", OrdinalStart: 0, OrdinalEnd: 1,
+	}}}
+	leg, err := d.hybridFTSLeg(t.Context(), ContentSearchFilter{Pattern: "alpha bravo", Mode: "hybrid"}, searcher, 2)
+	require.NoError(t, err)
+	assert.True(t, searcher.deleted)
+	require.Len(t, leg.ranked, 2)
+	assert.Equal(t, 1, leg.display[leg.ranked[0].Key].ordinal)
+	assert.Equal(t, 2, leg.display[leg.ranked[1].Key].ordinal)
+}
+
 // TestSearchContentHybridNoSearcherUnavailable pins the same capability gate
 // as "semantic": hybrid needs a wired VectorSearcher regardless of FTS
 // availability, and reports ErrSemanticUnavailable when none is wired.

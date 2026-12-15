@@ -30,6 +30,7 @@ var targetedBackfillKeys = map[string]bool{
 	externalParentBackfillStateKey:         true,
 	relationshipProvenanceBackfillStateKey: true,
 	commitLinksBackfillStateKey:            true,
+	dialogueCopyBackfillStateKey:           true,
 }
 
 var targetedBackfillReasons = map[string]bool{
@@ -161,10 +162,10 @@ func (s *Sync) runTargetedBackfills(
 	state syncStateStore,
 	markerID string,
 	legacyMarkerMachines []string,
-	externalParentNeeded, relationshipProvenanceNeeded, commitLinksNeeded bool,
+	externalParentNeeded, relationshipProvenanceNeeded, commitLinksNeeded, dialogueCopyNeeded bool,
 	onProgress func(storage.PushProgress),
 ) error {
-	if !externalParentNeeded && !relationshipProvenanceNeeded && !commitLinksNeeded {
+	if !externalParentNeeded && !relationshipProvenanceNeeded && !commitLinksNeeded && !dialogueCopyNeeded {
 		return nil
 	}
 	if onProgress != nil {
@@ -209,7 +210,67 @@ func (s *Sync) runTargetedBackfills(
 			return err
 		}
 	}
+	if dialogueCopyNeeded {
+		version, err := sessionVersionColumnPG(ctx, s.pg)
+		if err != nil {
+			return err
+		}
+		// PostgreSQL returns bytes. CockroachDB returns their hex encoding.
+		digest := "sha256(convert_to(m.content, 'UTF8'))"
+		if version == "crdb_internal_mvcc_timestamp" {
+			digest = "decode(" + digest + ", 'hex')"
+		}
+		done := 0
+		for chunk := range slices.Chunk(eligibleRows, targetedBackfillChunkSize) {
+			if err := s.backfillDialogueCopies(ctx, markerID, legacyMarkerMachines, chunk, digest); err != nil {
+				return fmt.Errorf("backfilling dialogue copies: %w", err)
+			}
+			done += len(chunk)
+			if onProgress != nil {
+				onProgress(storage.PushProgress{Phase: "backfilling", SessionsDone: done, SessionsTotal: len(eligibleRows)})
+			}
+		}
+		return markBackfillDone(ctx, state, dialogueCopyBackfillStateKey)
+	}
 	return nil
+}
+
+// Older mirrors stored both unclassified messages and known copies as NULL.
+// Only restore a copy when the archive identifies it and the text still matches.
+func (s *Sync) backfillDialogueCopies(
+	ctx context.Context, markerID string, legacyMachines []string,
+	chunk []db.ScopedRelationshipProvenance, digest string,
+) error {
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ids, err := s.lockOwnedBackfillSessions(ctx, tx, chunk, markerID, legacyMachines)
+	if err != nil {
+		return err
+	}
+	copies, err := s.local.MessageDialogueCopies(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(copies, targetedBackfillReadChunk) {
+		sessions := make([]string, len(batch))
+		ordinals := make([]int, len(batch))
+		hashes := make([][]byte, len(batch))
+		for i := range batch {
+			sessions[i], ordinals[i], hashes[i] = batch[i].SessionID, batch[i].Ordinal, batch[i].Hash[:]
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE messages AS m SET dialogue_is_content = TRUE
+			FROM unnest($1::text[], $2::int[], $3::bytea[]) AS v(session_id, ordinal, hash)
+			WHERE m.session_id = v.session_id AND m.ordinal = v.ordinal
+			  AND m.dialogue_text IS NULL AND NOT m.dialogue_is_content AND m.thinking_text = ''
+			  AND `+digest+` = v.hash`, sessions, ordinals, hashes)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Sync) backfillExternalParents(

@@ -5,6 +5,10 @@ import type { GetApiV1SessionsByIdMessagesDirection } from "./getApiV1SessionsBy
 
 export type GetApiV1SessionsByIdMessagesParams = {
   /**
+   * Include classified dialogue text keyed by message ordinal
+   */
+  include_dialogue?: boolean;
+  /**
    * Only compact boundary messages
    */
   compact_boundary?: boolean;
