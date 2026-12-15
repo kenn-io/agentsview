@@ -116,9 +116,15 @@ func ParseGrokAgentHostSession(
 		}
 		keepLegacyTurns = !oldMeta.Available
 		keepLegacyUsage = keepLegacyTurns && len(previous) == 0
-		turns := make(map[string]struct{})
+		legacyTurns = oldMeta.TurnCount
+		if keepLegacyTurns {
+			turns := make(map[string]struct{})
+			for _, event := range previous {
+				turns[strings.TrimSuffix(event.DedupKey, ":"+event.Model)] = struct{}{}
+			}
+			legacyTurns = len(turns)
+		}
 		for i := range previous {
-			turns[strings.TrimSuffix(previous[i].DedupKey, ":"+previous[i].Model)] = struct{}{}
 			// The unified store starts its turn numbering over at one.
 			previous[i].DedupKey = "legacy:" + previous[i].DedupKey
 			if ts := grokParseTime(previous[i].OccurredAt); !ts.IsZero() && (startedAt.IsZero() || ts.Before(startedAt)) {
@@ -126,7 +132,6 @@ func ParseGrokAgentHostSession(
 			}
 		}
 		usageEvents = append(previous, usageEvents...)
-		legacyTurns = max(oldMeta.TurnCount, len(turns))
 	}
 
 	messages, hasCompaction, err := parseGrokAgentHostSQLite(

@@ -846,7 +846,11 @@ func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	check("Legacy restored", 7)
 	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[]}`), 0o644))
 	check("Unified cleared", 4)
+	require.NoError(t, os.WriteFile(updates, []byte(first), 0o644))
 	require.NoError(t, os.WriteFile(oldUsage, []byte(`{"turns":[]}`), 0o644))
 	require.NoError(t, os.WriteFile(usage, []byte(`{"session":{"turnCount":1}}`), 0o644))
 	check("Legacy cleared", 1)
+	events, err = database.GetUsageEvents(t.Context(), "grok:"+id)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
 }
