@@ -2779,7 +2779,8 @@ fixtures retain this field; missing identities remain source-local.
   use that count before falling back to distinct billed prompts across models.
   A valid usage file takes precedence, even with zero turns. The fallback uses
   the legacy summary model for unattributed usage. If the legacy files
-  disappear, a refresh retains the archived 1.x usage events. For summary-only
+  disappear, a refresh retains the archived 1.x usage events. It also keeps
+  any output tokens saved only in the 1.x session total. For summary-only
   sessions, SQLite keeps the 1.x share of the total turn count so turns
   without billing rows still count as 2.x usage grows. AgentsView matches 1.x
   messages in order using the archive's tool redaction policy. This keeps pins

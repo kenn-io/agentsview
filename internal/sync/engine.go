@@ -13213,7 +13213,11 @@ func (e *Engine) keepGrokUsage(
 	// Before migration the archive holds only unprefixed 1.x keys.
 	legacyOnly := prior.FilePath != nil && !parser.IsGrokAgentHostSourcePath(*prior.FilePath)
 	legacyTurns := make(map[string]struct{})
+	// A 1.x signals.json total can survive without any billing rows. Remove
+	// all archived events first, including 2.x turns the new snapshot replaces.
+	signalOutput := prior.TotalOutputTokens
 	for _, event := range events {
+		signalOutput -= event.OutputTokens
 		if legacyOnly {
 			event.DedupKey = "legacy:" + event.DedupKey
 		}
@@ -13227,6 +13231,10 @@ func (e *Engine) keepGrokUsage(
 		prepared.UsageEvents = append(prepared.UsageEvents, event)
 		s.TotalOutputTokens += event.OutputTokens
 		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	if missing.Legacy && signalOutput > 0 {
+		s.TotalOutputTokens += signalOutput
+		s.HasTotalOutputTokens = true
 	}
 	if s.TranscriptFidelity == parser.TranscriptFidelitySummary {
 		// Billing rows omit unattributed turns. A 2.x summary stores two

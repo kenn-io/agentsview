@@ -778,6 +778,44 @@ func checkGrokMigratedPin(t *testing.T, compacted bool, initial, policy config.A
 	assert.False(t, pins[0].Unresolved)
 }
 
+func TestGrokAgentHostMigratedSignalTokens(t *testing.T) {
+	t.Parallel()
+	const id = "00000000-0000-4000-8000-000000001302"
+	root := t.TempDir()
+	legacy, dir := filepath.Join(root, "example", id), filepath.Join(root, id)
+	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGrok: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	check := func(want int) {
+		t.Helper()
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+		s, err := database.GetSessionFull(t.Context(), "grok:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, want, s.TotalOutputTokens)
+		assert.Equal(t, want > 0, s.HasTotalOutputTokens)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "summary.json"), []byte(`{"summary":"Example"}`), 0o644))
+	signals := filepath.Join(legacy, "signals.json")
+	require.NoError(t, os.WriteFile(signals, []byte(`{"tokenUsage":{"totalOutputTokens":321}}`), 0o644))
+	check(321)
+	require.NoError(t, os.Remove(signals))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"origin":"migrated-from-renderer-cas","title":"Example"}`), 0o644))
+	usage := filepath.Join(dir, "usage.json")
+	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[{"modelUsage":{"new":{"outputTokens":7}}}]}`), 0o644))
+	check(328)
+	require.NoError(t, os.Remove(usage))
+	check(328)
+	require.NoError(t, os.WriteFile(usage, []byte(`{"turns":[{"modelUsage":{"new":{"outputTokens":9}}}]}`), 0o644))
+	check(330)
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "usage.json"), []byte(`{"turns":[]}`), 0o644))
+	check(9)
+}
+
 func TestGrokAgentHostMigratedSummaryCounts(t *testing.T) {
 	t.Parallel()
 	const id = "00000000-0000-4000-8000-000000001301"
