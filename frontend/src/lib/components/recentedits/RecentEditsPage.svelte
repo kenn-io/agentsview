@@ -286,7 +286,7 @@
         zebra={false}
         unsorted
         estimateRowHeight={33}
-        ariaLabel={m.recent_edits_title()}
+        aria-label={m.recent_edits_title()}
         oncolumnresize={keepWidth}
       >
         {#snippet header()}
